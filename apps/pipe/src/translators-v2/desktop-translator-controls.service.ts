@@ -1,16 +1,18 @@
-import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
-import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
+import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
+import { cardOutcomeOf, permissionInputKey } from "../acp/acp-card-decision.policy.ts";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
+import { systemInitFrame } from "./desktop-translator.policy.ts";
+import type { DesktopControlHost, OpenPromptCard } from "./desktop-translator.types.ts";
 import {
   contextUsageReplyFrame,
   controlErrorFrame,
   controlOkFrame,
-  systemInitFrame,
-  turnResultFrame,
-} from "./desktop-translator.policy.ts";
-import type { DesktopControlHost } from "./desktop-translator.types.ts";
+  settingsReplyFrame,
+  usageReplyFrame,
+} from "./desktop-translator-replies.policy.ts";
 import { emptyTranslatorOutput, wireObject } from "./translator-wire.policy.ts";
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;
@@ -44,22 +46,36 @@ function handleInitialize(host: DesktopControlHost, requestId: string): Translat
   return { frames, actions: [] };
 }
 
+function interruptAction(host: DesktopControlHost, id: string, turn: string): TranslatorAction {
+  return host.makeAction(id, "interrupt", { payload: { turn }, target: { kind: "turn", id: turn } });
+}
+
 function handleInterrupt(host: DesktopControlHost, requestId: string): TranslatorOutput {
   if (!host.hasAction("interrupt")) {
     return { frames: [controlErrorFrame(requestId, "interrupt unavailable")], actions: [] };
   }
   if (host.activeTurn === undefined) {
+    // The messages on their way to the program are what the person stopped, though no turn has them yet.
+    for (const pending of host.pendingInputs.values()) {
+      pending.isStopped = true;
+    }
     return { frames: [controlOkFrame(requestId)], actions: [] };
   }
   return {
     frames: [controlOkFrame(requestId)],
-    actions: [
-      host.makeAction(requestId, "interrupt", {
-        payload: { turn: host.activeTurn.turn },
-        target: { kind: "turn", id: host.activeTurn.turn },
-      }),
-    ],
+    actions: [interruptAction(host, requestId, host.activeTurn.turn)],
   };
+}
+
+/** The interrupt a Stop is still owed, once a turn opens for a message it reached first. */
+function heldInterruptOf(host: DesktopControlHost): TranslatorAction[] {
+  const { activeTurn } = host;
+  const opener = host.pendingInputs.get(activeTurn?.opener ?? "");
+  if (activeTurn === undefined || opener?.isStopped !== true) {
+    return [];
+  }
+  opener.isStopped = false;
+  return [interruptAction(host, host.nextActionId("interrupt"), activeTurn.turn)];
 }
 
 function handleModelOrEffort(
@@ -131,10 +147,7 @@ function handleDesktopControlRequest(host: DesktopControlHost, record: Fields): 
       return handleModelOrEffort(host, requestId, { subtype: "set_effort", value: effort });
     }
     case "get_settings":
-      return {
-        frames: [controlOkFrame(requestId, { model: host.model, effortLevel: host.effort })],
-        actions: [],
-      };
+      return { frames: [settingsReplyFrame(requestId, host)], actions: [] };
     case "get_context_usage": {
       const reply = contextUsageReplyFrame(requestId, {
         model: host.model,
@@ -143,13 +156,8 @@ function handleDesktopControlRequest(host: DesktopControlHost, record: Fields): 
       });
       return { frames: [reply], actions: [] };
     }
-    case "get_usage": {
-      const totals = wireObject([
-        ["tokens", host.tokens],
-        ["total_cost_usd", host.spendUsd],
-      ]);
-      return { frames: [controlOkFrame(requestId, totals)], actions: [] };
-    }
+    case "get_usage":
+      return { frames: [usageReplyFrame(requestId, host.spendUsd)], actions: [] };
     case "stop_task":
       return handleStopTask(host, requestId, request.task_id);
     default:
@@ -158,6 +166,18 @@ function handleDesktopControlRequest(host: DesktopControlHost, record: Fields): 
         actions: [],
       };
   }
+}
+
+/** Only Desktop's approval of exactly the call the card showed lets it run. Every other answer refuses it. */
+function decisionOf(card: OpenPromptCard, response: Fields): "allow" | "deny" {
+  if (!(isJsonRecord(response) && isJsonRecord(card.input))) {
+    return "deny";
+  }
+  const shown = { inputKey: permissionInputKey(card.input), toolUseId: card.call };
+  if (cardOutcomeOf(response, shown).kind === "approved") {
+    return "allow";
+  }
+  return "deny";
 }
 
 function handleDesktopControlResponse(host: DesktopControlHost, record: Fields): TranslatorOutput {
@@ -200,10 +220,6 @@ function handleDesktopControlResponse(host: DesktopControlHost, record: Fields):
       ],
     };
   }
-  let decision = "deny";
-  if (body.behavior === "allow") {
-    decision = "allow";
-  }
   return {
     frames: [],
     actions: [
@@ -213,7 +229,7 @@ function handleDesktopControlResponse(host: DesktopControlHost, record: Fields):
           prompt: card.prompt,
           call: card.call,
           ...(card.callFingerprint !== undefined && { callFingerprint: card.callFingerprint }),
-          decision,
+          decision: decisionOf(card, response),
         },
         target: { kind: "prompt", id: card.prompt },
       }),
@@ -221,44 +237,4 @@ function handleDesktopControlResponse(host: DesktopControlHost, record: Fields):
   };
 }
 
-function handleDesktopControlOutcome(host: DesktopControlHost, receipt: ActionReceipt): string[] {
-  const pending = host.pendingControls.get(receipt.id);
-  if (pending === undefined || (receipt.outcome !== "applied" && receipt.outcome !== "refused")) {
-    return [];
-  }
-  host.pendingControls.delete(receipt.id);
-  const isFailed = receipt.outcome === "refused";
-  if (pending.subtype === "clear") {
-    if (!isFailed || host.pendingClear === undefined) {
-      return [];
-    }
-    const clear = host.pendingClear;
-    host.pendingClear = undefined;
-    const status = receipt.detail ?? receipt.reason ?? receipt.outcome;
-    return [
-      turnResultFrame({
-        sessionId: host.sessionId,
-        uuid: host.nextUuid(),
-        userMessageUuid: clear.uuid,
-        status,
-        reply: null,
-        tokens: host.tokens,
-        spendUsd: host.spendUsd,
-      }),
-    ];
-  }
-  if (isFailed) {
-    return [controlErrorFrame(pending.requestId, receipt.detail ?? receipt.reason ?? receipt.outcome)];
-  }
-  if (pending.subtype === "set_model" && pending.requestedValue !== undefined) {
-    host.model = pending.requestedValue;
-    return [controlOkFrame(pending.requestId, { model: host.model })];
-  }
-  if (pending.subtype === "set_effort" && pending.requestedValue !== undefined) {
-    host.effort = pending.requestedValue;
-    return [controlOkFrame(pending.requestId, { effortLevel: host.effort })];
-  }
-  return [controlOkFrame(pending.requestId)];
-}
-
-export { handleDesktopControlOutcome, handleDesktopControlRequest, handleDesktopControlResponse };
+export { handleDesktopControlRequest, handleDesktopControlResponse, heldInterruptOf };

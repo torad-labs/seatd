@@ -12,8 +12,21 @@ interface OpenPromptCard {
   readonly kind: "permission" | "question";
   readonly tool?: string;
   readonly title?: string;
-  readonly input?: Fields;
+  /** Exactly the input the card showed: the only one its approval covers. */
+  readonly input: Fields;
   readonly callFingerprint?: string;
+}
+
+/** A message Desktop sent, until the turn it is part of ends. */
+interface PendingInput {
+  readonly uuid: string;
+  readonly line: string;
+  /** The uuid is one Desktop knows, so it may be told where the message stands. */
+  readonly isDesktops: boolean;
+  isEchoed: boolean;
+  isInTurn: boolean;
+  /** A Stop reached it before any turn was open, so the turn it opens is interrupted at once. */
+  isStopped: boolean;
 }
 
 interface PendingControl {
@@ -29,6 +42,7 @@ interface DesktopControlHost {
   readonly openCards: Map<string, OpenPromptCard>;
   readonly tasks: Map<string, DesktopTaskRecord>;
   readonly pendingControls: Map<string, PendingControl>;
+  readonly pendingInputs: Map<string, PendingInput>;
   readonly activeTurn: { readonly turn: string; readonly opener: string | null } | undefined;
   readonly tokens: number;
   readonly spendUsd: number;
@@ -48,4 +62,4 @@ interface DesktopControlHost {
   ): TranslatorAction;
 }
 
-export type { DesktopControlHost, OpenPromptCard, PendingControl };
+export type { DesktopControlHost, OpenPromptCard, PendingControl, PendingInput };

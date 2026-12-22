@@ -59,6 +59,8 @@ interface SceneOptions {
   readonly isUnavailable?: boolean;
   /** Where each fact goes as well, as a real observer edge would keep it. */
   readonly alsoObserve?: InteractionObserver;
+  /** Who reads each line the bridge writes, in place of Desktop, such as an adapter. */
+  alsoWrite?(line: JsonRecord): void;
 }
 
 /** An `agy` whose every prompt waits for the test's answer, except that a new prompt ends the one still running. */
@@ -120,6 +122,7 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
       writeLine: (line: JsonRecord): void => {
         seen.push({ kind: "frame", line });
         harness.deps.writeLine(line);
+        options.alsoWrite?.(line);
       },
       startAgy: () => {
         if (options.isUnavailable === true) {

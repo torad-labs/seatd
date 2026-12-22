@@ -1,13 +1,12 @@
-import type { CoreFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { CoreFact, CorePayloads } from "@seatd/protocol/pipe-interfaces.types";
+import { commandLifecycleFrame } from "../acp/acp-command-lifecycle.policy.ts";
 import {
-  assistantTextFrame,
   cancelCardFrame,
   canUseToolFrame,
+  cardInputOf,
   sessionStateFrame,
-  turnResultFrame,
-  userEchoFrame,
 } from "./desktop-translator.policy.ts";
-import type { OpenPromptCard } from "./desktop-translator.types.ts";
+import type { OpenPromptCard, PendingInput } from "./desktop-translator.types.ts";
 import {
   backgroundTasksChangedFrame,
   type DesktopTaskRecord,
@@ -15,10 +14,26 @@ import {
   taskStartedFrame,
   taskTypeFor,
 } from "./desktop-translator-tasks.policy.ts";
+import {
+  assistantTextFrame,
+  toolResultFrame,
+  toolUseFrame,
+  turnResultFrame,
+  unrunMessageFrame,
+  userEchoFrame,
+} from "./desktop-translator-turn.policy.ts";
+import { framedWire } from "./translator-wire.policy.ts";
+
+/** What a call's result says when its turn ended first, so that nobody takes the silence for an empty result. */
+const CUT_CALL_TEXT = "The turn ended while this call was still running.";
 
 interface DesktopFactHost {
   readonly sessionId: string;
-  readonly pendingInputs: Map<string, { readonly uuid: string; readonly line: string; isEchoed: boolean }>;
+  readonly pendingInputs: Map<string, PendingInput>;
+  /** The tool calls Desktop was shown that have no result yet. */
+  readonly openCalls: Set<string>;
+  /** Whether a tool call of the open turn was cut off by its end. */
+  isToolCut: boolean;
   readonly openCards: Map<string, OpenPromptCard>;
   readonly tasks: Map<string, DesktopTaskRecord>;
   activeTurn: { readonly turn: string; readonly opener: string | null } | undefined;
@@ -28,19 +43,101 @@ interface DesktopFactHost {
   nextUuid(): string;
 }
 
-function handleInputFact(
-  host: DesktopFactHost,
-  fact: Extract<CoreFact, { readonly name: "input" }>,
-): string[] {
-  if (fact.payload.status !== "entered" && fact.payload.status !== "absorbed") {
-    return [];
-  }
-  const pending = host.pendingInputs.get(fact.payload.input);
-  if (pending === undefined || pending.isEchoed) {
+/** Desktop's own message, shown back to it once: the program has it. */
+function echoOf(host: DesktopFactHost, pending: PendingInput): string[] {
+  if (pending.isEchoed) {
     return [];
   }
   pending.isEchoed = true;
   return [userEchoFrame(host.sessionId, pending.line, { uuid: pending.uuid })];
+}
+
+function lifecycleOf(host: DesktopFactHost, pending: PendingInput, state: "queued" | "started"): string[] {
+  if (!pending.isDesktops) {
+    return [];
+  }
+  return [framedWire(commandLifecycleFrame(host.sessionId, { uuid: pending.uuid, state }))];
+}
+
+function handleInputFact(
+  host: DesktopFactHost,
+  fact: Extract<CoreFact, { readonly name: "input" }>,
+): string[] {
+  const { input, status } = fact.payload;
+  const pending = host.pendingInputs.get(input);
+  if (pending === undefined) {
+    return [];
+  }
+  switch (status) {
+    case "accepted":
+      return lifecycleOf(host, pending, "queued");
+    case "entered":
+    case "absorbed":
+      pending.isInTurn = true;
+      return echoOf(host, pending);
+    case "withdrawn":
+    case "dropped":
+      host.pendingInputs.delete(input);
+      return [
+        unrunMessageFrame(
+          host.sessionId,
+          { uuid: input, error: `The message was ${status} before a turn ran it.` },
+          { uuid: host.nextUuid() },
+        ),
+      ];
+    default:
+      return [];
+  }
+}
+
+function handleTurnOpenedFact(
+  host: DesktopFactHost,
+  fact: Extract<CoreFact, { readonly name: "turnOpened" }>,
+): string[] {
+  const { turn, opener } = fact.payload;
+  host.activeTurn = { turn, opener };
+  host.isToolCut = false;
+  const running = sessionStateFrame(host.sessionId, "running", { uuid: host.nextUuid() });
+  const pending = host.pendingInputs.get(opener ?? "");
+  if (pending === undefined) {
+    return [running];
+  }
+  pending.isInTurn = true;
+  return [...echoOf(host, pending), running, ...lifecycleOf(host, pending, "started")];
+}
+
+function handleToolFact(
+  host: DesktopFactHost,
+  fact: Extract<CoreFact, { readonly name: "toolStarted" | "toolEnded" }>,
+): string[] {
+  const { call } = fact.payload;
+  if (fact.name === "toolStarted") {
+    host.openCalls.add(call);
+    const { tool: name, input } = fact.payload;
+    return [toolUseFrame(host.sessionId, { id: call, name, input: input ?? {} }, { uuid: host.nextUuid() })];
+  }
+  // A result for a call Desktop was never shown has nothing to belong to.
+  if (!host.openCalls.delete(call)) {
+    return [];
+  }
+  let text = fact.payload.output ?? "";
+  if (fact.payload.result === "lost") {
+    host.isToolCut = true;
+    text = CUT_CALL_TEXT;
+  }
+  const isError = fact.payload.result === "error";
+  return [toolResultFrame(host.sessionId, { call, text, isError }, { uuid: host.nextUuid() })];
+}
+
+/** What the model had said by the turn's end: its reply, or as much of one as a Stop let it write. */
+function saidIn({ status, reply, detail }: CorePayloads["turnEnded"]): string {
+  if (status === "interrupted") {
+    return detail ?? "";
+  }
+  if (status === "succeeded") {
+    return reply ?? "";
+  }
+  return "";
 }
 
 function handleTurnEndedFact(
@@ -48,8 +145,9 @@ function handleTurnEndedFact(
   fact: Extract<CoreFact, { readonly name: "turnEnded" }>,
 ): string[] {
   const frames: string[] = [];
-  if (fact.payload.status === "succeeded" && fact.payload.reply !== null && fact.payload.reply.length > 0) {
-    frames.push(assistantTextFrame(host.sessionId, fact.payload.reply, { uuid: host.nextUuid() }));
+  const said = saidIn(fact.payload);
+  if (said.length > 0) {
+    frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid() }));
   }
   frames.push(
     turnResultFrame({
@@ -58,12 +156,19 @@ function handleTurnEndedFact(
       userMessageUuid: fact.payload.opener ?? undefined,
       status: fact.payload.status,
       reply: fact.payload.reply,
+      detail: fact.payload.detail,
+      isToolCut: host.isToolCut,
       tokens: host.tokens,
       spendUsd: host.spendUsd,
       contextTokens: host.contextTokens,
     }),
   );
   host.activeTurn = undefined;
+  for (const [uuid, { isInTurn }] of host.pendingInputs) {
+    if (isInTurn) {
+      host.pendingInputs.delete(uuid);
+    }
+  }
   frames.push(sessionStateFrame(host.sessionId, "idle", { uuid: host.nextUuid() }));
   return frames;
 }
@@ -80,7 +185,12 @@ function handlePromptFact(
     fact.payload.call,
   ]);
   if (fact.name === "promptOpened") {
-    const { prompt, native, call, kind, tool, title, input, callFingerprint } = fact.payload;
+    const { prompt, native, call, kind, tool, title, callFingerprint } = fact.payload;
+    const input = cardInputOf(fact.payload);
+    const frames: string[] = [];
+    if (host.openCards.size === 0) {
+      frames.push(sessionStateFrame(host.sessionId, "requires_action", { uuid: host.nextUuid() }));
+    }
     host.openCards.set(requestId, {
       prompt,
       native,
@@ -88,13 +198,11 @@ function handlePromptFact(
       kind,
       ...(tool !== undefined && { tool }),
       ...(title !== undefined && { title }),
-      ...(input !== undefined && { input }),
+      input,
       ...(callFingerprint !== undefined && { callFingerprint }),
     });
-    return [
-      canUseToolFrame({ requestId, toolUseId: call, kind, promptId: prompt, tool, title, input }),
-      sessionStateFrame(host.sessionId, "requires_action", { uuid: host.nextUuid() }),
-    ];
+    frames.push(canUseToolFrame({ requestId, toolUseId: call, kind, tool, input }));
+    return frames;
   }
   const { outcome } = fact.payload;
   const wasOpen = host.openCards.delete(requestId);
@@ -154,8 +262,10 @@ function handleDesktopCoreFact(host: DesktopFactHost, fact: CoreFact): string[] 
     case "input":
       return handleInputFact(host, fact);
     case "turnOpened":
-      host.activeTurn = { turn: fact.payload.turn, opener: fact.payload.opener };
-      return [sessionStateFrame(host.sessionId, "running", { uuid: host.nextUuid() })];
+      return handleTurnOpenedFact(host, fact);
+    case "toolStarted":
+    case "toolEnded":
+      return handleToolFact(host, fact);
     case "turnEnded":
       return handleTurnEndedFact(host, fact);
     case "promptOpened":

@@ -84,7 +84,10 @@ test("desktopTranslator initializes and drives turns and mid-turn steers", async
   const openedOut = await session.onStream(
     factEvent(makeFact("f1", "turnOpened", { payload: { turn: "1:t1", opener: "u-1" } }), 1),
   );
-  expect(parseFrames(openedOut.frames)[0]?.state).toBe("running");
+  const openedFrames = parseFrames(openedOut.frames);
+  expect(openedFrames.map((frame) => frame.type)).toEqual(["user", "system", "command_lifecycle"]);
+  expect(openedFrames[0]?.isReplay).toBe(true);
+  expect(openedFrames[1]?.state).toBe("running");
 
   const e1 = await session.onStream(
     factEvent(
@@ -104,7 +107,7 @@ test("desktopTranslator initializes and drives turns and mid-turn steers", async
       SEQ_THREE,
     ),
   );
-  expect(parseFrames(e1.frames)[0]?.isReplay).toBe(true);
+  expect(e1.frames).toEqual([]);
   expect(parseFrames(e2.frames)[0]?.uuid).toBe("u-2");
   await session.close();
 });
@@ -148,17 +151,18 @@ test("desktopTranslator opens permission cards once and ignores duplicate late a
       SEQ_FOUR,
     ),
   );
-  expect(parseFrames(permOpen.frames).map((frame) => frame.type)).toEqual(["control_request", "system"]);
+  expect(parseFrames(permOpen.frames).map((frame) => frame.type)).toEqual(["system", "control_request"]);
 
   const answer = (requestId: unknown): string =>
     JSON.stringify({
       type: "control_response",
       response: wireObject([
+        ["subtype", "success"],
         ["request_id", requestId],
         ["response", { behavior: "allow" }],
       ]),
     });
-  const oldId = parseFrames(permOpen.frames)[0]?.request_id;
+  const oldId = parseFrames(permOpen.frames)[1]?.request_id;
   const cancelled = await session.replace(2, DESKTOP_FULL_CATALOG);
   expect(parseFrames(cancelled.frames)[0]?.request_id).toBe(oldId);
   const reopened = await session.onStream(
@@ -177,7 +181,7 @@ test("desktopTranslator opens permission cards once and ignores duplicate late a
       SEQ_FIVE,
     ),
   );
-  const currentId = parseFrames(reopened.frames)[0]?.request_id;
+  const currentId = parseFrames(reopened.frames)[1]?.request_id;
   expect(currentId).not.toBe(oldId);
   expect((await session.onClient(answer(oldId))).actions).toEqual([]);
   const answerLine = answer(currentId);
