@@ -20,7 +20,9 @@ type SendNowRows = readonly (readonly [SendNowPair, SendNowDecision])[];
 interface PressQueue {
   readonly queue: readonly (string | { readonly control: string })[];
   readonly taken: string | undefined;
+  /** The messages a Stop reached, and those being withdrawn. */
   readonly stopped: readonly string[];
+  readonly withdrawn: readonly string[];
 }
 
 export type { PressQueue, SendNowDecision, SendNowPair, SendNowPhase, SendNowPosition, SendNowRows };
