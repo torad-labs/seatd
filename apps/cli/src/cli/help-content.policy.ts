@@ -2,6 +2,7 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_SUMMARIES } from "./done-help.policy.ts";
 import { SIGNAL_NOTE, SIGNAL_SUMMARY } from "./signal-help.policy.ts";
+import { SUBSCRIBE_NOTE } from "./subscribe-help.policy.ts";
 import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
 import { WAIT_NOTE } from "./wait-help.policy.ts";
 
@@ -74,7 +75,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   resolve: "find the seat running a session",
   readScreen: "print a seat's current screen",
   capture: "print scrollback and screen text",
-  subscribe: "stream a seat's events",
+  subscribe: "stream seat or memory events",
   wait: "wait for idle, exit or a free slot",
   sendKey: "type one key, then Enter",
   sendKeys: "type keys in order",
@@ -137,6 +138,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",
+  subscribe: SUBSCRIBE_NOTE,
   wait: WAIT_NOTE,
   waitFor: "wait-for waits on a channel another caller signals. To wait for a seat to go idle, use wait.",
   sendKey: "send-key types one key and then Enter. For keys with nothing after them, use send-keys.",

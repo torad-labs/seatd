@@ -136,6 +136,7 @@ describe("the verbs the table names", () => {
       "deliveryStatus",
       "waitFor",
       "waitCapacity",
+      "waitMemory",
     ]);
   });
 });

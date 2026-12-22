@@ -7,6 +7,7 @@ import { declarationsVerbs } from "#features/declarations/declarations-verbs.han
 import { doneVerbs } from "#features/done/done-verbs.handler.ts";
 import { groupsVerbs } from "#features/groups/groups-verbs.handler.ts";
 import { harnessProfilesCheckVerbs } from "#features/harnesses/harness-profiles-check-verbs.handler.ts";
+import { hostMemoryVerbs } from "#features/host-memory/host-memory-verbs.handler.ts";
 import { inboxStoreVerbs } from "#features/messaging/inbox-store-verbs.handler.ts";
 import { messagingVerbs } from "#features/messaging/messaging-verbs.handler.ts";
 import { namesVerbs } from "#features/names/names-verbs.handler.ts";
@@ -64,6 +65,7 @@ const CORE_VERB_BLOCKS: readonly VerbBlock[] = [
   doneVerbs,
   capacityVerbs,
   buildsVerbs,
+  hostMemoryVerbs,
 ];
 
 function mergeVerbBlocks(services: FeatureServices, blocks: readonly VerbBlock[]): Partial<CoreVerbHandlers> {

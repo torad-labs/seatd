@@ -1,4 +1,3 @@
-import type { ClientFailure } from "@seatd/client/client-failure";
 import type { ClientEvent } from "@seatd/client/seatd-client";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { SeatSilenceMessage } from "@seatd/protocol/messages.types";
@@ -7,13 +6,14 @@ import {
   writeSubscribeEventsFilter,
 } from "@seatd/protocol/subscribe-events-filter";
 import type { SubscribeEventsArguments } from "@seatd/protocol/verb-subscribe-events";
-import type { Output, OutWrite } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
-import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
+import { EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 import { type Printable, reportFailure, reportSuccess, viewOf } from "../cli/report.service.ts";
-import { plainText, toned } from "../style/paint.policy.ts";
+import { toned } from "../style/paint.policy.ts";
 import type { Tone } from "../style/rich-line.types.ts";
+import { endedBy, type PrintingEnd, printEventLine, streamEndFailure } from "./event-stream.service.ts";
+import { subscribeMemory } from "./subscribe-memory.handler.ts";
 
 /** The event's name as the wire spells it: a kind this build knows, or the name a newer daemon gave it. */
 function eventNameOf(event: ClientEvent): string {
@@ -169,32 +169,6 @@ function scopedEventLine(event: ClientEvent, isJson: boolean): Printable {
   return [toned(tone, name), " ", event.seat, suffix];
 }
 
-function printEventLine(output: Output, line: Printable): Promise<OutWrite> {
-  if (typeof line !== "string" && output.writeOutLine !== undefined) {
-    return output.writeOutLine(line);
-  }
-  const text = plainText([line].flat());
-  if (output.writeOut === undefined) {
-    output.out(text);
-    return Promise.resolve("written");
-  }
-  return output.writeOut(text);
-}
-
-function streamEndFailure(label: string, failure: ClientFailure | undefined): CliFailure {
-  if (failure === undefined) {
-    return {
-      exitCode: EXIT_CODE.refused,
-      error: "UNREACHABLE",
-      reason: `the events of ${label} stopped: the connection ended`,
-    };
-  }
-  const ended = failureOf(failure);
-  return { ...ended, reason: `the events of ${label} stopped: ${ended.reason}` };
-}
-
-type PrintingEnd = "readerGone" | "eventsStopped";
-
 async function printEvents(context: CommandContext, isScoped: boolean): Promise<PrintingEnd> {
   const { client, report } = context;
   for await (const event of client.events()) {
@@ -212,20 +186,8 @@ async function printEvents(context: CommandContext, isScoped: boolean): Promise<
   return "eventsStopped";
 }
 
-function endingOf(
-  command: CommandOf<"subscribe">,
-  context: CommandContext,
-  isScoped: boolean,
-): Promise<PrintingEnd | "callerGone"> {
-  const printing = printEvents(context, isScoped);
-  if (!command.isUntilStdinCloses) {
-    return printing;
-  }
-  return Promise.race([printing, context.environment.readStdin().then((): "callerGone" => "callerGone")]);
-}
-
 function scopedRequestOf(
-  target: Exclude<CommandOf<"subscribe">["target"], { readonly kind: "seat" }>,
+  target: Extract<CommandOf<"subscribe">["target"], { readonly kind: "group" | "all" }>,
 ): SubscribeEventsArguments {
   const narrowed = { ...(target.filter !== undefined && { filter: target.filter }) };
   if (target.kind === "group") {
@@ -257,6 +219,9 @@ export async function subscribeCommand(
   context: CommandContext,
 ): Promise<number> {
   const { client, report } = context;
+  if (command.target.kind === "memory") {
+    return await subscribeMemory(command.target, { context, isUntilStdinCloses: command.isUntilStdinCloses });
+  }
   if (command.target.kind === "seat") {
     let options: { readonly silentForMs: number } | undefined;
     if (command.silentForMs !== undefined) {
@@ -268,7 +233,10 @@ export async function subscribeCommand(
     }
     const { seat } = accepted.value;
     reportSuccess(report, viewOf({ wire: { seat, subscribed: true }, out: [`subscribed to ${seat}`] }));
-    const ending = await endingOf(command, context, false);
+    const ending = await endedBy(printEvents(context, false), {
+      context,
+      isUntilStdinCloses: command.isUntilStdinCloses,
+    });
     if (ending === "eventsStopped") {
       return reportFailure(report, { failure: streamEndFailure(seat, client.failure) });
     }
@@ -288,7 +256,10 @@ export async function subscribeCommand(
   }
   wire = { ...wire, ...writeSubscribeEventsFilter(ack.filter) };
   reportSuccess(report, viewOf({ wire, out: [`subscribed to ${label}${filterLabelOf(ack.filter)}`] }));
-  const ending = await endingOf(command, context, true);
+  const ending = await endedBy(printEvents(context, true), {
+    context,
+    isUntilStdinCloses: command.isUntilStdinCloses,
+  });
   if (ending === "eventsStopped") {
     return reportFailure(report, { failure: streamEndFailure(label, client.failure) });
   }

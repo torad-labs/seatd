@@ -20,6 +20,7 @@ import type { DoneService } from "#features/done/done.service.ts";
 import type { EventService } from "#features/events/events.service.ts";
 import type { GroupsService } from "#features/groups/groups.service.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
+import type { HostMemoryService } from "#features/host-memory/host-memory.service.ts";
 import type {
   SendFailure,
   SendReceipt,
@@ -280,6 +281,8 @@ export interface FeatureServices extends Pick<MessagingVerbPorts, "managedMessag
   readonly knownSeats: ServerKnownSeats;
   /** The daemon's named channels, which `waitFor` waits on and `signalChannel` signals. */
   readonly channels: ChannelService;
+  /** The host's available memory, which `waitMemory` waits on. */
+  readonly hostMemory: HostMemoryService;
   /** Seat groups' slices: their caps, their use and their seats (28-seat-groups.md). */
   readonly groups: GroupsService;
   /** The sessions whose first matching launch runs in bypass (32-pipe-seats.md section 3). */

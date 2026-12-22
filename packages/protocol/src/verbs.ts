@@ -12,6 +12,7 @@ import { GROUP_SET_VERB, GROUP_STATUS_VERB } from "./verb-group.ts";
 import { HARNESS_PROFILES_CHECK_VERB } from "./verb-harness-profiles-check.ts";
 import { INBOX_STORE_VERBS } from "./verb-inbox-status.ts";
 import { KILL_EPISODE_VERB } from "./verb-kill-episode.ts";
+import { MEMORY_WAIT_VERB } from "./verb-memory-wait.ts";
 import { LOG_OUTPUT_VERB } from "./verb-output-log.ts";
 import { PIPE_RUNTIME_VERBS } from "./verb-pipe-control.ts";
 import { PIPE_MODEL_SWITCHES_VERB } from "./verb-pipe-model-switches.ts";
@@ -273,6 +274,7 @@ export const VERB_TABLE: VerbTable = {
   waitCapacity: CAPACITY_WAIT_VERB,
   builds: BUILDS_VERB,
   subscribeEvents: SUBSCRIBE_EVENTS_VERB,
+  waitMemory: MEMORY_WAIT_VERB,
 };
 /** Whether `value` is a verb name: the one test of the table's keys. */
 export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VERB_TABLE, value);
