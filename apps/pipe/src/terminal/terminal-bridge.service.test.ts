@@ -98,15 +98,19 @@ test("a turn is told when the transcript shows it, and its reply when the transc
   expect(session.verdict()).toMatchObject({ ok: true });
 });
 
-const IDEA = { at: 1, text: "my own idea" };
+const IDEA = { at: "r:1", text: "my own idea" };
 
 test("what a person typed is a contributor nobody authorized, and a steer sent here is the steer", async () => {
   const session = await new Session().start();
   await session.input("a", "go");
   await session.input("b", "mind   the tests");
-  session.daemon.turns.set("m-b", { ...RUNNING, at: 2, isOpener: false });
+  session.daemon.turns.set("m-b", { ...RUNNING, at: "r:2", isOpener: false });
   await session.see("a", { others: [IDEA] });
-  await session.see("a", { state: "ended", reply: "ok", others: [IDEA, { at: 2, text: "mind the tests" }] });
+  await session.see("a", {
+    state: "ended",
+    reply: "ok",
+    others: [IDEA, { at: "r:2", text: "mind the tests" }],
+  });
   expect(session.end()?.contributors).toEqual(["person:1:1", "b"]);
   expect(session.verdict()).toMatchObject({ ok: true });
 });
@@ -116,9 +120,9 @@ test("a person's words that hold a steer are the person's, and the steer goes on
   await session.input("a", "go");
   await session.input("b", "check logs");
   session.daemon.turns.set("m-b", { ...WAITING, state: "queued" });
-  await session.see("a", { state: "ended", reply: "ok", others: [{ at: 1, text: "check logs later" }] });
+  await session.see("a", { state: "ended", reply: "ok", others: [{ at: "r:1", text: "check logs later" }] });
   expect(session.end()?.contributors).toEqual(["person:1:1"]);
-  await session.see("b", { state: "ended", at: 2, reply: "checked" });
+  await session.see("b", { state: "ended", at: "r:2", reply: "checked" });
   expect(session.end()).toMatchObject({ opener: "b", contributors: [], reply: "checked" });
   expect(session.verdict()).toMatchObject({ ok: true });
 });
@@ -127,10 +131,10 @@ test("a turn is not told while a steer that was typed could be what was said in 
   const session = await new Session().start();
   await session.input("a", "go");
   await session.input("b", "check logs");
-  const turn = { state: "ended", reply: "ok", others: [{ at: 1, text: "check logs please" }] } as const;
+  const turn = { state: "ended", reply: "ok", others: [{ at: "r:1", text: "check logs please" }] } as const;
   await session.see("a", turn);
   expect(session.end()).toBeUndefined();
-  session.daemon.turns.set("m-b", { ...RUNNING, at: 1, isOpener: false });
+  session.daemon.turns.set("m-b", { ...RUNNING, at: "r:1", isOpener: false });
   await session.see("a", turn);
   // The word somebody added to it is somebody's.
   expect(session.end()?.contributors).toEqual(["b", "person:1:1"]);
@@ -160,9 +164,15 @@ test("a program that dies in a turn ends the session, with what its transcript s
     timer: AT_ONCE,
     say: (event: TerminalEvent) => told.push(event),
   });
-  daemon.turns.set("m-a", { ...WAITING, state: "ended", at: 1, isOpener: true, reply: "done" });
-  daemon.turns.set("m-b", { ...WAITING, state: "running", at: 2, isOpener: true, reply: "half" });
-  for (const id of ["a", "b", "c"]) {
+  daemon.turns.set("m-a", { ...WAITING, state: "ended", at: "r:1", isOpener: true, reply: "done" });
+  const second = { ...WAITING, at: "r:2", isOpener: true, reply: "half" };
+  daemon.turns.set("m-b", { ...second, state: "running" });
+  // Written as the program left, so only a look after that can find it.
+  daemon.onGone = (): void => {
+    daemon.turns.set("m-b", { ...second, state: "ended", reply: "whole" });
+    daemon.turns.set("m-c", { ...WAITING, state: "running", at: "r:3", isOpener: true, reply: "part" });
+  };
+  for (const id of ["a", "b", "c", "d"]) {
     await bridge.send({ id, text: `say ${id}` });
   }
   await bridge.follow();
@@ -170,8 +180,10 @@ test("a program that dies in a turn ends the session, with what its transcript s
     { event: "entered", input: "a" },
     { event: "ended", reply: "done" },
     { event: "entered", input: "b" },
+    { event: "ended", reply: "whole" },
+    { event: "entered", input: "c" },
     { event: "ended", reply: null },
-    { event: "uncertain", input: "c" },
+    { event: "uncertain", input: "d" },
   ]);
 });
 

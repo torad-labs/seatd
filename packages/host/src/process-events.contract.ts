@@ -84,9 +84,10 @@ function boundaryTests(open: () => ProcessEvents): void {
     const below: ProcessEvent[] = [];
     const all: ProcessEvent[] = [];
     events.follow(quiet.pid, (event) => below.push(event));
-    const stop = events.follow(process.pid, (event) => all.push(event));
+    const { isWhole, stop } = events.follow(process.pid, (event) => all.push(event));
     const other = Bun.spawn(["sleep", "600"]);
     await told(all, (heard) => startOf(heard, other.pid) !== undefined);
+    expect(isWhole).toBe(true);
     stop();
     const count = all.length;
     other.kill("SIGKILL");

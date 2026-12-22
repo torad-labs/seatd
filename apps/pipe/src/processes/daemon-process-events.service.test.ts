@@ -50,7 +50,10 @@ class Answers {
   };
 }
 
-async function open(answers: Answers): Promise<ProcessEvents> {
+async function open(
+  answers: Answers,
+  options: { timer?: PipeTimer; failed?(error: unknown): void } = {},
+): Promise<ProcessEvents> {
   const events = await daemonProcessEvents({
     ask: answers.ask,
     root: LAUNCHER,
@@ -59,6 +62,7 @@ async function open(answers: Answers): Promise<ProcessEvents> {
     failed: (error: unknown): void => {
       throw error;
     },
+    ...options,
   });
   if (events === undefined) {
     throw new Error("the daemon told nothing");
@@ -135,6 +139,36 @@ test("a process on a later page of what a new watch found has not ended", async 
   events.follow(PROGRAM, (event) => heard.push(event));
   await answers.spent;
   expect(told(heard)).toEqual([`started ${HELPER}`, `started ${TOOL}`, `exited ${TOOL}`, `exited ${HELPER}`]);
+  events.close();
+});
+
+test("the pages of what a watch found are asked for at once, before a program that ends could cut them off", async () => {
+  const page = { watch: "a", there: 2, coverage: "complete" } as const;
+  const answers = new Answers([
+    { ...page, next: 1, events: [started(PROGRAM, LAUNCHER)] },
+    { ...page, next: 2, events: [started(HELPER, PROGRAM)] },
+  ]);
+  const never: PipeTimer = { ...AT_ONCE, after: () => () => undefined };
+  const events = await open(answers, { timer: never });
+  const heard: ProcessEvent[] = [];
+  events.follow(PROGRAM, (event) => heard.push(event));
+  await Bun.sleep(1);
+  expect(told(heard)).toEqual([`started ${HELPER}`]);
+  expect(answers.asked).toHaveLength(2);
+  events.close();
+});
+
+test("a daemon that no longer hears of processes ends the watch, and no process with it", async () => {
+  const answers = new Answers([
+    reply("a", [started(PROGRAM, LAUNCHER), started(HELPER, PROGRAM)]),
+    { watch: "", next: 0, there: 0, coverage: "none", events: [] },
+  ]);
+  const failed = Promise.withResolvers<unknown>();
+  const events = await open(answers, { failed: failed.resolve });
+  const heard: ProcessEvent[] = [];
+  events.follow(PROGRAM, (event) => heard.push(event));
+  expect(String(await failed.promise)).toContain("no processes");
+  expect(told(heard)).toEqual([`started ${HELPER}`]);
   events.close();
 });
 

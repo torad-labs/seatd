@@ -1,5 +1,6 @@
 import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
+import type { ProcessSpec, SeatLauncher, SeatProcess } from "#features/seats/seat-launcher.port.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { Registration } from "./managed.port.ts";
 import type { ManagedDeps } from "./task-store.port.ts";
@@ -37,9 +38,44 @@ async function endTerminal(
   if (seats.summary(terminal)?.launch?.requester !== `seat:${seat}`) {
     return true;
   }
-  await seats.kill(terminal);
-  const left = seats.summary(terminal);
-  return left === undefined || (left.hasExited && left.scope === undefined);
+  const isGone = (): boolean => {
+    const left = seats.summary(terminal);
+    return left === undefined || (left.hasExited && left.scope === undefined);
+  };
+  if (!isGone()) {
+    await seats.kill(terminal);
+  }
+  return isGone();
+}
+
+async function endWith(
+  deps: ManagedDeps,
+  record: Registration,
+  launcher: Pick<SeatProcess, "pid" | "exited">,
+): Promise<void> {
+  await launcher.exited;
+  // A daemon that closes lets go of a launcher that goes on running.
+  if (deps.io.facts.identity(launcher.pid).kind === "absent") {
+    await endTerminal(deps, record);
+  }
+}
+
+/** `launcher`, for a session whose terminal is to end as soon as the launcher has, however that ended. */
+function endingTerminal(deps: ManagedDeps, record: Registration, launcher: SeatLauncher): SeatLauncher {
+  return {
+    async spawn(spec: ProcessSpec): ReturnType<SeatLauncher["spawn"]> {
+      const started = await launcher.spawn(spec);
+      if (started.ok) {
+        endWith(deps, record, started.value).catch((error: unknown) =>
+          deps.io.logger.warn("managed terminal not ended with its launcher", {
+            seat: record.seat,
+            kind: typeof error,
+          }),
+        );
+      }
+      return started;
+    },
+  };
 }
 
 const UNREAD: TerminalTurnReading = {
@@ -105,4 +141,4 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   return { ...UNREAD, ...turn };
 }
 
-export { endTerminal, terminalTurn };
+export { endingTerminal, endTerminal, terminalTurn };

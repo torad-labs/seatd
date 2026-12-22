@@ -1,5 +1,5 @@
 import { closeSync } from "node:fs";
-import type { ProcessEvent, ProcessEvents } from "../process-events.port.ts";
+import type { Following, ProcessEvent, ProcessEvents } from "../process-events.port.ts";
 import type { ProcessFacts } from "../process-facts.port.ts";
 import { ProcessFollowers } from "../process-followers.ts";
 import { keventAdd, keventRead, kqueue } from "./libsystem.ts";
@@ -83,11 +83,11 @@ class KqueueListener implements ProcessEvents {
     }
   }
 
-  follow(root: number, hear: (event: ProcessEvent) => void): () => void {
-    const stop = this.#followers.follow(root, hear);
+  follow(root: number, hear: (event: ProcessEvent) => void): Following {
+    const { isWhole, stop: stopFollowing } = this.#followers.follow(root, hear);
     this.#look(root);
-    return (): void => {
-      stop();
+    const stop = (): void => {
+      stopFollowing();
       // The kernel goes on telling of them until they end, which nobody hears.
       for (const pid of this.#asked) {
         if (!this.#followers.isFollowed(pid)) {
@@ -95,6 +95,7 @@ class KqueueListener implements ProcessEvents {
         }
       }
     };
+    return { isWhole, stop };
   }
 
   close(): void {

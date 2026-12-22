@@ -50,7 +50,7 @@ class ProcessRecorder {
     this.#run = run;
     this.#root = root;
     this.#events = events;
-    this.#stop = events.follow(root, (event) => this.#hear(event));
+    this.#stop = events.follow(root, (event) => this.#hear(event)).stop;
     this.#cancelMeasure = run.timer.after(FIRST_MEASURED_MS, () => this.#measure());
   }
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
+import type { Following, ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { PROCESS_EVENTS_VERB, readProcessEventsReply } from "@seatd/protocol/process-events";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
@@ -19,16 +19,19 @@ class ScriptedEvents implements ProcessEvents {
   readonly coverage = "complete";
   readonly followed = new Map<number, (event: ProcessEvent) => void>();
   there: readonly number[] = [];
+  isWhole = true;
   isClosed = false;
 
-  follow(root: number, hear: (event: ProcessEvent) => void): () => void {
+  follow(root: number, hear: (event: ProcessEvent) => void): Following {
     this.followed.set(root, hear);
     for (const pid of this.there) {
       hear({ kind: "started", pid, parent: root, command: "sh", workDir: "/" });
     }
-    return (): void => {
+    const { isWhole } = this;
+    const stop = (): void => {
       this.followed.delete(root);
     };
+    return { isWhole, stop };
   }
 
   start(pid: number): void {
@@ -148,6 +151,14 @@ test("nobody is followed for a launcher that no longer asks, nor after the daemo
 
 test("a host that tells nothing is said to", async () => {
   expect(await scene(undefined).read()).toEqual({ watch: "", next: 0, there: 0, coverage: "none", pids: [] });
+});
+
+test("what runs there but could not be read is not said to be nothing", async () => {
+  const host = new ScriptedEvents();
+  host.isWhole = false;
+  const { read } = scene(host);
+  expect(await read({ watch: "of-the-last-daemon", after: NEXT })).toMatchObject({ coverage: "none" });
+  expect(host.followed.size).toBe(0);
 });
 
 test("a request names a process, and a place only in a watch it names", () => {

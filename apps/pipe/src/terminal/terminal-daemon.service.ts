@@ -30,7 +30,8 @@ function answerOf<Value, Read>(
 /** The daemon over the shared client, connected again whenever the connection is gone. */
 class ConnectedTerminal implements TerminalDaemon {
   readonly #connect: Connect;
-  readonly #seat: string;
+  /** The terminal's seat: by its name until it has started, and then by that run of it, which no other has. */
+  #seat: string;
   #client: SeatdClient | undefined;
   /** The one connection being made, for everybody who asks meanwhile. */
   #connecting: ReturnType<Connect> | undefined;
@@ -43,18 +44,20 @@ class ConnectedTerminal implements TerminalDaemon {
   }
 
   async #connected(): ReturnType<Connect> {
-    const connected = await this.#connect().finally(() => {
-      this.#connecting = undefined;
-    });
-    if (!connected.ok) {
+    try {
+      const connected = await this.#connect();
+      if (!connected.ok) {
+        return connected;
+      }
+      if (this.#isStopped) {
+        connected.value.close();
+        return err({ reason: "the terminal has been stopped" });
+      }
+      this.#client = connected.value;
       return connected;
+    } finally {
+      this.#connecting = undefined;
     }
-    if (this.#isStopped) {
-      connected.value.close();
-      return err({ reason: "the terminal has been stopped" });
-    }
-    this.#client = connected.value;
-    return connected;
   }
 
   async #with<Value>(call: (client: SeatdClient) => Promise<Answer<Value>>): Promise<Answer<Value>> {
@@ -72,7 +75,8 @@ class ConnectedTerminal implements TerminalDaemon {
     return await call(client);
   }
 
-  start(program: TerminalProgram): Promise<Answer<undefined>> {
+  /** Starts it, and answers what it is known by from then on. */
+  start(program: TerminalProgram): Promise<Answer<string>> {
     const [provider, ...extraArgs] = program.argv;
     return this.#with(async (client) => {
       const spawned = await client.spawn({
@@ -82,7 +86,11 @@ class ConnectedTerminal implements TerminalDaemon {
         workDir: program.cwd,
         env: program.env,
       });
-      return answerOf(spawned, () => undefined);
+      const started = answerOf(spawned, ({ episode }) => episode ?? program.seat);
+      if (started.kind === "answered") {
+        this.#seat = started.value;
+      }
+      return started;
     });
   }
 

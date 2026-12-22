@@ -14,6 +14,8 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import type { ExtensionCall, ExtensionWaits, VerbExtension } from "#server/verb-extension.port.ts";
 import { ProcessWatch } from "./process-watch.service.ts";
 
+/** What is told of a host that says nothing, or of a tree it could not read: nothing, and not that it is empty. */
+const NOTHING: ProcessEventsReply = { watch: "", next: 0, there: 0, coverage: "none", events: [] };
 /** A watch nobody has read for this long belongs to a launcher that is gone. */
 const UNREAD_MS = 120_000;
 
@@ -76,11 +78,18 @@ class ProcessWatches {
     }
   }
 
-  #begin(source: ProcessEvents, root: number): Followed {
+  /** Undefined when what runs there now could not be read. */
+  #begin(source: ProcessEvents, root: number): Followed | undefined {
     this.#forget(root);
     const { ids, clock } = this.#deps;
     const watch = new ProcessWatch(ids.uuid());
-    const stop = source.follow(root, (event: ProcessEvent) => watch.add({ ...event, at: clock.now() }));
+    const { isWhole, stop } = source.follow(root, (event: ProcessEvent) =>
+      watch.add({ ...event, at: clock.now() }),
+    );
+    if (!isWhole) {
+      stop();
+      return undefined;
+    }
     watch.begun();
     const followed: Followed = { watch, stop, expiry: undefined };
     this.#roots.set(root, followed);
@@ -88,7 +97,10 @@ class ProcessWatches {
   }
 
   /** The watch a caller goes on with, or a new one when what it asks for is not to be had. */
-  #found(source: ProcessEvents, request: ProcessEventsRequest): { followed: Followed; cursor: number } {
+  #found(
+    source: ProcessEvents,
+    request: ProcessEventsRequest,
+  ): { followed: Followed | undefined; cursor: number } {
     const { root, watch, after = 0 } = request;
     const followed = this.#roots.get(root);
     if (followed !== undefined && followed.watch.id === watch && followed.watch.after(after) !== undefined) {
@@ -100,9 +112,12 @@ class ProcessWatches {
   async read(request: ProcessEventsRequest, waits: ExtensionWaits): Promise<ProcessEventsReply> {
     const source = this.#source();
     if (source === undefined) {
-      return { watch: "", next: 0, there: 0, coverage: "none", events: [] };
+      return NOTHING;
     }
     const { followed, cursor } = this.#found(source, request);
+    if (followed === undefined) {
+      return NOTHING;
+    }
     const { watch } = followed;
     this.#keep(followed);
     // A new watch is answered at once, so its caller knows what there is before anything happens.

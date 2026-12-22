@@ -58,6 +58,9 @@ async function leftRunning(end: TerminalEnd = "ended", isNamedLast = false): Pro
       if (!(await terminate())) {
         return "refused";
       }
+      if (end === "refused") {
+        throw new Error("Codex ended nothing and was taken at its word that it had");
+      }
       notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "failed", exitCode: -1 } });
       await Bun.sleep(1);
       return end;

@@ -13,6 +13,8 @@ const MAX_DELAY_MS = 2_147_483_647;
 const DIAGNOSTIC_LIMIT = 1024;
 /** A program that answers line by line and then says nothing for this long is not waited for: its lines are taken. */
 const PAUSE_MS = 1000;
+/** The part of a short time that is kept for what follows the program. */
+const KEPT_OF = 4;
 const LF = 10;
 const SENSITIVE = /password|secret|token|authorization|bearer|credential|api[_-]?key|private key/iu;
 const SPACE = /\s+/gu;
@@ -85,12 +87,13 @@ async function answerOf(artifact: Artifact, request: unknown, options: Host): Pr
   const abort = (): void => reads.abort(new Error("workflow host interrupted"));
   options.signal.addEventListener("abort", abort, { once: true });
   let timer = setTimeout(abort, Math.min(remaining, MAX_DELAY_MS));
+  // What a program says must still be committed before the deadline, so time is kept for that however long it speaks.
+  const last = options.deadline - Math.min(remaining / KEPT_OF, PAUSE_MS);
   const heard = (chunk: Uint8Array): void => {
     if (options.heard !== undefined) {
       options.heard(chunk);
       clearTimeout(timer);
-      // Never all the time there is, since what it has said must still be committed before the deadline.
-      timer = setTimeout(abort, Math.min((options.deadline - Date.now()) / 2, PAUSE_MS));
+      timer = setTimeout(abort, Math.max(0, Math.min(last - Date.now(), PAUSE_MS)));
     }
   };
   try {

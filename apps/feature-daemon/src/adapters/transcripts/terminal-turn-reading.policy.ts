@@ -10,8 +10,8 @@ import {
   saidIn,
   type TerminalTurn,
 } from "./terminal-turn.policy.ts";
-import { normalizeTranscriptText } from "./transcript.policy.ts";
-import { extractAssistantText, extractUserText } from "./turn-extraction.policy.ts";
+import { isNewTurn, matchLine, type TurnQuery, turnQuery } from "./transcript-match.policy.ts";
+import { extractAssistantText } from "./turn-extraction.policy.ts";
 
 interface Own {
   readonly at: number;
@@ -27,22 +27,28 @@ interface Asked {
 
 /**
  * The turn an input is in, read line by line as the transcript grows, so that nothing is read twice. Its occurrences
- * are counted as its confirmation counted them (`transcript-scan.adapter.ts`).
+ * are counted by the rules its confirmation counted them by (`transcript-match.policy.ts`).
  */
 class TurnReading {
   readonly #asked: Asked;
+  readonly #query: TurnQuery;
   readonly #rules: TerminalTurnRules;
   readonly #before: RunningTurn;
   readonly #others: Said[] = [];
+  /** The occurrences counted so far, and once the input is found, the turns of the user's read since. */
   #seen = new Set<string>();
   #records = 0;
   #held = 0;
   #own: Own | undefined;
+  /** The occurrence is a note the program wrote to itself, or a helper's, so it says nothing of the input. */
+  #isNote: boolean;
   #reply: string | null = null;
   #end: { readonly isInterrupted: boolean } | undefined;
 
   constructor(asked: Asked, rules: TerminalTurnRules) {
     this.#asked = asked;
+    this.#query = turnQuery(asked.text);
+    this.#isNote = false;
     this.#rules = rules;
     this.#before = new RunningTurn(rules);
   }
@@ -61,14 +67,18 @@ class TurnReading {
 
   add(line: string): void {
     const record = recordOf(line);
-    if (record === undefined || this.#end !== undefined) {
+    if (record === undefined || this.#end !== undefined || this.#isNote) {
       return;
     }
     const at = this.#records;
     this.#records += 1;
     if (this.#own !== undefined) {
       this.#follow(record, at);
-    } else if (this.#isOwn(record)) {
+    } else if (this.#isOwn(line)) {
+      if (saidIn(record) === undefined) {
+        this.#isNote = true;
+        return;
+      }
       this.#own = { at, isOpener: this.#before.isUntold && record.type !== "attachment" };
       this.#seen = new Set();
       isCopy(record, this.#seen);
@@ -78,17 +88,19 @@ class TurnReading {
     }
   }
 
-  #isOwn(record: JsonRecord): boolean {
-    const user = extractUserText(record);
-    if (
-      user === undefined ||
-      !normalizeTranscriptText(user).includes(this.#asked.text) ||
-      isCopy(record, this.#seen)
-    ) {
+  #isOwn(line: string): boolean {
+    if (!isNewTurn(matchLine(line, this.#query), this.#seen)) {
       return false;
     }
     this.#held += 1;
     return this.#held === this.#asked.ordinal;
+  }
+
+  /** Whether the occurrence would be on `line`, which has no end yet and so has not been added. */
+  isDueOn(line: string): boolean {
+    return (
+      this.#held + 1 === this.#asked.ordinal && isNewTurn(matchLine(line, this.#query), new Set(this.#seen))
+    );
   }
 
   #follow(record: JsonRecord, at: number): void {

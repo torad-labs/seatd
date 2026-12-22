@@ -60,26 +60,36 @@ function familiesOf(host: Host, root: number): Family[] | undefined {
   return families;
 }
 
+/** What still runs of a family, and whether one of it ended so soon that what it had started cannot be known. */
+interface Left {
+  readonly members: readonly ExactProcess[];
+  readonly isUnseen: boolean;
+}
+
+/** What `member` has started; undefined when it ended meanwhile, so its number, and those below, may be another's. */
+function startedBy(host: Host, member: ExactProcess): ExactProcess[] | undefined {
+  const children = host.facts.children(member.pid);
+  if (children.kind !== "known") {
+    return undefined;
+  }
+  const lives = livesOf(host, children.value);
+  if (host.signals.presenceOf(member) === "gone") {
+    return undefined;
+  }
+  return lives;
+}
+
 /** Signals what still runs of `members`, with what it started since; answers all of them that are not gone yet. */
-function endLeft(host: Host, members: readonly ExactProcess[]): ExactProcess[] {
+function endLeft(host: Host, { members, isUnseen }: Left): Left {
   const left = members.filter((member) => host.signals.presenceOf(member) !== "gone");
-  const started = left.flatMap((member) => {
-    const children = host.facts.children(member.pid);
-    if (children.kind !== "known") {
-      return [];
-    }
-    const lives = livesOf(host, children.value);
-    // Had it ended before its children were read, its number could be another's by then, and so could they.
-    if (host.signals.presenceOf(member) === "gone") {
-      return [];
-    }
-    return lives;
-  });
-  const all = [...new Map([...left, ...started].map((member) => [member.pid, member])).values()];
+  const started = left.map((member) => startedBy(host, member));
+  const all = [
+    ...new Map([...left, ...started.flatMap((lives) => lives ?? [])].map((member) => [member.pid, member])),
+  ].map(([, member]) => member);
   for (const member of all) {
     host.signals.signal(member, END_SIGNAL);
   }
-  return all;
+  return { members: all, isUnseen: isUnseen || started.includes(undefined) };
 }
 
 /** Asks `read` until it answers something or the wait is over. */
@@ -114,15 +124,18 @@ async function endTerminal(
   if (family === undefined || another !== undefined) {
     return "unseen";
   }
-  let left = family.below;
+  let left: Left = { members: family.below, isUnseen: false };
   const isOver = await awaited(() => {
     left = endLeft(host, left);
-    return left.length === 0 || undefined;
+    return left.members.length === 0 || undefined;
   }, until);
-  if (isOver === true) {
-    return "ended";
+  if (isOver !== true) {
+    return "running";
   }
-  return "running";
+  if (left.isUnseen) {
+    return "unseen";
+  }
+  return "ended";
 }
 
 export { endTerminal };

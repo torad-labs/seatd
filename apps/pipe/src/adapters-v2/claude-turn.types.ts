@@ -9,7 +9,10 @@ interface ActiveTurn extends Reply {
   opener: string | null;
   contributors: string[];
   stops: string[];
+  /** Nobody can say that the result which ends it is its own. */
   isAmbiguous: boolean;
+  /** Another answer was given while it ran, so what was heard may be of either. */
+  isMixed: boolean;
 }
 /** Said before anything told which message it answers. */
 interface Unbound extends Reply {

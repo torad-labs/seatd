@@ -13,6 +13,9 @@ const ANSWER = {
     callFingerprint: { type: "string" },
   },
 } as const;
+const TEXT = { text: { type: "string" } } as const;
+/** An input for no turn in particular. */
+const INPUT = { type: "object", required: ["text"], properties: TEXT } as const;
 const STOP_TASK = "stop_task";
 const CATALOG: AdapterCatalog = {
   adapter: "claude-stream",
@@ -37,11 +40,7 @@ const CATALOG: AdapterCatalog = {
     usage: objectWith("quantity", "unit", "scope", "measurement", "mode", "provenance"),
   },
   actions: {
-    input: {
-      type: "object",
-      required: ["text"],
-      properties: { text: { type: "string" }, turn: { type: "string" } },
-    },
+    input: { ...INPUT, properties: { ...TEXT, turn: { type: "string" } } },
     question: {
       ...ANSWER,
       required: [...ANSWER.required, "answers"],
@@ -64,7 +63,7 @@ function catalogOf(adapter: string): AdapterCatalog {
   if (!QUEUES.has(adapter)) {
     return { ...CATALOG, adapter };
   }
-  return { ...CATALOG, adapter, actions: { ...CATALOG.actions, input: objectWith("text") } };
+  return { ...CATALOG, adapter, actions: { ...CATALOG.actions, input: INPUT } };
 }
 
-export { CATALOG, catalogOf };
+export { CATALOG, catalogOf, INPUT };

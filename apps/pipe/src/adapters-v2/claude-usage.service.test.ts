@@ -107,3 +107,27 @@ test("a result of no message in the open turn neither ends it nor is measured as
     [`${ended[0]?.id}`],
   ]);
 });
+
+test("words erased by another answer's tool are not a reply of nothing, and a result that says its own is one", async () => {
+  const said = (block: Readonly<Record<string, unknown>>): string =>
+    `${JSON.stringify({ type: "assistant", message: { content: [block] } })}\n`;
+  for (const [own, status, reply] of [
+    ["", "incomplete", null],
+    ["answer", "succeeded", "answer"],
+  ] as const) {
+    const { driver } = claudeStreamAdapter("owner");
+    await driver.initialize(1);
+    await driver.act({ generation: 1, id: "first", actor: "owner", name: "input", payload: { text: "go" } });
+    const last = JSON.stringify({ ...JSON.parse(result(LATER_USD)), result: own });
+    const { facts } = await driver.receive({
+      generation: 1,
+      chunk:
+        echoed("first") +
+        said({ type: "text", text: "answer" }) +
+        said({ type: "tool_use", id: "t", name: "Bash", input: {} }) +
+        owned(result(FIRST_USD), null) +
+        owned(last, "first"),
+    });
+    expect(facts.find((fact) => fact.name === "turnEnded")?.payload).toMatchObject({ status, reply });
+  }
+});

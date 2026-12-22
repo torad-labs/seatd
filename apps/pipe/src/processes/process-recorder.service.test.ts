@@ -63,9 +63,10 @@ function scene(): Scene {
     coverage: "complete",
     follow: (_root: number, hear: (event: ProcessEvent) => void) => {
       told = hear;
-      return (): void => {
+      const stop = (): void => {
         told = (): void => undefined;
       };
+      return { isWhole: true, stop };
     },
     close: (): void => undefined,
   };

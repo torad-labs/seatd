@@ -21,6 +21,10 @@ function output(text: string): PipeStreamV2Body {
   return { kind: "output", descriptor: "stdout", text };
 }
 
+function framesOf(bodies: readonly PipeStreamV2Body[]): PipeStreamV2Frame[] {
+  return bodies.map((body, index) => ({ v: 2, source: "s", child: 1, seq: index + 1, at: index, ...body }));
+}
+
 test("a recorded stop of a task is replayed, so what the program answered it is told again", async () => {
   const { driver } = claudeStreamAdapter(OWNER);
   await driver.initialize(1);
@@ -41,16 +45,23 @@ test("a recorded stop of a task is replayed, so what the program answered it is 
     output(refused),
     ...facts.map((fact) => factBodyFromAdapterFact(fact, 1)),
   ];
-  const frames = bodies.map(
-    (body, index): PipeStreamV2Frame => ({
-      v: 2,
-      source: "s",
-      child: 1,
-      seq: index + 1,
-      at: index,
-      ...body,
-    }),
-  );
-  const replayed = await new Replay(claudeStreamAdapter(OWNER), OWNER).replay(frames);
+  const replayed = await new Replay(claudeStreamAdapter(OWNER), OWNER).replay(framesOf(bodies));
   expect(replayed.map(({ name }) => name)).toEqual(["taskStarted", "taskStopRefused"]);
+});
+
+test("a steer its adapter cannot take was refused before it was sent, and is not sent when replayed", async () => {
+  const args = { text: "and this", turn: "1:turn:1" };
+  const text = `${JSON.stringify({ type: "assistant", message: { content: [] } })}\n`;
+  const { driver } = claudeStreamAdapter(OWNER, "codex");
+  await driver.initialize(1);
+  const { facts } = await driver.receive({ generation: 1, chunk: text });
+  const frames = framesOf([
+    output(text),
+    ...facts.map((fact) => factBodyFromAdapterFact(fact, 1)),
+    { kind: "action", ...STEP, sender: OWNER, actionId: "steer", action: "input", args, entity: args.turn },
+    { kind: "outcome", ...STEP, actionId: "steer", status: "uncertain", payload: { sender: OWNER } },
+    { kind: "outcome", ...STEP, actionId: "steer", status: "refused", payload: { sender: OWNER } },
+  ]);
+  const replayed = await new Replay(claudeStreamAdapter(OWNER, "codex"), OWNER).replay(frames);
+  expect(replayed.map(({ name }) => name)).toEqual(["turnOpened"]);
 });

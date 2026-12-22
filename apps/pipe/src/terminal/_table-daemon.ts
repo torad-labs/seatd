@@ -20,6 +20,8 @@ class TableDaemon implements TerminalDaemon {
   lost = 0;
   /** For how many more looks the program is still there. */
   leavesAfter = 0;
+  /** What happens as it leaves. */
+  onGone: (() => void) | undefined;
 
   #answer<Value>(answer: Answer<Value>): Promise<Answer<Value>> {
     if (this.lost > 0) {
@@ -39,6 +41,10 @@ class TableDaemon implements TerminalDaemon {
 
   isAlive(): Promise<Answer<boolean>> {
     this.leavesAfter -= Number(this.leavesAfter > 0);
+    if (this.leavesAfter === 0) {
+      this.onGone?.();
+      this.onGone = undefined;
+    }
     return this.#answer({ kind: "answered", value: this.leavesAfter > 0 });
   }
 

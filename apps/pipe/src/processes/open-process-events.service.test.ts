@@ -8,7 +8,7 @@ test("events that open only after the program was let go are closed and never us
   let isClosed = false;
   const own: ProcessEvents = {
     coverage: "complete",
-    follow: () => () => undefined,
+    follow: () => ({ isWhole: true, stop: () => undefined }),
     close: () => {
       isClosed = true;
     },

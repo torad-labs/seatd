@@ -9,6 +9,8 @@ const LIMIT_MS = 30_000;
 /** Long enough for the program to start on a busy machine, and what is left of it when it first answers. */
 const LATE_MS = 5000;
 const LEFT_MS = 900;
+const DRIP_MS = 150;
+const DRIPS = 40;
 const GOOD = 3;
 const BACKLOG = 300;
 /** Each state is within its own limit, and all of them together are more than one answer may hold. */
@@ -19,6 +21,7 @@ export function reduce({ state, frame }) {
   const count = Number(state ?? 0) + 1;
   if (typeof frame.payload?.until === "number") while (Date.now() < frame.payload.until) {}
   if (frame.payload?.does === "crash") throw new Error("no");
+  if (frame.payload?.does === "drip") Bun.sleepSync(${DRIP_MS});
   if (frame.payload?.does === "hang") while (true) {}
   if (frame.payload?.does === "lie") return { state: count, facts: [{ fact: "undeclared", payload: {} }] };
   return { state: count, facts: [{ fact: "counted", payload: { count } }] };
@@ -118,6 +121,19 @@ test("what was read just before the deadline is given while there is still time 
   );
   expect(steps).toHaveLength(1);
   expect(Date.now()).toBeLessThan(deadline);
+});
+
+test("a program that never stops answering is cut off in time to commit what it said", async () => {
+  const deadline = Date.now() + LATE_MS;
+  const frames = Array.from({ length: DRIPS }, (_, index) => frame(index + 1, "drip"));
+  const steps = await translate(
+    translators.get("reduce"),
+    { state: null, frames },
+    { root: place.path, deadline, signal: new AbortController().signal },
+  );
+  expect(steps.length).toBeGreaterThan(0);
+  expect(steps.length).toBeLessThan(DRIPS);
+  expect(deadline - Date.now()).toBeGreaterThan(LEFT_MS / 2);
 });
 
 test("the frame it fails at fails the reading only when it is the next one, live and recorded", async () => {

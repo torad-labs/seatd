@@ -5,7 +5,7 @@ import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { diffFrameStreams } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
-import { driverAction, targetOf } from "./pipe-driver-action.policy.ts";
+import { canJoin, driverAction, targetOf } from "./pipe-driver-action.policy.ts";
 
 function equal(
   expected: readonly unknown[],
@@ -65,7 +65,8 @@ class Replay {
       1,
       this.owner,
     );
-    if (request !== undefined) {
+    // One the live driver refused before its adapter was asked was never dispatched.
+    if (request !== undefined && canJoin(request, this.adapter.catalog)) {
       this.facts.push(...(await this.adapter.driver.act(request)).facts);
     }
   }

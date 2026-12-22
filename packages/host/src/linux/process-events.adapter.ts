@@ -1,5 +1,5 @@
 import { closeSync, readlinkSync } from "node:fs";
-import type { ProcessEvent, ProcessEvents } from "../process-events.port.ts";
+import type { Following, ProcessEvent, ProcessEvents } from "../process-events.port.ts";
 import type { ProcessFacts } from "../process-facts.port.ts";
 import { ProcessFollowers } from "../process-followers.ts";
 import { codeOf, isIgnorableProcError } from "./proc-root.ts";
@@ -118,7 +118,7 @@ class ConnectorListener implements ProcessEvents {
     }
   }
 
-  follow(root: number, hear: (event: ProcessEvent) => void): () => void {
+  follow(root: number, hear: (event: ProcessEvent) => void): Following {
     return this.#followers.follow(root, hear);
   }
 

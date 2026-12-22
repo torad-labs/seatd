@@ -1,6 +1,7 @@
 import { fstatSync } from "node:fs";
 import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
+import type { TerminalTurn } from "./terminal-turn.policy.ts";
 import { TurnReading } from "./terminal-turn-reading.policy.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 import { NEWLINE_BYTE, readRange, sameBytes, withDescriptor } from "./transcript-bytes.adapter.ts";
@@ -41,24 +42,39 @@ interface Followed {
   readonly mark: Uint8Array;
 }
 
+/** The turn with its records named so that no record of another transcript has the same name. */
+function marked(path: string, turn: TerminalTurn): Read {
+  const nameOf = (at: number): string => `${Bun.hash(path)}:${at}`;
+  return {
+    ...turn,
+    at: nameOf(turn.at),
+    others: turn.others.map(({ at, text }) => ({ at: nameOf(at), text })),
+  };
+}
+
 function isStillThere(descriptor: number, { offset, mark }: Followed): boolean {
   return sameBytes(readRange(descriptor, { from: offset - mark.length, to: offset }), mark);
 }
 
-/** Reads on from where a turn's transcript was left. A line still being written waits for its end. */
-function readOn(descriptor: number, followed: Followed, size: number): Followed {
+/** Reads on from where a turn's transcript was left. A line still being written waits for its end: it is the `tail`. */
+function readOn(
+  descriptor: number,
+  followed: Followed,
+  size: number,
+): { readonly followed: Followed; readonly tail: string } {
   const { offset, reading } = followed;
   const bytes = readRange(descriptor, { from: offset, to: size });
   const whole = bytes.subarray(0, bytes.lastIndexOf(NEWLINE_BYTE) + 1);
+  const tail = new TextDecoder().decode(bytes.subarray(whole.length));
   if (whole.length === 0) {
-    return followed;
+    return { followed, tail };
   }
   for (const line of new TextDecoder().decode(whole).split("\n")) {
     reading.add(line);
   }
   const end = offset + whole.length;
   const mark = readRange(descriptor, { from: Math.max(0, end - MARK_BYTES), to: end });
-  return { ...followed, offset: end, mark };
+  return { followed: { ...followed, offset: end, mark }, tail };
 }
 
 /**
@@ -97,17 +113,17 @@ class TerminalTurns {
         offset: 0,
         mark: new Uint8Array(0),
       };
-      const followed = readOn(descriptor, from, size);
+      const { followed, tail } = readOn(descriptor, from, size);
       const { turn } = followed.reading;
       this.#followed.delete(key);
-      const isUnfinished = turn === undefined && size > followed.offset;
+      const isUnfinished = turn === undefined && followed.reading.isDueOn(tail);
       if (turn?.state === "running" || isUnfinished) {
         this.#keep(key, followed);
       }
       if (isUnfinished) {
         return UNFINISHED;
       }
-      return turn;
+      return turn && marked(path, turn);
     });
   }
 

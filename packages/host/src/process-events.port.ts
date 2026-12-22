@@ -30,6 +30,13 @@ type ProcessEvent = {
     }
 );
 
+/** What `follow` began. */
+interface Following {
+  /** Whether all that already ran below the root could be read, so that a process not told of was not there. */
+  readonly isWhole: boolean;
+  stop(): void;
+}
+
 interface ProcessEvents {
   /**
    * `complete`: the host tells of every process, however short. `partial`: one that ends before it is looked for may
@@ -38,12 +45,12 @@ interface ProcessEvents {
   readonly coverage: "complete" | "partial";
   /**
    * Tells `hear` of every process that descends from `root` from now on, and first of those that already do. `root`
-   * itself is not told of. The function it returns stops that.
+   * itself is not told of.
    */
-  follow(root: number, hear: (event: ProcessEvent) => void): () => void;
+  follow(root: number, hear: (event: ProcessEvent) => void): Following;
   /** The caller waits for what has happened by now. Only a source that gathers events before it passes them on has it. */
   hurry?(): void;
   close(): void;
 }
 
-export type { ProcessEvent, ProcessEvents };
+export type { Following, ProcessEvent, ProcessEvents };

@@ -1,4 +1,4 @@
-import type { ProcessEvent } from "./process-events.port.ts";
+import type { Following, ProcessEvent } from "./process-events.port.ts";
 import type { ProcessFacts } from "./process-facts.port.ts";
 import type { ProcessStart } from "./process-start.ts";
 import { descendantsOf } from "./process-tree.ts";
@@ -70,10 +70,10 @@ class ProcessFollowers {
     return [...this.#members.keys()];
   }
 
-  follow(root: number, hear: Hear): () => void {
+  follow(root: number, hear: Hear): Following {
     this.#join(root, [hear]);
-    this.scan(root);
-    return (): void => {
+    const isWhole = this.scan(root);
+    const stop = (): void => {
       for (const [pid, { followers }] of this.#members) {
         followers.delete(hear);
         if (followers.size === 0) {
@@ -81,6 +81,7 @@ class ProcessFollowers {
         }
       }
     };
+    return { isWhole, stop };
   }
 
   started(parent: number, pid: number): void {
@@ -109,11 +110,11 @@ class ProcessFollowers {
     }
   }
 
-  /** Looks for what is below `pid` now, for whoever follows it. */
-  scan(pid: number): void {
+  /** Looks for what is below `pid` now, for whoever follows it. False when that could not be read. */
+  scan(pid: number): boolean {
     const below = descendantsOf(this.#facts, { root: pid, budget: { processes: MAX_PROCESSES } });
     if (below.kind !== "known") {
-      return;
+      return below.kind !== "unreadable";
     }
     // A parent comes before its children, so each has its followers by the time its children need them.
     for (const next of below.value) {
@@ -122,6 +123,7 @@ class ProcessFollowers {
         this.started(identity.value.parent, next);
       }
     }
+    return true;
   }
 
   /** After events were lost: who is gone is told of as gone, and who is new as started. */

@@ -1,4 +1,4 @@
-import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
+import type { Following, ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessEventsReply, ProcessEventsRequest, ToldProcess } from "@seatd/protocol/process-events";
 import { type LoopStep, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
@@ -127,7 +127,10 @@ class DaemonProcessEvents implements ProcessEvents {
 
   async listen(first: ProcessEventsReply): Promise<void> {
     await runUntilDone(first, async (last): Promise<LoopStep<ProcessEventsReply>> => {
-      await this.#pause(PAUSE_MS);
+      // What a new watch found is asked for page after page: the program may be about to end, and it needs them all.
+      if (this.#there === undefined) {
+        await this.#pause(PAUSE_MS);
+      }
       if (this.#closed.signal.aborted) {
         return { kind: "done" };
       }
@@ -135,6 +138,10 @@ class DaemonProcessEvents implements ProcessEvents {
       if (reply === undefined) {
         await this.#pause(RETRY_MS);
         return { kind: "continue", next: last };
+      }
+      if (reply.coverage === "none") {
+        // It cannot say what runs, which is not that nothing does.
+        throw new Error("the daemon that runs now hears of no processes");
       }
       this.#take(reply);
       return { kind: "continue", next: reply };
@@ -150,14 +157,17 @@ class DaemonProcessEvents implements ProcessEvents {
     return [...this.#known].map(([pid, known]): ProcessEvent => ({ kind: "started", pid, ...known }));
   }
 
-  follow(root: number, hear: Hear): () => void {
+  follow(root: number, hear: Hear): Following {
     const followed = new FollowedTree(root, hear);
     this.#followed.add(followed);
     for (const event of this.#since(root)) {
       followed.tell(event);
     }
-    return (): void => {
-      this.#followed.delete(followed);
+    return {
+      isWhole: true,
+      stop: (): void => {
+        this.#followed.delete(followed);
+      },
     };
   }
 

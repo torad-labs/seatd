@@ -19,7 +19,9 @@ import {
 class SeatMeter {
   readonly #catalog: AdapterCatalog;
   readonly #attempt: MutableAttempt = newAttempt({ attemptId: "seat", owner: "seat" });
+  /** The last total of the running count. A total of another scope begins the count again, and none goes back. */
   readonly #baselines = new Map<string, number>();
+  #scope: string | undefined;
   #generation = 0;
 
   constructor(catalog: AdapterCatalog) {
@@ -53,6 +55,11 @@ class SeatMeter {
     } else if (fact.name === "promptOpened" || fact.name === "promptSettled") {
       applyPrompt(this.#attempt, fact, at);
     } else if (fact.name === "usage") {
+      const { mode, scope } = fact.payload;
+      if (mode === "cumulative" && scope !== this.#scope) {
+        this.#scope = scope;
+        this.#baselines.clear();
+      }
       applyUsage(this.#attempt, fact, deltaOf(this.#baselines, fact, "observe-first"));
     }
   }

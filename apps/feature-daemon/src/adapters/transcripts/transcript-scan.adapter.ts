@@ -1,7 +1,5 @@
-import { hasNativePeerReceipt } from "./peer-receipt.policy.ts";
-import { normalizeTranscriptText } from "./transcript.policy.ts";
 import { type ByteRange, joinBytes, NEWLINE_BYTE, readRange } from "./transcript-bytes.adapter.ts";
-import { extractUserText, turnIdOf } from "./turn-extraction.policy.ts";
+import { isNewTurn, matchLine, type TurnQuery } from "./transcript-match.policy.ts";
 
 const KIBIBYTE = 1024;
 const MEBIBYTE: number = KIBIBYTE * KIBIBYTE;
@@ -10,11 +8,6 @@ const SCAN_CHUNK_BYTES: number = MEBIBYTE;
 const MAX_CARRIED_LINE_MIB = 16;
 /** Maximum carried bytes for an unterminated transcript line before skipping until the next newline. */
 const MAX_CARRIED_LINE_BYTES: number = MAX_CARRIED_LINE_MIB * MEBIBYTE;
-/** Characters JSON writes as themselves, never as an escape. */
-const LITERAL_RUN = /[A-Za-z0-9_.:-]{4,}/gu;
-/** Runs beyond the few longest add little to the cost of ruling a line out. */
-const MAX_LITERAL_RUNS = 6;
-
 const utf8 = new TextDecoder();
 
 /** A scan under way: the lines settled so far, and the bytes of a line the last chunk cut. */
@@ -24,61 +17,6 @@ interface ScanState {
   carried: Uint8Array[];
   carriedBytes: number;
   isDroppingOverlong: boolean;
-}
-
-/** A line that is a user turn holding the message, and the id that tells it from a copy of it, if it has one. */
-type TurnMatch = { readonly kind: "match"; readonly turnId: string | undefined } | { readonly kind: "none" };
-
-const NO_MATCH: TurnMatch = { kind: "none" };
-
-function matchUserTurn(line: string, query: TurnQuery): TurnMatch {
-  const trimmed = line.trim();
-  if (trimmed.length === 0) {
-    return NO_MATCH;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return NO_MATCH;
-    }
-    throw error;
-  }
-  if (query.nativeMessageId !== undefined) {
-    if (hasNativePeerReceipt(parsed, query.nativeMessageId)) {
-      return { kind: "match", turnId: `peer:${query.nativeMessageId}` };
-    }
-    return NO_MATCH;
-  }
-  const userText = extractUserText(parsed);
-  if (userText === undefined || !normalizeTranscriptText(userText).includes(query.normalized)) {
-    return NO_MATCH;
-  }
-  return { kind: "match", turnId: turnIdOf(parsed) };
-}
-
-/** The match for one line, parsed only when it holds every literal the query has beyond its anchor. */
-function matchLine(line: string, query: TurnQuery, others: readonly string[]): TurnMatch {
-  if (others.every((literal) => line.includes(literal))) {
-    return matchUserTurn(line, query);
-  }
-  return NO_MATCH;
-}
-
-/** Whether a match is a turn not counted yet. The id of one that is joins `counted`. */
-function isNewTurn(match: TurnMatch, counted: Set<string>): boolean {
-  if (match.kind !== "match") {
-    return false;
-  }
-  if (match.turnId === undefined) {
-    return true;
-  }
-  if (counted.has(match.turnId)) {
-    return false;
-  }
-  counted.add(match.turnId);
-  return true;
 }
 
 /**
@@ -127,9 +65,8 @@ function candidateLines(text: string, anchor: string | undefined): string[] {
  */
 function countMatchingLines(text: string, scope: CountOptions): number {
   const { query, counted } = scope;
-  const [anchor, ...others] = query.literals;
-  return candidateLines(text, anchor).filter((line) => isNewTurn(matchLine(line, query, others), counted))
-    .length;
+  const [anchor] = query.literals;
+  return candidateLines(text, anchor).filter((line) => isNewTurn(matchLine(line, query), counted)).length;
 }
 
 function resetCarried(state: ScanState, tail: Uint8Array | undefined): void {
@@ -194,17 +131,6 @@ function countUnterminated(carried: readonly Uint8Array[], scope: CountOptions):
   });
 }
 
-/**
- * What a user turn must hold for a message to match it. `literals` are runs of the message that JSON
- * writes as themselves, longest first, so a raw line that lacks any of them cannot hold the message
- * and is skipped without parsing. A message with no such run parses every line.
- */
-export interface TurnQuery {
-  readonly normalized: string;
-  readonly literals: readonly string[];
-  readonly nativeMessageId?: string | undefined;
-}
-
 /** The query a scan answers, and the ids of the matching turns it has already counted. */
 export interface CountOptions {
   readonly query: TurnQuery;
@@ -219,15 +145,6 @@ export interface RangeCount {
   readonly settledTo: number;
   /** A match on a final line that has no newline yet, which the harness may still be writing. */
   readonly unterminatedCount: number;
-}
-
-export function turnQuery(normalized: string, nativeMessageId?: string): TurnQuery {
-  if (nativeMessageId !== undefined) {
-    return { normalized: nativeMessageId, literals: [nativeMessageId], nativeMessageId };
-  }
-  const runs = new Set<string>(normalized.match(LITERAL_RUN) ?? []);
-  const literals = [...runs].sort((left, right) => right.length - left.length).slice(0, MAX_LITERAL_RUNS);
-  return { normalized, literals };
 }
 
 /**

@@ -98,6 +98,7 @@ class ClaudeStream implements Protocol {
       text: reply?.text ?? "",
       partial: reply?.partial ?? "",
       isAmbiguous: isAmbiguous || (reply !== undefined && opener !== null && !reply.candidates.has(opener)),
+      isMixed: false,
     };
     return fact;
   }
@@ -168,6 +169,8 @@ class ClaudeStream implements Protocol {
       let spent: ActiveTurn | undefined;
       if (typeof owner === "string" && active?.contributors.includes(owner) === true) {
         spent = active;
+      } else if (active !== undefined) {
+        active.isMixed = true;
       }
       return this.usage.of(read, spent);
     }

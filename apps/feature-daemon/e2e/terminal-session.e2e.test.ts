@@ -213,6 +213,14 @@ test(
       ({ kind, event }) => kind === "process" && event === "started",
     );
     process.kill(bridge?.pid ?? 0, "SIGKILL");
+    // Nobody has asked for the session to end yet.
+    const until = Date.now() + DEADLINE;
+    let isRunning = true;
+    while (isRunning && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      isRunning = unwrap(await host.list()).seats.some(({ hasExited }) => hasExited !== true);
+    }
+    expect(isRunning).toBe(false);
     await settle(host, row.episode);
     expect(unwrap(await host.list()).seats.map(({ seat }) => seat)).toEqual([]);
   },

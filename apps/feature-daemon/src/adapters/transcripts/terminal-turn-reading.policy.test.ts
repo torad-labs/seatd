@@ -1,23 +1,21 @@
 import { expect, test } from "bun:test";
+import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import type { TerminalTurn } from "./terminal-turn.policy.ts";
 import { TurnReading } from "./terminal-turn-reading.policy.ts";
 
 const THIRD = 3;
 const STOPPED = "[Request interrupted by user]";
-const CLAUDE: TerminalTurnRules = {
-  ended: [
-    { match: { type: "system", subtype: "turn_duration" }, isInterrupted: false },
-    { match: { type: "user", "message.content.0.text": STOPPED }, isInterrupted: true },
-  ],
-};
-const CODEX: TerminalTurnRules = {
-  opened: [{ match: { type: "turn_context" } }],
-  ended: [
-    { match: { type: "event_msg", "payload.type": "task_complete" }, isInterrupted: false },
-    { match: { type: "event_msg", "payload.type": "turn_aborted" }, isInterrupted: true },
-  ],
-};
+/** As the shipped profiles say it. */
+function rulesOf(program: "claude" | "codex"): TerminalTurnRules {
+  const rules = builtInProfileOf(program).terminalTurn;
+  if (rules === undefined) {
+    throw new Error(`the profile of ${program} does not say how a turn ends`);
+  }
+  return rules;
+}
+const CLAUDE = rulesOf("claude");
+const CODEX = rulesOf("codex");
 
 function said(text: string, extra: object = {}): string {
   return JSON.stringify({ type: "user", message: { role: "user", content: text }, ...extra });
@@ -77,6 +75,20 @@ test("a text sent twice is read at the occurrence it was confirmed on, and a cop
   expect(turnOf(twice, "continue")).toMatchObject({ at: 0, reply: "one" });
   expect(turnOf(twice, "continue", 2)).toMatchObject({ at: 4, reply: "two" });
   expect(turnOf(twice, "continue", THIRD)).toBeUndefined();
+});
+
+test("an occurrence its confirmation did not count, for how it is spelled, is not counted here either", () => {
+  const spelled = said("continue").replace("continue", "cont\\u0069nue");
+  const lines = [spelled, answered("old"), END, said("continue"), answered("new"), END];
+  expect(JSON.parse(spelled)).toEqual(JSON.parse(said("continue")));
+  expect(turnOf(lines, "continue")).toMatchObject({ at: 3, reply: "new" });
+});
+
+test("a note of the program's own that holds the words is no proof that they were said", () => {
+  for (const own of [{ isMeta: true }, { isSidechain: true }]) {
+    const lines = [said("check logs", own), answered("something else"), END];
+    expect(turnOf(lines, "check logs")).toBeUndefined();
+  }
 });
 
 test("a turn somebody stopped is told from one that was finished", () => {
