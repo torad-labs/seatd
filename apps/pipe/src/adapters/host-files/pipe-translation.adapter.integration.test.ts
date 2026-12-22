@@ -1,37 +1,21 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, unwatchFile, watchFile } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { submitSocketAction } from "../../stream-v2/_stream-v2-input.ts";
 import { TRANSLATOR_PEER_PATH } from "../../translators-v2/_stdio-translator-peer.adapter.ts";
+import { until } from "./_wait-for-file.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
 const sender = "meter";
 const source = "review";
-const INTERVAL = 20;
 const env: Record<string, string> = {};
 env.PATH = "/usr/bin:/bin";
 
 function folder(): string {
   return mkdtempSync(`${realpathSync("/tmp")}/pv2-r-`);
-}
-
-async function until(path: string, ready: () => boolean): Promise<void> {
-  const done = Promise.withResolvers<void>();
-  const check = (): void => {
-    if (existsSync(path) && ready()) {
-      done.resolve();
-    }
-  };
-  watchFile(path, { interval: INTERVAL }, check);
-  try {
-    check();
-    await done.promise;
-  } finally {
-    unwatchFile(path, check);
-  }
 }
 
 test("an executable translator rejecting only the closed event fails an otherwise successful launch", async () => {
