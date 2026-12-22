@@ -1,0 +1,227 @@
+import type { CoreFact, CorePayloads } from "@seatd/protocol/pipe-interfaces.types";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
+import { commandLifecycleFrame } from "../acp/acp-command-lifecycle.policy.ts";
+import { sessionStateFrame } from "./desktop-translator.policy.ts";
+import type { DesktopHost } from "./desktop-translator.types.ts";
+import type { OwedMessage } from "./desktop-translator-messages.service.ts";
+import {
+  assistantTextFrame,
+  turnResultFrame,
+  unrunMessageFrame,
+  userEchoFrame,
+} from "./desktop-translator-turn.policy.ts";
+import { framedWire } from "./translator-wire.policy.ts";
+
+/* The turns of a session and the messages in them, as Desktop is told of them. */
+
+type Payload<Name extends keyof CorePayloads> = Extract<CoreFact, { readonly name: Name }>["payload"];
+
+/** Desktop's own message, shown back to it once: the program has it. */
+function echoOf(host: DesktopHost, message: OwedMessage): string[] {
+  if (message.isEchoed) {
+    return [];
+  }
+  message.isEchoed = true;
+  return [userEchoFrame(host.sessionId, message.line, { uuid: message.uuid })];
+}
+
+function lifecycleOf(host: DesktopHost, message: OwedMessage, state: "queued" | "started"): string[] {
+  if (!message.isDesktops) {
+    return [];
+  }
+  return [framedWire(commandLifecycleFrame(host.sessionId, { uuid: message.uuid, state }))];
+}
+
+/** Answers a message that went no further as one no turn ran, unless it was answered or a turn has it. */
+function unrunMessage(host: DesktopHost, uuid: string, error: string): string[] {
+  if (!host.messages.settle(uuid)) {
+    return [];
+  }
+  return [unrunMessageFrame(host.sessionId, { uuid, error }, { uuid: host.nextUuid() })];
+}
+
+/** A turn has the message. One that is over already answered for all it had. */
+function takenIn(host: DesktopHost, message: OwedMessage, turn: string | undefined): string[] {
+  const { activeTurn } = host;
+  const has = turn ?? activeTurn?.turn;
+  const frames = echoOf(host, message);
+  if (has !== undefined) {
+    host.messages.enter(message.uuid, has);
+    if (has !== activeTurn?.turn) {
+      host.messages.endTurn(has, null);
+    }
+  }
+  return frames;
+}
+
+function handleInputFact(host: DesktopHost, { input, status, turn, reason }: Payload<"input">): string[] {
+  const message = host.messages.get(input);
+  if (message === undefined) {
+    return [];
+  }
+  switch (status) {
+    case "accepted":
+      if (message.isQueued) {
+        return [];
+      }
+      message.isQueued = true;
+      return lifecycleOf(host, message, "queued");
+    case "dispatched":
+      host.messages.dispatch(input);
+      return [];
+    case "entered":
+    case "absorbed":
+      return takenIn(host, message, turn);
+    case "requeued":
+      host.messages.giveBack(input);
+      return [];
+    case "withdrawn":
+    case "dropped":
+      if (host.activeTurn?.opener === input && message.turn === host.activeTurn.turn) {
+        // The turn it opened answers for it, and may end without saying why itself.
+        if (isName(reason)) {
+          host.activeTurn.refusal = reason;
+        }
+        return [];
+      }
+      return unrunMessage(host, input, `The message was ${status} before a turn ran it.`);
+    default:
+      return [];
+  }
+}
+
+/** What the model had said by the turn's end: its reply, or as much of one as a Stop let it write. */
+function saidIn({
+  status,
+  reply,
+  detail,
+}: Pick<Payload<"turnEnded">, "status" | "reply" | "detail">): string {
+  if (status === "interrupted") {
+    return detail ?? "";
+  }
+  if (status === "succeeded") {
+    return reply ?? "";
+  }
+  return "";
+}
+
+/** Ends the open turn, answering the message that opened it if that is still owed an answer. */
+function endOpenTurn(
+  host: DesktopHost,
+  end: Pick<Payload<"turnEnded">, "status" | "reply" | "detail">,
+): string[] {
+  const { activeTurn } = host;
+  if (activeTurn === undefined) {
+    return [];
+  }
+  const { turn, opener, isToolCut, refusal } = activeTurn;
+  const isGivenBack = end.status === "requeued" || host.messages.get(opener)?.isGivenBack === true;
+  if (end.status === "requeued") {
+    host.messages.giveBack(opener);
+  }
+  const isOwed = host.messages.endTurn(turn, opener);
+  host.activeTurn = undefined;
+  host.openCalls.clear();
+  const frames: string[] = [];
+  const said = saidIn(end);
+  if (said.length > 0) {
+    frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid(), model: host.model }));
+  }
+  let userMessageUuid: string | undefined;
+  if (isOwed) {
+    userMessageUuid = opener ?? undefined;
+  }
+  // A message that was given back is answered by the turn that runs it.
+  if (!isGivenBack) {
+    frames.push(
+      turnResultFrame({
+        sessionId: host.sessionId,
+        uuid: host.nextUuid(),
+        userMessageUuid,
+        ...end,
+        detail: end.detail ?? refusal,
+        isToolCut,
+        tokens: host.tokens,
+        spendUsd: host.spendUsd,
+        contextTokens: host.contextTokens,
+      }),
+    );
+  }
+  frames.push(sessionStateFrame(host.sessionId, "idle", { uuid: host.nextUuid() }));
+  host.isAwaitingPerson = false;
+  return frames;
+}
+
+function handleTurnOpenedFact(host: DesktopHost, { turn, opener }: Payload<"turnOpened">): string[] {
+  if (host.activeTurn?.turn === turn) {
+    return [];
+  }
+  const frames = endOpenTurn(host, {
+    status: "lost",
+    reply: null,
+    detail: "the program opened another turn before it ended this one",
+  });
+  host.activeTurn = { turn, opener, isInterrupted: false, isToolCut: false, refusal: undefined };
+  const running = sessionStateFrame(host.sessionId, "running", { uuid: host.nextUuid() });
+  const message = host.messages.get(opener);
+  if (message === undefined) {
+    return [...frames, running];
+  }
+  host.messages.enter(message.uuid, turn);
+  return [...frames, ...echoOf(host, message), running, ...lifecycleOf(host, message, "started")];
+}
+
+/** Only the open turn can end: another's ending is one that was told already. */
+function handleTurnEndedFact(host: DesktopHost, { turn, ...end }: Payload<"turnEnded">): string[] {
+  if (host.activeTurn?.turn !== turn) {
+    return [];
+  }
+  const { status, reply, detail } = end;
+  return endOpenTurn(host, { status, reply, ...(detail !== undefined && { detail }) });
+}
+
+function interruptAction(host: DesktopHost, id: string, turn: string): TranslatorAction {
+  return host.makeAction(id, "interrupt", { payload: { turn }, target: { kind: "turn", id: turn } });
+}
+
+/** The interrupt a Stop is still owed, once a turn has a message the Stop reached before any turn did. */
+function heldInterruptOf(host: DesktopHost): TranslatorAction[] {
+  const { activeTurn } = host;
+  if (
+    activeTurn === undefined ||
+    !host.messages.takeStop(activeTurn.turn) ||
+    activeTurn.isInterrupted ||
+    !host.hasAction("interrupt")
+  ) {
+    return [];
+  }
+  activeTurn.isInterrupted = true;
+  return [interruptAction(host, host.nextActionId("interrupt"), activeTurn.turn)];
+}
+
+/** The program is gone, so its open turn and the messages nobody will run now end here, each once. */
+function endAbandoned(
+  host: DesktopHost,
+  end: { readonly error: string; readonly hasSuccessor: boolean },
+): string[] {
+  const frames = endOpenTurn(host, { status: "lost", reply: null, detail: end.error });
+  for (const uuid of host.messages.abandon(end.hasSuccessor)) {
+    frames.push(unrunMessageFrame(host.sessionId, { uuid, error: end.error }, { uuid: host.nextUuid() }));
+  }
+  if (host.isAwaitingPerson) {
+    host.isAwaitingPerson = false;
+    frames.push(sessionStateFrame(host.sessionId, "idle", { uuid: host.nextUuid() }));
+  }
+  return frames;
+}
+
+export {
+  endAbandoned,
+  handleInputFact,
+  handleTurnEndedFact,
+  handleTurnOpenedFact,
+  heldInterruptOf,
+  interruptAction,
+  unrunMessage,
+};

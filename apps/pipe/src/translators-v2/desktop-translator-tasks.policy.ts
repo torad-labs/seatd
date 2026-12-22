@@ -1,4 +1,5 @@
-import { type DesktopClearRequest, systemInitFrame, userEchoFrame } from "./desktop-translator.policy.ts";
+import { type DesktopClearRequest, systemInitFrame } from "./desktop-translator.policy.ts";
+import { userEchoFrame } from "./desktop-translator-turn.policy.ts";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
 
 interface DesktopTaskRecord {
