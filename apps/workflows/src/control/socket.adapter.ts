@@ -1,5 +1,10 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
+import {
+  AUTH_DEADLINE_MS,
+  FRAME_HEADER_BYTES,
+  MAX_FRAME_BYTES,
+  MAX_UNAUTHENTICATED_CONNECTIONS,
+} from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
 import { MAX_REQUEST_BYTES, MessageReader, messageFrames } from "./workflow-frames.policy.ts";
 
@@ -134,9 +139,20 @@ function serve(path: string, respond: Respond): Disposable {
   };
 }
 
+/** Why nothing came back. A coordinator from before requests came in pieces hangs up at the first one. */
+function hungUp(sent: number): Error {
+  if (sent <= FRAME_HEADER_BYTES + MAX_FRAME_BYTES) {
+    return new Error("workflow service disconnected");
+  }
+  return new Error(
+    "workflow service disconnected; a plan this large needs a coordinator of this release, so restart one that was started before the upgrade",
+  );
+}
+
 async function exchange(path: string, request: unknown): Promise<JsonValue> {
   const peer = new Peer();
   peer.pending = messageFrames(request);
+  const sent = peer.pending.length;
   const reader = new MessageReader();
   const answer = Promise.withResolvers<JsonValue>();
   const socket = await Bun.connect({
@@ -159,7 +175,7 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
         }
       },
       close(): void {
-        answer.reject(new Error("workflow service disconnected"));
+        answer.reject(hungUp(sent));
       },
       error(_s: Bun.Socket, error: Error): void {
         answer.reject(error);

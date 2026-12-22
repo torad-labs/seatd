@@ -21,6 +21,11 @@ function failureOf(error: unknown): string {
   return "workflow effect failed";
 }
 
+/** A reading cut short because this coordinator stops says nothing of the session. The next one reads it again. */
+function requireGoing({ signal }: Pick<Ingress, "signal">): void {
+  signal.throwIfAborted();
+}
+
 class RunningSessions {
   readonly store: WorkflowStore;
   readonly root: string;
@@ -44,6 +49,7 @@ class RunningSessions {
     try {
       hasMore = await ingest(ingress);
     } catch (error) {
+      requireGoing(ingress);
       failure = error;
       hasMore = false;
     }
@@ -88,6 +94,7 @@ class RunningSessions {
         return;
       }
     } catch (error) {
+      requireGoing(rest);
       // A power cut can cost a journal what was already read from it. Nobody is left to write the rest.
       why = `${end}; its journal cannot be read: ${failureOf(error)}`;
     }

@@ -1,14 +1,23 @@
 import { analyze } from "./analysis.policy.ts";
-import type { Output, ResultSchema, Verification, WorkflowPlan } from "./plan.types.ts";
+import type { Output, ResultSchema, Verification, WorkflowNode, WorkflowPlan } from "./plan.types.ts";
 import { validOutput as conforms, shape, Violation } from "./schema.policy.ts";
 import { scopes } from "./scope.policy.ts";
 import { structure } from "./structure.policy.ts";
-import { publications } from "./verified-output.policy.ts";
+import { PUBLISH_VERIFIED, publications } from "./verified-output.policy.ts";
+
+/** Whether a step runs a program of the author's that says nothing of why it fails. Publishing a report is ours. */
+function isSilent(node: WorkflowNode): boolean {
+  return (
+    (node.kind === "activity" || node.kind === "decision") &&
+    node.diagnostic === undefined &&
+    node.artifact.code !== PUBLISH_VERIFIED
+  );
+}
 
 /** Programs that fail without a word leave the resolver to guess, and it may not know that. */
 function untoldFailures(plan: WorkflowPlan): readonly string[] {
   const silent = Object.entries(plan.nodes)
-    .filter(([, node]) => (node.kind === "activity" || node.kind === "decision") && !node.diagnostic)
+    .filter(([, node]) => isSilent(node))
     .map(([name]) => name);
   if (plan.resolver === undefined || silent.length === 0) {
     return [];

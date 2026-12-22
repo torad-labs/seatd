@@ -252,7 +252,8 @@ that entire report and return outcome `accepted` with `{ ok: boolean }`.
 Only declared steps run, in that order. A negative verdict aborts. After
 positive verdicts a pinned decision named `candidate` publishes the original
 report unchanged, including when it is a fork member. Include all these
-effect IDs in simulator cases, not the intervening branch nodes. A verifier
+effect IDs in simulator cases, not the intervening branch nodes. `check` takes `diagnostic` too,
+[as an activity does](#unattended-recovery). A verifier
 opinion does not certify a check: a trusted checker must itself validate the
 claimed commit and tree against external evidence. A failed or missing mandatory
 check cannot be resolved by entering a positive verdict by hand. The coordinator
@@ -290,7 +291,9 @@ objects. Result types, outcomes and required verification evidence are still che
 Set `recovery: "retry-only"` on an agent, activity or decision that must supply its own
 result, such as an independent review. A resolver can request a retry or abort but cannot
 supply the verdict. Allow at least two step attempts if a retry should be possible. A retry
-cannot exceed the worker budget or repeat an uncertain non-idempotent activity.
+cannot exceed the worker budget or repeat an uncertain non-idempotent activity. A decision or a
+`read` activity has run as often as its `attempts` allow before a resolver sees it, so a resolver
+can only substitute its result or abort.
 Exhaustion, refusal or an expired human approval takes the enclosing failure edge
 or aborts the run. Automatic recovery never grants a human approval.
 
