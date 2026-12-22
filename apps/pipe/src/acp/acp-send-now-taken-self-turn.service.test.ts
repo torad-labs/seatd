@@ -21,6 +21,9 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
  * Stop ends `agy`'s own turn, so the runner takes the message sent now, held at its hook, and the first one still
  * waits. Send now on that one moves it ahead and is `applied`, and the message sent now goes first only with its
  * turn stopped as it starts, as the table promises.
+ *
+ * With no Stop, that turn still running: the message sent before the one sent now, admitted by its hooks first, waits
+ * for the other's hooks, so the `applied` holds. It waits for nothing once they refuse that one, or it is withdrawn.
  */
 
 const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
@@ -38,6 +41,8 @@ interface Gates {
   readonly ownTurn: PromiseWithResolvers<AcpAnswer>;
   readonly taken: PromiseWithResolvers<void>;
   readonly moved: PromiseWithResolvers<void>;
+  /** What the hook of the message sent now prints, once `moved` lets it end: nothing admits it. */
+  readonly movedHookSays?: string;
 }
 
 /** A session whose first turn ended with `agy` working on its own, a turn it began itself and still holds open. */
@@ -53,7 +58,7 @@ async function startOwnTurn(gates: Gates): Promise<HooksScene> {
           return { until: gates.taken.promise };
         }
         if (payload.prompt === MOVED) {
-          return { until: gates.moved.promise };
+          return { until: gates.moved.promise, stdout: gates.movedHookSays ?? "" };
         }
         return {};
       },
@@ -111,6 +116,11 @@ function stoppedAfter(scene: HooksScene, text: string): boolean {
   return calls.slice(at, next).some((call) => call.method === "session/cancel");
 }
 
+/** Whether `agy` was given the message `text`. */
+function isGiven(scene: HooksScene, text: string): boolean {
+  return givenOf(scene).some((prompt) => prompt.includes(text));
+}
+
 function givenOf(scene: HooksScene): readonly string[] {
   return promptCalls(scene.agy).map((call) => JSON.stringify(call.prompt));
 }
@@ -162,4 +172,88 @@ test("Send now during agy's own turn, then a Stop: Send now on the message behin
     expect.stringContaining(TAKEN),
   ]);
   expect(stoppedAfter(scene, MOVED)).toBe(true);
+});
+
+/**
+ * `agy`'s own turn runs, Send now moved the second message ahead of the first, and the first one's hooks have admitted
+ * it while the second's still decide. `goOn` goes on from there; what `agy` was given then and in the end is returned.
+ */
+async function firstAdmittedBeforeMoved(
+  movedHookSays: string | undefined,
+  goOn: (scene: HooksScene, gates: Gates) => Promise<void>,
+): Promise<{
+  readonly outcome: string | undefined;
+  readonly isPassed: boolean;
+  readonly given: readonly string[];
+}> {
+  const gates: Gates = {
+    ownTurn: Promise.withResolvers<AcpAnswer>(),
+    taken: Promise.withResolvers<void>(),
+    moved: Promise.withResolvers<void>(),
+    ...(movedHookSays !== undefined && { movedHookSays }),
+  };
+  const scene = await startOwnTurn(gates);
+  let outcome: string | undefined;
+  let isPassed = false;
+  try {
+    scene.stdin.push(userLine("u-taken", TAKEN));
+    scene.stdin.push(userLine("u-moved", MOVED));
+    outcome = await sendNow(scene, "send-now-1", "u-moved");
+    gates.taken.resolve();
+    await waitUntil(
+      () => scene.runs.some((run) => run.payload.prompt === MOVED),
+      "the moved message's hook runs",
+    );
+    await Bun.sleep(SETTLE_MS);
+    isPassed = isGiven(scene, TAKEN);
+    await goOn(scene, gates);
+  } finally {
+    gates.taken.resolve();
+    gates.moved.resolve();
+    gates.ownTurn.resolve(CANCELLED);
+    scene.stdin.end();
+    await scene.running;
+  }
+  return { outcome, isPassed, given: givenOf(scene) };
+}
+
+test("a message whose hooks admit it first does not go ahead of the one Send now moved while that one's hooks decide", async () => {
+  const { outcome, isPassed, given } = await firstAdmittedBeforeMoved(undefined, async (scene, gates) => {
+    gates.moved.resolve();
+    await waitUntil(
+      () => scene.agy.calls.some((call) => call.method === "session/cancel"),
+      "agy's own turn stopped",
+    );
+    gates.ownTurn.resolve(CANCELLED);
+    await waitUntil(() => givenOf(scene).length === ALL_GIVEN, "both messages given");
+  });
+  expect({ outcome, isPassed }).toEqual({ outcome: "applied", isPassed: false });
+  expect(given).toEqual([
+    expect.stringContaining(OWN),
+    expect.stringContaining(MOVED),
+    expect.stringContaining(TAKEN),
+  ]);
+});
+
+test("a message waiting behind the one Send now moved runs during agy's own turn once that one's hooks refuse it", async () => {
+  const refusal = JSON.stringify({ decision: "block", reason: "Refused by the hook." });
+  const { isPassed, given } = await firstAdmittedBeforeMoved(refusal, async (scene, gates) => {
+    gates.moved.resolve();
+    await waitUntil(() => isGiven(scene, TAKEN), "the first message given");
+  });
+  expect(isPassed).toBe(false);
+  expect(given).toEqual([expect.stringContaining(OWN), expect.stringContaining(TAKEN)]);
+});
+
+test("a message waiting behind the one Send now moved runs once that one is withdrawn, its hooks still deciding", async () => {
+  const { isPassed, given } = await firstAdmittedBeforeMoved(undefined, async (scene) => {
+    const withdrawal = wireObject([
+      ["subtype", "cancel_async_message"],
+      ["message_uuid", "u-moved"],
+    ]);
+    scene.stdin.push(controlLine("withdraw-1", withdrawal));
+    await waitUntil(() => isGiven(scene, TAKEN), "the first message given");
+  });
+  expect(isPassed).toBe(false);
+  expect(given).toEqual([expect.stringContaining(OWN), expect.stringContaining(TAKEN)]);
 });

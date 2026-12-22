@@ -1,6 +1,6 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
+import { isHeldByHooks, isUndecidedByHooks } from "./acp-hook-admission.policy.ts";
 import {
   confirmInboxPrompt,
   finishInboxPrompt,
@@ -58,12 +58,14 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
  * message starts a turn, as none is steered (`steerableHead`): `agy` would refuse it, waiting on its own question.
  * The card holds messages and nothing else: a change sent after a message that waits for it, a mode change included,
  * is made now, as it would be with no message waiting, and the message runs once the card is answered, under what
- * the person chose last. A change sent before a message still goes first (`acp-served-change.service.ts`).
+ * the person chose last. A change sent before a message still goes first (`acp-served-change.service.ts`). No message
+ * goes past one sent now that is still to be decided (`holdsMessagesBehind`).
  */
 function nextRunnableActionIndex(state: AcpSessionState): number {
   const selfTurn = state.wakeup?.isSelfTurnActive() === true;
   const isCardOpen = state.pendingPermissions.size > 0;
   let isMessageHeldPast = false;
+  let isNowUndecided = false;
   for (const [index, action] of state.queuedActions.entries()) {
     if (action.kind === "control") {
       if ((action.beginMode !== undefined && isMessageHeldPast) || action.serving !== undefined) {
@@ -74,11 +76,26 @@ function nextRunnableActionIndex(state: AcpSessionState): number {
     const held = selfTurn && isHeldByHooks(state.hookState, action.line);
     if (held || state.cancellingMessageUuids.has(action.uuid)) {
       isMessageHeldPast = true;
-    } else if (!isCardOpen) {
+      isNowUndecided ||= holdsMessagesBehind(state, action);
+    } else if (!(isCardOpen || isNowUndecided)) {
       return index;
     }
   }
   return -1;
+}
+
+/**
+ * Whether `action`, passed by during a self-turn, holds the messages behind it: one sent now is the next message
+ * (`applied`), so until its hooks decide it none goes past it, as none does outside a self-turn, where the runner takes
+ * it and waits. One its hooks refused, or a Stop or a withdrawal reached, does not go next and holds nothing.
+ */
+function holdsMessagesBehind(state: AcpSessionState, action: QueuedUserAction): boolean {
+  return (
+    stringField(action.line, "priority") === "now" &&
+    isUndecidedByHooks(state.hookState, action.line) &&
+    !state.cancellingMessageUuids.has(action.uuid) &&
+    state.stoppedMessages?.has(action.uuid) !== true
+  );
 }
 
 /**

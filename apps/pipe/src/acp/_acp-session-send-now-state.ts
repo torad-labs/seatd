@@ -201,7 +201,8 @@ function isLostGiveBackReopening(
     return true;
   }
   // Under steer_done a newer prompt ends the opener without a read. The last steer, not the opener,
-  // then takes the loss. The incoming prompt is already in the turn, so look strictly before it.
+  // then takes the loss. The incoming prompt is already in the turn, so look strictly before it. A steer given before
+  // that `agy` showed any read is shown as it goes and not given again (`isAgyWatched`), so it is not joined here.
   const prior = [...turn.prompts].filter((prompt) => prompt >= last && prompt < event.prompt);
   const tail = prior.at(-1);
   return (
@@ -213,7 +214,9 @@ function isLostGiveBackReopening(
         (prompt === tail || walk.endings.get(prompt) === "done") &&
         walk.promptMessages
           .get(prompt)
-          ?.every((uuid) => !walk.read.has(uuid) && event.joined?.includes(uuid)) === true,
+          ?.every(
+            (uuid) => !walk.read.has(uuid) && (event.joined?.includes(uuid) === true || walk.shown.has(uuid)),
+          ) === true,
     )
   );
 }
