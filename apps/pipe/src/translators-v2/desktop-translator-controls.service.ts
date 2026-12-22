@@ -3,7 +3,7 @@ import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import { systemInitFrame } from "./desktop-translator.policy.ts";
-import type { DesktopHost } from "./desktop-translator.types.ts";
+import type { DesktopHost, DesktopSetting } from "./desktop-translator.types.ts";
 import {
   contextUsageReplyFrame,
   controlErrorFrame,
@@ -12,6 +12,7 @@ import {
   usageReplyFrame,
 } from "./desktop-translator-replies.policy.ts";
 import { interruptAction } from "./desktop-translator-turns.service.ts";
+import { sessionUsageOf } from "./desktop-translator-usage.service.ts";
 import { emptyTranslatorOutput, wireObject } from "./translator-wire.policy.ts";
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;
@@ -61,32 +62,26 @@ function handleInterrupt(host: DesktopHost, requestId: string): TranslatorOutput
   };
 }
 
-function handleModelOrEffort(
+function handleSetting(
   host: DesktopHost,
   requestId: string,
-  options: { readonly subtype: "set_model" | "set_effort"; readonly value: unknown },
+  { setting, value }: { readonly setting: "model" | "effort" | "mode"; readonly value: unknown },
 ): TranslatorOutput {
-  if (!isName(options.value)) {
-    if (options.subtype === "set_effort") {
+  const subtype: DesktopSetting = `set_${setting}`;
+  if (!isName(value)) {
+    if (setting === "effort") {
       return { frames: [controlOkFrame(requestId, { effortLevel: host.effort })], actions: [] };
     }
-    return { frames: [controlErrorFrame(requestId, "missing model")], actions: [] };
+    return { frames: [controlErrorFrame(requestId, `missing ${setting}`)], actions: [] };
   }
-  if (!host.hasAction(options.subtype)) {
-    return { frames: [controlErrorFrame(requestId, `${options.subtype} unavailable`)], actions: [] };
+  if (!host.hasAction(subtype)) {
+    return { frames: [controlErrorFrame(requestId, `${subtype} unavailable`)], actions: [] };
   }
-  host.pendingControls.set(requestId, { requestId, subtype: options.subtype, requestedValue: options.value });
-  let targetId = "model";
-  let payload: Fields = { value: options.value, model: options.value };
-  if (options.subtype === "set_effort") {
-    targetId = "effort";
-    payload = { value: options.value, effort: options.value };
-  }
+  host.pendingControls.set(requestId, { requestId, subtype, requestedValue: value });
+  const payload = { value, [setting]: value };
   return {
     frames: [],
-    actions: [
-      host.makeAction(requestId, options.subtype, { payload, target: { kind: "config", id: targetId } }),
-    ],
+    actions: [host.makeAction(requestId, subtype, { payload, target: { kind: "config", id: setting } })],
   };
 }
 
@@ -121,14 +116,16 @@ function handleDesktopControlRequest(host: DesktopHost, record: Fields): Transla
     case "interrupt":
       return handleInterrupt(host, requestId);
     case "set_model":
-      return handleModelOrEffort(host, requestId, { subtype: "set_model", value: request.model });
+      return handleSetting(host, requestId, { setting: "model", value: request.model });
     case "apply_flag_settings": {
       let effort: unknown;
       if (isObject(request.settings)) {
         effort = request.settings.effortLevel;
       }
-      return handleModelOrEffort(host, requestId, { subtype: "set_effort", value: effort });
+      return handleSetting(host, requestId, { setting: "effort", value: effort });
     }
+    case "set_permission_mode":
+      return handleSetting(host, requestId, { setting: "mode", value: request.mode });
     case "get_settings":
       return { frames: [settingsReplyFrame(requestId, host)], actions: [] };
     case "get_context_usage": {
@@ -140,7 +137,12 @@ function handleDesktopControlRequest(host: DesktopHost, record: Fields): Transla
       return { frames: [reply], actions: [] };
     }
     case "get_usage":
-      return { frames: [usageReplyFrame(requestId, host.spendUsd)], actions: [] };
+      return {
+        frames: [
+          usageReplyFrame(requestId, { spendUsd: host.spendUsd, modelUsage: sessionUsageOf(host.lastUse) }),
+        ],
+        actions: [],
+      };
     case "stop_task":
       return handleStopTask(host, requestId, request.task_id);
     default:

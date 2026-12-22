@@ -182,7 +182,8 @@ one adapter (for programs that speak ACP) and one translator (for editors that d
 - **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `agy` and `codex`, `acp` (any other ACP
   agent), and `jsonl` (one JSON object per line, named by a field the profile picks). `agy` and `codex` are not second
   implementations: they run the agent behind the bridge Desktop's sessions use, which already performs the real
-  handshakes, background-job turn ends and inline history handoffs, and read what the bridge says.
+  handshakes, background-job turn ends and inline history handoffs. `agy` reads the bridge's own record of what it did
+  and saw ([interaction identity](pipe-interaction-identity.md)); `codex` still reads what its bridge draws for Desktop.
 - **Declarative**, as profile data read at launch: framing, the catalog with each fact's rules (a regular
   expression or JSON field matches) and interfaces, and a template for each action (the profile's `pipeTurn` template
   is already one). A test runner's adapter can declare `tests` from `^(\d+) pass` and `^(\d+) fail` as `progress@1`.

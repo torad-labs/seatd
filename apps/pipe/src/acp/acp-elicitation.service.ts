@@ -14,6 +14,7 @@ import {
 } from "./acp-elicitation-answers.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import { putBackInQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -78,6 +79,15 @@ function emitElicitationBatch(
     summaries: next.summaries,
   };
   openCard(state, questionId, pending);
+  state.interaction.openPrompt(
+    live.connection,
+    promptAskedOf(card, {
+      prompt: questionId,
+      native: JSON.stringify(next.agyRequestId),
+      ask: "question",
+      call: batchToolUseId,
+    }),
+  );
   tellSessionState(state, live);
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId: batchToolUseId, card }));
 }
@@ -148,10 +158,11 @@ function finishElicitationAccept(
 /** Settles one `AskUserQuestion` `control_response` batch, advancing to the next batch or answering `agy`. */
 function settleElicitationResponse(
   state: AcpSessionState,
-  pending: PendingElicitation,
-  response: JsonRecord,
+  questionId: string,
+  answered: { readonly pending: PendingElicitation; readonly response: JsonRecord },
 ): void {
   const { live } = state;
+  const { pending, response } = answered;
   if (live === undefined) {
     return;
   }
@@ -163,6 +174,7 @@ function settleElicitationResponse(
     stringField(body, "behavior") === "allow" &&
     (toolUseId === undefined || toolUseId === pending.batchToolUseId);
   if (!isAllowed) {
+    state.interaction.settlePrompt(questionId, "denied");
     declinePendingElicitation(live, pending);
     return;
   }
@@ -173,9 +185,12 @@ function settleElicitationResponse(
   }
   const parsed = parseElicitationBatchAnswer(batch, recordField(body, "updatedInput"));
   if (!parsed.isComplete) {
+    state.interaction.settlePrompt(questionId, "denied");
     declinePendingElicitation(live, pending);
     return;
   }
+  // Before the next questions are asked: `agy` asked them all in one request.
+  state.interaction.settlePrompt(questionId, "answered");
   const mergedContent: Record<string, JsonValue> = { ...pending.content, ...parsed.content };
   const mergedSummaries = [...pending.summaries, ...parsed.summaries];
   const batchResult = formatAskUserQuestionResult(parsed.summaries);

@@ -6,13 +6,14 @@ import type {
   PromptOutcome,
 } from "./acp-interaction.types.ts";
 import type { TraceState } from "./acp-interaction-state.types.ts";
+import type { SessionFact } from "./acp-interaction-work.types.ts";
 
 /* How the interaction trace says a fact: the next in the session's one order, handed to the observer as it is made. */
 
 function emit(
   state: TraceState,
   generation: number | undefined,
-  build: (head: FactHead) => InteractionFact,
+  build: (head: FactHead) => SessionFact,
 ): void {
   state.seq += 1;
   state.observe?.(build({ source: state.source, seq: state.seq, generation }));

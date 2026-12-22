@@ -12,6 +12,7 @@ const CORE: Readonly<Record<keyof CorePayloads, CoreInterface>> = {
   input: "conversation@1",
   turnOpened: "conversation@1",
   turnEnded: "conversation@1",
+  said: "conversation@1",
   interruptAcknowledged: "conversation@1",
   promptOpened: "prompt@1",
   promptSettled: "prompt@1",
@@ -42,11 +43,22 @@ function prompt(p: Fields): boolean {
     optional(p.capability)
   );
 }
+function amount(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+const PARTS = ["input", "output", "cacheRead", "cacheWritten"] as const;
+function hasFields(value: unknown): value is Fields {
+  return typeof value === "object" && value !== null;
+}
+function parted(value: unknown): boolean {
+  return hasFields(value) && PARTS.every((part) => amount(value[part]));
+}
 function measured(p: Fields): boolean {
   return (
-    typeof p.quantity === "number" &&
-    Number.isFinite(p.quantity) &&
-    p.quantity >= 0 &&
+    amount(p.quantity) &&
+    optional(p.model) &&
+    (p.limit === undefined || amount(p.limit)) &&
+    (p.parts === undefined || parted(p.parts)) &&
     isName(p.scope) &&
     isName(p.unit) &&
     isName(p.provenance) &&
@@ -82,6 +94,8 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     one(p.status, "succeeded", "failed", "interrupted", "incomplete", "requeued", "lost", "replaced") &&
     ((p.status === "succeeded" && typeof p.reply === "string") ||
       (p.status !== "succeeded" && p.reply === null && optional(p.detail))),
+  said: (p: Fields): boolean =>
+    isName(p.turn) && one(p.kind, "text", "thinking") && typeof p.text === "string",
   interruptAcknowledged: (p: Fields): boolean => isName(p.turn),
   promptOpened: (p: Fields): boolean =>
     prompt(p) &&

@@ -3,13 +3,15 @@
 Step 1 of [pipes and workflows](pipes-and-workflows.md#part-4-build-plan): the ACP bridge (`seatd-pipe --acp`, Claude
 Desktop to `agy acp`) tells, as it runs, which input entered which turn, on which `agy` connection, which permission
 was asked in it, how it ended and what its reply was. Nothing Desktop is shown changes: the trace is told to an
-observer, and with none the bridge runs exactly as before.
+observer, and with none the bridge runs exactly as before. The `agy` [adapter](pipe-adapters-v2.md#running-a-driver)
+is such an observer: it runs the bridge with `--acp-wire=record`, which writes the trace in place of Desktop's lines.
 
 ## The trace
 
-The specification is `apps/pipe/src/acp/acp-interaction.types.ts`. The trace
+The specification is `apps/pipe/src/acp/acp-interaction.types.ts`, and `acp-interaction-work.types.ts` for the work of
+a turn. The trace
 (`acp-interaction.service.ts`) is told by the bridge at the points where it acts, and gives each fact to its observer
-in one order per session, numbered by `seq` from 1. Every fact names its `generation`: which of the session's `agy`
+in one order per session, numbered by a `seq` that only rises. Every fact names its `generation`: which of the session's `agy`
 connections it is of, counted from 1. The trace reads no clock; whoever keeps a fact stamps when it was kept.
 
 | Fact | Statuses | What it says |
@@ -17,10 +19,14 @@ connections it is of, counted from 1. The trace reads no clock; whoever keeps a 
 | `generation` | `bound`, `retired` | The bridge took an `agy` connection, or let it go. A new connection retires the one before it. |
 | `input` | `admitted`, `dispatched`, `entered`, `absorbed`, `requeued`, `withdrawn`, `dropped`, `uncertain` | What became of one message, by its uuid: whether Desktop, the `seatd` inbox or a peer sent it, and whether the session had to give it a uuid because its line named none. |
 | `turn` | `opened`, `ended` | A turn on one connection, opened by an input or by `agy` on its own (opener `null`), ended once with its outcome. |
-| `prompt` | `opened`, `settled` | A permission `agy` asked (`native` is its request id) and Desktop was asked (`prompt` is that question's id), in the turn open when it was asked, or none between turns. |
+| `prompt` | `opened`, `settled` | A permission or a question `agy` asked (`native` is its request id) and Desktop was asked (`prompt` is that question's id), in the turn open when it was asked, or none between turns, with the call, the tool and the exact input an approval covers. |
+| `said` | `text`, `thinking` | A piece of what `agy` wrote, as it came. |
+| `tool` | `started`, `ended` | A call `agy` made, from its start to its one end. |
+| `task` | `started`, `ended` | Work that runs on beside the turns: a subagent, or a command `agy` no longer waits for. |
+| `used` | `turn` | What a turn that has ended used, and what went wrong in it. It follows the turn's end, because usage is read after it. |
 
 A turn ends `succeeded`, `failed`, `interrupted`, `incomplete`, `requeued`, `lost` or `replaced`. Only a succeeded
-turn has a reply. A prompt settles `allowed`, `denied`, `withdrawn` or `lost`.
+turn has a reply. A prompt settles `allowed`, `denied`, `answered`, `withdrawn` or `lost`.
 
 ### Evidence
 
@@ -57,7 +63,8 @@ turn on the new generation, which the message must enter again.
 `seatd-pipe --check` keeps the trace as the run's driver witness. The check names a file in
 `SEATD_CHECK_INTERACTION_WITNESS` beside the run's mark (`SEATD_AGENT_CHECK_RUN`); the translator reads it before it
 starts anything and takes it out of its environment, so `agy` and every other child never see it. Each fact is kept
-as a record without text (`apps/pipe/src/check/check-interaction-record.policy.ts`): ids, statuses, generation,
+as a record without text (`apps/pipe/src/check/check-interaction-record.policy.ts`), and only those of the first four
+kinds: ids, statuses, generation,
 opener, confirmed contributors and outcome, and of a reply only its length, a digest of its whole text and a digest
 of each of its words, salted per translator. The check puts each record on the run's timeline as the `driver` source,
 and `--keep` keeps it in `timeline.jsonl` with the rest.
@@ -75,7 +82,7 @@ never passed.
 - Only the ACP bridge is traced. Claude native and Codex sessions keep their earlier behavior and tell no trace.
 - The trace lives in the translator. The daemon's delivery id for an inbox message is not in it; the message's uuid
   is the join, since the inbox gives the translator the delivery's line with that uuid.
-- The trace is told to an in-process observer. It is not published as a stream yet; that is step 2.
+- Subagents' progress, compaction and the notices the bridge shows are not in the trace.
 - A turn `agy` begins on its own has no input. A message `agy` read but that the transcript never showed, and that
   `agy` did not end the turn on, stays `unconfirmed`.
 - A file the agent can write could be forged by a hostile agent with access to the run's folder; the witness guards

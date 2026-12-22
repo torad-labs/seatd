@@ -1,20 +1,8 @@
 import { expect, test } from "bun:test";
 import { endingOf } from "./claude-turn-ending.policy.ts";
 
-const NOTICE = "\n⚠ Individual quota reached. Resets in 114h.\n";
 const DONE = { subtype: "success", result: "" };
 const said = (text: string): Parameters<typeof endingOf>[1] => ({ text, partial: "", isAmbiguous: false });
-
-test("what agy says when it cannot go on is no reply", () => {
-  expect(endingOf(DONE, said(NOTICE), "agy")).toEqual({
-    status: "failed",
-    reply: null,
-    detail: NOTICE.trim(),
-  });
-  // From anybody else, or as part of an answer, it is what was said.
-  expect(endingOf(DONE, said(NOTICE), "codex")).toEqual({ status: "succeeded", reply: NOTICE });
-  expect(endingOf(DONE, said(`It says:${NOTICE}`), "agy")).toMatchObject({ status: "succeeded" });
-});
 
 test("a turn that did not succeed says why, in the program's words if it had any", () => {
   const failure = {
@@ -22,13 +10,13 @@ test("a turn that did not succeed says why, in the program's words if it had any
     result: "API Error: 529",
     ...Object.fromEntries([["is_error", true]]),
   };
-  expect(endingOf(failure, said("so far"), "claude-stream")).toEqual({
+  expect(endingOf(failure, said("so far"))).toEqual({
     status: "failed",
     reply: null,
     detail: "API Error: 529",
   });
   const isAmbiguous = true;
-  expect(endingOf(DONE, { ...said(""), isAmbiguous }, "claude-stream")).toEqual({
+  expect(endingOf(DONE, { ...said(""), isAmbiguous })).toEqual({
     status: "incomplete",
     reply: null,
   });

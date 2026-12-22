@@ -3,9 +3,8 @@ import type {
   InputOrigin,
   InteractionEvidence,
   InteractionFact,
-  InteractionObserver,
+  PromptAsked,
   PromptOutcome,
-  TurnOutput,
 } from "./acp-interaction.types.ts";
 import { emit, settlePromptAs } from "./acp-interaction-facts.service.ts";
 import {
@@ -25,12 +24,14 @@ import {
   retireGeneration,
   turnOutput,
 } from "./acp-interaction-turns.service.ts";
+import { endTask } from "./acp-interaction-work.service.ts";
+import type { InteractionObserver, TaskEnding, TurnOutput } from "./acp-interaction-work.types.ts";
 
 /*
  * The session's interaction trace (`acp-interaction.types.ts`, docs/pipe-interaction-identity.md). The bridge tells it
  * what it did and saw, at the places it decides: a connection adopted or let go of, an input taken in, given to `agy`,
- * read, given back, withdrawn or refused, a turn begun and ended, a permission card drawn and settled, and the text
- * the drawer drew in a turn. It turns those into facts in one order and hands each to the observer.
+ * read, given back, withdrawn or refused, a turn begun and ended, a card drawn and settled, and what the drawer drew
+ * of a turn's work. It turns those into facts in one order and hands each to the observer.
  *
  * It holds only what is open (`acp-interaction-state.types.ts`), so nothing is kept as history, and anything said
  * later of what it let go of (an old connection's update or end, a repeated end, a read of an input whose turn is over)
@@ -65,26 +66,32 @@ interface InteractionTrace {
   /** `agy`'s transcript recorded a reply step, with no tool call, in the connection's open turn. */
   replyStep(connection: object, content: string): void;
   endTurn(connection: object, ending: TurnEnding): void;
-  /** `agy` asked a permission (`native`), which Desktop is asked as `prompt`, in the connection's open turn if any. */
-  openPrompt(connection: object, prompt: { readonly prompt: string; readonly native: string }): void;
+  /** The person is asked something, in the connection's open turn if any. */
+  openPrompt(connection: object, asked: PromptAsked): void;
   settlePrompt(prompt: string, outcome: PromptOutcome): void;
+  /** A task ended that no open connection draws. */
+  endTask(ending: TaskEnding): void;
 }
 
-function openPrompt(
-  state: TraceState,
-  connection: object,
-  asked: { readonly prompt: string; readonly native: string },
-): void {
+function openPrompt(state: TraceState, connection: object, asked: PromptAsked): void {
   const held = state.bound.get(connection);
   if (held === undefined || state.prompts.has(asked.prompt)) {
     return;
   }
   const turn = held.turn?.id;
+  const input = structuredClone(asked.input);
   state.prompts.set(asked.prompt, { native: asked.native, generation: held.generation, turn });
   emit(
     state,
     held.generation,
-    (head: FactHead): InteractionFact => ({ ...head, kind: "prompt", status: "opened", ...asked, turn }),
+    (head: FactHead): InteractionFact => ({
+      ...head,
+      kind: "prompt",
+      status: "opened",
+      ...asked,
+      input,
+      turn,
+    }),
   );
 }
 
@@ -101,6 +108,9 @@ function createInteractionTrace(options: {
     bound: new Map(),
     inputs: new Map(),
     prompts: new Map(),
+    calls: new Map(),
+    tasks: new Map(),
+    ended: new WeakMap(),
   };
   return {
     bind: (connection: object, name: string | undefined): void => bindGeneration(state, connection, name),
@@ -119,9 +129,9 @@ function createInteractionTrace(options: {
     restartReply: (connection: object, kept: string): void => restartReply(state, connection, kept),
     replyStep: (connection: object, content: string): void => noteReplyStep(state, connection, content),
     endTurn: (connection: object, ending: TurnEnding): void => endTurn(state, connection, ending),
-    openPrompt: (connection: object, asked: Parameters<InteractionTrace["openPrompt"]>[1]): void =>
-      openPrompt(state, connection, asked),
+    openPrompt: (connection: object, asked: PromptAsked): void => openPrompt(state, connection, asked),
     settlePrompt: (prompt: string, outcome: PromptOutcome): void => settlePromptAs(state, prompt, outcome),
+    endTask: (ending: TaskEnding): void => endTask(state, ending),
   };
 }
 

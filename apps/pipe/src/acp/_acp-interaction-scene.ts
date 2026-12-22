@@ -11,10 +11,13 @@ import {
   type SessionHarness,
   updateEnvelope,
 } from "./_acp-fake.ts";
-import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import type { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { countedWakeup, sceneWires } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
-import type { InteractionFact, InteractionObserver, TurnEndedFact } from "./acp-interaction.types.ts";
+import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { InteractionFact, TurnEndedFact } from "./acp-interaction.types.ts";
+import { isInteractionFact } from "./acp-interaction-kinds.policy.ts";
+import type { InteractionObserver, SessionFact, WorkFact } from "./acp-interaction-work.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -34,7 +37,15 @@ const READ_NOTE =
 
 type Seen =
   | { readonly kind: "fact"; readonly fact: InteractionFact }
+  | { readonly kind: "work"; readonly fact: WorkFact }
   | { readonly kind: "frame"; readonly line: JsonRecord };
+
+function seenOf(fact: SessionFact): Seen {
+  if (isInteractionFact(fact)) {
+    return { kind: "fact", fact };
+  }
+  return { kind: "work", fact };
+}
 
 interface InteractionScene {
   /** Each `agy` the bridge was given, in the order it started them. */
@@ -59,8 +70,10 @@ interface SceneOptions {
   readonly isUnavailable?: boolean;
   /** Where each fact goes as well, as a real observer edge would keep it. */
   readonly alsoObserve?: InteractionObserver;
-  /** Who reads each line the bridge writes, in place of Desktop, such as an adapter. */
+  /** Who reads each line the bridge writes: Desktop, or an adapter when the session is run for one. */
   alsoWrite?(line: JsonRecord): void;
+  /** An adapter runs the session, so what is written to it are actions and what it writes is its record. */
+  readonly isRecorded?: boolean;
 }
 
 /** An `agy` whose every prompt waits for the test's answer, except that a new prompt ends the one still running. */
@@ -81,26 +94,6 @@ function scriptedAgy(prompts: PromiseWithResolvers<AcpAnswer>[]): FakeAgy {
   });
 }
 
-/** The transcript watch, counting the looks the bridge takes before a turn's end. */
-function countedWakeup(): { readonly wakeup: ReturnType<typeof createFakeWakeupWatch>; looks(): number } {
-  const wakeup = createFakeWakeupWatch();
-  const counted = { looks: 0 };
-  const { watch } = wakeup.port;
-  const port = {
-    watch: (options: Parameters<typeof watch>[0]): WakeupWatcher => {
-      const watcher = watch(options);
-      return {
-        ...watcher,
-        pollNow: (): Promise<void> => {
-          counted.looks += 1;
-          return watcher.pollNow?.() ?? Promise.resolve();
-        },
-      };
-    },
-  };
-  return { wakeup: { ...wakeup, port }, looks: (): number => counted.looks };
-}
-
 async function interactionScene(options: SceneOptions = {}): Promise<InteractionScene> {
   const seen: Seen[] = [];
   const prompts: PromiseWithResolvers<AcpAnswer>[] = [];
@@ -113,6 +106,7 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
   const harness = createSessionHarness({ argv: [MODEL], agy: first, wakeupWatch: counted.wakeup.port });
   const started = { count: 0 };
   const stdin = createLineStream();
+  const { lines, write, observe } = sceneWires(options, { lines: stdin.iterable, log: harness.deps.log });
   const running = runAcpSession(
     {
       ...harness.deps,
@@ -122,7 +116,7 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
       writeLine: (line: JsonRecord): void => {
         seen.push({ kind: "frame", line });
         harness.deps.writeLine(line);
-        options.alsoWrite?.(line);
+        write(line);
       },
       startAgy: () => {
         if (options.isUnavailable === true) {
@@ -133,16 +127,18 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
         return Promise.resolve({ connection: agy.connection, reason: "" });
       },
       ...(options.isObserved !== false && {
-        observeInteraction: (fact: InteractionFact): void => {
-          seen.push({ kind: "fact", fact });
-          options.alsoObserve?.(fact);
+        observeInteraction: (fact: SessionFact): void => {
+          seen.push(seenOf(fact));
+          observe(fact);
         },
       }),
     },
-    stdin.iterable,
+    lines,
   );
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "initialized");
+  if (options.isRecorded !== true) {
+    stdin.push(controlLine("init-1", { subtype: "initialize" }));
+    await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "initialized");
+  }
   return { agys, harness, stdin, running, wakeup: counted.wakeup, seen, prompts, looks: counted.looks };
 }
 

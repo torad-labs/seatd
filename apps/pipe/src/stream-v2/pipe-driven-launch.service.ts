@@ -21,6 +21,9 @@ import {
 import { catalogBody, launchProfileOf } from "./pipe-launch-profile.adapter.ts";
 import { openPipeStreamV2, type PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
 
+/** Adapters that hold the program's own conversation, which no client's lines may come between. */
+const SPEAKS_ALONE: ReadonlySet<unknown> = new Set(["acp", "agy"]);
+
 async function translationOf(
   spec: unknown,
   catalog: AdapterCatalog,
@@ -171,9 +174,9 @@ async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRun
         spec = "filter";
       }
       opened = await translationOf(spec, catalog, { options, signal });
-      if (opened?.session.name === "passthrough" && profile.adapter === "acp") {
+      if (opened?.session.name === "passthrough" && SPEAKS_ALONE.has(profile.adapter)) {
         throw new Error(
-          "passthrough and the acp adapter would both speak the protocol; use the acp translator",
+          `passthrough and the ${String(profile.adapter)} adapter would both speak to the program; use another translator`,
         );
       }
       const { stream, configured } = openSomewhere(deps, { ...options, adapter, opened });

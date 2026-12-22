@@ -3,7 +3,7 @@ import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
 import { unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
 import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
-import type { TurnOutput } from "./acp-interaction.types.ts";
+import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
 import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";

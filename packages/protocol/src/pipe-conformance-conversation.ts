@@ -127,7 +127,10 @@ class ConversationTrace {
     turn.entered.add(input);
   }
   check(
-    fact: Extract<CoreFact, { name: "input" | "turnOpened" | "turnEnded" | "interruptAcknowledged" }>,
+    fact: Extract<
+      CoreFact,
+      { name: "input" | "turnOpened" | "turnEnded" | "said" | "interruptAcknowledged" }
+    >,
   ): void {
     if (fact.name === "input") {
       this.checkInput(fact);
@@ -161,6 +164,9 @@ class ConversationTrace {
     const active = this.turns.get(turn);
     if (active === undefined || !fact.parents.includes(active.id)) {
       throw new Error("turn already ended or unknown");
+    }
+    if (fact.name === "said") {
+      return;
     }
     if (fact.name === "interruptAcknowledged") {
       active.interrupts.add(fact.id);

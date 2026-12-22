@@ -7,7 +7,7 @@ import {
 } from "./acp-delivery.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
-import type { TurnOutput } from "./acp-interaction.types.ts";
+import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";

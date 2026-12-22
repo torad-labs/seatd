@@ -209,10 +209,12 @@ async function compared(scenario: (route: DesktopRoute) => Promise<void>): Promi
   try {
     await scenario(bridge);
     await scenario(translator);
-    return {
+    const comparison = {
       ...differences(shownOn(bridge), shownOn(translator)),
       told: { bridge: toldAgy(bridge), translator: toldAgy(translator) },
     };
+    await translator.gone?.();
+    return comparison;
   } finally {
     await Promise.all([closeScene(bridge.scene), closeScene(translator.scene)]);
   }

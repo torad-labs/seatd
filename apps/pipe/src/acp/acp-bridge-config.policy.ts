@@ -27,15 +27,18 @@ const EXTRA_SETTINGS = "--extra-settings";
 /** Where the default `agy` is, for a launcher that found it itself. Another agent is `--acp-bin`. */
 const AGY_BIN = "--agy-bin";
 const PEER_SOCKET = "--peer-socket";
+/** Who the session speaks to: Desktop, unless an adapter runs it (`acp-record-wire.service.ts`). */
+const WIRE = "--acp-wire";
 /**
  * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
  * flags are among them: one written bare was still given, and is read as said in no usable way, never as not said.
  */
-const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET, ...LAUNCHER_FLAGS]);
+const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET, WIRE, ...LAUNCHER_FLAGS]);
 
 const ACP_FLAGS = new Set([
   AGY_READS,
   PEER_SOCKET,
+  WIRE,
   "--acp-bin",
   AGY_BIN,
   "--acp-arg",
@@ -91,6 +94,8 @@ interface AcpBridgeConfig extends Partial<LauncherSaid> {
    * `acp-peer-record.policy.ts` turns it into what the session record says of the socket this bridge serves.
    */
   readonly peerSocket: PeerSocketMode | undefined;
+  /** An adapter runs the session and reads the record it keeps, in place of Desktop and its frames. */
+  readonly isRecorded?: boolean | undefined;
   /** Claude Code settings files whose hooks run beside the standard sources' (`--extra-settings`, repeatable). */
   readonly extraSettingsPaths: readonly string[];
   /**
@@ -200,6 +205,14 @@ function peerSocketModeOf(values: ReadonlyMap<string, string[]>): PeerSocketMode
   return mode;
 }
 
+function isRecordedBy(values: ReadonlyMap<string, readonly string[]>): boolean {
+  const wires = values.get(WIRE) ?? [];
+  if (wires.some((wire) => wire !== "record" && wire !== "desktop")) {
+    throw new Error("--acp-wire must be desktop or record");
+  }
+  return wires.at(-1) === "record";
+}
+
 function agyReadModeOf(values: ReadonlyMap<string, string[]>): AgyReadMode {
   let mode: AgyReadMode = "session";
   for (const value of values.get(AGY_READS) ?? []) {
@@ -274,6 +287,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
     ownMcpConfigPath,
     agyReads: agyReadModeOf(values),
     peerSocket: peerSocketModeOf(values),
+    ...(isRecordedBy(values) && { isRecorded: true }),
     extraSettingsPaths: (values.get(EXTRA_SETTINGS) ?? [])
       .filter((path) => path.trim().length > 0)
       .map((path) => expandHomePath(path, homeDir)),

@@ -1,0 +1,219 @@
+import { expect, test } from "bun:test";
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { adapterContract, holdTogether } from "../pipe-adapter.contract.ts";
+import type { PipeAdapter } from "../pipe-adapter.port.ts";
+import type { DriverResult } from "../pipe-adapter.types.ts";
+import { framed } from "../pipe-lines.policy.ts";
+import { agyAdapter } from "./agy-adapter.service.ts";
+
+/* What the adapter makes of the bridge's record, and what of an action it lets through to the bridge. */
+
+const WINDOW = 1000;
+const BILLED = 40;
+const TOOL_INPUT: Fields = { command: "ls" };
+const PROMPT: Fields = { prompt: "card-1", native: "7", turn: "t1" };
+
+function told(kind: string, status: string, more: Fields = {}): string {
+  return framed({ source: "session", seq: 1, generation: 1, kind, status, ...more });
+}
+function opened(turn: string, opener: string | null): string {
+  return told("turn", "opened", { turn, opener });
+}
+function ended(turn: string, opener: string | null, more: Fields = {}): string {
+  const reply = { text: "done", evidence: "protocol" };
+  return told("turn", "ended", { turn, opener, outcome: "succeeded", reply, ...more });
+}
+function used(turn: string, more: Fields = {}): string {
+  const tokens = { input: 30, output: 10, cacheRead: 0, cacheWritten: 0 };
+  const rest = { model: "gem", window: WINDOW, tokens, billed: BILLED, durationMs: 5, ...more };
+  return told("used", "turn", { turn, ...rest });
+}
+function input(status: string, id: string, turn?: string): string {
+  return told("input", status, { input: id, ...(turn !== undefined && { turn, evidence: "read" }) });
+}
+const ASKED = told("prompt", "opened", {
+  ...PROMPT,
+  ask: "permission",
+  call: "c1",
+  tool: "Bash",
+  title: "List",
+  input: TOOL_INPUT,
+});
+const CALLED = told("tool", "started", { call: "c1", turn: "t1", tool: "Bash", input: TOOL_INPUT });
+
+adapterContract("agy", {
+  open: () => agyAdapter("owner"),
+  action: { generation: 1, id: "u1", actor: "owner", name: "input", payload: { text: "hi" } },
+  input: framed({ action: "u1", name: "input", payload: { text: "hi" } }),
+  output: [
+    input("admitted", "u1"),
+    input("dispatched", "u1"),
+    opened("t1", "u1"),
+    input("entered", "u1", "t1"),
+    told("said", "thinking", { turn: "t1", text: "hm" }),
+    CALLED,
+    ASKED,
+    told("prompt", "settled", { ...PROMPT, outcome: "allowed" }),
+    told("tool", "ended", { call: "c1", turn: "t1", outcome: "ok", output: "a" }),
+    told("task", "started", { task: "k1", work: "local_bash", title: "Build", turn: "t1" }),
+    told("task", "ended", { task: "k1", outcome: "completed" }),
+    told("said", "text", { turn: "t1", text: "done" }),
+    ended("t1", "u1"),
+    used("t1", { context: 90 }),
+  ].join(""),
+  names: [
+    "input",
+    "input",
+    "turnOpened",
+    "input",
+    "said",
+    "toolStarted",
+    "promptOpened",
+    "promptSettled",
+    "toolEnded",
+    "taskStarted",
+    "taskEnded",
+    "said",
+    "usage",
+    "usage",
+    "usage",
+    "turnEnded",
+  ],
+});
+
+/** An adapter with a bridge that says what the test has it say. */
+class Session {
+  readonly adapter: PipeAdapter = agyAdapter("owner");
+  readonly facts: AdapterFact[] = [];
+  count = 0;
+
+  async hears(...lines: string[]): Promise<DriverResult> {
+    const result = await this.adapter.driver.receive({ generation: 1, chunk: lines.join("") });
+    this.facts.push(...result.facts);
+    return result;
+  }
+  act(name: string, payload: Fields, id?: string, actor = "owner"): Promise<DriverResult> {
+    this.count += 1;
+    return this.adapter.driver.act({ generation: 1, id: id ?? `a${this.count}`, actor, name, payload });
+  }
+  /** Each fact by its name and the words of it a test compares. */
+  lines(...words: string[]): readonly string[] {
+    return this.facts.map(({ name, payload }) =>
+      [name, ...words.flatMap((word) => payload[word] ?? [])].map(String).join(" "),
+    );
+  }
+  get card(): Fields {
+    return this.facts.findLast(({ name }) => name === "promptOpened")?.payload ?? {};
+  }
+}
+
+async function session(): Promise<Session> {
+  const made = new Session();
+  await made.adapter.driver.initialize(1);
+  return made;
+}
+
+test("only the first answer that names the open card reaches agy, with the input the card showed", async () => {
+  const agy = await session();
+  await agy.hears(opened("t1", null), CALLED, ASKED);
+  const right = { ...agy.card, decision: "allow" };
+  const wrong: readonly Fields[] = [
+    { ...right, prompt: "1:prompt:card-2" },
+    { ...right, native: "8" },
+    { ...right, call: "c2" },
+    { ...right, callFingerprint: "another input" },
+    { ...right, decision: "maybe" },
+  ];
+  for (const payload of wrong) {
+    expect(await agy.act("permission", payload)).toMatchObject({ outcome: "refused", input: [] });
+  }
+  expect((await agy.act("question", { ...right, answers: {} })).outcome).toBe("refused");
+  expect((await agy.act("permission", right, "x", "guest")).outcome).toBe("refused");
+  const answer = await agy.act("permission", right, "yes");
+  const payload = { prompt: "card-1", call: "c1", input: TOOL_INPUT, decision: "allow" };
+  expect(answer.input).toEqual([framed({ action: "yes", name: "permission", payload })]);
+  // The same action again, and another answer to a card that has one.
+  expect((await agy.act("permission", right, "yes")).outcome).toBe("refused");
+  expect((await agy.act("permission", { ...right, decision: "deny" })).outcome).toBe("refused");
+  await agy.hears(told("prompt", "settled", { ...PROMPT, outcome: "allowed" }));
+  expect((await agy.act("permission", right)).outcome).toBe("refused");
+});
+
+test("a setting is in force only once the bridge says so", async () => {
+  const agy = await session();
+  expect((await agy.act("set_model", { model: "gem" }, "m")).input).toEqual([
+    framed({ action: "m", name: "set_model", payload: { value: "gem" } }),
+  ]);
+  await agy.act("set_mode", { value: "plan" }, "p");
+  expect((await agy.act("set_effort", {})).reason).toBe("missing effort");
+  expect(agy.facts).toEqual([]);
+  await agy.hears(
+    framed({ kind: "answer", action: "p", status: "refused", detail: "agy did not take it" }),
+    framed({ kind: "answer", action: "m", status: "done" }),
+    framed({ kind: "answer", action: "m", status: "done" }),
+  );
+  expect(agy.lines("status", "action", "detail")).toEqual([
+    "session failed p agy did not take it",
+    "session ready m",
+  ]);
+});
+
+test("a turn ends once what it used is told, and the next turn owes nothing to it", async () => {
+  const agy = await session();
+  await agy.hears(opened("t1", null), ended("t1", null));
+  expect(agy.lines()).toEqual(["turnOpened"]);
+  // A turn that has ended cannot be stopped, though its end is still to be told.
+  expect((await agy.act("interrupt", { turn: "1:t1" })).outcome).toBe("refused");
+  await agy.hears(opened("t2", null), used("t1", { error: "too late to say" }));
+  expect((await agy.act("interrupt", { turn: "1:t2" })).outcome).toBe("accepted");
+  await agy.hears(ended("t2", null, { outcome: "failed", reply: undefined }), used("t2", { error: "broke" }));
+  expect(agy.lines("turn", "scope", "status", "detail").filter((line) => !line.includes("time"))).toEqual([
+    "turnOpened 1:t1",
+    "turnEnded 1:t1 succeeded",
+    "turnOpened 1:t2",
+    "usage 1:t1",
+    "usage 1:t1",
+    "usage 1:t2",
+    "usage 1:t2",
+    "turnEnded 1:t2 failed broke",
+  ]);
+  holdTogether(agy.adapter, agy.facts);
+});
+
+test("what is still open when the bridge goes ends with it, and nothing it says later counts", async () => {
+  const agy = await session();
+  await agy.hears(
+    input("admitted", "u1"),
+    input("dispatched", "u1"),
+    opened("t1", "u1"),
+    told("task", "started", { task: "k1", work: "local_agent", title: "Look around", turn: "t1" }),
+    CALLED,
+    ASKED,
+    told("said", "text", { turn: "t1", text: "so far" }),
+    input("admitted", "u2"),
+  );
+  const retired = await agy.adapter.driver.replace(2);
+  const before = agy.facts.splice(0, agy.facts.length, ...retired.facts);
+  expect(agy.lines("input", "status", "result", "outcome", "detail")).toEqual([
+    "promptSettled lost",
+    "toolEnded lost",
+    "taskEnded lost",
+    "input u1 uncertain",
+    "input u2 dropped",
+    "turnEnded replaced so far",
+  ]);
+  holdTogether(agy.adapter, [...before, ...retired.facts]);
+  expect((await agy.hears(ended("t1", "u1"))).facts).toEqual([]);
+});
+
+test("a line that is no fact costs that line alone, and is said", async () => {
+  const agy = await session();
+  const { unread } = await agy.hears(
+    opened("t1", null),
+    told("future", "seen"),
+    told("said", "text", {}),
+    CALLED,
+  );
+  expect(unread).toContain("could not be read");
+  expect(agy.lines()).toEqual(["turnOpened", "toolStarted"]);
+});

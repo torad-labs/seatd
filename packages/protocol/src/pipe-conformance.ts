@@ -90,6 +90,7 @@ class Trace {
       case "turnOpened":
       case "turnEnded":
       case "input":
+      case "said":
       case "interruptAcknowledged":
         this.conversation.check(fact);
         return;

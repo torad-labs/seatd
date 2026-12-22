@@ -1,12 +1,8 @@
-import type {
-  FactHead,
-  InteractionFact,
-  TurnOutcome,
-  TurnOutput,
-  TurnReply,
-} from "./acp-interaction.types.ts";
+import type { FactHead, InteractionFact, TurnOutcome, TurnReply } from "./acp-interaction.types.ts";
 import { detachInput, emit, emitInput, removeFrom, settlePromptAs } from "./acp-interaction-facts.service.ts";
 import type { BoundGeneration, OpenTurn, TraceState, TurnEnding } from "./acp-interaction-state.types.ts";
+import { loseSubagents, loseTools, noteWork } from "./acp-interaction-work.service.ts";
+import type { TurnOutput } from "./acp-interaction-work.types.ts";
 
 /*
  * The interaction trace's connections and turns: a connection bound and retired, a turn opened on it, the reply drawn
@@ -80,6 +76,7 @@ function finishTurn(state: TraceState, held: BoundGeneration, ending: Omit<TurnE
     return;
   }
   held.turn = undefined;
+  loseTools(state, turn.id);
   const { outcome, reply } = replyOf(turn, ending.outcome);
   settleOpener(state, held, { turn, outcome, isOpenerRefused: ending.isOpenerRefused === true });
   const unconfirmed = [...turn.unconfirmed];
@@ -109,6 +106,22 @@ function finishTurn(state: TraceState, held: BoundGeneration, ending: Omit<TurnE
   );
 }
 
+/** Ends the connection's open turn, if any, and keeps which it was until what it used is told. */
+function endOn(state: TraceState, connection: object, ending: Omit<TurnEnding, "opener">): void {
+  const held = state.bound.get(connection);
+  if (held?.turn === undefined) {
+    return;
+  }
+  const { turn, generation } = held;
+  finishTurn(state, held, ending);
+  if (ending.outcome === "requeued") {
+    // The message is the next turn's, and what was used is told with that.
+    state.ended.delete(connection);
+    return;
+  }
+  state.ended.set(connection, { generation, turn: turn.id });
+}
+
 /** Lets go of a connection: its prompts close as lost, its turn ends as `outcome`, what it was given is uncertain. */
 function retireGeneration(
   state: TraceState,
@@ -124,7 +137,8 @@ function retireGeneration(
       settlePromptAs(state, prompt, "lost");
     }
   }
-  finishTurn(state, held, { outcome, stopReason: undefined });
+  endOn(state, connection, { outcome, stopReason: undefined });
+  loseSubagents(state, held.generation);
   for (const input of held.waiting.splice(0)) {
     state.inputs.delete(input);
     emitInput(state, input, { status: "uncertain", generation: held.generation, turn: undefined });
@@ -179,7 +193,7 @@ function openTurn(state: TraceState, connection: object, opener: string | null):
   if (held === undefined || (held.turn !== undefined && opener === null)) {
     return;
   }
-  finishTurn(state, held, { outcome: "interrupted", stopReason: undefined });
+  endOn(state, connection, { outcome: "interrupted", stopReason: undefined });
   state.turns += 1;
   const turn: OpenTurn = {
     id: `turn-${state.turns}`,
@@ -202,22 +216,27 @@ function openTurn(state: TraceState, connection: object, opener: string | null):
 function endTurn(state: TraceState, connection: object, ending: TurnEnding): void {
   const held = state.bound.get(connection);
   if (held?.turn !== undefined && held.turn.opener === ending.opener) {
-    finishTurn(state, held, ending);
+    endOn(state, connection, ending);
+  }
+}
+
+/** Whatever the turn said before a call was progress, not its reply. */
+function dropReply(turn: OpenTurn | undefined): void {
+  if (turn !== undefined) {
+    turn.reply = "";
+    turn.replyStep = undefined;
+    turn.priorReplyTail = undefined;
   }
 }
 
 function turnOutput(state: TraceState, connection: object, output: TurnOutput): void {
-  const turn = state.bound.get(connection)?.turn;
-  if (turn === undefined || output.kind === "thinking") {
-    return;
+  const held = state.bound.get(connection);
+  if (held?.turn !== undefined && output.kind === "text") {
+    held.turn.reply += output.text;
+  } else if (output.kind === "call") {
+    dropReply(held?.turn);
   }
-  if (output.kind === "text") {
-    turn.reply += output.text;
-    return;
-  }
-  turn.reply = "";
-  turn.replyStep = undefined;
-  turn.priorReplyTail = undefined;
+  noteWork(state, connection, output);
 }
 
 function restartReply(state: TraceState, connection: object, kept: string): void {

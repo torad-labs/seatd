@@ -105,6 +105,7 @@ function canUseToolFrame(options: {
   readonly toolUseId: string;
   readonly kind: "permission" | "question";
   readonly tool?: string | undefined;
+  readonly title?: string | undefined;
   readonly input: Fields;
 }): string {
   let toolName = "ToolPermission";
@@ -124,6 +125,8 @@ function canUseToolFrame(options: {
           ["subtype", "can_use_tool"],
           ["tool_name", toolName],
           ["tool_use_id", options.toolUseId],
+          ["title", options.title],
+          ["display_name", toolName],
           ["input", options.input],
         ]),
       ],

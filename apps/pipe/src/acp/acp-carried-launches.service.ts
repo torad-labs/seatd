@@ -7,6 +7,7 @@ import {
 } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
+import type { TaskEnding } from "./acp-interaction-work.types.ts";
 import type { CarriedFound, CarriedLaunches, CarriedRow } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
@@ -131,6 +132,10 @@ function endOfGone(row: CarriedRow): "failed" | "unavailable" | "unreported" {
   return "unreported";
 }
 
+function endTold(state: AcpSessionState, row: CarriedRow, end: Omit<TaskEnding, "task">): void {
+  state.interaction.endTask({ task: row.rowId, ...end });
+}
+
 /**
  * Forgets the row and tells it its one end; true when it did. Whether the row may be forgotten is asked first, of
  * the evidence (`CarriedLaunches.forget`): a row that may not be is told nothing and stays listed, so that no row is
@@ -162,10 +167,12 @@ function endRow(
     told = endOfGone(row);
   }
   if (told === "stopped") {
+    endTold(state, row, { outcome: "stopped", summary: STOPPED_SUMMARY });
     state.deps.writeLine(
       taskNotificationFrame(contextOf(state), { ...named, status: "stopped", summary: STOPPED_SUMMARY }),
     );
   } else if (told === "failed") {
+    endTold(state, row, { outcome: "failed", summary: FAILED_AFTER_STOP_SUMMARY });
     state.deps.writeLine(
       taskNotificationFrame(contextOf(state), {
         ...named,
@@ -178,6 +185,7 @@ function endRow(
     if (told === "unavailable") {
       summary = UNAVAILABLE_SUMMARY;
     }
+    endTold(state, row, { outcome: "unreported", summary });
     state.deps.writeLine(
       taskProgressFrame(contextOf(state), { ...named, description: descriptionOf(row), summary }),
     );

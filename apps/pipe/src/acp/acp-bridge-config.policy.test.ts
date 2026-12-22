@@ -282,3 +282,10 @@ test("the default agy may be named by its path, and stays the default agy", () =
     isDefaultAgy: false,
   });
 });
+
+test("the bridge speaks to Desktop unless it is told that an adapter reads its record", () => {
+  expect(parseAcpBridgeConfig(["--model=example"]).isRecorded).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--acp-wire=desktop"]).isRecorded).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--acp-wire=record"]).isRecorded).toBe(true);
+  expect(() => parseAcpBridgeConfig(["--acp-wire=claude"])).toThrow("must be desktop or record");
+});

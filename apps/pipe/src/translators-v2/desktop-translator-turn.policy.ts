@@ -65,7 +65,6 @@ function userEchoFrame(sessionId: string, line: string, options: { readonly uuid
       ["type", "user"],
       ["uuid", options.uuid],
       ["session_id", sessionId],
-      ["parent_tool_use_id", null],
       ["isReplay", true],
     ]),
   });
@@ -132,17 +131,13 @@ function turnResultFrame(options: {
   readonly sessionId: string;
   readonly uuid: string;
   readonly userMessageUuid?: string | undefined;
-  readonly status: string;
-  readonly reply: string | null;
-  /** What the program said of a turn that did not succeed. */
-  readonly detail?: string | undefined;
-  /** Whether a tool call was still running when the turn ended. */
-  readonly isToolCut?: boolean | undefined;
-  readonly tokens: number;
+  readonly ending: TurnEndingFields;
+  /** What it used, in the fields a result has for it. */
+  readonly used: Fields;
   readonly spendUsd: number;
   readonly contextTokens?: number | undefined;
 }): string {
-  const { subtype, result, stopReason, terminalReason, errors } = turnEndingOf(options);
+  const { subtype, result, stopReason, terminalReason, errors } = options.ending;
   return framedWire(
     wireObject([
       ["type", "result"],
@@ -154,8 +149,8 @@ function turnResultFrame(options: {
       ["stop_reason", stopReason],
       ["terminal_reason", terminalReason],
       ["total_cost_usd", options.spendUsd],
-      ["seatd_usage_tokens", options.tokens],
       ["seatd_context_tokens", options.contextTokens],
+      ...Object.entries(options.used),
       ["errors", errors],
       ["uuid", options.uuid],
       ["session_id", options.sessionId],
@@ -167,6 +162,7 @@ export {
   assistantTextFrame,
   toolResultFrame,
   toolUseFrame,
+  turnEndingOf,
   turnResultFrame,
   unrunMessageFrame,
   userEchoFrame,

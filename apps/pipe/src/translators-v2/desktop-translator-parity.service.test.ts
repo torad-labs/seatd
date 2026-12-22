@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { controlLine } from "../acp/_acp-fake.ts";
+import { controlLine, updateEnvelope } from "../acp/_acp-fake.ts";
 import {
   askPermission,
   barrier,
   CANCELLED,
   callTool,
   END_TURN,
+  readStep,
   results,
   say,
   think,
@@ -28,10 +29,14 @@ const SECOND = "5eed0000-0000-4000-8000-0000000000b2";
 const PERMISSION = 41;
 const INTERNAL_ERROR = -32_603;
 
-/** No fact says what one message cost, or why the model ended it. */
-const NO_USAGE = "-message.stop_reason -message.stop_sequence -message.usage";
-/** Nor what a turn cost by kind of token and model. */
-const NO_TOTALS = "-usage -modelUsage -permission_denials +seatd_usage_tokens";
+const MODEL = "claude-antigravity--gem-4-neon";
+const WINDOW = 1_000_000;
+const IN_CONTEXT = 5200;
+
+/** How much context the model has is told with how much of it is used, and `agy` said neither. */
+const NO_WINDOW = `-modelUsage.${MODEL}.contextWindow`;
+/** The bridge leaves a result's text out, which Claude Code says there. */
+const SAYS_REPLY = "~result";
 
 function message(uuid: string, content: string): JsonRecord {
   return { type: "user", uuid, message: { role: "user", content } };
@@ -48,6 +53,15 @@ async function started(route: DesktopRoute, text: string): Promise<void> {
   await waitUntil(() => route.scene.prompts.length === 1, "agy has the message");
 }
 
+/** Desktop asks each in turn, once the one before it is answered. */
+async function askEach(route: DesktopRoute, requests: readonly JsonRecord[]): Promise<void> {
+  for (const request of requests) {
+    const id = stringField(request, "subtype") ?? "";
+    await route.say(controlLine(id, request));
+    await waitUntil(() => linesOf(route).some((line) => line.endsWith(` for ${id}`)), `the answer to ${id}`);
+  }
+}
+
 test("a turn that thinks, speaks, calls a tool and answers", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
     const [agy] = route.scene.agys;
@@ -62,21 +76,8 @@ test("a turn that thinks, speaks, calls a tool and answers", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([
-    `echo ${FIRST}: +parent_tool_use_id`,
-    `call call-1 Read: ${NO_USAGE}`,
-    `text "There are two files.": ${NO_USAGE}`,
-    `ended ${FIRST} success: ~result ${NO_TOTALS}`,
-  ]);
-  // No fact carries what the model says or thinks before its turn ends.
-  expect(gaps).toEqual([
-    "- live Which folder?",
-    "- thinking_tokens",
-    '- live Let me look.<Read>{"file_path":"List files"}',
-    '- thinking "Which folder?"',
-    '- text "Let me look."',
-    "- live There are two files.",
-  ]);
+  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(gaps).toEqual([]);
 });
 
 test("a call Desktop approves as it was shown", async () => {
@@ -95,13 +96,12 @@ test("a call Desktop approves as it was shown", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([
-    `echo ${FIRST}: +parent_tool_use_id`,
-    `card Edit {"file_path":"notes.md","old_string":"","new_string":""}: -title -display_name`,
-    `call call-2 Edit: ${NO_USAGE}`,
-    `ended ${FIRST} success: ${NO_TOTALS}`,
+  expect(fields).toEqual([`ended ${FIRST} success: ${NO_WINDOW}`]);
+  // The same thing said of a call the turn's end cut off, which the translator says of any program.
+  expect(gaps).toEqual([
+    '- result of call-2 "The turn ended while agy was still running this call."',
+    '+ result of call-2 "The turn ended while this call was still running."',
   ]);
-  expect(gaps).toEqual(['- live <Edit>{"file_path":"notes.md","old_string":"","new_string":""}']);
 });
 
 test("a turn Desktop stops", async () => {
@@ -117,14 +117,8 @@ test("a turn Desktop stops", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`echo ${FIRST}: +parent_tool_use_id`]);
-  // The adapter reports a cancelled turn as `failed`, so the translator cannot tell that it was stopped.
-  expect(gaps).toEqual([
-    "- live Working",
-    '- text "Working"',
-    `- ended ${FIRST} error_during_execution`,
-    `+ ended ${FIRST} success`,
-  ]);
+  expect(fields).toEqual([`ended ${FIRST} error_during_execution: ${NO_WINDOW}`]);
+  expect(gaps).toEqual([]);
 });
 
 test("a turn agy fails", async () => {
@@ -134,7 +128,7 @@ test("a turn agy fails", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`echo ${FIRST}: +parent_tool_use_id`, `ended ${FIRST} success: ${NO_TOTALS}`]);
+  expect(fields).toEqual([`ended ${FIRST} success: ${NO_WINDOW}`]);
   expect(gaps).toEqual([]);
 });
 
@@ -146,41 +140,87 @@ test("a second message while the first runs", async () => {
     await barrier(agy);
     await route.settled();
     await route.say(message(SECOND, "And this"));
-    await waitUntil(() => linesOf(route).includes(`echo ${SECOND}`), "Desktop's second message was taken");
-    await Bun.sleep(1);
+    await waitUntil(() => route.scene.prompts.length === 2, "agy has the second message");
     route.scene.prompts.at(-1)?.resolve(END_TURN);
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
+  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(gaps).toEqual([]);
+});
+
+test("a second message agy is seen to read while the first runs", async () => {
+  const { gaps, fields, told } = await compared(async (route) => {
+    const [agy] = route.scene.agys;
+    await started(route, "Go");
+    say(agy, "Working");
+    await barrier(agy);
+    await route.settled();
+    await route.say(message(SECOND, "And this"));
+    await waitUntil(() => route.scene.prompts.length === 2, "agy has the second message");
+    route.scene.wakeup.emit(readStep(route.scene, 2));
+    await waitUntil(() => linesOf(route).includes(`echo ${SECOND}`), "Desktop was shown it was read");
+    say(agy, "Both done");
+    await barrier(agy);
+    route.scene.prompts.at(-1)?.resolve(END_TURN);
+    await ended(route);
+  });
+  expect(told.translator).toEqual(told.bridge);
+  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(gaps).toEqual([]);
+});
+
+test("what a turn used, and what the session says of it afterwards", async () => {
+  const { gaps, fields, told } = await compared(async (route) => {
+    const [agy] = route.scene.agys;
+    await started(route, "Go");
+    agy?.emit(updateEnvelope({ sessionUpdate: "usage_update", size: WINDOW, used: IN_CONTEXT }));
+    await barrier(agy);
+    const usage = { inputTokens: 5000, outputTokens: 40, cachedReadTokens: 1000, totalTokens: 6040 };
+    route.scene.prompts[0]?.resolve({ kind: "result", result: { stopReason: "end_turn", usage } });
+    await ended(route);
+    await askEach(route, [{ subtype: "get_usage" }, { subtype: "get_context_usage" }]);
+  });
+  expect(told.translator).toEqual(told.bridge);
+  expect(fields).toEqual([]);
+  expect(gaps).toEqual([]);
+});
+
+test("what Desktop changes", async () => {
+  const { gaps, fields, told } = await compared(async (route) => {
+    await started(route, "Go");
+    route.scene.prompts[0]?.resolve(END_TURN);
+    await ended(route);
+    await askEach(route, [
+      { subtype: "set_model", model: MODEL },
+      { subtype: "apply_flag_settings", settings: { effortLevel: "high" } },
+      { subtype: "set_permission_mode", mode: "plan" },
+      { subtype: "get_settings" },
+    ]);
+  });
+  expect(told.translator).toEqual(told.bridge);
+  // The translator also says what is in force now.
   expect(fields).toEqual([
-    `echo ${FIRST}: +parent_tool_use_id`,
-    `text "Working": ${NO_USAGE}`,
-    `ended ${FIRST} success: ~result ${NO_TOTALS}`,
+    `ended ${FIRST} success: ${NO_WINDOW}`,
+    "success for set_model: +response.response.model",
+    "success for apply_flag_settings: +response.response.effortLevel",
   ]);
-  // What the model said before the second message is only known at the end, so it comes after that message.
-  expect(gaps).toEqual(["- live Working", `+ echo ${SECOND}`, `- echo ${SECOND}`]);
+  expect(gaps).toEqual([]);
 });
 
 test("what Desktop asks the session", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
-    const asked: readonly JsonRecord[] = [
+    await askEach(route, [
       { subtype: "get_settings" },
       { subtype: "get_context_usage" },
       { subtype: "get_usage" },
       { subtype: "mcp_status" },
       { subtype: "stop_task", ...Object.fromEntries([["task_id", "none"]]) },
       { subtype: "future_thing" },
-    ];
-    for (const request of asked) {
-      const id = stringField(request, "subtype") ?? "";
-      await route.say(controlLine(id, request));
-      await waitUntil(
-        () => linesOf(route).some((line) => line.endsWith(` for ${id}`)),
-        `the answer to ${id}`,
-      );
-    }
+    ]);
   });
-  expect(told.translator).toEqual(told.bridge);
+  // The bridge has started `agy` before Desktop asks for anything; an adapter starts it for the first message.
+  expect(told.translator).toEqual([]);
   expect(fields).toEqual([
     "success for get_context_usage: ~response.response.categories ~response.response.maxTokens ~response.response.rawMaxTokens",
     "error for stop_task: ~response.error",

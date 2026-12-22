@@ -1,7 +1,7 @@
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { createAcpAdapter } from "./acp/acp-adapter.service.ts";
-import { isBridged } from "./bridged-program.policy.ts";
+import { agyAdapter } from "./agy/agy-adapter.service.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
 import { declarativeAdapter } from "./declarative-adapter.service.ts";
 import { executableAdapter } from "./executable-adapter.adapter.ts";
@@ -18,7 +18,10 @@ async function openAdapter(
   if (spec === undefined || spec === null || spec === "raw") {
     return undefined;
   }
-  if (spec === "claude-stream" || isBridged(spec)) {
+  if (spec === "agy") {
+    return agyAdapter(owner);
+  }
+  if (spec === "claude-stream" || spec === "codex") {
     return claudeStreamAdapter(owner, spec);
   }
   if (spec === "acp") {

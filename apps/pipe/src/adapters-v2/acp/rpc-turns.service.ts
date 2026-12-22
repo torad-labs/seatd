@@ -1,11 +1,7 @@
 import type { AdapterFact, EvidenceKind, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { createInteractionTrace, type InteractionTrace } from "../../acp/acp-interaction.service.ts";
-import type {
-  InputFact,
-  InteractionFact,
-  TurnEndedFact,
-  TurnOutcome,
-} from "../../acp/acp-interaction.types.ts";
+import type { InputFact, TurnEndedFact, TurnOutcome } from "../../acp/acp-interaction.types.ts";
+import type { SessionFact } from "../../acp/acp-interaction-work.types.ts";
 import type { Evidence } from "../pipe-evidence.service.ts";
 
 // Translate the existing bridge witness, including its step/tail reconciliation,
@@ -16,12 +12,15 @@ class Conversation {
   readonly facts: AdapterFact[] = [];
   readonly inputs = new Map<string, string>();
   readonly unread = new Set<string>();
+  /** The inputs that joined the turn, and those given into it that nothing confirmed or took back by its end. */
+  readonly absorbed = new Set<string>();
+  readonly uncertain = new Set<string>();
   active: { turn: string; opener: string | null; id: string; stops: string[] } | undefined;
   constructor(source: Evidence) {
     this.source = source;
     this.trace = createInteractionTrace({
       source: source.catalog.adapter,
-      observe: (event: InteractionFact) => this.observe(event),
+      observe: (event: SessionFact) => this.observe(event),
     });
     this.trace.bind(this, String(source.generation));
   }
@@ -36,7 +35,7 @@ class Conversation {
     }
     return [this.active.id];
   }
-  observe(event: InteractionFact): void {
+  observe(event: SessionFact): void {
     if (event.kind === "input") {
       this.input(event);
     }
@@ -47,6 +46,8 @@ class Conversation {
       this.end(event);
       return;
     }
+    this.absorbed.clear();
+    this.uncertain.clear();
     const { opener } = event;
     const turn = `${this.source.generation}:${event.turn}`;
     const parent = this.inputs.get(opener ?? "");
@@ -93,31 +94,36 @@ class Conversation {
     } else {
       this.unread.delete(input);
     }
+    if (status === "absorbed") {
+      this.absorbed.add(input);
+    } else if (status === "uncertain" && turn !== undefined) {
+      this.uncertain.add(input);
+    }
     this.inputs.set(input, id);
   }
-  end(event: TurnEndedFact): void {
+  /** `detail` is what the program said of a turn that did not succeed. */
+  end({ outcome, reply }: Pick<TurnEndedFact, "outcome" | "reply">, detail = ""): void {
     const { active } = this;
     if (active === undefined) {
       return;
     }
-    const { opener, reply, contributors, outcome } = event;
-    const unconfirmed = [...event.unconfirmed];
-    if (opener !== null && event.openerEvidence === undefined && !this.dropped.has(opener)) {
-      unconfirmed.push(opener);
-    }
     let text: string | null = null;
+    let said: Fields = {};
     if (outcome === "succeeded") {
       text = reply?.text ?? "";
+    } else if (detail.length > 0) {
+      said = { detail };
     }
     this.emit(
       "turnEnded",
       {
         turn: active.turn,
-        opener,
-        contributors: contributors.map((c) => c.input),
-        unconfirmed,
+        opener: active.opener,
+        contributors: [...this.absorbed],
+        unconfirmed: [...this.uncertain],
         status: outcome,
         reply: text,
+        ...said,
       },
       [active.id, ...active.stops],
       reply?.evidence,
@@ -125,7 +131,6 @@ class Conversation {
     this.active = undefined;
     this.unread.clear();
   }
-  readonly dropped = new Set<string>();
   admit(input: string): void {
     this.trace.admit(input, { origin: "inbox", isAnonymous: false });
   }
@@ -142,9 +147,6 @@ class Conversation {
     const { active } = this;
     if (active === undefined) {
       return;
-    }
-    if (wasRefused && active.opener !== null) {
-      this.dropped.add(active.opener);
     }
     this.trace.endTurn(this, {
       opener: active.opener,
