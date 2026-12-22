@@ -256,3 +256,19 @@ test("a turn whose end could not be read ends as lost when the next one opens, a
   ]);
   holdTogether(agy.adapter, agy.facts);
 });
+
+test("an end told again, or of a turn before, does not let go of the end that waits for what its turn used", async () => {
+  const agy = await session();
+  const failed = { outcome: "failed", reply: undefined };
+  await agy.hears(
+    opened("t1", null),
+    ended("t1", null),
+    used("t1"),
+    opened("t2", null),
+    ended("t2", null, failed),
+  );
+  const { facts } = await agy.hears(ended("t1", null), ended("t2", null));
+  expect(facts).toEqual([]);
+  await agy.hears(used("t2", { error: "the model is down" }));
+  expect(agy.lines("turn", "status", "detail").at(-1)).toBe("turnEnded 1:t2 failed the model is down");
+});

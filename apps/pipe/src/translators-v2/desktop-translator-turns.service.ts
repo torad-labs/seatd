@@ -3,7 +3,7 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import { commandLifecycleFrame } from "../acp/acp-command-lifecycle.policy.ts";
 import { sessionStateFrame } from "./desktop-translator.policy.ts";
-import type { DesktopHost } from "./desktop-translator.types.ts";
+import type { DesktopHost, OpenTurn } from "./desktop-translator.types.ts";
 import { closeLive } from "./desktop-translator-live.service.ts";
 import type { OwedMessage } from "./desktop-translator-messages.service.ts";
 import {
@@ -71,6 +71,10 @@ function takenIn(host: DesktopHost, message: OwedMessage, turn: string | undefin
 }
 
 function handleInputFact(host: DesktopHost, { input, status, turn, reason }: Payload<"input">): string[] {
+  const { activeTurn } = host;
+  if (status === "absorbed" && activeTurn !== undefined && activeTurn.turn === (turn ?? activeTurn.turn)) {
+    activeTurn.spokenBefore = activeTurn.spoken.length;
+  }
   const message = host.messages.get(input);
   if (message === undefined) {
     return [];
@@ -122,15 +126,20 @@ function saidIn({
 }
 
 /**
- * Whether Desktop was shown `said` while the model wrote it. A reply is the last the model wrote, so text it wrote
- * before (ahead of a message it read, for one) is not taken for it. A stopped turn's words are all it wrote.
+ * Whether Desktop was shown `said` while the model wrote it. A reply is the last the model wrote. With nothing written
+ * since it took a message in, it is told what it was before that message, or what no one was shown: all of the words
+ * before, or a reply to the message. A stopped turn's words are all it wrote.
  */
 function isShown(
   said: string,
-  { status, spoken }: { readonly status: Payload<"turnEnded">["status"]; readonly spoken: string },
+  status: Payload<"turnEnded">["status"],
+  { spoken, spokenBefore }: Pick<OpenTurn, "spoken" | "spokenBefore">,
 ): boolean {
   if (status === "interrupted") {
     return spoken.length > 0;
+  }
+  if (spokenBefore > 0 && spoken.slice(spokenBefore).trim().length === 0) {
+    return spoken.trim() === said.trim();
   }
   return spoken.trimEnd().endsWith(said.trim());
 }
@@ -144,7 +153,7 @@ function endOpenTurn(
   if (activeTurn === undefined) {
     return [];
   }
-  const { turn, opener, isToolCut, refusal, spoken, use } = activeTurn;
+  const { turn, opener, isToolCut, refusal, use } = activeTurn;
   const isGivenBack = end.status === "requeued" || host.messages.get(opener)?.isGivenBack === true;
   if (end.status === "requeued") {
     host.messages.giveBack(opener);
@@ -156,7 +165,7 @@ function endOpenTurn(
   const ending = turnEndingOf({ ...end, detail: end.detail ?? refusal, isToolCut });
   const frames = closeLive(host, ending.stopReason ?? "end_turn");
   const said = saidIn(end);
-  if (said.length > 0 && !isShown(said, { status: end.status, spoken })) {
+  if (said.length > 0 && !isShown(said, end.status, activeTurn)) {
     frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid(), model: host.model }));
   }
   let userMessageUuid: string | undefined;
@@ -201,6 +210,7 @@ function handleTurnOpenedFact(
     fact,
     use: { model: undefined, counts: undefined, window: undefined, tokens: undefined, durationMs: undefined },
     spoken: "",
+    spokenBefore: 0,
     isInterrupted: false,
     isToolCut: false,
     refusal: undefined,

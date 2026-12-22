@@ -1,8 +1,7 @@
 import { closeScene } from "../acp/_acp-interaction-scene.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import { bridgeRoute, type DesktopRoute, translatorRoute } from "./_desktop-routes.ts";
-import { type Shown, shownFrom } from "./_desktop-shown.ts";
+import { fieldGaps, type Shown, shownFrom } from "./_desktop-shown.ts";
 
 /*
  * What Desktop is shown on one route beside the other, down to every field, and what each tells `agy`. Only ids and
@@ -11,40 +10,8 @@ import { type Shown, shownFrom } from "./_desktop-shown.ts";
 
 /** The ids of what a barrier has `agy` ask, which no scenario does. */
 const FIRST_BARRIER = 900;
-/** Ids and times no two sessions share. Every other field is compared. */
-const UNSHARED: ReadonlySet<string> = new Set([
-  "uuid",
-  "session_id",
-  "duration_ms",
-  "duration_api_ms",
-  "message.id",
-  "event.message.id",
-]);
-
 function linesOf(route: DesktopRoute): readonly string[] {
   return shownFrom(route.shown).map(({ line }) => line);
-}
-
-/** Where two values differ, by path: `-` only the bridge has it, `+` only the translator, `~` they differ. */
-function fieldGaps(bridge: JsonRecord, translator: JsonRecord, under = ""): readonly string[] {
-  const keys = new Set([...Object.keys(bridge), ...Object.keys(translator)]);
-  return [...keys].flatMap((key) => {
-    const path = `${under}${key}`;
-    const [ours, theirs] = [bridge[key], translator[key]];
-    if (UNSHARED.has(path) || JSON.stringify(ours) === JSON.stringify(theirs)) {
-      return [];
-    }
-    if (theirs === undefined) {
-      return [`-${path}`];
-    }
-    if (ours === undefined) {
-      return [`+${path}`];
-    }
-    if (isJsonRecord(ours) && isJsonRecord(theirs)) {
-      return fieldGaps(ours, theirs, `${path}.`);
-    }
-    return [`~${path}`];
-  });
 }
 
 interface Difference {

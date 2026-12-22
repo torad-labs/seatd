@@ -1,7 +1,7 @@
 import { desktopOf, type Held, startingHeld } from "./_acp-model-config.ts";
 import type { ConfigEvent } from "./_acp-model-config-event.ts";
 import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
-import { isTeardownClose, openConfigTracker } from "./_acp-session-config-opens.ts";
+import { isCutOffOpening, isTeardownClose, openConfigTracker } from "./_acp-session-config-opens.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -203,13 +203,14 @@ function onFrame(walk: Walk, line: JsonRecord, at: number): void {
     return;
   }
   const response = recordField(line, "response");
+  const error = stringField(response, "error") ?? "";
   walk.replies.push({
     ...request,
     isLaunchFlag: request.isLaunchFlag && !(walk.hasInitialized || walk.hasLaunched),
-    hasClosedBeforeAnswer: request.hasClosedBeforeAnswer || (walk.isInputClosed && walk.opening.size > 0),
+    hasClosedBeforeAnswer: request.hasClosedBeforeAnswer || isCutOffOpening(walk, error),
     at,
     isSuccess: stringField(response, "subtype") === "success",
-    error: stringField(response, "error") ?? "",
+    error,
     body: recordField(response, "response"),
     holding: holdingOf(walk),
   });

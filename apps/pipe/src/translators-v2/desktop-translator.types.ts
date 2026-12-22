@@ -36,6 +36,8 @@ interface OpenTurn {
   readonly use: TurnUse;
   /** What the model said since its last call, as Desktop was shown it while it was said. */
   spoken: string;
+  /** How much of that it had said when it last took a message in: a reply to that message comes after it. */
+  spokenBefore: number;
   readonly opener: string | null;
   /** A Stop reached it. */
   isInterrupted: boolean;

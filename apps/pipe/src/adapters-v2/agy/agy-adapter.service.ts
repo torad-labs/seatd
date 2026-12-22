@@ -127,8 +127,8 @@ class AgySession implements Protocol {
         this.input(fact);
         break;
       case "turn":
-        this.finish(undefined);
         if (fact.status === "opened") {
+          this.finish(undefined);
           this.said = "";
           this.turns.observe(fact);
         } else {
@@ -184,7 +184,7 @@ class AgySession implements Protocol {
   }
 
   end(fact: TurnEndedFact): void {
-    if (!this.turns.isOpen(fact.turn)) {
+    if (this.ended !== undefined || !this.turns.isOpen(fact.turn)) {
       return;
     }
     this.ended = fact;

@@ -1,4 +1,5 @@
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import { CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 
 /*
  * Which of `agy`'s configuration requests were an open's own, read from the agent's side of a session-model run. An
@@ -84,4 +85,13 @@ function isTeardownClose(walk: TeardownState, launch: number): boolean {
   );
 }
 
-export { isTeardownClose, openConfigsOf, openConfigTracker, startFailureCounter };
+/** The session closed while the next `agy` was still being started, and `error` says so: `agy` gave no reason. */
+function isCutOffOpening(
+  walk: { readonly isInputClosed: boolean; readonly opening: ReadonlySet<number> },
+  error: string,
+): boolean {
+  const isClosing = walk.isInputClosed && walk.opening.size > 0;
+  return isClosing && (error === CLOSED_BEFORE_ANSWER || error === CLOSED_UNANSWERED);
+}
+
+export { isCutOffOpening, isTeardownClose, openConfigsOf, openConfigTracker, startFailureCounter };

@@ -67,6 +67,38 @@ function lineOf(frame: JsonRecord): string {
   }
 }
 
+/** Ids and times no two sessions share. Every other field is compared. */
+const UNSHARED: ReadonlySet<string> = new Set([
+  "uuid",
+  "session_id",
+  "duration_ms",
+  "duration_api_ms",
+  "message.id",
+  "event.message.id",
+]);
+
+/** Where two values differ, by path: `-` only the bridge has it, `+` only the translator, `~` they differ. */
+function fieldGaps(bridge: JsonRecord, translator: JsonRecord, under = ""): readonly string[] {
+  const keys = new Set([...Object.keys(bridge), ...Object.keys(translator)]);
+  return [...keys].flatMap((key) => {
+    const path = `${under}${key}`;
+    const [ours, theirs] = [bridge[key], translator[key]];
+    if (UNSHARED.has(path) || JSON.stringify(ours) === JSON.stringify(theirs)) {
+      return [];
+    }
+    if (theirs === undefined) {
+      return [`-${path}`];
+    }
+    if (ours === undefined) {
+      return [`+${path}`];
+    }
+    if (isJsonRecord(ours) && isJsonRecord(theirs)) {
+      return fieldGaps(ours, theirs, `${path}.`);
+    }
+    return [`~${path}`];
+  });
+}
+
 /** The text one event adds to a block, by the field that holds it. */
 const TEXT_FIELDS = ["text", "thinking"] as const;
 
@@ -98,6 +130,11 @@ function shownIn(frame: JsonRecord): readonly Shown[] {
     .map((block) => ({ line: blockLine(block), fields: { ...frame, message, block } }));
 }
 
+/** Whether two pieces of text belong to one another: nothing but their text, and what no two share, differs. */
+function isSamePiece(one: Shown, other: Shown): boolean {
+  return one.line === other.line && fieldGaps(one.fields, other.fields).length === 0;
+}
+
 /** Everything Desktop was shown, in order. */
 function shownFrom(frames: readonly JsonRecord[]): readonly Shown[] {
   const shown: Shown[] = [];
@@ -110,7 +147,8 @@ function shownFrom(frames: readonly JsonRecord[]): readonly Shown[] {
   };
   for (const frame of frames) {
     const { shown: event, text } = eventIn(frame);
-    if (frame.type === "stream_event" && text !== undefined && piece?.at.line === event.line) {
+    const isPiece = frame.type === "stream_event" && text !== undefined;
+    if (isPiece && piece !== undefined && isSamePiece(piece.at, event)) {
       piece.text += text;
     } else {
       endPiece();
@@ -128,4 +166,4 @@ function shownFrom(frames: readonly JsonRecord[]): readonly Shown[] {
 }
 
 export type { Shown };
-export { shownFrom };
+export { fieldGaps, shownFrom };

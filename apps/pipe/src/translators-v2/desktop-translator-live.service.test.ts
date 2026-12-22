@@ -106,6 +106,12 @@ test("a reply to a message read mid-turn is shown unless it was shown as it was 
     '"New answer"',
     "result New answer",
   ]);
+  // The words before the message end like the reply, and are not it.
+  const alike = await live();
+  await alike.onClient(user("u-1"));
+  await alike.onClient(user("u-2"));
+  const both = await told(alike, [OPENED, said("Not the New answer"), read, answered]);
+  expect(shown(both).slice(-2)).toEqual(['"New answer"', "result New answer"]);
   // Confirmed only as the turn ends, the message changes nothing of what was shown before it.
   const already = await live();
   await already.onClient(user("u-1"));

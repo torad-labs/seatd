@@ -89,6 +89,19 @@ test("a change the session's close answers while the next agy is still starting 
   expect(hiddenOf(closedAfter([effortLow("d-2"), REFUSAL, ...isClosing]))).toEqual([[HIDDEN, "d-2"]]);
 });
 
+test("a model agy offers, refused for a reason of agy's as the session closes on another start, is not excused", () => {
+  const trace = closedAfter([
+    { kind: "open_held", launch: 1 },
+    setNeon("d-2"),
+    { kind: "input_closed" },
+    refusal("d-2", "agy refused: not today"),
+  ]);
+  const taken = violationsOf(trace, { isEnd: true }).filter(({ invariant }) =>
+    invariant.includes("is taken"),
+  );
+  expect(taken.map(({ about }) => about)).toEqual(["d-2"]);
+});
+
 test("a later refusal another change carries does not account for an earlier one the close's answer leaves out", () => {
   const trace = closedAfter([
     effortLow("d-2"),
