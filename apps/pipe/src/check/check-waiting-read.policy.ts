@@ -13,7 +13,9 @@ import { seconds } from "./check-waiting.policy.ts";
  * judged. What is judged is the order:
  * - (a) the translator gives the message within `bounds.givenMs` of Desktop's send;
  * - (b) the agent's transcript shows the read as the step after the one it was in: no step it started after the
- *   handover comes before the read;
+ *   handover comes before the read. A notice (`check.notice`) is no step of the agent's: what reaches it while it
+ *   thinks waits in one queue, so word that a background command ended, come before the message, is written ahead of
+ *   it at the same boundary;
  * - (c) the read comes within `bounds.readAfterUpdateMs` of the last thing the agent streamed before it (a thought,
  *   text or a command), the end of the step it waited behind;
  * - (d) Desktop's echo of the message, the `isReplay` user line with its uuid, comes no earlier than the read and
@@ -48,8 +50,12 @@ function stepOf(seen: Observation): TranscriptStep | undefined {
   return { index, type: stringField(seen.record, "type") ?? "unnamed", startedAt };
 }
 
-function transcriptSteps(timeline: readonly Observation[]): readonly TranscriptStep[] {
-  return timeline.map(stepOf).filter((step): step is TranscriptStep => step !== undefined);
+/** The steps the agent took, by its transcript: what it was only told is none of them. */
+function transcriptSteps({ timeline, check: { notice } }: Judging): readonly TranscriptStep[] {
+  return timeline
+    .filter((seen) => notice === undefined || !isRuleRecord(seen.record, notice))
+    .map(stepOf)
+    .filter((step): step is TranscriptStep => step !== undefined);
 }
 
 function readSeen(judging: Judging, later: SentMessage): Observation | undefined {
@@ -84,7 +90,7 @@ function readNext(
     ms = read.at - input.given;
   }
   const allowMs = judging.check.times.sameMomentMs;
-  const wentOn = transcriptSteps(judging.timeline).find(
+  const wentOn = transcriptSteps(judging).find(
     (step) => step.startedAt > input.given + allowMs && (readIndex === undefined || step.index < readIndex),
   );
   if (wentOn !== undefined && (read === undefined || readIndex !== undefined)) {
@@ -166,7 +172,7 @@ function waitedBehind(
     readIndex = numberField(read.record, "step_index");
   }
   // The step the read came right after: the latest the agent wrote before it.
-  const behind = transcriptSteps(judging.timeline)
+  const behind = transcriptSteps(judging)
     .filter((step) => readIndex !== undefined && step.index < readIndex)
     .toSorted((one, other) => one.index - other.index)
     .at(-1);
