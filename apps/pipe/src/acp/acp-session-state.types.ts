@@ -66,6 +66,8 @@ interface WakeupHooks {
   /** Reads what `agy` has written of the transcript now; resolves once it has. */
   reconcileNow(): Promise<void>;
   onInterrupt(): void;
+  /** `agy` asks the person something in this session over ACP, which sends it after all `agy` said before. */
+  onAgentAsk(): void;
 }
 
 /** The wakeup coordinator in full: the session's hooks, and what the live session and its updates give it. */

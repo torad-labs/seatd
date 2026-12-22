@@ -5,12 +5,13 @@ import { controlLine, updateEnvelope } from "./_acp-fake.ts";
 import { promptCalls, queueFollowUp, type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { recordField } from "./acp-json.policy.ts";
 
 /*
  * What ACP says after a person's turn ended at a reply the transcript drew before ACP's copy of its end was read
  * (`acp-wakeup-copies.service.ts`): ACP owes that end. A line that may be its start is withheld; it is drawn when
- * something shows it is new (text that is not the owed end, a person's turn), and discarded when the whole owed end
- * came or `agy` answers the prompt it held, which closes that prompt's lines. And the record of what a turn drew past
+ * something shows it is new (text that is not the owed end, a question `agy` asks, which ACP sends after all `agy` said
+ * before it, a person's turn), and discarded when the whole owed end came or `agy` answers the prompt it held, which closes that prompt's lines. And the record of what a turn drew past
  * its recorded reply is what a later step is read against (`acp-wakeup.service.ts`).
  */
 
@@ -27,6 +28,29 @@ function said(text: string): JsonRecord {
 
 function thought(text: string): JsonRecord {
   return updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+}
+
+/** `agy` asks the person's leave to run a command, with no turn open. */
+const ASK_ID = 41;
+const ASK: JsonRecord = {
+  jsonrpc: "2.0",
+  id: ASK_ID,
+  method: "session/request_permission",
+  params: {
+    toolCall: { toolCallId: "ask-1", title: "run_command", kind: "execute", rawInput: { command: "ls" } },
+    options: [
+      { optionId: "allow", kind: "allow_once", name: "Allow" },
+      { optionId: "reject", kind: "reject_once", name: "Reject" },
+    ],
+  },
+};
+
+async function askedAtRest(world: SteerWorld): Promise<void> {
+  world.agy.emit(ASK);
+  await waitUntil(
+    () => world.harness.emitted.some((line) => line.type === "control_request"),
+    "the question on Desktop",
+  );
 }
 
 /** Desktop's assistant frames so far. */
@@ -164,6 +188,50 @@ test("while ACP owes a reply's end, it sends that end's first words and the pers
     await waitUntil(() => promptCalls(world.agy).length === 2, "the person's message given to agy");
     await settled(world);
     expect(timesDrawnAlone(world, OWED_CHUNKS[0])).toBe(1);
+  } finally {
+    await closeTurn(world);
+  }
+});
+
+test("while ACP owes a reply's end, agy asks the person something, then says that end's first words and answers the prompt it held: those words are new, and are drawn once", async () => {
+  const { world, lines } = await openTurn();
+  try {
+    await endedOwing(world, lines);
+    await askedAtRest(world);
+    world.agy.emit(said(OWED_CHUNKS[0]));
+    await settled(world);
+    await answerHeld(world, "end_turn");
+    expect(timesDrawnAlone(world, OWED_CHUNKS[0])).toBe(1);
+  } finally {
+    await closeTurn(world);
+  }
+});
+
+test("while ACP owes a reply's end, it sends that end's first words and agy asks the person something: those words are new, and are drawn once", async () => {
+  const { world, lines } = await openTurn();
+  try {
+    await endedOwing(world, lines);
+    world.agy.emit(said(OWED_CHUNKS[0]));
+    await settled(world);
+    await askedAtRest(world);
+    await answerHeld(world, "end_turn");
+    expect(timesDrawnAlone(world, OWED_CHUNKS[0])).toBe(1);
+  } finally {
+    await closeTurn(world);
+  }
+});
+
+test("while ACP owes a reply's end, a question asked for another session, which is refused, does not end the wait: the owed end is not drawn again", async () => {
+  const { world, lines } = await openTurn();
+  try {
+    const end = await endedOwing(world, lines);
+    world.agy.emit({ ...ASK, params: { ...recordField(ASK, "params"), sessionId: "another-session" } });
+    await waitUntil(() => world.agy.replies.some((reply) => reply.id === ASK_ID), "the question refused");
+    for (const chunk of OWED_CHUNKS) {
+      world.agy.emit(said(chunk));
+    }
+    await quiet(world);
+    expect(shownSince(world, end)).toEqual(NOTHING_SHOWN);
   } finally {
     await closeTurn(world);
   }

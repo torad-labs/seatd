@@ -75,16 +75,31 @@ function releaseOwedReply(state: WakeupState): boolean {
   return withheld.length > 0 && state.selfTurnSource === "acp";
 }
 
-function applyStopSelfTurn(state: WakeupState, isCancelling: boolean): void {
-  // A queued message would release these thoughts at its turn's start. Stop can keep
-  // that turn from starting, but must not discard its output with the cancelled prompt.
-  if (
-    !state.hasReadLateReply &&
-    state.lateReplyWithheld.length > 0 &&
-    state.session.queuedActions.some((action) => action.kind === "user")
-  ) {
+/** The session is about to close: what was withheld is drawn while it still can be, in a turn that ends with it. */
+function drawWithheldAtClose(state: WakeupState): void {
+  if (releaseOwedReply(state)) {
+    closeSelfTurn(state, "end_turn", { shouldKick: false });
+  }
+}
+
+/**
+ * `agy` asks the person something. ACP sends lines in order, so a copy it owed of an ended turn's reply would have come
+ * before this: nothing is owed any more. A message sent while the card is open begins no turn, so it could not say so,
+ * and what `agy` said next would be discarded as that copy's start (#481).
+ */
+function endOwedReplyAtAsk(state: WakeupState): void {
+  const { live, isClosed, steer, isFinalizingTurn } = state.session;
+  if (live === undefined || isClosed || steer.cancellingPrompt !== undefined) {
+    return;
+  }
+  if (isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "asked" });
+  } else {
     releaseOwedReply(state);
   }
+}
+
+function applyStopSelfTurn(state: WakeupState, isCancelling: boolean): void {
   if (state.selfTurnSource === "acp" && isCancelling && state.acpStepText.trim().length > 0) {
     state.hasCancelledSelfTurn = true;
   }
@@ -96,20 +111,24 @@ function replayPostTurnEvent(state: WakeupState, event: PostTurnEvent): void {
     drawUnsolicitedLine(state, event.update);
     return;
   }
-  if (event.kind === "held_answered") {
-    discardLateReply(state);
-    if (state.selfTurnSource === "acp") {
-      closeSelfTurn(state, "end_turn");
-    }
-    return;
-  }
   if (event.kind === "interrupt") {
     applyStopSelfTurn(state, event.isCancelling);
     return;
   }
-  if (!event.isWaiting) {
-    state.isMessageWaiting = false;
-  } else if (state.selfTurnSource !== "none") {
+  if (event.kind === "message_waiting") {
+    if (!event.isWaiting) {
+      state.isMessageWaiting = false;
+    } else if (state.selfTurnSource !== "none") {
+      closeSelfTurn(state, "end_turn");
+    }
+    return;
+  }
+  if (event.kind === "asked") {
+    releaseOwedReply(state);
+    return;
+  }
+  discardLateReply(state);
+  if (state.selfTurnSource === "acp") {
     closeSelfTurn(state, "end_turn");
   }
 }
@@ -132,4 +151,11 @@ function drainPostTurnEvents(state: WakeupState, isAnswered: boolean): void {
   }
 }
 
-export { applyStopSelfTurn, drainPostTurnEvents, drawUnsolicitedLine, releaseOwedReply };
+export {
+  applyStopSelfTurn,
+  drainPostTurnEvents,
+  drawUnsolicitedLine,
+  drawWithheldAtClose,
+  endOwedReplyAtAsk,
+  releaseOwedReply,
+};

@@ -112,6 +112,7 @@ function handlePermissionRequest(
     connection.respond(request.id, permissionOutcomeOf(undefined));
     return;
   }
+  state.wakeup?.onAgentAsk();
   const options = arrayField(request.params, "options");
   const call = recordField(request.params, "toolCall");
   const unprompted = unpromptedAnswerOf(state.permissionMode);
@@ -265,6 +266,7 @@ function handleIncomingAcp(
     if (state.isTurnRunning) {
       state.hasTurnDrawnOutput = true;
     }
+    state.wakeup?.onAgentAsk();
     handleElicitationRequest(state, connection, { id: message.id, params });
     return;
   }

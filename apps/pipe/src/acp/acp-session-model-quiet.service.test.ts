@@ -91,6 +91,22 @@ test.each([
       { kind: "interrupt" },
     ],
   ],
+  [
+    // The thought begins a turn of `agy`'s own that only its next reply ends (`A_THOUGHT_WITH_NO_PROMPT_HELD`), and the
+    // reply after it is the record of what the person's turn said.
+    "seed 392287550: a thought after agy answered every prompt, the person's turn still being closed",
+    [
+      { kind: "user", priority: "later" },
+      { kind: "read" },
+      { kind: "user" },
+      { kind: "say", word: 0 },
+      { kind: "finish", end: "end_turn" },
+      { kind: "read" },
+      { kind: "update", update: "agent_thought_chunk" },
+      { kind: "reply" },
+      { kind: "quiet" },
+    ],
+  ],
   ["agy exits with a card open at rest", AN_EXIT_WITH_A_CARD_OPEN],
   ["a thought after a reply the transcript drew", A_THOUGHT_AFTER_A_DRAWN_REPLY],
   [

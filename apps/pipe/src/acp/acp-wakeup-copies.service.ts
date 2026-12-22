@@ -14,8 +14,8 @@ import { clearRecentTurnDedup, type WakeupState } from "./acp-wakeup-state.servi
  * The captures show the order `agy` sends in, not the order this reads in: ACP's pipe and the transcript file are two
  * channels read apart, and under load the file can be read first. That is the case this record covers, so the
  * captures are no reason to remove it. A chunk that may be its start, or a thought before it, is withheld: it is drawn
- * in order the moment the text goes elsewhere or something shows it is new (another line, a transcript step, a wake,
- * a person's turn), and is discarded once the whole owed end has come, or when `agy` answers the prompt it held (ACP
+ * in order the moment the text goes elsewhere or something shows it is new (another line, a question `agy` asks, a
+ * transcript step, a wake, a person's turn), and is discarded once the whole owed end has come, or when `agy` answers the prompt it held (ACP
  * sends a prompt's lines before its answer, so they were the drawn turn's). Nothing owed outlives a new turn.
  */
 
