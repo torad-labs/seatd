@@ -261,6 +261,7 @@ function workflow(name: string, body: Fragment, options: WorkflowOptions = {}): 
   return {
     version: 1,
     name,
+    ...(options.group !== undefined && { group: options.group }),
     start: first.target,
     nodes: Object.fromEntries(graph.nodes),
     ...(options.resolver !== undefined && {

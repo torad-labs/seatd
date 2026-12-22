@@ -59,6 +59,8 @@ the field itself, so a session never starts outside the group its caller named.
 * The terminal of a [terminal session](#terminal-sessions) is a seat of its own, which `seatd-pipe` starts in the
   same group. With a `seatd-pipe` too old to do that, such a launch fails and says so.
 * Naming a group sets no cap. A group nobody has capped with `groupSet` has none.
+* A workflow names [one group for its whole run](workflow-sdk.md#a-seat-group-for-the-run), and the coordinator sends it
+  with every launch.
 * On macOS, and on Linux without a systemd user manager under `SEATD_ALLOW_UNCAPPED=1`, sessions keep their session
   containment. The launch takes the group and `groupStatus` lists the session in it with what it uses, but the group
   limits nothing: `groupSet` is refused there with the reason.
