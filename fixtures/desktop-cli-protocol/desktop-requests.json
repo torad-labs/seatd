@@ -121,6 +121,8 @@
     "frame_window_v1",
     "mcp_call_check_permissions_v1",
     "mcp_call_result_not_for_model_v1",
+    "mcp_read_resource_v1",
+    "mcp_tool_ui_meta_v1",
     "message_compose_v1",
     "msg_lifecycle_v1",
     "no_session_host_v1",

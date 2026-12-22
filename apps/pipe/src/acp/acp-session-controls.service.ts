@@ -17,6 +17,7 @@ import {
   handleSetMcpServersControl,
   pruneRemovedManifests,
 } from "./acp-mcp-refresh.service.ts";
+import { writeAppResource } from "./acp-mcp-resource.service.ts";
 import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
@@ -151,10 +152,8 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
         writeContextUsage(state, requestId, request),
     ],
-    [
-      "mcp_status",
-      (state: AcpSessionState, { requestId }: Asked): Promise<void> => writeMcpStatus(state, requestId),
-    ],
+    ["mcp_read_resource", writeAppResource],
+    ["mcp_status", writeMcpStatus],
     [
       "set_model",
       (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>

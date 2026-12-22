@@ -49,6 +49,7 @@ import {
 /* Coordinates turn drawing and task updates (`local_agent`, `local_bash`), in a turn and after its `result`. */
 
 interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeaveMethods {
+  readonly apps: DrawerState["apps"];
   readonly parentUuid: string | null;
   setParentUuid(uuid: string | null): void;
   setMcpServerNames(names: readonly string[]): void;
@@ -204,6 +205,7 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "ac
 function finishTurn(state: DrawerState, end: TurnEnd): void {
   const { isSilent } = state;
   const isToolCut = state.unansweredToolUses.size > 0;
+  state.apps.clear();
   state.isTurnActive = false;
   state.isSilent = false;
   if (isSilent) {
@@ -218,10 +220,7 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
     emitToolResultFrame(state, toolCallId, { text: UNFINISHED_CALL_TEXT, isError: false });
     settleUnfinishedCall(state, toolCallId, { end, summary: UNFINISHED_CALL_TEXT });
   }
-  let reason = "end_turn";
-  if (typeof end.stopReason === "string" && end.stopReason.length > 0) {
-    reason = end.stopReason;
-  }
+  const reason = (end.stopReason ?? "") || "end_turn";
   endCompactingShown(state, "over");
   closeMessage(state, reason);
   state.deps.writeLine(resultFrame(state.frameContext, { ...end, isToolCut }));
@@ -250,6 +249,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     subagentDiscoveryTimedOut(state, taskId),
   );
   return {
+    apps: state.apps,
     get parentUuid(): string | null {
       return state.parentUuid;
     },
@@ -279,8 +279,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
         handleToolUpdate(state, update, "outside");
       }
     },
-    cardForCall: (call: JsonRecord, source?: "acp"): ToolCard =>
-      toolCardOf(call, state.mcpServerNames, source),
+    cardForCall: (call: JsonRecord, from?: "acp"): ToolCard => toolCardOf(call, state.mcpServerNames, from),
     presentToolCard: (toolCallId: string, card: ToolCard): string =>
       presentToolCardInTurn(state, toolCallId, card),
     presentCallAwaitingLeave: (id: string, card: ToolCard): string => presentForLeave(state, id, card),

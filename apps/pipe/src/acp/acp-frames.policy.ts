@@ -86,7 +86,7 @@ const FAILED_TOOL_TEXT = "Tool failed";
  */
 function toolResultBlockOf(
   toolUseId: string,
-  result: { readonly text: string; readonly isError: boolean },
+  result: { text: string; isError: boolean; content?: readonly JsonRecord[] | undefined },
 ): JsonRecord {
   let { text } = result;
   if (result.isError && text.trim().length === 0) {
@@ -95,7 +95,7 @@ function toolResultBlockOf(
   return wireObject([
     ["type", "tool_result"],
     ["tool_use_id", toolUseId],
-    ["content", text],
+    ["content", result.content ?? text],
     ["is_error", result.isError],
   ]);
 }
@@ -103,10 +103,11 @@ function toolResultBlockOf(
 function toolResultFrame(
   sessionId: string,
   content: readonly JsonValue[],
-  options: { readonly uuid: string },
+  options: { readonly uuid: string; readonly toolResult?: JsonRecord | undefined },
 ): JsonRecord {
   return wireObject([
     ["type", "user"],
+    ["tool_use_result", options.toolResult],
     ["message", { role: "user", content }],
     ["parent_tool_use_id", null],
     ["uuid", options.uuid],

@@ -10,13 +10,14 @@ import {
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { EMPTY_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 const SERVER = "external-test";
 const ROUTE_ID = "external-route-1";
+const APP_URI = "ui://external/view";
 const TOOL_COUNT = 65;
 const TOOLS_ON_FIRST_PAGE = 40;
 const CURSOR = "remaining-tools";
@@ -32,18 +33,15 @@ const UPSTREAM_SESSION = "synthetic-upstream-session";
 const HTTP_TOOL_SCHEMA = { type: "object", properties: { value: { type: "string" } } };
 
 function reply(request: JsonRecord, result: JsonRecord): Response {
-  return Response.json(
-    { jsonrpc: "2.0", id: request.id, result },
-    {
-      headers: { "mcp-session-id": UPSTREAM_SESSION },
-    },
-  );
+  const headers = { "mcp-session-id": UPSTREAM_SESSION };
+  return Response.json({ jsonrpc: "2.0", id: request.id, result }, { headers });
 }
 
 function catalogFixture(request: JsonRecord, firstTool: string): Response {
   const names = [firstTool];
   const tools = Array.from({ length: TOOL_COUNT }, (_, i) => ({
     name: names[i] ?? `tool_${i}`,
+    ...(i === 0 && wireObject([["_meta", { "ui/resourceUri": APP_URI }]])),
     description: `Return the supplied value from tool ${i}.`,
     inputSchema: HTTP_TOOL_SCHEMA,
   }));
@@ -71,6 +69,9 @@ function rpcFixture(request: JsonRecord, firstTool: string): Response {
   }
   if (method === "tools/list") {
     return catalogFixture(request, firstTool);
+  }
+  if (method === "resources/read" && recordField(request, "params")?.uri === APP_URI) {
+    return reply(request, { contents: [{ uri: APP_URI, text: firstTool }] });
   }
   const params = recordField(request, "params");
   const payload = JSON.stringify({
@@ -283,6 +284,11 @@ test.each(["accepted", "refused"] as const)(
       expect(await status("before-proposed-list")).toMatchObject({ status: expected.beforeListing });
       expect((await requestAt(next, "tools/list", UPSTREAM_SESSION)).status).toBe(expected.next);
       expect(await status("final")).toMatchObject(connectedTo(expected.final));
+      stdin.push(controlLine("read", { subtype: "mcp_read_resource", serverName: SERVER, uri: APP_URI }));
+      await waitUntil(() => findControlReply(harness.emitted, "read") !== undefined);
+      expect(findControlReply(harness.emitted, "read")).toMatchObject({
+        response: { subtype: "success", response: { contents: [{ uri: APP_URI, text: expected.final }] } },
+      });
       expect((await requestAt(original, "tools/list", UPSTREAM_SESSION)).status).toBe(expected.old);
     } finally {
       resume.resolve();

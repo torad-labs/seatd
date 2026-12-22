@@ -137,6 +137,16 @@ function wasSeenSince(watch: McpWatch | undefined, seenAt: number | undefined): 
   return seenAt !== undefined && (watch === undefined || seenAt >= watch.since);
 }
 
+/** Desktop accepts both MCP Apps spellings. Never expose other tool metadata in Connectors. */
+function appUriOf(tool: JsonRecord): string | undefined {
+  const meta = recordField(tool, "_meta");
+  const uri = stringField(recordField(meta, "ui"), "resourceUri") ?? stringField(meta, "ui/resourceUri");
+  if (uri?.startsWith("ui://") && uri.length > "ui://".length) {
+    return uri;
+  }
+  return undefined;
+}
+
 function toolSummariesOf(list: JsonRecord | undefined): readonly McpToolSummary[] | undefined {
   const tools = arrayField(list, "tools").filter(isJsonRecord);
   if (tools.length === 0) {
@@ -146,7 +156,7 @@ function toolSummariesOf(list: JsonRecord | undefined): readonly McpToolSummary[
   for (const tool of tools) {
     const name = stringField(tool, "name");
     if (name !== undefined && name.length > 0) {
-      summaries.push({ name, description: stringField(tool, "description") });
+      summaries.push({ name, description: stringField(tool, "description"), resourceUri: appUriOf(tool) });
     }
   }
   return summaries;
@@ -249,6 +259,13 @@ function unreachedRowsOf(
   });
 }
 
+function uiMetaOf(status: McpServerStatus, resourceUri: string | undefined): JsonRecord | undefined {
+  if (status === "connected" && resourceUri !== undefined) {
+    return { ui: { resourceUri } };
+  }
+  return undefined;
+}
+
 /**
  * One `mcp_status` row: `config` carries the transport alone, never a command, url, env value or header. Desktop-owned
  * SDK servers (`scope: "dynamic"`, `transport: "sdk"`) omit `config` because Claude Desktop treats any row carrying
@@ -270,6 +287,7 @@ function mcpStatusRecordOf(server: AppliedMcpServer): JsonRecord {
         wireObject([
           ["name", tool.name],
           ["description", tool.description],
+          ["_meta", uiMetaOf(server.status, tool.resourceUri)],
         ]),
       ),
     ],
@@ -282,6 +300,7 @@ export type { ExternalHttpReadback, McpStatusInput };
 export {
   agyCatalogNameOf,
   appliedListOf,
+  appUriOf,
   mcpStatusRecordOf,
   mcpStatusRowsOf,
   ownMcpServersOf,

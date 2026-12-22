@@ -50,6 +50,9 @@ function hasExpectedShape(subtype: string, body: JsonRecord): boolean {
   if (subtype === "get_binary_version") {
     return typeof body.version === "string" && body.version.length > 0;
   }
+  if (subtype === "mcp_read_resource") {
+    return Array.isArray(body.contents);
+  }
   if (subtype === "mcp_status") {
     return Array.isArray(body.mcpServers);
   }
@@ -103,6 +106,14 @@ function actualSubtypeTierOf(
   }
   const errorText = stringField(inner, "error") ?? "";
   const errorCode = stringField(inner, "error_code");
+  // The sweep asks without a server or URI. A served read must reject it before contacting any server.
+  if (
+    subtype === "mcp_read_resource" &&
+    tiers.supported.has(subtype) &&
+    errorText === "Missing MCP app server or URI"
+  ) {
+    return "supported";
+  }
   if (errorCode === "unsupported_request" && errorText.includes(subtype)) {
     return "unsupported_request";
   }

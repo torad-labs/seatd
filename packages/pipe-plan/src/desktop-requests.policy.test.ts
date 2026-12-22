@@ -5,7 +5,7 @@ import { scanDesktopBundles } from "./desktop-requests.policy.ts";
  * The extractor reads Desktop's request names in every shape Desktop's bundle builds a request body in: its SDK
  * client's `request`, a raw JSON line, a builder returning the body, and the renderer's `controlRequest` and wrappers.
  * A reply's outcome and a row Desktop draws itself are not requests; a body named by a variable is counted for reading
- * by hand; and only the main bundle's feature names are Desktop's reads of a program's capabilities.
+ * by hand; and the renderer reads MCP features from a program's capabilities too.
  */
 
 const MAIN = [
@@ -22,6 +22,7 @@ const RENDERER = [
   'let{response:r}=await e.controlRequest(a,t,{subtype:"list_directory",path:n})',
   'function XC(){return An(Pf({subtype:"reload_plugins"}))}',
   'var a="renderer_card_display_v0"',
+  'var flags=["mcp_read_resource_v1","mcp_tool_ui_meta_v1"]',
 ].join(";");
 
 test("reads every request name in each shape, and counts the one named by a variable", () => {
@@ -37,6 +38,10 @@ test("reads every request name in each shape, and counts the one named by a vari
   expect(scan.namedByVariable).toBe(1);
 });
 
-test("reads feature names from the main bundle only", () => {
-  expect(scanDesktopBundles(MAIN, [RENDERER]).features).toEqual(["update_queued_message_v1"]);
+test("reads renderer MCP features but not its unrelated UI versions", () => {
+  expect(scanDesktopBundles(MAIN, [RENDERER]).features).toEqual([
+    "mcp_read_resource_v1",
+    "mcp_tool_ui_meta_v1",
+    "update_queued_message_v1",
+  ]);
 });

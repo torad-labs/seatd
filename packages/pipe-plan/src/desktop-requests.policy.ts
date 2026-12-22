@@ -13,8 +13,8 @@
  *
  * A feature Desktop reads from a program's `capabilities` is a string literal ending in `_v<number>`, in the main
  * process's bundle (`app.asar`), where Desktop launches programs and reads what they offer; every such literal there is
- * read, a superset that holds every feature name Desktop can check. The renderer's bundles are read for requests only:
- * their `_v<number>` names are the renderer's own.
+ * read, a superset that holds every feature name Desktop can check. The renderer also checks MCP capabilities
+ * on the newest system init. Its unrelated UI version strings are not program features.
  */
 
 const REQUEST_BODY = /\{subtype:"(?<name>[a-z0-9_]+)"/gu;
@@ -63,6 +63,13 @@ function scanDesktopBundles(main: string, others: readonly string[]): DesktopBun
     namedByVariable += [...text.matchAll(NAMED_BY_VARIABLE)].length;
   }
   const features = new Set(namesOf(main, FEATURE_NAME));
+  for (const renderer of others) {
+    for (const name of namesOf(renderer, FEATURE_NAME)) {
+      if (name === "mcp_read_resource_v1" || name === "mcp_tool_ui_meta_v1") {
+        features.add(name);
+      }
+    }
+  }
   return {
     requests: [...requests].toSorted(byName),
     namedByVariable,

@@ -72,6 +72,7 @@ interface AcpSessionState {
   launchPlaces?: readonly string[] | undefined;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
+  previousSdkManifests?: ReadonlyMap<string, SdkMcpManifest> | undefined;
   externalHttpTargets?: ExternalHttpRoutes | undefined;
   previousExternalHttpTargets?: ExternalHttpRoutes | undefined;
   /** What `agy` was last served of each relayed server's tools on this session's loopback, and when. */
@@ -289,6 +290,14 @@ function externalHttpReadbackOf(
   return undefined;
 }
 
+/** The accepted SDK catalog, including live discovery when Desktop supplied no cached tools. */
+function sdkListingOf(state: AcpSessionState, name: string): JsonRecord | undefined {
+  return (
+    (state.previousSdkManifests ?? state.sdkManifests).get(name)?.toolsListResult ??
+    state.relayedListings.get(name)?.toolsListResult
+  );
+}
+
 function mcpViewOf(state: AcpSessionState): McpEvidence {
   return {
     applied: state.appliedMcp,
@@ -299,4 +308,4 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
 }
 
 export type { AcpSessionState, QueuedAction, QueuedControlAction };
-export { mcpViewOf, queuedControlOf, storeManifests, trackImmediate };
+export { mcpViewOf, queuedControlOf, sdkListingOf, storeManifests, trackImmediate };

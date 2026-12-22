@@ -3,6 +3,7 @@ import { backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
+import { createAppResults } from "./acp-mcp-app-results.service.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 import { createLifecycleLedger } from "./acp-task-lifecycle.service.ts";
 import { type TranscriptLineInput, transcriptLineOf } from "./acp-transcript.policy.ts";
@@ -57,7 +58,7 @@ function queueTranscript(
   state: DrawerState,
   input: { readonly kind: "user" | "assistant" } & Pick<
     TranscriptLineInput,
-    "uuid" | "message" | "origin" | "isMeta"
+    "uuid" | "message" | "origin" | "isMeta" | "mcpMeta"
   >,
 ): Promise<void> {
   const timestamp = new Date(state.deps.now()).toISOString();
@@ -75,12 +76,9 @@ function queueTranscript(
     const line = transcriptLineOf({
       owner: state.deps.owner,
       parentUuid,
-      uuid: input.uuid,
+      ...input,
       type: input.kind,
-      message: input.message,
       timestamp,
-      origin: input.origin,
-      isMeta: input.isMeta,
     });
     await state.deps.transcript.appendLine(line, options);
     committedParentByDrawer.set(state, input.uuid);
@@ -230,6 +228,7 @@ function emitToolUse(state: DrawerState, toolCallId: string, card: ToolCard): bo
     return false;
   }
   state.seenTools.add(toolCallId);
+  state.apps.open(toolCallId, card);
   state.unansweredToolUses.add(toolCallId);
   ensureMessage(state);
   closeOpenBlock(state);
@@ -263,6 +262,7 @@ function createDrawerState(
   return {
     deps,
     frameContext: { sessionId: deps.owner.sessionId, uuid: () => deps.uuid() },
+    apps: createAppResults(),
     trackedTasks: new Map(),
     lifecycle: createLifecycleLedger(deps.generation),
     subagentWatchers: new Map(),

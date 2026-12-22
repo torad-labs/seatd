@@ -1,4 +1,4 @@
-import type { JsonRecord, RemoteMcpServer } from "./acp.types.ts";
+import type { JsonRecord, RemoteMcpServer, SdkBridgeOptions } from "./acp.types.ts";
 import { catalogOf } from "./acp-external-mcp-catalog.adapter.ts";
 import {
   type ExternalSession,
@@ -9,7 +9,7 @@ import {
   upstreamFailure,
   withSession,
 } from "./acp-external-mcp-http.adapter.ts";
-import { readMcpRpc } from "./acp-external-mcp-response.adapter.ts";
+import { observeMcpRpc, readMcpRpc } from "./acp-external-mcp-response.adapter.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -18,6 +18,7 @@ import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
  * headers go only to the server. What the server says of itself and its tools passes through whole.
  */
 
+const PAGE_TIMEOUT_MS = 60_000;
 const CLEANUP_MS = 5000;
 const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
@@ -208,8 +209,12 @@ async function serveExternal(
   return serveExisting(route, existing, rpc, sessions);
 }
 
-function createExternalMcpProxy(log: McpLog): {
+function createExternalMcpProxy(
+  log: McpLog,
+  observeCall?: SdkBridgeOptions["observeAppCall"],
+): {
   serve(route: ExternalRoute): Promise<Response>;
+  readResource(target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined>;
   listedToolsOf(target: RemoteMcpServer): JsonRecord | undefined;
   /** What the server's `initialize` answered on this route, its `instructions` among it. */
   initializedOf(target: RemoteMcpServer): JsonRecord | undefined;
@@ -218,6 +223,24 @@ function createExternalMcpProxy(log: McpLog): {
 } {
   const sessions: ExternalSessions = new Map();
   return {
+    readResource: async (target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined> => {
+      const session = sessions.get(target);
+      if (session?.isReady !== true || rpc.method !== "resources/read") {
+        return undefined;
+      }
+      const signal = AbortSignal.any([session.controller.signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)]);
+      try {
+        const response = await sendUpstream(session, "POST", signal, { rpc });
+        if (!response.ok) {
+          await response.body?.cancel();
+          return undefined;
+        }
+        return await readMcpRpc(response, rpc.id);
+      } catch (error: unknown) {
+        log(`seatd-pipe: external MCP resource: ${failureKind(error)}`);
+        return undefined;
+      }
+    },
     listedToolsOf: (target: RemoteMcpServer) => sessions.get(target)?.listedTools,
     initializedOf: (target: RemoteMcpServer) => sessions.get(target)?.initializeResult,
     serve: async (route: ExternalRoute): Promise<Response> => {
@@ -231,7 +254,12 @@ function createExternalMcpProxy(log: McpLog): {
           }
           rpc = value;
         }
-        return await serveExternal(route, sessions, rpc, log);
+        const observe = rpc && observeCall?.(route.target.name, rpc, { target: route.target });
+        const response = await serveExternal(route, sessions, rpc, log);
+        if (observe !== undefined && !request.signal.aborted) {
+          return observeMcpRpc(response, rpc?.id, { observe, log });
+        }
+        return response;
       } catch (error: unknown) {
         log(`seatd-pipe: external MCP request: ${failureKind(error)}`);
         return errorFor(rpc?.id, "External MCP request did not complete", HTTP_BAD_GATEWAY);

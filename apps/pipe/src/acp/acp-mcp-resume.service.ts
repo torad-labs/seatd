@@ -49,6 +49,7 @@ async function refreshMcpOnResume(
   const previousTargets = state.externalHttpTargets;
   const previousServers = state.handedServers;
   state.previousExternalHttpTargets = previousTargets;
+  state.previousSdkManifests = previousManifests;
   let isApplied = false;
   try {
     const servers = await resolveAcpServers(state, parsed);
@@ -88,6 +89,7 @@ async function refreshMcpOnResume(
       state.externalHttpTargets = previousTargets;
     }
     state.previousExternalHttpTargets = undefined;
+    state.previousSdkManifests = undefined;
     state.bridge?.retainExternalHttp?.(
       new Set(Array.from(state.externalHttpTargets?.values() ?? [], ({ target }) => target)),
     );

@@ -1,8 +1,15 @@
-import type { AcpMcpServer, JsonRecord, ParsedMcpServers, SdkBridgeHandle } from "./acp.types.ts";
+import type {
+  AcpMcpServer,
+  JsonRecord,
+  ParsedMcpServers,
+  RemoteMcpServer,
+  SdkBridgeHandle,
+} from "./acp.types.ts";
 import { approveRefusedCall } from "./acp-change-approval.service.ts";
 import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { acpMcpServersOf } from "./acp-mcp.policy.ts";
+import { observeAppCall } from "./acp-mcp-app-route.service.ts";
 import {
   bindExternalHttpTargets,
   externalHttpTargetAt,
@@ -98,6 +105,12 @@ async function openSdkBridgeOnce(state: AcpSessionState): Promise<SdkBridgeHandl
     hostSessionId: state.deps.hostSessionId,
     approveCall: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
       approveStartPlace(state, { serverName, message, signal: options.signal }),
+    observeAppCall: (
+      name: string,
+      rpc: JsonRecord,
+      options?: { target: RemoteMcpServer },
+    ): ((reply: JsonRecord) => void) | undefined =>
+      observeAppCall(state, { name, rpc, target: options?.target }),
     isIntendedServer: (serverName: string): boolean => state.sdkManifests.has(serverName),
     onApprovalRefusal: (serverName: string, message: JsonRecord, options: { readonly signal: AbortSignal }) =>
       approveRefusedCall(state, { serverName, message, signal: options.signal }),
@@ -209,4 +222,11 @@ async function resolveAcpServers(
   return servers;
 }
 
-export { closeSdkBridge, resetAcpMcp, resolveAcpServers, settleMcpResponse, settlePendingMcpCalls };
+export {
+  closeSdkBridge,
+  forwardSdkMessage,
+  resetAcpMcp,
+  resolveAcpServers,
+  settleMcpResponse,
+  settlePendingMcpCalls,
+};

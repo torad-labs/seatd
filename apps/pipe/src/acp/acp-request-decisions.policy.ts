@@ -83,6 +83,7 @@ const DECISION_ROWS = decisionRows([
   ["rename_session", served("in-queue", ANY_ORDER)],
   ["get_context_usage", served("once-initialized", ANY_ORDER)],
   ["mcp_status", served("once-initialized", ANY_ORDER)],
+  ["mcp_read_resource", served("once-initialized", ANY_ORDER)],
   ["set_model", served("with-agy", KEEPS_ORDER)],
   ["apply_flag_settings", served("with-agy", KEEPS_ORDER)],
   ["mcp_set_servers", served("with-agy", KEEPS_ORDER)],
@@ -131,10 +132,9 @@ const DECISION_ROWS = decisionRows([
   ["set_account_disabled_plugins", refuse(NO_PLUGINS)],
   ["reload_output_styles", refuse("agy does not apply Claude Code's output styles")],
   ["mcp_toggle", refuse("agy keeps the MCP servers it was given for the session")],
-  ["mcp_read_resource", refuse("agy holds the connection to its MCP servers")],
   ["mcp_message", refuse("agy is given only the replies to calls it made, not what Desktop's servers start")],
   ["mcp_call", refuse("Desktop cannot call agy's MCP tools through this session")],
-  ["mcp_app_servers", refuse("agy offers no MCP apps")],
+  ["mcp_app_servers", refuse("this session has no offline MCP app catalog")],
   ["mcp_authenticate", refuse(NO_MCP_SIGN_IN)],
   ["mcp_clear_auth", refuse(NO_MCP_SIGN_IN)],
   ["mcp_oauth_callback_url", refuse(NO_MCP_SIGN_IN)],
@@ -210,6 +210,8 @@ type UnservedRequest = UnservedRow[0];
  */
 const DECLARED_FEATURES: readonly (readonly [string, readonly ServedOn<Route>[]])[] = [
   ["update_queued_message_v1", ["update_queued_message"]],
+  ["mcp_read_resource_v1", ["mcp_read_resource"]],
+  ["mcp_tool_ui_meta_v1", ["mcp_status"]],
 ];
 
 function isUnservedRow(row: DecisionRow): row is UnservedRow {
