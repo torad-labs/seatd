@@ -134,6 +134,8 @@ export interface SeatWorldOptions extends WorldScopeOptions {
    * service knows each seat's leader by its pid alone.
    */
   readonly lives?: ProcessSignalsMemory;
+  /** The daemon's own pid, for a world where a seat's leader is the daemon itself. */
+  readonly daemonPid?: number;
   /** Where the host places processes, read in place of the scopes' own table, as over a written /proc. */
   readonly membership?: ContainmentMembership;
 }
@@ -261,6 +263,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
       },
       pids,
       lives: options.lives,
+      daemonPid: options.daemonPid,
       pipeModelSwitchesOf: options.pipeModelSwitchesOf,
       pipeModelSwitchOf: options.pipeModelSwitchOf,
     },

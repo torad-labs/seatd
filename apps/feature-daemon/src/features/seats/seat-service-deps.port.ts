@@ -88,6 +88,11 @@ export interface SeatServiceDeps {
    * pid alone.
    */
   readonly lives?: Pick<ProcessSignals, "lifeOf" | "presenceOf" | "signal"> | undefined;
+  /**
+   * The daemon's own pid. A daemon started by hand as a held seat's program (`exec seatd-daemon`) leads that seat, and
+   * refuses to end it. Absent, no seat is taken for the daemon's.
+   */
+  readonly daemonPid?: number | undefined;
   readonly registry: SeatRepository;
   readonly episodes: EpisodeRepository;
   readonly journal: JournalRepository;

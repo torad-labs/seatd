@@ -62,9 +62,10 @@ async function stopRun(
   // later run under the name.
   const stopped = await seats.kill(run.seat);
   if (!stopped.ok) {
-    logger.info("a run that recorded its Done was gone before its stop", {
+    logger.info("a run that recorded its Done was not stopped", {
       seat: run.seat,
       episode: formatSeatId(run.episode),
+      why: stopped.error.kind,
     });
   }
 }

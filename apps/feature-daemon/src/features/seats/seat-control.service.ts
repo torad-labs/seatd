@@ -3,14 +3,14 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit, SeatGone, SeatSignal } from "./seat.types.ts";
-import type { SeatCore, SeatGeneration } from "./seat-core.service.ts";
+import type { SeatExit, SeatGone, SeatRunsDaemon, SeatSignal } from "./seat.types.ts";
+import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { liveRuntime } from "./seat-input.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { signalLeaderLife } from "./seat-leader-life.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
-import { seatGone } from "./seat-state-view.policy.ts";
+import { seatGone, seatRunsDaemon } from "./seat-state-view.policy.ts";
 
 /** Runs `use` on the seat's live process, or answers that the seat is gone. */
 function withLiveProcess(
@@ -177,7 +177,7 @@ export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<E
     return NOT_STOPPED;
   }
   const { state } = record;
-  if (state.kind !== "live") {
+  if (state.kind !== "live" || isLedByDaemon(core, record)) {
     return NOT_STOPPED;
   }
   const runtime = core.runtimes.get(record.seat);
@@ -199,12 +199,13 @@ export async function killEpisode(core: SeatCore, episode: EpisodeId): Promise<E
 
 /**
  * Resolves once the kill is issued and, for a scoped seat, its first scope stop has answered. With an
- * `episodeLabel`, the seat is killed only if its current generation was spawned under exactly that label.
+ * `episodeLabel`, the seat is killed only if its current generation was spawned under exactly that label. A seat led by
+ * this daemon itself is refused, with nothing of it stopped.
  */
 export async function killSeat(
   core: SeatCore,
   target: { readonly seat: SeatName; readonly episodeLabel: string | undefined },
-): Promise<Result<void, SeatGone>> {
+): Promise<Result<void, SeatGone | SeatRunsDaemon>> {
   const { seat, episodeLabel } = target;
   const record = core.deps.registry.get(seat);
   const runtime = core.runtimes.get(seat);
@@ -228,6 +229,9 @@ export async function killSeat(
   }
   if (record.state.kind !== "live") {
     return seatGone(seat);
+  }
+  if (isLedByDaemon(core, record)) {
+    return seatRunsDaemon(seat);
   }
   await stopGeneration({ core, seat, runtime });
   return ok();

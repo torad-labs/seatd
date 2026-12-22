@@ -179,7 +179,7 @@ function failingSink(code: string, attempts: string[]): Bun.BunFile {
 }
 
 describe("json logger, a sink that fails", () => {
-  for (const code of ["EPIPE", "EBADF", "ECONNRESET", "ERR_STREAM_DESTROYED"]) {
+  for (const code of ["EPIPE", "EBADF", "EIO", "ECONNRESET", "ERR_STREAM_DESTROYED"]) {
     test(`a sink that is closed (${code}) is tried once: the observer is told, and no later line is written to it`, () => {
       const attempts: string[] = [];
       const told: unknown[] = [];
@@ -212,5 +212,40 @@ describe("json logger, a sink that fails", () => {
     logger.warn("second");
     expect(attempts).toHaveLength(2);
     expect(told).toHaveLength(2);
+  });
+});
+
+/** Logs lines to its stderr, a terminal, once that terminal's end hangs it up, and leaves what came of them at argv's path. */
+const LOGS_AFTER_HANG_UP = `
+  const { createJsonLogger } = await import(process.argv[1]);
+  const unhandled = [];
+  const told = [];
+  process.on("unhandledRejection", (error) => unhandled.push(String(error)));
+  const logger = createJsonLogger({ sink: Bun.stderr, level: "info", onSinkError: (error) => told.push(error.code) });
+  process.on("SIGHUP", async () => {
+    for (const line of ["first", "second", "third"]) {
+      logger.info(line);
+    }
+    await Bun.sleep(50);
+    logger.info("later");
+    await Bun.sleep(50);
+    await Bun.write(process.argv[2], JSON.stringify({ unhandled, told }));
+    process.exit(0);
+  });
+  logger.info("ready");
+  setInterval(() => undefined, 1_000_000);
+`;
+
+test("lines logged once the terminal under stderr has closed leave no rejection unhandled, and the observer hears once", async () => {
+  await withLogFile(async (report) => {
+    const logger = Bun.fileURLToPath(new URL("./json-logger.adapter.ts", import.meta.url));
+    const ready = Promise.withResolvers<void>();
+    const child = Bun.spawn([process.execPath, "--eval", LOGS_AFTER_HANG_UP, logger, String(report.name)], {
+      terminal: { cols: 200, rows: 24, data: (): void => ready.resolve() },
+    });
+    await ready.promise;
+    child.terminal?.close();
+    await child.exited;
+    expect(await report.json()).toEqual({ unhandled: [], told: ["EIO"] });
   });
 });

@@ -62,6 +62,8 @@ interface MemoryCoreOptions {
   readonly episodeExtensions?: EpisodeExtensions;
   /** The host's processes, on which each process the launcher starts runs as a life of its pid. */
   readonly lives?: ProcessSignalsMemory;
+  /** The daemon's own pid, for a world where a seat's leader is the daemon itself. */
+  readonly daemonPid?: number;
   /** Where spawns that ask for one copy their output; absent, this core writes no output logs. */
   readonly outputLogs?: SeatOutputLogs;
 }
@@ -113,6 +115,7 @@ function createMemorySeats(
     pipeGeneration: "memory",
     launcher: launcherOn(doubles.launcher, options?.lives),
     lives: options?.lives,
+    daemonPid: options?.daemonPid,
     outputLogs: options?.outputLogs,
     holding: undefined,
     scopes: doubles.scopes,

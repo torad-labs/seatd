@@ -337,6 +337,7 @@ before the process has exited.
 
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
+- A seat whose program is the daemon itself is refused: stop the daemon instead.
 - If the daemon restarts mid-command, `stop` reconnects and retries for up to 60 seconds. If an unguarded stop loses
   its reply and the retry finds the seat unknown, the result is `{"killed":true,"confirmed":false}`.
 

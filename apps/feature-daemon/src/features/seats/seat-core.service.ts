@@ -10,7 +10,7 @@ import type { SeatClassification } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { TerminalStamp } from "./episode.repository.ts";
 import type { ReplyFields } from "./episode-extensions.port.ts";
-import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
+import type { EpisodeEnd, SeatRecord, SpawnRequest } from "./seat.types.ts";
 import type { CapacityWaiter } from "./seat-capacity-wait.types.ts";
 import { createSeatFactOutbox, type SeatFactOutbox, screensPublishing } from "./seat-fact-outbox.service.ts";
 import type { SeatPressureCounts } from "./seat-input.types.ts";
@@ -225,6 +225,11 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
 /** Whether `runtime` is still the generation the seat's name maps to. */
 export function isCurrent(generation: SeatGeneration): boolean {
   return generation.core.runtimes.get(generation.seat) === generation.runtime;
+}
+
+/** Whether the seat's running leader is this daemon itself: the kill of that seat would be the daemon's own. */
+export function isLedByDaemon(core: SeatCore, record: SeatRecord): boolean {
+  return record.state.kind === "live" && record.state.pid === core.deps.daemonPid;
 }
 
 export function appendJournal(

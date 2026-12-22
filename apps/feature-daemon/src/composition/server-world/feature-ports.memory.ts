@@ -150,6 +150,8 @@ export interface MemoryFeaturesOptions {
   readonly clock?: ManualClock;
   /** The host's processes, on which each seat's leader runs as a life of its pid; absent, no leader's life is read. */
   readonly lives?: ProcessSignalsMemory;
+  /** The daemon's own pid as the seats know it, for a world where a seat's leader is the daemon itself. */
+  readonly daemonPid?: number;
   /** The machine's facts, whose available memory `waitMemory` waits on; absent, a machine that gives none. */
   readonly machine?: HostFacts;
   /** The builds `builds` answers; absent, a daemon run from source with no holder. */

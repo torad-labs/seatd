@@ -9,6 +9,7 @@ import type {
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatCaps } from "#kernel/seat-caps.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
+import { type OwnProcesses, sparedOf } from "./own-processes.ts";
 import { NOTHING, type SummedUse, summedUseOf } from "./summed-use.ts";
 
 /*
@@ -32,6 +33,8 @@ const SWEEP_PROCESSES = 4096;
 
 interface SessionGroupsDeps {
   readonly facts: ProcessFacts;
+  /** The daemon and its terminal holder, which are in no group even where they carry a seat's. */
+  readonly ownProcesses: OwnProcesses;
 }
 
 function isInGroup(placed: SeatGroup, group: SeatGroup): boolean {
@@ -61,7 +64,8 @@ function add(left: SummedUse, right: SummedUse): SummedUse {
 }
 
 function readGroup(deps: SessionGroupsDeps, group: SeatGroup): Result<GroupReading, string> {
-  const placements = userPlacements(deps.facts);
+  const host = { facts: deps.facts, spared: sparedOf(deps) };
+  const placements = userPlacements(host);
   if (placements.kind !== "known") {
     return err(`the user's processes could not be read: ${JSON.stringify(placements)}`);
   }
@@ -69,7 +73,7 @@ function readGroup(deps: SessionGroupsDeps, group: SeatGroup): Result<GroupReadi
   let use = NOTHING;
   for (const { scope } of scopes) {
     const budget = { processes: SWEEP_PROCESSES };
-    const pids = sweep({ facts: deps.facts }, { id: scope, placements: placements.value, budget });
+    const pids = sweep(host, { id: scope, placements: placements.value, budget });
     if (pids.kind === "known") {
       use = add(use, summedUseOf(deps.facts, pids.value));
     }

@@ -27,6 +27,7 @@ import {
 import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createFrozenHold } from "./frozen-hold.ts";
+import { type OwnProcesses, sparedOf } from "./own-processes.ts";
 import { stopScope } from "./scope-stop.ts";
 
 /*
@@ -61,6 +62,8 @@ interface SessionScopesDeps {
   readonly logger: Logger;
   /** The root this daemon's scopes name, and the only one whose scopes it counts (19-contracts.md, section 10.2). */
   readonly root: ScopeRoot;
+  /** The daemon and its terminal holder, which are no seat's even where they carry a seat's scope. */
+  readonly ownProcesses: OwnProcesses;
   /** How long a stop waits for the hangup before it freezes and kills what is left. */
   readonly stopTimeoutMs?: number | undefined;
 }
@@ -68,7 +71,7 @@ interface SessionScopesDeps {
 /** One pass over the user's processes for every scope id its root started that something still carries. */
 function scanSurvivors(deps: SessionScopesDeps, timeoutMs: number): SurvivorScan {
   const since = performance.now();
-  const placements = userPlacements(deps.facts);
+  const placements = userPlacements({ facts: deps.facts, spared: sparedOf(deps) });
   if (placements.kind !== "known" || performance.now() - since > timeoutMs) {
     deps.logger.error("scope scan failed; the survivors are unknown", { placements: placements.kind });
     return { kind: "unknown" };
@@ -84,12 +87,14 @@ function scanSurvivors(deps: SessionScopesDeps, timeoutMs: number): SurvivorScan
 }
 
 /**
- * The command an operator runs to end these scopes by hand: every process of the user whose environment names one.
- * A process whose environment the host hides is not among them, which is the containment's own limit.
+ * The command an operator runs to end these scopes by hand: every process of the user whose environment names one, less
+ * the daemon and its terminal holder. A process whose environment the host hides is not among them, which is the
+ * containment's own limit.
  */
-function reclaimCommandOf(scopes: readonly ScopeName[]): string {
+function reclaimCommandOf(deps: SessionScopesDeps, scopes: readonly ScopeName[]): string {
   const pattern = scopes.map((scope) => scope.replace(REGEX_SPECIALS, "\\$&")).join("|");
-  return `ps eww -U "$(id -u)" -o pid=,command= | grep -E '(${SCOPE_VARIABLE}|${ISOLATED_SCOPE_VARIABLE})=(${pattern})( |$)' | awk '{print $1}' | xargs kill -KILL`;
+  const others = [...sparedOf(deps)].map((pid) => `$1 != ${pid}`).join(" && ");
+  return `ps eww -U "$(id -u)" -o pid=,command= | grep -E '(${SCOPE_VARIABLE}|${ISOLATED_SCOPE_VARIABLE})=(${pattern})( |$)' | awk '${others} {print $1}' | xargs kill -KILL`;
 }
 
 /** A stop of a scope in progress: the leader it was given, and its answer. */
@@ -173,7 +178,7 @@ function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
         logger: deps.logger,
         begin: () => stopScope({ ...deps, stopTimeoutMs, hold }, { scope, leader }),
       }),
-    reclaimCommandOf,
+    reclaimCommandOf: (scopes: readonly ScopeName[]): string => reclaimCommandOf(deps, scopes),
     listSurvivors: (timeoutMs: number): Promise<SurvivorScan> =>
       Promise.resolve(scanSurvivors(deps, timeoutMs)),
   };

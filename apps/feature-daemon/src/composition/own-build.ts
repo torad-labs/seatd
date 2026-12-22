@@ -1,8 +1,10 @@
+import { PLACEMENT_VARIABLES, placedScopeOf } from "@seatd/host/scope-variables";
 import { type BuildIdentity, ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { ROOT_VARIABLE } from "@seatd/protocol/root-folder";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ChildLaunch } from "#kernel/child-launch.ts";
+import { isScopeOfRoot, parseScopeName, type ScopeRoot } from "#kernel/scope-name.ts";
 
 declare const SEATD_MULTICALL: boolean | undefined;
 
@@ -59,6 +61,25 @@ function ownCommandOf(program: OwnProgram, runtime: OwnBuildRuntime): string[] {
   return [`${daemon.slice(0, daemon.lastIndexOf("/"))}/${program.executable}`, ...program.args];
 }
 
+/**
+ * The placement this daemon's holder is not started with. A daemon started by hand inside a seat of its own root
+ * carries that seat's scope, and a holder it handed the scope to would be taken for one of the seat's processes, and
+ * end with the seat every other seat it holds. A seat of another root is that root's to end, with all that was started
+ * in it, so its placement is passed on.
+ */
+function placementWithheld(root: ScopeRoot): readonly string[] {
+  const placed = placedScopeOf(new Map(Object.entries(Bun.env)));
+  if (placed === undefined) {
+    return [];
+  }
+  const scope = parseScopeName(placed);
+  if (scope.ok && isScopeOfRoot(scope.value, root)) {
+    return PLACEMENT_VARIABLES;
+  }
+  return [];
+}
+
+/** How a program of the daemon's own starts: with the daemon's environment, less what the program names. */
 function launchOf(program: OwnProgram): ChildLaunch {
   const without = new Set(program.without);
   const env = Object.fromEntries(
@@ -76,22 +97,23 @@ function launchOf(program: OwnProgram): ChildLaunch {
 
 /**
  * The terminal holder (`seatd-holder` or `seatd holder`), told the root as this daemon found it, under the root's
- * current name alone, so it never reads a former one first.
+ * current name alone, so it never reads a former one first. `withheld` are the daemon's variables it does not get.
  */
-function holderLaunch(rootDir: AbsolutePath, managerVariables: readonly string[]): ChildLaunch {
+function holderLaunch(rootDir: AbsolutePath, withheld: readonly string[]): ChildLaunch {
   const launch = launchOf({
     executable: "seatd-holder",
     multicallSubcommand: "holder",
     sourceEntry: "terminal-holder/src/main.ts",
     args: [],
-    without: [...ROOT_VARIABLE.former, ...managerVariables],
+    without: [...ROOT_VARIABLE.former, ...withheld],
   });
   return { command: launch.command, env: { ...launch.env, [ROOT_VARIABLE.current]: rootDir } };
 }
 
 /**
  * The seat reader: the daemon's own executable with SEAT_READER_FLAG, told this daemon's build, since an install can
- * replace that executable while the daemon runs. The holder is not told: its welcome names its build.
+ * replace that executable while the daemon runs. The holder is not told: its welcome names its build. It keeps any
+ * placement the daemon has, since session containment spares what the daemon started and it ends with the daemon.
  */
 function seatReaderLaunch(managerVariables: readonly string[]): ChildLaunch {
   const launch = launchOf({
@@ -105,4 +127,4 @@ function seatReaderLaunch(managerVariables: readonly string[]): ChildLaunch {
   return { command: launch.command, env: { ...launch.env, [variable]: build } };
 }
 
-export { DAEMON_BUILD, holderLaunch, ownCommandOf, seatReaderLaunch };
+export { DAEMON_BUILD, holderLaunch, ownCommandOf, placementWithheld, seatReaderLaunch };
