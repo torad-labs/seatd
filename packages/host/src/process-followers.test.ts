@@ -40,3 +40,25 @@ test("a process there that the host will not name makes what was told less than 
   };
   expect(followed({ ...facts, identity })).toEqual({ isWhole: false, started: [CHILD] });
 });
+
+test("each one is asked about before anything is read of it, and once", () => {
+  const facts = family();
+  const seen: string[] = [];
+  const noted = (what: string, pid: number): void => {
+    if (!seen.includes(`${what} ${pid}`) || what === "ask") {
+      seen.push(`${what} ${pid}`);
+    }
+  };
+  const fact: ProcessFacts["fact"] = (pid: number) => {
+    noted("read", pid);
+    return facts.fact(pid);
+  };
+  const followers = new ProcessFollowers(
+    { ...facts, fact },
+    () => undefined,
+    (pid) => noted("ask", pid),
+  );
+  followers.follow(ROOT, () => undefined);
+  followers.scan(ROOT);
+  expect(seen).toEqual([`ask ${ROOT}`, `ask ${CHILD}`, `read ${CHILD}`, `ask ${HIDDEN}`, `read ${HIDDEN}`]);
+});

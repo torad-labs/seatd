@@ -51,9 +51,10 @@ function isDescendant({ coverage }: { readonly coverage?: string }): boolean {
   return coverage === "sampled" || coverage === "events";
 }
 
-// The runner may be descheduled for longer than a sample interval. Keep a
-// real child alive until its start is in the journal, then let its parent reap it.
-async function untilDescended(path: string, exited: Promise<number>): Promise<void> {
+// The runner may be descheduled for longer than a sample interval, and a child for longer than it takes to be told of
+// as the shell it was forked from. Keep a real child alive until the journal says it started as `command`, then let its
+// parent reap it.
+async function untilDescended(path: string, command: string, exited: Promise<number>): Promise<void> {
   const seen = Promise.withResolvers<void>();
   const interval = 25;
   const deadline = 10_000;
@@ -61,12 +62,16 @@ async function untilDescended(path: string, exited: Promise<number>): Promise<vo
     // The receipt is written after the file is there.
     if (existsSync(`${dirname(path)}/identity.json`)) {
       const frames = openPipeJournalReader(dirname(path)).reader.after(0);
-      if (frames.some((frame) => frame.kind === "process" && isDescendant(frame))) {
+      if (
+        frames.some(
+          (frame) => frame.kind === "process" && isDescendant(frame) && frame.command?.includes(command),
+        )
+      ) {
         seen.resolve();
       }
     }
   };
-  const limit = setTimeout(() => seen.reject(new Error("no descendant")), deadline);
+  const limit = setTimeout(() => seen.reject(new Error(`no descendant became ${command}`)), deadline);
   watchFile(path, { interval }, check);
   try {
     check();
@@ -104,7 +109,7 @@ test("a descendant has its own lifetime, whether told of or found, and is no com
       { env: {}, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
     );
     try {
-      await untilDescended(`${dir}/journal.ndjson`, child.exited);
+      await untilDescended(`${dir}/journal.ndjson`, "cat", child.exited);
     } finally {
       closeSync(writer);
     }
