@@ -83,7 +83,7 @@ test("a held ACP handshake fences ordinary input; permission passes it once for 
     expect(identity).toMatchObject({ source, seat: sender, driverGeneration: 0, child: 1 });
     expect(await send(dir, token, { workId: "task:1" })).toMatchObject({ outcome: "accepted" });
     expect(await release(dir)).toBe(false);
-    const prompt = await until(`${dir}/journal.ndjson`, () =>
+    const prompt = await until(() =>
       framesOf(dir).find((frame) => frame.kind === "fact" && frame.fact === "promptOpened"),
     );
     if (prompt.kind !== "fact" || !isJsonObjectValue(prompt.payload)) {
@@ -135,7 +135,7 @@ async function replayAcp(dir: string): Promise<{ code: number; stderr: string }>
 }
 
 async function release(dir: string): Promise<boolean> {
-  const held = await until(`${dir}/journal.ndjson`, () =>
+  const held = await until(() =>
     framesOf(dir).find(
       (frame) => frame.kind === "output" && "text" in frame && frame.text.includes("test/holding"),
     ),
@@ -175,7 +175,7 @@ test("crash recovery requires the live capture lease and never certifies or rela
     const pid = await Bun.file(`${dir}/launcher.pid`).json();
     expect(pid).toBe(launcher.pid);
     expect(await send(dir, token, {})).toMatchObject({ outcome: "accepted" });
-    await until(`${dir}/journal.ndjson`, () => framesOf(dir).find((frame) => frame.kind === "output"));
+    await until(() => framesOf(dir).find((frame) => frame.kind === "output"));
     expect(await recover()).toBe(1);
     launcher.kill("SIGKILL");
     await launcher.exited;

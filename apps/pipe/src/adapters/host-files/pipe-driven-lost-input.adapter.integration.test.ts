@@ -25,7 +25,7 @@ function shell(script: string): string[] {
 }
 
 function adapterStoppedIn(directory: string): Promise<boolean> {
-  return until(`${directory}/journal.ndjson`, () => {
+  return until(() => {
     // The receipt is written after the file is there.
     const isThere = existsSync(`${directory}/identity.json`);
     if (isThere && framesOf(directory).some((frame) => frame.kind === "gap")) {
@@ -105,6 +105,11 @@ async function unreadMessage(
   });
 }
 
+/** Waits in the program until its launcher says that something did not go in. */
+function untilDropped(root: string): string {
+  return `while ! grep -q '"reason":"dropped"' "${root}/run/journal.ndjson"; do sleep 0.02; done`;
+}
+
 const NOT_TAKEN: Unread["outcomes"] = [{ status: "accepted" }, { status: "uncertain" }];
 
 test("what an adapter wants written goes in though the fact that came with it is too large to record", async () => {
@@ -131,9 +136,7 @@ test("what an adapter wants written goes in though the fact that came with it is
 test("a message a program closed its input to is never on record as taken, whatever its adapter says", async () => {
   // It closes its input with the message part way in, and is still there when the launcher says so.
   const unread = await unreadMessage(
-    (root) =>
-      `head -c 1 > /dev/null; exec <&-
-      while ! grep -q '"reason":"dropped"' "${root}/run/journal.ndjson"; do sleep 0.02; done; exit ${EXIT}`,
+    (root) => `head -c 1 > /dev/null; exec <&-; ${untilDropped(root)}; exit ${EXIT}`,
     () => "",
   );
   expect(unread).toMatchObject({ code: EXIT, gaps: [{ reason: "dropped" }], outcomes: NOT_TAKEN });
@@ -162,7 +165,10 @@ test("a program that closes its input is read on, and whoever writes to it is to
     const long = "x".repeat(LONG);
     const messages = [say("a", "one"), ...["b", "c", "d"].map((id) => say(id, long)), say("e", "last")];
     const ran = await pipe(
-      [...args, ...shell(`read -r word; exec <&-; echo step=1; sleep 0.3; echo step=2; exit ${EXIT}`)],
+      [
+        ...args,
+        ...shell(`read -r word; exec <&-; echo step=1; ${untilDropped(root)}; echo step=2; exit ${EXIT}`),
+      ],
       messages.join(""),
     );
     expect(ran.code).toBe(EXIT);

@@ -1,14 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  closeSync,
-  existsSync,
-  mkdtempSync,
-  openSync,
-  realpathSync,
-  rmSync,
-  unwatchFile,
-  watchFile,
-} from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, realpathSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
@@ -70,27 +61,29 @@ async function untilDescended(
   command: string,
   exited: Promise<number>,
 ): Promise<readonly PipeStreamV2Frame[]> {
-  const seen = Promise.withResolvers<readonly PipeStreamV2Frame[]>();
   const interval = 25;
-  const deadline = 10_000;
-  const check = (): void => {
+  const patience = 10_000;
+  const deadline = performance.now() + patience;
+  let hasExited = false;
+  const over = (): void => {
+    hasExited = true;
+  };
+  void exited.then(over, over);
+  // A file watcher may take its first reading after a look, and miss what changed between.
+  while (performance.now() < deadline) {
     // The receipt is written after the file is there.
     if (existsSync(`${dirname(path)}/identity.json`)) {
       const frames = openPipeJournalReader(dirname(path)).reader.after(0);
       if (frames.some((frame) => isStartOf(frame, command))) {
-        seen.resolve(frames.filter((frame) => frame.kind === "process"));
+        return frames.filter((frame) => frame.kind === "process");
       }
     }
-  };
-  const limit = setTimeout(() => seen.reject(new Error(`no descendant became ${command}`)), deadline);
-  watchFile(path, { interval }, check);
-  try {
-    check();
-    return await Promise.race([seen.promise, exited.then(() => [])]);
-  } finally {
-    clearTimeout(limit);
-    unwatchFile(path, check);
+    if (hasExited) {
+      return [];
+    }
+    await Bun.sleep(interval);
   }
+  throw new Error(`no descendant became ${command}`);
 }
 
 test("a descendant has its own lifetime, whether told of or found, and is no complete scope claim", async () => {

@@ -29,7 +29,7 @@ function releasePlatform(): string | undefined {
 
 /**
  * What says whether Rosetta 2 translates a process. Undefined off a Mac, and on a macOS whose processes this build cannot
- * read: the daemon does not start there, and doctor and upgrade, which mend that, still have to run.
+ * read, where doctor still has the rest to say.
  */
 function translationFacts(
   platform: HostPlatform | undefined = hostPlatform(),

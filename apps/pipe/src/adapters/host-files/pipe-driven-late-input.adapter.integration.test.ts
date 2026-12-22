@@ -28,7 +28,7 @@ function replying(root: string): Promise<string> {
 
 async function ended(root: string): Promise<void> {
   const file = `${root}/pid`;
-  await until(file, () => {
+  await until(() => {
     if (existsSync(file) && readFileSync(file, "utf8").endsWith("\n")) {
       return true;
     }

@@ -9,7 +9,7 @@ test("codex runs behind its bridge, and its turn reads like any other agent's", 
   try {
     const token = await registered(root);
     expect(await send(dir, token, { workId: "task:1" })).toMatchObject({ outcome: "accepted" });
-    const ended = await until(`${dir}/journal.ndjson`, () =>
+    const ended = await until(() =>
       framesOf(dir).find((frame) => frame.kind === "fact" && frame.fact === "turnEnded"),
     );
     expect(ended).toMatchObject({

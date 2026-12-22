@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, realpathSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
@@ -50,22 +50,15 @@ function launchProgram(
   );
 }
 
-// Subscribe before checking the condition; atomic renames and appends both wake us.
-async function until<T>(dir: string, read: () => T | undefined): Promise<T> {
-  const found = Promise.withResolvers<T>();
-  const check = (): void => {
+const INTERVAL = 25;
+/** Looks again every while. A file watcher may take its first reading after a look, and miss what changed between. */
+async function until<T>(read: () => T | undefined): Promise<T> {
+  for (;;) {
     const value = read();
     if (value !== undefined) {
-      found.resolve(value);
+      return value;
     }
-  };
-  const interval = 25;
-  watchFile(dir, { interval }, check);
-  try {
-    check();
-    return await found.promise;
-  } finally {
-    unwatchFile(dir, check);
+    await Bun.sleep(INTERVAL);
   }
 }
 function parent(): string {
@@ -73,7 +66,7 @@ function parent(): string {
 }
 async function registered(root: string): Promise<string> {
   const dir = `${root}/run`;
-  await until(`${dir}/owner.token`, () => {
+  await until(() => {
     if (existsSync(`${dir}/owner.token`)) {
       return true;
     }
