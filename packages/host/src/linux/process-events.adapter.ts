@@ -25,13 +25,15 @@ function workDirOf(pid: number): string | undefined {
 /** One socket and the reader on it. */
 interface Feed {
   readonly descriptor: number;
-  readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  /** What the kernel said next; undefined once the feed is over. */
+  next(): Promise<Uint8Array | undefined>;
+  cancel(): Promise<void>;
 }
 
 /** The reader lets go of the descriptor first: a number closed under it would soon be another file's. */
-async function shut({ descriptor, reader }: Feed): Promise<void> {
+async function shut({ descriptor, cancel }: Feed): Promise<void> {
   try {
-    await reader.cancel();
+    await cancel();
   } catch (error) {
     // A feed that failed is over already, and says again what it failed with.
     if (codeOf(error) === undefined) {
@@ -59,23 +61,28 @@ class ConnectorListener implements ProcessEvents {
     if (descriptor === undefined) {
       return false;
     }
-    const feed: Feed = { descriptor, reader: Bun.file(descriptor).stream().getReader() };
+    const reader = Bun.file(descriptor).stream().getReader();
+    const feed: Feed = {
+      descriptor,
+      next: async (): Promise<Uint8Array | undefined> => (await reader.read()).value,
+      cancel: (): Promise<void> => reader.cancel(),
+    };
     this.#feed = feed;
     this.#listen(feed);
     return true;
   }
 
   #listen(feed: Feed): void {
-    feed.reader.read().then(
-      (read) => {
+    feed.next().then(
+      (said) => {
         if (this.#feed !== feed) {
           return;
         }
-        if (read.done) {
+        if (said === undefined) {
           this.#reopen(feed, "the kernel ended the feed");
           return;
         }
-        this.#hear(connectorEvents(read.value));
+        this.#hear(connectorEvents(said));
         this.#listen(feed);
       },
       (error: unknown) => this.#reopen(feed, codeOf(error) ?? "the feed could not be read"),
