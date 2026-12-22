@@ -169,18 +169,25 @@ function seatGroupsCli(rig: () => HolderActivityRig): SeatGroupsCli {
   };
 }
 
+/** A process's cgroup, as `/proc/<pid>/cgroup` names it under the unified hierarchy. */
+async function unifiedCgroupOf(pid: number): Promise<string | undefined> {
+  const line = (await Bun.file(`/proc/${pid}/cgroup`).text())
+    .split("\n")
+    .find((row) => row.startsWith("0::"));
+  return line?.slice("0::".length);
+}
+
 /**
- * The seat scope a process runs in, as `/proc/<pid>/cgroup` names it under the unified hierarchy. The seat's first
- * process starts in its launcher's cgroup and moves into its scope as `systemd-run` registers it, so this waits for
- * the move.
+ * The scope of the seat a process is the first process of. It starts in its launcher's cgroup, which is this test's,
+ * and moves into its own scope as `systemd-run` registers it, so this waits for the move. This test's cgroup is a seat's
+ * scope too when the run is inside a seat. Nothing here is read on import: macOS, which has no `/proc`, imports this.
  */
 async function cgroupOf(pid: number): Promise<string> {
+  const own = await unifiedCgroupOf(process.pid);
   return await until(async () => {
-    const line = (await Bun.file(`/proc/${pid}/cgroup`).text())
-      .split("\n")
-      .find((row) => row.startsWith("0::"));
-    if (line?.split("/").at(-1)?.startsWith("seatd-spawn-") === true) {
-      return line.slice("0::".length);
+    const cgroup = await unifiedCgroupOf(pid);
+    if (cgroup !== own && cgroup?.split("/").at(-1)?.startsWith("seatd-spawn-") === true) {
+      return cgroup;
     }
   }, `the seat scope of pid ${pid}`);
 }
