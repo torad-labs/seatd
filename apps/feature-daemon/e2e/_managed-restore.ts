@@ -112,6 +112,16 @@ function inStore<T>(place: PlainPlace, use: (store: Store, record: Registration)
 function saved(place: PlainPlace): Registration {
   return inStore(place, (_store, record) => record);
 }
+/** Waits until `isMet` holds of the launch as it is saved. */
+async function onceSaved(place: PlainPlace, isMet: (record: Registration) => boolean): Promise<void> {
+  const deadline = Date.now() + DEADLINE;
+  while (!isMet(saved(place))) {
+    if (Date.now() > deadline) {
+      throw new Error(`the saved launch stayed as ${JSON.stringify(saved(place).receipt)}`);
+    }
+    await Bun.sleep(STEP);
+  }
+}
 /** Changes the saved launch while no daemon runs. */
 function rewrite(place: PlainPlace, change: (record: Registration) => Registration): void {
   inStore(place, (store, record) => store.saveLaunch(change(record)));
@@ -150,6 +160,7 @@ export {
   LIMIT,
   launchOf,
   once,
+  onceSaved,
   PAST_FIRST_WAIT_MS,
   pidIn,
   rewrite,

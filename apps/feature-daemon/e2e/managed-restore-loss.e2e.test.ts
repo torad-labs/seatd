@@ -14,6 +14,7 @@ import {
   LIMIT,
   launchOf,
   once,
+  onceSaved,
   PAST_FIRST_WAIT_MS,
   pidIn,
   rewrite,
@@ -125,13 +126,8 @@ test(
       return { ...record, run: { ...run, at: Date.now() }, receipt: { ...rest, status: "reserved" } };
     });
     const { host } = await boot(cleanups, place);
-    await until(() => {
-      const { source, receipt } = saved(place);
-      if (source !== first.source && receipt.status === "ready") {
-        return Promise.resolve(true);
-      }
-      return Promise.resolve(undefined);
-    }, "the next episode");
+    // Nobody inspects it: seatd has to look by itself, once the launcher has had its time to begin.
+    await onceSaved(place, ({ source, receipt }) => source !== first.source && receipt.status === "ready");
     const second = await ready(host);
     expect(second.restore?.starts).toBe(2);
     await settle(host, second.episode);
