@@ -24,10 +24,35 @@ import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /** A program lets go of its input a moment before its end is seen, and how long that moment may last. */
 const ENDING_MS = 250;
-type InputEnd = Pick<Bun.Subprocess<"pipe">, "stdin" | "exitCode" | "signalCode" | "exited">;
+/** Few enough bytes that a program's input takes all of them or none. More can go in in parts, the program ending between. */
+const OPENING_BYTES = 1024;
+interface InputEnd extends Pick<Bun.Subprocess<"pipe">, "exitCode" | "signalCode" | "exited"> {
+  readonly stdin: Pick<Bun.FileSink, "write" | "flush" | "end">;
+}
 
 function hasEnded(child: InputEnd): boolean {
   return child.exitCode !== null || child.signalCode !== null;
+}
+
+interface Sending {
+  /** Whether it failed before this turn of the event loop was over. */
+  readonly isRefused: boolean;
+  readonly isDone: Promise<unknown>;
+}
+
+/** Writes and flushes in this one turn, so that no other caller's bytes come between those of two sendings. */
+function send(stdin: InputEnd["stdin"], bytes: Uint8Array): Sending {
+  const steps: (number | Promise<number>)[] = [];
+  try {
+    steps.push(stdin.write(bytes));
+    steps.push(stdin.flush());
+  } catch (error: unknown) {
+    steps.push(Promise.reject(error));
+  }
+  return {
+    isRefused: steps.some((step) => Bun.peek.status(step) === "rejected"),
+    isDone: Promise.all(steps),
+  };
 }
 
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
@@ -41,21 +66,20 @@ function sinkOf(child: InputEnd): RelaySink {
       if (hasEnded(child)) {
         throw new ProgramEnded("the program has ended");
       }
-      let isGoingIn = false;
+      const opening = send(stdin, bytes.subarray(0, OPENING_BYTES));
+      const sendings = [opening.isDone];
+      if (!opening.isRefused && bytes.length > OPENING_BYTES) {
+        sendings.push(send(stdin, bytes.subarray(OPENING_BYTES)).isDone);
+      }
       try {
-        const written = stdin.write(bytes);
-        isGoingIn = Bun.peek.status(written) === "pending";
-        await written;
-        const flushed = stdin.flush();
-        isGoingIn = Bun.peek.status(flushed) === "pending";
-        await flushed;
+        await Promise.all(sendings);
       } catch (error: unknown) {
-        // What had begun to go in is the program's to miss. What was refused at once is not, if it was ending.
-        if (!(isGoingIn || isWaitedFor)) {
+        // What had begun to go in is the program's to miss. What was refused from its first byte is not, if it was ending.
+        if (opening.isRefused && !isWaitedFor) {
           isWaitedFor = true;
           await Promise.race([child.exited, Bun.sleep(ENDING_MS)]);
         }
-        if (!isGoingIn && hasEnded(child)) {
+        if (opening.isRefused && hasEnded(child)) {
           throw new ProgramEnded("the program has ended", { cause: error });
         }
         throw error;

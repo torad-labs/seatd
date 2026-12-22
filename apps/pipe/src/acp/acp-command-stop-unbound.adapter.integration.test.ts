@@ -13,7 +13,7 @@ import {
   launchCall,
   type Scene,
 } from "./_acp-launch-witness-scene.ts";
-import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
+import { endOwned, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { type ArrivalForm, arrivalLineOf, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 
 /*
@@ -124,9 +124,13 @@ test("a job whose shell exited leaving a process running is not verified, and th
       expect(isProcessRunning(left)).toBe(true);
       expect(lines).toEqual([expect.stringContaining("call-orphan")]);
       endFolder();
-      // Its output closes when the last of the job has ended, by itself.
+      // Its output closes as the last of the job ends, by itself, which the system lists it as doing a moment later.
       expect(await said.rest()).not.toContain("signalled");
-      expect(isProcessRunning(left)).toBe(false);
+      await waitFor(
+        () => !isProcessRunning(left),
+        "the end of the process left running",
+        () => false,
+      );
       // With nothing of the group left, the command is simply no longer running.
       expect(await stopNamed(stops, target)).toEqual({ outcome: "none" });
     });
