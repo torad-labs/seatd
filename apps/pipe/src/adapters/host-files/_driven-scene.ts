@@ -75,10 +75,10 @@ async function pipe(
   return { code, said, stderr };
 }
 
-async function inFolder(run: (root: string) => Promise<void>): Promise<void> {
+async function inFolder<Outcome>(run: (root: string) => Promise<Outcome>): Promise<Outcome> {
   const root = parent();
   try {
-    await run(root);
+    return await run(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

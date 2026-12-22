@@ -67,14 +67,63 @@ test("a message behind one that was never confirmed is refused once the adapter 
   });
 });
 
-/** An adapter of the user's own that answers each request with the next of some lines. */
-async function answering(path: string, answers: readonly unknown[]): Promise<string> {
+/** An adapter of the user's own that answers each request with the next of some lines, running `late` before the second. */
+async function answering(path: string, answers: readonly unknown[], late = ""): Promise<string> {
   await Bun.write(path, JSON.stringify(answers.map((answer) => `${JSON.stringify(answer)}\n`)));
   const code = `const answers = await Bun.file(${JSON.stringify(path)}).json();
+    let asked = 0;
     process.stdout.write(answers.shift());
-    for await (const line of console) process.stdout.write(answers.shift() ?? "");`;
+    for await (const line of console) {
+      asked += 1;
+      if (asked === 2) { ${late} }
+      process.stdout.write(answers.shift() ?? "");
+    }`;
   return JSON.stringify({ kind: "executable", argv: [process.execPath, "-e", code] });
 }
+
+interface Unread {
+  readonly code: number;
+  readonly gaps: readonly unknown[];
+  readonly outcomes: readonly unknown[];
+}
+
+/** What becomes of a message whose adapter says it was entered, while `program` never reads it. */
+async function unreadMessage(
+  program: (root: string) => string,
+  late: (root: string) => string,
+): Promise<Unread> {
+  return await inFolder(async (root) => {
+    const base = { generation: 1, revision: "1", evidence: "protocol", parents: [], name: "input" };
+    const answers = [
+      {
+        ...CATALOG,
+        interfaces: ["conversation@1"],
+        facts: { ...CONVERSATION, input: { type: "object" } },
+        actions: { input: { type: "object", required: ["text"] } },
+        evidenceKinds: ["protocol"],
+      },
+      { sequence: 1, facts: [], input: [], outcome: "accepted" },
+      {
+        sequence: 2,
+        facts: [{ ...base, id: "f", payload: { input: "a", status: "entered" } }],
+        input: [`${"x".repeat(MORE_THAN_A_PIPE)}\n`],
+        outcome: "entered",
+      },
+      { sequence: 3, facts: [], input: [], outcome: "accepted" },
+    ];
+    const adapter = await answering(`${root}/answers`, answers, late(root));
+    const args = ["--stream-v2", `${root}/run`, "--adapter", adapter, "--translator", "filter"];
+    const ran = await pipe([...args, ...shell(program(root))], say("a", "x", "input"));
+    const outcomes = framesOf(`${root}/run`).filter((frame) => frame.kind === "outcome");
+    return { code: ran.code, gaps: ofKind(ran, "gap"), outcomes };
+  });
+}
+
+const NOT_TAKEN: Unread = {
+  code: EXIT,
+  gaps: [{ reason: "dropped" }],
+  outcomes: [{ status: "accepted" }, { status: "uncertain" }],
+};
 
 test("what an adapter wants written goes in though the fact that came with it is too large to record", async () => {
   await inFolder(async (root) => {
@@ -97,36 +146,25 @@ test("what an adapter wants written goes in though the fact that came with it is
   });
 });
 
-test("a message that did not go in is never on record as taken, whatever its adapter says", async () => {
-  await inFolder(async (root) => {
-    const base = { generation: 1, revision: "1", evidence: "protocol", parents: [], name: "input" };
-    const adapter = await answering(`${root}/answers`, [
-      {
-        ...CATALOG,
-        interfaces: ["conversation@1"],
-        facts: { ...CONVERSATION, input: { type: "object" } },
-        actions: { input: { type: "object", required: ["text"] } },
-        evidenceKinds: ["protocol"],
-      },
-      { sequence: 1, facts: [], input: [], outcome: "accepted" },
-      {
-        sequence: 2,
-        facts: [{ ...base, id: "f", payload: { input: "a", status: "entered" } }],
-        input: [`${"x".repeat(MORE_THAN_A_PIPE)}\n`],
-        outcome: "entered",
-      },
-      { sequence: 3, facts: [], input: [], outcome: "accepted" },
-    ]);
-    const args = ["--stream-v2", `${root}/run`, "--adapter", adapter, "--translator", "filter"];
-    const ran = await pipe(
-      [...args, ...shell(`sleep 0.3; exec <&-; sleep 0.3; exit ${EXIT}`)],
-      say("a", "x", "input"),
-    );
-    expect(ran.code).toBe(EXIT);
-    expect(ofKind(ran, "gap")).toMatchObject([{ reason: "dropped" }]);
-    const outcomes = framesOf(`${root}/run`).filter((frame) => frame.kind === "outcome");
-    expect(outcomes).toMatchObject([{ status: "accepted" }, { status: "uncertain" }]);
-  });
+test("a message a program closed its input to is never on record as taken, whatever its adapter says", async () => {
+  // It closes its input with the message part way in, and is still there when the launcher says so.
+  const unread = await unreadMessage(
+    (root) =>
+      `head -c 1 > /dev/null; exec <&-
+      while ! grep -q '"reason":"dropped"' "${root}/run/journal.ndjson"; do sleep 0.02; done; exit ${EXIT}`,
+    () => "",
+  );
+  expect(unread).toMatchObject(NOT_TAKEN);
+});
+
+test("a message its adapter answers once the program has ended is never on record as taken either", async () => {
+  const unread = await unreadMessage(
+    (root) => `while [ ! -e "${root}/asked" ]; do sleep 0.02; done; exit ${EXIT}`,
+    (root) => `await Bun.write(${JSON.stringify(`${root}/asked`)}, "");
+      const journal = Bun.file(${JSON.stringify(`${root}/run/journal.ndjson`)});
+      while (!(await journal.text()).includes('"code":${EXIT}')) await Bun.sleep(10);`,
+  );
+  expect(unread).toMatchObject(NOT_TAKEN);
 });
 
 test("a program that closes its input is read on, and whoever writes to it is told once that nothing goes in", async () => {

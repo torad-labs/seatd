@@ -145,11 +145,11 @@ test("a broken output consumer closes the source instead of stranding a writer",
   }
 });
 
-test("a write after the child exits reaches nobody and is never reported as data", async () => {
+test("a write after the child exits reaches nobody, fails, and is never reported", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-heir-${crypto.randomUUID()}`;
   const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
   // Bun closes a child's stdin when the child exits, so even this descendant, which kept the pipe,
-  // reads end-of-file. The write resolves, as it does unobserved, and the stream must not show it.
+  // reads end-of-file. The write fails, as it does unobserved, and the stream must not show it.
   const child = observation.start(["/bin/sh", "-c", "exec 3<&0; cat <&3 & exit 0"], {
     cwd: "/tmp",
     env: {},
@@ -171,7 +171,13 @@ test("a write after the child exits reaches nobody and is never reported as data
     }
     const tail = Array.fromAsync(reader.stdout);
     expect((await child.exited).code).toBe(0);
-    await child.input?.write(new TextEncoder().encode("late"));
+    const write = Promise.resolve(child.input?.write(new TextEncoder().encode("late")));
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
+    const failure = await write.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({ message: "the program has ended" });
     expect(await Array.fromAsync(child.output ?? [])).toEqual([]);
     await observation.close(0);
     expect(await reader.exited).toBe(0);

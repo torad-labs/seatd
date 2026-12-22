@@ -76,6 +76,67 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
   }
 });
 
+/** Whether a process is there: a program the launcher started goes on being, until the launcher has seen it end. */
+function isThere(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+test(
+  "what a caller sends once the program has ended leaves the observation of it complete",
+  async () => {
+    const scene = await launcherScene("late-input");
+    const env: Record<string, string> = {};
+    env.PATH = "/usr/bin:/bin";
+    // A descendant holds the output open, so the launcher is still there when the caller goes on typing.
+    const program = "echo ready; read -r go; echo $$; (sleep 1; echo last) & exit 0";
+    const argv = [process.execPath, ENTRY, "--root", `${scene.folder}/absent`, "--events", scene.events];
+    const launcher = scene.led(
+      Bun.spawn([...argv, "--", "/bin/sh", "-c", program], {
+        env,
+        detached: true,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "ignore",
+      }),
+    );
+    try {
+      await firstChunk(launcher.stdout);
+      const observer = scene.led(
+        Bun.spawn([process.execPath, ENTRY, "--subscribe", scene.events], {
+          detached: true,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "inherit",
+        }),
+      );
+      await firstChunk(observer.stdout);
+      launcher.stdin.write("go\n");
+      const pid = Number(new TextDecoder().decode(await firstChunk(launcher.stdout)));
+      while (isThere(pid)) {
+        await Bun.sleep(1);
+      }
+      launcher.stdin.write("typed after the end\n");
+      await launcher.stdin.flush();
+      const rest = Bun.concatArrayBuffers(await Array.fromAsync(launcher.stdout));
+      expect(new TextDecoder().decode(rest)).toBe("last\n");
+      expect(await launcher.exited).toBe(0);
+      // An observation that is not complete ends 2.
+      expect(await observer.exited).toBe(0);
+    } finally {
+      scene.end();
+    }
+  },
+  LAUNCHER_LIMIT_MS,
+);
+
 const TICKS = 100;
 const LONGEST_EXIT_MS = 15_000;
 const INCOMPLETE_EXIT = 2;

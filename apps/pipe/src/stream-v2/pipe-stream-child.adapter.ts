@@ -135,7 +135,7 @@ function startObservedV2Child(
     options.isStdoutRelayed === true && !session.isDriven,
   );
   const childGeneration = run.generation;
-  const guardedInput = createGuardedInput(run, sinkOf(proc.stdin));
+  const guardedInput = createGuardedInput(run, sinkOf(proc));
   // Registered launches bind the relay that also handles swaps. A standalone
   // launch needs the same single boundary-aware writer, without control hooks.
   let standalone: Relay | undefined;
