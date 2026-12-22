@@ -1,5 +1,5 @@
+import { isActionReceipt } from "@seatd/protocol/action-receipt";
 import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
-import { isActionReceipt } from "@seatd/protocol/managed-pipes";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
 import { formatPrincipal, type Principal } from "#kernel/principal.ts";
 import { ok } from "#kernel/result.ts";

@@ -1,8 +1,8 @@
+import { isActionReceipt } from "@seatd/protocol/action-receipt";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTH_DEADLINE_MS } from "@seatd/protocol/limits";
-import { isActionReceipt } from "@seatd/protocol/managed-pipes";
 import type { ActionKey, ActionReceipt, ActionRequest } from "@seatd/protocol/pipe-actions.types";
 
 async function exchangeAction(directory: string, request: ActionRequest): Promise<ActionReceipt | null> {

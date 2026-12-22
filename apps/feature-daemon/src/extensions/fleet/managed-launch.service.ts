@@ -4,6 +4,7 @@ import { formatSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
 import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
+import { TERMINAL_ADAPTER, terminalOf } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 function failureName(error: unknown): string {
@@ -175,6 +176,10 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
   }
   const pending = status(store, record, "retiring");
   const { seats } = deps.features;
+  if (record.request.template.adapter === TERMINAL_ADAPTER) {
+    // A person may be attached to it still. It is the session's all the same, and ends with it.
+    await seats.kill(terminalOf(record.seat));
+  }
   // Check and dispatch in the same turn. killEpisode deliberately refuses session scopes; the
   // ordinary seat machine handles those and retains its captured runtime throughout scope cleanup.
   if (liveEpisode(deps, pending)) {

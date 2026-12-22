@@ -1,0 +1,41 @@
+import type { TerminalTurnReading } from "@seatd/protocol/managed-pipes";
+import type { Answer, TerminalDaemon, TerminalInput } from "./terminal-bridge.types.ts";
+
+const WAITING: TerminalTurnReading = {
+  state: "waiting",
+  isOpener: false,
+  reply: null,
+  others: [],
+  reason: null,
+  isUnsent: false,
+};
+
+/** A daemon that answers from a table, by message, and drops the answers it is told to. */
+class TableDaemon implements TerminalDaemon {
+  readonly turns = new Map<string, TerminalTurnReading>();
+  readonly refused = new Set<string>();
+  readonly sent: string[] = [];
+  lost = 0;
+
+  #answer<Value>(answer: Answer<Value>): Promise<Answer<Value>> {
+    if (this.lost > 0) {
+      this.lost -= 1;
+      return Promise.resolve({ kind: "unanswered" });
+    }
+    return Promise.resolve(answer);
+  }
+
+  send(input: TerminalInput): Promise<Answer<string>> {
+    if (this.refused.has(input.id)) {
+      return this.#answer({ kind: "refused", reason: "no such seat" });
+    }
+    this.sent.push(input.id);
+    return this.#answer({ kind: "answered", value: `m-${input.id}` });
+  }
+
+  turn(messageId: string): Promise<Answer<TerminalTurnReading>> {
+    return this.#answer({ kind: "answered", value: this.turns.get(messageId) ?? WAITING });
+  }
+}
+
+export { TableDaemon, WAITING };

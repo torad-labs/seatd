@@ -13,6 +13,7 @@ export const PROFILE_KEYS: readonly string[] = [
   "messageChannel",
   "messagePacing",
   "pipeAdapter",
+  "terminalTurn",
   "pipeUsage",
   "pipeTurn",
   "pipeInbox",
@@ -31,6 +32,7 @@ export const PROFILE_KEYS: readonly string[] = [
   "status",
   "screenState",
 ];
+export const TERMINAL_TURN_KEYS: readonly string[] = ["ended", "opened"];
 export const PIPE_INBOX_KEYS: readonly string[] = [
   "message",
   "sendNow",

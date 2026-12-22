@@ -1,3 +1,4 @@
+import { isActionReceipt } from "./action-receipt.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import { type FleetTask, readFleetReply } from "./fleet.ts";
 import { count, key, label, only, seatReference } from "./fleet-fields.ts";
@@ -32,6 +33,7 @@ type ManagedRequest =
   | (Fence & { readonly op: "retire" })
   | { readonly op: "identifyEpisode"; readonly token: string }
   | { readonly op: "lineage"; readonly episode: string }
+  | { readonly op: "terminalTurn"; readonly messageId: string }
   | (Fence & { readonly op: "action"; readonly action: PipeAction; readonly task?: Attempt })
   | (Key & { readonly op: "lookup"; readonly id: string })
   | { readonly op: "reserve"; readonly bundle: string; readonly ids: readonly string[] }
@@ -60,6 +62,18 @@ type ManagedLaunch = Omit<Launch, "op" | "template"> & {
   readonly generation?: number;
   readonly child?: number;
 };
+/** What a program's transcript says became of a message typed into its terminal. */
+type TerminalTurnReading = Readonly<{
+  /** `unbound`: no record will ever say, and `reason` is why. `isUnsent`: the program was given nothing. */
+  state: "waiting" | "running" | "ended" | "unbound";
+  /** Whether the message began the turn, rather than joining one somebody else began. */
+  isOpener: boolean;
+  reply: string | null;
+  /** What else was said to the program in that turn, after the message. */
+  others: readonly string[];
+  reason: string | null;
+  isUnsent: boolean;
+}>;
 type Episode = Readonly<Record<"seat" | "episode", string>>;
 type Lineage = Episode & Partial<ManagedLaunch> & { readonly origin: string };
 type Bundle = Readonly<{ bundle: string; ids: readonly string[]; released: true | false }>;
@@ -74,7 +88,9 @@ type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire"
         ? { readonly receipt: ActionReceipt | null }
         : K extends "reserve" | "release"
           ? Bundle
-          : { readonly task: FleetTask };
+          : K extends "terminalTurn"
+            ? TerminalTurnReading
+            : { readonly task: FleetTask };
 
 const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   launch: "managed-launch-v1",
@@ -85,6 +101,7 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   cancel: "managed-cancel-v1",
   identifyEpisode: "identify-episode-v1",
   lineage: "pipe-lineage-v1",
+  terminalTurn: "terminal-turn-v1",
   report: "fleet-historical-report-v1",
   reserve: "fleet-bundle-v1",
   release: "fleet-bundle-v1",
@@ -167,6 +184,8 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
       return only(row, ["op", "episode"]) && episode(row.episode);
     case "identifyEpisode":
       return only(row, ["op", "token"]) && word(row.token);
+    case "terminalTurn":
+      return only(row, ["op", "messageId"]) && word(row.messageId);
     case "lookup":
       return only(row, ["op", "launchKey", "id"]) && named && word(row.id);
     case "action":
@@ -202,40 +221,6 @@ function parseManagedRequest(value: JsonObject | undefined): ParseResult<Managed
   return malformed("invalid managed pipe request");
 }
 
-const OUTCOMES = ["accepted", "entered", "applied", "refused", "uncertain"];
-function barriers(value: JsonValue | undefined): boolean {
-  return (
-    value === undefined ||
-    (isJsonObjectValue(value) &&
-      typeof value.transport === "boolean" &&
-      typeof value.settlement === "boolean" &&
-      typeof value.handover === "boolean")
-  );
-}
-function cancellation(value: JsonValue | undefined): boolean {
-  return (
-    value === undefined ||
-    (isJsonObjectValue(value) &&
-      word(value.workId) &&
-      count(value.abandoned) &&
-      (value.disposition === "abandoned" || value.disposition === "retire"))
-  );
-}
-function isActionReceipt(value: JsonValue | undefined): value is JsonObject & ActionReceipt {
-  return (
-    isJsonObjectValue(value) &&
-    word(value.sender) &&
-    word(value.id) &&
-    count(value.generation) &&
-    count(value.seq) &&
-    word(value.outcome) &&
-    OUTCOMES.includes(value.outcome) &&
-    barriers(value.drain) &&
-    cancellation(value.cancellation) &&
-    (value.reason === undefined || word(value.reason)) &&
-    (value.detail === undefined || typeof value.detail === "string")
-  );
-}
 function binding(row: JsonObject): boolean {
   return (
     episode(row.episode) &&
@@ -261,6 +246,18 @@ function launch(row: JsonObject): boolean {
     (row.assignment === undefined || (isJsonObjectValue(row.assignment) && attempt(row.assignment)))
   );
 }
+const TURN_STATES: readonly unknown[] = ["waiting", "running", "ended", "unbound"];
+function isTerminalTurn(row: JsonObject): boolean {
+  return (
+    TURN_STATES.includes(row.state) &&
+    typeof row.isOpener === "boolean" &&
+    typeof row.isUnsent === "boolean" &&
+    (row.reason === null || typeof row.reason === "string") &&
+    (row.reply === null || typeof row.reply === "string") &&
+    Array.isArray(row.others) &&
+    row.others.every((other) => typeof other === "string")
+  );
+}
 function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & ManagedReply<K> {
   switch (op) {
     case "launch":
@@ -277,6 +274,8 @@ function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & Mana
     case "reserve":
     case "release":
       return word(row.bundle) && ids(row.ids) && typeof row.released === "boolean";
+    case "terminalTurn":
+      return isTerminalTurn(row);
     default:
       return row.task !== undefined && readFleetReply(row).ok;
   }
@@ -288,9 +287,8 @@ function readManagedReply<K extends Op>(op: K, value: JsonValue): ParseResult<Ma
   return malformed("invalid managed pipe reply");
 }
 
-export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
+export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate, TerminalTurnReading };
 export {
-  isActionReceipt,
   MANAGED_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,

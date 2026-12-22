@@ -7,7 +7,7 @@ import type { FeatureServices } from "#server/feature-ports.port.ts";
 import type { ManagedIo, ManagedStore } from "./managed.port.ts";
 
 export interface ManagedDeps {
-  readonly features: Pick<FeatureServices, "seats" | "access">;
+  readonly features: Pick<FeatureServices, "seats" | "access" | "messaging" | "sessions">;
   readonly episodes: EpisodeRepository;
   readonly io: ManagedIo;
   readonly sizeRefusalOf: typeof sizeRefusalOf;

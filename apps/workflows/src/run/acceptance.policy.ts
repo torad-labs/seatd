@@ -102,6 +102,23 @@ function fromRunning(effect: Effect, frame: PipeStreamV2Frame): string | undefin
   return undefined;
 }
 
+/** A brief that never began a turn has no reply to wait for, so the attempt ends now and not at its deadline. */
+function requireTaken(effect: Effect, fact: Extract<CoreFact, { name: "input" }>): void {
+  const { input, status } = fact.payload;
+  if (input !== effect.id) {
+    return;
+  }
+  if (status === "dropped" || status === "withdrawn") {
+    throw new Error("the program never took the brief");
+  }
+  if (status === "uncertain") {
+    throw new Error("nobody can say whether the program took the brief");
+  }
+  if (status === "absorbed") {
+    throw new Error("the brief joined a turn somebody else began");
+  }
+}
+
 function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fact" }>): string | undefined {
   const { proof } = effect;
   const fact = adapterFactFromFrame(frame);
@@ -130,6 +147,7 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
     proof.entry = fact.id;
   }
   if (fact.name === "input") {
+    requireTaken(effect, fact);
     steerInput(proof, fact);
   }
   if (fact.name !== "turnEnded" || fact.payload.opener !== effect.id) {

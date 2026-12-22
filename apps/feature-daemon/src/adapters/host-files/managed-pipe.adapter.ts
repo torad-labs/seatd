@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { isActionReceipt } from "@seatd/protocol/action-receipt";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { isActionReceipt } from "@seatd/protocol/managed-pipes";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { PipeAdapterSpec } from "#features/harnesses/harness.types.ts";

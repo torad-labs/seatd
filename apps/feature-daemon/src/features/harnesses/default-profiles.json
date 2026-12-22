@@ -35,6 +35,7 @@
     "wakeText": null,
     "messageChannel": "claudePeer",
     "pipeAdapter": "claude-stream",
+    "terminalTurn": { "ended": [{ "match": { "type": "system", "subtype": "turn_duration" } }] },
     "pipeUsage": "turn",
     "pipeTurn": {
       "type": "user",
@@ -346,6 +347,13 @@
   {
     "provider": "codex",
     "pipeAdapter": "codex",
+    "terminalTurn": {
+      "opened": [{ "match": { "type": "turn_context" } }],
+      "ended": [
+        { "match": { "type": "event_msg", "payload.type": "task_complete" } },
+        { "match": { "type": "event_msg", "payload.type": "turn_aborted" } }
+      ]
+    },
     "screenState": {
       "placeholder": {
         "source": "^Ask Codex to do anything$",

@@ -5,6 +5,7 @@ import {
   type ManagedLaunch,
   type ManagedReply,
   type ManagedRequest,
+  PROFILE_ADAPTER,
 } from "@seatd/protocol/managed-pipes";
 import { isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { Effect, Graph } from "./graph.types.ts";
@@ -125,7 +126,10 @@ async function matchesTemplate(run: Graph, effect: Effect, receipt: ManagedLaunc
     template !== undefined &&
     receipt.declaration === effect.session &&
     isAdapterCatalog(catalog) &&
-    (template.adapter.trimStart().startsWith("{") || catalog.adapter === template.adapter) &&
+    // A profile's own adapter, like one given whole, is known by its catalog alone.
+    (template.adapter === PROFILE_ADAPTER ||
+      template.adapter.trimStart().startsWith("{") ||
+      catalog.adapter === template.adapter) &&
     template.interfaces.every((name) => catalog.interfaces.some((required) => required === name)) &&
     template.actions.every((name) => Object.hasOwn(catalog.actions, name))
   );

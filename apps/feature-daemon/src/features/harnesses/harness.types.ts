@@ -33,6 +33,17 @@ export interface ModelRecordRules {
 /** `status.transcript`: the turn's lifecycle records, and what the transcript says of the model's output. */
 export type TranscriptStatusRules = ActivityRecordRules & { readonly model?: ModelRecordRules | undefined };
 
+export interface TurnRecord {
+  readonly match: Readonly<Record<string, string>>;
+}
+
+/** `terminalTurn`: the records that begin and end a turn, each known by its fields. */
+export interface TerminalTurnRules {
+  readonly ended: readonly TurnRecord[];
+  /** What is written before this record in a turn is the program's own, however it is marked. */
+  readonly opened?: readonly TurnRecord[] | undefined;
+}
+
 /** `pipeAdapter`: a built-in adapter's name, or the definition of another kind. */
 export type PipeAdapterSpec = string | Readonly<Record<string, unknown>>;
 
@@ -86,6 +97,11 @@ export interface HarnessProfile {
    * the program has none.
    */
   readonly pipeAdapter?: PipeAdapterSpec | undefined;
+  /**
+   * How the program's transcript ends a turn, for a managed session run in a terminal (docs/managed-pipes.md);
+   * undefined: seatd never says a terminal turn of this program ended.
+   */
+  readonly terminalTurn?: TerminalTurnRules | undefined;
   /** Desktop result.usage counts a completed turn, not a cumulative session or the last model call. */
   readonly pipeUsage?: "turn" | undefined;
   /**

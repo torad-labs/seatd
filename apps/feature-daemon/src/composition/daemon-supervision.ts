@@ -3,6 +3,7 @@ import { createExecutableLookup } from "#adapters/host-files/executable-lookup.a
 import { managedFiles, ownerToken } from "#adapters/host-files/managed-pipe.adapter.ts";
 import { openAttemptStore } from "#adapters/sqlite/attempt-leases.sqlite.ts";
 import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
+import { readTerminalTurn } from "#adapters/transcripts/terminal-turn.adapter.ts";
 import { exchangeAction } from "#adapters/unix-socket/managed-action.adapter.ts";
 import { stampMessage } from "#features/messaging/delivery.policy.ts";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
@@ -163,6 +164,9 @@ function managedBridge(
           profileAdapter: (executable: string) =>
             options.config.harnesses.profileOfLaunch({ executable, isShell: false })?.pipeAdapter,
         }),
+        terminalRules: (executable: string) =>
+          options.config.harnesses.profileOfLaunch({ executable, isShell: false })?.terminalTurn,
+        terminalTurn: readTerminalTurn,
         dispatchId: (work: string) => Bun.SHA256.hash(work, "hex"),
         env,
         logger: base.logger,

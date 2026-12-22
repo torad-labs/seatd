@@ -5,6 +5,7 @@ import type { HarnessProfile, PipeAdapterSpec } from "./harness.types.ts";
 import type { PipeInbox, PipeLineTemplate, PipeSlotValues } from "./pipe-inbox.types.ts";
 import { readRecords } from "./pipe-inbox-records.policy.ts";
 import { readPipeTurn } from "./pipe-turn.policy.ts";
+import { readTerminalTurn } from "./profile-activity-records.policy.ts";
 import { PIPE_INBOX_KEYS } from "./profile-keys.policy.ts";
 
 /*
@@ -162,6 +163,7 @@ function readPipeAdapter(raw: unknown): Result<PipeAdapterSpec, string> {
 
 type PipeSection =
   | "pipeAdapter"
+  | "terminalTurn"
   | "pipeTurn"
   | "pipeUsage"
   | "pipeInbox"
@@ -182,6 +184,10 @@ function readPipeSections(profile: Fields): Result<Pick<HarnessProfile, PipeSect
   const pipeAdapter = optional(profile.pipeAdapter, readPipeAdapter);
   if (!pipeAdapter.ok) {
     return pipeAdapter;
+  }
+  const terminalTurn = optional(profile.terminalTurn, readTerminalTurn);
+  if (!terminalTurn.ok) {
+    return terminalTurn;
   }
   const pipeTurn = optional(profile.pipeTurn, readPipeTurn);
   if (!pipeTurn.ok) {
@@ -209,6 +215,7 @@ function readPipeSections(profile: Fields): Result<Pick<HarnessProfile, PipeSect
   }
   return ok({
     pipeAdapter: pipeAdapter.value,
+    terminalTurn: terminalTurn.value,
     pipeUsage,
     pipeTurn: pipeTurn.value,
     pipeInbox: pipeInbox.value,

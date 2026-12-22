@@ -1,16 +1,17 @@
-import { isFields, readFields, readText } from "@seatd/pipe-plan/profile-fields";
+import { isFields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { ACTIVITY_RECORD_KEYS, ACTIVITY_RULE_KEYS } from "./profile-keys.policy.ts";
+import type { TerminalTurnRules, TurnRecord } from "./harness.types.ts";
+import { ACTIVITY_RECORD_KEYS, ACTIVITY_RULE_KEYS, TERMINAL_TURN_KEYS } from "./profile-keys.policy.ts";
 
-function readMatch(raw: unknown): Result<Readonly<Record<string, string>>, string> {
+function readMatch(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
   if (!isFields(raw) || Object.keys(raw).length === 0) {
-    return err("status.transcript.rules[].match must be a nonempty object of literal string fields");
+    return err(`${at} must be a nonempty object of literal string fields`);
   }
   const strings: Record<string, string> = Object.create(null);
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value !== "string") {
-      return err("status.transcript.rules[].match values must be strings");
+      return err(`${at} values must be strings`);
     }
     strings[key] = value;
   }
@@ -18,7 +19,7 @@ function readMatch(raw: unknown): Result<Readonly<Record<string, string>>, strin
 }
 
 /** Event field values are literal strings, not regexes against serialized user content. */
-export function readActivityRecords(raw: unknown): Result<ActivityRecordRules, string> {
+function readActivityRecords(raw: unknown): Result<ActivityRecordRules, string> {
   const fields = readFields(raw, { at: "status.transcript", keys: ACTIVITY_RECORD_KEYS });
   if (!fields.ok) {
     return fields;
@@ -40,7 +41,7 @@ export function readActivityRecords(raw: unknown): Result<ActivityRecordRules, s
     if (state !== "working" && state !== "idle" && state !== "waiting") {
       return err("status.transcript.rules[].state must be working, idle or waiting");
     }
-    const match = readMatch(rule.value.match);
+    const match = readMatch(rule.value.match, "status.transcript.rules[].match");
     if (!match.ok) {
       return match;
     }
@@ -48,3 +49,41 @@ export function readActivityRecords(raw: unknown): Result<ActivityRecordRules, s
   }
   return ok({ timestamp: timestamp.value, rules });
 }
+
+function readTurnRecords(raw: unknown, at: string): Result<readonly TurnRecord[], string> {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return err(`${at} must be a nonempty list of records`);
+  }
+  const records: TurnRecord[] = [];
+  for (const rawRule of raw) {
+    const rule = readFields(rawRule, { at: `${at}[]`, keys: ["match"] });
+    if (!rule.ok) {
+      return rule;
+    }
+    const match = readMatch(rule.value.match, `${at}[].match`);
+    if (!match.ok) {
+      return match;
+    }
+    records.push({ match: match.value });
+  }
+  return ok(records);
+}
+
+/** `terminalTurn`: at least one record must end a turn, or none of the program's ever would. */
+function readTerminalTurn(raw: unknown): Result<TerminalTurnRules, string> {
+  const fields = readFields(raw, { at: "terminalTurn", keys: TERMINAL_TURN_KEYS });
+  if (!fields.ok) {
+    return fields;
+  }
+  const ended = readTurnRecords(fields.value.ended, "terminalTurn.ended");
+  if (!ended.ok) {
+    return ended;
+  }
+  const opened = optional(fields.value.opened, (present) => readTurnRecords(present, "terminalTurn.opened"));
+  if (!opened.ok) {
+    return opened;
+  }
+  return ok({ ended: ended.value, opened: opened.value });
+}
+
+export { readActivityRecords, readTerminalTurn };
