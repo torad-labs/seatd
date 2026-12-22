@@ -1,4 +1,5 @@
 import type { CoreFact, CorePayloads } from "@seatd/protocol/pipe-interfaces.types";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import { commandLifecycleFrame } from "../acp/acp-command-lifecycle.policy.ts";
 import { sessionStateFrame } from "./desktop-translator.policy.ts";
@@ -54,7 +55,7 @@ function takenIn(host: DesktopHost, message: OwedMessage, turn: string | undefin
   return frames;
 }
 
-function handleInputFact(host: DesktopHost, { input, status, turn }: Payload<"input">): string[] {
+function handleInputFact(host: DesktopHost, { input, status, turn, reason }: Payload<"input">): string[] {
   const message = host.messages.get(input);
   if (message === undefined) {
     return [];
@@ -77,6 +78,13 @@ function handleInputFact(host: DesktopHost, { input, status, turn }: Payload<"in
       return [];
     case "withdrawn":
     case "dropped":
+      if (host.activeTurn?.opener === input && message.turn === host.activeTurn.turn) {
+        // The turn it opened answers for it, and may end without saying why itself.
+        if (isName(reason)) {
+          host.activeTurn.refusal = reason;
+        }
+        return [];
+      }
       return unrunMessage(host, input, `The message was ${status} before a turn ran it.`);
     default:
       return [];
@@ -107,7 +115,7 @@ function endOpenTurn(
   if (activeTurn === undefined) {
     return [];
   }
-  const { turn, opener, isToolCut } = activeTurn;
+  const { turn, opener, isToolCut, refusal } = activeTurn;
   const isGivenBack = end.status === "requeued" || host.messages.get(opener)?.isGivenBack === true;
   if (end.status === "requeued") {
     host.messages.giveBack(opener);
@@ -132,6 +140,7 @@ function endOpenTurn(
         uuid: host.nextUuid(),
         userMessageUuid,
         ...end,
+        detail: end.detail ?? refusal,
         isToolCut,
         tokens: host.tokens,
         spendUsd: host.spendUsd,
@@ -153,7 +162,7 @@ function handleTurnOpenedFact(host: DesktopHost, { turn, opener }: Payload<"turn
     reply: null,
     detail: "the program opened another turn before it ended this one",
   });
-  host.activeTurn = { turn, opener, isInterrupted: false, isToolCut: false };
+  host.activeTurn = { turn, opener, isInterrupted: false, isToolCut: false, refusal: undefined };
   const running = sessionStateFrame(host.sessionId, "running", { uuid: host.nextUuid() });
   const message = host.messages.get(opener);
   if (message === undefined) {

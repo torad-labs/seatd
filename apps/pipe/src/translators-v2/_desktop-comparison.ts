@@ -112,18 +112,22 @@ function shownIn(frame: JsonRecord): readonly Shown[] {
 function shownOn(route: DesktopRoute): readonly Shown[] {
   const shown: Shown[] = [];
   let live = "";
+  // Live text comes in as many pieces as `agy` sent, so what was streamed between two other frames is one line.
+  const endLive = (): void => {
+    if (live.length > 0) {
+      shown.push({ line: `live ${live}`, fields: {} });
+      live = "";
+    }
+  };
   for (const frame of route.shown) {
     if (frame.type === "stream_event") {
       live += liveText(frame);
     } else {
-      // Live text comes in as many pieces as `agy` sent, so what was streamed up to here is one line.
-      if (live.length > 0) {
-        shown.push({ line: `live ${live}`, fields: {} });
-        live = "";
-      }
+      endLive();
       shown.push(...shownIn(frame));
     }
   }
+  endLive();
   return shown.filter(({ line }) => line !== NOT_READ);
 }
 

@@ -138,3 +138,18 @@ test("a Stop does not reach the open turn for a message an ended turn is said to
   const payload = { input: "u-1", status: "absorbed", turn: TURN };
   expect((await session.onStream(factEvent(makeFact("i", "input", { payload }), 2))).actions).toEqual([]);
 });
+
+test("a turn whose message the program refused says why, when its ending does not", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("u-1"));
+  const refused = { input: "u-1", status: "dropped", turn: TURN, reason: "refused by agy" };
+  const frames = await told(session, [
+    makeFact("o1", "turnOpened", { payload: RUNNING }),
+    makeFact("i", "input", { payload: refused }),
+    turnEnded({ status: "failed" }),
+  ]);
+  const results = frames.filter((frame) => frame.type === "result");
+  expect(results.map((frame) => [frame.user_message_uuid, frame.is_error, frame.result])).toEqual([
+    ["u-1", true, "refused by agy"],
+  ]);
+});

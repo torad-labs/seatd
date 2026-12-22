@@ -24,6 +24,8 @@ interface OpenTurn {
   isInterrupted: boolean;
   /** Its end cut a tool call off. */
   isToolCut: boolean;
+  /** Why the program refused the message that opened it. */
+  refusal: string | undefined;
 }
 
 interface PendingControl {

@@ -131,6 +131,9 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
       generation: this.generation,
     });
     if (clear !== undefined && this.hasAction("clear")) {
+      if (this.pendingClear?.uuid === clear.uuid) {
+        return emptyTranslatorOutput();
+      }
       if (this.pendingClear !== undefined) {
         const error = "another /clear is still under way";
         const frame = unrunMessageFrame(

@@ -158,6 +158,14 @@ test("a second /clear while the first is under way is answered", async () => {
   expect(parseFrames(second.frames)[0]?.user_message_uuid).toBe("c-2");
 });
 
+test("a /clear sent again while it is under way is the same one, and is answered once", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("c-1", "/clear"));
+  expect(await session.onClient(user("c-1", "/clear"))).toMatchObject({ frames: [], actions: [] });
+  const frames = parseFrames((await session.close()).frames);
+  expect(frames.map((frame) => frame.user_message_uuid)).toEqual(["c-1"]);
+});
+
 test("what did not go through is answered under its own id, or said in the transcript when it has none", async () => {
   const session = await openDesktop();
   await session.onClient(user("u-1"));
