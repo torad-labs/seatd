@@ -2,14 +2,14 @@ import { afterAll, expect, test } from "bun:test";
 import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { ownGroup } from "../acp/_acp-launch-witness-scene.ts";
-import { endOwned, ownFolder } from "../acp/_acp-owned-processes.ts";
+import { endOwned, ownFolder, waitFor } from "../acp/_acp-owned-processes.ts";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 
 /*
- * What a recorded program meets when the terminal or the pipe its launcher writes to has closed. Unrecorded, it holds
- * that terminal or pipe itself: a write to the closed terminal fails and the program goes on, and one to the closed
- * pipe ends it.
+ * What a recorded program meets when the terminal or the pipe its launcher writes to has closed. A program that
+ * outlives its terminal runs to its end with all it says on record. One whose pipe nobody reads any more ends, as it
+ * would without the launcher.
  */
 
 afterAll(endOwned);
@@ -20,8 +20,13 @@ const SAID = { stdout: "out 1\nout 2\nout 3\n", stderr: "err 1\nerr 2\nerr 3\n" 
 const EXIT = 7;
 const HANGUP_EXIT = 129;
 const SHORT_ID = 8;
-/** Waits, in a shell, for the hang-up of the terminal it says `ready` on, and outlives it. */
-const UNTIL_HUNG_UP = 'trap "hung=1" HUP; echo ready >&2; while [ -z "$hung" ]; do sleep 0.05; done; ';
+/** Outlives, in a shell, the hang-up of the terminal it says `ready` on, and waits until the test says it is over. */
+const UNTIL_CLOSED = 'trap "" HUP; echo ready >&2; while [ ! -e closed ]; do sleep 0.05; done; ';
+/**
+ * Who leads the terminal's session. A shell does in a terminal window, and ends with the hang-up. macOS then takes the
+ * terminal away from what still holds it, which it does not do while the leader lives.
+ */
+const LEADERS = ["launcher", "shell"] as const;
 const WAYS: readonly { readonly way: string; readonly options: readonly string[] }[] = [
   { way: "by default", options: [] },
   { way: "with --events", options: ["--events", "events"] },
@@ -53,12 +58,25 @@ function envOf(home: string): Record<string, string> {
   ]);
 }
 
-/** Runs `argv` after `before`, both on a terminal that closes once `ready` is said on it, and answers the exit. */
-async function hungUp(home: string, before: string, argv: readonly string[]): Promise<number> {
+/** The terminal's first shell: it becomes the launcher, or starts it below itself, where another tells its exit. */
+function sessionOf(leader: (typeof LEADERS)[number], before: string): readonly string[] {
+  if (leader === "launcher") {
+    return ["/bin/sh", "-c", `${before}exec "$@"`, "sh"];
+  }
+  const below = `trap : HUP; ${before}"$@"; echo $? >ending; mv ending ended`;
+  return ["/bin/sh", "-c", '/bin/sh -c "$@"; exit 1', "sh", below, "sh"];
+}
+
+/** Runs `argv` after `before`, both on a terminal that closes once `ready` is said on it, and answers its exit. */
+async function hungUp(
+  home: string,
+  argv: readonly string[],
+  on: { readonly leader: (typeof LEADERS)[number]; readonly before?: string },
+): Promise<number> {
   const ready = Promise.withResolvers<void>();
   const decoder = new TextDecoder();
   let screen = "";
-  const child = Bun.spawn(["/bin/sh", "-c", `${before}exec "$@"`, "sh", ...argv], {
+  const child = Bun.spawn([...sessionOf(on.leader, on.before ?? ""), ...argv], {
     cwd: home,
     env: envOf(home),
     terminal: {
@@ -74,11 +92,22 @@ async function hungUp(home: string, before: string, argv: readonly string[]): Pr
   });
   ownGroup(process, child);
   const early = child.exited.then((code) => {
-    throw new Error(`the launcher ended with ${code} before the hang-up: ${screen}`);
+    throw new Error(`the terminal's first program ended with ${code} before the hang-up: ${screen}`);
   });
   await Promise.race([ready.promise, early]);
   child.terminal?.close();
-  return await child.exited;
+  if (on.leader === "launcher") {
+    await Bun.write(`${home}/closed`, "");
+    return await child.exited;
+  }
+  await child.exited;
+  await Bun.write(`${home}/closed`, "");
+  await waitFor(
+    () => Bun.file(`${home}/ended`).exists(),
+    "the launcher's exit",
+    () => false,
+  );
+  return Number(await Bun.file(`${home}/ended`).text());
 }
 
 /** The one launch recorded in `home`. */
@@ -107,38 +136,40 @@ function outputGaps(frames: readonly PipeStreamV2Frame[]): readonly PipeStreamV2
   return frames.filter((frame) => frame.kind === "gap" && frame.stream !== "stdin");
 }
 
-for (const { way, options } of WAYS) {
-  test(`a program recorded ${way} that outlives its terminal runs to its end, and all it says is recorded`, async () => {
+for (const leader of LEADERS) {
+  for (const { way, options } of WAYS) {
+    test(`a program recorded ${way} that outlives a terminal its ${leader} leads runs to its end, all it says recorded`, async () => {
+      const home = await ownHome();
+
+      expect(await hungUp(home, launcherIn(home, options, UNTIL_CLOSED + SAYS), { leader })).toBe(EXIT);
+
+      const frames = recordIn(home);
+      expect(saidOn(frames, "stdout")).toBe(SAID.stdout);
+      expect(saidOn(frames, "stderr")).toBe(`ready\n${SAID.stderr}`);
+      expect(outputGaps(frames)).toEqual([]);
+      expect(frames.at(-1)).toMatchObject({ kind: "closed", code: EXIT, isSealed: true });
+    });
+  }
+
+  test(`a program whose launcher starts once a terminal its ${leader} leads has closed runs to its end`, async () => {
     const home = await ownHome();
 
-    expect(await hungUp(home, "", launcherIn(home, options, UNTIL_HUNG_UP + SAYS))).toBe(EXIT);
+    expect(await hungUp(home, launcherIn(home, [], SAYS), { leader, before: UNTIL_CLOSED })).toBe(EXIT);
 
     const frames = recordIn(home);
-    expect(saidOn(frames, "stdout")).toBe(SAID.stdout);
-    expect(saidOn(frames, "stderr")).toBe(`ready\n${SAID.stderr}`);
+    expect({ stdout: saidOn(frames, "stdout"), stderr: saidOn(frames, "stderr") }).toEqual(SAID);
     expect(outputGaps(frames)).toEqual([]);
-    expect(frames.at(-1)).toMatchObject({ kind: "closed", code: EXIT, isSealed: true });
+  });
+
+  test(`a hang-up of a terminal its ${leader} leads ends the program that does not outlive it`, async () => {
+    const home = await ownHome();
+    const waits = "echo ready >&2; while :; do sleep 0.05; done";
+
+    expect(await hungUp(home, launcherIn(home, [], waits), { leader })).toBe(HANGUP_EXIT);
+
+    expect(recordIn(home).at(-1)).toMatchObject({ kind: "closed", code: HANGUP_EXIT });
   });
 }
-
-test("a program whose launcher starts on a terminal that has already closed runs to its end", async () => {
-  const home = await ownHome();
-
-  expect(await hungUp(home, UNTIL_HUNG_UP, launcherIn(home, [], SAYS))).toBe(EXIT);
-
-  const frames = recordIn(home);
-  expect({ stdout: saidOn(frames, "stdout"), stderr: saidOn(frames, "stderr") }).toEqual(SAID);
-  expect(outputGaps(frames)).toEqual([]);
-});
-
-test("a hang-up ends the program that does not outlive one, through its launcher", async () => {
-  const home = await ownHome();
-  const waits = "echo ready >&2; while :; do sleep 0.05; done";
-
-  expect(await hungUp(home, "", launcherIn(home, [], waits))).toBe(HANGUP_EXIT);
-
-  expect(recordIn(home).at(-1)).toMatchObject({ kind: "closed", code: HANGUP_EXIT });
-});
 
 for (const { closed, program } of [
   { closed: "stdout", program: "exec dd if=/dev/zero bs=65536 2>/dev/null" },

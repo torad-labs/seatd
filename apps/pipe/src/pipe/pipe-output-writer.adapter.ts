@@ -8,6 +8,8 @@
 interface GuardedOutput {
   readonly name: string;
   readonly file: Pick<Bun.BunFile, "stat">;
+  /** Whether it goes to a file, asked before the first forwarded write. */
+  isFile: Promise<boolean> | undefined;
   stream(): NodeJS.WriteStream;
   isGuarded: boolean;
   reject: ((error: Error) => void) | undefined;
@@ -16,6 +18,7 @@ interface GuardedOutput {
 const guardedStdout: GuardedOutput = {
   name: "stdout",
   file: Bun.stdout,
+  isFile: undefined,
   stream: () => process.stdout,
   isGuarded: false,
   reject: undefined,
@@ -23,6 +26,7 @@ const guardedStdout: GuardedOutput = {
 const guardedStderr: GuardedOutput = {
   name: "stderr",
   file: Bun.stderr,
+  isFile: undefined,
   stream: () => process.stderr,
   isGuarded: false,
   reject: undefined,
@@ -49,6 +53,10 @@ function writeWithBackpressure(output: GuardedOutput, bytes: Uint8Array): Promis
   }
   ensureErrorGuard(output);
   const stream = output.stream();
+  // One that was refused is refused for good. macOS leaves a later write to a closed terminal waiting for ever.
+  if (stream.errored) {
+    return Promise.reject(stream.errored);
+  }
   if (stream.destroyed || stream.writableEnded) {
     return Promise.reject(new Error(`${output.name} stream closed`));
   }
@@ -111,25 +119,36 @@ function writeStderrWithBackpressure(bytes: Uint8Array): Promise<void> {
   return writeWithBackpressure(guardedStderr, bytes);
 }
 
-/** Whether a write was refused because the terminal it went to has closed. A failing disk says EIO of a file. */
-async function isClosedTerminal(output: GuardedOutput, error: unknown): Promise<boolean> {
-  if (!(error instanceof Error && "code" in error && error.code === "EIO")) {
-    return false;
+function codeOf(error: unknown): unknown {
+  if (error instanceof Error && "code" in error) {
+    return error.code;
   }
-  return (await output.file.stat()).isCharacterDevice();
+  return undefined;
+}
+
+/** macOS will not say what a closed terminal is once the shell that led it has ended, and answers EBADF. */
+async function isRegularFile(file: GuardedOutput["file"]): Promise<boolean> {
+  try {
+    return (await file.stat()).isFile();
+  } catch (error: unknown) {
+    return codeOf(error) !== "EBADF";
+  }
 }
 
 /**
- * Copies what a recorded program wrote. A terminal that has closed refuses a write with an error, which a program
- * writing to it directly can live with. A recorded one writes to the launcher's pipe, and would be ended by SIGPIPE
- * if that closed too. So what the closed terminal does not take is dropped here, and the program is read on. Any
- * other refusal is the caller's to act on: a pipe nobody reads ends the program, as it would without the launcher.
+ * Copies what a recorded program wrote. A terminal that has closed refuses it with EIO. A program writing there
+ * itself would be told so and could go on, but a recorded one writes to the launcher, and would lose its own output
+ * for good if the launcher stopped reading. So what a closed terminal does not take is dropped here, and the program
+ * is read on. Any other refusal is the caller's to act on: a pipe nobody reads, or a file, which a failing disk also
+ * refuses with EIO.
  */
 async function forwardTo(output: GuardedOutput, bytes: Uint8Array): Promise<void> {
+  const isFile = output.isFile ?? isRegularFile(output.file);
+  output.isFile = isFile;
   try {
     await writeWithBackpressure(output, bytes);
   } catch (error: unknown) {
-    if (!(await isClosedTerminal(output, error))) {
+    if (codeOf(error) !== "EIO" || (await isFile)) {
       throw error;
     }
   }
