@@ -3,6 +3,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import {
   MANAGED_CAPABILITY,
+  MANAGED_LAUNCH_GROUP_CAPABILITY,
   type ManagedReply,
   type ManagedRequest,
   readManagedReply,
@@ -74,9 +75,13 @@ export function managed<R extends ManagedRequest>(
   client: Pick<SeatdClient, "hasCapability" | "call">,
   request: R,
 ): Promise<Result<ManagedReply<R["op"]>, ClientFailure>> {
-  const capability = MANAGED_CAPABILITY[request.op];
-  if (!client.hasCapability(capability)) {
-    return Promise.resolve(err(unadvertisedFailure(capability)));
+  const needs = [MANAGED_CAPABILITY[request.op]];
+  if (request.op === "launch" && request.group !== undefined) {
+    needs.push(MANAGED_LAUNCH_GROUP_CAPABILITY);
+  }
+  const missing = needs.find((capability) => !client.hasCapability(capability));
+  if (missing !== undefined) {
+    return Promise.resolve(err(unadvertisedFailure(missing)));
   }
   return client.call<ManagedReply<R["op"]>>("managedPipe", {
     args: request,

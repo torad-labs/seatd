@@ -9,7 +9,7 @@ import { type Connect, ConnectedTerminal } from "./terminal-daemon.service.ts";
 /** The terminal's seat, by its session's: the daemon ends the one with the other (managed-terminal.service.ts). */
 const TERMINAL_SUFFIX = "-tty";
 const USAGE_EXIT = 2;
-const USAGE = `usage, inside a seat: seatd-pipe ${TERMINAL_MODE_FLAG} [--root ROOT] -- PROGRAM [ARGUMENTS]\n`;
+const USAGE = `usage, inside a seat: seatd-pipe ${TERMINAL_MODE_FLAG} [--root ROOT] [--group GROUP] -- PROGRAM [ARGUMENTS]\n`;
 
 /** This session's environment. The daemon drops what made it this session, since the terminal is a seat of its own. */
 function programEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
@@ -69,6 +69,7 @@ async function runTerminal(
     cwd: process.cwd(),
     env: programEnvironment(Bun.env),
     source: Bun.env[SEATD_VARIABLE.pipeParentSource.current],
+    group: launch.group,
   });
   if (started.kind !== "answered") {
     return fail(`the terminal did not start: ${started.reason}`);

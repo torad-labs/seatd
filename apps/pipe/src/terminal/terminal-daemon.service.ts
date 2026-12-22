@@ -14,6 +14,8 @@ interface TerminalProgram {
   readonly env: Readonly<Record<string, string>>;
   /** The session it is of, which its seat carries: the daemon ends it by that, as a name can be another's later. */
   readonly source: string | undefined;
+  /** The group its session runs in, so that the terminal does not run outside the session's caps. */
+  readonly group: string | undefined;
 }
 
 function answerOf<Value, Read>(
@@ -88,6 +90,7 @@ class ConnectedTerminal implements TerminalDaemon {
         workDir: program.cwd,
         env: program.env,
         ...(program.source !== undefined && { episodeLabel: program.source }),
+        ...(program.group !== undefined && { group: program.group }),
       });
       const started = answerOf(spawned, ({ episode }) => episode ?? program.seat);
       if (started.kind === "answered") {

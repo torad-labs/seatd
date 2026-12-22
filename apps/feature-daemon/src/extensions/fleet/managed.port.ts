@@ -82,8 +82,11 @@ interface ManagedIo {
   readonly logger: Logger;
   usage(record: Registration, prior?: string): { stamp: string; rows: readonly JsonValue[] } | undefined;
   watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
-  /** Why no managed session can start here, if none can. */
-  launcherProblem(): Promise<string | undefined>;
+  /**
+   * Why the session cannot start with the launcher installed here, if it cannot. `hasGroupedTerminal`: the launcher
+   * has to start the session's terminal in the session's group.
+   */
+  launcherProblem(session: { readonly hasGroupedTerminal: boolean }): Promise<string | undefined>;
   /** The adapter the session asks for: its own, or the one its program's profile names, if any. */
   adapterOf(record: Registration): string | undefined;
   /** How the transcript of the program at `executable` ends a turn, when its harness profile says. */

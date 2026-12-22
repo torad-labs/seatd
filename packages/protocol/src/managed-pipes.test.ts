@@ -22,6 +22,27 @@ test("a launch needs a complete workspace and argv; caller credentials are never
   }
   expect(parseManagedRequest({ ...valid, owner: "other" }).ok).toBe(false);
 });
+test("a launch names its group and nothing else of a placement, and a null group is none", () => {
+  const template = {
+    id: "script",
+    workspace: "shared",
+    cwd: "/tmp",
+    adapter: "raw",
+    argv: ["tool"],
+  } as const;
+  const launch = { op: "launch", seat: "writer", session: "run", launchKey: "key", template } as const;
+  const grouped = { ...launch, group: "batch-nightly" };
+  expect(parseManagedRequest(grouped)).toEqual({ ok: true, value: grouped });
+  expect(parseManagedRequest({ ...launch, group: null })).toEqual({ ok: true, value: launch });
+  expect(parseManagedRequest({ ...launch, group: 1 })).toMatchObject({
+    ok: false,
+    error: { reason: "group must be a string" },
+  });
+  for (const field of [{ limits: { tasksMax: 1 } }, { work: "release" }]) {
+    expect(parseManagedRequest({ ...grouped, ...field }).ok).toBe(false);
+  }
+  expect(parseManagedRequest({ op: "inspect", launchKey: "key", group: "batch" }).ok).toBe(false);
+});
 test("attempt, episode, action and bundle guards reject malformed fences", () => {
   const work = { op: "cancel", id: "a", episode: "seat_10", attempt: 1 };
   expect(parseManagedRequest(work).ok).toBe(true);

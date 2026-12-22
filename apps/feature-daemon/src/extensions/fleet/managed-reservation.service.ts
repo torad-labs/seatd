@@ -3,6 +3,7 @@ import type { SpawnRequest } from "#features/seats/seat.types.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
 import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
+import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import type { Launch, Registration } from "./managed.port.ts";
@@ -15,7 +16,7 @@ function reserveLaunch(
   options: { owner: ClientPrincipal; deps: ManagedDeps },
 ): Registration | undefined {
   const { owner, deps } = options;
-  const { session, launchKey, template } = request;
+  const { session, launchKey, template, group } = request;
   const seat = parseSeatName(request.seat);
   if (!seat.ok || parseSeatId(request.seat) !== undefined || deps.features.seats.isAlive(seat.value)) {
     return;
@@ -34,6 +35,7 @@ function reserveLaunch(
     launchKey,
     session,
     seat: request.seat,
+    ...(group !== undefined && { group }),
     source,
     directory,
     cwd,
@@ -51,6 +53,7 @@ function sameLaunch(left: Launch, right: Launch): boolean {
     left.seat === right.seat &&
     left.session === right.session &&
     left.launchKey === right.launchKey &&
+    left.group === right.group &&
     a.id === b.id &&
     a.cwd === b.cwd &&
     a.workspace === b.workspace &&
@@ -63,6 +66,18 @@ function managedRecord(store: TaskStore, key: string, caller: ClientPrincipal): 
   if (record !== undefined && formatPrincipal(record.owner) === formatPrincipal(caller)) {
     return record;
   }
+}
+
+/** The group a launch was reserved with, which its request was refused for when it was not one. */
+function groupOf({ group }: Launch): SeatGroup | undefined {
+  if (group === undefined) {
+    return;
+  }
+  const parsed = parseSeatGroup(group);
+  if (!parsed.ok) {
+    throw new Error("invalid managed request");
+  }
+  return parsed.value;
 }
 
 function spawnRequest(record: Registration, deps: ManagedDeps): SpawnRequest {
@@ -83,6 +98,7 @@ function spawnRequest(record: Registration, deps: ManagedDeps): SpawnRequest {
     episodeLabel: undefined,
     kind: "worker",
     isEphemeral: true,
+    group: groupOf(record.request),
   };
 }
 

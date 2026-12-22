@@ -155,4 +155,4 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   return { ...UNREAD, ...turn };
 }
 
-export { endingTerminal, endTerminal, terminalTurn };
+export { endingTerminal, endTerminal, hasTerminal, terminalTurn };

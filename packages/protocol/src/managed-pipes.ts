@@ -3,6 +3,7 @@ import { isJsonObjectValue } from "./field-readers.ts";
 import { type FleetTask, readFleetReply } from "./fleet.ts";
 import { count, key, label, only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { launchFields, launchPlaced, word } from "./managed-launch-fields.ts";
 import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
@@ -26,6 +27,11 @@ type Launch = Key & {
   readonly op: "launch";
   readonly session: string;
   readonly seat: string;
+  /**
+   * The group the session runs in, behind `managed-launch-group-v1`; whether it is a group's name is the daemon's to
+   * judge. Part of the frozen request: the same key with another group, or with none, is a conflict.
+   */
+  readonly group?: string;
   readonly template: ManagedTemplate;
 };
 type ManagedRequest =
@@ -98,10 +104,15 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   archive: "fleet-bundle-v1",
 };
 
+/**
+ * Offered when a launch reads `group`. A daemon without it refuses a launch that carries the field, whatever it says of
+ * `seat-groups`, which is about the other launches.
+ */
+const MANAGED_LAUNCH_GROUP_CAPABILITY = "managed-launch-group-v1";
+
 const MANAGED_UNKNOWN_LAUNCH = "unknown managed launch";
 const MANAGED_UNKNOWN_BUNDLE = "unknown managed bundle";
 
-const MAX_NAME = 512;
 const MAX_BUNDLE = 64;
 const EPISODE = /^seat_[1-9]\d*$/u;
 function episode(value: JsonValue | undefined): boolean {
@@ -111,11 +122,6 @@ function episode(value: JsonValue | undefined): boolean {
     Number.isSafeInteger(Number(value.slice("seat_".length)))
   );
 }
-function word(value: unknown): value is string {
-  return (
-    typeof value === "string" && value.length > 0 && value.length <= MAX_NAME && !value.includes("\u0000")
-  );
-}
 function ids(value: unknown): boolean {
   return (
     Array.isArray(value) &&
@@ -123,23 +129,6 @@ function ids(value: unknown): boolean {
     value.length <= MAX_BUNDLE &&
     value.every(key) &&
     new Set(value).size === value.length
-  );
-}
-function validCwd(value: unknown): boolean {
-  return typeof value === "string" && value.startsWith("/") && !value.includes("\u0000");
-}
-function template(value: JsonValue | undefined): boolean {
-  return (
-    isJsonObjectValue(value) &&
-    only(value, ["id", "cwd", "workspace", "argv", "adapter"]) &&
-    word(value.id) &&
-    word(value.adapter) &&
-    validCwd(value.cwd) &&
-    (value.workspace === "isolated" || value.workspace === "shared") &&
-    Array.isArray(value.argv) &&
-    value.argv[0] !== "" &&
-    value.argv.length > 0 &&
-    value.argv.every((arg: unknown) => typeof arg === "string" && !arg.includes("\u0000"))
   );
 }
 function attempt(value: JsonObject): boolean {
@@ -160,13 +149,7 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
   const work = ["op", "id", "attempt", "episode"];
   switch (row.op) {
     case "launch":
-      return (
-        only(row, ["op", "launchKey", "session", "seat", "template"]) &&
-        named &&
-        word(row.session) &&
-        seatReference(row.seat) &&
-        template(row.template)
-      );
+      return named && launchFields(row);
     case "inspect":
       return only(row, ["op", "launchKey"]) && named;
     case "lineage":
@@ -204,8 +187,16 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
   }
 }
 function parseManagedRequest(value: JsonObject | undefined): ParseResult<ManagedRequest> {
-  if (value !== undefined && isRequest(value)) {
-    return ok(value);
+  let request = value;
+  if (value?.op === "launch") {
+    const read = launchPlaced(value);
+    if (!read.ok) {
+      return read;
+    }
+    request = read.value;
+  }
+  if (request !== undefined && isRequest(request)) {
+    return ok(request);
   }
   return malformed("invalid managed pipe request");
 }
@@ -226,6 +217,7 @@ function launch(row: JsonObject): boolean {
     word(row.session) &&
     seatReference(row.seat) &&
     word(row.declaration) &&
+    (row.group === undefined || word(row.group)) &&
     typeof row.cwd === "string" &&
     typeof row.directory === "string" &&
     word(row.status) &&
@@ -267,6 +259,7 @@ function readManagedReply<K extends Op>(op: K, value: JsonValue): ParseResult<Ma
 export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
 export {
   MANAGED_CAPABILITY,
+  MANAGED_LAUNCH_GROUP_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
   PROFILE_ADAPTER,

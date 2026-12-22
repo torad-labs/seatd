@@ -64,6 +64,8 @@ function lastWords(record: Registration): string | undefined {
 }
 
 const LAUNCHER_FLAG = "--managed-v2";
+/** What a launcher that starts a session's terminal in the session's group lists. */
+const GROUPED_TERMINAL = "--terminal [--root PATH] [--group GROUP]";
 const USAGE_MS = 10_000;
 const MS_PER_SECOND = 1000;
 const MAX_USAGE = 1_048_576;
@@ -94,24 +96,24 @@ async function usageOf(launcher: string): Promise<string> {
     clearTimeout(timer);
   }
 }
-/** The launchers found able to run managed sessions, each as the file it was then. An install replaces the file. */
-const ABLE = new Set<string>();
+/** What each launcher able to run managed sessions says it takes, by the file it was then. An install replaces the file. */
+const ABLE = new Map<string, string>();
 /**
  * Why the installed launcher cannot run a managed session, if it cannot. The two programs are installed apart, and a
  * launcher from before these sessions would take the request for a program to start.
  */
-async function launcherProblem(launcher: string): Promise<string | undefined> {
+async function launcherProblem(
+  launcher: string,
+  { hasGroupedTerminal }: Parameters<ManagedIo["launcherProblem"]>[0],
+): Promise<string | undefined> {
   const file = statSync(launcher, { throwIfNoEntry: false });
   if (file === undefined || !launcher.startsWith("/")) {
     return `there is no seatd-pipe at ${launcher}`;
   }
   const stamp = `${launcher}:${file.ino}:${file.mtimeMs}:${file.size}`;
-  if (ABLE.has(stamp)) {
-    return;
-  }
-  let offered: string;
+  let offered = ABLE.get(stamp);
   try {
-    offered = await usageOf(launcher);
+    offered ??= await usageOf(launcher);
   } catch (error: unknown) {
     if (!(error instanceof Error)) {
       throw error;
@@ -121,7 +123,11 @@ async function launcherProblem(launcher: string): Promise<string | undefined> {
   if (!offered.includes(LAUNCHER_FLAG)) {
     return `${launcher} is from before workflow sessions: install seatd-pipe from the same release as this daemon`;
   }
-  ABLE.add(stamp);
+  ABLE.set(stamp, offered);
+  // An older one takes the group and starts the terminal outside it, saying nothing.
+  if (hasGroupedTerminal && !offered.includes(GROUPED_TERMINAL)) {
+    return `${launcher} cannot start a session's terminal in a group: install seatd-pipe from the same release as this daemon`;
+  }
 }
 function persist(path: string, text: string): void {
   const saved = writePrivateFile(path, new TextEncoder().encode(text), {
@@ -143,6 +149,7 @@ function start(
 ): ReturnType<ManagedIo["start"]> {
   const { directory } = record.receipt;
   const { scope, owner } = spec;
+  const { group } = record.request;
   if (scope === undefined || !options.launcher.startsWith("/") || Bun.which(options.launcher) === null) {
     throw new Error("no supervised launcher");
   }
@@ -152,6 +159,11 @@ function start(
   // A file, since the launcher may outlive this daemon and a pipe would not. It says little: what the program itself
   // writes goes into its journal.
   persist(wordsOf(directory), "");
+  const placement: string[] = [];
+  if (group !== undefined) {
+    // The scope is in the group already. This is for the terminal the launcher may start beside itself.
+    placement.push("--group", group);
+  }
   const child = Bun.spawn(
     [
       ...scope.argvPrefix,
@@ -162,6 +174,7 @@ function start(
       owner.seat,
       "--root",
       options.root,
+      ...placement,
       "--",
       spec.executable,
       ...spec.args,

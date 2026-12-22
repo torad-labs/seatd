@@ -125,7 +125,11 @@ function commandOf(asked: PipeOptions, deps: PipeRunDeps, adapter: unknown): str
     throw new Error(`${asked.command}: program not found`);
   }
   if (adapter === TERMINAL_ADAPTER) {
-    return terminalCommand(deps.self(), { root: asked.root, argv: [path, ...asked.args] });
+    return terminalCommand(deps.self(), {
+      root: asked.root,
+      group: asked.group,
+      argv: [path, ...asked.args],
+    });
   }
   if (isBridged(adapter)) {
     return bridgedCommand(adapter, deps.self(), { path, args: asked.args, flags: bridgeFlagsOf(asked) });
