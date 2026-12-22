@@ -7,6 +7,7 @@ import { openPipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import { releaseEvents, untilWatched } from "../processes/observe-processes.service.ts";
 import { observeDesktop } from "./pipe-desktop-observer.service.ts";
 import { launchDriven } from "./pipe-driven-launch.service.ts";
 import { catalogBody } from "./pipe-launch-profile.adapter.ts";
@@ -53,6 +54,7 @@ async function launchWithStream(
   launch: Launches,
 ): Promise<number> {
   const isDesktop = isDesktopLaunch(deps);
+  const processEvents = deps.openProcessEvents?.(asked.root);
   let stream: ReturnType<typeof openPipeStreamV2>;
   try {
     if (deps.pathLease === undefined) {
@@ -67,7 +69,7 @@ async function launchWithStream(
       ...(isDesktop && { catalog: catalogBody(CATALOG) }),
       signals: deps.signals,
       processes: deps.processes,
-      processEvents: deps.openProcessEvents?.(asked.root),
+      processEvents,
       timer: deps.timer,
       cwd: deps.cwd,
       argv: [asked.command, ...asked.args],
@@ -79,6 +81,9 @@ async function launchWithStream(
       err: deps.err,
     });
   } catch (error) {
+    releaseEvents(processEvents).catch((failure: unknown) => {
+      deps.err(`seatd-pipe: the process events did not close: ${describeError(failure)}`);
+    });
     if (asked.streamV2 === undefined) {
       deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${describeError(error)}`);
       return await launch.unrecorded(asked, deps);
@@ -97,6 +102,7 @@ async function launchWithStream(
     if (isDesktop) {
       observed = { ...observed, ...observeDesktop(observed.start, stream) };
     }
+    await untilWatched(deps.timer, processEvents);
     code = await launch.recorded(asked, withManagedActions(observed, stream.actions));
     return code;
   } finally {

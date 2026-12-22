@@ -81,7 +81,7 @@ class ChildV2Capture {
     run.generation += 1;
     this.#child = run.generation;
     run.pending.add(this);
-    this.#endObservation = observeProcesses(run, proc.pid);
+    this.#endObservation = observeProcesses({ ...run, generation: this.#child }, proc.pid);
     this.#initDescriptor("stdout", proc.stdout, !isStdoutRelayed);
     this.#initDescriptor("stderr", proc.stderr, true);
     run.journal.append(

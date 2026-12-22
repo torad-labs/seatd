@@ -82,13 +82,19 @@ function scene(host: ScriptedEvents | undefined): {
   };
 }
 
-function readOk(value: JsonObject): { watch: string; next: number; coverage: string; pids: number[] } {
+function readOk(value: JsonObject): {
+  watch: string;
+  next: number;
+  there: number;
+  coverage: string;
+  pids: number[];
+} {
   const reply = readProcessEventsReply(value);
   if (!reply.ok) {
     throw new Error(reply.error.reason);
   }
-  const { watch, next, coverage, events } = reply.value;
-  return { watch, next, coverage, pids: events.map(({ pid }) => pid) };
+  const { watch, next, there, coverage, events } = reply.value;
+  return { watch, next, there, coverage, pids: events.map(({ pid }) => pid) };
 }
 
 test("a new watch says at once what is there, and going on waits for what happens next", async () => {
@@ -96,10 +102,10 @@ test("a new watch says at once what is there, and going on waits for what happen
   host.there = [THERE];
   const { read } = scene(host);
   const first = await read();
-  expect(first).toEqual({ watch: "watch-1", next: 1, coverage: "complete", pids: [THERE] });
+  expect(first).toEqual({ watch: "watch-1", next: 1, there: 1, coverage: "complete", pids: [THERE] });
   const later = read({ watch: first.watch, after: first.next });
   host.start(NEXT);
-  expect(await later).toEqual({ watch: "watch-1", next: 2, coverage: "complete", pids: [NEXT] });
+  expect(await later).toEqual({ watch: "watch-1", next: 2, there: 1, coverage: "complete", pids: [NEXT] });
   // Asked again from before, as after an answer that was lost on the way.
   expect((await read({ watch: first.watch, after: first.next })).pids).toEqual([NEXT]);
 });
@@ -124,7 +130,7 @@ test("a caller of another daemon, or too far behind, begins again with what is t
     host.start(pid);
   }
   const again = await read({ watch: first.watch, after: first.next });
-  expect(again).toEqual({ watch: "watch-2", next: 1, coverage: "complete", pids: [NOW] });
+  expect(again).toEqual({ watch: "watch-2", next: 1, there: 1, coverage: "complete", pids: [NOW] });
 });
 
 test("nobody is followed for a launcher that no longer asks, nor after the daemon closes", async () => {
@@ -141,7 +147,7 @@ test("nobody is followed for a launcher that no longer asks, nor after the daemo
 });
 
 test("a host that tells nothing is said to", async () => {
-  expect(await scene(undefined).read()).toEqual({ watch: "", next: 0, coverage: "none", pids: [] });
+  expect(await scene(undefined).read()).toEqual({ watch: "", next: 0, there: 0, coverage: "none", pids: [] });
 });
 
 test("a request names a process, and a place only in a watch it names", () => {

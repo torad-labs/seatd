@@ -11,6 +11,8 @@ class ProcessWatch {
   readonly #kept: ToldProcess[] = [];
   /** The number of the first event kept. */
   #first = 0;
+  #there = 0;
+  #limit = Number.POSITIVE_INFINITY;
   #changed = Promise.withResolvers<void>();
 
   constructor(id: string) {
@@ -21,6 +23,17 @@ class ProcessWatch {
     return this.#first + this.#kept.length;
   }
 
+  /** How many of the first events say what was there when the watch began. */
+  get there(): number {
+    return this.#there;
+  }
+
+  /** All that was there has been added. It is kept whole beside what follows, however much it is. */
+  begun(): void {
+    this.#there = this.next;
+    this.#limit = this.#there + KEPT;
+  }
+
   /** Resolves at the next event. */
   get changed(): Promise<void> {
     return this.#changed.promise;
@@ -28,7 +41,7 @@ class ProcessWatch {
 
   add(event: ToldProcess): void {
     this.#kept.push(event);
-    if (this.#kept.length > KEPT) {
+    if (this.#kept.length > this.#limit) {
       this.#kept.shift();
       this.#first += 1;
     }

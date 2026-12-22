@@ -1,5 +1,5 @@
 import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
-import type { ProcessEventsReply, ProcessEventsRequest } from "@seatd/protocol/process-events";
+import type { ProcessEventsReply, ProcessEventsRequest, ToldProcess } from "@seatd/protocol/process-events";
 import { type LoopStep, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { FollowedTree } from "./followed-tree.service.ts";
@@ -37,6 +37,9 @@ class DaemonProcessEvents implements ProcessEvents {
   readonly #followed = new Set<FollowedTree>();
   readonly #known = new Map<number, Known>();
   #recent: ProcessEvent[] = [];
+  /** The watch that is followed, and what it has said was there when it began, until it has said it all. */
+  #watch: string | undefined;
+  #there: ToldProcess[] | undefined;
   readonly #closed = new AbortController();
   /** The pause it is in, if it is in one. */
   #pausing: { end(): void } | undefined;
@@ -53,7 +56,7 @@ class DaemonProcessEvents implements ProcessEvents {
     this.#root = options.root;
     this.#timer = options.timer;
     this.#onClosed = options.closed;
-    this.#take(first, undefined);
+    this.#take(first);
   }
 
   #tell(event: ProcessEvent): void {
@@ -76,17 +79,36 @@ class DaemonProcessEvents implements ProcessEvents {
     }
   }
 
-  /** A new watch begins with everything there is, so what it does not name has ended unseen. */
-  #take(reply: ProcessEventsReply, watch: string | undefined): void {
-    if (reply.watch !== watch) {
-      const there = new Set(reply.events.map(({ pid }) => pid));
-      for (const pid of this.#known.keys()) {
-        if (!there.has(pid)) {
-          this.#tell({ kind: "exited", pid, code: null, signal: null });
-        }
+  /**
+   * A new watch begins with everything there is, so what it does not name has ended unseen. That can take several
+   * answers, and nothing is told before the last of them: a process on the next one has not ended.
+   */
+  #take({ watch, there, events }: ProcessEventsReply): void {
+    if (watch !== this.#watch) {
+      this.#watch = watch;
+      this.#there = [];
+    }
+    const begun = this.#there;
+    if (begun === undefined) {
+      this.#tellAll(events);
+      return;
+    }
+    begun.push(...events);
+    if (begun.length < there) {
+      return;
+    }
+    this.#there = undefined;
+    const pids = new Set(begun.slice(0, there).map(({ pid }) => pid));
+    for (const pid of this.#known.keys()) {
+      if (!pids.has(pid)) {
+        this.#tell({ kind: "exited", pid, code: null, signal: null });
       }
     }
-    for (const event of reply.events) {
+    this.#tellAll(begun);
+  }
+
+  #tellAll(events: readonly ProcessEvent[]): void {
+    for (const event of events) {
       this.#tell(event);
     }
   }
@@ -114,7 +136,7 @@ class DaemonProcessEvents implements ProcessEvents {
         await this.#pause(RETRY_MS);
         return { kind: "continue", next: last };
       }
-      this.#take(reply, last.watch);
+      this.#take(reply);
       return { kind: "continue", next: reply };
     });
   }

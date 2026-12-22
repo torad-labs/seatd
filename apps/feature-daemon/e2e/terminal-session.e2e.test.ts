@@ -142,12 +142,12 @@ test(
     expect(await session.fact("input", SHORT_FATE)).toEqual({ input: "short", status: "uncertain" });
     await session.type("\u0004");
     const until = Date.now() + DEADLINE;
-    let seats = unwrap(await host.list()).seats.length;
-    while (seats > 0 && Date.now() < until) {
+    let isRunning = true;
+    while (isRunning && Date.now() < until) {
       await Bun.sleep(POLL_MS);
-      seats = unwrap(await host.list()).seats.length;
+      isRunning = unwrap(await host.list()).seats.some(({ hasExited }) => hasExited !== true);
     }
-    expect(seats).toBe(0);
+    expect(isRunning).toBe(false);
   },
   TEST_MS,
 );

@@ -8,6 +8,10 @@ import { ProcessRecorder } from "./process-recorder.service.ts";
 
 /** How long the host's events may take to open. A launcher without them looks for itself. */
 const OPEN_MS = 1000;
+/** How long a program waits to be started for them. A daemon answers in a few of these; one that hangs costs no more. */
+const WATCHED_MS = 250;
+
+type Opening = Promise<ProcessEvents | undefined> | undefined;
 
 interface Observed {
   readonly journal: PipeJournal;
@@ -16,7 +20,7 @@ interface Observed {
   readonly signals: ReadonlyMap<string, number>;
   readonly processes?: ProcessFacts | undefined;
   /** The host's events, being opened; none where nobody asked for them. */
-  readonly processEvents?: Promise<ProcessEvents | undefined> | undefined;
+  readonly processEvents?: Opening;
 }
 
 /** Ends the observation and gives what the program itself used, when that could be read. */
@@ -55,4 +59,20 @@ function observeProcesses(run: Observed, pid: number): End {
   };
 }
 
-export { observeProcesses };
+/**
+ * Waits until what runs below this launcher is followed. A program started before that may have started and ended
+ * something nobody was told of. The wait is short, and the events are used all the same when they open after it.
+ */
+async function untilWatched(timer: PipeTimer, opening: Opening): Promise<void> {
+  if (opening !== undefined) {
+    await within(timer, opening, { milliseconds: WATCHED_MS });
+  }
+}
+
+/** Lets go of events that no stream took over, so that they do not go on for a launch that records nothing. */
+async function releaseEvents(opening: Opening): Promise<void> {
+  const events = await opening;
+  events?.close();
+}
+
+export { observeProcesses, releaseEvents, untilWatched };

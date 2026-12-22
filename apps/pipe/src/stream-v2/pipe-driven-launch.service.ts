@@ -9,6 +9,7 @@ import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { bridgeFlagsOf } from "../pipe/pipe-translator-args.policy.ts";
+import { releaseEvents, untilWatched } from "../processes/observe-processes.service.ts";
 import { TERMINAL_ADAPTER } from "../terminal/terminal-adapter.service.ts";
 import { terminalCommand } from "../terminal/terminal-command.policy.ts";
 import { openTranslator } from "../translators-v2/pipe-translator.service.ts";
@@ -170,6 +171,7 @@ async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRun
     const options = drivenOptions(asked, deps, { directory, adapter: profile.adapter });
     let adapter: PipeAdapter | undefined;
     let opened: Opened | undefined;
+    let isStreaming = false;
     try {
       adapter = await openAdapter(profile.adapter, { owner: options.owner, signal });
       const catalog = adapter?.catalog ?? RAW;
@@ -184,8 +186,13 @@ async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRun
         );
       }
       const { stream, configured } = openSomewhere(deps, { ...options, adapter, opened });
+      isStreaming = true;
+      await untilWatched(deps.timer, options.processEvents);
       return await drive(deps, stream, configured);
     } finally {
+      if (!isStreaming) {
+        await releaseEvents(options.processEvents);
+      }
       await opened?.session.close();
       await adapter?.driver.close();
     }

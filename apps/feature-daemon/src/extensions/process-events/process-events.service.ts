@@ -70,6 +70,7 @@ class ProcessWatches {
     const { ids, clock } = this.#deps;
     const watch = new ProcessWatch(ids.uuid());
     const stop = source.follow(root, (event: ProcessEvent) => watch.add({ ...event, at: clock.now() }));
+    watch.begun();
     const followed: Followed = { watch, stop, expiry: undefined };
     this.#roots.set(root, followed);
     return followed;
@@ -88,7 +89,7 @@ class ProcessWatches {
   async read(request: ProcessEventsRequest, waits: ExtensionWaits): Promise<ProcessEventsReply> {
     const source = this.#source();
     if (source === undefined) {
-      return { watch: "", next: 0, coverage: "none", events: [] };
+      return { watch: "", next: 0, there: 0, coverage: "none", events: [] };
     }
     const { followed, cursor } = this.#found(source, request);
     const { watch } = followed;
@@ -103,7 +104,8 @@ class ProcessWatches {
       this.#keep(followed);
       followed.expiry = this.#deps.clock.setTimer(UNREAD_MS, () => this.#forget(request.root));
     }
-    return { watch: watch.id, next: cursor + events.length, coverage: source.coverage, events };
+    const { id, there } = watch;
+    return { watch: id, next: cursor + events.length, there, coverage: source.coverage, events };
   }
 
   close(): void {

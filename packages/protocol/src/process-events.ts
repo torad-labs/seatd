@@ -35,6 +35,8 @@ type ProcessEventsReply = Readonly<{
    * too far behind: its first events are every process there now, and one the caller knew that is not there is gone.
    */
   watch: string;
+  /** How many of the watch's first events say what was there when it began. They may take several answers. */
+  there: number;
   next: number;
   /** `none`: this host tells the daemon nothing, and the caller must look for itself. */
   coverage: "complete" | "partial" | "none";
@@ -90,6 +92,7 @@ function isReply(value: JsonObject): value is JsonObject & ProcessEventsReply {
   return (
     typeof value.watch === "string" &&
     count(value.next) &&
+    count(value.there) &&
     COVERAGES.includes(value.coverage) &&
     Array.isArray(value.events) &&
     value.events.every(isTold)

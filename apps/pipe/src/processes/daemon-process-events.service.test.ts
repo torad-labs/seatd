@@ -67,7 +67,7 @@ async function open(answers: Answers): Promise<ProcessEvents> {
 }
 
 function reply(watch: string, events: readonly ToldProcess[]): ProcessEventsReply {
-  return { watch, next: events.length, coverage: "complete", events };
+  return { watch, next: events.length, there: events.length, coverage: "complete", events };
 }
 
 function told(heard: readonly ProcessEvent[]): readonly string[] {
@@ -91,6 +91,7 @@ test("only what descends from the program is told of, and what was there before 
 
 test("a program that had ended before it was followed is told of whole, and not an earlier one of its pid", async () => {
   const answers = new Answers([
+    reply("a", []),
     reply("a", [
       started(PROGRAM, LAUNCHER),
       exited(PROGRAM),
@@ -101,6 +102,7 @@ test("a program that had ended before it was followed is told of whole, and not 
     ]),
   ]);
   const events = await open(answers);
+  await answers.spent;
   const heard: ProcessEvent[] = [];
   events.follow(PROGRAM, (event) => heard.push(event));
   expect(told(heard)).toEqual([`started ${TOOL}`, `exited ${TOOL}`, `exited ${PROGRAM}`]);
@@ -121,8 +123,23 @@ test("after a daemon restarts, what is gone has ended and what is new has starte
   events.close();
 });
 
+test("a process on a later page of what a new watch found has not ended", async () => {
+  const page = { watch: "b", there: 2, coverage: "complete" } as const;
+  const answers = new Answers([
+    reply("a", [started(PROGRAM, LAUNCHER), started(HELPER, PROGRAM), started(TOOL, PROGRAM)]),
+    { ...page, next: 1, events: [started(PROGRAM, LAUNCHER)] },
+    { ...page, next: 2 + 1, events: [started(HELPER, PROGRAM), exited(HELPER)] },
+  ]);
+  const events = await open(answers);
+  const heard: ProcessEvent[] = [];
+  events.follow(PROGRAM, (event) => heard.push(event));
+  await answers.spent;
+  expect(told(heard)).toEqual([`started ${HELPER}`, `started ${TOOL}`, `exited ${TOOL}`, `exited ${HELPER}`]);
+  events.close();
+});
+
 test("a daemon that hears nothing of its host, or does not answer, gives no events", async () => {
-  const silent = { watch: "", next: 0, coverage: "none", events: [] } as const;
+  const silent = { watch: "", next: 0, there: 0, coverage: "none", events: [] } as const;
   for (const answer of [silent, undefined]) {
     const { ask } = new Answers([answer]);
     const events = daemonProcessEvents({
