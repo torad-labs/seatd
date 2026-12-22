@@ -7,9 +7,14 @@ import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import type { Launch, Registration } from "./managed.port.ts";
+import { ARMED } from "./managed-restore.policy.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 const DIRECTORY_BYTES = 8;
+/** A new place for an episode's journal. */
+function launchDirectory(deps: ManagedDeps): string {
+  return `${deps.io.root}/m-${deps.io.ids.token(DIRECTORY_BYTES)}`;
+}
 function reserveLaunch(
   store: TaskStore,
   request: Launch,
@@ -26,7 +31,7 @@ function reserveLaunch(
     return;
   }
   const source = deps.io.ids.uuid();
-  const directory = `${deps.io.root}/m-${deps.io.ids.token(DIRECTORY_BYTES)}`;
+  const directory = launchDirectory(deps);
   let { cwd } = template;
   if (template.workspace === "isolated") {
     cwd = `${cwd}/seatd-${source}`;
@@ -41,6 +46,7 @@ function reserveLaunch(
     cwd,
     declaration: template.id,
     status: "reserved",
+    ...(request.restore === true && { restore: ARMED }),
   };
   const record = { request, owner, seat: seat.value, source, receipt };
   store.saveLaunch(record);
@@ -54,6 +60,7 @@ function sameLaunch(left: Launch, right: Launch): boolean {
     left.session === right.session &&
     left.launchKey === right.launchKey &&
     left.group === right.group &&
+    left.restore === right.restore &&
     a.id === b.id &&
     a.cwd === b.cwd &&
     a.workspace === b.workspace &&
@@ -102,4 +109,4 @@ function spawnRequest(record: Registration, deps: ManagedDeps): SpawnRequest {
   };
 }
 
-export { managedRecord, reserveLaunch, sameLaunch, spawnRequest };
+export { launchDirectory, managedRecord, reserveLaunch, sameLaunch, spawnRequest };

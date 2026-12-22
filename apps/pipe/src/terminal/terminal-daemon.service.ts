@@ -40,6 +40,8 @@ class ConnectedTerminal implements TerminalDaemon {
   /** The one connection being made, for everybody who asks meanwhile. */
   #connecting: ReturnType<Connect> | undefined;
   #isStopped: boolean;
+  /** What its seat carries, once it was started: the session it is of. */
+  #source: string | undefined;
 
   constructor(connect: Connect, seat: string) {
     this.#connect = connect;
@@ -94,6 +96,7 @@ class ConnectedTerminal implements TerminalDaemon {
       });
       const started = answerOf(spawned, ({ episode }) => episode ?? program.seat);
       if (started.kind === "answered") {
+        this.#source = program.source;
         this.#seat = started.value;
       }
       return started;
@@ -123,8 +126,11 @@ class ConnectedTerminal implements TerminalDaemon {
     return this.#with(async (client) => answerOf(await client.alive(this.#seat), ({ isAlive }) => isAlive));
   }
 
+  /** Ends it as its session does, which the source says: without one, somebody would be stopping the session itself. */
   async stop(): Promise<void> {
-    await this.#with(async (client) => answerOf(await client.kill(this.#seat), () => undefined));
+    await this.#with(async (client) =>
+      answerOf(await client.kill(this.#seat, this.#source), () => undefined),
+    );
     this.#isStopped = true;
     this.#client?.close();
   }

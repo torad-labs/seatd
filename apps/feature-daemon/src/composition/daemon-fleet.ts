@@ -187,9 +187,15 @@ function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingS
   });
 }
 
+/** What the server asks of managed sessions, and tells them. */
+interface ManagedSeam {
+  readonly message: NonNullable<MessagingVerbPorts["managedMessage"]>;
+  stopped(stop: { readonly seat: SeatName; readonly label: string | undefined }): void;
+}
+
 /** What the fleet is built from: the base and the seats beneath it, and where the daemon will be. */
 export interface FleetDeps {
-  readonly managedMessage?: MessagingVerbPorts["managedMessage"];
+  readonly managed?: ManagedSeam | undefined;
   readonly onActivityReading?: StatusReadingsPort["noted"];
   readonly observer?:
     | (StatusReadingsPort & {
@@ -212,7 +218,7 @@ export interface FleetDeps {
 
 /** The features that read and write the fleet's declarations, messages and status. */
 export interface FleetGraph {
-  readonly managedMessage?: MessagingVerbPorts["managedMessage"];
+  readonly managed?: ManagedSeam | undefined;
   readonly renamed?: ((seat: SeatName) => void) | undefined;
   readonly sessions?: SessionIdentity;
   /** Where each seat's transcript is, which a pipe seat's inbox reads (34-seat-inbox.md section 14). */
@@ -289,7 +295,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
   });
   return {
     declarations,
-    managedMessage: deps.managedMessage,
+    managed: deps.managed,
     messaging,
     status,
     sessions: transcripts,

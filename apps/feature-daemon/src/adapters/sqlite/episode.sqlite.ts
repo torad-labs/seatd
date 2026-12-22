@@ -59,6 +59,7 @@ interface EpisodeStatements extends RecoveryQueries {
   readonly selectLabel: Statement<{ id: number }, [string]>;
   readonly selectEpisode: Statement<EpisodeRow, [number]>;
   readonly selectAdoption: Statement<EpisodeRow, [number]>;
+  readonly selectLabeled: Statement<EpisodeRow, [string]>;
   readonly selectLatest: Statement<EpisodeRow & { readonly bootId: string | null }, [string]>;
   readonly selectProcessStart: Statement<{ startedAt: number | null }, [string, number, string | null]>;
   readonly renameSeat: Statement<Record<string, never>, [string, number]>;
@@ -86,6 +87,9 @@ function prepareStatements(database: Database): EpisodeStatements {
     selectEpisode: database.query(`SELECT ${EPISODE_COLUMNS} FROM episodes WHERE id = ?`),
     selectAdoption: database.query(
       `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE pipe_origin = ? ORDER BY id DESC LIMIT 1`,
+    ),
+    selectLabeled: database.query(
+      `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE label = ? ORDER BY id DESC LIMIT 1`,
     ),
     ...recoveryQueries(database),
     selectLatest: database.query(
@@ -146,6 +150,8 @@ export function createEpisodeRepositorySqlite(options: {
       toLatestEpisode(sql.selectLatest.get(seat)),
     latestAdoptionOf: (origin: EpisodeId): StoredEpisode | undefined =>
       toOptionalEpisode(sql.selectAdoption.get(origin)),
+    latestLabeled: (label: string): StoredEpisode | undefined =>
+      toOptionalEpisode(sql.selectLabeled.get(label)),
     latestEndOf: (seat: SeatName): EpisodeEnd | undefined =>
       END_REASON_ENDS.get(sql.selectLatest.get(seat)?.endReason ?? ""),
     processStartOf: (seat: SeatName, process: Pick<NewEpisode, "pid" | "scope">): number | undefined =>

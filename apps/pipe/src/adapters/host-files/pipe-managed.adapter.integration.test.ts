@@ -227,3 +227,28 @@ async function deliverGrant(
   const delivered = await send(dir, result.granted, grant);
   return { wrong, delivered };
 }
+
+test("the program's own exit is recorded, also when the launcher fails for a reason of its own", async () => {
+  const root = parent();
+  const dir = `${root}/run`;
+  const flags = ["--managed-v2", dir, "--record-program", "--name", sender, "--root", root];
+  const child = Bun.spawn([process.execPath, ENTRY, ...flags, "--", "/bin/sh", "-c", "exit 4"], {
+    cwd: root,
+    env: {
+      ...env,
+      [SEATD_VARIABLE.managedSource.current]: source,
+      [SEATD_VARIABLE.managedAdapter.current]: "acp",
+    },
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  try {
+    expect(await child.exited).toBe(1);
+    expect(await Bun.file(`${dir}/program.json`).json()).toMatchObject({ exit: { code: 4 } });
+  } finally {
+    child.kill("SIGKILL");
+    await child.exited;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

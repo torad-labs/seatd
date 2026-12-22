@@ -62,6 +62,10 @@ function assign(
   if (reserved.receipt.released) {
     return refuse("managed bundle released");
   }
+  if (record.receipt.restore !== undefined) {
+    // A claim belongs to one episode, and this launch may have another at any time.
+    return refuse("a launch that comes back takes no assignment");
+  }
   if (!isReady(ctx, record, request.episode)) {
     return refuse("managed worker is not ready");
   }

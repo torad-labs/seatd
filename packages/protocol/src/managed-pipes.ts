@@ -4,6 +4,7 @@ import { type FleetTask, readFleetReply } from "./fleet.ts";
 import { count, key, label, only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { launchFields, launchPlaced, word } from "./managed-launch-fields.ts";
+import type { ManagedRestore } from "./managed-restore.types.ts";
 import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
@@ -32,12 +33,18 @@ type Launch = Key & {
    * judge. Part of the frozen request: the same key with another group, or with none, is a conflict.
    */
   readonly group?: string;
+  /**
+   * Whether seatd starts the session again when its program is gone and had not finished, behind
+   * `managed-launch-restore-v1`. Part of the frozen request, as the group is.
+   */
+  readonly restore?: true;
   readonly template: ManagedTemplate;
 };
 type ManagedRequest =
   | Launch
   | (Key & { readonly op: "inspect" })
   | (Fence & { readonly op: "retire" })
+  | (Fence & { readonly op: "progress" })
   | { readonly op: "identifyEpisode"; readonly token: string }
   | { readonly op: "lineage"; readonly episode: string }
   | { readonly op: "terminalTurn"; readonly messageId: string }
@@ -56,7 +63,8 @@ type ManagedRequest =
   | (Work & { readonly op: "cancel" | "archive" });
 
 const STATUS = ["reserved", "registered", "ready", "exited", "failed", "retiring", "settled"] as const;
-type ManagedLaunch = Omit<Launch, "op" | "template"> & {
+type ManagedLaunch = Omit<Launch, "op" | "template" | "restore"> & {
+  readonly restore?: ManagedRestore;
   readonly declaration: string;
   readonly assignment?: Attempt;
   readonly cwd: string;
@@ -73,7 +81,7 @@ type Episode = Readonly<Record<"seat" | "episode", string>>;
 type Lineage = Episode & Partial<ManagedLaunch> & { readonly origin: string };
 type Bundle = Readonly<{ bundle: string; ids: readonly string[]; released: true | false }>;
 type Op = ManagedRequest["op"];
-type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire"
+type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire" | "progress"
   ? ManagedLaunch
   : K extends "lineage"
     ? Lineage
@@ -87,10 +95,14 @@ type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire"
             ? TerminalTurnReading
             : { readonly task: FleetTask };
 
+/** Offered when a launch reads `restore`, and with it the `progress` operation. */
+const MANAGED_LAUNCH_RESTORE_CAPABILITY = "managed-launch-restore-v1";
+
 const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   launch: "managed-launch-v1",
   inspect: "managed-launch-v1",
   retire: "managed-retire-v1",
+  progress: MANAGED_LAUNCH_RESTORE_CAPABILITY,
   action: "managed-action-v1",
   lookup: "managed-action-v1",
   cancel: "managed-cancel-v1",
@@ -163,6 +175,7 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
     case "action":
       return only(row, [...base, "action", "task"]) && fenced && action(row);
     case "retire":
+    case "progress":
       return only(row, base) && fenced;
     case "reserve":
       return only(row, ["op", "bundle", "ids"]) && word(row.bundle) && ids(row.ids);
@@ -211,6 +224,17 @@ function binding(row: JsonObject): boolean {
   );
 }
 const LAUNCH_STATES: readonly string[] = STATUS;
+const RESTORE_STATES: ReadonlySet<string> = new Set<ManagedRestore["state"]>(["armed", "waiting", "ended"]);
+function restoration(value: JsonValue | undefined): boolean {
+  return (
+    value === undefined ||
+    (isJsonObjectValue(value) &&
+      word(value.state) &&
+      RESTORE_STATES.has(value.state) &&
+      count(value.starts) &&
+      count(value.limit))
+  );
+}
 function launch(row: JsonObject): boolean {
   return (
     word(row.launchKey) &&
@@ -218,6 +242,7 @@ function launch(row: JsonObject): boolean {
     seatReference(row.seat) &&
     word(row.declaration) &&
     (row.group === undefined || word(row.group)) &&
+    restoration(row.restore) &&
     typeof row.cwd === "string" &&
     typeof row.directory === "string" &&
     word(row.status) &&
@@ -232,6 +257,7 @@ function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & Mana
     case "launch":
     case "inspect":
     case "retire":
+    case "progress":
       return launch(row);
     case "identifyEpisode":
       return seatReference(row.seat) && episode(row.episode);
@@ -260,6 +286,7 @@ export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
 export {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
+  MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
   PROFILE_ADAPTER,

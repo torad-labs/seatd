@@ -4,7 +4,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
 import { parseSeatPlacement } from "./seat-placement.ts";
 
-/* The fields of a managed launch (`managed-pipes.ts`): its template, and the group it is placed in. */
+/* The fields of a managed launch (`managed-pipes.ts`): its template, the group it is placed in, and whether it comes back. */
 
 const MAX_NAME = 512;
 function word(value: unknown): value is string {
@@ -32,10 +32,11 @@ function template(value: JsonValue | undefined): boolean {
 /** Whether a launch holds what it needs and nothing else, whatever its key is. */
 function launchFields(row: JsonObject): boolean {
   return (
-    only(row, ["op", "launchKey", "session", "seat", "group", "template"]) &&
+    only(row, ["op", "launchKey", "session", "seat", "group", "restore", "template"]) &&
     word(row.session) &&
     seatReference(row.seat) &&
     (row.group === undefined || typeof row.group === "string") &&
+    (row.restore === undefined || row.restore === true) &&
     template(row.template)
   );
 }

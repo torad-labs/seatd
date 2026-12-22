@@ -72,13 +72,21 @@ async function evidence(deps: ManagedDeps, record: Registration, id: string): Pr
   }
   return deps.io.history(record, id);
 }
+/** The episode a message was sent to, which the launch may have replaced since. */
+function receiverOf(store: TaskStore, row: ManagedDelivery): Registration | undefined {
+  const launch = store.launch(row.launchKey);
+  if (launch === undefined || launch.source === row.source) {
+    return launch;
+  }
+  return store.earlier(row.launchKey).find(({ source }) => source === row.source);
+}
 async function refresh(deps: ManagedDeps, store: TaskStore, row: ManagedDelivery): Promise<ManagedDelivery> {
   const { outcome, id, generation } = row.receipt;
   if (outcome !== "pending" && outcome !== "accepted" && outcome !== "uncertain") {
     return row;
   }
-  const saved = store.launch(row.launchKey);
-  if (saved === undefined || saved.source !== row.source) {
+  const saved = receiverOf(store, row);
+  if (saved === undefined) {
     throw new Error("missing delivery launch");
   }
   const record = observe(deps, store, saved);
@@ -102,7 +110,7 @@ function verdict(store: TaskStore, row: ManagedDelivery): { state: string; failu
     return { state: "unverifiable", failureReason: null };
   }
   if (outcome === "accepted") {
-    const status = store.launch(row.launchKey)?.receipt.status;
+    const status = receiverOf(store, row)?.receipt.status;
     if (status === "settled" || status === "exited" || status === "failed") {
       return { state: "failed", failureReason: "receiver exited before actuation" };
     }
@@ -205,4 +213,43 @@ function fleetReceipt(deps: ManagedDeps, task: FleetTask): FleetTask | undefined
   return { ...task, messageId, deliveryState: verdict(store, row).state };
 }
 
-export { accepted, deliveryStatus, dispatchKey, fleetReceipt, type Intent, replay };
+function messageIdOf(
+  io: Pick<ManagedDeps["io"], "dispatchId">,
+  { source }: Pick<Registration, "source">,
+  id: string,
+): string {
+  return `managed:${io.dispatchId(JSON.stringify([source, id]))}`;
+}
+/** What became of a keyed message that went to an episode the launch has lost since: it is never sent to the next one. */
+async function replayEarlier(ctx: Context, record: Registration, intent: Intent): Promise<Reply | undefined> {
+  const { idempotencyKey } = intent;
+  if (idempotencyKey === null || record.receipt.restore === undefined) {
+    return;
+  }
+  const sent = ctx.store.earlier(record.request.launchKey).flatMap(({ source }) => {
+    const messageId = messageIdOf(ctx.deps.io, { source }, idempotencyKey);
+    const prior = ctx.store.delivery(messageId);
+    if (prior === undefined) {
+      return [];
+    }
+    return [{ prior, asked: { ...intent, messageId, source } }];
+  });
+  const [last] = sent;
+  if (last === undefined) {
+    return;
+  }
+  return (
+    (await replay(ctx, last.asked, last.prior)) ?? refuse("managed delivery belongs to an earlier receiver")
+  );
+}
+
+export {
+  accepted,
+  deliveryStatus,
+  dispatchKey,
+  fleetReceipt,
+  type Intent,
+  messageIdOf,
+  replay,
+  replayEarlier,
+};

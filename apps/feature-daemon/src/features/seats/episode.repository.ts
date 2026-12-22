@@ -70,6 +70,8 @@ export interface EpisodeRepository {
   latestOf(seat: SeatName): (StoredEpisode & { readonly bootId?: string | undefined }) | undefined;
   /** The last episode opened by re-registering this pipe, even after another launch took its name. */
   latestAdoptionOf(origin: EpisodeId): StoredEpisode | undefined;
+  /** The last episode opened under this label, whatever its seat has been called since. */
+  latestLabeled(label: string): StoredEpisode | undefined;
   /** The newest generation's end, or undefined when it is open or no generation exists. */
   latestEndOf(seat: SeatName): EpisodeEnd | undefined;
   /**

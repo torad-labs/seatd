@@ -95,6 +95,17 @@ export function processStartTests(create: () => EpisodeRepository): void {
     expect(repository.processStartOf(seatNamed("desk-3"), { pid: PID, scope: SCOPE })).toBeUndefined();
   });
 
+  test("the scope is part of the process, and a seat without one is matched by its pid alone", () => {
+    const repository = create();
+    ran(repository, { pid: PID, scope: undefined, startedAt: LAUNCHED_AT });
+    ran(repository, { pid: PID, scope: undefined, startedAt: TAKEN_AGAIN_AT });
+    expect(repository.processStartOf(SEAT, { pid: PID, scope: undefined })).toBe(LAUNCHED_AT);
+    expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE })).toBeUndefined();
+  });
+}
+
+/** How an episode is found again once its seat has another program or another name, which the same contract runs. */
+export function foundAgainTests(create: () => EpisodeRepository): void {
   test("the latest adoption follows a pipe through a model switch, not a subsequent namesake", () => {
     const repository = create();
     const launch = { pid: PID, scope: undefined, startedAt: LAUNCHED_AT };
@@ -118,11 +129,24 @@ export function processStartTests(create: () => EpisodeRepository): void {
     expect(repository.latestAdoptionOf(namesake)).toBeUndefined();
   });
 
-  test("the scope is part of the process, and a seat without one is matched by its pid alone", () => {
+  test("the last episode under a label is found after its end and a rename", () => {
     const repository = create();
-    ran(repository, { pid: PID, scope: undefined, startedAt: LAUNCHED_AT });
-    ran(repository, { pid: PID, scope: undefined, startedAt: TAKEN_AGAIN_AT });
-    expect(repository.processStartOf(SEAT, { pid: PID, scope: undefined })).toBe(LAUNCHED_AT);
-    expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE })).toBeUndefined();
+    const episode = {
+      seat: SEAT,
+      label: "session",
+      provider: "claude",
+      pid: PID,
+      scope: undefined,
+      startedAt: LAUNCHED_AT,
+      labels: NO_LABELS,
+    };
+    const end = { at: TAKEN_AGAIN_AT, reason: "natural", exit: undefined, cause: undefined } as const;
+    repository.stampTerminal(repository.open(episode), end);
+    const last = repository.open(episode);
+    repository.stampTerminal(last, end);
+    repository.open({ ...episode, label: undefined });
+    repository.renameSeat(last, seatNamed("desk-2"));
+    expect(repository.latestLabeled("session")).toEqual(repository.get(last));
+    expect(repository.latestLabeled("another")).toBeUndefined();
   });
 }

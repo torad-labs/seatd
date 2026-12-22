@@ -43,6 +43,37 @@ test("a launch names its group and nothing else of a placement, and a null group
   }
   expect(parseManagedRequest({ op: "inspect", launchKey: "key", group: "batch" }).ok).toBe(false);
 });
+test("a launch asks to come back with true alone, and says how that stands", () => {
+  const template = {
+    id: "script",
+    workspace: "shared",
+    cwd: "/tmp",
+    adapter: "raw",
+    argv: ["tool"],
+  } as const;
+  const launch = { op: "launch", seat: "writer", session: "run", launchKey: "key", template } as const;
+  const restored = { ...launch, restore: true } as const;
+  expect(parseManagedRequest(restored)).toEqual({ ok: true, value: restored });
+  for (const restore of [false, null, "true", {}]) {
+    expect(parseManagedRequest({ ...launch, restore }).ok).toBe(false);
+  }
+  expect(parseManagedRequest({ op: "progress", launchKey: "key", episode: "seat_1" }).ok).toBe(true);
+  expect(parseManagedRequest({ op: "progress", launchKey: "key" }).ok).toBe(false);
+  const receipt = {
+    launchKey: "key",
+    seat: "writer",
+    session: "run",
+    declaration: "script",
+    cwd: "/tmp",
+    directory: "/root/journal",
+    status: "exited",
+  };
+  const restore = { state: "waiting", starts: 1, limit: 3, reason: "its program exited with 3" };
+  expect(readManagedReply("progress", { ...receipt, restore }).ok).toBe(true);
+  for (const wrong of [{ ...restore, state: "later" }, { ...restore, starts: -1 }, "waiting", null]) {
+    expect(readManagedReply("inspect", { ...receipt, restore: wrong }).ok).toBe(false);
+  }
+});
 test("attempt, episode, action and bundle guards reject malformed fences", () => {
   const work = { op: "cancel", id: "a", episode: "seat_10", attempt: 1 };
   expect(parseManagedRequest(work).ok).toBe(true);

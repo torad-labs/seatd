@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { MANAGED_CAPABILITY, MANAGED_LAUNCH_GROUP_CAPABILITY } from "@seatd/protocol/managed-pipes";
+import {
+  MANAGED_CAPABILITY,
+  MANAGED_LAUNCH_GROUP_CAPABILITY,
+  MANAGED_LAUNCH_RESTORE_CAPABILITY,
+} from "@seatd/protocol/managed-pipes";
 import { SEAT_GROUPS_CAPABILITY } from "@seatd/protocol/seat-placement";
 import { connectTo, HELLO, startRecordingDaemon } from "./_fake-daemon.ts";
 import { managed } from "./seatd-client.ts";
@@ -69,6 +73,37 @@ test("a launch that names a group is sent only to a daemon that reads one there"
     client.close();
     older.daemon.stop();
     current.daemon.stop();
+  }
+});
+
+test("a launch that asks to come back is not sent to a daemon that would refuse the field", async () => {
+  const template = {
+    id: "cat",
+    workspace: "shared",
+    cwd: "/tmp",
+    argv: ["/bin/cat"],
+    adapter: "raw",
+  } as const;
+  const { daemon, seen } = startRecordingDaemon([], helloWith(MANAGED_CAPABILITY.launch));
+  const client = await connectTo(daemon);
+  try {
+    expect(
+      await managed(client, {
+        op: "launch",
+        launchKey: "key",
+        session: "run",
+        seat: "writer",
+        restore: true,
+        template,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { reason: `daemon does not advertise ${MANAGED_LAUNCH_RESTORE_CAPABILITY}` },
+    });
+    expect(seen).toEqual([]);
+  } finally {
+    client.close();
+    daemon.stop();
   }
 });
 

@@ -384,7 +384,9 @@ tries again. `seatd-holder.service` is started before it and changes the root as
 | Reboot or shutdown | On Linux, the daemon detects that the whole user manager is stopping, ends its seats itself, and records the stop. On either platform, the daemon records the kernel boot identity, and a changed boot identity restores eligible interrupted declarations when the next daemon serves. |
 | Logout without reboot | On Linux, shutdown recovery applies if the user manager stops; lingering keeps it running, and then nothing stops. On macOS, the daemon can't tell a logout from a daemon restart, so seats are not restored automatically. After logging back in, use `seatd resume NAME` to continue a supported conversation, `seatd start NAME` for a selected fresh launch, or `seatd recover` for bulk fresh launches. |
 
-**What comes back.** Only *declared* seats come back. `seat` and `seatd start` declare the seats they start.
+**What comes back.** Only *declared* seats come back, and managed sessions whose launch
+[asked for it](managed-pipes.md#sessions-that-come-back), which have rules of their own. `seat` and `seatd start`
+declare the seats they start.
 
 - Eligible plain programs and shells restart fresh from their declarations: same program, arguments and folder.
 - A seat with a conversation (a program whose [harness profile](harness-profiles.md) resumes a session, or sets a

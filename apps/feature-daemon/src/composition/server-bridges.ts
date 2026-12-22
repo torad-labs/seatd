@@ -97,18 +97,23 @@ function createServerDaemon(slot: DaemonSlot): ServerDaemon {
   };
 }
 
-function createServerSeats(seats: SeatService, cancel: ((seat: SeatName) => void) | undefined): ServerSeats {
+function createServerSeats(
+  seats: SeatService,
+  told: Pick<FeaturePortsParts, "cancelRecovery" | "fleet">,
+): ServerSeats {
   return {
     ...seats,
     awaitSpawns: (seat: SeatName): Promise<boolean> => {
-      cancel?.(seat);
+      told.cancelRecovery?.(seat);
       return seats.awaitSpawns(seat);
     },
     kill: (seat: SeatName, episodeLabel?: string): ReturnType<ServerSeats["kill"]> => {
       if (episodeLabel !== undefined && seats.liveEpisode(seat)?.label !== episodeLabel) {
         return seats.kill(seat, episodeLabel);
       }
-      cancel?.(seat);
+      told.cancelRecovery?.(seat);
+      // Unlike `cancelRecovery`, not told of a wait for a spawn: a launcher that says it has started waits for its own.
+      told.fleet.managed?.stopped({ seat, label: episodeLabel });
       return seats.kill(seat, episodeLabel);
     },
   };
@@ -187,7 +192,7 @@ export interface FeaturePortsParts {
 /** The ports the server takes: every feature as the server asks of it, and the record of verbs its blocks build. */
 export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
   const { seatsGraph, fleet } = parts;
-  const seats = createServerSeats(seatsGraph.seats, parts.cancelRecovery);
+  const seats = createServerSeats(seatsGraph.seats, parts);
   const gated = seatDoneOf(parts.done, { seats, messaging: fleet.messaging, clock: parts.clock });
   const services: FeatureServices = {
     names: parts.names,
@@ -208,7 +213,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),
     declarations: fleet.declarations,
-    ...(fleet.managedMessage !== undefined && { managedMessage: fleet.managedMessage }),
+    ...(fleet.managed !== undefined && { managedMessage: fleet.managed.message }),
     ...gated,
     status: fleet.status,
     sessions: fleet.sessions,
