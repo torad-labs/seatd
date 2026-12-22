@@ -1,4 +1,5 @@
 import type { TerminalTurnReading } from "@seatd/protocol/managed-pipes";
+import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { ManagedDeps } from "./task-store.port.ts";
 
@@ -33,9 +34,18 @@ function unbound(reason: string): TerminalTurnReading {
   return { ...UNREAD, state: "unbound", reason };
 }
 
+/** Whether no key of a failed message reached the terminal, so that offering it again says nothing twice. */
+function isUntyped(deps: ManagedDeps, sent: StoredDelivery): boolean {
+  const { failureKind, failureReason, holdReason } = sent;
+  if (holdReason !== undefined && failureReason === holdReason) {
+    return true;
+  }
+  return (failureKind ?? deps.failureKindOf(failureReason)) !== null;
+}
+
 /** What became of one message sent to a terminal seat. `unbound`: no record will ever say, so nothing may be claimed. */
 function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading {
-  const { messaging, sessions, seats } = deps.features;
+  const { messaging, seats } = deps.features;
   const sent = messaging.deliveryStatus(messageId);
   if (sent === undefined) {
     return unbound("unknown message");
@@ -43,7 +53,7 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   if (sent.state === "failed" || sent.state === "unverifiable") {
     return {
       ...unbound(sent.failureReason ?? "the message was not confirmed"),
-      isUnsent: sent.state === "failed" && sent.failureKind !== undefined,
+      isUnsent: sent.state === "failed" && isUntyped(deps, sent),
     };
   }
   const program = seats.summary(sent.recipient)?.launch?.argv?.[0];
@@ -54,17 +64,13 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   if (rules === undefined) {
     return unbound(`the harness profile of ${program} does not say how its transcript ends a turn`);
   }
-  if (sent.state !== "confirmed") {
-    return UNREAD;
-  }
-  const session = sessions?.inspectSession(sent.recipient);
-  const path = session?.candidates.find(({ sessionId }) => sessionId === session.sessionId)?.path;
-  if (path === undefined) {
+  // The transcript it was confirmed in is the one its turn is in, whatever session the program has begun since.
+  if (sent.claim === undefined) {
     return UNREAD;
   }
   return {
     ...UNREAD,
-    ...deps.io.terminalTurn(path, { input: sent.text, from: sent.baselineBytes ?? 0, rules }),
+    ...deps.io.terminalTurn(sent.claim.path, { input: sent.text, from: sent.baselineBytes ?? 0, rules }),
   };
 }
 

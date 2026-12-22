@@ -14,6 +14,8 @@ const LOOK_MS = 500;
 
 interface Sent extends TerminalInput {
   readonly messageId: string;
+  /** How often it was offered to the terminal before this and never typed. */
+  readonly refusals: number;
 }
 
 /** Whether a text somebody said to the program is this input. Both are read with their whitespace collapsed. */
@@ -68,7 +70,22 @@ class TerminalBridge {
       this.#say({ event: "dropped", input: input.id });
       return;
     }
-    this.#waiting.push({ ...input, messageId: sent.value });
+    this.#waiting.push({ ...input, messageId: sent.value, refusals: 0 });
+  }
+
+  /**
+   * Offers again what was never typed: a person has a dialog open or a draft in the way, for as long as they like.
+   * Nothing reached the program, so nothing can be said twice.
+   */
+  async #resend(subject: Sent): Promise<void> {
+    const refusals = subject.refusals + 1;
+    const { id, text } = subject;
+    const sent = await this.#ask(() => this.#daemon.send({ id: `${id}#${refusals}`, text }));
+    if (sent.kind === "refused") {
+      this.#lose(subject, true);
+      return;
+    }
+    this.#waiting[0] = { ...subject, messageId: sent.value, refusals };
   }
 
   /** No more inputs come: what is out is followed to its end, and then nothing is. */
@@ -96,6 +113,8 @@ class TerminalBridge {
     const read = await this.#ask(() => this.#daemon.turn(subject.messageId));
     if (read.kind === "refused") {
       this.#lose(subject, false);
+    } else if (this.#open === undefined && read.value.isUnsent && !this.#inputs.signal.aborted) {
+      await this.#resend(subject);
     } else if (this.#open === undefined) {
       this.#began(subject, read.value);
     } else {

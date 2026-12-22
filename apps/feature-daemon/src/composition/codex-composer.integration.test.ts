@@ -38,6 +38,8 @@ const STATUS_ROWS: readonly string[] = [
   "  ← for agents · ? for shortcuts",
 ];
 
+const ROW_BREAKS = /\s*\n\s*/u;
+
 const factory = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: 0 });
 
 function codexProfile(): HarnessProfile {
@@ -102,6 +104,12 @@ describe("reading a Codex composer through the shipped profile's screen-state ru
     expect(readCodex(frame)).toBe("");
   });
 
+  test("an empty composer reads empty when the gap after its prompt was erased, not written", () => {
+    // Codex 0.170.0 on a daemon's own screen: the row is erased, and the placeholder drawn from its third column.
+    const erased = `${BOLD}›${RESET}\u001b[K\u001b[3G${DIM}${PLACEHOLDER}${RESET}`;
+    expect(readCodex(["• Done.", "", erased, "", ...STATUS_ROWS].join("\n"))).toBe("");
+  });
+
   test("text typed into the composer is read alone, without the rows around it", () => {
     const frame = ["› earlier ask", "", composerRow("host: hello"), "", ...STATUS_ROWS].join("\n");
     expect(readCodex(frame)).toBe("host: hello");
@@ -150,6 +158,43 @@ describe("a Codex frame that lacks the shortcuts row", () => {
       "› 1. Yes, proceed (y)",
     ];
     expect(readCodex(dialog.join("\n"))).toBe(INPUT_UNAVAILABLE);
+  });
+});
+
+describe("text typed into a Codex composer", () => {
+  test("typed text is read above the row a busy Codex, or one with warnings, keeps under it", () => {
+    for (const row of ["  tab to queue message", `${" ".repeat(CAPTURE_COLS)}⚠ 6 warnings · f2 to view`]) {
+      expect(readCodex([composerRow("host: hello"), "", STATUS_ROWS[0] ?? "", row].join("\n"))).toBe(
+        "host: hello",
+      );
+    }
+  });
+
+  test("text that wraps, or holds rows and blank rows of its own, is read whole and alone", () => {
+    const rows = [`${BOLD}›${RESET} first row`, "  second row", "", "  after a blank row"];
+    const frame = [
+      "› earlier ask",
+      "",
+      "• Done.",
+      "",
+      ...rows,
+      "",
+      STATUS_ROWS[0] ?? "",
+      "  tab to queue message",
+    ];
+    expect(readCodex(frame.join("\n")).split(ROW_BREAKS)).toEqual([
+      "first row",
+      "second row",
+      "after a blank row",
+    ]);
+  });
+
+  test("a long paste is recognised by the words Codex folds it into, and typed words are not", () => {
+    const folded = readCodex(
+      [composerRow("[Pasted Content 1234 chars]"), "", STATUS_ROWS[0] ?? ""].join("\n"),
+    );
+    expect(profile.screenState?.echoPattern?.test(folded)).toBe(true);
+    expect(profile.screenState?.echoPattern?.test("a [Pasted Content 1234 chars]")).toBe(false);
   });
 });
 

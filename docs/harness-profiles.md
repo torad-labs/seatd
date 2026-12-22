@@ -97,6 +97,7 @@ each. Escape backslashes for JSON, for example `"\\d+"`.
 | `messagePacing` | Native-channel limits: `minIntervalMs` between sends, `duplicateWindowMs` for suppressing repeats, and `maxOutstanding` for the number of outstanding messages. All three are required: a positive interval, a nonnegative duplicate window, and a positive integer count. A `claudePeer` channel refuses messages without `messagePacing`. |
 | `pipeTurn` | JSON object template for a pipe turn, with exactly one string value equal to `"{text}"`. |
 | `pipeAdapter` | The [adapter](pipe-adapters-v2.md) that reads and drives this program's pipe: a built-in name such as `"claude-stream"`, `"codex"`, `"agy"` or `"acp"`, or a definition with its `kind`. A managed session or workflow that asks for the adapter `"profile"` gets it, as it stands when the session starts. Absent or null: none. |
+| `terminalTurn` | How the program's transcript marks a turn, for a [terminal session](managed-pipes.md#terminal-sessions). `ended` is a nonempty list of `{"match": {...}}` record rules, any of which ends the turn; optional `opened` lists those that begin one, before which what the program told itself is no input. Absent or null: the program cannot run in a terminal session. |
 | `pipeUsage` | Use `"turn"` for per-turn Desktop usage. Only native results can supply cumulative dollar totals; translated counts require explicit per-prompt provenance. Absent or null leaves usage unmeasured. Applied at launch. |
 | `pipeInbox` | JSON line templates and transcript evidence for a pipe-seat inbox. |
 | `pipeModelSwitch` | Single pipe model route, for compatibility. |
@@ -244,7 +245,10 @@ Optional `typedComposer` is a pattern, with a named `input` capture, for a compo
 text whose program then hides a footer the rules require (Codex hides its shortcuts row). It never
 yields a verdict. Submit reads it only where no rule's `input` capture finds the composer and only
 when nothing but blank rows follows its match, so scrollback and menus never stand in for the
-composer; and it never reads as an empty composer, even over a dim placeholder.
+composer; and it never reads as an empty composer, even over a dim placeholder. Its `input` must
+span every row a long text wraps to. Optional `echoPattern` recognizes what the composer shows in
+place of a long paste (Codex folds one into `[Pasted Content 1234 chars]`), as `inputBox.echoPattern`
+does for a box: without either, a paste is never seen and no Enter follows it.
 
 | Screen rule field | Meaning |
 | --- | --- |

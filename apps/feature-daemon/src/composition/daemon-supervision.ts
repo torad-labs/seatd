@@ -5,7 +5,7 @@ import { openAttemptStore } from "#adapters/sqlite/attempt-leases.sqlite.ts";
 import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
 import { readTerminalTurn } from "#adapters/transcripts/terminal-turn.adapter.ts";
 import { exchangeAction } from "#adapters/unix-socket/managed-action.adapter.ts";
-import { stampMessage } from "#features/messaging/delivery.policy.ts";
+import { failureKindOf, stampMessage } from "#features/messaging/delivery.policy.ts";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
 import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
@@ -162,6 +162,7 @@ function managedBridge(
     managed ??= createManaged({
       features,
       sizeRefusalOf,
+      failureKindOf,
       store,
       episodes,
       now,

@@ -184,6 +184,7 @@ function visitScreenState(raw: Readonly<Record<string, unknown>>, warnings: stri
       at: "screenState.typedComposer",
       keys: PATTERN_KEYS,
     });
+    visit(raw.screenState.echoPattern, warnings, { at: "screenState.echoPattern", keys: PATTERN_KEYS });
     if (Array.isArray(raw.screenState.rules)) {
       for (const rule of raw.screenState.rules) {
         visit(rule, warnings, {

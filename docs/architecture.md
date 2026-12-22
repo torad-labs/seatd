@@ -782,6 +782,15 @@ if the row moved, otherwise on the next committed change or deadline. Disconnect
 the watch. Managed receipts outside the outbox return `canWait: false`. Without the
 capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clocks.
 
+## Process events
+
+`process-events-v1` enables `processEvents {root, watch?, after?, timeoutMs}`: every process started below `root`, and
+how each ended, as the kernel tells the daemon (`packages/host/src/process-events.port.ts`: the process connector on
+Linux, kqueue on macOS). The first request opens a watch and returns its name; each later one names it and the last
+event seen, and waits for more. One listener serves every watch, and it is open only while there is one. A launcher
+records them in its [pipe stream](pipe-stream-v2.md). A host that cannot tell refuses the verb's work with a reason,
+and the launcher samples instead.
+
 ## Wire protocol 1 at a glance
 
 The client socket carries UTF-8 JSON, prefixed with a 4-byte big-endian body length. Frame

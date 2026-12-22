@@ -61,7 +61,9 @@ export default workflow("publish", flow(
   sessions need at least `conversation@1` and `input`. Verification checks the
   declaration; the deployed adapter must actually supply these capabilities.
   The adapter `"profile"` takes the one the program's
-  [harness profile](harness-profiles.md) names with `pipeAdapter`.
+  [harness profile](harness-profiles.md) names with `pipeAdapter`. The adapter
+  `"terminal"` runs the program in a [terminal a person can take over](managed-pipes.md#terminal-sessions).
+  A turn a person spoke in is not the step's own, so its reply is not accepted and the attempt fails.
 - `steers` on an agent names the roles that may add to its running turn with
   `seatd workflow steer`; `[]` lets only the host, and without it nobody may. The run
   records each steer before sending it. Its reply is accepted only when every input

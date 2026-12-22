@@ -150,6 +150,7 @@ export const SCREEN_STATE_KEYS: readonly string[] = [
   "placeholder",
   "defaultContext",
   "typedComposer",
+  "echoPattern",
   "rules",
 ];
 export const SCREEN_RULE_KEYS: readonly string[] = [

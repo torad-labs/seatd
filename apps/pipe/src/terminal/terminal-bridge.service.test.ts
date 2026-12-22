@@ -122,13 +122,24 @@ test("a refused input is dropped, and one nobody can follow is uncertain", async
   await session.input("a", "go");
   await session.input("b", "go");
   await session.see("b", { state: "unbound", reason: "never confirmed" });
-  await session.input("c", "go");
-  await session.see("c", { state: "unbound", isUnsent: true });
-  expect(session.told().filter((told) => !SENT.test(told))).toEqual([
-    "a dropped",
-    "b uncertain",
-    "c dropped",
-  ]);
+  expect(session.told().filter((told) => !SENT.test(told))).toEqual(["a dropped", "b uncertain"]);
+  expect(session.verdict()).toMatchObject({ ok: true });
+});
+
+test("an input a dialog or a draft kept out is offered until it goes in, and is dropped with its terminal", async () => {
+  const session = await new Session().start();
+  const unsent: Partial<TerminalTurnReading> = { state: "unbound", isUnsent: true };
+  await session.input("a", "go");
+  await session.see("a", unsent);
+  await session.see("a#1", unsent);
+  expect(session.daemon.sent).toEqual(["a", "a#1", "a#2"]);
+  expect(session.told()).toEqual(["a accepted", "a dispatched"]);
+  await session.see("a#2", { state: "ended", reply: "done" });
+  expect(session.end()).toMatchObject({ opener: "a", reply: "done" });
+  await session.input("b", "again");
+  session.daemon.refused.add("b#1");
+  await session.see("b", unsent);
+  expect(session.told().at(-1)).toBe("b dropped");
   expect(session.verdict()).toMatchObject({ ok: true });
 });
 

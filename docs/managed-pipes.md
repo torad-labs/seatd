@@ -108,3 +108,32 @@ last words in `reason`; they are kept beside its directory in `DIRECTORY.stderr`
 * `{op:"retire",launchKey,episode}` targets only that episode, also under
   session containment. Retry while `retiring`. `exited` alone is not
   `settled`: scope cleanup must finish before ownership is released.
+
+## Terminal sessions
+
+A session whose template names the adapter `"terminal"` runs its program in a terminal instead of a pipe, so
+a person can take it over. The seat of the session holds a small bridge, and the program runs beside it in the
+terminal seat `SEAT-tty`: `seatd attach SEAT-tty` is all it takes to type there. Both end together.
+
+```ts
+template: {
+  id: "writer", cwd: "/work", workspace: "shared",
+  argv: ["codex", "--no-daemon"], adapter: "terminal",
+},
+```
+
+The program's own transcript, never its screen, says what became of an input. Its harness profile must say
+where that transcript is (`transcripts`) and which records begin and end a turn
+([`terminalTurn`](harness-profiles.md)); a session of any other program is refused facts about its
+turns. An input that has gone in is `entered` once the transcript holds it, and its turn ends with `turnEnded` and the
+last thing the program said.
+
+* What a person types into a running turn is a contributor named `person:GENERATION:N`, which no workflow
+  authorized: a workflow that needs a turn of its own inputs alone can see that this one is not.
+* An input waits while the program starts, shows a dialog or holds a person's draft. Nothing is typed over
+  either, and it is offered again for as long as the session lives.
+* An input whose fate no transcript can tell is `uncertain`, and is never sent twice.
+* There is no `interrupt` and no prompt action. Those are for the person at the terminal.
+
+Codex must be started with `--no-daemon`. By default a server that all its windows share writes the
+transcripts, and then none can be tied to one session.

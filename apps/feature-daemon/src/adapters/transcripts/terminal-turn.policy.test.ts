@@ -61,6 +61,15 @@ test("what a person typed into the turn is told, and the program's own notes and
   expect(turnOf(lines, "a steer")).toMatchObject({ isOpener: false });
 });
 
+test("words added to an input before it was sent, and an input sent in one message with it, are told", () => {
+  expect(turnOf([said("go and   end with plum"), answered("ok"), END], "go")).toMatchObject({
+    isOpener: true,
+    others: ["and end with plum"],
+  });
+  const together = [said("first\nsecond"), said("third"), END];
+  expect(turnOf(together, "first")).toMatchObject({ others: ["second", "third"] });
+});
+
 test("an input typed while a person's turn ran did not open it", () => {
   expect(turnOf([said("go"), answered("ok"), END], "go", [said("mine first")])).toMatchObject({
     state: "ended",

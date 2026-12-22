@@ -16,7 +16,7 @@ interface TerminalTurn {
   readonly isOpener: boolean;
   /** The last thing the program said in the turn after the input; null when it said nothing. */
   readonly reply: string | null;
-  /** Every other input the turn took in after it, in order, normalized. */
+  /** Every other input the turn took in with it or after it, in order, normalized. */
   readonly others: readonly string[];
 }
 
@@ -90,6 +90,18 @@ class RunningTurn {
   }
 }
 
+/** What an input's own record says besides it: words somebody added before it was sent, or an input sent with it. */
+function addedTo(record: JsonRecord | undefined, input: string): readonly string[] {
+  if (record === undefined) {
+    return [];
+  }
+  const added = (saidIn(record) ?? "").replace(input, () => "").trim();
+  if (added.length === 0) {
+    return [];
+  }
+  return [added];
+}
+
 /** The turn after its input: one record more. */
 function followed(turn: TerminalTurn, record: JsonRecord): TerminalTurn {
   const said = saidIn(record);
@@ -123,7 +135,12 @@ function terminalTurnIn(
   const isOpener = running.isUntold && records[entry]?.type !== "attachment";
   const rest = records.slice(entry + 1);
   const end = rest.findIndex((record) => matches(record, rules.ended));
-  const start: TerminalTurn = { ...WAITING, state: "running", isOpener };
+  const start: TerminalTurn = {
+    ...WAITING,
+    state: "running",
+    isOpener,
+    others: addedTo(records[entry], input),
+  };
   if (end < 0) {
     return rest.reduce(followed, start);
   }

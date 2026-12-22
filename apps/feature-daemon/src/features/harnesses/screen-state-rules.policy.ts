@@ -101,6 +101,12 @@ export function readScreenStateRules(raw: unknown): Result<ScreenStateRules, str
   if (!typedComposer.ok) {
     return typedComposer;
   }
+  const echoPattern = optional(fields.value.echoPattern, (present) =>
+    readPattern(present, "screenState.echoPattern"),
+  );
+  if (!echoPattern.ok) {
+    return echoPattern;
+  }
   if (!Array.isArray(fields.value.rules)) {
     return err("screenState.rules must be a list");
   }
@@ -116,6 +122,7 @@ export function readScreenStateRules(raw: unknown): Result<ScreenStateRules, str
     placeholder: placeholder.value,
     defaultContext: wholePrefix(defaultContext.value),
     typedComposer: typedComposer.value,
+    echoPattern: echoPattern.value,
     rules,
   });
 }

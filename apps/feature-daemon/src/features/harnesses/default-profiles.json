@@ -364,9 +364,10 @@
         "flags": "u"
       },
       "typedComposer": {
-        "source": "(?:^|\\n)› (?<input>[^\\n]*)\\n\\n  [A-Za-z0-9][^\\n·]* · [~/][^\\n]*",
+        "source": "(?:^|\\n)› (?<input>[^\\n]*(?:\\n(?:  [^\\n]*)?)*?)\\n\\n  [A-Za-z0-9][^\\n·]* · [~/][^\\n]*(?:\\n  (?:tab to queue message| +⚠ \\d+ warnings? · )[^\\n]*)?",
         "flags": "u"
       },
+      "echoPattern": { "source": "^\\[Pasted Content \\d+ chars\\]$", "flags": "u" },
       "rules": [
         {
           "state": "prompt",
