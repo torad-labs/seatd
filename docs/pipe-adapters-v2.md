@@ -94,7 +94,8 @@ Set `pipeTranslator` to a name, object, or a stack (array, base first). Required
 interfaces and actions are negotiated together; failure names the missing capability.
 The `acp` translator serves an editor; `desktop` synthesizes Desktop protocol frames.
 `desktop` lets a call run only when Desktop approved exactly the call its card showed: an edited argument, another
-call's id or an error refuses it. What it shows for `agy` is held beside what the bridge shows by
+call's id or an error refuses it. A call the program reports without its `input` is refused without a card, since
+nobody could see what they approve. What it shows for `agy` is held beside what the bridge shows by
 [the parity test](../apps/pipe/src/translators-v2/desktop-translator-parity.service.test.ts), whose lists are the gaps
 left before Desktop can move to it.
 The `filter` translator accepts one JSON client line like

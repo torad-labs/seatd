@@ -70,12 +70,12 @@ test("a turn that thinks, speaks, calls a tool and answers", async () => {
   ]);
   // No fact carries what the model says or thinks before its turn ends.
   expect(gaps).toEqual([
-    "- live",
+    "- live Which folder?",
     "- thinking_tokens",
-    "- live",
+    '- live Let me look.<Read>{"file_path":"List files"}',
     '- thinking "Which folder?"',
     '- text "Let me look."',
-    "- live",
+    "- live There are two files.",
   ]);
 });
 
@@ -101,7 +101,7 @@ test("a call Desktop approves as it was shown", async () => {
     `call call-2 Edit: ${NO_USAGE}`,
     `ended ${FIRST} success: ${NO_TOTALS}`,
   ]);
-  expect(gaps).toEqual(["- live", "- live"]);
+  expect(gaps).toEqual(['- live <Edit>{"file_path":"notes.md","old_string":"","new_string":""}']);
 });
 
 test("a turn Desktop stops", async () => {
@@ -120,8 +120,7 @@ test("a turn Desktop stops", async () => {
   expect(fields).toEqual([`echo ${FIRST}: +parent_tool_use_id`]);
   // The adapter reports a cancelled turn as `failed`, so the translator cannot tell that it was stopped.
   expect(gaps).toEqual([
-    "- live",
-    "- live",
+    "- live Working",
     '- text "Working"',
     `- ended ${FIRST} error_during_execution`,
     `+ ended ${FIRST} success`,
@@ -159,7 +158,7 @@ test("a second message while the first runs", async () => {
     `ended ${FIRST} success: ~result ${NO_TOTALS}`,
   ]);
   // What the model said before the second message is only known at the end, so it comes after that message.
-  expect(gaps).toEqual(["- live", "- live", `+ echo ${SECOND}`, `- echo ${SECOND}`]);
+  expect(gaps).toEqual(["- live Working", `+ echo ${SECOND}`, `- echo ${SECOND}`]);
 });
 
 test("what Desktop asks the session", async () => {

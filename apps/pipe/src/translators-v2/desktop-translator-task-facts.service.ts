@@ -1,5 +1,5 @@
 import type { CoreFact } from "@seatd/protocol/pipe-interfaces.types";
-import type { DesktopFactHost } from "./desktop-translator.types.ts";
+import type { DesktopHost } from "./desktop-translator.types.ts";
 import {
   backgroundTasksChangedFrame,
   type DesktopTaskRecord,
@@ -11,7 +11,7 @@ import {
 /* The program's background work, as Desktop's task panel is told of it. */
 
 function handleTaskFact(
-  host: DesktopFactHost,
+  host: DesktopHost,
   fact: Extract<CoreFact, { readonly name: "taskStarted" | "taskEnded" }>,
 ): string[] {
   if (fact.name === "taskStarted") {

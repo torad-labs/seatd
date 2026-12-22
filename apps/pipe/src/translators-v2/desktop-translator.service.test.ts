@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import {
   DESKTOP_FULL_CATALOG,
   factEvent,
@@ -114,6 +115,9 @@ test("desktopTranslator initializes and drives turns and mid-turn steers", async
 
 test("desktopTranslator emits assistant text, result frame, and idle state on turnEnded", async () => {
   const session = await openDesktop("sess-end");
+  await session.onClient(
+    JSON.stringify({ type: "user", uuid: "u-1", message: { role: "user", content: "hello" } }),
+  );
   await session.onStream(
     factEvent(makeFact("f1", "turnOpened", { payload: { turn: "1:t1", opener: "u-1" } }), 1),
   );
@@ -141,15 +145,15 @@ test("desktopTranslator emits assistant text, result frame, and idle state on tu
   await session.close();
 });
 
+function permission(prompt: string, call: string, more: Fields, generation = 1): AdapterFact {
+  const payload = { prompt, native: "req-perm", call, kind: "permission", owner: "desktop", ...more };
+  return makeFact(prompt, "promptOpened", { generation, payload });
+}
+
 test("desktopTranslator opens permission cards once and ignores duplicate late answers", async () => {
   const session = await openDesktop("sess-perm");
   const permOpen = await session.onStream(
-    factEvent(
-      makeFact("f4", "promptOpened", {
-        payload: { prompt: "1:p1", native: "req-perm", call: "call-1", kind: "permission", owner: "desktop" },
-      }),
-      SEQ_FOUR,
-    ),
+    factEvent(permission("1:p1", "call-1", { input: { path: "a" } }), SEQ_FOUR),
   );
   expect(parseFrames(permOpen.frames).map((frame) => frame.type)).toEqual(["system", "control_request"]);
 
@@ -166,20 +170,7 @@ test("desktopTranslator opens permission cards once and ignores duplicate late a
   const cancelled = await session.replace(2, DESKTOP_FULL_CATALOG);
   expect(parseFrames(cancelled.frames)[0]?.request_id).toBe(oldId);
   const reopened = await session.onStream(
-    factEvent(
-      makeFact("f5", "promptOpened", {
-        generation: 2,
-        payload: {
-          prompt: "2:p1",
-          native: "req-perm",
-          call: "call-2",
-          kind: "permission",
-          owner: "desktop",
-          callFingerprint: "new",
-        },
-      }),
-      SEQ_FIVE,
-    ),
+    factEvent(permission("2:p1", "call-2", { callFingerprint: "new", input: { path: "b" } }, 2), SEQ_FIVE),
   );
   const currentId = parseFrames(reopened.frames)[1]?.request_id;
   expect(currentId).not.toBe(oldId);

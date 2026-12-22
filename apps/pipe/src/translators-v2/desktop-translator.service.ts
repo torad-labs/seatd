@@ -15,26 +15,15 @@ import {
   noticeFrame,
   parseDesktopClear,
 } from "./desktop-translator.policy.ts";
-import type {
-  DesktopControlHost,
-  DesktopFactHost,
-  OpenPromptCard,
-  OpenTurn,
-  PendingControl,
-  PendingInput,
-} from "./desktop-translator.types.ts";
-import {
-  handleDesktopControlRequest,
-  handleDesktopControlResponse,
-  heldInterruptOf,
-} from "./desktop-translator-controls.service.ts";
+import type { DesktopHost, OpenPromptCard, OpenTurn, PendingControl } from "./desktop-translator.types.ts";
+import { handleDesktopControlResponse, handlePromptFact } from "./desktop-translator-cards.service.ts";
+import { handleDesktopControlRequest } from "./desktop-translator-controls.service.ts";
 import { handleDesktopCoreFact } from "./desktop-translator-facts.service.ts";
-import {
-  endAbandoned,
-  handleDesktopControlOutcome,
-  refusePendingControls,
-} from "./desktop-translator-outcomes.service.ts";
+import { DesktopMessages } from "./desktop-translator-messages.service.ts";
+import { handleDesktopControlOutcome, refusePendingControls } from "./desktop-translator-outcomes.service.ts";
 import { clearHandshakeFrames, type DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
+import { unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
+import { endAbandoned, heldInterruptOf } from "./desktop-translator-turns.service.ts";
 import type {
   ClientRefusal,
   PipeTranslator,
@@ -59,7 +48,7 @@ interface DesktopTranslatorOptions {
   timestamp?(): string;
 }
 
-class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, DesktopFactHost {
+class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   readonly name = "desktop";
   readonly requirements = DESKTOP_REQUIREMENTS;
   readonly options: DesktopTranslatorOptions;
@@ -72,12 +61,11 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
   hasEmittedInit = false;
   frameSequence = 0;
   actionSequence = 0;
-  readonly answeredInputs = new Set<string>();
   activeTurn: OpenTurn | undefined;
   pendingClear: DesktopClearRequest | undefined;
-  readonly pendingInputs = new Map<string, PendingInput>();
+  readonly messages = new DesktopMessages();
   readonly openCalls = new Set<string>();
-  isToolCut = false;
+  isAwaitingPerson = false;
   readonly openCards = new Map<string, OpenPromptCard>();
   readonly tasks = new Map<string, DesktopTaskRecord>();
   readonly pendingControls = new Map<string, PendingControl>();
@@ -143,6 +131,15 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
       generation: this.generation,
     });
     if (clear !== undefined && this.hasAction("clear")) {
+      if (this.pendingClear !== undefined) {
+        const error = "another /clear is still under way";
+        const frame = unrunMessageFrame(
+          this.sessionId,
+          { uuid: clear.uuid, error },
+          { uuid: this.nextUuid() },
+        );
+        return { frames: [frame], actions: [] };
+      }
       this.pendingClear = clear;
       const actionId = this.nextActionId("clear");
       this.pendingControls.set(actionId, { requestId: clear.uuid, subtype: "clear" });
@@ -161,15 +158,9 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
     if (isObject(record.message)) {
       ({ content } = record.message);
     }
-    this.pendingInputs.set(uuid, {
-      uuid,
-      line,
-      isDesktops,
-      isEchoed: false,
-      isInTurn: false,
-      isRequeued: false,
-      isStopped: false,
-    });
+    if (!this.messages.send({ uuid, line, isDesktops })) {
+      return emptyTranslatorOutput();
+    }
     return {
       frames: [],
       actions: [this.makeAction(uuid, "input", { payload: { text: desktopTextOf(content) } })],
@@ -203,14 +194,12 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
     if (event.kind !== "fact" || !isCoreFact(event.fact)) {
       return emptyTranslatorOutput();
     }
-    const frames = handleDesktopCoreFact(this, event.fact);
-    if (event.fact.name === "turnOpened") {
-      return { frames, actions: heldInterruptOf(this, event.fact.payload.opener ?? "") };
+    const { fact } = event;
+    if (fact.name === "promptOpened" || fact.name === "promptSettled") {
+      return handlePromptFact(this, fact);
     }
-    if (event.fact.name === "input") {
-      return { frames, actions: heldInterruptOf(this, event.fact.payload.input) };
-    }
-    return { frames, actions: [] };
+    // What a fact says of a turn or a message may be what a Stop was waiting for.
+    return { frames: handleDesktopCoreFact(this, fact), actions: heldInterruptOf(this) };
   }
 
   /** What Desktop sent that went no further is answered under its own id, and said in the transcript otherwise. */

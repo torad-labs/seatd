@@ -1,58 +1,17 @@
 import { expect, test } from "bun:test";
-import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
+import { asked, openDesktop, RUNNING, TURN, told, turnEnded, user } from "./_desktop-session.ts";
 import {
   DESKTOP_FULL_CATALOG,
   factEvent,
-  fieldOfFirst,
   makeFact,
   parseFrames,
   requireAction,
 } from "./_translator-test-fixtures.ts";
-import { desktopTranslator } from "./desktop-translator.service.ts";
 import type { TranslatorSession } from "./pipe-translator.port.ts";
-import { openTranslator } from "./pipe-translator.service.ts";
 
 /* Everything Desktop sends or asks ends in an answer, also when the program stopped, was replaced or never had it. */
-
-const TURN = "1:t1";
-const RUNNING: Fields = { turn: TURN, opener: "u-1" };
-
-async function openDesktop(): Promise<TranslatorSession> {
-  const opened = await openTranslator(desktopTranslator({ model: "gem-4-neon" }), {
-    source: "pipe:endings",
-    sessionId: "endings",
-    actor: "desktop",
-    generation: 1,
-    catalog: DESKTOP_FULL_CATALOG,
-  });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  return opened.session;
-}
-
-function user(uuid: string, content = "hello"): string {
-  return JSON.stringify({ type: "user", uuid, message: { role: "user", content } });
-}
-
-function asked(id: string, request: Fields): string {
-  return JSON.stringify({ type: "control_request", ...Object.fromEntries([["request_id", id]]), request });
-}
-
-async function told(session: TranslatorSession, facts: readonly AdapterFact[]): Promise<Fields[]> {
-  const frames: string[] = [];
-  for (const [at, fact] of facts.entries()) {
-    frames.push(...(await session.onStream(factEvent(fact, at + 1))).frames);
-  }
-  return parseFrames(frames);
-}
-
-function turnEnded(more: Fields): AdapterFact {
-  const payload = { ...RUNNING, contributors: [], unconfirmed: [], reply: null, ...more };
-  return makeFact("end", "turnEnded", { payload });
-}
 
 test("a stopped turn keeps what was said and ends as Claude Code ends one, naming a call it cut", async () => {
   const session = await openDesktop();
@@ -89,70 +48,11 @@ test("a stopped turn keeps what was said and ends as Claude Code ends one, namin
   });
 });
 
-test("a turn after one that was cut is not said to be cut", async () => {
-  const session = await openDesktop();
-  await told(session, [
-    makeFact("open", "turnOpened", { payload: RUNNING }),
-    makeFact("call", "toolStarted", { payload: { call: "c1", tool: "Bash", turn: TURN } }),
-    makeFact("lost", "toolEnded", { payload: { call: "c1", result: "lost" } }),
-    turnEnded({ status: "interrupted" }),
-  ]);
-  const next = await told(session, [
-    makeFact("open2", "turnOpened", { payload: { turn: "1:t2", opener: null } }),
-    turnEnded({ turn: "1:t2", opener: null, status: "interrupted" }),
-  ]);
-  expect(next.find((frame) => frame.type === "result")?.terminal_reason).toBe("aborted_streaming");
-});
-
 test("a result for a call Desktop was never shown is not shown", async () => {
   const session = await openDesktop();
   expect(
     await told(session, [makeFact("e", "toolEnded", { payload: { call: "c9", result: "ok" } })]),
   ).toEqual([]);
-});
-
-test("a Stop before the turn opens interrupts the turn of the message it reached, once, and no later one", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("u-1"));
-  const stop = await session.onClient(asked("stop-1", { subtype: "interrupt" }));
-  expect(fieldOfFirst(stop.frames, "response", "subtype")).toBe("success");
-  expect(stop.actions).toEqual([]);
-  await session.onClient(user("u-2"));
-  const opened = await session.onStream(factEvent(makeFact("o1", "turnOpened", { payload: RUNNING }), 1));
-  expect(requireAction(opened.actions)).toMatchObject({ name: "interrupt", payload: { turn: TURN } });
-  await told(session, [turnEnded({ status: "interrupted" })]);
-  const later = await session.onStream(
-    factEvent(makeFact("o2", "turnOpened", { payload: { turn: "1:t2", opener: "u-2" } }), 2),
-  );
-  expect(later.actions).toEqual([]);
-});
-
-test("a Stop still holds for a message given to the program that replaces the one it was sent to", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("u-1"));
-  await session.onClient(asked("stop-1", { subtype: "interrupt" }));
-  await told(session, [makeFact("r", "input", { payload: { input: "u-1", status: "requeued" } })]);
-  expect((await session.replace(2, DESKTOP_FULL_CATALOG)).frames).toEqual([]);
-  const payload = { turn: "2:t1", opener: "u-1" };
-  const opened = await session.onStream(
-    factEvent(makeFact("o1", "turnOpened", { generation: 2, payload }), 1),
-  );
-  expect(requireAction(opened.actions)).toMatchObject({ name: "interrupt", payload: { turn: "2:t1" } });
-});
-
-test("a Stop before the turn opens interrupts a turn of the program's own that takes the message in", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("u-1"));
-  await session.onClient(user("u-2"));
-  await session.onClient(asked("stop-1", { subtype: "interrupt" }));
-  const own = makeFact("o1", "turnOpened", { payload: { turn: TURN, opener: null } });
-  expect((await session.onStream(factEvent(own, 1))).actions).toEqual([]);
-  const taken = (input: string): AdapterFact =>
-    makeFact(input, "input", { payload: { input, status: "absorbed", turn: TURN } });
-  const first = await session.onStream(factEvent(taken("u-1"), 2));
-  expect(requireAction(first.actions)).toMatchObject({ name: "interrupt", payload: { turn: TURN } });
-  // The turn is being stopped already, so the second message it takes stops nothing more.
-  expect((await session.onStream(factEvent(taken("u-2"), 2))).actions).toEqual([]);
 });
 
 const LEAVES: readonly {
@@ -224,7 +124,7 @@ test("a message answered as not run is not answered again by a turn that runs it
   expect(result).not.toHaveProperty("user_message_uuid");
 });
 
-test("a card for a call that came without its arguments says so, and is approved as that", async () => {
+test("a call that came without its input is refused, with no card to approve, and the transcript says why", async () => {
   const session = await openDesktop();
   const opened = await session.onStream(
     factEvent(
@@ -235,17 +135,27 @@ test("a card for a call that came without its arguments says so, and is approved
           call: "c-1",
           kind: "permission",
           owner: "desktop",
-          tool: "Deploy",
           title: "Deploy the site",
         },
       }),
       1,
     ),
   );
-  const [, card] = parseFrames(opened.frames);
-  expect(card?.request).toMatchObject({
-    input: { title: "Deploy the site", note: "The program did not say what this call's arguments are." },
+  expect(parseFrames(opened.frames).map(({ type, content }) => [type, content])).toEqual([
+    ["system", 'Refused "Deploy the site": the program did not say what it would run.'],
+  ]);
+  expect(requireAction(opened.actions)).toMatchObject({
+    name: "permission",
+    payload: { decision: "deny", native: "n-1", call: "c-1" },
   });
+});
+
+test("a second /clear while the first is under way is answered", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("c-1", "/clear"));
+  const second = await session.onClient(user("c-2", "/clear"));
+  expect(second.actions).toEqual([]);
+  expect(parseFrames(second.frames)[0]?.user_message_uuid).toBe("c-2");
 });
 
 test("what did not go through is answered under its own id, or said in the transcript when it has none", async () => {

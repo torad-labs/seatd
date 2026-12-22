@@ -83,10 +83,18 @@ function lineOf(frame: JsonRecord): string {
   }
 }
 
-function shownIn(frame: JsonRecord): readonly Shown[] {
-  if (frame.type === "stream_event") {
-    return [{ line: "live", fields: {} }];
+/** What one piece of a live message adds to what Desktop has on screen. */
+function liveText(frame: JsonRecord): string {
+  const event = recordField(frame, "event");
+  const block = recordField(event, "content_block");
+  const delta = recordField(event, "delta");
+  if (event?.type === "content_block_start" && block?.type === "tool_use") {
+    return `<${word(block.name)}>`;
   }
+  return word(delta?.text ?? delta?.thinking ?? delta?.partial_json ?? "");
+}
+
+function shownIn(frame: JsonRecord): readonly Shown[] {
   if (frame.type === "control_request") {
     // The card's id is the route's own.
     return [{ line: lineOf(frame), fields: recordField(frame, "request") ?? {} }];
@@ -102,11 +110,21 @@ function shownIn(frame: JsonRecord): readonly Shown[] {
 }
 
 function shownOn(route: DesktopRoute): readonly Shown[] {
-  // Live text comes in as many pieces as `agy` sent, so a run of them is one line.
-  return route.shown
-    .flatMap(shownIn)
-    .filter(({ line }, at, all) => line !== "live" || all[at - 1]?.line !== "live")
-    .filter(({ line }) => line !== NOT_READ);
+  const shown: Shown[] = [];
+  let live = "";
+  for (const frame of route.shown) {
+    if (frame.type === "stream_event") {
+      live += liveText(frame);
+    } else {
+      // Live text comes in as many pieces as `agy` sent, so what was streamed up to here is one line.
+      if (live.length > 0) {
+        shown.push({ line: `live ${live}`, fields: {} });
+        live = "";
+      }
+      shown.push(...shownIn(frame));
+    }
+  }
+  return shown.filter(({ line }) => line !== NOT_READ);
 }
 
 function linesOf(route: DesktopRoute): readonly string[] {
@@ -170,7 +188,7 @@ function differences(bridge: readonly Shown[], translator: readonly Shown[]): Di
 /** Everything `agy` was asked and told, but for the barriers a test puts between its lines. */
 function toldAgy(route: DesktopRoute): readonly unknown[] {
   return route.scene.agys.flatMap(({ calls, replies }) => [
-    ...calls.map(({ method }) => method),
+    ...calls.map(({ method, params }) => ({ method, params })),
     ...replies.filter(({ id }) => Number(id) < FIRST_BARRIER),
   ]);
 }

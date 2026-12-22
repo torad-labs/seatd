@@ -100,25 +100,6 @@ function noticeFrame(sessionId: string, content: string, options: { readonly uui
   );
 }
 
-/** Said on a card whose program told no more than that it wants to run something, so nobody takes it for the call. */
-const UNKNOWN_INPUT = "The program did not say what this call's arguments are.";
-
-/** What a card shows as its call's input: the call's own, or what is known of it and that its arguments are not. */
-function cardInputOf(prompt: {
-  readonly prompt: string;
-  readonly title?: string | undefined;
-  readonly input?: Fields | undefined;
-}): Fields {
-  return (
-    prompt.input ??
-    wireObject([
-      ["prompt", prompt.prompt],
-      ["title", prompt.title],
-      ["note", UNKNOWN_INPUT],
-    ])
-  );
-}
-
 function canUseToolFrame(options: {
   readonly requestId: string;
   readonly toolUseId: string;
@@ -163,7 +144,6 @@ export type { DesktopClearRequest };
 export {
   cancelCardFrame,
   canUseToolFrame,
-  cardInputOf,
   desktopTextOf,
   noticeFrame,
   parseDesktopClear,
