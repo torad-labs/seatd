@@ -83,7 +83,12 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
   if (OWN_TURN_ENDS.has(op.kind) || isOwnReply) {
     quiet.isOwnTurnSaid = false;
   }
-  const isOwnLine = isOwnTurnLine(op) && view.personTurn === undefined;
+  // Once `agy` answered every prompt it was given, what it says is its own, though Desktop may not have been shown the
+  // end of the person's turn yet: the translator draws it after that end.
+  const isPersonTurnOver =
+    view.personTurn === undefined ||
+    (!isHolding(quiet.run.world) && isNewestPromptAnswered(quiet.run.world.trace));
+  const isOwnLine = isOwnTurnLine(op) && isPersonTurnOver;
   // Once Desktop was shown the last one ended, a line said with no turn open begins another: shown its end, or told
   // `idle`. A card open at rest keeps Desktop told `requires_action` across that end, so the end itself is looked for.
   const isLastShownEnded = view.told === "idle" || isEndShownSince(quiet.run.world.trace, quiet.ownTurnFrom);
