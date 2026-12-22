@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { hasUserManager } from "@seatd/host/linux/_cgroup-scope-world";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -49,8 +48,7 @@ async function countingRuns(
 ): Promise<Launched> {
   const id = crypto.randomUUID();
   const scope = `seatd-spawn-mark-${id.slice(0, UNIT_SUFFIX_LENGTH)}.scope`;
-  const home = mkdtempSync("/tmp/seatd-mark-");
-  const runs = Bun.file(`${home}/runs`);
+  const runs = Bun.file(`/tmp/seatd-start-mark-${id}`);
   const program = [SHELL, "-c", FAIL_AT_ONCE, runs.name ?? ""];
   const wrapper = ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=${scope}`];
   const pipeSpawn: JsonValue = {
@@ -67,7 +65,7 @@ async function countingRuns(
   const said: string[] = [];
   try {
     const argv = ["--root", daemon.root, "--name", SEAT, "--", ...program];
-    const exit = await launch({ argv, home, said });
+    const exit = await launch({ argv, home: daemon.root, said });
     let text = "";
     if (await runs.exists()) {
       text = await runs.text();
@@ -75,7 +73,9 @@ async function countingRuns(
     return { exit, runs: text.split("\n").filter((line) => line === "ran").length, said };
   } finally {
     daemon.end();
-    rmSync(home, { force: true, recursive: true });
+    if (await runs.exists()) {
+      await runs.delete();
+    }
   }
 }
 
