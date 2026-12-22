@@ -25,7 +25,7 @@ function shell(script: string): string[] {
 }
 
 function adapterStoppedIn(directory: string): Promise<boolean> {
-  return until(`${directory}/journal.ndjson`, () => {
+  return until(() => {
     // The receipt is written after the file is there.
     const isThere = existsSync(`${directory}/identity.json`);
     if (isThere && framesOf(directory).some((frame) => frame.kind === "gap")) {
