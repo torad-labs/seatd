@@ -137,10 +137,12 @@ rejects a wait excluded by that selection. Neither a selection nor an observed p
 grants control. The managed reply and permission checks always see the raw evidence.
 
 Use `pipeFacts(step)` in reads or a gate's protected inputs to get the selected events,
-in journal order through that accepted agent reply or observed match. These are not
-fields supplied by the worker. The host can inspect the projection on each observer or
+in journal order through that accepted agent reply or observed match. An observation
+retry keeps the prefix from earlier attempts of the same wait. A new loop iteration
+starts a new projection. These are not fields supplied by the worker. The host can inspect the projection on each observer or
 translator-enabled worker in `seatd workflow show ID`. Use a new run to change a
-translator or rebind a previously activated observer.
+translator or rebind a previously activated observer. Migration also refuses a new
+read of pipe facts that were not frozen when the original result was accepted.
 
 For offline cases supply `observation: { ndjson }` on the recorded observation fact,
 with the complete sealed v2 journal, and the exact expected event as `output`. An

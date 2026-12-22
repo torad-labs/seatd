@@ -6,7 +6,7 @@ import { replayDirectory } from "../src/adapters/host-files/workflow-files.adapt
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { respond } from "../src/control/commands.service.ts";
 import { exchange, serve } from "../src/control/socket.adapter.ts";
-import { advance } from "../src/run/advance.machine.ts";
+import { advance, expire } from "../src/run/advance.machine.ts";
 import { Coordinator } from "../src/run/coordinator.service.ts";
 import { newRun, stopRun } from "../src/run/graph.machine.ts";
 import { simulate } from "../src/run/simulation.service.ts";
@@ -96,6 +96,42 @@ function launch(directory: string): LivePipe {
     },
   };
 }
+
+test(
+  "the observer resumes after a deadline without dropping facts committed on the first attempt",
+  async () => {
+    using dir = replayDirectory();
+    const directory = `${dir.path}/retry`;
+    await using pipe = launch(directory);
+    expect(await pipe.echo("ready\n")).toBe("ready\n");
+    const { source } = await Bun.file(`${directory}/identity.json`).json();
+    const plan = await build(directory, source);
+    const node = Object.values(plan.nodes).find((step) => step.kind === "observe");
+    if (node === undefined) {
+      throw new Error("missing reader");
+    }
+    const database = `${dir.path}/retry.sqlite`;
+    {
+      using store = new WorkflowStore(database);
+      start(store, "watch", { ...plan, nodes: { ...plan.nodes, exit: { ...node, attempts: 2 } } });
+      await tick(store, dir.path);
+      const [first] = store.read("watch").effects;
+      if (first === undefined) {
+        throw new Error("missing first read");
+      }
+      expect(store.events("watch", first.id).map((event) => event.fact)).toEqual(["processStarted"]);
+      store.update("watch", (graph) => expire(graph, first.deadline));
+    }
+    expect(await pipe.finish()).toBe(0);
+    using reopened = new WorkflowStore(database);
+    await tick(reopened, dir.path);
+    const run = reopened.read("watch");
+    expect(run.effects).toHaveLength(2);
+    expect(run.effects[1]?.facts?.map((event) => event.fact)).toEqual(["processStarted", "processExited"]);
+    expect(run.cases[0]?.inputs[1]).toEqual(run.effects[1]?.facts);
+  },
+  LIMIT,
+);
 
 test(
   "the cursor excludes old exits and the reader rejects a changed registration",

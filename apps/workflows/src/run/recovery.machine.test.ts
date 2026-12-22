@@ -99,6 +99,27 @@ test("an operator may substitute only a validated member; its evidence follows t
   expect(run.accepted.at(-1)?.output.left).toEqual(ACCEPT.output);
 });
 
+test("migration cannot add a read of a projection that was never frozen", () => {
+  const gate = { ...WAIT, kind: "human", role: "lead", protects: [] } as const;
+  const last = { ...gate, edges: [{ outcome: "accepted", target: "done" }] };
+  const plan = planOf({
+    work: worker("hold"),
+    hold: { ...gate, edges: [{ outcome: "accepted", target: "later" }] },
+    later: last,
+  });
+  const run = running("frozen", plan);
+  const first = run.effects.at(0);
+  if (first === undefined) {
+    throw new Error("missing work");
+  }
+  settle(run, fence(run, first.id), { at: 1, result: ACCEPT, evidence: "receipt" });
+  first.cleanup = "settled";
+  const later = { ...last, reads: [{ node: "work", field: "$pipeFacts" }] };
+  const edited = { ...plan, nodes: { ...plan.nodes, later } };
+  expect(() => migrate(run, edited, { at: 2, digest: run.digest })).toThrow("projection");
+  expect(run.migrations).toBeEmpty();
+});
+
 test("plan migration requires a frozen boundary, compatible old evidence and the expected digest", () => {
   const run = running("migrate");
   const { plan } = run;

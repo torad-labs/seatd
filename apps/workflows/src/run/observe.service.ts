@@ -35,7 +35,11 @@ function acceptFrame(reader: Reader, run: Graph, captured: Captured): boolean {
     return false;
   }
   if (readsFacts(run.plan, effect.node)) {
-    effect.facts = store.events(run.id, effect.id);
+    // A retry continues the same activation's cursor, not a fresh session.
+    // Include the prefix consumed before a deadline, but not previous loop iterations.
+    effect.facts = run.effects
+      .filter((attempt) => attempt.kind === "observe" && attempt.activation === effect.activation)
+      .flatMap((attempt) => store.events(run.id, attempt.id));
   }
   settle(run, effect, {
     result: { outcome: "accepted", output: event },

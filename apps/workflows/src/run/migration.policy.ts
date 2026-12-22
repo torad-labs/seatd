@@ -1,5 +1,6 @@
 import type { WorkflowPlan } from "@seatd/workflow/plan";
 import type { Graph } from "./graph.types.ts";
+import { readsFacts } from "./projection.policy.ts";
 import { checkResult, digest, nodeOf } from "./values.policy.ts";
 
 function checkReaders(run: Graph, proposed: Graph): void {
@@ -7,7 +8,12 @@ function checkReaders(run: Graph, proposed: Graph): void {
     throw new Error("migration changes the workflow translator");
   }
   // Resuming the same reader against different evidence would reinterpret its watermark.
-  for (const { kind, node } of run.effects) {
+  for (const { kind, node, receipt, facts } of run.effects) {
+    const pipe = kind === "observe" || kind === "agent";
+    const missing = pipe && receipt !== undefined && facts === undefined;
+    if (missing && readsFacts(proposed.plan, node)) {
+      throw new Error("migration needs a pipe projection not frozen at acceptance");
+    }
     if (kind === "observe" && digest(nodeOf(run, node)) !== digest(nodeOf(proposed, node))) {
       throw new Error("migration changes a bound observation");
     }
