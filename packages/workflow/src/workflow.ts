@@ -25,6 +25,7 @@ import {
   call,
   edges,
   fresh,
+  observation,
   predicate,
   producer,
   register,
@@ -44,6 +45,11 @@ function session(name: string, template: SessionTemplate): Session {
 /** A named ESM export relative to the workflow entry point. The compiler bundles its transitive imports. */
 function implementation(file: string, entry: string): Implementation {
   return { file, entry };
+}
+
+const observe: typeof observation = observation;
+function pipeFacts(step: NamedStep): WorkflowRead {
+  return { node: step.id, field: "$pipeFacts" };
 }
 
 function agent<const R extends ResultSchema>(id: string, options: AgentOptions<R>): Producer<R> {
@@ -262,6 +268,7 @@ function workflow(name: string, body: Fragment, options: WorkflowOptions = {}): 
     }),
     sessions: Object.fromEntries(graph.sessions),
     cases: options.cases ?? [],
+    ...(options.translator !== undefined && { translator: options.translator }),
   };
 }
 
@@ -283,7 +290,9 @@ export {
   implementation,
   loop,
   not,
+  observe,
   parallel,
+  pipeFacts,
   session,
   workflow,
 };

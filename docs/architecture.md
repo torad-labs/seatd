@@ -602,6 +602,8 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Ready | Local choice, bounded transfer or terminal | Activate the chosen successor, exhaustion edge, or terminal state |
 | Ready | External producer or decision | Freeze inputs and their versions; publish an intended effect |
 | Intended | Current attempts and approvals | Fence before dispatch; a revoked attempt cannot be fenced |
+| Fenced | Read-only observation: pinned registration and matching selected fact | Advance this node's cursor, accept the fact and activate successors without a Fleet claim |
+| Fenced | Observation cancelled or timed out | Revoke the read or use its retry budget; never retire the observed session |
 | Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
 | Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
 | Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
@@ -614,6 +616,12 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Forked | All winners, or the first winner of an any join | Publish only the accepted members together; revoke losers |
 | Forked | Failure, deadline, replacement or substitute | Route through failed, cancelled, replaced or resolved respectively |
 | Running | Cancel or terminal | Revoke pending work, fence late replies, settle claims and retire the launch |
+
+Each external reader has a run, node and source cursor. It verifies the private launch
+registration before reading, retains a digest rather than the raw external frame for replay
+conflicts, and commits selected events, cursor and graph together. Each managed attempt
+continues to validate unfiltered evidence. The [workflow translator](workflow-sdk.md#observing-pipes)
+projects facts separately, so a filter cannot turn an unrelated turn into a reply.
 
 The scheduler rotates over active runs, independently of successful writes. A checked producer and
 its session verifier reserve both Fleet slots together. The verification slot moves to the exact

@@ -6,7 +6,7 @@ import type {
   WorkflowNode,
   WorkflowPlan,
 } from "@seatd/workflow/plan";
-import type { Acceptance, Activation, Branch, Graph, Principal, Version } from "./graph.types.ts";
+import type { Acceptance, Activation, Branch, Effect, Graph, Principal, Version } from "./graph.types.ts";
 import { authorize, checkResult, digest, expose, nodeOf, readValue } from "./values.policy.ts";
 
 interface Transition {
@@ -69,12 +69,16 @@ function newRun(
   return run;
 }
 
+function isObserving(effect: Effect): boolean {
+  return effect.kind === "observe" && effect.state === "fenced";
+}
+
 function revoke(run: Graph, activation: Activation): void {
   if (activation.phase !== "accepted") {
     activation.phase = "cancelled";
   }
   for (const effect of run.effects.filter((candidate) => candidate.activation === activation.id)) {
-    if (effect.state === "intended") {
+    if (effect.state === "intended" || isObserving(effect)) {
       effect.state = "revoked";
     } else if (effect.state === "fenced" || effect.state === "actuated") {
       effect.state = "uncertain";

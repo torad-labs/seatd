@@ -1,6 +1,8 @@
 import type { Diagnostic, Output, ResultSchema, WorkflowPlan } from "./plan.types.ts";
+import { validObserver } from "./selection.policy.ts";
 
 type Fields = Record<string, unknown>;
+const RESERVED = new Set(["$", "$outcome", "$pipeFacts"]);
 const TYPES = new Set(["string", "boolean", "number", "object", "array", "json"]);
 const INTERFACE = /^[^@\s]+@[1-9]\d*$/u;
 
@@ -108,8 +110,7 @@ function resultSchema(value: unknown): value is ResultSchema {
   return (
     isRecord(value) &&
     Object.entries(value).every(
-      ([key, kind]) =>
-        text(key) && key !== "$" && key !== "$outcome" && typeof kind === "string" && TYPES.has(kind),
+      ([key, kind]) => text(key) && !RESERVED.has(key) && typeof kind === "string" && TYPES.has(kind),
     )
   );
 }
@@ -132,6 +133,8 @@ function edge(value: unknown, id: string): void {
 
 function isWait(value: Fields): boolean {
   switch (value.kind) {
+    case "observe":
+      return validObserver(value);
     case "agent":
       return text(value.session) && text(value.prompt);
     case "human":

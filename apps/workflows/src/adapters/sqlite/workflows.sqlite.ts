@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import type { Output } from "@seatd/workflow/plan";
 import type { Graph } from "../../run/graph.types.ts";
 
 interface Summary {
@@ -22,6 +23,9 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS pipe_facts(
     run TEXT NOT NULL REFERENCES runs(id), source TEXT NOT NULL,
     seq INTEGER NOT NULL, frame TEXT NOT NULL, PRIMARY KEY(run, source, seq));
+  CREATE TABLE IF NOT EXISTS pipe_events(
+    run TEXT NOT NULL REFERENCES runs(id), effect TEXT NOT NULL,
+    seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(run, effect, seq));
   CREATE TABLE IF NOT EXISTS cursors(
     run TEXT NOT NULL REFERENCES runs(id), source TEXT NOT NULL,
     seq INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY(run, source));
@@ -158,12 +162,37 @@ class WorkflowStore implements Disposable {
     );
   }
 
-  ingest(id: string, frame: PipeStreamV2Frame, options: { offset: number; apply: Apply }): boolean {
-    const { source, seq } = frame;
+  // Called inside the ingress transaction. Keep long streams out of the graph
+  // rewritten on each frame; only an explicit plan read freezes a copy.
+  project(run: string, effect: string, event: Output, seq: number): void {
+    this.db.run("INSERT INTO pipe_events VALUES(?,?,?,?)", [run, effect, seq, JSON.stringify(event)]);
+  }
+
+  events(run: string, effect: string): Output[] {
+    return this.db
+      .query<{ event: string }, [string, string]>(
+        "SELECT event FROM pipe_events WHERE run=? AND effect=? ORDER BY seq",
+      )
+      .all(run, effect)
+      .map(({ event }) => JSON.parse(event));
+  }
+
+  ingest(
+    id: string,
+    frame: PipeStreamV2Frame,
+    options: { offset: number; apply: Apply; reader?: string },
+  ): boolean {
+    const { seq } = frame;
+    const source = options.reader ?? frame.source;
     const applied = this.db
       .transaction(() => {
         const prior = this.cursor(id, source);
-        const wire = JSON.stringify(frame);
+        // An external reader only retains its selected facts, not arbitrary
+        // output or another owner's inputs. A digest still fences replay.
+        let wire = JSON.stringify(frame);
+        if (options.reader !== undefined) {
+          wire = Bun.CryptoHasher.hash("sha256", wire, "hex");
+        }
         if (seq <= prior.seq) {
           const old = this.db
             .query<{ frame: string }, [string, string, number]>(

@@ -2092,6 +2092,10 @@ prompt and call. A definite refusal allows a corrected answer under a fresh acti
 An uncertain or accepted delivery does not. Neither a role nor the worker can answer a managed prompt through the coordinator.
 An expired workflow case stays visible for the host to reconcile.
 
+For [read-only observers and translator-enabled workers](workflow-sdk.md#observing-pipes),
+the host's `show` response includes `effects[].facts` in source sequence order. An observed
+prompt is evidence, not a pending `resolve` request. Cancelling a reader does not stop the pipe.
+
 ```sh
 seatd workflow run plan.json --id demo
 seatd workflow list

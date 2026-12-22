@@ -61,6 +61,7 @@ function advanceOne(run: Graph, step: Activation, at: number): void {
     case "agent":
       intend(run, step, spec.session);
       return;
+    case "observe":
     case "activity":
     case "decision":
       intend(run, step);

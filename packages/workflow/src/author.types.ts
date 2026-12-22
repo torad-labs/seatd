@@ -23,6 +23,7 @@ interface Implementation {
 }
 
 interface WorkflowOptions {
+  translator?: WorkflowPlan["translator"];
   cases?: readonly WorkflowCase[];
   resolver?: { pool: readonly Session[]; attempts: number; deadlineMs: number };
 }

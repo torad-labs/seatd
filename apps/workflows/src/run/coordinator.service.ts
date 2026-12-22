@@ -5,6 +5,7 @@ import { bundleOf } from "./capacity.policy.ts";
 import { ManagedDispatch, validate } from "./dispatch.service.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { currentEffect, ingest } from "./ingress.service.ts";
+import { observe } from "./observe.service.ts";
 import { retiringOwner } from "./resolver.policy.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
@@ -155,6 +156,10 @@ class Coordinator {
       return;
     }
     const spec = nodeOf(run, effect.node);
+    if (spec.kind === "observe") {
+      observe({ store: this.store, id, effect, node: spec });
+      return;
+    }
     if (!isNew && spec.kind === "activity" && (spec.effect ?? "reconcile") === "reconcile") {
       this.store.update(id, (graph) =>
         fail(graph, currentEffect(graph, effect.id), {

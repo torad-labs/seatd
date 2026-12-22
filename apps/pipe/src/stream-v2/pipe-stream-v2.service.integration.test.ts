@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { decodeOutputFrameBytes, MAX_PIPE_V2_LINE_BYTES } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { until } from "../adapters/host-files/_wait-for-file.ts";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { type Answer, scriptedDaemon } from "../pipe/_pipe-scripted-daemon.ts";
@@ -10,7 +11,6 @@ const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const OVERSIZE_BYTES = 20_000;
 const EXPECTED_EXIT = 3;
 const SEQ_THREE = 3;
-const PROMPT_DELAY_SEC = "0.35";
 const textEncoder = new TextEncoder();
 
 function baseEnv(): Record<string, string> {
@@ -106,23 +106,29 @@ const FAST = [
   'printf "10%%\\r50%%\\r100%%\\n"',
   `head -c ${OVERSIZE_BYTES} /dev/zero | tr "\\000" "A"; printf "\\n"`,
   'printf "\\377\\376\\000bin\\n"',
-  `printf "Password: "; sleep ${PROMPT_DELAY_SEC}; printf "secret\\n"`,
+  'printf "Password: "; IFS= read -r answer; printf "%s\\n" "$answer"',
   'printf "err-tail" >&2',
   `exit ${EXPECTED_EXIT}`,
 ].join("; ");
 
 test("seatd-pipe --stream-v2 fast-exiting command is discoverable after exit with byte-exact lossless framing", async () => {
   const dir = `${await realPathOf("/tmp")}/pipe-v2-fast-${crypto.randomUUID()}`;
+  const launcher = Bun.spawn(
+    [process.execPath, ENTRY, "--root", `${dir}-absent`, "--stream-v2", dir, "--", "/bin/sh", "-c", FAST],
+    { env: baseEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+  );
   try {
-    const launcher = Bun.spawn(
-      [process.execPath, ENTRY, "--root", `${dir}-absent`, "--stream-v2", dir, "--", "/bin/sh", "-c", FAST],
-      { env: baseEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+    const stdout = new Response(launcher.stdout).bytes();
+    const stderr = new Response(launcher.stderr).text();
+    // A busy runner can deliver the prompt and reply in one read despite a sleep in the child.
+    await until(
+      `${dir}/journal.ndjson`,
+      () => summarizeCapturedFrames(openPipeJournalReader(dir).reader.after(0)).hasPasswordPrompt,
+      { exited: launcher.exited },
     );
-    const [rawStdout, rawStderrText, exitCode] = await Promise.all([
-      new Response(launcher.stdout).bytes(),
-      new Response(launcher.stderr).text(),
-      launcher.exited,
-    ]);
+    launcher.stdin.write("secret\n");
+    await launcher.stdin.end();
+    const [rawStdout, rawStderrText, exitCode] = await Promise.all([stdout, stderr, launcher.exited]);
     expect(exitCode).toBe(EXPECTED_EXIT);
     expect(rawStderrText).toEndWith("err-tail");
 
@@ -157,6 +163,8 @@ test("seatd-pipe --stream-v2 fast-exiting command is discoverable after exit wit
     expect(parseNdjsonLines(snapLines.slice(1).join("\n"))[0]?.seq).toBe(SEQ_THREE);
     expect(openPipeJournalReader(dir).reader.identity().isSealed).toBe(true);
   } finally {
+    launcher.kill();
+    await launcher.exited;
     removeTree(dir);
   }
 });

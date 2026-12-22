@@ -50,6 +50,8 @@ interface StreamV2CaptureRun {
 type OutputReader = ReadableStreamDefaultReader<Uint8Array>;
 type OutputRead = Awaited<ReturnType<OutputReader["read"]>>;
 const ENDED: IteratorResult<Uint8Array> = { done: true, value: undefined };
+/** A single Bun read can contain several MiB. Yield to the forwarding sink between bounded journal writes. */
+const FORWARD_BYTES = 65_536;
 
 class ChildV2Capture {
   readonly #run: StreamV2CaptureRun;
@@ -59,6 +61,7 @@ class ChildV2Capture {
   readonly #command: string;
   readonly #cwd: string;
   readonly #readers = new Map<PipeStreamV2Descriptor, OutputReader>();
+  readonly #remaining = new Map<PipeStreamV2Descriptor, Uint8Array>();
   readonly #framers = new Map<PipeStreamV2Descriptor, PipeLineFramer>();
   readonly #patience = new Map<PipeStreamV2Descriptor, ExitPatience>();
   readonly #death: DrainTrigger = createDrainTrigger();
@@ -134,6 +137,7 @@ class ChildV2Capture {
     this.#framers.get(descriptor)?.close();
     this.#framers.delete(descriptor);
     this.#readers.delete(descriptor);
+    this.#remaining.delete(descriptor);
     this.#run.journal.append(
       { kind: "gap", reason, stream: descriptor, detail: `capture of ${descriptor} was cut` },
       { child: this.#child, at: this.#run.timer.now() },
@@ -226,7 +230,24 @@ class ChildV2Capture {
     });
   }
 
+  #forward(descriptor: PipeStreamV2Descriptor, bytes: Uint8Array): IteratorResult<Uint8Array> {
+    let chunk = bytes;
+    if (bytes.byteLength > FORWARD_BYTES) {
+      chunk = bytes.subarray(0, FORWARD_BYTES);
+      this.#remaining.set(descriptor, bytes.subarray(FORWARD_BYTES));
+    } else {
+      this.#remaining.delete(descriptor);
+    }
+    this.#framers.get(descriptor)?.push(chunk);
+    return { done: false, value: chunk };
+  }
+
   async #next(descriptor: PipeStreamV2Descriptor): Promise<IteratorResult<Uint8Array>> {
+    // The exit allowance applies to new reads. Finish the bytes already accepted and charged first.
+    const remaining = this.#remaining.get(descriptor);
+    if (remaining !== undefined) {
+      return this.#forward(descriptor, remaining);
+    }
     const patience = this.#patience.get(descriptor);
     if (patience !== undefined && hasForwardedEnough(patience)) {
       this.#cutDescriptor(descriptor, "post-exit-limit");
@@ -243,11 +264,10 @@ class ChildV2Capture {
     }
     if (!outcome.value.done && this.#readers.has(descriptor)) {
       const chunk = outcome.value.value;
-      this.#framers.get(descriptor)?.push(chunk);
       if (patience !== undefined && this.#exit !== undefined) {
         patience.bytes += chunk.byteLength;
       }
-      return { done: false, value: chunk };
+      return this.#forward(descriptor, chunk);
     }
     this.#finishDescriptor(descriptor);
     return ENDED;

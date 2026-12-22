@@ -1,7 +1,7 @@
 import type { CallResult, Json, WorkflowNode, WorkflowRead } from "@seatd/workflow/plan";
 import { needsEvidence } from "@seatd/workflow/verification";
 import { validOutput } from "@seatd/workflow/verify";
-import type { Acceptance, Activation, Graph, Version } from "./graph.types.ts";
+import type { Acceptance, Activation, Effect, Graph, Version } from "./graph.types.ts";
 
 function digest(value: unknown): string {
   return Bun.CryptoHasher.hash("sha256", JSON.stringify(value), "hex");
@@ -37,6 +37,30 @@ function expose(visible: Version[], ref: Version): void {
   }
 }
 
+function effectKind(node: WorkflowNode): Effect["kind"] {
+  switch (node.kind) {
+    case "agent":
+    case "decision":
+    case "activity":
+    case "observe":
+      return node.kind;
+    case "decide":
+      return "escalation";
+    default:
+      throw new Error("node cannot issue an effect");
+  }
+}
+
+function factsOf(run: Graph, result: Acceptance): Json {
+  // Bind to this exact acceptance, not to the latest attempt with the same name.
+  if (result.actor !== undefined) {
+    return [];
+  }
+  const step = run.activations[result.activation];
+  const effect = run.effects.find((e) => e.activation === result.activation && e.attempt === step?.attempts);
+  return effect?.facts ?? [];
+}
+
 function readValue(run: Graph, activation: Activation, read: WorkflowRead): Json {
   const result = resolve(run, activation.visible, read.node);
   if (result !== undefined) {
@@ -46,6 +70,9 @@ function readValue(run: Graph, activation: Activation, read: WorkflowRead): Json
     }
     if (read.field === "$outcome") {
       return result.outcome;
+    }
+    if (read.field === "$pipeFacts") {
+      return factsOf(run, result);
     }
     const value = result.output[read.field];
     if (Object.hasOwn(result.output, read.field) && value !== undefined) {
@@ -104,7 +131,11 @@ function answerOf(run: Graph, step: Activation, result: CallResult): CallResult 
 }
 
 function repeatable(node: WorkflowNode): boolean {
-  return node.kind === "decision" || (node.kind === "activity" && node.effect === "read");
+  return (
+    node.kind === "observe" ||
+    node.kind === "decision" ||
+    (node.kind === "activity" && node.effect === "read")
+  );
 }
 
 function checkResult(node: WorkflowNode, result: CallResult): void {
@@ -121,6 +152,7 @@ export {
   checkResult,
   current,
   digest,
+  effectKind,
   expose,
   nodeOf,
   readValue,

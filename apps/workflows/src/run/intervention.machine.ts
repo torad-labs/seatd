@@ -1,7 +1,7 @@
 import { reservedSlot } from "./capacity.policy.ts";
 import { leaveFork, stopRun } from "./graph.machine.ts";
 import type { Activation, Effect, Graph, Intervention } from "./graph.types.ts";
-import { digest, nodeOf } from "./values.policy.ts";
+import { digest, effectKind, nodeOf } from "./values.policy.ts";
 
 const ID_LENGTH = 40;
 
@@ -11,13 +11,9 @@ function invocationOf(run: Graph, step: Activation, attempt = step.attempts): st
 
 function intend(run: Graph, step: Activation, session?: string, recovery?: Effect["recovery"]): void {
   const spec = nodeOf(run, step.node);
-  let kind: Effect["kind"];
-  if (recovery || spec.kind === "decide") {
-    kind = "escalation";
-  } else if (spec.kind === "agent" || spec.kind === "decision" || spec.kind === "activity") {
-    ({ kind } = spec);
-  } else {
-    throw new Error("node cannot issue an effect");
+  let kind: Effect["kind"] = "escalation";
+  if (!recovery) {
+    kind = effectKind(spec);
   }
   if (step.deadline === null) {
     throw new Error("unbounded activity");
