@@ -52,6 +52,7 @@ const scopes = createSessionScopes({
   logger: createMemoryLogger(),
   root: { tag: `r${crypto.randomUUID().slice(0, ROOT_TAG_HEX)}`, isDefault: false },
   stopTimeoutMs: STOP_TIMEOUT_MS,
+  ownProcesses: () => [{ pid: process.pid }],
 });
 const seat = parseSeatName("stop-exit");
 if (!seat.ok) {

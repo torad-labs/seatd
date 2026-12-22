@@ -12,7 +12,8 @@ const SCOPE_VARIABLE = "SEATD_SCOPE";
 const SCOPE_GROUP_VARIABLE = "SEATD_SCOPE_GROUP";
 const ISOLATED_SCOPE_VARIABLE = "PTY_SCOPE_ID";
 const SCOPE_VARIABLES: readonly string[] = [SCOPE_VARIABLE, SCOPE_GROUP_VARIABLE];
-const PLACEMENT_KEYS: readonly string[] = [...SCOPE_VARIABLES, ISOLATED_SCOPE_VARIABLE];
+/** Every variable that places a process in a scope: what a program that is no seat's must not be started with. */
+const PLACEMENT_VARIABLES: readonly string[] = [...SCOPE_VARIABLES, ISOLATED_SCOPE_VARIABLE];
 
 /** Where one process says it was placed: each undefined where its environment does not carry it. */
 interface Placement {
@@ -25,7 +26,7 @@ interface Placement {
  * binary's) is unreadable, never a process placed nowhere.
  */
 function placementOf(facts: ProcessFacts, pid: number): Read<Placement> {
-  const read = facts.environment(pid, PLACEMENT_KEYS);
+  const read = facts.environment(pid, PLACEMENT_VARIABLES);
   if (read.kind !== "known") {
     return read;
   }
@@ -52,6 +53,7 @@ export type { Placement };
 export {
   ISOLATED_SCOPE_VARIABLE,
   launchVariablesOf,
+  PLACEMENT_VARIABLES,
   placementOf,
   SCOPE_GROUP_VARIABLE,
   SCOPE_VARIABLE,

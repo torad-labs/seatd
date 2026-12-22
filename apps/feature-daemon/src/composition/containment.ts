@@ -13,6 +13,7 @@ import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
 import { createUserManagerLaunchd } from "#adapters/launchd/user-manager.adapter.ts";
 import { createPidControl } from "#adapters/process-signals/pid-control.adapter.ts";
 import { createSessionGroups } from "#adapters/session-containment/group-containment.adapter.ts";
+import type { OwnProcess } from "#adapters/session-containment/own-processes.ts";
 import { createSessionScopeUsage } from "#adapters/session-containment/scope-usage.adapter.ts";
 import { createSessionScopes } from "#adapters/session-containment/seat-scopes.adapter.ts";
 import { createSystemdGroupSlices } from "#adapters/systemd/group-slices.adapter.ts";
@@ -23,6 +24,7 @@ import { probeSystemdScopes } from "#adapters/systemd/systemd-scopes-probe.adapt
 import { createUserManagerSystemd } from "#adapters/systemd/user-manager.adapter.ts";
 import type { UserManager } from "#features/daemon/user-manager.port.ts";
 import type { GroupContainment } from "#features/groups/group-containment.port.ts";
+import type { HeldTerminals } from "#features/seats/held-terminals.service.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { ScopeUsage } from "#features/usage/scope-usage.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
@@ -86,6 +88,8 @@ interface ContainmentDeps {
   };
   readonly ids: IdSource;
   readonly logger: Logger;
+  /** The terminal holder's side of the launcher, which knows the holder's process; none when the daemon has no holder. */
+  readonly holding: Pick<HeldTerminals, "holderProcess"> | undefined;
   readonly parts: ContainmentParts;
   /** The containment mode resolved at startup; absent, platform default (session on macOS, systemd on Linux). */
   readonly plan?: ContainmentPlan | undefined;
@@ -177,6 +181,19 @@ function sessionMembershipOf(deps: ContainmentDeps): ContainmentMembership {
   return deps.host.membership;
 }
 
+/** The daemon, and the holder that answered it last: what session containment leaves out of every seat. */
+function ownProcessesOf(config: DaemonConfig, deps: ContainmentDeps): readonly OwnProcess[] {
+  const daemon: OwnProcess = { pid: config.pid };
+  const holder = deps.holding?.holderProcess;
+  if (holder === undefined || holder.kind === "brokenWelcome") {
+    return [daemon];
+  }
+  if (holder.kind === "life") {
+    return [daemon, holder.life];
+  }
+  return [daemon, { pid: holder.pid }];
+}
+
 /**
  * Session containment: places a seat's processes by a variable only the daemon sets and finds them by it, by the
  * seat's terminal and by descent (milestone 10). Used on macOS, and on Linux when `SEATD_ALLOW_UNCAPPED=1` is set on
@@ -187,6 +204,7 @@ function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Contai
   const { parts, host } = deps;
   const stopSeconds = config.seatLimits.scopeLimits.stopTimeoutSeconds ?? DEFAULT_SCOPE_STOP_SECONDS;
   const membership = sessionMembershipOf(deps);
+  const ownProcesses = (): readonly OwnProcess[] => ownProcessesOf(config, deps);
   return {
     scopes:
       parts.scopes ??
@@ -197,10 +215,11 @@ function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Contai
         logger: deps.logger,
         root: scopeRootOf(config),
         stopTimeoutMs: stopSeconds * MILLIS_PER_SECOND,
+        ownProcesses,
       }),
     membership,
     usage: parts.scopeUsage ?? createSessionScopeUsage({ facts: host.facts, membership }),
-    groups: parts.groupContainment ?? createSessionGroups({ facts: host.facts }),
+    groups: parts.groupContainment ?? createSessionGroups({ facts: host.facts, ownProcesses }),
     userManager: sessionUserManagerOf(config, deps),
   };
 }

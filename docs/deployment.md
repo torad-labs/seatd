@@ -76,6 +76,9 @@ processes and measures their usage without enforcing caps.
 
 - A daemon started by hand, outside a service manager, starts a holder itself when it finds none, detached in its
   own session.
+- A daemon started by hand from inside a seat isn't part of that seat on macOS, nor on Linux without a systemd user
+  manager: stopping the seat ends the seat's own processes, and the daemon and its holder keep running. In a systemd
+  scope it is part of the seat, as everything started there is, and ends with it, so start it from outside seatd.
 - A daemon run by systemd or launchd never starts a holder. It waits up to 10 seconds for `holder.sock`, then exits
   1 saying the holder service is not running, and its service manager restarts it.
 - One daemon and one holder run per root. A second one for the same root refuses to start.

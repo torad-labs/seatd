@@ -1,3 +1,4 @@
+import { PLACEMENT_VARIABLES } from "@seatd/host/scope-variables";
 import { type BuildIdentity, ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { ROOT_VARIABLE } from "@seatd/protocol/root-folder";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
@@ -34,7 +35,7 @@ interface OwnProgram {
   /** Its entry in the source tree, from the apps folder. */
   readonly sourceEntry: string;
   readonly args: readonly string[];
-  /** The daemon's variables it is not given. */
+  /** The daemon's variables it is not given, beside the ones that place a process in a seat's scope. */
   readonly without: readonly string[];
 }
 
@@ -59,8 +60,13 @@ function ownCommandOf(program: OwnProgram, runtime: OwnBuildRuntime): string[] {
   return [`${daemon.slice(0, daemon.lastIndexOf("/"))}/${program.executable}`, ...program.args];
 }
 
+/**
+ * How a program of the daemon's own starts: with the daemon's environment, less what the program names and less any
+ * placement. A daemon started by hand inside a seat carries that seat's scope, and a program it handed the scope to
+ * would be taken for one of the seat's processes, and ended with the seat.
+ */
 function launchOf(program: OwnProgram): ChildLaunch {
-  const without = new Set(program.without);
+  const without = new Set([...PLACEMENT_VARIABLES, ...program.without]);
   const env = Object.fromEntries(
     Object.entries(Bun.env).filter(
       (entry): entry is [string, string] => entry[1] !== undefined && !without.has(entry[0]),

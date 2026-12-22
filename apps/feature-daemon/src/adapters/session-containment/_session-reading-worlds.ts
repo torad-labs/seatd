@@ -90,7 +90,7 @@ function sessionGroupWorld(): GroupWorld {
   const started = emptyStarted();
   const made: SeatGroup[] = [];
   return {
-    groups: createSessionGroups({ facts: hostFacts }),
+    groups: createSessionGroups({ facts: hostFacts, ownProcesses: () => [{ pid: process.pid }] }),
     hasGroupCaps: false,
     group: (outer?: SeatGroup): SeatGroup => {
       const raw = [outer ?? `contract${run}`, `g${made.length}`].join("-");
