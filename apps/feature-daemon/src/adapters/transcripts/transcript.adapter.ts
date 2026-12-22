@@ -89,6 +89,21 @@ interface ActivityRequest {
   readonly shouldLocate: boolean;
 }
 
+// Resolve ownership once per synchronous read, never across orders. Each result
+// still rechecks that the process and its profile roots are current before use.
+function readForActivity(state: RolloutState, seat: SeatName, options: ActivityRequest): ActivitySources {
+  const seatLookup = lookupOf(state.deps, seat);
+  let program: ActivityRecord | undefined;
+  if (options.record !== undefined) {
+    program = readProcessActivity(state, seat, { query: seatLookup, rules: options.record });
+  }
+  let path: string | undefined;
+  if (options.shouldLocate) {
+    path = locateSource(state, seat, { seatLookup })?.path;
+  }
+  return { path, program };
+}
+
 function createTranscriptAdapter(deps: TranscriptAdapterDeps): TranscriptPort & {
   readForActivity(seat: SeatName, ask: ActivityRequest): ActivitySources;
   readForNaming(seat: SeatName, shouldLocate: boolean): NamingSources;
@@ -135,20 +150,8 @@ function createTranscriptAdapter(deps: TranscriptAdapterDeps): TranscriptPort & 
       }),
   };
   return Object.assign(Object.create(null), port, {
-    // Resolve ownership once per synchronous read, never across orders. Each result
-    // still rechecks that the process and its profile roots are current before use.
-    readForActivity: (seat: SeatName, ask: ActivityRequest): ActivitySources => {
-      const seatLookup = lookupOf(deps, seat);
-      let program: ActivityRecord | undefined;
-      if (ask.record !== undefined) {
-        program = readProcessActivity(state, seat, { query: seatLookup, rules: ask.record });
-      }
-      let path: string | undefined;
-      if (ask.shouldLocate) {
-        path = locateSource(state, seat, { seatLookup })?.path;
-      }
-      return { path, program };
-    },
+    readForActivity: (seat: SeatName, ask: ActivityRequest): ActivitySources =>
+      readForActivity(state, seat, ask),
     readForNaming: (seat: SeatName, shouldLocate: boolean): NamingSources => {
       const seatLookup = lookupOf(deps, seat);
       const sessionId = runningSessionOf(state, seat, { seatLookup })?.sessionId;

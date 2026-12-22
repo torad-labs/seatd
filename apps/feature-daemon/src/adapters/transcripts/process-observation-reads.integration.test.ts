@@ -42,6 +42,7 @@ const READ_SLACK = 4;
 const MEASUREMENTS = 5;
 const START = 123_456;
 const CONFIG_DIR = "/configured/claude";
+const ENV_PREFIX = "$";
 const IO_COUNT = /^syscr: (?<count>\d+)$/mu;
 
 interface WrittenProcess {
@@ -226,8 +227,8 @@ test("an idle seat with no record costs one ownership lookup for its program and
     layouts: {
       claude: {
         format: "processRecords",
-        recordsDir: "${CLAUDE_CONFIG_DIR:-~/.claude}/sessions",
-        projectsDir: "${CLAUDE_CONFIG_DIR:-~/.claude}/projects",
+        recordsDir: `${ENV_PREFIX}{CLAUDE_CONFIG_DIR:-~/.claude}/sessions`,
+        projectsDir: `${ENV_PREFIX}{CLAUDE_CONFIG_DIR:-~/.claude}/projects`,
       },
     },
   });
