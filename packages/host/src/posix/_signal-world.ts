@@ -8,7 +8,7 @@ import { createProcessSignals } from "./process-signals.adapter.ts";
  * supports, forks children it never reaps, so a zombie and a group whose leader is one are the kernel's own.
  */
 
-/** How often a wait reads again, how long a zombie is waited for, and how long the zombie-to-be runs first. */
+/** How often a wait reads again, how long a zombie or a sudo is waited for, and how long the zombie-to-be runs first. */
 const POLL_MS = 20;
 const SETTLE_MS = 5000;
 const ZOMBIE_AFTER_S = 1;
@@ -20,13 +20,18 @@ const ZOMBIE = `$|=1; my $c = fork; if (!$c) { select(undef, undef, undef, ${ZOM
 const ZOMBIE_LED = `$|=1; my $l = fork; if (!$l) { setpgrp(0, 0); my $m = fork; if (!$m) { exec "sleep", "600" } print "$$ $m\\n"; exit 0 } sleep 600`;
 /** A shell in a session of its own that leaves a member running in its group and exits, to be reaped by Bun. */
 const REAPED_LED = "sleep 600 >/dev/null 2>&1 & echo $!";
+/** What the command sudo runs writes once it runs, and the shell's line of sudo's pid: sudo prints neither itself. */
+const STARTED = "seatd-test: the command runs";
+const SUDO_PID = /^seatd-test: sudo is (?<pid>\d+)$/u;
 /**
- * The same, its member sudo running a command as root, without a password. It ends by itself soon, as a SIGKILL of
- * sudo would leave its command running.
+ * The same, its member sudo running a command as root, without a password, which says when it runs. Until then sudo
+ * takes root's real user id and gives it back several times, and macOS refuses this user's signal each time it holds
+ * it; a signal taken once says nothing of the next. The command ends by itself soon, as a SIGKILL of sudo would leave
+ * it running.
  */
-const RUN_AS_ANOTHER_LED = "sudo -n sleep 30 >/dev/null 2>&1 & echo $!";
+const RUN_AS_ANOTHER_LED = `sudo -n sh -c 'echo "${STARTED}"; exec sleep 30 >/dev/null' 2>/dev/null & echo "seatd-test: sudo is $!"`;
 
-/** Whether this user may run a command as root here without a password, asked once. */
+/** Whether this user may run a shell as root here without a password, as RUN_AS_ANOTHER_LED does, asked once. */
 const sudoHere: { isAllowed?: boolean } = {};
 
 function canSudoHere(): boolean {
@@ -34,22 +39,34 @@ function canSudoHere(): boolean {
     const sudo = Bun.which("sudo");
     sudoHere.isAllowed =
       sudo !== null &&
-      Bun.spawnSync([sudo, "-n", "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
+      Bun.spawnSync([sudo, "-n", "sh", "-c", "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })
+        .success;
   }
   return sudoHere.isAllowed;
 }
 
 type Piped = Bun.Subprocess<"ignore", "pipe", "ignore">;
 
-async function firstLine(child: Piped): Promise<string> {
+/** The whole lines `child` has written once they are enough, or when its output ends. */
+async function linesUntil(
+  child: Piped,
+  isEnough: (lines: readonly string[]) => boolean,
+): Promise<readonly string[]> {
+  let lines: readonly string[] = [];
   let written = "";
   for await (const chunk of child.stdout) {
     written += new TextDecoder().decode(chunk);
-    if (written.includes("\n")) {
+    lines = written.split("\n").slice(0, -1);
+    if (isEnough(lines)) {
       break;
     }
   }
-  return written.slice(0, written.indexOf("\n"));
+  return lines;
+}
+
+async function firstLine(child: Piped): Promise<string> {
+  const [line = ""] = await linesUntil(child, (lines) => lines.length > 0);
+  return line;
 }
 
 async function waitUntil(isDone: () => boolean, withinMs: number): Promise<boolean> {
@@ -143,11 +160,36 @@ async function zombieLedIn(lab: Lab): Promise<LeftGroup> {
   return { pgid, member: watching };
 }
 
-async function reapedLedIn(lab: Lab, script: string): Promise<LeftGroup> {
-  const shell = spawnIn(lab, { argv: ["sh", "-c", script], isDetached: true });
+async function reapedLedIn(lab: Lab): Promise<LeftGroup> {
+  const shell = spawnIn(lab, { argv: ["sh", "-c", REAPED_LED], isDetached: true });
   const watching = memberIn(lab, Number(await firstLine(shell)));
   await shell.exited;
   return { pgid: shell.pid, member: watching };
+}
+
+/** Sudo's pid, once its command has written that it runs. The two lines come in either order, among sudo's own. */
+function startedPid(lines: readonly string[]): number | undefined {
+  const pid = lines.map((line) => SUDO_PID.exec(line)?.groups?.pid).find((digits) => digits !== undefined);
+  if (pid === undefined || !lines.includes(STARTED)) {
+    return undefined;
+  }
+  return Number(pid);
+}
+
+/** A sudo that does not run its command in time is ended, and is an error. */
+async function runAsAnotherLedIn(lab: Lab): Promise<LeftGroup> {
+  const shell = spawnIn(lab, { argv: ["sh", "-c", RUN_AS_ANOTHER_LED], isDetached: true });
+  const written = await Promise.race([
+    linesUntil(shell, (lines) => startedPid(lines) !== undefined),
+    Bun.sleep(SETTLE_MS).then((): readonly string[] => []),
+  ]);
+  await shell.exited;
+  const pid = startedPid(written);
+  if (pid === undefined) {
+    lab.signals.signalGroup({ pgid: shell.pid, leader: { kind: "child", isReaped: true } }, "SIGKILL");
+    throw new Error("sudo never ran its command");
+  }
+  return { pgid: shell.pid, member: memberIn(lab, pid) };
 }
 
 /** Ends every member by its life, then every child; a member already ended is sent nothing. */
@@ -172,9 +214,9 @@ export function createRealSignalWorld(
     reaped: (): Promise<number> => reapedIn(lab),
     zombie: (): Promise<ExactProcess> => zombieIn(lab),
     zombieLed: (): Promise<LeftGroup> => zombieLedIn(lab),
-    reapedLed: (): Promise<LeftGroup> => reapedLedIn(lab, REAPED_LED),
+    reapedLed: (): Promise<LeftGroup> => reapedLedIn(lab),
     canRunAsAnother: canSudoHere(),
-    runAsAnotherLed: (): Promise<LeftGroup> => reapedLedIn(lab, RUN_AS_ANOTHER_LED),
+    runAsAnotherLed: (): Promise<LeftGroup> => runAsAnotherLedIn(lab),
     foreign: (): ExactProcess => {
       const { pid, start } = known(facts.identity(INIT_PID));
       return { pid, start };
