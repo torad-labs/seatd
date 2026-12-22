@@ -19,6 +19,7 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 
 const POLL_MS = 20;
 const LONG_POLL_MS = 60_000;
+const SHORT_FULL_WAIT_MS = 40;
 const SETTLE_MS = 60;
 const SLEEP_MS = 20;
 const READ_STEP = 7;
@@ -184,6 +185,7 @@ test("a read agy cut short is delivered whole from the full transcript, and as c
   const steps: WakeupTranscriptStep[] = [];
   const watcher = createWakeupWatchPort(createTranslatorAgyState(root, "session"), {
     pollMs: LONG_POLL_MS,
+    fullWaitMs: SHORT_FULL_WAIT_MS,
   }).watch({
     agySessionId: "conv-cut",
     onStep: (step: WakeupTranscriptStep): void => {
@@ -238,6 +240,47 @@ test("delivers timestamped GENERIC DONE spawn and [Message] in one turn-end chun
       { kind: "tool_result", status: "DONE", subagentConversationId: id },
       { kind: "wakeup_message", sender: id, status: "completed", summary: "Subagent finished" },
     ]);
+  } finally {
+    watcher.stop();
+    await removeTempDir(root);
+  }
+});
+
+test("a cut read whose full transcript line flushes after transcript.jsonl wakes the watch is still delivered whole", async () => {
+  const root = `/tmp/seatd-wakeup-lag-${crypto.randomUUID()}`;
+  const logs = `${fixtureBrainOf(root)}/conv-lag/.system_generated/logs`;
+  const base = `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Initial" })}\n`;
+  await Bun.write(`${logs}/transcript.jsonl`, base);
+  const whole = `<USER_REQUEST>\n${"A long brief. ".repeat(LONG_BRIEF_SENTENCES)}\n</USER_REQUEST>`;
+  const cut = "<USER_REQUEST>\nA long brief. A lo…";
+  const driven = drivenWatchOf(root);
+  let tailReads = 0;
+  const agy = {
+    ...driven.agy,
+    readFullTranscriptTail: async (
+      ...args: Parameters<typeof driven.agy.readFullTranscriptTail>
+    ): ReturnType<typeof driven.agy.readFullTranscriptTail> => {
+      tailReads += 1;
+      const slice = await driven.agy.readFullTranscriptTail(...args);
+      if (tailReads === 1) {
+        await Bun.write(`${logs}/transcript_full.jsonl`, readLine({ stepIndex: READ_STEP, content: whole }));
+      }
+      return slice;
+    },
+  };
+  const steps: WakeupTranscriptStep[] = [];
+  const watcher = createWakeupWatchPort(agy, { pollMs: LONG_POLL_MS }).watch({
+    agySessionId: "conv-lag",
+    onStep: steps.push.bind(steps),
+  });
+  try {
+    await watcher.resumeFromEnd();
+    await appendTo(`${logs}/transcript.jsonl`, readLine({ stepIndex: READ_STEP, content: cut, isCut: true }));
+    driven.raise();
+    await waitUntil(() => steps.length === 1, "the cut read resolved from full transcript", {
+      pollMs: SLEEP_MS,
+    });
+    expect(steps).toEqual([{ kind: "user_input", stepIndex: READ_STEP, content: whole, isTruncated: false }]);
   } finally {
     watcher.stop();
     await removeTempDir(root);

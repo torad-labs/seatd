@@ -1,12 +1,8 @@
 import type { AgyState, TranscriptWatch } from "../adapters/agy-state/agy-state.adapter.ts";
 import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
-import { fullStepContentOf } from "./acp-transcript-full.policy.ts";
-import {
-  fullCheckpointSummaryOf,
-  isChatQuestionStep,
-  parseWakeupStepsFromChunk,
-} from "./acp-wakeup.policy.ts";
+import { isChatQuestionStep, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import { DEFAULT_FULL_WAIT_MS, type FullStepReader, resolveWholeStep } from "./acp-wakeup-full.adapter.ts";
 
 /*
  * Event-driven transcript watcher for an active `agy` session's reactive background wakeups: watches the
@@ -21,12 +17,12 @@ import {
 
 const FALLBACK_POLL_MS = 2000;
 const NEWLINE_BYTE = 0x0a;
-const FULL_TRANSCRIPT_TAIL_BYTES = 4_194_304;
 const decoder = new TextDecoder();
 
 interface WakeupWatchState {
   readonly agy: AgyState;
   readonly sessionId: string;
+  readonly fullReader: FullStepReader;
   onStep(step: WakeupTranscriptStep): void;
   fsWatcher: TranscriptWatch | undefined;
   lastIno: number | undefined;
@@ -67,52 +63,6 @@ function isKeptAfterTurn(step: WakeupTranscriptStep): boolean {
   }
   const isBg = step.status === "RUNNING" && step.backgroundTaskId !== undefined;
   return isBg || step.subagentConversationId !== undefined || isChatQuestionStep(step);
-}
-
-function wholeOf(step: WakeupTranscriptStep, fullTail: string): WakeupTranscriptStep {
-  if (step.stepIndex === undefined) {
-    return step;
-  }
-  if (step.kind === "checkpoint") {
-    const summary = fullCheckpointSummaryOf(fullTail, step.stepIndex);
-    if (summary !== undefined) {
-      return { ...step, summary, isTruncated: false };
-    }
-  } else if (step.kind === "user_input") {
-    const content = fullStepContentOf(fullTail, { kind: "USER_INPUT", stepIndex: step.stepIndex });
-    if (content !== undefined) {
-      return { ...step, content, isTruncated: false };
-    }
-  } else if (step.kind === "tool_result" && isChatQuestionStep(step)) {
-    const content = fullStepContentOf(fullTail, { kind: "GENERIC", stepIndex: step.stepIndex });
-    if (content !== undefined) {
-      return { ...step, content, isTruncated: false };
-    }
-  }
-  return step;
-}
-
-async function wholeStepOf(
-  state: WakeupWatchState,
-  step: WakeupTranscriptStep,
-): Promise<WakeupTranscriptStep> {
-  const isCut =
-    (step.kind === "checkpoint" ||
-      step.kind === "user_input" ||
-      (step.kind === "tool_result" && isChatQuestionStep(step))) &&
-    step.isTruncated === true;
-  if (!isCut) {
-    return step;
-  }
-  try {
-    const slice = await state.agy.readFullTranscriptTail(state.sessionId, FULL_TRANSCRIPT_TAIL_BYTES);
-    if (slice !== undefined) {
-      return wholeOf(step, decoder.decode(slice.bytes));
-    }
-  } catch (error: unknown) {
-    logWatchError(state.sessionId, "could not read full transcript tail", error);
-  }
-  return step;
 }
 
 function hasFileReplacedOrTruncated(
@@ -178,7 +128,9 @@ async function readAndEmit(
     const read = parseWakeupStepsFromChunk(decoder.decode(slice.bytes.subarray(0, lastNewline))).filter(
       (candidate) => !isAfterTurn || isKeptAfterTurn(candidate),
     );
-    for (const step of await Promise.all(read.map((candidate) => wholeStepOf(state, candidate)))) {
+    for (const step of await Promise.all(
+      read.map((candidate) => resolveWholeStep(state.fullReader, candidate)),
+    )) {
       if (state.isStopped) {
         return;
       }
@@ -249,8 +201,14 @@ const NOOP_WATCHER: WakeupWatcher = {
   stop: (): void => undefined,
 };
 
-function createWakeupWatchPort(agy: AgyState, options?: { readonly pollMs?: number }): WakeupWatchPort {
+interface WakeupWatchOptions {
+  readonly pollMs?: number;
+  readonly fullWaitMs?: number;
+}
+
+function createWakeupWatchPort(agy: AgyState, options?: WakeupWatchOptions): WakeupWatchPort {
   const pollMs = options?.pollMs ?? FALLBACK_POLL_MS;
+  const fullWaitMs = options?.fullWaitMs ?? DEFAULT_FULL_WAIT_MS;
   return {
     watch: (input: WatchInput): WakeupWatcher => {
       if (!agy.canRead || input.agySessionId.length === 0) {
@@ -259,6 +217,14 @@ function createWakeupWatchPort(agy: AgyState, options?: { readonly pollMs?: numb
       const state: WakeupWatchState = {
         agy,
         sessionId: input.agySessionId,
+        fullReader: {
+          agy,
+          sessionId: input.agySessionId,
+          fullWaitMs,
+          isStopped: (): boolean => state.isStopped,
+          onError: (error: unknown): void =>
+            logWatchError(input.agySessionId, "could not read full transcript tail", error),
+        },
         onStep: input.onStep,
         fsWatcher: undefined,
         lastIno: undefined,
