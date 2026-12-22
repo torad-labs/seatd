@@ -1,3 +1,4 @@
+import { MANAGED_LAUNCH_GROUP_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { prepareAttemptFile, sealDatabaseFile } from "#adapters/host-files/database-files.adapter.ts";
 import { createExecutableLookup } from "#adapters/host-files/executable-lookup.adapter.ts";
 import { managedFiles, ownerToken } from "#adapters/host-files/managed-pipe.adapter.ts";
@@ -78,8 +79,13 @@ function compiledExtensions(
           base.logger.warn("process events were lost, and what runs was read again", { reason }),
         ),
     });
+  // No verb of its own: `managed` reads it. The hello's list grows only at its end, so it is not among managed's.
+  const managedGroups = (): VerbExtension => ({
+    capabilities: [MANAGED_LAUNCH_GROUP_CAPABILITY],
+    verbs: new Map(),
+  });
   return {
-    verbs: [signals, management, attempts, managed, processes],
+    verbs: [signals, management, attempts, managed, processes, managedGroups],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }

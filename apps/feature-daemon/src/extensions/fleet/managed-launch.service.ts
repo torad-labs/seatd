@@ -4,7 +4,7 @@ import { formatSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
 import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
-import { endingTerminal, endTerminal } from "./managed-terminal.service.ts";
+import { endingTerminal, endTerminal, hasTerminal } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 function failureName(error: unknown): string {
@@ -87,16 +87,19 @@ function controlledLaunch(deps: ManagedDeps, store: TaskStore, record: Registrat
   };
 }
 async function start(deps: ManagedDeps, store: TaskStore, asked: Registration): Promise<Registration> {
-  const problem = await deps.io.launcherProblem();
-  if (problem !== undefined) {
-    return status(store, asked, "failed", problem);
-  }
   const adapter = deps.io.adapterOf(asked);
   if (adapter === undefined) {
     const [program] = asked.request.template.argv;
     return status(store, asked, "failed", `no harness profile names a pipeAdapter for ${program}`);
   }
   const record = { ...asked, adapter };
+  // The launcher's scope is this daemon's to place. A terminal beside it is a seat the launcher asks for itself.
+  const problem = await deps.io.launcherProblem({
+    hasGroupedTerminal: record.request.group !== undefined && hasTerminal(record),
+  });
+  if (problem !== undefined) {
+    return status(store, record, "failed", problem);
+  }
   try {
     deps.io.prepare(record);
   } catch (error) {

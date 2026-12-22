@@ -161,23 +161,26 @@ function sessionVerbsOf(connection: SeatdConnection): SessionVerbs {
           ),
         );
       }
-      return connection.sendVerb(
-        "spawn",
-        argsOf({
-          seat: request.seat,
-          provider: request.provider,
-          workDir: request.workDir,
-          episodeLabel: request.episodeLabel,
-          extraArgs: request.extraArgs,
-          argv: request.argv,
-          env: request.env,
-          model: request.model,
-          policyLineage: request.policyLineage,
-          labels: request.labels,
-          kind: request.kind,
-          ephemeral: request.isEphemeral,
-          tags: request.tags,
-        }),
+      return whenLaunchRead({ connection, group: request.group }, () =>
+        connection.sendVerb(
+          "spawn",
+          argsOf({
+            seat: request.seat,
+            provider: request.provider,
+            workDir: request.workDir,
+            episodeLabel: request.episodeLabel,
+            extraArgs: request.extraArgs,
+            argv: request.argv,
+            env: request.env,
+            model: request.model,
+            policyLineage: request.policyLineage,
+            labels: request.labels,
+            kind: request.kind,
+            ephemeral: request.isEphemeral,
+            tags: request.tags,
+            group: request.group,
+          }),
+        ),
       );
     },
     kill(seat: string, episodeLabel?: string): Reply<KillResult> {

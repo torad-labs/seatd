@@ -34,6 +34,35 @@ does not offer managed sessions the launch fails with that as its `reason`, and
 `seatd doctor` warns of it. A session that ends early has the launcher's own
 last words in `reason`; they are kept beside its directory in `DIRECTORY.stderr`.
 
+## Groups
+
+A launch may name the [seat group](deployment.md#cgroup-limits-and-seat-groups) its session runs in, beside
+its `template`:
+
+```ts
+await client.groupSet("batch", { memoryMax: "16G", cpuQuota: "400%" });
+await managed(client, { op: "launch", launchKey, session, seat, group: "batch", template });
+```
+
+`managed-launch-group-v1` in the hello says that the daemon reads `group` here (`MANAGED_LAUNCH_GROUP_CAPABILITY`).
+`seat-groups` does not: it is about `spawn`, `declare` and `start`, and daemons listed it before a managed launch could
+name a group. The client sends no launch with a group to a daemon that does not list the first, and such a daemon refuses
+the field itself, so a session never starts outside the group its caller named.
+
+* On Linux the launcher's scope starts in the group's slice, `app-seatd-GROUP.slice`, with the program and all it
+  starts, under the group's caps and the scope's own. It stays there when another daemon adopts the session. A launch
+  without a group runs directly in `app.slice`, under its scope's caps alone.
+* The group belongs to the frozen request, and the receipt repeats it. The same key with another group, or with
+  none, is a `launch key conflict`. A name that is not a group's is refused as `MALFORMED` before anything is reserved.
+* The terminal of a [terminal session](#terminal-sessions) is a seat of its own, which `seatd-pipe` starts in the
+  same group. With a `seatd-pipe` too old to do that, such a launch fails and says so.
+* Naming a group sets no cap. A group nobody has capped with `groupSet` has none.
+* On macOS, and on Linux without a systemd user manager under `SEATD_ALLOW_UNCAPPED=1`, sessions keep their session
+  containment. The launch takes the group and `groupStatus` lists the session in it with what it uses, but the group
+  limits nothing: `groupSet` is refused there with the reason.
+
+## Launches, work and delivery
+
 * Retry **the same request** or send `{op:"inspect", launchKey}`. Keys cannot
   be reused with new arguments. The daemon commits the reservation before
   spawn. It either proves the original launcher by PID, scope and episode

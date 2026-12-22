@@ -94,6 +94,11 @@ export interface SpawnRequest {
   readonly isEphemeral?: boolean;
   /** Bounded key/value metadata tags, behind `seat-classification`. */
   readonly tags?: Readonly<Record<string, string>>;
+  /**
+   * The group whose slice the seat runs in, behind `seat-groups`. Sent to a daemon that does not list it, the call is
+   * refused here, since it would start the seat outside the group.
+   */
+  readonly group?: string;
 }
 
 export interface WriteRequest {

@@ -361,7 +361,8 @@ tries again. `seatd-holder.service` is started before it and changes the root as
   awake.
 - **Caps are measured, not held.** macOS has no per-user process grouping like cgroups, so memory, CPU and task
   use are measured but not limited. A spawn's `limits` and `seatd groupSet` are refused, and `seatUsage` labels CPU
-  `CPU (LIVE)`. Leave `SEATD_ALLOW_UNCAPPED` unset.
+  `CPU (LIVE)`. A seat or a managed session may still name a group, which `groupStatus` then reads. Leave
+  `SEATD_ALLOW_UNCAPPED` unset.
 
 ## Restart, crash and reboot behavior
 
@@ -712,7 +713,8 @@ A spawn's own `limits` may ask for less than these caps, never more. The daemon 
 `DBUS_SESSION_BUS_ADDRESS` to capped seats itself; a caller can't set them.
 
 **Seat groups** are systemd user slices that hold several seats under shared caps. Put a seat in a group with
-`--group` on `seat`, `seatd declare` or `seatd start`, or `group` in a JSON `spawn`. Then cap the group:
+`--group` on `seat`, `seatd declare` or `seatd start`, or `group` in a JSON `spawn` or a
+[managed launch](managed-pipes.md#groups). Then cap the group:
 
 ```sh
 seatd groupSet batch --memory-max 16G --cpu-quota 400% --tasks-max 2000

@@ -218,7 +218,8 @@ function managedFiles(options: {
     root,
     start: (record: Registration, spec: ProcessSpec) => start(record, spec, { ...options, root, launcher }),
     adapterOf: (record: Registration): string | undefined => adapterOf(record, options.profileAdapter),
-    launcherProblem: () => launcherProblem(launcher),
+    launcherProblem: (session: Parameters<ManagedIo["launcherProblem"]>[0]) =>
+      launcherProblem(launcher, session),
     lastWords,
     prepare,
     registration,

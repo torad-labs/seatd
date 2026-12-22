@@ -10,6 +10,7 @@ import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { parseSeatGroup } from "#kernel/seat-group.ts";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
 import type { ExtensionCall, VerbExtension } from "#server/verb-extension.port.ts";
 import { isManager } from "./fleet-access.policy.ts";
@@ -210,6 +211,16 @@ async function metered(
   }
   return result;
 }
+/** Why a launch's group is not one, said before anything is reserved for the launch. */
+function groupProblem(request: ManagedRequest): string | undefined {
+  if (request.op !== "launch" || request.group === undefined) {
+    return;
+  }
+  const group = parseSeatGroup(request.group);
+  if (!group.ok) {
+    return group.error;
+  }
+}
 function createManaged(deps: ManagedDeps): ManagedService {
   const ensure = openings(deps);
   const usage = createManagedUsage(deps);
@@ -256,6 +267,10 @@ function createManaged(deps: ManagedDeps): ManagedService {
             const parsed = parseManagedRequest(args);
             if (!parsed.ok) {
               return err(parsed.error.reason);
+            }
+            const problem = groupProblem(parsed.value);
+            if (problem !== undefined) {
+              return err(problem);
             }
             return ok({ wait: (caller: Principal) => run(caller, parsed.value) });
           },
