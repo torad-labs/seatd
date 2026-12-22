@@ -1,0 +1,149 @@
+import type { FactHead, InteractionFact } from "./acp-interaction.types.ts";
+import type { JsonRecord } from "./acp-json.types.ts";
+import type { TrackedTaskKind } from "./acp-task.types.ts";
+
+/*
+ * The work of a session beside who said what to whom (`acp-interaction.types.ts`): what `agy` says as it says it, the
+ * tools it calls, the tasks it leaves running and what a turn used. The drawer tells it (`TurnOutput`) at the places
+ * it decides, and the same trace numbers it in the same order.
+ */
+
+/** A piece of what `agy` wrote in its open turn, as it came. */
+interface SaidFact extends FactHead {
+  readonly kind: "said";
+  readonly status: "text" | "thinking";
+  readonly turn: string;
+  readonly text: string;
+}
+
+interface ToolStartedFact extends FactHead {
+  readonly kind: "tool";
+  readonly status: "started";
+  /**
+   * The invocation's own id, on every connection of the session: `agy` may use its id for a call again, and this one
+   * is never used twice.
+   */
+  readonly call: string;
+  readonly turn: string;
+  readonly tool: string;
+  readonly title: string | undefined;
+  readonly input: JsonRecord;
+}
+
+interface ToolEndedFact extends FactHead {
+  readonly kind: "tool";
+  readonly status: "ended";
+  readonly call: string;
+  readonly turn: string;
+  /** `lost` when its turn ended first, or its connection did. */
+  readonly outcome: "ok" | "error" | "lost";
+  readonly output: string | undefined;
+}
+
+/** Work that runs on beside the turns: a subagent, or a command or schedule `agy` no longer waits for. */
+interface TaskStartedFact extends FactHead {
+  readonly kind: "task";
+  readonly status: "started";
+  readonly task: string;
+  readonly work: TrackedTaskKind;
+  readonly title: string;
+  /** The turn open when it was let go; none between turns. */
+  readonly turn: string | undefined;
+}
+
+interface TaskEndedFact extends FactHead {
+  readonly kind: "task";
+  readonly status: "ended";
+  readonly task: string;
+  /** `unreported` when it no longer runs and nothing said how it ended. */
+  readonly outcome: TaskOutcomeTold;
+  readonly summary: string | undefined;
+}
+
+type TaskOutcomeTold = "completed" | "failed" | "stopped" | "unreported";
+
+/**
+ * What a turn that has ended used, and what went wrong in it. It follows the turn's end, as it is read after it, and
+ * comes before the next message is given to `agy` on that connection and before its next turn. A turn whose message
+ * is given again, and one its connection was let go of in, may have none.
+ */
+interface TurnUsedFact extends FactHead {
+  readonly kind: "used";
+  readonly status: "turn";
+  readonly turn: string;
+  readonly model: string;
+  /** How much context the model has. */
+  readonly window: number;
+  readonly tokens: TokenCounts;
+  /** All the tokens the turn was billed, when `agy` said. The counts by kind may be of its last step alone. */
+  readonly billed: number | undefined;
+  readonly context: number | undefined;
+  readonly durationMs: number;
+  readonly error: string | undefined;
+}
+
+interface TokenCounts {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWritten: number;
+}
+
+type WorkFact = SaidFact | ToolStartedFact | ToolEndedFact | TaskStartedFact | TaskEndedFact | TurnUsedFact;
+
+type SessionFact = InteractionFact | WorkFact;
+
+/** Where the trace's facts go: the edge that keeps or shows them. The trace itself writes nowhere. */
+type InteractionObserver = (fact: SessionFact) => void;
+
+interface RunningTask {
+  readonly task: string;
+  readonly work: TrackedTaskKind;
+  readonly title: string;
+}
+
+interface TaskEnding {
+  readonly task: string;
+  readonly outcome: TaskOutcomeTold;
+  readonly summary: string;
+}
+
+/** What the drawer drew of a turn, and of the work beside it. */
+type TurnOutput =
+  | { readonly kind: "text" | "thinking"; readonly text: string }
+  /** A tool call begins: the turn's text before it was progress and not its reply. */
+  | { readonly kind: "call" }
+  | {
+      readonly kind: "tool";
+      readonly call: string;
+      readonly tool: string;
+      readonly title: string | undefined;
+      readonly input: JsonRecord;
+    }
+  | {
+      readonly kind: "tool-result";
+      readonly call: string;
+      readonly text: string;
+      readonly isError: boolean;
+    }
+  /** Every task running now. */
+  | { readonly kind: "tasks"; readonly running: readonly RunningTask[] }
+  | ({ readonly kind: "task-end" } & TaskEnding)
+  | ({ readonly kind: "used" } & Omit<TurnUsedFact, keyof FactHead | "kind" | "status" | "turn">);
+
+export type {
+  InteractionObserver,
+  RunningTask,
+  SaidFact,
+  SessionFact,
+  TaskEndedFact,
+  TaskEnding,
+  TaskOutcomeTold,
+  TaskStartedFact,
+  TokenCounts,
+  ToolEndedFact,
+  ToolStartedFact,
+  TurnOutput,
+  TurnUsedFact,
+  WorkFact,
+};

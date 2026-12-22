@@ -82,7 +82,7 @@ interface MadeFrame {
 
 /** Writes a frame, then publishes it. */
 function commitFrame(store: LiveJournalStore, { frame, bytes }: MadeFrame): WriteFailure | undefined {
-  const failure = store.options.failAppend?.() ?? writeFrameBytes(store, bytes, frame.kind);
+  const failure = store.options.failAppend?.() ?? writeFrameBytes(store, bytes, frame);
   if (failure === undefined) {
     store.frames.committed(frame, bytes.byteLength);
     noteFrame(store, frame, bytes.byteLength);

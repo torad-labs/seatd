@@ -1,7 +1,7 @@
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { CheckpointStep } from "./acp-compaction.types.ts";
 import type { DeliveryEdges } from "./acp-delivery.types.ts";
-import type { InteractionObserver } from "./acp-interaction.types.ts";
+import type { InteractionObserver } from "./acp-interaction-work.types.ts";
 import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";

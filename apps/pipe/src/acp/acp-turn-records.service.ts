@@ -2,7 +2,7 @@ import type { JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState, QueueOperationRecord } from "./acp-turn-drawer.types.ts";
-import { queueRawTranscriptLine, queueTranscript } from "./acp-turn-stream.service.ts";
+import { queueRawTranscriptLine, queueTranscript } from "./acp-turn-transcript.service.ts";
 
 /*
  * What the turn drawer writes to the Claude transcript of the messages it is given: a user's line, and the queue

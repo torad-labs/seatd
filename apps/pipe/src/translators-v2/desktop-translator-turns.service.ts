@@ -3,14 +3,17 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import { commandLifecycleFrame } from "../acp/acp-command-lifecycle.policy.ts";
 import { sessionStateFrame } from "./desktop-translator.policy.ts";
-import type { DesktopHost } from "./desktop-translator.types.ts";
+import type { DesktopHost, OpenTurn } from "./desktop-translator.types.ts";
+import { closeLive } from "./desktop-translator-live.service.ts";
 import type { OwedMessage } from "./desktop-translator-messages.service.ts";
 import {
   assistantTextFrame,
+  turnEndingOf,
   turnResultFrame,
   unrunMessageFrame,
   userEchoFrame,
 } from "./desktop-translator-turn.policy.ts";
+import { usedFieldsOf } from "./desktop-translator-usage.service.ts";
 import { framedWire } from "./translator-wire.policy.ts";
 
 /* The turns of a session and the messages in them, as Desktop is told of them. */
@@ -33,6 +36,14 @@ function lifecycleOf(host: DesktopHost, message: OwedMessage, state: "queued" | 
   return [framedWire(commandLifecycleFrame(host.sessionId, { uuid: message.uuid, state }))];
 }
 
+function unrunWords(status: string, reason: unknown): string {
+  const words = `The message was ${status} before a turn ran it`;
+  if (isName(reason)) {
+    return `${words}: ${reason}`;
+  }
+  return `${words}.`;
+}
+
 /** Answers a message that went no further as one no turn ran, unless it was answered or a turn has it. */
 function unrunMessage(host: DesktopHost, uuid: string, error: string): string[] {
   if (!host.messages.settle(uuid)) {
@@ -46,6 +57,10 @@ function takenIn(host: DesktopHost, message: OwedMessage, turn: string | undefin
   const { activeTurn } = host;
   const has = turn ?? activeTurn?.turn;
   const frames = echoOf(host, message);
+  if (frames.length > 0) {
+    // What the model wrote before it read this message ends there.
+    frames.unshift(...closeLive(host, "pause_turn"));
+  }
   if (has !== undefined) {
     host.messages.enter(message.uuid, has);
     if (has !== activeTurn?.turn) {
@@ -56,6 +71,10 @@ function takenIn(host: DesktopHost, message: OwedMessage, turn: string | undefin
 }
 
 function handleInputFact(host: DesktopHost, { input, status, turn, reason }: Payload<"input">): string[] {
+  const { activeTurn } = host;
+  if (status === "absorbed" && activeTurn !== undefined && activeTurn.turn === (turn ?? activeTurn.turn)) {
+    activeTurn.spokenBefore = activeTurn.spoken.length;
+  }
   const message = host.messages.get(input);
   if (message === undefined) {
     return [];
@@ -85,7 +104,7 @@ function handleInputFact(host: DesktopHost, { input, status, turn, reason }: Pay
         }
         return [];
       }
-      return unrunMessage(host, input, `The message was ${status} before a turn ran it.`);
+      return unrunMessage(host, input, unrunWords(status, reason));
     default:
       return [];
   }
@@ -106,6 +125,25 @@ function saidIn({
   return "";
 }
 
+/**
+ * Whether Desktop was shown `said` while the model wrote it. A reply is the last the model wrote. With nothing written
+ * since it took a message in, it is told what it was before that message, or what no one was shown: all of the words
+ * before, or a reply to the message. A stopped turn's words are all it wrote.
+ */
+function isShown(
+  said: string,
+  status: Payload<"turnEnded">["status"],
+  { spoken, spokenBefore }: Pick<OpenTurn, "spoken" | "spokenBefore">,
+): boolean {
+  if (status === "interrupted") {
+    return spoken.length > 0;
+  }
+  if (spokenBefore > 0 && spoken.slice(spokenBefore).trim().length === 0) {
+    return spoken.trim() === said.trim();
+  }
+  return spoken.trimEnd().endsWith(said.trim());
+}
+
 /** Ends the open turn, answering the message that opened it if that is still owed an answer. */
 function endOpenTurn(
   host: DesktopHost,
@@ -115,17 +153,19 @@ function endOpenTurn(
   if (activeTurn === undefined) {
     return [];
   }
-  const { turn, opener, isToolCut, refusal } = activeTurn;
+  const { turn, opener, isToolCut, refusal, use } = activeTurn;
   const isGivenBack = end.status === "requeued" || host.messages.get(opener)?.isGivenBack === true;
   if (end.status === "requeued") {
     host.messages.giveBack(opener);
   }
   const isOwed = host.messages.endTurn(turn, opener);
   host.activeTurn = undefined;
+  host.lastUse = use;
   host.openCalls.clear();
-  const frames: string[] = [];
+  const ending = turnEndingOf({ ...end, detail: end.detail ?? refusal, isToolCut });
+  const frames = closeLive(host, ending.stopReason ?? "end_turn");
   const said = saidIn(end);
-  if (said.length > 0) {
+  if (said.length > 0 && !isShown(said, end.status, activeTurn)) {
     frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid(), model: host.model }));
   }
   let userMessageUuid: string | undefined;
@@ -139,10 +179,8 @@ function endOpenTurn(
         sessionId: host.sessionId,
         uuid: host.nextUuid(),
         userMessageUuid,
-        ...end,
-        detail: end.detail ?? refusal,
-        isToolCut,
-        tokens: host.tokens,
+        ending,
+        used: usedFieldsOf(use),
         spendUsd: host.spendUsd,
         contextTokens: host.contextTokens,
       }),
@@ -153,7 +191,11 @@ function endOpenTurn(
   return frames;
 }
 
-function handleTurnOpenedFact(host: DesktopHost, { turn, opener }: Payload<"turnOpened">): string[] {
+function handleTurnOpenedFact(
+  host: DesktopHost,
+  { id: fact, payload }: Extract<CoreFact, { readonly name: "turnOpened" }>,
+): string[] {
+  const { turn, opener } = payload;
   if (host.activeTurn?.turn === turn) {
     return [];
   }
@@ -162,7 +204,17 @@ function handleTurnOpenedFact(host: DesktopHost, { turn, opener }: Payload<"turn
     reply: null,
     detail: "the program opened another turn before it ended this one",
   });
-  host.activeTurn = { turn, opener, isInterrupted: false, isToolCut: false, refusal: undefined };
+  host.activeTurn = {
+    turn,
+    opener,
+    fact,
+    use: { model: undefined, counts: undefined, window: undefined, tokens: undefined, durationMs: undefined },
+    spoken: "",
+    spokenBefore: 0,
+    isInterrupted: false,
+    isToolCut: false,
+    refusal: undefined,
+  };
   const running = sessionStateFrame(host.sessionId, "running", { uuid: host.nextUuid() });
   const message = host.messages.get(opener);
   if (message === undefined) {

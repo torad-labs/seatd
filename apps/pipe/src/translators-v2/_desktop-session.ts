@@ -1,4 +1,4 @@
-import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterCatalog, AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { DESKTOP_FULL_CATALOG, factEvent, makeFact, parseFrames } from "./_translator-test-fixtures.ts";
 import { desktopTranslator } from "./desktop-translator.service.ts";
 import type { TranslatorSession } from "./pipe-translator.port.ts";
@@ -8,14 +8,19 @@ import { openTranslator } from "./pipe-translator.service.ts";
 
 const TURN = "1:t1";
 const RUNNING: Fields = { turn: TURN, opener: "u-1" };
+/** A program that tells what its model writes as it writes it. */
+const LIVE_CATALOG: AdapterCatalog = {
+  ...DESKTOP_FULL_CATALOG,
+  facts: { ...DESKTOP_FULL_CATALOG.facts, said: { type: "object" } },
+};
 
-async function openDesktop(): Promise<TranslatorSession> {
+async function openDesktop(catalog: AdapterCatalog = DESKTOP_FULL_CATALOG): Promise<TranslatorSession> {
   const opened = await openTranslator(desktopTranslator({ model: "gem-4-neon" }), {
     source: "pipe:endings",
     sessionId: "endings",
     actor: "desktop",
     generation: 1,
-    catalog: DESKTOP_FULL_CATALOG,
+    catalog,
   });
   if (!opened.ok) {
     throw new Error(opened.negotiation.reason);
@@ -44,4 +49,4 @@ function turnEnded(more: Fields): AdapterFact {
   return makeFact("end", "turnEnded", { payload });
 }
 
-export { asked, openDesktop, RUNNING, TURN, told, turnEnded, user };
+export { asked, LIVE_CATALOG, openDesktop, RUNNING, TURN, told, turnEnded, user };

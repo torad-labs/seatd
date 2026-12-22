@@ -2,13 +2,22 @@ import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-cata
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { TERMINAL_ADAPTER, terminalAdapter } from "../terminal/terminal-adapter.service.ts";
 import { createAcpAdapter } from "./acp/acp-adapter.service.ts";
-import { isBridged } from "./bridged-program.policy.ts";
+import { agyAdapter } from "./agy/agy-adapter.service.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
 import { declarativeAdapter } from "./declarative-adapter.service.ts";
 import { executableAdapter } from "./executable-adapter.adapter.ts";
 import { timeoutOf } from "./helper-timeout.policy.ts";
 import { jsonlAdapter } from "./jsonl-adapter.service.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
+
+/** The adapters a profile may give by name alone. */
+const NAMED: ReadonlyMap<unknown, (owner: string) => PipeAdapter> = new Map([
+  ["agy", agyAdapter],
+  ["claude-stream", (owner: string): PipeAdapter => claudeStreamAdapter(owner, "claude-stream")],
+  ["codex", (owner: string): PipeAdapter => claudeStreamAdapter(owner, "codex")],
+  [TERMINAL_ADAPTER, terminalAdapter],
+  ["acp", (owner: string): PipeAdapter => createAcpAdapter({ owner, cwd: process.cwd() })],
+]);
 
 /** The adapter a launch profile names, opened for `owner`; none for `raw`. */
 async function openAdapter(
@@ -19,14 +28,9 @@ async function openAdapter(
   if (spec === undefined || spec === null || spec === "raw") {
     return undefined;
   }
-  if (spec === "claude-stream" || isBridged(spec)) {
-    return claudeStreamAdapter(owner, spec);
-  }
-  if (spec === TERMINAL_ADAPTER) {
-    return terminalAdapter(owner);
-  }
-  if (spec === "acp") {
-    return createAcpAdapter({ owner, cwd: process.cwd() });
+  const named = NAMED.get(spec);
+  if (named !== undefined) {
+    return named(owner);
   }
   if (!isObject(spec)) {
     throw new Error(`no adapter is named ${String(spec)}`);

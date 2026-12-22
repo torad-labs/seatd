@@ -15,7 +15,14 @@ import {
   noticeFrame,
   parseDesktopClear,
 } from "./desktop-translator.policy.ts";
-import type { DesktopHost, OpenPromptCard, OpenTurn, PendingControl } from "./desktop-translator.types.ts";
+import type {
+  DesktopHost,
+  LiveMessage,
+  OpenPromptCard,
+  OpenTurn,
+  PendingControl,
+  TurnUse,
+} from "./desktop-translator.types.ts";
 import { handleDesktopControlResponse, handlePromptFact } from "./desktop-translator-cards.service.ts";
 import { handleDesktopControlRequest } from "./desktop-translator-controls.service.ts";
 import { handleDesktopCoreFact } from "./desktop-translator-facts.service.ts";
@@ -37,7 +44,16 @@ const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
   requiredInterfaces: ["conversation@1"],
   optionalInterfaces: ["prompt@1", "task@1", "tool@1", "usage@1", "drain@1"],
   requiredActions: ["input"],
-  optionalActions: ["interrupt", "permission", "question", "set_model", "set_effort", "clear", "stop_task"],
+  optionalActions: [
+    "interrupt",
+    "permission",
+    "question",
+    "set_model",
+    "set_effort",
+    "set_mode",
+    "clear",
+    "stop_task",
+  ],
 };
 
 interface DesktopTranslatorOptions {
@@ -69,19 +85,20 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   readonly openCards = new Map<string, OpenPromptCard>();
   readonly tasks = new Map<string, DesktopTaskRecord>();
   readonly pendingControls = new Map<string, PendingControl>();
-  tokens = 0;
   spendUsd = 0;
   contextTokens: number | undefined;
+  contextWindow: number | undefined;
+  lastUse: TurnUse | undefined;
+  now = 0;
+  live: LiveMessage | undefined;
+  thinkingBeatAt: number | undefined;
 
   constructor(options: DesktopTranslatorOptions = {}) {
     this.options = options;
     this.model = options.model ?? "default";
     this.effort = options.effort;
     this.permissionMode = options.permissionMode ?? "default";
-  }
-
-  get contextWindow(): number | undefined {
-    return this.options.contextWindow;
+    this.contextWindow = options.contextWindow;
   }
 
   nextUuid(): string {
@@ -198,6 +215,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
       return emptyTranslatorOutput();
     }
     const { fact } = event;
+    this.now = event.at;
     if (fact.name === "promptOpened" || fact.name === "promptSettled") {
       return handlePromptFact(this, fact);
     }

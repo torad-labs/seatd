@@ -1,6 +1,6 @@
 import type { AcpConnection, AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { systemInitFrame } from "./acp-frames.policy.ts";
-import type { TurnOutput } from "./acp-interaction.types.ts";
+import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenSessionOptions } from "./acp-open.types.ts";

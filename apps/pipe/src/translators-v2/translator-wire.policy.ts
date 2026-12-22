@@ -1,8 +1,9 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { isControlKind } from "@seatd/protocol/pipe-actions";
-import type { PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
+import type { ActionReceipt, PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 
 /** What a pipe calls an answer that an adapter names by what it answers. */
@@ -128,6 +129,16 @@ function buildTranslatorAction(options: ActionBuildOptions): TranslatorAction {
   };
 }
 
+/** Why an action went no further, in the program's own words when it gave any. */
+function refusalOf(receipt: Pick<ActionReceipt, "outcome" | "reason" | "detail" | "failure">): string {
+  const { detail, failure, reason, outcome } = receipt;
+  let words: string | undefined;
+  if (failure !== undefined && "words" in failure) {
+    ({ words } = failure);
+  }
+  return [detail, words, reason].find(isName) ?? outcome;
+}
+
 function emptyTranslatorOutput(): TranslatorOutput {
   return { frames: [], actions: [] };
 }
@@ -163,5 +174,6 @@ export {
   mergeTranslatorOutputs,
   parseTargetEntity,
   parseWireLine,
+  refusalOf,
   wireObject,
 };

@@ -162,6 +162,23 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
 
 const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
   {
+    name:
+      "seed 1304813963: Send now is too late behind a message sent now that a stopped one stands behind, whose " +
+      "result comes before any message sent now",
+    ops: [
+      USER,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      USER,
+      LATER,
+      USER,
+      { kind: "send_now", pick: 0 },
+      { kind: "deliver" },
+      { kind: "interrupt" },
+      { kind: "send_now", pick: 1_751_289_113 },
+    ],
+    flags: { ...DEFAULT_FLAGS, agentVariant: "steer_done" },
+  },
+  {
     name: "seed 1463779024: Send now pressed after a Stop's turn was lost with agy, its steer given again with the next message",
     ops: [
       USER,

@@ -1,9 +1,12 @@
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
+import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import { type InteractionScene, interactionScene } from "../acp/_acp-interaction-scene.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
-import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
+import { agyAdapter } from "../adapters-v2/agy/agy-adapter.service.ts";
+import { holdTogether } from "../adapters-v2/pipe-adapter.contract.ts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import type { DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
 import { driverAction } from "../stream-v2/pipe-driver-action.policy.ts";
@@ -28,6 +31,8 @@ interface DesktopRoute {
   say(line: JsonRecord): Promise<void>;
   /** Settles once everything written so far has been taken in. */
   settled(): Promise<void>;
+  /** The program is gone. Throws when what its adapter told of it, if it has one, does not hold together. */
+  gone?(): Promise<void>;
 }
 
 async function bridgeRoute(): Promise<DesktopRoute> {
@@ -54,9 +59,12 @@ class TranslatedDesktop {
   readonly adapter: PipeAdapter;
   readonly session: TranslatorSession;
   readonly shown: JsonRecord[] = [];
+  readonly facts: AdapterFact[] = [];
   scene: InteractionScene | undefined;
   tail: Promise<void> = Promise.resolve();
   seq = 0;
+  /** The setting the bridge was asked for and has not answered, as the launcher waits for one. */
+  setting: string | undefined;
   /** Why a line of the bridge's could not be taken in, for the test to fail with. */
   failure: unknown;
 
@@ -76,8 +84,17 @@ class TranslatedDesktop {
   }
 
   async report(result: DriverResult): Promise<void> {
+    if (result.unread !== undefined) {
+      throw new Error(result.unread);
+    }
+    this.facts.push(...result.facts);
     for (const fact of result.facts) {
       await this.take(await this.session.onStream({ kind: "fact", ...this.place(), fact }));
+      const { setting: id } = this;
+      if (fact.name === "session" && id !== undefined) {
+        this.setting = undefined;
+        await this.settle(id, { isRefused: fact.payload.status === "failed", reason: fact.payload.detail });
+      }
     }
   }
 
@@ -104,19 +121,30 @@ class TranslatedDesktop {
     for (const line of result.input) {
       this.scene?.stdin.pushText(line);
     }
+    const isRefused = result.outcome === "refused";
+    if (action.name.startsWith("set_") && !isRefused) {
+      this.setting = action.id;
+    }
     await this.report(result);
+    if (this.setting !== action.id) {
+      await this.settle(action.id, { isRefused, reason: result.reason });
+    }
+  }
+
+  /** Tells the translator what became of an action. */
+  async settle(id: string, end: { readonly isRefused: boolean; readonly reason: unknown }): Promise<void> {
+    const at = this.place();
     let outcome: ActionReceipt["outcome"] = "applied";
-    if (result.outcome === "refused") {
+    if (end.isRefused) {
       outcome = "refused";
     }
-    const at = this.place();
     const receipt: ActionReceipt = {
       sender: OWNER,
-      id: action.id,
+      id,
       generation: GENERATION,
       seq: at.seq,
       outcome,
-      ...(result.reason !== undefined && { detail: result.reason }),
+      ...(isName(end.reason) && { detail: end.reason }),
     };
     await this.take(await this.session.onStream({ kind: "outcome", ...at, receipt }));
   }
@@ -139,6 +167,12 @@ class TranslatedDesktop {
     }
   }
 
+  async gone(): Promise<void> {
+    await this.settled();
+    await this.report(await this.adapter.driver.replace(GENERATION + 1));
+    holdTogether(this.adapter, this.facts);
+  }
+
   say(line: JsonRecord): Promise<void> {
     return this.inOrder(async () => {
       await this.take(await this.session.onClient(`${JSON.stringify(line)}\n`));
@@ -147,7 +181,7 @@ class TranslatedDesktop {
 }
 
 async function translatorRoute(): Promise<DesktopRoute> {
-  const adapter = claudeStreamAdapter(OWNER, "agy");
+  const adapter = agyAdapter(OWNER);
   await adapter.driver.initialize(GENERATION);
   const opened = await openTranslator(desktopTranslator({ model: "claude-antigravity--gem-4-neon" }), {
     source: "agy",
@@ -161,6 +195,7 @@ async function translatorRoute(): Promise<DesktopRoute> {
   }
   const desktop = new TranslatedDesktop(adapter, opened.session);
   const scene = await interactionScene({
+    isRecorded: true,
     alsoWrite: (line: JsonRecord): void => {
       desktop.receive(line);
     },
@@ -173,6 +208,7 @@ async function translatorRoute(): Promise<DesktopRoute> {
     shown: desktop.shown,
     say: (line: JsonRecord): Promise<void> => desktop.say(line),
     settled: (): Promise<void> => desktop.settled(),
+    gone: (): Promise<void> => desktop.gone(),
   };
 }
 

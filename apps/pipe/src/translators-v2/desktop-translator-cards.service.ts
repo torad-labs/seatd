@@ -76,7 +76,7 @@ function openCard(host: DesktopHost, requestId: string, payload: OpenedPrompt): 
     frames.push(sessionStateFrame(host.sessionId, "requires_action", { uuid: host.nextUuid() }));
   }
   host.openCards.set(requestId, { prompt, native, call, kind, input, callFingerprint });
-  frames.push(canUseToolFrame({ requestId, toolUseId: call, kind, tool, input }));
+  frames.push(canUseToolFrame({ requestId, toolUseId: call, kind, tool, title, input }));
   return { frames, actions: [] };
 }
 

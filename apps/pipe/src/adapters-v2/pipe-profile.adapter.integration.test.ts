@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseCodexBridgeConfig } from "../acp/acp-bridge-config.policy.ts";
+import { parseAcpBridgeConfig, parseCodexBridgeConfig } from "../acp/acp-bridge-config.policy.ts";
 import { bridgedCommand } from "./bridged-program.policy.ts";
 import { observe } from "./pipe-adapter.contract.ts";
 import { openAdapter } from "./pipe-profile.adapter.ts";
@@ -66,5 +66,12 @@ test("an agent with a bridge runs behind it, with its own program and its own ar
     binary: "/bin/codex",
     agyReads: "off",
     restArgv: expect.arrayContaining(["--model=m", "--codex-bin=/bin/another"]),
+  });
+  const agy = bridgedCommand("agy", self, { path: "/bin/agy", args: ["--acp-wire=desktop"] });
+  // Only its adapter reads this bridge, so it tells its record whatever the program is given.
+  expect(parseAcpBridgeConfig(agy.slice(self.leadingArgs.length + 2))).toMatchObject({
+    binary: "/bin/agy",
+    isRecorded: true,
+    restArgv: expect.arrayContaining(["--acp-wire=desktop"]),
   });
 });

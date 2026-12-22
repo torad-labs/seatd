@@ -1,0 +1,122 @@
+import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { JsonRecord } from "../acp/acp.types.ts";
+import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "../acp/acp-frames.policy.ts";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
+import {
+  assistantMessageOf,
+  blockDeltaEvent,
+  blockStartEvent,
+  blockStopEvent,
+  messageEndEvents,
+  messageStartEvent,
+  toolUseEvents,
+  writtenBlockOf,
+} from "../acp/acp-message-events.policy.ts";
+import type { DesktopHost, LiveMessage } from "./desktop-translator.types.ts";
+import { framedWire } from "./translator-wire.policy.ts";
+
+/*
+ * What the model writes in its turn, as Desktop shows it while it is written: a message opens with the first piece,
+ * and closes, whole, at whatever comes after it. Only a program that tells each piece (`said`) has live messages.
+ */
+
+/** How often Desktop is told that the model still thinks. */
+const THINKING_BEAT_MS = 1000;
+
+type LiveHost = Pick<
+  DesktopHost,
+  "activeTurn" | "context" | "live" | "model" | "nextUuid" | "now" | "sessionId" | "thinkingBeatAt"
+>;
+
+function framesOf(host: LiveHost): { readonly sessionId: string; uuid(): string } {
+  return { sessionId: host.sessionId, uuid: (): string => host.nextUuid() };
+}
+
+function streamed(host: LiveHost, events: readonly JsonRecord[]): string[] {
+  return events.map((event) => framedWire(streamEventFrame(framesOf(host), event)));
+}
+
+/** Whether the program tells what the model writes as it writes it. */
+function isLiveProgram(host: LiveHost): boolean {
+  return host.context?.catalog.facts.said !== undefined;
+}
+
+function openMessage(host: LiveHost, events: JsonRecord[]): LiveMessage {
+  if (host.live === undefined) {
+    host.live = { id: `msg_${host.nextUuid()}`, blocks: [], open: undefined };
+    events.push(messageStartEvent(host.live.id, host.model));
+  }
+  return host.live;
+}
+
+function closeBlock(live: LiveMessage, events: JsonRecord[]): void {
+  if (live.open !== undefined) {
+    events.push(blockStopEvent(live.blocks.length));
+    live.blocks.push(writtenBlockOf(live.open.kind, live.open.text));
+    live.open = undefined;
+  }
+}
+
+/** Closes the open message, if there is one: Desktop gets the whole of it, and why the model stopped there. */
+function closeLive(host: LiveHost, stopReason: string): string[] {
+  const { live, sessionId, model } = host;
+  if (live === undefined) {
+    return [];
+  }
+  const events: JsonRecord[] = [];
+  closeBlock(live, events);
+  events.push(...messageEndEvents(stopReason));
+  host.live = undefined;
+  const message = assistantMessageOf({ id: live.id, model, content: live.blocks, stopReason });
+  return [
+    ...streamed(host, events),
+    framedWire(assistantFrame(sessionId, message, { uuid: host.nextUuid() })),
+  ];
+}
+
+function handleSaidFact(
+  host: LiveHost,
+  { turn, kind, text }: Extract<CoreFact, { readonly name: "said" }>["payload"],
+): string[] {
+  const { activeTurn } = host;
+  if (activeTurn?.turn !== turn || text.length === 0) {
+    return [];
+  }
+  const events: JsonRecord[] = [];
+  const live = openMessage(host, events);
+  if (live.open?.kind !== kind) {
+    closeBlock(live, events);
+    live.open = { kind, text: "" };
+    events.push(blockStartEvent(live.blocks.length, writtenBlockOf(kind, "")));
+  }
+  live.open.text += text;
+  events.push(blockDeltaEvent(live.blocks.length, kind, text));
+  const frames = streamed(host, events);
+  if (kind === "text") {
+    activeTurn.spoken += text;
+  } else if (host.thinkingBeatAt === undefined || host.now - host.thinkingBeatAt >= THINKING_BEAT_MS) {
+    host.thinkingBeatAt = host.now;
+    frames.push(framedWire(thinkingTokensFrame(framesOf(host))));
+  }
+  return frames;
+}
+
+/** A call the model made, in the message it was writing. */
+function liveCall(
+  host: LiveHost,
+  call: { readonly id: string; readonly name: string; readonly input: Fields },
+): string[] {
+  const { id, name, input: given } = call;
+  let input: JsonRecord = {};
+  if (isJsonRecord(given)) {
+    input = given;
+  }
+  const events: JsonRecord[] = [];
+  const live = openMessage(host, events);
+  closeBlock(live, events);
+  events.push(...toolUseEvents(live.blocks.length, { id, name, input }));
+  live.blocks.push({ type: "tool_use", id, name, input });
+  return streamed(host, events);
+}
+
+export { closeLive, handleSaidFact, isLiveProgram, liveCall };

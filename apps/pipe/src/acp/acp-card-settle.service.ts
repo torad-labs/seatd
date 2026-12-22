@@ -98,7 +98,9 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
     return false;
   }
   if (pending.kind === "elicitation") {
-    settleElicitationResponse(state, pending, response);
+    settleElicitationResponse(state, questionId, { pending, response });
+    // Questions no `agy` waits for any more are nobody's to answer.
+    state.interaction.settlePrompt(questionId, "withdrawn");
   } else if (pending.kind === "permission") {
     let outcome: PromptOutcome = "denied";
     if (settlePermission(state, pending, cardOutcomeOf(response, pending))) {
@@ -106,7 +108,13 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
     }
     state.interaction.settlePrompt(questionId, outcome);
   } else {
-    pending.resolve(cardOutcomeOf(response, pending));
+    const decided = cardOutcomeOf(response, pending);
+    let outcome: PromptOutcome = "denied";
+    if (decided.kind === "approved") {
+      outcome = "allowed";
+    }
+    state.interaction.settlePrompt(questionId, outcome);
+    pending.resolve(decided);
   }
   if (state.live !== undefined && state.pendingPermissions.size === 0) {
     tellSessionState(state);

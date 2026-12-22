@@ -1,8 +1,10 @@
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
-import type { DesktopHost } from "./desktop-translator.types.ts";
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { DesktopHost, PendingControl } from "./desktop-translator.types.ts";
 import { controlErrorFrame, controlOkFrame } from "./desktop-translator-replies.policy.ts";
 import { unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
 import { unrunMessage } from "./desktop-translator-turns.service.ts";
+import { refusalOf } from "./translator-wire.policy.ts";
 
 /* What became of what Desktop asked or sent, told to it once: whatever got no further is said to have not. */
 
@@ -28,11 +30,31 @@ function refusePendingControls(host: DesktopHost, error: string): string[] {
   return [...frames, ...refusedClear(host, error)];
 }
 
+/** Takes in a setting that is now in force. What Desktop is told of it. */
+function settled(host: DesktopHost, { subtype, requestedValue }: PendingControl): Fields {
+  if (requestedValue === undefined) {
+    return {};
+  }
+  switch (subtype) {
+    case "set_model":
+      host.model = requestedValue;
+      return { model: requestedValue };
+    case "set_effort":
+      host.effort = requestedValue;
+      return { effortLevel: requestedValue };
+    case "set_mode":
+      host.permissionMode = requestedValue;
+      return {};
+    default:
+      return {};
+  }
+}
+
 function handleDesktopControlOutcome(
   host: DesktopHost,
-  receipt: Pick<ActionReceipt, "id" | "outcome" | "reason" | "detail">,
+  receipt: Pick<ActionReceipt, "id" | "outcome" | "reason" | "detail" | "failure">,
 ): string[] {
-  const error = receipt.detail ?? receipt.reason ?? receipt.outcome;
+  const error = refusalOf(receipt);
   if (receipt.outcome === "refused" && host.messages.get(receipt.id) !== undefined) {
     return unrunMessage(host, receipt.id, error);
   }
@@ -51,15 +73,7 @@ function handleDesktopControlOutcome(
   if (isFailed) {
     return [controlErrorFrame(pending.requestId, error)];
   }
-  if (pending.subtype === "set_model" && pending.requestedValue !== undefined) {
-    host.model = pending.requestedValue;
-    return [controlOkFrame(pending.requestId, { model: host.model })];
-  }
-  if (pending.subtype === "set_effort" && pending.requestedValue !== undefined) {
-    host.effort = pending.requestedValue;
-    return [controlOkFrame(pending.requestId, { effortLevel: host.effort })];
-  }
-  return [controlOkFrame(pending.requestId)];
+  return [controlOkFrame(pending.requestId, settled(host, pending))];
 }
 
 export { handleDesktopControlOutcome, refusedClear, refusePendingControls };

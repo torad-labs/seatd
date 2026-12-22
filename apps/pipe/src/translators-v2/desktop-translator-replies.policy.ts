@@ -41,19 +41,22 @@ function settingsReplyFrame(
 }
 
 /** What the session has cost, in the shape Desktop reads it from. Nothing here knows an account's rate limits. */
-function usageReplyFrame(requestId: string, spendUsd: number): string {
+function usageReplyFrame(
+  requestId: string,
+  session: { readonly spendUsd: number; readonly modelUsage: Fields },
+): string {
   return controlOkFrame(
     requestId,
     wireObject([
       [
         "session",
         wireObject([
-          ["total_cost_usd", spendUsd],
+          ["total_cost_usd", session.spendUsd],
           ["total_api_duration_ms", 0],
           ["total_duration_ms", 0],
           ["total_lines_added", 0],
           ["total_lines_removed", 0],
-          ["model_usage", {}],
+          ["model_usage", session.modelUsage],
         ]),
       ],
       ["subscription_type", null],

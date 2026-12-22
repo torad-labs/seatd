@@ -26,7 +26,12 @@ import {
   type PendingAcpConfig,
 } from "./acp-translator-client.service.ts";
 import type { PipeTranslator, ReplacementNotice, TranslatorSessionContext } from "./pipe-translator.port.ts";
-import { buildTranslatorAction, emptyTranslatorOutput, parseWireLine } from "./translator-wire.policy.ts";
+import {
+  buildTranslatorAction,
+  emptyTranslatorOutput,
+  parseWireLine,
+  refusalOf,
+} from "./translator-wire.policy.ts";
 
 const ACP_REQUIREMENTS: TranslatorRequirements = {
   translator: "acp",
@@ -209,7 +214,7 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
     if (receipt.outcome === "refused") {
       return [
         jsonRpcError(pending.rpcId, SERVER_ERROR_CODE, {
-          message: receipt.detail ?? receipt.reason ?? receipt.outcome,
+          message: refusalOf(receipt),
         }),
       ];
     }

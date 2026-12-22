@@ -6,6 +6,7 @@ import { withdrawCard } from "./acp-card-settle.service.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
+import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 /*
@@ -76,6 +77,15 @@ function askOwnCard(state: AcpSessionState, own: OwnCard): Promise<CallApproval>
     state.hasTurnDrawnOutput = true;
   }
   live.drawer.presentToolCard(toolUseId, own.card);
+  state.interaction.openPrompt(
+    live.connection,
+    promptAskedOf(own.card, {
+      prompt: requestId,
+      native: requestId,
+      ask: "permission",
+      call: toolUseId,
+    }),
+  );
   tellSessionState(state, live);
   state.deps.writeLine(
     canUseToolRequest(requestId, {
