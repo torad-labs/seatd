@@ -58,11 +58,13 @@ function childTests(open: () => ProcessEvents): void {
   });
 
   test("a process that was already there is told of, and what it starts outlives it", async () => {
-    const child = Bun.spawn(["sh", "-c", "read line; sleep 0.5"], { cwd: "/", stdin: "pipe" });
+    // Not `sh`, which on macOS starts as a launcher and then becomes the shell it chooses. The `:` keeps bash from
+    // becoming its last command, so `sleep` is a child.
+    const child = Bun.spawn(["bash", "-c", "read line; sleep 0.5; :"], { cwd: "/", stdin: "pipe" });
     const events = open();
     const heard: ProcessEvent[] = [];
     events.follow(process.pid, (event) => heard.push(event));
-    expect(startOf(heard, child.pid)).toMatchObject({ parent: process.pid, command: "sh", workDir: "/" });
+    expect(startOf(heard, child.pid)).toMatchObject({ parent: process.pid, command: "bash", workDir: "/" });
     child.stdin.write("go\n");
     child.stdin.flush();
     const isBelow = (event: ProcessEvent): boolean => event.kind === "started" && event.parent === child.pid;
