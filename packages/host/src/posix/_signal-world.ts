@@ -20,11 +20,15 @@ const ZOMBIE = `$|=1; my $c = fork; if (!$c) { select(undef, undef, undef, ${ZOM
 const ZOMBIE_LED = `$|=1; my $l = fork; if (!$l) { setpgrp(0, 0); my $m = fork; if (!$m) { exec "sleep", "600" } print "$$ $m\\n"; exit 0 } sleep 600`;
 /** A shell in a session of its own that leaves a member running in its group and exits, to be reaped by Bun. */
 const REAPED_LED = "sleep 600 >/dev/null 2>&1 & echo $!";
+/** What the command sudo runs writes once it runs. */
+const STARTED = "started";
 /**
- * The same, its member sudo running a command as root, without a password. It ends by itself soon, as a SIGKILL of
- * sudo would leave its command running.
+ * The same, its member sudo running a command as root, without a password, which says when it runs. Until then sudo
+ * takes root's real user id and gives it back several times, and macOS refuses this user's signal each time it holds
+ * it; a signal taken once says nothing of the next. The command ends by itself soon, as a SIGKILL of sudo would leave
+ * it running.
  */
-const RUN_AS_ANOTHER_LED = "sudo -n sleep 30 >/dev/null 2>&1 & echo $!";
+const RUN_AS_ANOTHER_LED = `sudo -n sh -c 'echo ${STARTED}; exec sleep 30 >/dev/null' 2>/dev/null & echo $!`;
 
 /** Whether this user may run a command as root here without a password, asked once. */
 const sudoHere: { isAllowed?: boolean } = {};
@@ -41,15 +45,23 @@ function canSudoHere(): boolean {
 
 type Piped = Bun.Subprocess<"ignore", "pipe", "ignore">;
 
-async function firstLine(child: Piped): Promise<string> {
+/** The first `count` whole lines `child` writes, or fewer when its output ends first. */
+async function firstLines(child: Piped, count: number): Promise<readonly string[]> {
+  let lines: readonly string[] = [];
   let written = "";
   for await (const chunk of child.stdout) {
     written += new TextDecoder().decode(chunk);
-    if (written.includes("\n")) {
+    lines = written.split("\n").slice(0, -1);
+    if (lines.length >= count) {
       break;
     }
   }
-  return written.slice(0, written.indexOf("\n"));
+  return lines.slice(0, count);
+}
+
+async function firstLine(child: Piped): Promise<string> {
+  const [line = ""] = await firstLines(child, 1);
+  return line;
 }
 
 async function waitUntil(isDone: () => boolean, withinMs: number): Promise<boolean> {
@@ -143,9 +155,21 @@ async function zombieLedIn(lab: Lab): Promise<LeftGroup> {
   return { pgid, member: watching };
 }
 
-async function reapedLedIn(lab: Lab, script: string): Promise<LeftGroup> {
-  const shell = spawnIn(lab, { argv: ["sh", "-c", script], isDetached: true });
+async function reapedLedIn(lab: Lab): Promise<LeftGroup> {
+  const shell = spawnIn(lab, { argv: ["sh", "-c", REAPED_LED], isDetached: true });
   const watching = memberIn(lab, Number(await firstLine(shell)));
+  await shell.exited;
+  return { pgid: shell.pid, member: watching };
+}
+
+/** The shell writes sudo's pid and sudo's command that it runs, in either order. */
+async function runAsAnotherLedIn(lab: Lab): Promise<LeftGroup> {
+  const shell = spawnIn(lab, { argv: ["sh", "-c", RUN_AS_ANOTHER_LED], isDetached: true });
+  const lines = await firstLines(shell, 2);
+  if (!lines.includes(STARTED)) {
+    throw new Error("sudo never ran its command");
+  }
+  const watching = memberIn(lab, Number(lines.find((line) => line !== STARTED)));
   await shell.exited;
   return { pgid: shell.pid, member: watching };
 }
@@ -172,9 +196,9 @@ export function createRealSignalWorld(
     reaped: (): Promise<number> => reapedIn(lab),
     zombie: (): Promise<ExactProcess> => zombieIn(lab),
     zombieLed: (): Promise<LeftGroup> => zombieLedIn(lab),
-    reapedLed: (): Promise<LeftGroup> => reapedLedIn(lab, REAPED_LED),
+    reapedLed: (): Promise<LeftGroup> => reapedLedIn(lab),
     canRunAsAnother: canSudoHere(),
-    runAsAnotherLed: (): Promise<LeftGroup> => reapedLedIn(lab, RUN_AS_ANOTHER_LED),
+    runAsAnotherLed: (): Promise<LeftGroup> => runAsAnotherLedIn(lab),
     foreign: (): ExactProcess => {
       const { pid, start } = known(facts.identity(INIT_PID));
       return { pid, start };
