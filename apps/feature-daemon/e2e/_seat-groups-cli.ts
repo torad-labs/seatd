@@ -169,18 +169,26 @@ function seatGroupsCli(rig: () => HolderActivityRig): SeatGroupsCli {
   };
 }
 
+/** A process's cgroup, as `/proc/<pid>/cgroup` names it under the unified hierarchy. */
+async function unifiedCgroupOf(pid: number): Promise<string | undefined> {
+  const line = (await Bun.file(`/proc/${pid}/cgroup`).text())
+    .split("\n")
+    .find((row) => row.startsWith("0::"));
+  return line?.slice("0::".length);
+}
+
+/** This test's own cgroup, a seat's scope when the run is inside a seat. */
+const OWN_CGROUP: string | undefined = await unifiedCgroupOf(process.pid);
+
 /**
- * The seat scope a process runs in, as `/proc/<pid>/cgroup` names it under the unified hierarchy. The seat's first
- * process starts in its launcher's cgroup and moves into its scope as `systemd-run` registers it, so this waits for
- * the move.
+ * The scope of the seat a process is the first process of. It starts in its launcher's cgroup, which is this test's,
+ * and moves into its own scope as `systemd-run` registers it, so this waits for the move.
  */
 async function cgroupOf(pid: number): Promise<string> {
   return await until(async () => {
-    const line = (await Bun.file(`/proc/${pid}/cgroup`).text())
-      .split("\n")
-      .find((row) => row.startsWith("0::"));
-    if (line?.split("/").at(-1)?.startsWith("seatd-spawn-") === true) {
-      return line.slice("0::".length);
+    const cgroup = await unifiedCgroupOf(pid);
+    if (cgroup !== OWN_CGROUP && cgroup?.split("/").at(-1)?.startsWith("seatd-spawn-") === true) {
+      return cgroup;
     }
   }, `the seat scope of pid ${pid}`);
 }
