@@ -11,7 +11,6 @@ import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isLostGiveBackReopening,
   isNothingTaken,
-  isWaiting,
   onApplied,
   onTooLate,
   onWithdrawalAnswered,
@@ -196,7 +195,8 @@ function onStop(walk: SendNowWalk): void {
   if (walk.open !== undefined) {
     walk.open.isStopped = true;
   } else if (walk.agy.isIdle()) {
-    for (const message of walk.sent.filter((sent) => isWaiting(walk, sent))) {
+    // One Desktop asked to withdraw is reached as well, whatever its withdrawal is answered later.
+    for (const message of walk.sent.filter((sent) => !walk.given.has(sent))) {
       walk.settled.add(message);
     }
   }

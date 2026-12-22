@@ -250,6 +250,8 @@ test("a message waiting behind the one Send now moved runs once that one is with
     ]);
     scene.stdin.push(controlLine("withdraw-1", withdrawal));
     await waitUntil(() => isGiven(scene, TAKEN), "the first message given");
+    const answered = recordField(findControlReply(scene.harness.emitted, "withdraw-1"), "response");
+    expect(recordField(answered, "response")?.cancelled).toBe(true);
   });
   expect(given).toEqual([expect.stringContaining(OWN), expect.stringContaining(TAKEN)]);
 });

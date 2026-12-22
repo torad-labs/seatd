@@ -241,7 +241,6 @@ export {
   INVARIANT,
   isLostGiveBackReopening,
   isNothingTaken,
-  isWaiting,
   type OpenTurn,
   onApplied,
   onTooLate,
