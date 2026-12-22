@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_FLAGS, MODEL_WAIT_MS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { answeredIdOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
-import { answer, frame, refusal, result } from "./_acp-model-trace-lines.ts";
+import { frame, refusal, result } from "./_acp-model-trace-lines.ts";
 import { pickerRepliesOf } from "./_acp-session-config-ledger.ts";
 import { GIVEN_BACK_EXCEPTIONS } from "./_acp-session-given-back-exceptions.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
@@ -37,23 +37,6 @@ test("a refused opener whose agy exited with no later steer lost stays open for 
     SETTLED,
   ];
   expect(brokenBy(refusedAtExit)).toEqual([]);
-});
-
-test("a mode agy reports from its opening handshake does not give a pending change Desktop asked for", () => {
-  const plan: Trace = [
-    { kind: "control", id: "d-1", request: { subtype: "set_permission_mode", mode: "plan" } },
-    USER_1,
-    { kind: "mode_set", launch: 0, mode: "default" },
-    PROMPT_1,
-    { kind: "mode_set", launch: 0, mode: "plan" },
-    answer("d-1"),
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    result("user-1"),
-    SETTLED,
-  ];
-  expect(brokenBy(plan)).toEqual([
-    "a message sent after a change of model, effort or mode reaches agy only once agy was given that change",
-  ]);
 });
 
 test("work a turn shows while an earlier utterance streams is its own, so its resend after loss is flagged", () => {

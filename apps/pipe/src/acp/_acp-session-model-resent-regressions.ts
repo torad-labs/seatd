@@ -133,6 +133,25 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
+  {
+    name: "a model change sent again while an earlier copy of it is unanswered holds no message agy was given it before",
+    // Seed -2004700010, from CI: the checker took the first copy's answer for the answer to every copy, so it called
+    // the last one a new change, though agy had been asked for that model before the message.
+    ops: [
+      { kind: "set_model", isOffered: true, pick: 0 },
+      SLOW_OPEN,
+      { kind: "user" },
+      // The model change again, under its own id (the first request Desktop sent), here and twice below.
+      { kind: "control_again", pick: 0 },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "control_again", pick: 0 },
+      { kind: "finish", end: "end_turn" },
+      { kind: "control_again", pick: 0 },
+      { kind: "user" },
+    ],
+    flags: { model: UNOFFERED_MODEL, effort: "low", agentVariant: "steer_done" },
+  },
 ];
 
 /** Those whose sequence also shows a violation a named exception excuses, which every other invariant holds past. */
