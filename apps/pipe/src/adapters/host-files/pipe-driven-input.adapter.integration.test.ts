@@ -96,3 +96,23 @@ test("messages an adapter still holds when its client hangs up are all given to 
     expect(ran.said).toContainEqual(expect.objectContaining({ id: 2, result: { stopReason: "end_turn" } }));
   });
 });
+
+test("a setting that nothing ever confirms holds up neither the next message nor the end", async () => {
+  await inFolder(async (root) => {
+    const text = { type: "object", required: ["text"] };
+    const catalog = { ...CATALOG, actions: { open: text, query: text } };
+    const adapter = { ...RUNNER, catalog, templates: { open: "{text}", query: "{text}" } };
+    const ask = (name: string): string => `${JSON.stringify({ name, id: name, payload: { text: name } })}\n`;
+    const args = [
+      "--stream-v2",
+      `${root}/run`,
+      "--adapter",
+      JSON.stringify(adapter),
+      "--translator",
+      "filter",
+    ];
+    const ran = await pipe([...args, "--", "/bin/sh", "-c", "exit $(wc -l)"], ask("open") + ask("query"));
+    expect(ran.code).toBe(2);
+    expect(ofKind(ran, "refused")).toEqual([]);
+  });
+});

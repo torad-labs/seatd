@@ -135,7 +135,10 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
 
 function confirmedReply(effect: Effect, fact: Extract<CoreFact, { name: "turnEnded" }>): string {
   const { proof } = effect;
-  const { turn, contributors, unconfirmed, status, reply } = fact.payload;
+  const { turn, contributors, unconfirmed, status, reply, detail } = fact.payload;
+  if (status !== "succeeded" && detail !== undefined) {
+    throw new Error(`the turn ended as ${status}: ${detail}`);
+  }
   if (
     proof.entry === undefined ||
     proof.turn !== turn ||

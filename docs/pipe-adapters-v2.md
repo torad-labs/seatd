@@ -52,7 +52,9 @@ hangs up at that, finishes its turn first. Only a managed launch keeps waiting f
 `tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
 `toolEnded` with `ok`, `error` or `lost` and what the tool said. `task@1` is for what outlives the
 call that started it. A command in the foreground is a tool call and never a task, and a task has a
-`title` when the program gives it one.
+`title` when the program gives it one. A `turnEnded` that did not succeed has no `reply`, and a
+`detail` with what the program said of it. `agy` says that it could not go on, as when its quota is
+spent, in the text of a turn that ends like any other; the `agy` adapter reports that turn as failed.
 
 ### Managed contract
 

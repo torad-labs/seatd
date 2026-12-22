@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { inFolder } from "./_driven-scene.ts";
+import { inFolder, RUNNER } from "./_driven-scene.ts";
 import { ENTRY, env, framesOf } from "./_managed-launch.ts";
 
 /* A client that speaks the program's own protocol is not to notice that anybody is between them. */
 
+const EXIT = 5;
 const MORE_THAN_IS_HELD = 40_000_000;
 
 function message(uuid: string, text: string): string {
@@ -46,5 +47,23 @@ test("a line that is too long to look at goes in whole, between the ones around 
     expect(code).toBe(0);
     expect(got.length).toBe(input.length);
     expect(got === input).toBe(true);
+  });
+});
+
+test("a client of any other program is passed on as it writes, without waiting for the end of a line", async () => {
+  await inFolder(async (root) => {
+    const adapter = JSON.stringify(RUNNER);
+    const args = ["--stream-v2", `${root}/run`, "--adapter", adapter, "--translator", "passthrough"];
+    // The client hangs up only once the program has answered its first byte.
+    const program = `byte=$(head -c 1); echo "$byte" > "${root}/answer"; cat > /dev/null; exit ${EXIT}`;
+    const wait = `printf x; while [ ! -s "${root}/answer" ]; do sleep 0.02; done`;
+    const launch = [process.execPath, ENTRY, ...args, "--", "/bin/sh", "-c", program];
+    const proc = Bun.spawn(["/bin/sh", "-c", `(${wait}) | "$@"`, "client", ...launch], {
+      env,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    expect(await proc.exited).toBe(EXIT);
   });
 });

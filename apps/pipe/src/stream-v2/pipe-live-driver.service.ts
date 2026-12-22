@@ -43,10 +43,7 @@ class LiveDriver extends DriverFacts implements ActionDriver {
     stream: PipeStreamV2Session,
     options: { input: RelaySink; pid: number; isManaged: boolean; fail(error: unknown): void },
   ) {
-    super(stream, {
-      hasConversation: adapter.catalog.interfaces.includes("conversation@1"),
-      isManaged: options.isManaged,
-    });
+    super(stream, adapter.catalog, options.isManaged);
     this.adapter = adapter;
     this.isRetired = false;
     this.isOutputOver = false;
@@ -115,8 +112,21 @@ class LiveDriver extends DriverFacts implements ActionDriver {
     if (result.outcome === "refused") {
       throw new Error("adapter refused protocol transition");
     }
+    const inputs = result.facts.flatMap(({ name, payload }) => {
+      if (name === "input" && typeof payload.input === "string" && result.input.length > 0) {
+        return [payload.input];
+      }
+      return [];
+    });
+    this.beginWrite(inputs);
     this.report(result);
-    void this.writer.writeLines(result.input).catch((error: unknown) => this.unwritten(error));
+    void this.writer.writeLines(result.input).then(
+      () => this.endWrite(inputs, true),
+      (error: unknown) => {
+        this.endWrite(inputs, false);
+        this.unwritten(error);
+      },
+    );
   }
 
   /** Starts the adapter. One that cannot is no reason to end a program that only it reads. */
@@ -165,9 +175,9 @@ class LiveDriver extends DriverFacts implements ActionDriver {
     }
     try {
       await step.written;
-      this.settleWrite(action.id, true);
+      this.endWrite([action.id], true);
     } catch (error) {
-      this.settleWrite(action.id, false);
+      this.endWrite([action.id], false);
       this.unwritten(error);
       // Some of it may have gone in, so nobody can say that it did not.
       return { outcome: "uncertain", detail: `the program did not take it all: ${describeError(error)}` };
@@ -205,7 +215,7 @@ class LiveDriver extends DriverFacts implements ActionDriver {
     const waitsForEvidence = trackable(action, result) && this.track(action);
     // The facts go first: the program may answer before the write is done, and its facts follow from these. What they
     // say of the action itself is not final before that.
-    this.writing.add(action.id);
+    this.beginWrite([action.id]);
     this.report(result);
     let written: Promise<void>;
     if (native === undefined) {

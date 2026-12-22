@@ -72,6 +72,8 @@ interface CorePayloads {
     unconfirmed: readonly string[];
     status: TurnStatus;
     reply: string | null;
+    /** What the program said of a turn that did not succeed. */
+    detail?: string;
   };
   interruptAcknowledged: { turn: string };
   promptOpened: PromptIdentity & {

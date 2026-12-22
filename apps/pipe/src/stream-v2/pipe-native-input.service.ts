@@ -72,12 +72,9 @@ class NativeClient {
   readonly driver: LiveDriver;
   readonly err: (line: string) => void;
   long: OpenLine | undefined;
-  /** Whether its messages are ones the adapter knows. Any other program's client is only passed on. */
-  readonly #hasMessages: boolean;
   constructor(driver: LiveDriver, err: (line: string) => void) {
     this.driver = driver;
     this.err = err;
-    this.#hasMessages = readsClaudeStream(driver.adapter.catalog.adapter);
   }
 
   async #part({ bytes, isEnd }: Piece): Promise<void> {
@@ -96,10 +93,7 @@ class NativeClient {
     const { driver } = this;
     const { lane, strand, writer } = driver;
     let line: Uint8Array | undefined = bytes;
-    let message: Message | undefined;
-    if (this.#hasMessages) {
-      message = messageOf(bytes);
-    }
+    const message = messageOf(bytes);
     if (message !== undefined && !driver.isRetired) {
       const reason = unrecorded(message, driver);
       if (reason === undefined) {
@@ -117,18 +111,28 @@ class NativeClient {
     await writer.flushed;
   }
 
+  give(piece: Piece): Promise<void> {
+    return this.#attempt(() => {
+      if (piece.isPart) {
+        return this.#part(piece);
+      }
+      return this.#line(piece.bytes);
+    });
+  }
+
+  /** Hands on bytes that nobody here is to read. */
+  pass(bytes: Uint8Array): Promise<void> {
+    return this.#attempt(() => this.driver.writer.pass(bytes));
+  }
+
   /** A program that has closed its input takes nothing more, which is said once. */
-  async give(piece: Piece): Promise<void> {
+  async #attempt(work: () => Promise<void>): Promise<void> {
     const { driver } = this;
     if (driver.writer.isClosed) {
       return;
     }
     try {
-      if (piece.isPart) {
-        await this.#part(piece);
-      } else {
-        await this.#line(piece.bytes);
-      }
+      await work();
     } catch (error: unknown) {
       // Nothing waits for the rest of a line that goes nowhere.
       this.long?.end();
@@ -155,7 +159,16 @@ async function nativeInput(
       await client.give(piece);
       return { kind: "continue", next: index + 1 };
     });
-  await readStreamWithDrain(source, { onChunk: (chunk: Uint8Array) => give(lines.push(chunk)) });
+  // Only Claude Code's messages are ones the adapter knows. Any other program's client is passed on as it writes.
+  const hasMessages = readsClaudeStream(driver.adapter.catalog.adapter);
+  await readStreamWithDrain(source, {
+    onChunk(bytes: Uint8Array): Promise<void> {
+      if (hasMessages) {
+        return give(lines.push(bytes));
+      }
+      return client.pass(bytes);
+    },
+  });
   await give(lines.rest());
   await driver.endClientInput();
 }

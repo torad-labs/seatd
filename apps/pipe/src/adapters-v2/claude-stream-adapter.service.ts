@@ -1,4 +1,4 @@
-import type { AdapterFact, CorePayloads, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { isOwnFrame, resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts";
@@ -7,6 +7,7 @@ import { CATALOG } from "./claude-catalog.policy.ts";
 import { assistantText, streamText, taskOf, usageOf } from "./claude-observations.policy.ts";
 import { ClaudeRequests } from "./claude-requests.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
+import { type Ending, endingOf } from "./claude-turn-ending.policy.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import { accepted, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
@@ -24,15 +25,6 @@ interface Active extends Reply {
   contributors: string[];
   stops: string[];
   isAmbiguous: boolean;
-}
-function ending(frame: Fields): CorePayloads["turnEnded"]["status"] {
-  if (frame.subtype === "interrupted" || frame.stop_reason === "interrupted") {
-    return "interrupted";
-  }
-  if (frame.subtype !== "success" || frame.is_error === true) {
-    return "failed";
-  }
-  return "succeeded";
 }
 class ClaudeStream implements Protocol {
   readonly source: Evidence;
@@ -135,13 +127,13 @@ class ClaudeStream implements Protocol {
     );
     return facts;
   }
-  finish(active: Active, status: CorePayloads["turnEnded"]["status"], reply: string | null): AdapterFact {
+  finish(active: Active, { status, reply, detail }: Ending): AdapterFact {
     this.active = undefined;
     this.interrupts.clear();
     const { turn, opener, contributors, stops, id } = active;
     return this.source.fact(
       "turnEnded",
-      { turn, opener, contributors, unconfirmed: [], status, reply },
+      { turn, opener, contributors, unconfirmed: [], status, reply, ...(detail !== undefined && { detail }) },
       { parents: [id, ...stops] },
     );
   }
@@ -172,18 +164,7 @@ class ClaudeStream implements Protocol {
       return [];
     }
     facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost());
-    let status = ending(frame);
-    if (status === "succeeded" && active.isAmbiguous) {
-      status = "incomplete";
-    }
-    let reply: string | null = null;
-    if (status === "succeeded") {
-      reply = active.text + active.partial;
-      if (typeof frame.result === "string" && frame.result.length > 0) {
-        reply = frame.result;
-      }
-    }
-    const end = this.finish(active, status, reply);
+    const end = this.finish(active, endingOf(frame, active, this.source.catalog.adapter));
     return [...facts, end, ...usageOf(this.source, frame, end)];
   }
   acknowledge(response: unknown): AdapterFact[] {
@@ -266,7 +247,7 @@ class ClaudeStream implements Protocol {
       facts.push(this.source.fact("input", { input, status: "uncertain" }, { parents: [id] }));
     }
     if (this.active !== undefined) {
-      facts.push(this.finish(this.active, "replaced", null));
+      facts.push(this.finish(this.active, { status: "replaced", reply: null }));
     }
     for (const start of this.tasks.values()) {
       facts.push(

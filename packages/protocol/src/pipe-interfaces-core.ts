@@ -81,7 +81,7 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     names(p.unconfirmed) &&
     one(p.status, "succeeded", "failed", "interrupted", "incomplete", "requeued", "lost", "replaced") &&
     ((p.status === "succeeded" && typeof p.reply === "string") ||
-      (p.status !== "succeeded" && p.reply === null)),
+      (p.status !== "succeeded" && p.reply === null && optional(p.detail))),
   interruptAcknowledged: (p: Fields): boolean => isName(p.turn),
   promptOpened: (p: Fields): boolean =>
     prompt(p) &&

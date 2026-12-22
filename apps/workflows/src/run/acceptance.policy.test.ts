@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { turnEvidence } from "./acceptance.policy.ts";
 import type { Effect } from "./graph.types.ts";
@@ -28,9 +29,9 @@ function effectOf(): Effect {
 }
 
 /** One message, its turn and the turn's end. */
-function turn(isClipped: boolean): PipeStreamV2Frame[] {
+function turn(end: Readonly<Record<string, JsonValue>> = {}): PipeStreamV2Frame[] {
   const opened = { turn: "t", opener: "in" };
-  const ended = { ...opened, status: "succeeded", reply: REPLY, contributors: [], unconfirmed: [] };
+  const ended = { ...opened, status: "succeeded", reply: REPLY, contributors: [], unconfirmed: [], ...end };
   return [
     {
       ...BASE,
@@ -49,7 +50,7 @@ function turn(isClipped: boolean): PipeStreamV2Frame[] {
       factId: "c",
       fact: "turnEnded",
       parents: ["b"],
-      payload: { ...ended, ...(isClipped && { isClipped }) },
+      payload: ended,
     },
   ];
 }
@@ -60,6 +61,11 @@ function replyOf(frames: readonly PipeStreamV2Frame[]): string | undefined {
 }
 
 test("a whole reply to the message is the answer, and one that was cut to be recorded is not", () => {
-  expect(replyOf(turn(false))).toBe(REPLY);
-  expect(() => replyOf(turn(true))).toThrow("too long");
+  expect(replyOf(turn())).toBe(REPLY);
+  expect(() => replyOf(turn({ isClipped: true }))).toThrow("too long");
+});
+
+test("a turn that failed fails its step with what the agent said", () => {
+  const failed = turn({ status: "failed", reply: null, detail: "quota reached" });
+  expect(() => replyOf(failed)).toThrow("the turn ended as failed: quota reached");
 });

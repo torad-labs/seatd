@@ -19,6 +19,7 @@ class DriverState {
   readonly said = new Map<string, string>();
   readonly generation: number;
   readonly hasConversation: boolean;
+  readonly hasSession: boolean;
   configuration: PipeAction | undefined;
   readonly readiness = new AbortController();
   get isReady(): boolean {
@@ -29,10 +30,14 @@ class DriverState {
     return [...this.entities.values()].some((entity) => entity.kind === "turn");
   }
 
-  constructor(actions: StreamV2ManagedActions, hasConversation: boolean) {
+  constructor(
+    actions: StreamV2ManagedActions,
+    { hasConversation, hasSession }: { readonly hasConversation: boolean; readonly hasSession: boolean },
+  ) {
     this.actions = actions;
     this.generation = actions.driver.generation;
     this.hasConversation = hasConversation;
+    this.hasSession = hasSession;
   }
 
   ready(): void {
@@ -84,20 +89,29 @@ class DriverState {
       this.interrupts.set(turn, [...(this.interrupts.get(turn) ?? []), action]);
       return true;
     }
-    if (configKey(action.kind) !== undefined || action.kind === "open") {
+    // Only the session's own word settles a setting, so an adapter that never gives it is not waited for.
+    if (this.hasSession && (configKey(action.kind) !== undefined || action.kind === "open")) {
       this.configuration = action;
       return true;
     }
     return false;
   }
 
-  /** The write an action needs is over. What was said of the action meanwhile holds only if it went in. */
-  settleWrite(id: string, isWritten: boolean): void {
-    this.writing.delete(id);
-    const status = this.said.get(id);
-    this.said.delete(id);
-    if (isWritten && status !== undefined) {
-      this.confirm(id, status);
+  /** What is said of these inputs is not final before the write they need is over. */
+  beginWrite(inputs: readonly string[]): void {
+    for (const input of inputs) {
+      this.writing.add(input);
+    }
+  }
+
+  /** That write is over. What was said of its inputs meanwhile holds only if they went in. */
+  endWrite(inputs: readonly string[], isWritten: boolean): void {
+    for (const input of inputs) {
+      const status = this.said.get(input);
+      this.said.delete(input);
+      if (this.writing.delete(input) && isWritten && status !== undefined) {
+        this.confirm(input, status);
+      }
     }
   }
 

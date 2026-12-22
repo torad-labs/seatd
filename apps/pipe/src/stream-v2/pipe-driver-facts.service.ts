@@ -1,4 +1,4 @@
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
 import { DriverState } from "./pipe-driver-state.service.ts";
 import { InputLane } from "./pipe-input-lane.service.ts";
@@ -11,13 +11,13 @@ class DriverFacts extends DriverState {
   /** Inputs the adapter took and has not handed to the program. */
   readonly undispatched = new Set<string>();
   readonly lane: InputLane;
-  constructor(
-    stream: PipeStreamV2Session,
-    options: { readonly hasConversation: boolean; readonly isManaged: boolean },
-  ) {
-    super(stream.actions, options.hasConversation);
+  constructor(stream: PipeStreamV2Session, { interfaces, facts }: AdapterCatalog, isManaged: boolean) {
+    super(stream.actions, {
+      hasConversation: interfaces.includes("conversation@1"),
+      hasSession: Object.hasOwn(facts, "session"),
+    });
     this.stream = stream;
-    this.isManaged = options.isManaged;
+    this.isManaged = isManaged;
     this.lane = new InputLane(stream.actions.owner);
   }
 
