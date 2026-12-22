@@ -3,6 +3,7 @@ import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
+import { groupCpusCommand } from "../adapters/host-files/group-cpus.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { createStartMark } from "../adapters/host-files/pipe-start-mark.adapter.ts";
 import { createStartRecordStore } from "../adapters/host-files/pipe-start-records.adapter.ts";
@@ -174,10 +175,14 @@ function resolveCommand(command: string, cwd: string): string | undefined {
 /** The folders seatd takes the scope's own programs from, never the caller's PATH, where another `flock` may be. */
 const SYSTEM_PROGRAM_PATH = "/usr/bin:/bin:/usr/local/bin";
 
+function systemProgram(name: string): string | undefined {
+  return Bun.which(name, Object.fromEntries([["PATH", SYSTEM_PROGRAM_PATH]])) ?? undefined;
+}
+
 /** A start mark made with the host's `flock`, or none on a host without it. */
 function startMarkOn(env: Environment): StartMark | undefined {
-  const flock = Bun.which("flock", Object.fromEntries([["PATH", SYSTEM_PROGRAM_PATH]]));
-  if (flock === null) {
+  const flock = systemProgram("flock");
+  if (flock === undefined) {
     return undefined;
   }
   return createStartMark({ flock, dirPrefixes: startMarkDirPrefixesOf(env) });
@@ -227,6 +232,8 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     start: (argv: readonly string[], options: StartOptions): PipeChild =>
       startChild(argv, { ...options, env: { ...options.env, ...starterEnv }, signals: host.signals }),
     startMark: () => startMarkOn(env),
+    groupCpusCommand: (group: string) =>
+      groupCpusCommand({ env, group, taskset: systemProgram("taskset"), err }),
     desktop: { ...bindings.desktop, write: writeStdoutWithBackpressure },
     writeStdout: writeStdoutWithBackpressure,
     appendRecordLine: bindings.appendRecordLine,

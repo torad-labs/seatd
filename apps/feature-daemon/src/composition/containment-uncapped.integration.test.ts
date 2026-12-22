@@ -237,6 +237,7 @@ describe("membership alignment and seat-reader host selection", () => {
       host: linuxHost,
       ids: createCryptoIdSource(),
       logger,
+      holding: undefined,
       parts: {},
       plan: resolved.plan,
     });

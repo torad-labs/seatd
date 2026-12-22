@@ -73,6 +73,14 @@ export function seatUnknownFailure(seat: string): WireFailure {
   return { code: "UNKNOWN_SEAT", reason: `unknown seat: ${seat}` };
 }
 
+/** Any end of the seat whose program is the daemon asked for it, which would be ending itself. */
+export function seatRunsDaemonFailure(seat: string): WireFailure {
+  return {
+    code: "BACKEND_DENIED",
+    reason: `seat ${seat} runs this daemon, which never ends itself: stop the daemon instead`,
+  };
+}
+
 /** A wire seat that is not a canonical name. The port's text. */
 export function invalidSeatNameFailure(raw: string): WireFailure {
   return { code: "UNKNOWN_SEAT", reason: `unknown seat: ${raw}` };

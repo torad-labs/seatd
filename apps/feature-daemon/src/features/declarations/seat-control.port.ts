@@ -74,6 +74,12 @@ export interface SeatGone {
   readonly seat: SeatName;
 }
 
+/** A stop the seat's daemon will not make, and why: the seat runs on. */
+export interface SeatStopRefused {
+  readonly kind: "stopRefused";
+  readonly reason: string;
+}
+
 export interface SeatControl {
   start(request: SeatStartRequest): Promise<Result<SeatStartOutcome, SeatStartFailure>>;
   /**
@@ -81,7 +87,7 @@ export interface SeatControl {
    * has answered. The seat can still be alive after that: `isAlive` stays true until the process
    * exit is seen.
    */
-  stop(seat: SeatName): Promise<Result<void, SeatGone>>;
+  stop(seat: SeatName): Promise<Result<void, SeatGone | SeatStopRefused>>;
   /**
    * True from the spawn until the seat's process exit is seen, a seat being killed included. A seat
    * that is not alive can still be refused `alreadyLive` by `start`: the seat service keeps its record

@@ -128,6 +128,7 @@ function createSeats(parts: SeatServiceParts): SeatService {
       facts: base.processFacts,
     }),
     ...processControlsOf(base),
+    daemonPid: config.pid,
     pipeUsageOf: (executable: AbsolutePath): "turn" | undefined =>
       config.harnesses.profileOfLaunch({ executable, isShell: false })?.pipeUsage,
     pipeModelSwitchOf: (executable: AbsolutePath): PipeModelSwitch | undefined =>

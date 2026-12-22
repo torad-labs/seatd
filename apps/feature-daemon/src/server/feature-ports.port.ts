@@ -44,7 +44,7 @@ import type {
   SpawnedSeat,
   SpawnFailure,
 } from "#features/seats/seat.service.ts";
-import type { SeatGone, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
+import type { SeatGone, SeatRunsDaemon, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
 import type { CapacityWaitOutcome, CapacityWaitRequest } from "#features/seats/seat-capacity-wait.types.ts";
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
 import type { SeatWriteFailure, WriteOptions } from "#features/seats/seat-input.types.ts";
@@ -126,7 +126,7 @@ export interface ServerSeats {
   /** Sends `signal` to a live seat's leader by its recorded life, never its pid alone, and says what became of it. */
   signalLeader(seat: SeatName, signal: string): Result<Delivery, SeatGone>;
   /** With `episodeLabel`, only a seat whose current generation was spawned under it (`SeatService.kill`). */
-  kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
+  kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone | SeatRunsDaemon>>;
   killEpisode(episode: EpisodeId): Promise<EpisodeStop>;
   /**
    * Resolves once every spawn of this seat in flight when it was asked has answered; true when

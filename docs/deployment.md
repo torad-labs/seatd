@@ -51,6 +51,7 @@ On Linux, seatd also uses:
   that exits at once is told from a scope that could not be made. The mark goes in `$XDG_RUNTIME_DIR`, `$TMPDIR` or
   `/tmp`, the first that takes it. Without `flock`, or with none of those folders, `seatd-pipe` takes such an exit as
   the program's own, and never runs the program without a seat for it.
+- `taskset` from util-linux, for `seatd-pipe`, only where you name [a group's CPUs](#cgroup-limits-and-seat-groups).
 
 ## The two processes
 
@@ -75,6 +76,12 @@ processes and measures their usage without enforcing caps.
 
 - A daemon started by hand, outside a service manager, starts a holder itself when it finds none, detached in its
   own session.
+- A daemon started by hand from inside one of its own seats isn't part of that seat on macOS, nor on Linux without a
+  systemd user manager: stopping the seat ends the seat's own processes, and the daemon and its holder keep running.
+  In a systemd scope it is part of the seat, as everything started there is, and ends with it, so start it from
+  outside seatd. A daemon started from a seat of another root is part of that seat everywhere.
+- A daemon refuses to stop, kill, respawn or restart a seat whose program is the daemon itself (`exec seatd-daemon`):
+  stop the daemon instead.
 - A daemon run by systemd or launchd never starts a holder. It waits up to 10 seconds for `holder.sock`, then exits
   1 saying the holder service is not running, and its service manager restarts it.
 - One daemon and one holder run per root. A second one for the same root refuses to start.
@@ -729,6 +736,24 @@ Sizes are written like `512M` or `8G`, a quota as a percentage of one CPU, and w
 runtime properties: they last until the user manager stops, so reapply them after it starts again. Group names nest: `batch-nightly` lives inside `batch`. The operator bounds what `groupSet` may ask for
 with the `SEATD_GROUP_*_CEILING` settings; a cap above a ceiling is refused.
 
+**A group's CPUs.** A CPU quota caps a group's time, but its programs still see every processor. One that starts a
+thread for each spends a small quota in a moment, then all its threads stop until the next tenth of a second. To give a
+group's programs the CPUs its quota is worth, name them in `~/.config/seatd/client.json`
+(`$XDG_CONFIG_HOME/seatd/client.json` where that is set):
+
+```json
+{ "groupCpus": { "batch": "12-15" } }
+```
+
+`seatd-pipe --group batch` then starts its program with that CPU affinity, through util-linux's `taskset`, and what
+the program starts inherits it. One that reads its affinity sizes itself to four. A nested group takes the CPUs of the nearest group named. `lscpu -e` shows
+which CPUs share a core; pick ones that do not. The file is read at each launch, so a change needs no restart and
+leaves running programs as they are. Where the CPUs cannot be set, the program starts without them and one line on
+standard error says why.
+
+The setting is for programs `seatd-pipe` starts in a capped seat. It does nothing for seats the daemon starts (`seat`,
+`spawn`, `seatd start`), managed launches, `seatd-pipe` with `--adapter` or `--translator`, uncapped seats, or macOS.
+
 On macOS, see [Login, sleep and containment](#login-sleep-and-containment): nothing is capped.
 
 ## Workflow coordinator
@@ -813,7 +838,7 @@ Everything seatd keeps is in one **root** folder. Each process finds it like thi
    `seatd-web` requires an absolute path.
 2. `SEATD_ROOT` (legacy name `TORAD_FLEET_ROOT`), which must be absolute. Every process honors it.
 3. `root` in `$XDG_CONFIG_HOME/seatd/client.json` (default `~/.config/seatd/client.json`), read by the CLI,
-   `seatd-workflows` and `seatd-web` only, never by the daemon or the holder.
+   `seatd-pipe`, `seatd-workflows` and `seatd-web`, never by the daemon or the holder.
 4. The legacy root `~/.torad`, when `~/.torad/host.token` is a regular file.
 5. `$XDG_STATE_HOME/seatd`, when `XDG_STATE_HOME` is absolute.
 6. `~/.local/state/seatd`.

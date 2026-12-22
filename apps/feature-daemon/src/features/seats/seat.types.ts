@@ -350,3 +350,9 @@ export interface SeatGone {
   readonly kind: "seatGone";
   readonly seat: SeatName;
 }
+
+/** The seat's leader is this daemon itself, which ends no seat by ending itself. */
+export interface SeatRunsDaemon {
+  readonly kind: "seatRunsDaemon";
+  readonly seat: SeatName;
+}

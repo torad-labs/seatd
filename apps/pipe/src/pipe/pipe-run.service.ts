@@ -9,6 +9,7 @@ import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.servic
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { report, reportExit } from "./pipe-exit-report.service.ts";
+import { withGroupCpus } from "./pipe-group-cpus.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { runLocal, runUnseated } from "./pipe-local-run.service.ts";
 import { initialLaunchArgvOf, wrapperOf } from "./pipe-model-launch.policy.ts";
@@ -279,11 +280,8 @@ async function launch(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
     return await runLocal(deps, input);
   }
   const hasPeerSocketCapability = admitted.client.hasCapability(PIPE_PEER_SOCKET_CAPABILITY);
-  return await runSeated(deps, {
-    ...input,
-    ...admitted,
-    plan: withTranslatorArgs(admitted.plan, { options, hasPeerSocketCapability }),
-  });
+  const plan = withTranslatorArgs(admitted.plan, { options, hasPeerSocketCapability });
+  return await runSeated(deps, { ...input, ...admitted, plan: await withGroupCpus(deps, input, plan) });
 }
 
 export { runPipe };

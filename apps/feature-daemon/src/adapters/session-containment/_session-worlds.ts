@@ -121,6 +121,7 @@ function sessionScopesOf(root: string, facts: ProcessFacts = hostFacts): SeatSco
     logger: createMemoryLogger(),
     root: { tag: tagOf(root), isDefault: false },
     stopTimeoutMs: STOP_TIMEOUT_SECONDS * MILLIS_PER_SECOND,
+    ownProcesses: () => [{ pid: process.pid }],
   });
 }
 

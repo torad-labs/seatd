@@ -135,6 +135,8 @@ export interface PipeRunDeps {
   readonly timer: PipeTimer;
   /** A new start mark for a program started through a wrapper; none where the host cannot make one. */
   startMark?(): StartMark | undefined;
+  /** What sets the CPUs named for `group`, then becomes the program; undefined where none are, or none can be set. */
+  groupCpusCommand?(group: string): Promise<readonly string[] | undefined>;
   /** The launcher's own standard input, its caller's bytes as they come, read only for a relayed program. */
   callerInput(): AsyncIterable<Uint8Array>;
   /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */

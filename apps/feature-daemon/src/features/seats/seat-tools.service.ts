@@ -5,8 +5,8 @@ import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit, SeatGone, SeatState, SpawnRequest } from "./seat.types.ts";
-import type { SeatCore, SeatGeneration } from "./seat-core.service.ts";
+import type { SeatExit, SeatGone, SeatRunsDaemon, SeatState, SpawnRequest } from "./seat.types.ts";
+import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { closeOutputLog } from "./seat-effects.service.ts";
 import type { SeatForegroundProcess } from "./seat-foreground.port.ts";
@@ -14,7 +14,7 @@ import { seatKeyOf, seatNameOf } from "./seat-names.service.ts";
 import { launchFactsOf } from "./seat-queries.service.ts";
 import type { SeatLaunchFacts, SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
 import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
-import { exitOf, pidOf, seatGone } from "./seat-state-view.policy.ts";
+import { exitOf, pidOf, seatGone, seatRunsDaemon } from "./seat-state-view.policy.ts";
 
 /**
  * How long a respawn waits for the seat it ends to settle: a scoped seat's stop may be retried 5 times 2 s apart
@@ -173,6 +173,7 @@ export type RespawnFailure =
   | { readonly kind: "isolatedSeat"; readonly seat: SeatName }
   | SpawnFailure
   | SeatGone
+  | SeatRunsDaemon
   /** An adopted seat with no argv: its last spawn was an earlier daemon's, which kept no request. */
   | { readonly kind: "noLastSpawn"; readonly seat: SeatName }
   /** The seat's process did not settle in time, its scope still stopping or stuck. */
@@ -269,6 +270,10 @@ export async function respawnSeat(
   }
   if (runtime.request === undefined && change.argv === undefined) {
     return err({ kind: "noLastSpawn", seat });
+  }
+  const record = core.deps.registry.get(seat);
+  if (record !== undefined && isLedByDaemon(core, record)) {
+    return seatRunsDaemon(seat);
   }
   // A seat renamed while it ran starts again under the name it is called by (33-session-names.md section 5).
   const request = respawnRequest(seatNameOf(core, seat), runtime.request, change);
