@@ -235,10 +235,23 @@ A new session cannot launch until cleanup of the old attempt has settled.
 
 Reply with one JSON object: `{"action":"substitute","outcome":"accepted","output":{...}}`
 matching the node's contract, `{"action":"retry"}` after reconciling the effect,
-or `{"action":"abort"}`. Mandatory verification still requires evidence. A retry
+or `{"action":"abort"}`. Supply every field in `result` as an object in `output`, not a
+quoted string. The coordinator also accepts one action-first object surrounded by
+prose and unwraps one JSON-encoded output object. It never chooses between multiple
+objects. Result types, outcomes and required verification evidence are still checked.
+
+Set `recovery: "retry-only"` on an agent, activity or decision that must supply its own
+result, such as an independent review. A resolver can request a retry or abort but cannot
+supply the verdict. Allow at least two step attempts if a retry should be possible. A retry
 cannot exceed the worker budget or repeat an uncertain non-idempotent activity.
 Exhaustion, refusal or an expired human approval takes the enclosing failure edge
 or aborts the run. Automatic recovery never grants a human approval.
+
+A failed activity or decision reports its exit code. To include a short error explanation
+in the durable case and resolver brief, set `diagnostic: "stderr"` **only** on programs
+whose stderr is safe to share. The coordinator takes up to 1,024 characters, collapses
+whitespace and withholds common credential markers. That filter is not a secret detector;
+leave the option unset for private output.
 
 As host, `seatd workflow case-event ID 0` reads the first committed opening or
 expiry. Use the returned cursor for the next event. With none available the call

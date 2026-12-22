@@ -28,6 +28,15 @@ function fail(error: unknown): void {
   process.stderr.write(String(error));
 }
 
+function checkRecovery(request: { reason?: string; prompt: string }): void {
+  if (
+    process.argv.at(-1) === "resolve" &&
+    !(request.reason?.includes("build output already exists") && request.prompt.includes('"output":{'))
+  ) {
+    throw new Error("missing failure diagnostic or resolver contract");
+  }
+}
+
 function receive(line: string): void {
   const { method, id, params, result } = JSON.parse(line);
   if (method === "initialize") {
@@ -39,6 +48,7 @@ function receive(line: string): void {
     if (typeof request.requestId !== "string" || !Array.isArray(request.inputs)) {
       throw new Error("expected a workflow brief");
     }
+    checkRecovery(request);
     if (process.argv.at(-1) !== "permission") {
       reply(id);
       return;

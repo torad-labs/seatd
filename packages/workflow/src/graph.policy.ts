@@ -130,7 +130,9 @@ function call<R extends ResultSchema, O extends string>(
     register(graph, id, {
       kind,
       ...waiting(options, options.deadline ?? "30s"),
+      ...(options.recovery !== undefined && { recovery: options.recovery }),
       ...(kind === "activity" && { effect: options.effect ?? "reconcile" }),
+      ...(options.diagnostic !== undefined && { diagnostic: options.diagnostic }),
       result: options.result ?? {},
       run: options.run,
       outcomes,
@@ -209,6 +211,7 @@ function worker<R extends ResultSchema>(id: string, options: AgentOptions<R>): P
     register(graph, id, {
       kind: "agent",
       ...waiting(options, options.deadline),
+      ...(options.recovery !== undefined && { recovery: options.recovery }),
       session: bind(graph, options.session),
       prompt: options.prompt ?? id,
       result: options.result ?? {},

@@ -226,6 +226,16 @@ function acyclic(plan: WorkflowPlan): void {
   }
 }
 
+function checkRecovery(id: string, node: WorkflowNode): void {
+  const isCall = node.kind === "activity" || node.kind === "decision";
+  if ("diagnostic" in node && (!isCall || node.diagnostic !== "stderr")) {
+    reject("diagnostic", "Only calls can share a stderr diagnostic", [id]);
+  }
+  if ("recovery" in node && ((!isCall && node.kind !== "agent") || node.recovery !== "retry-only")) {
+    reject("recovery", "Expected retry-only on an agent, activity or decision", [id]);
+  }
+}
+
 function structure(plan: WorkflowPlan): void {
   if (!validTranslator(plan.translator)) {
     reject("translator", "Expected unique fact names and known versioned interfaces", ["translator"]);
@@ -240,6 +250,7 @@ function structure(plan: WorkflowPlan): void {
     }
   }
   for (const [id, node] of Object.entries(plan.nodes)) {
+    checkRecovery(id, node);
     checkNode(plan, id, node);
   }
   cases(plan);

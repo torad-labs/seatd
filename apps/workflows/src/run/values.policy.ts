@@ -111,6 +111,9 @@ function checkOutput(node: WorkflowNode, output: unknown): void {
 
 function answerOf(run: Graph, step: Activation, result: CallResult): CallResult {
   const node = nodeOf(run, step.node);
+  if ("recovery" in node && node.recovery === "retry-only") {
+    throw new Error("retry-only step requires its own result");
+  }
   if (needsEvidence(run.plan, step.node) && (node.kind === "decision" || result.output.ok !== false)) {
     throw new Error("mandatory verification requires the original evidence");
   }

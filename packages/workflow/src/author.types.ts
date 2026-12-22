@@ -98,6 +98,7 @@ interface CheckOptions {
 }
 
 interface AgentOptions<R> extends WaitOptions<R> {
+  readonly recovery?: "retry-only";
   readonly session: Session;
   readonly prompt?: string;
   readonly verifier?: ReviewOptions;
@@ -105,6 +106,9 @@ interface AgentOptions<R> extends WaitOptions<R> {
 }
 
 interface CallOptions<R, O extends string> extends Inputs {
+  readonly recovery?: "retry-only";
+  /** Only for programs whose stderr is safe to share with workflow readers and resolvers. */
+  readonly diagnostic?: "stderr";
   readonly result?: R;
   readonly deadline?: Duration;
   readonly outcomes?: readonly O[];
