@@ -35,9 +35,16 @@ interface DesktopRoute {
   gone?(): Promise<void>;
 }
 
-async function bridgeRoute(): Promise<DesktopRoute> {
+/** How many `agy`s the bridge may start, one after another, how many of its starts work, and how the others fail. */
+type RouteOptions = Pick<
+  NonNullable<Parameters<typeof interactionScene>[0]>,
+  "agyCount" | "workingStarts" | "isFailureThrown"
+>;
+
+async function bridgeRoute(options: RouteOptions = {}): Promise<DesktopRoute> {
   const shown: JsonRecord[] = [];
   const scene = await interactionScene({
+    ...options,
     alsoWrite: (line: JsonRecord): void => {
       shown.push(line);
     },
@@ -180,10 +187,10 @@ class TranslatedDesktop {
   }
 }
 
-async function translatorRoute(): Promise<DesktopRoute> {
+async function translatorRoute(options: RouteOptions = {}): Promise<DesktopRoute> {
   const adapter = agyAdapter(OWNER);
   await adapter.driver.initialize(GENERATION);
-  const opened = await openTranslator(desktopTranslator({ model: "claude-antigravity--gem-4-neon" }), {
+  const opened = await openTranslator(desktopTranslator(), {
     source: "agy",
     sessionId: "desktop-session",
     actor: OWNER,
@@ -195,6 +202,7 @@ async function translatorRoute(): Promise<DesktopRoute> {
   }
   const desktop = new TranslatedDesktop(adapter, opened.session);
   const scene = await interactionScene({
+    ...options,
     isRecorded: true,
     alsoWrite: (line: JsonRecord): void => {
       desktop.receive(line);
@@ -212,5 +220,5 @@ async function translatorRoute(): Promise<DesktopRoute> {
   };
 }
 
-export type { DesktopRoute };
+export type { DesktopRoute, RouteOptions };
 export { bridgeRoute, translatorRoute };

@@ -1,12 +1,10 @@
-import { programNameOf } from "@seatd/client/seat-name";
-import { seatNameAt } from "@seatd/client/seat-naming";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
-import { namesHeldBy, readListResult } from "@seatd/protocol/verb-results-roster";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { createStartMark } from "../adapters/host-files/pipe-start-mark.adapter.ts";
 import { createStartRecordStore } from "../adapters/host-files/pipe-start-records.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
 import { openProcessEvents } from "../processes/open-process-events.service.ts";
@@ -14,9 +12,11 @@ import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import { writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
-import type { ChildExit, PipeChild, PipeHost, PipeRunDeps } from "./pipe-run.types.ts";
+import type { ChildExit, PipeChild, PipeHost, PipeRunDeps, StartMark } from "./pipe-run.types.ts";
+import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
 import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
+import { startMarkDirPrefixesOf } from "./pipe-start-mark.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
@@ -139,17 +139,16 @@ function resolveCommand(command: string, cwd: string): string | undefined {
   return Bun.which(command, { cwd }) ?? undefined;
 }
 
-async function nameFor(input: {
-  readonly program: string;
-  readonly client: SeatdClient;
-  readonly cwd: string;
-}): Promise<string> {
-  const listed = await input.client.call("list", { read: readListResult });
-  let taken: ReadonlySet<string> = new Set<string>();
-  if (listed.ok) {
-    taken = namesHeldBy(listed.value.seats);
+/** The folders seatd takes the scope's own programs from, never the caller's PATH, where another `flock` may be. */
+const SYSTEM_PROGRAM_PATH = "/usr/bin:/bin:/usr/local/bin";
+
+/** A start mark made with the host's `flock`, or none on a host without it. */
+function startMarkOn(env: Environment): StartMark | undefined {
+  const flock = Bun.which("flock", Object.fromEntries([["PATH", SYSTEM_PROGRAM_PATH]]));
+  if (flock === null) {
+    return undefined;
   }
-  return await seatNameAt({ cwd: input.cwd, session: programNameOf(input.program), taken });
+  return createStartMark({ flock, dirPrefixes: startMarkDirPrefixesOf(env) });
 }
 
 function processEventsOf(
@@ -195,6 +194,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     // install replaced it while this launcher ran (build-identity.ts).
     start: (argv: readonly string[], options: StartOptions): PipeChild =>
       startChild(argv, { ...options, env: { ...options.env, ...starterEnv }, signals: host.signals }),
+    startMark: () => startMarkOn(env),
     desktop: { ...bindings.desktop, write: writeStdoutWithBackpressure },
     writeStdout: writeStdoutWithBackpressure,
     appendRecordLine: bindings.appendRecordLine,
@@ -202,8 +202,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     timer: SYSTEM_TIMER,
     callerInput: (): AsyncIterable<Uint8Array> => process.stdin,
     resolve: (command: string) => resolveCommand(command, cwd),
-    nameFor: (input: { readonly program: string; readonly client: SeatdClient }) =>
-      nameFor({ ...input, cwd }),
+    nameFor: (input: UnnamedSeat) => freeSeatNameIn(cwd, input),
     onSignal: (forward: (signal: string) => void): void => {
       for (const signal of FORWARDED_SIGNALS) {
         process.on(signal, () => forward(signal));

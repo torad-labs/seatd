@@ -7,7 +7,6 @@ import {
   callTool,
   END_TURN,
   readStep,
-  results,
   say,
   think,
 } from "../acp/_acp-interaction-scene.ts";
@@ -16,6 +15,7 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { compared, framesApart, linesOf } from "./_desktop-comparison.ts";
 import type { DesktopRoute } from "./_desktop-routes.ts";
+import { ended, FIRST, MODEL, message, NO_WINDOW, SAYS_REPLY, SECOND, started } from "./_desktop-scenario.ts";
 
 /*
  * What Desktop is shown by the `desktop` translator beside what the bridge shows it, for the same `agy` doing the same
@@ -24,34 +24,11 @@ import type { DesktopRoute } from "./_desktop-routes.ts";
  * line out of a list here, and a new one fails. What `agy` is told has no list, since it must be the same on both.
  */
 
-const FIRST = "5eed0000-0000-4000-8000-0000000000a1";
-const SECOND = "5eed0000-0000-4000-8000-0000000000b2";
 const PERMISSION = 41;
 const INTERNAL_ERROR = -32_603;
 
-const MODEL = "claude-antigravity--gem-4-neon";
 const WINDOW = 1_000_000;
 const IN_CONTEXT = 5200;
-
-/** How much context the model has is told with how much of it is used, and `agy` said neither. */
-const NO_WINDOW = `-modelUsage.${MODEL}.contextWindow`;
-/** The bridge leaves a result's text out, which Claude Code says there. */
-const SAYS_REPLY = "~result";
-
-function message(uuid: string, content: string): JsonRecord {
-  return { type: "user", uuid, message: { role: "user", content } };
-}
-
-async function ended(route: DesktopRoute): Promise<void> {
-  await waitUntil(() => results(route.scene).length === 1, "the turn ended");
-  await waitUntil(() => linesOf(route).some((line) => line === "state idle"), "Desktop was told so");
-  await route.settled();
-}
-
-async function started(route: DesktopRoute, text: string): Promise<void> {
-  await route.say(message(FIRST, text));
-  await waitUntil(() => route.scene.prompts.length === 1, "agy has the message");
-}
 
 /** Desktop asks each in turn, once the one before it is answered. */
 async function askEach(route: DesktopRoute, requests: readonly JsonRecord[]): Promise<void> {
@@ -167,6 +144,37 @@ test("a second message agy is seen to read while the first runs", async () => {
   });
   expect(told.translator).toEqual(told.bridge);
   expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(gaps).toEqual([]);
+});
+
+test("an attempt agy throws away, and the one it makes after it", async () => {
+  const { gaps, fields, told } = await compared(async (route) => {
+    const [agy] = route.scene.agys;
+    await started(route, "Go");
+    say(agy, "First attempt.");
+    await barrier(agy);
+    const thrownAway = { thinking: "", content: "First attempt.", toolCalls: [], usage: undefined };
+    route.scene.wakeup.emit({ kind: "planner", ...thrownAway, isDiscarded: true });
+    await waitUntil(() => linesOf(route).includes('text "First attempt."'), "the attempt was closed");
+    say(agy, "Second attempt.");
+    await barrier(agy);
+    route.scene.prompts[0]?.resolve(END_TURN);
+    await ended(route);
+    expect(linesOf(route)).toContain('text "Second attempt."');
+  });
+  expect(told.translator).toEqual(told.bridge);
+  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(gaps).toEqual([]);
+});
+
+test("tokens agy counts by kind and gives no total of", async () => {
+  const { gaps, fields } = await compared(async (route) => {
+    await started(route, "Go");
+    const usage = { inputTokens: 5000 };
+    route.scene.prompts[0]?.resolve({ kind: "result", result: { stopReason: "end_turn", usage } });
+    await ended(route);
+  });
+  expect(fields).toEqual([`ended ${FIRST} success: ${NO_WINDOW}`]);
   expect(gaps).toEqual([]);
 });
 

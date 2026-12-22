@@ -149,7 +149,7 @@ function wholeTrace(N: string): readonly string[] {
     `input ${C} admitted - g-`,
     `input ${C} dispatched - g1`,
     `turn turn-5 opened by ${C} g1`,
-    `input ${C} uncertain turn-5 g1`,
+    `input ${C} requeued turn-5 g1`,
     `turn turn-5 ended by ${C} g1`,
     "generation retired g1",
     "generation bound g2",
@@ -179,7 +179,7 @@ test("one whole interaction is told in one order, each input, turn, prompt and c
     [B, "succeeded", "B answered."],
     [null, "succeeded", "A background job finished."],
     [N, "succeeded", "N answered."],
-    [C, "lost", undefined],
+    [C, "requeued", undefined],
     [C, "succeeded", "C answered."],
   ]);
   expect(results(scene)).toEqual([

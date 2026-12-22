@@ -76,6 +76,9 @@ function flushOpenMessage(state: DrawerState, stopReason: "pause_turn" | "tool_u
   if (state.messageBlocks.some((block) => block.type === "tool_use")) {
     resolvedReason = "tool_use";
   }
+  if (state.messageId !== undefined) {
+    state.deps.onTurnOutput?.({ kind: "message-end" });
+  }
   closeMessage(state, resolvedReason);
 }
 

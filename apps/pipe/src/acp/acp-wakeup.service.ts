@@ -5,7 +5,7 @@ import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-read-match.policy.ts";
 import { isOwnReadStep } from "./acp-read-table.service.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import type { WaitingAsk, WakeupCoordinator } from "./acp-session-state.types.ts";
 import { noteOwnRead } from "./acp-steer-read.service.ts";
 import {
   backgroundedCallOf,
@@ -301,7 +301,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     },
     afterUserTurn: (): Promise<void> => finishUserTurn(state),
     onUnsolicitedAcpUpdate: (update: JsonRecord): void => handleUnsolicitedAcpUpdate(state, update),
-    onAgentAsk: (): void => endOwedReplyAtAsk(state),
+    onAgentAsk: (ask?: WaitingAsk): void => endOwedReplyAtAsk(state, ask),
     reconcileNow: (): Promise<void> => state.watcher?.pollNow?.() ?? Promise.resolve(),
     onInterrupt: (): void => stopSelfTurn(state),
     drawWithheld: (): void => drawWithheldAtClose(state),

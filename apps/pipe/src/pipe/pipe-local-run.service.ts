@@ -2,7 +2,7 @@ import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { AdmitInput } from "./pipe-admit.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { initialLaunchArgvOf } from "./pipe-model-launch.policy.ts";
-import { attachRelayedProgram, exitCodeOf } from "./pipe-relayed-run.service.ts";
+import { attachRelayedProgram, endWithoutSeat, exitCodeOf } from "./pipe-relayed-run.service.ts";
 import type { PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
 import { loadLocalSwitches } from "./pipe-switch-routes.service.ts";
@@ -62,15 +62,7 @@ async function runLocalPlan(
   } catch (error) {
     return launchFailure(deps, argv, error);
   }
-  const {
-    deps: activeDeps,
-    registration,
-    program,
-    relay,
-    childSeats,
-    recorder,
-    drainOutput,
-  } = attachRelayedProgram(deps, {
+  const attached = attachRelayedProgram(deps, {
     ...input,
     plan,
     client: undefined,
@@ -78,17 +70,13 @@ async function runLocalPlan(
     planned: argv,
     isStdoutRelayed,
   });
+  const { program, relay } = attached;
   deps.onSignal((signal) => program.signal(signal));
   if (relay !== undefined) {
-    startRelay(activeDeps, relay);
+    startRelay(attached.deps, relay);
   }
   program.allowSwaps();
-  const exit = await program.exited;
-  registration.isDone = true;
-  childSeats?.stop();
-  await drainOutput();
-  await recorder?.finish();
-  return exitCodeOf(deps, exit);
+  return await endWithoutSeat(attached);
 }
 
 async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {

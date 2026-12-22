@@ -192,9 +192,26 @@ function settleViolations(trace: Trace, isEnd: boolean): readonly Violation[] {
   return found;
 }
 
+/** Desktop shows the last state it was told for good, once nobody is left to tell it another. */
+function lastStateViolations(trace: Trace): readonly Violation[] {
+  const last = framesOf(trace).findLast((line) => line.subtype === "session_state_changed");
+  const state = last?.state ?? "idle";
+  if (state === "idle") {
+    return [];
+  }
+  return [
+    { invariant: "Desktop was last told the session is idle once it has ended", subject: String(state) },
+  ];
+}
+
 /** Every invariant broken so far: the ones that hold at every moment, and at the end the rest too. */
 function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): readonly Violation[] {
+  let atEnd: readonly Violation[] = [];
+  if (options.isEnd) {
+    atEnd = lastStateViolations(trace);
+  }
   return [
+    ...atEnd,
     ...desktopReplyViolations(trace, options.isEnd),
     ...agentReplyViolations(trace, options.isEnd),
     ...frameViolations(trace),

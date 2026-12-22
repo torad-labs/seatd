@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { asked, openDesktop, RUNNING, TURN, told, turnEnded, user } from "./_desktop-session.ts";
 import {
   DESKTOP_FULL_CATALOG,
@@ -79,15 +79,74 @@ test("a message its turn gave back is answered by the turn that runs it, and by 
     makeFact("r", "input", { payload: { input: "u-1", status: "requeued" } }),
     turnEnded({ status: "requeued" }),
   ]);
-  expect(first.filter((frame) => frame.type === "result")).toEqual([]);
-  expect(first.at(-1)?.state).toBe("idle");
   const again = { turn: "1:t2", opener: "u-1" };
   const second = await told(session, [
     makeFact("o2", "turnOpened", { payload: again }),
     turnEnded({ ...again, status: "succeeded", reply: "done" }),
   ]);
-  const answers = second.filter((frame) => frame.type === "result").map((frame) => frame.user_message_uuid);
-  expect(answers).toEqual(["u-1"]);
+  // To Desktop the two are one turn: it starts, runs and ends once.
+  const heard = ({ type, state, user_message_uuid: uuid }: Fields): unknown => state ?? uuid ?? type;
+  expect(first.map(heard)).toEqual(["user", "running", "started"]);
+  expect(second.map(heard)).toEqual(["assistant", "u-1", "idle"]);
+});
+
+test("while a message its turn gave back waits, another answered as not run leaves Desktop running", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("u-1"));
+  await session.onClient(user("u-2"));
+  await told(session, [
+    makeFact("o1", "turnOpened", { payload: RUNNING }),
+    makeFact("r", "input", { payload: { input: "u-1", status: "requeued", turn: TURN } }),
+    turnEnded({ status: "requeued" }),
+  ]);
+  const gone = (input: string): AdapterFact =>
+    makeFact(input, "input", { payload: { input, status: "withdrawn", reason: "stopped" } });
+  const heard = async (fact: AdapterFact): Promise<readonly unknown[]> =>
+    (await told(session, [fact])).map((frame) => frame.user_message_uuid ?? frame.state);
+  expect(await heard(gone("u-2"))).toEqual(["u-2"]);
+  expect(await heard(gone("u-1"))).toEqual(["u-1", "idle"]);
+});
+
+const LEFT: readonly {
+  readonly status: string;
+  readonly errors: readonly string[];
+  readonly reason?: string;
+}[] = [
+  { status: "withdrawn", errors: ["interrupted"], reason: "stopped" },
+  { status: "dropped", errors: ["The message was dropped before a turn ran it: no agy"], reason: "no agy" },
+  { status: "uncertain", errors: ["The program was lost before it said whether it took this message."] },
+];
+
+for (const { status, errors, reason } of LEFT) {
+  test(`a message its turn gave back and then ${status} is answered at once, and Desktop runs no more`, async () => {
+    const session = await openDesktop();
+    await session.onClient(user("u-1"));
+    await told(session, [
+      makeFact("o1", "turnOpened", { payload: RUNNING }),
+      makeFact("r", "input", { payload: { input: "u-1", status: "requeued", turn: TURN } }),
+      turnEnded({ status: "requeued" }),
+    ]);
+    const left = makeFact("x", "input", { payload: { input: "u-1", status, ...(reason && { reason }) } });
+    const frames = await told(session, [left]);
+    expect(frames.map((frame) => frame.user_message_uuid ?? frame.state)).toEqual(["u-1", "idle"]);
+    expect(frames[0]).toMatchObject({ errors });
+    expect(await told(session, [left])).toEqual([]);
+  });
+}
+
+test("a message lost in a turn another opened is shown there, and its turn's result answers it", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("u-1"));
+  await session.onClient(user("u-2"));
+  await told(session, [makeFact("o1", "turnOpened", { payload: RUNNING })]);
+  const lost = makeFact("x", "input", { payload: { input: "u-2", status: "uncertain", turn: TURN } });
+  const frames = await told(session, [lost, turnEnded({ status: "lost", unconfirmed: ["u-2"] })]);
+  expect(frames.map((frame) => [frame.type, frame.uuid === "u-2", frame.user_message_uuid])).toEqual([
+    ["user", true, undefined],
+    ["result", false, "u-1"],
+    ["system", false, undefined],
+  ]);
+  expect((await session.close()).frames).toEqual([]);
 });
 
 test("a message given back and sent to the program again is lost with it", async () => {

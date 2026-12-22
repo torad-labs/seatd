@@ -13,6 +13,7 @@ import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
 import type { Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
+import type { UnnamedSeat } from "./pipe-seat-name.service.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
@@ -35,6 +36,20 @@ export interface PipeChild {
   abandonOutput?(): void;
   readonly exited: Promise<ChildExit>;
   signal(signal: string): void;
+}
+
+/**
+ * What a mark says: `left` and `absent` are proofs that the wrapper did and did not get as far as running what it was
+ * given; `unknown` is neither.
+ */
+export type StartMarkReading = "left" | "absent" | "unknown";
+
+/** A mark the launched side leaves inside its containment, just before the program runs (`pipe-start-mark.policy.ts`). */
+export interface StartMark {
+  /** The command that leaves the mark and then becomes the command after it, in the same process. */
+  readonly argv: readonly string[];
+  read(): StartMarkReading;
+  clear(): void;
 }
 
 export interface ModelSwitchController {
@@ -118,12 +133,14 @@ export interface PipeRunDeps {
   now?(): number;
   /** The clock the launcher counts its waits on after a child it observes has died (`pipe-child-capture.adapter.ts`). */
   readonly timer: PipeTimer;
+  /** A new start mark for a program started through a wrapper; none where the host cannot make one. */
+  startMark?(): StartMark | undefined;
   /** The launcher's own standard input, its caller's bytes as they come, read only for a relayed program. */
   callerInput(): AsyncIterable<Uint8Array>;
   /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */
   resolve(command: string): string | undefined;
-  /** The name a seat gets that was not given one, free among the seats `client` lists. */
-  nameFor(input: { readonly program: string; readonly client: SeatdClient }): Promise<string>;
+  /** The name a seat gets that was not given one, free among the seats seatd lists and the names it refused. */
+  nameFor(input: UnnamedSeat): Promise<string>;
   /** Hands each signal the launcher is sent, that would end it, to `forward`. */
   onSignal(forward: (signal: string) => void): void;
   /**

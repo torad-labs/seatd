@@ -1784,8 +1784,11 @@ plan can wrap the command or add arguments. If `--kind`, `--ephemeral`, or `--ta
 does not advertise `seat-classification`, `seatd-pipe` logs a warning to stderr and omits those fields so the program
 still runs.
 
+- A generated name that another seat took in the same moment is replaced by the next free one. A `--name` is not.
 - If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
   **unseated**. If the start report is refused, the already-started child runs on unseated.
+- If the seat's scope could not be made, a warning goes to stderr and the program starts unseated. This happens only
+  on proof that the program has not run yet, so one that fails at once is never run a second time.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
   daemon's plan.
 - SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded. After a daemon restart, the launcher tries to re-register a

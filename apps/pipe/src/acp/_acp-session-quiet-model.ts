@@ -158,12 +158,24 @@ function isModelOp(op: QuietOp): op is ModelOp {
   return !QUIET_ONLY.has(op.kind);
 }
 
+/**
+ * ACP sends a prompt's lines before its answer: once `agy` answered the newest prompt it was given, no late copy of a
+ * reply can come, whether its transcript wrote the reply before the answer or after it.
+ */
+function oweNoCopy(quiet: QuietState): void {
+  quiet.isEchoable = false;
+  quiet.isReplyOwed = false;
+}
+
 /** `agy`'s own operations here: its transcript, and what it says or calls beyond the session model's. */
 function applyAgentSide(quiet: QuietState, op: QuietOp): void {
   if (op.kind === "read") {
     readPrompts(quiet);
   } else if (op.kind === "work" || op.kind === "reply") {
     writeStep(quiet, op.kind === "reply");
+    if (isNewestPromptAnswered(quiet.run.world.trace)) {
+      oweNoCopy(quiet);
+    }
   } else if (op.kind === "echo") {
     echoReply(quiet);
   } else if (op.kind === "say") {
@@ -196,11 +208,9 @@ function applySessionOp(quiet: QuietState, op: QuietOp): void {
       quiet.streamed.length = 0;
     }
   }
-  // ACP sends a prompt's lines before its answer: once the held prompt's answer was read a reply's late copy cannot come,
-  // and a turn of `agy`'s own begun since was that prompt's work, and is over. An older prompt's answer closes neither.
+  // A turn of `agy`'s own begun since was the answered prompt's work, and is over. An older prompt's answer closes neither.
   if (!wasAnswered && isNewestPromptAnswered(quiet.run.world.trace)) {
-    quiet.isEchoable = false;
-    quiet.isReplyOwed = false;
+    oweNoCopy(quiet);
     quiet.isOwnTurnSaid = false;
   }
 }

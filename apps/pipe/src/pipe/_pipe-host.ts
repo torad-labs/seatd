@@ -296,4 +296,5 @@ function hostDeps(env: Readonly<Record<string, string>>): {
 }
 
 export type { FakeProcess, Host };
+
 export { hostDeps };

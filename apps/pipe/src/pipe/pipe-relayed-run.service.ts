@@ -111,9 +111,20 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   };
 }
 
+/** Waits for an attached program no seat is held for to end, carries the last of its output, and answers its exit. */
+async function endWithoutSeat(attached: RelayedProgram): Promise<number> {
+  const { deps, registration, program, childSeats, recorder, drainOutput } = attached;
+  const exit = await program.exited;
+  registration.isDone = true;
+  childSeats?.stop();
+  await drainOutput();
+  await recorder?.finish();
+  return exitCodeOf(deps, exit);
+}
+
 function exitCodeOf(deps: Pick<PipeRunDeps, "signals">, exit: ChildExit): number {
   return exit.code ?? signalExitOf(deps.signals, exit.signal);
 }
 
-export type { RelayedProgram };
-export { attachRelayedProgram, exitCodeOf };
+export type { RelayedInput, RelayedProgram };
+export { attachRelayedProgram, endWithoutSeat, exitCodeOf };

@@ -1,5 +1,5 @@
 import type { FactHead, InputOrigin, InteractionEvidence, InteractionFact } from "./acp-interaction.types.ts";
-import { detachInput, emit, emitInput, removeFrom } from "./acp-interaction-facts.service.ts";
+import { detachInput, emit, emitInput, heardOn, removeFrom } from "./acp-interaction-facts.service.ts";
 import type { OpenInput, OpenTurn, TraceState } from "./acp-interaction-state.types.ts";
 
 /*
@@ -44,7 +44,7 @@ function isInTurn(turn: OpenTurn | undefined, input: string): boolean {
 
 /** The inputs were given to `agy` on the connection in one prompt: into its open turn, or the turn they will open. */
 function dispatchInputs(state: TraceState, connection: object, inputs: readonly string[]): void {
-  const held = state.bound.get(connection);
+  const held = heardOn(state, connection);
   if (held === undefined) {
     return;
   }
@@ -126,6 +126,13 @@ function requeueInput(state: TraceState, input: string, reason: string): void {
     return;
   }
   detachInput(state, input);
+  // Read by an `agy` lost before it did anything with it, it is no longer part of that turn.
+  for (const { turn } of state.bound.values()) {
+    const at = turn?.contributors.findIndex((contributor) => contributor.input === input) ?? -1;
+    if (at >= 0) {
+      turn?.contributors.splice(at, 1);
+    }
+  }
   // It keeps the turn it was given into: `agy` reading it there after all still makes it that turn's.
   open.status = "requeued";
   emitInput(state, input, { status: "requeued", generation: open.generation, turn: open.turn, reason });

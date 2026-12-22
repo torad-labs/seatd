@@ -33,6 +33,7 @@ import type {
   PendingMcpCall,
   PendingPermission,
   RelayedListing,
+  WaitingAsk,
   WakeupCoordinator,
   WakeupHooks,
 } from "./acp-session-state.types.ts";
@@ -61,6 +62,8 @@ interface AcpSessionState {
   ownedSchedules?: OwnedSchedules | undefined;
   /** The cards open on Desktop, read-only here: one opens or closes only through `acp-card-close.service.ts`. */
   readonly pendingPermissions: ReadonlyMap<string, PendingPermission>;
+  /** What `agy` asked while a turn's end was being written, not asked of Desktop yet (`acp-waiting-asks.service.ts`). */
+  readonly waitingAsks: Set<WaitingAsk>;
   /** The approvals of a Desktop launch given on `agy`'s permission cards, each waiting for its MCP call. */
   readonly approvedSessionPlaces: PlaceGrants;
   launchRules?: LaunchRules;

@@ -81,6 +81,38 @@ test("what was shown as it was written is not said again at the end, and what ne
   expect(shown(second)).toEqual(['"Two files."', "result Two files."]);
 });
 
+test("a message the program says is whole is closed there, and what the model writes next is another", async () => {
+  const session = await live();
+  const whole = makeFact("whole", "said", { payload: { turn: TURN, kind: "text", text: "", isEnd: true } });
+  const call = makeFact("call", "toolStarted", { payload: { call: "c1", tool: "Bash", turn: TURN } });
+  const frames = await told(session, [
+    OPENED,
+    said("Thrown away."),
+    whole,
+    // Said again, with no message open, it closes nothing.
+    whole,
+    said("Looking."),
+    call,
+    whole,
+    said("Done."),
+    turnEnded({ status: "succeeded", reply: "Done." }),
+  ]);
+  expect(shown(frames)).toEqual([
+    "Thrown away.",
+    "pause_turn",
+    '"Thrown away."',
+    "Looking.",
+    "{}",
+    "tool_use",
+    '"Looking."',
+    '"tool_use"',
+    "Done.",
+    "end_turn",
+    '"Done."',
+    "result Done.",
+  ]);
+});
+
 test("a reply after a call counts as unsaid though the turn spoke before the call", async () => {
   const session = await live();
   const frames = await told(session, [

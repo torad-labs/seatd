@@ -46,6 +46,47 @@ test("unentered steers retain their causal parent through replacement and enter 
   }
 });
 
+test("a message its program read and was lost with may be given to the next, and only by its own turn", () => {
+  const given = first("given", "input", { input: "steer", status: "dispatched" }, "accept");
+  const mine = first("mine", "turnOpened", { turn: "old", opener: "steer" }, "given");
+  const read = first("read", "input", { input: "steer", turn: "old", status: "entered" }, "given", "mine");
+  const back = first("r", "input", { input: "steer", turn: "old", status: "requeued" }, "read", "mine");
+  const over = { turn: "old", opener: "steer", status: "requeued", reply: null, ...seal };
+  const end = first("end", "turnEnded", over, "mine");
+  const before = [accepted, given, mine, read];
+  const after = [retry, next, entered, completed];
+  const verdictOf = (trace: readonly AdapterFact[]): unknown =>
+    verifyInterfaceConformance([...trace], ["conversation@1"]);
+  expect(verdictOf([...before, back, end, ...after])).toMatchObject({ ok: true });
+  // Without that it stays with the turn that read it: none is to run it again.
+  const again = { ...retry, generation: 1, parents: ["read"] };
+  expect(verdictOf([...before, end, again])).toMatchObject({ ok: false });
+  expect(verdictOf([...before, end, { ...back, payload: { ...back.payload } }])).toMatchObject({ ok: false });
+  // A turn that gave its message back has not run it.
+  const claimed = { ...end, payload: { ...over, status: "succeeded", reply: "done" } };
+  expect(verdictOf([...before, back, claimed])).toMatchObject({ ok: false });
+  expect(verdictOf([...before, end])).toMatchObject({ ok: true });
+});
+
+test("so may one that joined the lost turn, which then ends without it", () => {
+  const joined = first(
+    "joined",
+    "input",
+    { input: "steer", turn: "old", status: "absorbed" },
+    "sent",
+    "open",
+  );
+  const back = { ...requeued, parents: ["joined", "open"] };
+  const verdictOf = (end: AdapterFact): unknown =>
+    verifyInterfaceConformance(
+      [opened, accepted, sent, joined, back, end, retry, next, entered, completed],
+      ["conversation@1"],
+    );
+  expect(verdictOf(ended("requeued"))).toMatchObject({ ok: true });
+  const claimed = { ...ended("requeued").payload, contributors: ["steer"] };
+  expect(verdictOf({ ...ended("requeued"), payload: claimed })).toMatchObject({ ok: false });
+});
+
 test("a new turn may name the carried input directly", () => {
   const direct = { ...next, parents: ["r"] };
   expect(

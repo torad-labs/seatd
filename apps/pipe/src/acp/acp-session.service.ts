@@ -2,6 +2,7 @@ import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.t
 import { answerDrains } from "./acp-action-drain.service.ts";
 import { closeOpenCardsForHuman } from "./acp-card-settle.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
+import { tellStateAfterMessage } from "./acp-desktop-state.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
@@ -26,6 +27,7 @@ import { ensureLiveSession } from "./acp-session-live.service.ts";
 import type { AcpSessionState, QueuedControlAction } from "./acp-session-mcp.service.ts";
 import { withPendingControls } from "./acp-session-pending-controls.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
+import { tellSettings } from "./acp-session-settings-told.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { createTurnSteerState, steerQueuedUser } from "./acp-turn-steer.service.ts";
@@ -118,6 +120,9 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
     await recoverFailedAction(state, next, error);
   } finally {
     state.dispatching = undefined;
+  }
+  if (next.kind === "user") {
+    tellStateAfterMessage(state);
   }
   await runNextAction(state);
 }
@@ -246,6 +251,7 @@ async function runAcpSession(
     serveReadyControl: (action: QueuedControlAction): boolean => serveReadyControl(state, action),
     wakeAfterCards: (): void => wakeWaitingOnCards(state),
   });
+  tellSettings(state);
   state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);
   state.wakeup = wakeup;

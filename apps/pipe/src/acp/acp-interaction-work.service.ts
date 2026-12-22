@@ -1,8 +1,16 @@
 import type { FactHead } from "./acp-interaction.types.ts";
 import { toldCallOf } from "./acp-interaction-calls.policy.ts";
-import { emit } from "./acp-interaction-facts.service.ts";
+import { emit, heardOn } from "./acp-interaction-facts.service.ts";
 import type { BoundGeneration, TraceState } from "./acp-interaction-state.types.ts";
-import type { Noted, RunningTask, TaskEnding, TurnOutput, WorkFact } from "./acp-interaction-work.types.ts";
+import type {
+  Noted,
+  RunningTask,
+  SaidFact,
+  SettingsHeld,
+  TaskEnding,
+  TurnOutput,
+  WorkFact,
+} from "./acp-interaction-work.types.ts";
 
 /*
  * The interaction trace's work: what a turn said, the tools it called, the tasks running beside it and what it used.
@@ -11,12 +19,15 @@ import type { Noted, RunningTask, TaskEnding, TurnOutput, WorkFact } from "./acp
 
 type Told<Kind extends TurnOutput["kind"]> = Extract<TurnOutput, { readonly kind: Kind }>;
 
-function say(state: TraceState, held: BoundGeneration, said: Told<"text" | "thinking">): void {
+function say(
+  state: TraceState,
+  held: BoundGeneration,
+  { status, text }: Pick<SaidFact, "status" | "text">,
+): void {
   const { turn } = held;
   if (turn === undefined) {
     return;
   }
-  const { kind: status, text } = said;
   emit(
     state,
     held.generation,
@@ -168,6 +179,15 @@ function isNoted(output: TurnOutput): output is Noted {
   return output.kind === "plan" || output.kind === "settings" || output.kind === "compaction";
 }
 
+function noteSettings(state: TraceState, settings: SettingsHeld): void {
+  const held = [...state.bound.values()].find(({ isReleased }) => !isReleased);
+  emit(
+    state,
+    held?.generation,
+    (head: FactHead): WorkFact => ({ ...head, kind: "settings", status: "session", settings }),
+  );
+}
+
 /** What the drawer of a connection drew. A connection let go of says nothing more, but what its last turn used. */
 function noteWork(state: TraceState, connection: object, output: TurnOutput): void {
   if (output.kind === "used") {
@@ -178,7 +198,7 @@ function noteWork(state: TraceState, connection: object, output: TurnOutput): vo
     endTask(state, output);
     return;
   }
-  const held = state.bound.get(connection);
+  const held = heardOn(state, connection);
   if (held === undefined) {
     return;
   }
@@ -197,7 +217,10 @@ function noteOn(
   switch (output.kind) {
     case "text":
     case "thinking":
-      say(state, held, output);
+      say(state, held, { status: output.kind, text: output.text });
+      break;
+    case "message-end":
+      say(state, held, { status: "end", text: "" });
       break;
     case "tool":
       startTool(state, held, output);
@@ -212,4 +235,4 @@ function noteOn(
   }
 }
 
-export { endTask, loseSubagents, loseTools, noteWork };
+export { endTask, loseSubagents, loseTools, noteSettings, noteWork };

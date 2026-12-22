@@ -25,6 +25,7 @@ interface OwedMessage extends DesktopMessage {
   isStopped: boolean;
   isQueued: boolean;
   isEchoed: boolean;
+  isStarted: boolean;
 }
 
 class DesktopMessages {
@@ -42,6 +43,7 @@ class DesktopMessages {
       isStopped: false,
       isQueued: false,
       isEchoed: false,
+      isStarted: false,
     });
     return true;
   }
@@ -81,6 +83,11 @@ class DesktopMessages {
   settle(uuid: string): boolean {
     const message = this.get(uuid);
     return message !== undefined && message.turn === undefined && this.#owed.delete(uuid);
+  }
+
+  /** Whether a message a turn gave back is still to be run again, or answered as one that will not be. */
+  get isOwedAgain(): boolean {
+    return [...this.#owed.values()].some(({ isGivenBack }) => isGivenBack);
   }
 
   /** The turn is over, and with it every message it had. Whether its result is the answer to `opener`. */
