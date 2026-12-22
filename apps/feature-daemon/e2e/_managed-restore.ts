@@ -72,12 +72,15 @@ async function after(host: SeatdClient, last: ManagedLaunch): Promise<Ready> {
   await once(host, (row) => row.source !== last.source && row.status === "ready");
   return await ready(host);
 }
+/** The process a launch wrote down. A launch is ready a moment before its launcher has named the program it started. */
 async function pidIn(row: ManagedLaunch, name: "launcher.pid" | "program.json"): Promise<number> {
-  const said: number | { readonly pid: number } = await Bun.file(`${row.directory}/${name}`).json();
-  if (typeof said === "number") {
-    return said;
-  }
-  return said.pid;
+  return await until(async () => {
+    const said: number | { readonly pid?: number } = await Bun.file(`${row.directory}/${name}`).json();
+    if (typeof said === "number") {
+      return said;
+    }
+    return said.pid;
+  }, `the process in ${name}`);
 }
 function isThere(pid: number): boolean {
   try {
