@@ -111,6 +111,21 @@ function scenario(answers: readonly Answer[]): Scenario {
 }
 
 describe("waiting for a delivery verdict", () => {
+  test("a committed transition that beats the subscription is returned without sleeping", async () => {
+    const run = scenario([ok(rowIn("queued"))]);
+    const waited = await waitForVerdict({
+      edges: {
+        ...run.edges,
+        change: (afterState: string) => {
+          expect(afterState).toBe("queued");
+          return Promise.resolve(ok(rowIn("confirmed")));
+        },
+      },
+    });
+    expect(waited).toMatchObject({ kind: "settled", row: { state: "confirmed" } });
+    expect(run.edges.now()).toBe(0);
+  });
+
   test("a row already terminal settles at once, without sleeping", async () => {
     const run = scenario([ok(rowIn("confirmed"))]);
     const waited = await waitForVerdict({ edges: run.edges });

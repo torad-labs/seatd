@@ -4,7 +4,7 @@ import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/ve
 import { readDeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import type { IdentifyResult } from "@seatd/protocol/verb-results-session";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
-import { VERBATIM_TURN_CAPABILITY } from "@seatd/protocol/verbs-messaging";
+import { DELIVERY_WAIT_CAPABILITY, VERBATIM_TURN_CAPABILITY } from "@seatd/protocol/verbs-messaging";
 import type { ClientFailure } from "./client-failure.ts";
 import { unadvertisedFailure } from "./launch-capabilities.service.ts";
 import type { SeatdClient, SendMessageRequest } from "./seatd-client.types.ts";
@@ -38,9 +38,15 @@ export function messagingVerbsOf(connection: SeatdConnection): MessagingVerbs {
         }),
       );
     },
-    deliveryStatus(messageId: string): Reply<DeliveryStatusResult> {
+    deliveryStatus(
+      messageId: string,
+      change?: { afterState: string; timeoutMs: number },
+    ): Reply<DeliveryStatusResult> {
+      if (change && !connection.hello.capabilities.includes(DELIVERY_WAIT_CAPABILITY)) {
+        return Promise.resolve({ ok: false, error: unadvertisedFailure(DELIVERY_WAIT_CAPABILITY) });
+      }
       return connection.sendVerbReadBy("deliveryStatus", {
-        args: argsOf({ messageId }),
+        args: argsOf({ messageId, ...change }),
         read: readDeliveryStatusResult,
       });
     },

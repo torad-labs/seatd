@@ -16,6 +16,27 @@ const ORDINAL_ON_OTHER_TEXT = 9;
 /** When the hold test stamps the delivery held. */
 const HELD_AT = 1500;
 
+function defineWatchTests(create: CreateRepository): void {
+  test("a keyed delivery wake sees the committed state, never a rolled-back savepoint", async () => {
+    const repository = create();
+    const row = deliveryFor("watched", "builder-a");
+    const stopped = new AbortController();
+    const changed = repository.nextChange(row.messageId, stopped.signal);
+    expect(() =>
+      repository.transaction(() => {
+        repository.transaction(() => repository.insert(row));
+        throw new Error("rollback");
+      }),
+    ).toThrow("rollback");
+    repository.insert({ ...row, messageId: "other" });
+    repository.insert({ ...row, state: "failed" });
+    expect(await changed).toEqual({ messageId: "watched", state: "failed" });
+    const last = repository.nextChange(row.messageId, stopped.signal);
+    stopped.abort();
+    expect(await last).toBeUndefined();
+  });
+}
+
 function defineInsertTests(create: CreateRepository): void {
   test("an inserted delivery is found by id and by idempotency key", () => {
     const repository = create();
@@ -259,6 +280,7 @@ function defineNativeTargetTests(create: CreateRepository): void {
 /** The behavior every DeliveryRepository adapter must show, SQLite included. */
 export function runDeliveryRepositoryContract(name: string, create: CreateRepository): void {
   describe(`${name} keeps the delivery repository contract`, () => {
+    defineWatchTests(create);
     defineInsertTests(create);
     defineKeyTests(create);
     defineUpdateAndListTests(create);

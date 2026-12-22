@@ -67,6 +67,22 @@ test("a stream ending between status reads reports the client's failure reason",
   expect(result.out.join(" ")).toContain("the daemon closed the connection");
 });
 
+test("a daemon offering activity wakes needs no periodic status reads", async () => {
+  const rig = startWaitDaemon(undefined, true);
+  const time = manualClock();
+  try {
+    const waiting = runWaitAgainst(rig, { until: ["idle"], timeoutMs: undefined, clock: time.clock });
+    await Bun.sleep(BURST_ARRIVAL_MS);
+    expect(rig.statusReads()).toBe(1);
+    expect(time.sleeping()).toBe(0);
+    rig.setState("idle");
+    rig.pushEvent("activity");
+    await time.fireNextSleep();
+    expect(matchedOf((await settledWithin(waiting)).out)).toBe("idle");
+  } finally {
+    rig.stop();
+  }
+});
 describe("seatd wait wakeups", () => {
   test("after quiet rechecks, the seat's exit still wakes the wait at once", async () => {
     const rig = startWaitDaemon();

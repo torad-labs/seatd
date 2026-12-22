@@ -1,4 +1,5 @@
 import type { Logger } from "#kernel/logger.port.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { ReplayRing, ScopedSeatEvent, ScopedWantedKind, SeatEvent } from "./event.types.ts";
 import type { ScopedSeatObserver, SeatObserver } from "./seat-observer.port.ts";
 
@@ -91,6 +92,9 @@ export function deliverToObserver(
   options: { readonly event: SeatEvent; readonly logger: Logger | undefined },
 ): void {
   const { event, logger } = options;
+  if (event.kind === "activity" && (observer.shouldWatchActivity !== true || target.isDiverged)) {
+    return;
+  }
   if (event.kind === "output" && target.isDiverged) {
     return;
   }
@@ -180,4 +184,19 @@ export function fanOutScopedEvent(
     deliverToScopedObserver(observer, target, { event, logger: options.logger }, pending);
   }
   deliverDivergedNotices(pending, options);
+}
+
+export function wakeActivity(
+  channel: EventChannel | undefined,
+  seat: SeatName,
+  { logger }: { logger: Logger | undefined },
+): void {
+  if (channel && !channel.hasExited) {
+    fanOutEvent(channel, { kind: "activity", seat }, { logger });
+  }
+}
+
+export function viewerCountOf(channel: EventChannel | undefined): number {
+  const observers = channel?.registrations.keys() ?? [];
+  return [...observers].filter((observer: SeatObserver): boolean => observer.shouldReceiveOutput).length;
 }

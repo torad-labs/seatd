@@ -54,7 +54,13 @@ import {
   WORKSPACE_GET_VERB,
   WORKSPACE_LIST_VERB,
 } from "./verb-workspace.ts";
-import { parseDeliveryStatus, parseSendMessage, VERBATIM_TURN_CAPABILITY } from "./verbs-messaging.ts";
+import {
+  ACTIVITY_WAIT_CAPABILITY,
+  DELIVERY_WAIT_CAPABILITY,
+  parseDeliveryStatus,
+  parseSendMessage,
+  VERBATIM_TURN_CAPABILITY,
+} from "./verbs-messaging.ts";
 import {
   parseKill,
   parseReadScreen,
@@ -162,6 +168,7 @@ export const VERB_TABLE: VerbTable = {
     targetArgument: "seat",
     capability: undefined,
     addedCapabilities: [
+      { capability: ACTIVITY_WAIT_CAPABILITY, place: 61, optIn: undefined },
       { capability: SILENT_FOR_CAPABILITY, place: SILENT_FOR_CAPABILITY_PLACE, optIn: undefined },
     ],
     parseArguments: parseSubscribe,
@@ -207,9 +214,10 @@ export const VERB_TABLE: VerbTable = {
   },
   deliveryStatus: {
     access: { callers: "everyone", attach: "never", web: "watch" },
-    waits: false,
+    waits: true,
     targetArgument: undefined,
     capability: CAPABILITY.seatMessaging,
+    addedCapabilities: [{ capability: DELIVERY_WAIT_CAPABILITY, place: 62, optIn: undefined }],
     parseArguments: parseDeliveryStatus,
     readResult: readDeliveryStatusResult,
   },

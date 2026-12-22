@@ -4,10 +4,11 @@ import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protoc
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
 import { encode, ResponseReader, responseFrames } from "./workflow-frames.policy.ts";
 
-type Respond = (request: JsonValue) => Promise<unknown>;
+type Respond = (request: JsonValue, authenticated: () => AbortSignal) => Promise<unknown>;
 const CLIENT_DEADLINE = 30_000;
 
 class Peer {
+  readonly closed = new AbortController();
   readonly decoder = new FrameDecoder({ maxFramesPerPush: 1 });
   pending = new Uint8Array(0);
   isAnswered: boolean;
@@ -51,7 +52,13 @@ async function replyTo(
   options: { respond: Respond; request: JsonValue },
 ): Promise<void> {
   try {
-    const reply = await options.respond(options.request);
+    const reply = await options.respond(options.request, () => {
+      clearTimeout(peer.deadline);
+      if (!peer.closed.signal.aborted) {
+        peer.deadline = setTimeout(() => socket.terminate(), CLIENT_DEADLINE);
+      }
+      return peer.closed.signal;
+    });
     peer.pending = responseFrames({ ok: true, reply });
   } catch (error) {
     let message = "workflow request failed";
@@ -60,7 +67,9 @@ async function replyTo(
     }
     peer.pending = responseFrames({ ok: false, message });
   }
-  peer.send(socket);
+  if (!peer.closed.signal.aborted) {
+    peer.send(socket);
+  }
 }
 
 function rejectPeer(socket: Bun.Socket, error: unknown): void {
@@ -101,7 +110,9 @@ function handlers(peers: Map<Bun.Socket, Peer>, respond: Respond): Bun.SocketHan
       peers.get(socket)?.send(socket);
     },
     close(socket: Bun.Socket): void {
-      clearTimeout(peers.get(socket)?.deadline);
+      const peer = peers.get(socket);
+      clearTimeout(peer?.deadline);
+      peer?.closed.abort();
       peers.delete(socket);
     },
     error(socket: Bun.Socket): void {

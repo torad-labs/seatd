@@ -8,7 +8,14 @@ import { jsonStringBytes } from "#kernel/json-string-bytes.ts";
 import type { Principal } from "#kernel/principal.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
+import {
+  handlerOf,
+  type VerbContext,
+  type VerbHandler,
+  type WaitingVerbContext,
+  type WaitingVerbHandler,
+  waitingHandlerOf,
+} from "#kernel/verb-handler.ts";
 import { failureKindOf, stampMessage } from "./delivery.policy.ts";
 import type { SendFailure, StoredDelivery, WorkBoundSend } from "./delivery.types.ts";
 import type { MessagingService, SendMessageRequest } from "./messaging.service.ts";
@@ -235,8 +242,17 @@ function runSendMessage(context: MessagingContext, args: SendMessageArguments): 
   });
 }
 
-function runDeliveryStatus(context: MessagingContext, args: DeliveryStatusArguments): Promise<VerbReply> {
-  const row = context.features.messaging.deliveryStatus(args.messageId);
+async function runDeliveryStatus(
+  context: WaitingVerbContext<MessagingVerbPorts>,
+  args: DeliveryStatusArguments,
+): Promise<VerbReply> {
+  const { messaging } = context.features;
+  let row: StoredDelivery | undefined;
+  if (args.change) {
+    row = await messaging.waitDelivery(args, context.connectionLost);
+  } else {
+    row = messaging.deliveryStatus(args.messageId);
+  }
   if (row === undefined) {
     const managed = context.features.managedMessage?.({
       caller: context.principal,
@@ -270,7 +286,7 @@ export function unknownMessageFailure(): WireFailure {
  */
 export interface MessagingVerbPorts {
   managedMessage?(input: ManagedMessage): Promise<ParseResult<JsonObject>> | undefined;
-  readonly messaging: Pick<MessagingService, "sendMessage" | "deliveryStatus">;
+  readonly messaging: Pick<MessagingService, "sendMessage" | "deliveryStatus" | "waitDelivery">;
   readonly knownSeats: { isKnown(seat: SeatName): boolean };
   readonly seats: {
     seatOf(name: SeatName): SeatName;
@@ -284,12 +300,12 @@ export interface MessagingVerbPorts {
 /** The messaging block's verbs, keyed by the protocol table's names. */
 export interface MessagingVerbs {
   readonly sendMessage: VerbHandler<SendMessageArguments, VerbReply>;
-  readonly deliveryStatus: VerbHandler<DeliveryStatusArguments, VerbReply>;
+  readonly deliveryStatus: WaitingVerbHandler<DeliveryStatusArguments, VerbReply>;
 }
 
 export function messagingVerbs(features: MessagingVerbPorts): MessagingVerbs {
   return {
     sendMessage: handlerOf(features, { run: runSendMessage }),
-    deliveryStatus: handlerOf(features, { run: runDeliveryStatus }),
+    deliveryStatus: waitingHandlerOf(features, { run: runDeliveryStatus }),
   };
 }

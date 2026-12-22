@@ -127,6 +127,7 @@ async function statusReply(deps: ManagedDeps, store: TaskStore, saved: ManagedDe
     ...verdict(store, row),
     // As for a native channel, evidence is keyed by identity, never by transcript text.
     normalizedHash: messageId,
+    canWait: false,
     attempts: 1,
     baselineBytes: null,
     priorMatches: 0,

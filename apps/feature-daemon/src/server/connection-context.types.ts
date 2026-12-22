@@ -83,7 +83,7 @@ export interface ServerConnectionDeps {
 export type SeatStreamFlavor =
   | { readonly kind: "raw"; readonly shouldRestoreInputModes?: boolean }
   /** A detailed subscriber hears the exit's end, pid and labels, and a retained exit after its ack. */
-  | { readonly kind: "subscriber"; readonly isExitDetailed: boolean }
+  | { readonly kind: "subscriber"; readonly isExitDetailed: boolean; readonly shouldWatchActivity?: boolean }
   // The crop is per connection, never per seat: a resize retargets only the streams on the
   // socket that asked (`SocketServer.kt:1160-1217`), so the field is reassigned on retarget.
   | {

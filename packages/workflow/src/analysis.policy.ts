@@ -244,6 +244,11 @@ function explore(plan: WorkflowPlan, start: State, member?: string): Analysis {
       const trace = [...state.trace, state.id];
       authorize(node, state.facts, trace);
       usage(summary, node, trace);
+      if (plan.resolver && "deadlineMs" in node) {
+        summary.sessions = Math.max(summary.sessions, 1);
+        summary.slots = Math.max(summary.slots, 1);
+        summary.escalations = Math.max(summary.escalations, 1);
+      }
       if (verifierFor(plan, state.id) !== undefined) {
         summary.slots = Math.max(summary.slots, 2);
       }

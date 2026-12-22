@@ -22,7 +22,7 @@ launchers keep their processes running and can re-register them, if admitted, wh
 | Daemon restart | Restarting the server kills every session | With the separate holder (`seatd-holder`) running, the PTYs it owns survive a daemon restart or crash. Pipe seats' launchers keep their processes running and can re-register if admitted |
 | Launching | A single command string goes through a shell; launch commands also accept direct argv | argv only, with zero shell evaluation. Programs on `PATH`, absolute paths and relative paths just work |
 | Program knowledge | None | Reloadable JSON harness profiles (`SIGHUP`, no restart) that describe how to resume, read and message each agent CLI |
-| Agent awareness | None | Per-seat `working` / `idle` / `waiting` / `dead` / `unknown` state, `seatd wait`, event streams, and a tracked message queue (`sendMessage`, turn inbox) |
+| Agent awareness | None | Per-seat `working` / `idle` / `waiting` / `dead` / `unknown` state, `seatd wait`, event streams, and a tracked message queue (`sendMessage`, turn inbox); [waits](docs/cli-reference.md#wait) follow activity and delivery changes on supporting daemons |
 
 You also get tmux-style workspaces (split panes, windows, saved layouts), a live roster (`seatd top`), remote use over
 SSH (`--remote user@host`), and a loopback browser gateway (`seatd-web`) for watching a seat from your phone.
@@ -221,6 +221,8 @@ seatd workflow test closeout.json
 
 Only build plans from trusted projects. Live activities execute as the coordinator user. See the
 [workflow SDK](docs/workflow-sdk.md) and [deployment guide](docs/deployment.md#workflow-coordinator).
+For unattended runs, the [optional resolver pool](docs/workflow-sdk.md#unattended-recovery)
+bounds recovery attempts. Hosts can follow case openings and expirations with `seatd workflow case-event ID CURSOR`.
 The [research](integrations/research/README.md) and [Campaign](integrations/campaign/README.md)
 integrations include observation and rollback. Neither changes an existing project when seatd starts.
 

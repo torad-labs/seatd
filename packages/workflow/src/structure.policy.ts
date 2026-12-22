@@ -1,6 +1,6 @@
 import type { JoinNode, WorkflowFact, WorkflowNode, WorkflowPlan, WorkflowRead } from "./plan.types.ts";
 import { matches, reject, validOutput } from "./schema.policy.ts";
-import { selects } from "./selection.policy.ts";
+import { selects, validTranslator } from "./selection.policy.ts";
 
 function at(plan: WorkflowPlan, id: string): WorkflowNode {
   const spec = plan.nodes[id];
@@ -227,7 +227,18 @@ function acyclic(plan: WorkflowPlan): void {
 }
 
 function structure(plan: WorkflowPlan): void {
+  if (!validTranslator(plan.translator)) {
+    reject("translator", "Expected unique fact names and known versioned interfaces", ["translator"]);
+  }
   at(plan, plan.start);
+  if (plan.resolver?.pool.length === 0) {
+    reject("resolver", "Resolver pool must not be empty", ["resolver"]);
+  }
+  for (const name of plan.resolver?.pool ?? []) {
+    if (!Object.hasOwn(plan.sessions, name)) {
+      reject("session", `Unknown resolver: ${name}`, ["resolver", name]);
+    }
+  }
   for (const [id, node] of Object.entries(plan.nodes)) {
     checkNode(plan, id, node);
   }

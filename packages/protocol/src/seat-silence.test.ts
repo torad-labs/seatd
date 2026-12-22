@@ -16,6 +16,7 @@ import { PIPE_CONTROL_EFFORT_CAPABILITY } from "./verb-pipe-control.ts";
 import { CHILD_SEATS_CHANGED_CAPABILITY } from "./verb-pipe-input.ts";
 import { PIPE_MODEL_SWITCHES_CAPABILITY } from "./verb-pipe-model-switches.ts";
 import { VERB_CAPABILITIES } from "./verbs.ts";
+import { ACTIVITY_WAIT_CAPABILITY, DELIVERY_WAIT_CAPABILITY } from "./verbs-messaging.ts";
 import { parseSubscribe } from "./verbs-streams.ts";
 
 /** Ten minutes of silence, in milliseconds. */
@@ -47,6 +48,8 @@ test("the daemon's hello offers silent-for after the capabilities offered before
     SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
     PIPE_CONTROL_EFFORT_CAPABILITY,
     PIPE_MODEL_SWITCHES_CAPABILITY,
+    ACTIVITY_WAIT_CAPABILITY,
+    DELIVERY_WAIT_CAPABILITY,
   ]);
 });
 

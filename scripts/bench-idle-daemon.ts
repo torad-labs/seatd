@@ -1,6 +1,6 @@
 /**
  * What an idle fleet costs the source daemon (#112): seats that print nothing, and clients that wait on them the way
- * `seatd wait` does (a subscription, and a status read every 2.5 s). It reads the daemon's and its seat reader's CPU
+ * `seatd wait` does (an activity subscription and one opening status read). It reads the daemon's and its seat reader's CPU
  * time and read syscalls from /proc over each window, so it runs on Linux only.
  *
  *   bun scripts/bench-idle-daemon.ts [--seats N] [--named N] [--waiters N] [--warmup S] [--window S] [--windows N]
@@ -18,7 +18,7 @@ import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
 
 const DAEMON = Bun.fileURLToPath(new URL("../apps/feature-daemon/src/main.ts", import.meta.url));
 const SEAT_READER_FLAG = "--seat-reader";
-const WAIT_RECHECK_MS = 2500;
+
 const MS_PER_SECOND = 1000;
 const PERCENT = 100;
 /** Linux's USER_HZ, which /proc/<pid>/stat counts CPU time in on every architecture it runs on. */
@@ -166,7 +166,7 @@ async function subscribeWaiters(
       return;
     }
     const client = await connect();
-    const subscribed = await client.subscribe(seat);
+    const subscribed = await client.subscribe(seat, { shouldWatchActivity: true });
     if (!subscribed.ok) {
       throw new Error(`Could not subscribe to ${seat}: ${describeFailure(subscribed.error)}`);
     }
@@ -180,22 +180,20 @@ async function subscribeWaiters(
 /** One subscribed client waiting on its seat as `seatd wait` does, until the signal ends it. */
 async function wait(waiter: Waiter, signal: AbortSignal): Promise<void> {
   const { seat, client } = waiter;
-  const draining = (async (): Promise<void> => {
-    for await (const _event of client.events()) {
-      // An idle seat sends nothing; whatever it does send is read so the queue never backs up.
+  signal.addEventListener("abort", () => client.close(), { once: true });
+  const initial = await client.status(seat);
+  if (!initial.ok) {
+    throw new Error(describeFailure(initial.error));
+  }
+  for await (const _event of client.events()) {
+    const next = await client.status(seat);
+    if (!(next.ok || signal.aborted)) {
+      throw new Error(describeFailure(next.error));
     }
-  })();
-  const recheck = async (): Promise<void> => {
-    if (signal.aborted) {
-      return;
-    }
-    await client.status(seat);
-    await Bun.sleep(WAIT_RECHECK_MS);
-    await recheck();
-  };
-  await recheck();
-  client.close();
-  await draining;
+  }
+  if (!signal.aborted) {
+    throw new Error("idle waiter disconnected before the window ended");
+  }
 }
 
 interface WindowReport {

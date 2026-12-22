@@ -8,6 +8,7 @@ import {
 } from "@seatd/protocol/managed-pipes";
 import { isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { Effect, Graph } from "./graph.types.ts";
+import { recoveryBrief } from "./resolver.policy.ts";
 import { nodeOf } from "./values.policy.ts";
 
 class DaemonRefusal extends Error {}
@@ -77,6 +78,7 @@ function brief(run: Graph, effect: Effect): string {
   }
   return JSON.stringify({
     prompt,
+    ...(effect.recovery && recoveryBrief(run, effect)),
     inputs: effect.inputs,
     result: spec.result,
     requestId: effect.id,

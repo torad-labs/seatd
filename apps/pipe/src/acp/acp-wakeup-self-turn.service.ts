@@ -13,6 +13,7 @@ import type { TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
   clearAcpIdleTimer,
+  clearRecentTurnDedup,
   closeSelfTurn,
   openSelfTurn,
   settleOpenAcpTool,
@@ -100,6 +101,18 @@ function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step:
   if (step.kind !== "planner") {
     return;
   }
+  // The read separates the ended turn's words from this call's reply. If the read
+  // came after the words, they could still be a late copy: keep the normal dedup.
+  if (
+    state.hasReadBeforeOwnText === true &&
+    step.toolCalls.length === 0 &&
+    state.hasAcpTextOutput &&
+    state.acpStepText.trim() === step.content.trim() &&
+    step.isDiscarded !== true
+  ) {
+    clearRecentTurnDedup(state);
+  }
+  state.hasReadBeforeOwnText = false;
   const unseen = pastRecentTurn(state, step);
   if (unseen !== undefined) {
     readSelfTurnPlannerStep(state, live, unseen);

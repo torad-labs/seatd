@@ -83,7 +83,12 @@ function begin(coordinator: Coordinator, id: string, options: { actor: Principal
   return description(run, options.actor);
 }
 
-function execute(coordinator: Coordinator, request: JsonObject, actor: Principal): unknown {
+function execute(
+  coordinator: Coordinator,
+  request: JsonObject,
+  actor: Principal,
+  authenticated: () => AbortSignal,
+): unknown {
   const { store } = coordinator;
   const { action, id, caseId, answer } = request;
   if (actor.kind === "seat" && action !== "show") {
@@ -97,6 +102,9 @@ function execute(coordinator: Coordinator, request: JsonObject, actor: Principal
   }
   if (action === "run") {
     return begin(coordinator, id, { actor, plan: request.plan });
+  }
+  if (action === "case-event" && actor.kind === "host" && typeof request.cursor === "number") {
+    return store.nextCase(id, request.cursor, authenticated());
   }
   if (action === "show") {
     const run = store.read(id);
@@ -131,7 +139,11 @@ function execute(coordinator: Coordinator, request: JsonObject, actor: Principal
   );
 }
 
-async function respond(coordinator: Coordinator, payload: JsonValue): Promise<unknown> {
+async function respond(
+  coordinator: Coordinator,
+  payload: JsonValue,
+  authenticated: () => AbortSignal,
+): Promise<unknown> {
   if (!isJsonObjectValue(payload) || typeof payload.token !== "string") {
     throw new Error("invalid request");
   }
@@ -146,7 +158,7 @@ async function respond(coordinator: Coordinator, payload: JsonValue): Promise<un
   if (coordinator.isStopped) {
     throw new Error("workflow service stopping");
   }
-  return execute(coordinator, payload, actor);
+  return execute(coordinator, payload, actor, authenticated);
 }
 
 export { respond, verified };

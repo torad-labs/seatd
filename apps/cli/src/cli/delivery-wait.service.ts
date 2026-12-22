@@ -8,6 +8,10 @@ import type { DeliveryState, DeliveryStatusResult } from "@seatd/protocol/verb-r
  */
 const TERMINAL_STATES: readonly DeliveryState[] = ["confirmed", "unverifiable", "failed"];
 
+function canFollow(edges: WaitEdges, row: DeliveryStatusResult): boolean {
+  return edges.change !== undefined && row.canWait !== false && row.state !== "unknown";
+}
+
 /**
  * One read, raced against `milliseconds`. The client gives a reply five minutes, longer than this wait's
  * own deadline, so a daemon that keeps its socket open and stops answering would otherwise hold the wait
@@ -16,8 +20,14 @@ const TERMINAL_STATES: readonly DeliveryState[] = ["confirmed", "unverifiable", 
 function readWithin(
   edges: WaitEdges,
   milliseconds: number,
+  previous: DeliveryStatusResult | undefined,
+  pollMs: number,
 ): Promise<Raced<Result<DeliveryStatusResult, ClientFailure>>> {
-  return raceWithin(edges.read(), timerFor(edges.startTimer, milliseconds));
+  if (previous && edges.change && canFollow(edges, previous)) {
+    const changed = edges.change(previous.state, Math.max(0, Math.floor(milliseconds)));
+    return raceWithin(changed, timerFor(edges.startTimer, milliseconds + pollMs));
+  }
+  return raceWithin(edges.read(), timerFor(edges.startTimer, Math.max(pollMs, milliseconds)));
 }
 
 /** What the wait comes to when a read timed out: the newest row read if there was one, or nothing at all. */
@@ -111,6 +121,8 @@ export async function raceWithin<T>(work: Promise<T>, timer: WaitTimer): Promise
 export interface WaitEdges {
   /** Reads the message's outbox row now. */
   read(): Promise<Result<DeliveryStatusResult, ClientFailure>>;
+  /** A conditional read that wakes on a committed outbox transition. */
+  change?(afterState: string, timeoutMs: number): Promise<Result<DeliveryStatusResult, ClientFailure>>;
   /** A monotonic time in milliseconds. */
   now(): number;
   sleep(milliseconds: number): Promise<void>;
@@ -157,7 +169,7 @@ export async function waitForVerdict(input: {
   const deadline = edges.now() + deadlineMs;
   let last: DeliveryStatusResult | undefined;
   for (;;) {
-    const bounded = await readWithin(edges, Math.max(deadline - edges.now(), pollMs));
+    const bounded = await readWithin(edges, deadline - edges.now(), last, pollMs);
     if (bounded.kind === "timedOut") {
       return timedOutOutcome(last, deadlineMs);
     }
@@ -174,6 +186,8 @@ export async function waitForVerdict(input: {
     if (remaining <= 0) {
       return { kind: "unsettled", last };
     }
-    await edges.sleep(Math.min(pollMs, remaining));
+    if (!canFollow(edges, last)) {
+      await edges.sleep(Math.min(pollMs, remaining));
+    }
   }
 }

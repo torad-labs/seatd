@@ -14,7 +14,7 @@ function bundleOf(run: Graph): void {
   for (const effect of pending) {
     effect.bundle = bundle;
     const node = verifierFor(run.plan, effect.node);
-    if (node !== undefined) {
+    if (!effect.recovery && node !== undefined) {
       effect.verifier = { node, id: `wf-${digest([effect.id, node]).slice(0, KEY_LENGTH)}` };
     }
   }

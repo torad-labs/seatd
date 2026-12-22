@@ -10,15 +10,21 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 /** The radix that writes a random number as letters and digits, for a socket's name. */
 const BASE_36 = 36;
 
-const HELLO: JsonValue = {
-  ok: true,
-  result: {
-    authenticated: true,
-    protocolVersion: 1,
-    capabilities: ["fleet-messaging"],
-    writeEnc: ["latin1", "base64"],
-  },
-};
+function hello(canWatch: boolean): JsonValue {
+  const capabilities = ["fleet-messaging"];
+  if (canWatch) {
+    capabilities.push("delivery-state-wait");
+  }
+  return {
+    ok: true,
+    result: {
+      authenticated: true,
+      protocolVersion: 1,
+      capabilities,
+      writeEnc: ["latin1", "base64"],
+    },
+  };
+}
 
 function acceptedReply(): JsonValue {
   return { ok: true, result: { messageId: MESSAGE_ID, state: "queued" } };
@@ -61,7 +67,7 @@ function answerRequest(input: {
 }): void {
   const { request, socket, scenario, log } = input;
   if (typeof request.token === "string") {
-    replyTo(socket, HELLO);
+    replyTo(socket, hello(scenario.onStatusRead === "watch"));
     return;
   }
   if (request.verb === "sendMessage") {
@@ -75,6 +81,22 @@ function answerRequest(input: {
     return;
   }
   log.statusReads += 1;
+  if (scenario.onStatusRead === "watch" && log.statusReads > 1) {
+    const { args } = request;
+    const row = scenario.statusAnswer;
+    if (
+      isJsonObjectValue(args) &&
+      args.afterState === "actuated" &&
+      typeof args.timeoutMs === "number" &&
+      isJsonObjectValue(row) &&
+      isJsonObjectValue(row.result)
+    ) {
+      replyTo(socket, { ok: true, result: { ...row.result, state: "confirmed" } });
+    } else {
+      socket.end();
+    }
+    return;
+  }
   if (hangsUpOn({ onStatusRead: scenario.onStatusRead, statusReads: log.statusReads })) {
     socket.end();
     return;
@@ -83,7 +105,7 @@ function answerRequest(input: {
 }
 
 /** How the daemon meets each status read: answers it, hangs up on it, or answers the first and hangs up on the next. */
-export type Reaction = "answer" | "hang-up" | "answer-once-then-hang-up";
+export type Reaction = "watch" | "answer" | "hang-up" | "answer-once-then-hang-up";
 
 export interface Daemon {
   readonly socketPath: string;

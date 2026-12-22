@@ -6,6 +6,7 @@ import { expire, fail, settle } from "./advance.machine.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { brief } from "./managed.adapter.ts";
 import { project, readsFacts } from "./projection.policy.ts";
+import { decodeRecovery } from "./resolver.policy.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
 function applyFrame(store: WorkflowStore, run: Graph, effect: Effect, frame: PipeStreamV2Frame): void {
@@ -15,7 +16,7 @@ function applyFrame(store: WorkflowStore, run: Graph, effect: Effect, frame: Pip
     return;
   }
   const node = nodeOf(run, effect.node);
-  let reply: ReturnType<typeof decodeReply>;
+  let reply: ReturnType<typeof decodeRecovery>;
   try {
     const event = project(run.plan.translator, frame);
     if (event !== undefined) {
@@ -29,7 +30,11 @@ function applyFrame(store: WorkflowStore, run: Graph, effect: Effect, frame: Pip
     if (text === undefined) {
       return;
     }
-    reply = decodeReply(node, text);
+    if (effect.recovery) {
+      reply = decodeRecovery(run, effect, text);
+    } else {
+      reply = { result: decodeReply(node, text) };
+    }
   } catch (error) {
     if (!(error instanceof Error)) {
       throw error;
@@ -38,11 +43,11 @@ function applyFrame(store: WorkflowStore, run: Graph, effect: Effect, frame: Pip
     fail(run, effect, { at, reason: error.message, isUncertain: !isReplaced, isReplaced });
     return;
   }
-  if (readsFacts(run.plan, effect.node)) {
+  if (!effect.recovery && readsFacts(run.plan, effect.node)) {
     effect.facts = store.events(run.id, effect.id);
   }
   const evidence = digest([effect.id, effect.source, frame, effect.proof, effect.facts]);
-  settle(run, effect, { result: reply, at, evidence });
+  settle(run, effect, { ...reply, at, evidence });
 }
 
 function currentEffect(run: Graph, id: string): Effect {

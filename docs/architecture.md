@@ -609,6 +609,9 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
 | Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
 | Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |
+| Failed, resolver declared | Unrouted failure or uncertain worker | Freeze evidence, retire the predecessor, assign a bounded resolver |
+| Resolving | Failed resolver or expired deadline | Rotate within budget, otherwise take the fork failure route or abort |
+| Resolving | Validated substitute or permitted retry | Accept the substitute or fence a fresh bounded attempt |
 | Waiting | Permitted answer and valid result | Commit the resolver, verdict and protected versions; expired cases require the host |
 | Forked | All winners, or the first winner of an any join | Publish only the accepted members together; revoke losers |
 | Forked | Failure, deadline, replacement or substitute | Route through failed, cancelled, replaced or resolved respectively |
@@ -755,6 +758,20 @@ The reverse direction has a 4 MiB pending frame budget per holder connection. In
 refused, and a skipped checkpoint leaves the previous replay intact. Small control frames have 64 KiB of
 additional headroom. Exhausting that reserve ends the connection; the daemon reconnects without replaying
 keystrokes whose delivery is uncertain.
+
+## Wait notifications
+
+`seat-activity-wait` enables `subscribe {seat, activity: true}`. Only that seat's opted-in
+subscribers hear a payload-free `activity` event when the assessed state changes, including
+unknown ↔ working. The wait arms before its initial status read. Existing observers, replay,
+exit and silence semantics stay unchanged.
+
+`delivery-state-wait` enables `deliveryStatus {messageId, afterState, timeoutMs}` after an
+ordinary keyed read. The outbox publishes the message ID and new state after the outermost
+commit. A conditional read compares and subscribes in the same turn; it returns immediately
+if the row moved, otherwise on the next committed change or deadline. Disconnect disarms
+the watch. Managed receipts outside the outbox return `canWait: false`. Without the
+capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clocks.
 
 ## Wire protocol 1 at a glance
 

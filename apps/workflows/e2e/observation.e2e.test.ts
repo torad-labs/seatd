@@ -143,7 +143,7 @@ test(
       using store = new WorkflowStore(`${root}/workflows.sqlite`);
       const coordinator = new Coordinator(store, root);
       const path = `${root}/workflows.sock`;
-      using _server = serve(path, (request) => respond(coordinator, request));
+      using _server = serve(path, (request, authenticated) => respond(coordinator, request, authenticated));
       expect(await exchange(path, { ...proof, action: "run", plan })).toMatchObject({ ok: true });
       coordinator.tick();
       await Promise.all(coordinator.tasks);

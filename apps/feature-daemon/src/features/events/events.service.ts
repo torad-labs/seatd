@@ -18,6 +18,8 @@ import {
   type EventChannel,
   type EventRegistration,
   fanOutEvent,
+  viewerCountOf,
+  wakeActivity,
 } from "./event-delivery.service.ts";
 import { retain } from "./replay-ring.policy.ts";
 import { createScopedEventHub, type ScopedEventHub } from "./scoped-events.service.ts";
@@ -323,6 +325,7 @@ export function createEventService(deps: EventServiceDeps): EventService {
     logger: deps.logger,
     channels: new Map(),
     scoped: createScopedEventHub({
+      wake: (seat: SeatName): void => wakeActivity(state.channels.get(seat), seat, { logger: state.logger }),
       maxOutputObservers: deps.limits.maxObserversPerSeat,
       maxOutputFreeObservers: deps.limits.maxOutputFreeScopedObservers,
       logger: deps.logger,
@@ -344,10 +347,7 @@ export function createEventService(deps: EventServiceDeps): EventService {
     hasRetainedExit: (seat: SeatName): boolean => hasRetainedExitFor(state, seat),
     observerCount: (seat: SeatName): number => state.channels.get(seat)?.registrations.size ?? 0,
     scopedObserverCount: state.scoped.observerCount,
-    viewerCount: (seat: SeatName): number => {
-      const observers = state.channels.get(seat)?.registrations.keys() ?? [];
-      return [...observers].filter((observer: SeatObserver): boolean => observer.shouldReceiveOutput).length;
-    },
+    viewerCount: (seat: SeatName): number => viewerCountOf(state.channels.get(seat)),
     observerDrained: (seat: SeatName, observer: SeatObserver): void =>
       markObserverDrained(state, seat, observer),
     scopedObserverDrained: state.scoped.observerDrained,

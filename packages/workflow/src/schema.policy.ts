@@ -1,7 +1,8 @@
 import type { Diagnostic, Output, ResultSchema, WorkflowPlan } from "./plan.types.ts";
-import { validObserver, validTranslator } from "./selection.policy.ts";
+import { validObserver } from "./selection.policy.ts";
 
 type Fields = Record<string, unknown>;
+const RESERVED = new Set(["$", "$outcome", "$pipeFacts"]);
 const TYPES = new Set(["string", "boolean", "number", "object", "array", "json"]);
 const INTERFACE = /^[^@\s]+@[1-9]\d*$/u;
 
@@ -109,11 +110,7 @@ function resultSchema(value: unknown): value is ResultSchema {
   return (
     isRecord(value) &&
     Object.entries(value).every(
-      ([key, kind]) =>
-        text(key) &&
-        !["$", "$outcome", "$pipeFacts"].includes(key) &&
-        typeof kind === "string" &&
-        TYPES.has(kind),
+      ([key, kind]) => text(key) && !RESERVED.has(key) && typeof kind === "string" && TYPES.has(kind),
     )
   );
 }
@@ -278,8 +275,12 @@ function shape(value: unknown): asserts value is WorkflowPlan {
   ) {
     reject("plan", "Expected a version 1 JSON workflow plan", ["plan"]);
   }
-  if (!validTranslator(value.translator)) {
-    reject("translator", "Expected unique fact names and known versioned interfaces", ["translator"]);
+  const policy = value.resolver;
+  if (
+    policy !== undefined &&
+    !(isRecord(policy) && names(policy.pool) && positive(policy.attempts) && positive(policy.deadlineMs))
+  ) {
+    reject("resolver", "Expected declared resolver sessions and positive bounds", ["resolver"]);
   }
   for (const [id, seat] of Object.entries(value.sessions)) {
     if (!(text(id) && template(seat))) {
