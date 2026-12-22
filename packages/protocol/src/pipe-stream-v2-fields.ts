@@ -39,7 +39,7 @@ function isDescriptor(value: JsonValue | undefined): value is PipeStreamV2Descri
 }
 
 function isProcessEvent(value: JsonValue | undefined): value is PipeProcessEventKind {
-  return value === "started" || value === "exited";
+  return value === "started" || value === "exited" || value === "snapshot";
 }
 
 function isProcessCoverage(value: JsonValue | undefined): value is PipeProcessCoverage {

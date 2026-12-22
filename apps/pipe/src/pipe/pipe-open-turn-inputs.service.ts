@@ -10,9 +10,13 @@ interface Ledger {
   isTurnStarted: boolean;
   /** Whether `system/session_state_changed` last reported the program running (`running`/`requires_action`). */
   isRunningSaid: boolean;
-  /** Whether it last reported the program idle: it runs nothing, and nothing it has read waits. */
+  /** Whether it last reported the program idle: it runs no turn. A bridge says so between two queued messages too. */
   isIdleSaid: boolean;
-  /** Messages the program is known to have read. Those still pending when it is idle are over, whatever it echoed. */
+  /** Whether it says of each message where it stands. Only then does its silence about one mean anything. */
+  isMessageSaid: boolean;
+  /** The messages it says it has, queued or running, whether Desktop sent them or not. */
+  readonly held: Set<string>;
+  /** Messages it is known to have read. One it does not hold, once it is idle, is over, whatever it echoed. */
   readonly read: Set<InputKey>;
   /** Whether the open turn has only echoes the launch had seen before to show for itself: maybe history. */
   isOnlyReplayed: boolean;
@@ -32,6 +36,8 @@ function newLedger(): Ledger {
     isTurnStarted: false,
     isRunningSaid: false,
     isIdleSaid: false,
+    isMessageSaid: false,
+    held: new Set(),
     read: new Set(),
     isOnlyReplayed: false,
     pending: new Set(),
@@ -68,6 +74,7 @@ function endTurn(ledger: Ledger): void {
   ledger.isRunningSaid = false;
   ledger.isOnlyReplayed = false;
   ledger.pending.clear();
+  ledger.held.clear();
   ledger.read.clear();
   for (const remove of ledger.pendingReceipts) {
     remove();
@@ -99,27 +106,45 @@ function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void
   ledger.pending.delete(key);
 }
 
-/** An idle program runs no turn, and every message it has read is over. One it has not read yet still waits. */
-function settleIdle(ledger: Ledger): void {
-  if (!ledger.isIdleSaid) {
+/** Once an idle program holds no message either, every one it has read is over. */
+function settleRead(ledger: Ledger): void {
+  if (!ledger.isIdleSaid || ledger.held.size > 0) {
     return;
   }
   for (const key of [...ledger.read]) {
     takeInput(ledger, key);
   }
-  ledger.isTurnStarted = false;
-  ledger.isOnlyReplayed = false;
-  ledger.first = undefined;
 }
 
-/** The program answered something written after these messages, so it has read them. */
+/** The program says where a message it was given stands: still with it, or over. */
+function readMessageState(
+  ledger: Ledger,
+  message: { readonly uuid: string; readonly isOver: boolean },
+): void {
+  ledger.isMessageSaid = true;
+  if (message.isOver) {
+    ledger.held.delete(message.uuid);
+    takeInput(ledger, message.uuid);
+    settleRead(ledger);
+  } else {
+    ledger.held.add(message.uuid);
+  }
+}
+
+/**
+ * The program answered something written after these messages, so it has read them, and one it holds it has said so of
+ * by now. A program that never says so tells nothing by its silence.
+ */
 function noteRead(ledger: Ledger, keys: Iterable<InputKey>): void {
+  if (!ledger.isMessageSaid) {
+    return;
+  }
   for (const key of keys) {
     if (ledger.pending.has(key)) {
       ledger.read.add(key);
     }
   }
-  settleIdle(ledger);
+  settleRead(ledger);
 }
 
 function readSessionState(ledger: Ledger, state: "running" | "idle"): void {
@@ -127,7 +152,12 @@ function readSessionState(ledger: Ledger, state: "running" | "idle"): void {
   ledger.isIdleSaid = state === "idle";
   // A program that says it runs is at work: its turn is no history.
   ledger.isOnlyReplayed = ledger.isOnlyReplayed && !ledger.isRunningSaid;
-  settleIdle(ledger);
+  if (ledger.isIdleSaid) {
+    ledger.isTurnStarted = false;
+    ledger.isOnlyReplayed = false;
+    ledger.first = undefined;
+    settleRead(ledger);
+  }
 }
 
 export type { Ledger };
@@ -139,6 +169,7 @@ export {
   newLedger,
   noteRead,
   openTurn,
+  readMessageState,
   readSessionState,
   takeEcho,
   takeInput,

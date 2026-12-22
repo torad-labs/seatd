@@ -1,50 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync } from "node:fs";
-import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
-import { err, ok } from "@seatd/host/result";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { CATALOG, CHILD, filesOf, inFolder, outputs, TEXT } from "./_journal-scene.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
-import { JournalRetention } from "./pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
 const SEGMENT_BYTES = 4096;
 const LINES = 100;
 const KEPT_BYTES = 9000;
-const TEXT_CHARS = 200;
-const TEXT = "x".repeat(TEXT_CHARS);
-const SECOND_MS = 1000;
-const PRIVATE = 0o700;
-const CHILD = { child: 1 };
-const CATALOG = {
-  kind: "catalog",
-  catalogRev: 3,
-  adapter: "raw",
-  facts: {},
-  actions: {},
-  interfaces: [],
-} as const;
-
-async function inFolder(run: (root: string) => void | Promise<void>): Promise<void> {
-  const root = realpathSync(mkdtempSync("/tmp/pipe-journal-roll-"));
-  try {
-    await run(root);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-function outputs(frames: readonly PipeStreamV2Frame[]): string[] {
-  return frames.flatMap((frame) => {
-    if (frame.kind === "output" && "text" in frame && frame.text !== undefined) {
-      return [frame.text];
-    }
-    return [];
-  });
-}
-
-function filesOf(directory: string): string[] {
-  return readdirSync(directory).filter((name) => name.endsWith(".ndjson"));
-}
 
 test("a journal goes on in new files and reads as one, from any place in it", async () => {
   await inFolder((root) => {
@@ -176,52 +138,5 @@ test("a journal whose end the disk does not take ends for its live readers all t
     expect(live.map((frame) => frame.kind)).toEqual(["output", "closed"]);
     expect(live.at(-1)).toMatchObject({ isSealed: false });
     expect(hasEnded).toBe(true);
-  });
-});
-
-/** Leases as the kernel holds them: those named are held by a program that still runs. */
-function leasesHeldFor(live: ReadonlySet<string>): PathLease {
-  const take: PathLease["take"] = (path: string): ReturnType<PathLease["take"]> => {
-    if ([...live].some((directory) => path.startsWith(`${directory}/`))) {
-      return err({ reason: "held", detail: "in use" });
-    }
-    const held: HeldPathLease = { release: () => undefined, retire: () => undefined };
-    return ok(held);
-  };
-  return { take, begin: take };
-}
-
-test("old journals go once all of them hold too much: the oldest ended first, never one in use", async () => {
-  await inFolder((root) => {
-    const budget = 3000;
-    const now = Date.now();
-    const count = 5;
-    const text = `${TEXT.repeat(count)}\n`;
-    const made = Array.from({ length: count }, (_, index): string => {
-      const directory = `${root}/${crypto.randomUUID()}`;
-      const opened = openPipeJournalFiles({ directory });
-      opened.journal.append({ kind: "output", descriptor: "stdout", text }, CHILD);
-      opened.journal.seal(0);
-      opened.close();
-      const at = new Date(now - (count - index) * SECOND_MS);
-      for (const name of readdirSync(directory)) {
-        utimesSync(`${directory}/${name}`, at, at);
-      }
-      return directory;
-    });
-    const [oldest, second, , , own] = made;
-    mkdirSync(`${root}/notes`, { mode: PRIVATE });
-    const retention = new JournalRetention({
-      directory: own ?? "",
-      lease: leasesHeldFor(new Set([oldest ?? ""])),
-      budget: String(budget),
-      now: () => now,
-    });
-    expect(retention.sweep()).toBeLessThanOrEqual(budget);
-    const left = readdirSync(root);
-    expect(left).toContain("notes");
-    expect(left.map((name) => `${root}/${name}`)).toContain(oldest ?? "");
-    expect(left.map((name) => `${root}/${name}`)).toContain(own ?? "");
-    expect(left.map((name) => `${root}/${name}`)).not.toContain(second ?? "");
   });
 });

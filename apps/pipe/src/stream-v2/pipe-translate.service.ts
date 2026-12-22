@@ -1,7 +1,5 @@
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
-import { isTranslatorStreamEvent } from "@seatd/protocol/pipe-translators";
 import type {
   TranslatorAction,
   TranslatorOutput,
@@ -13,43 +11,9 @@ import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { readStreamWithDrain, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { ClientRefusal, TranslatorSession } from "../translators-v2/pipe-translator.port.ts";
+import { eventOf } from "./pipe-frame-event.policy.ts";
+import { type FrameRange, framesOf } from "./pipe-frame-range.service.ts";
 import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
-
-function eventOf(frame: PipeStreamV2Frame, catalog: AdapterCatalog): TranslatorStreamEvent | undefined {
-  const { child, seq, at, kind } = frame;
-  const base = { child, seq, at };
-  switch (kind) {
-    case "catalog":
-      return { ...base, kind, catalog };
-    case "fact":
-      return { ...base, kind, fact: adapterFactFromFrame(frame) };
-    case "output":
-      return { ...frame, isPartial: frame.partial === true };
-    case "outcome": {
-      const event = { ...base, kind, receipt: frame.payload };
-      if (isTranslatorStreamEvent(event)) {
-        return event;
-      }
-      return undefined;
-    }
-    case "process":
-    case "action": {
-      const { v: _version, source: _source, ...event } = frame;
-      return event;
-    }
-    case "gap":
-      return {
-        ...base,
-        kind,
-        reason: frame.reason,
-        ...(frame.detail !== undefined && { detail: frame.detail }),
-      };
-    case "closed":
-      return { ...base, kind, isComplete: frame.isSealed };
-    default:
-      return undefined;
-  }
-}
 
 const encoder = new TextEncoder();
 async function writeOutput(output: TranslatorOutput): Promise<void> {
@@ -65,18 +29,26 @@ interface TranslationOptions {
   stopped(error: unknown): void;
 }
 
+/** The part of a session that a translator speaks for. */
+interface TranslatedStream {
+  readonly journal: PipeStreamV2Session["journal"];
+  readonly actions: Pick<PipeStreamV2Session["actions"], "destination">;
+}
+
 class Translation {
   readonly session: TranslatorSession;
-  readonly stream: PipeStreamV2Session;
+  readonly stream: TranslatedStream;
   readonly options: TranslationOptions;
   readonly lifetime = new AbortController();
   /** Whether the translator ended before all was said through it. */
   hasFailed = false;
   readonly unread = new UnreadLines("events");
   tail = Promise.resolve();
-  pending: { last: number } | undefined;
+  pending: FrameRange | undefined;
   hasGap = false;
-  constructor(session: TranslatorSession, stream: PipeStreamV2Session, options: TranslationOptions) {
+  /** The sequence after the last frame that was read. */
+  next = 1;
+  constructor(session: TranslatorSession, stream: TranslatedStream, options: TranslationOptions) {
     this.session = session;
     this.stream = stream;
     this.options = options;
@@ -148,13 +120,30 @@ class Translation {
     }
     await this.send(output);
   }
-  forward(first: number, last: number, catalog: AdapterCatalog): Promise<void> {
-    const frames = this.stream.journal.from(first)[Symbol.iterator]();
+  /** Says what the journal no longer had when its turn came, unless the frame after it is the one that says so. */
+  async #missed({ seq, at, child, kind }: PipeStreamV2Frame): Promise<void> {
+    const from = this.next;
+    this.next = seq + 1;
+    if (seq <= from || kind === "gap") {
+      return;
+    }
+    this.hasGap = true;
+    await this.translate({
+      child,
+      seq: seq - 1,
+      at,
+      kind: "gap",
+      reason: "dropped",
+      detail: `the journal no longer keeps ${from} to ${seq - 1}`,
+    });
+  }
+  forward(range: FrameRange, catalog: AdapterCatalog): Promise<void> {
+    const frames = framesOf(this.stream.journal, range);
     return runUntilDone(frames.next(), async (read) => {
-      if (read.done === true || read.value.seq > last) {
-        frames.return?.();
+      if (read.done === true) {
         return { kind: "done" };
       }
+      await this.#missed(read.value);
       const event = eventOf(read.value, catalog);
       if (event !== undefined) {
         this.hasGap ||= event.kind === "gap";
@@ -169,22 +158,27 @@ class Translation {
   }
   // Retain a cursor, not a promise and a decoded event for every frame. While
   // the current range drains, all new events extend a single pending range.
-  observe(seq: number, catalog: AdapterCatalog): void {
+  observe(frame: PipeStreamV2Frame, catalog: AdapterCatalog): void {
     if (this.lifetime.signal.aborted) {
       return;
     }
-    if (this.pending !== undefined) {
-      this.pending.last = seq;
-      return;
+    const { seq } = frame;
+    let range = this.pending;
+    if (range === undefined) {
+      const begun: FrameRange = { first: seq, last: seq, unsaved: [] };
+      this.enqueue(() => {
+        if (this.pending === begun) {
+          this.pending = undefined;
+        }
+        return this.forward(begun, catalog);
+      });
+      this.pending = begun;
+      range = begun;
     }
-    const range = { last: seq };
-    this.enqueue(() => {
-      if (this.pending === range) {
-        this.pending = undefined;
-      }
-      return this.forward(seq, range.last, catalog);
-    });
-    this.pending = range;
+    range.last = seq;
+    if (this.stream.journal.health().kind !== "active") {
+      range.unsaved.push(frame);
+    }
   }
   start(catalog: AdapterCatalog, initial: TranslatorOutput): void {
     this.enqueue(() => this.send(initial));
@@ -192,7 +186,7 @@ class Translation {
       { kind: "after", cursorSeq: 0 },
       {
         onFrame: (frame: PipeStreamV2Frame): boolean => {
-          this.observe(frame.seq, catalog);
+          this.observe(frame, catalog);
           return true;
         },
       },
@@ -246,4 +240,4 @@ class Translation {
   }
 }
 
-export { eventOf, Translation, writeOutput };
+export { Translation, writeOutput };

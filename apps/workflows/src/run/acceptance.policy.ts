@@ -118,6 +118,9 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
   if (fact.name !== "turnEnded" || fact.payload.opener !== effect.id) {
     return undefined;
   }
+  if (frame.payload.isClipped === true) {
+    throw new Error("the reply is too long to be recorded whole, so it cannot be accepted");
+  }
   if (
     fact.payload.status === "replaced" &&
     fact.evidence === "protocol" &&

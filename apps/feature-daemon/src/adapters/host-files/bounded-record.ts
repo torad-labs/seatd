@@ -71,8 +71,8 @@ function readBoundedJsonRecord(
   return undefined;
 }
 
-/** Read an owner-only, bounded regular file through the descriptor that passed the checks. */
-function readPrivateText(path: string, limit: number): string {
+/** Opens an owner-only regular file and reads it through the descriptor that passed the checks. */
+function readPrivate<Value>(path: string, read: (fd: number, size: number) => Value): Value {
   const fd = openSync(path, READ_ONLY_NO_FOLLOW_NO_WAIT);
   try {
     const metadata = fstatSync(fd);
@@ -81,15 +81,33 @@ function readPrivateText(path: string, limit: number): string {
     if (
       !metadata.isFile() ||
       metadata.mode % modeRange !== ownerOnly ||
-      metadata.uid !== process.getuid?.() ||
-      metadata.size > limit
+      metadata.uid !== process.getuid?.()
     ) {
       throw new Error("unsafe managed record");
     }
-    return readFileSync(fd, "utf8");
+    return read(fd, metadata.size);
   } finally {
     closeSync(fd);
   }
 }
 
-export { readBoundedJsonRecord, readPrivateText };
+/** Reads an owner-only file that is no longer than `limit`. */
+function readPrivateText(path: string, limit: number): string {
+  return readPrivate(path, (fd, size) => {
+    if (size > limit) {
+      throw new Error("unsafe managed record");
+    }
+    return readFileSync(fd, "utf8");
+  });
+}
+
+/** Reads the last `limit` bytes of an owner-only file, or all of a shorter one. */
+function readPrivateTail(path: string, limit: number): string {
+  return readPrivate(path, (fd, size) => {
+    const bytes = new Uint8Array(Math.min(size, limit));
+    const length = readSync(fd, bytes, 0, bytes.length, size - bytes.length);
+    return DECODER.decode(bytes.subarray(0, length));
+  });
+}
+
+export { readBoundedJsonRecord, readPrivateTail, readPrivateText };

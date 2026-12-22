@@ -57,4 +57,25 @@ function* framesOfFile(path: string, from: number): Generator<PlacedFrame, void>
   }
 }
 
-export { framesOfFile };
+/** Whether a whole line stands at a position of a file, whatever is in it. */
+function hasLineAfter(path: string, from: number): boolean {
+  const fd = openPrivateReadSync(path);
+  try {
+    const window = new Uint8Array(WINDOW_BYTES);
+    let position = from;
+    for (;;) {
+      const count = readSync(fd, window, 0, window.byteLength, position);
+      if (count === 0) {
+        return false;
+      }
+      if (window.subarray(0, count).includes(LINE_FEED)) {
+        return true;
+      }
+      position += count;
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export { framesOfFile, hasLineAfter };

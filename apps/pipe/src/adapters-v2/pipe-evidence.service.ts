@@ -13,8 +13,8 @@ class Evidence {
   readonly generation: number;
   readonly catalog: AdapterCatalog;
   sequence = 0;
-  /** The facts made from the line being read, so that those made before it turned out unreadable are not lost. */
-  made: AdapterFact[] = [];
+  /** The facts made from the line being read, kept by a reader that goes on when the rest of it is unreadable. */
+  made: AdapterFact[] | undefined;
   constructor(generation: number, catalog: AdapterCatalog) {
     this.generation = generation;
     this.catalog = catalog;
@@ -38,7 +38,7 @@ class Evidence {
       const given = JSON.stringify(payload).slice(0, SAID_CHARS);
       throw new Error(`the fact "${name}" cannot be ${given}`);
     }
-    this.made.push(fact);
+    this.made?.push(fact);
     return fact;
   }
 }

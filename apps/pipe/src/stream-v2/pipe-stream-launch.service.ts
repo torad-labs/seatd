@@ -1,4 +1,5 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { Environment } from "@seatd/protocol/variable-names";
 import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { CATALOG } from "../adapters-v2/claude-catalog.policy.ts";
 import { hostSessionOf } from "../pipe/pipe-host-session.policy.ts";
@@ -48,6 +49,7 @@ async function launchWithStream(
       ...(asked.source !== undefined && { source: asked.source }),
       ...(parentSource !== undefined && { parentSource }),
       directory,
+      folder: folderOf(asked),
       ...(isDesktop && { catalog: catalogBody(CATALOG) }),
       signals: deps.signals,
       processes: deps.processes,
@@ -87,32 +89,50 @@ async function launchWithStream(
   }
 }
 
+/** Whose folder a launch's journal is in: only its own kind of folder may be tidied up. */
+function folderOf(asked: PipeOptions): "sources" | "asked" {
+  if (asked.streamV2 === undefined) {
+    return "sources";
+  }
+  return "asked";
+}
+
 /** Where a launch is recorded: where it was asked to be, else a folder of its own among the user's journals. */
 function journalDirectoryOf(asked: PipeOptions, deps: PipeRunDeps, source: string): string | undefined {
   if (asked.streamV2 !== undefined || deps.pathLease === undefined) {
     return asked.streamV2;
   }
-  try {
-    return `${sourceRoot(deps.env)}/${source}`;
-  } catch (error) {
-    deps.err(`seatd-pipe: no folder for a journal: ${describeError(error)}`);
-    return undefined;
+  const places: Environment[] = [deps.env];
+  if (isDriven(asked)) {
+    // It has to have a journal, so the system's temporary folder will do when the user's own takes none.
+    places.push({});
   }
+  for (const env of places) {
+    try {
+      return `${sourceRoot(env)}/${source}`;
+    } catch (error) {
+      deps.err(`seatd-pipe: no folder for a journal: ${describeError(error)}`);
+    }
+  }
+  return undefined;
+}
+
+/** Whether an adapter or a translator runs the program. What they say goes through a journal. */
+function isDriven(asked: PipeOptions): boolean {
+  return asked.adapter !== undefined || asked.pipeProfile !== undefined || asked.translator !== undefined;
 }
 
 /** Runs the program with a journal. Only an adapter or translator cannot do without one: it is what they write to. */
 async function launchRecorded(asked: PipeOptions, deps: PipeRunDeps, launch: Launches): Promise<number> {
   const source = crypto.randomUUID();
   const directory = journalDirectoryOf(asked, deps, source);
-  const isDriven =
-    asked.adapter !== undefined || asked.pipeProfile !== undefined || asked.translator !== undefined;
   if (directory === undefined) {
-    if (isDriven) {
+    if (isDriven(asked)) {
       return 1;
     }
     return await launch.unrecorded(asked, deps);
   }
-  if (isDriven) {
+  if (isDriven(asked)) {
     return await launchDriven({ ...asked, source }, directory, deps);
   }
   return await launchWithStream({ ...asked, source }, directory, deps, launch);

@@ -1,16 +1,17 @@
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { writePrivateFile } from "@seatd/host/files/private-file";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
-import { readPrivateText } from "./bounded-record.ts";
+import { readPrivateTail } from "./bounded-record.ts";
 
 /* The `seatd-pipe` that runs a managed session: whether the installed one can, starting it, and what it said last. */
 
 const OWNER_FILE = 0o600;
-const MAX_WORDS = 1_048_576;
+/** The end of what a launcher wrote, however much it is. */
+const TAIL_BYTES = 65_536;
 const MAX_SAID = 500;
 
 function adapterForLaunch(raw: string, resolve: (program: string) => string): string {
@@ -34,11 +35,10 @@ function wordsOf(directory: string): string {
 /** What a launcher said last, which is why it ended when it ended early. */
 function lastWords(record: Registration): string | undefined {
   const path = wordsOf(record.receipt.directory);
-  const size = statSync(path, { throwIfNoEntry: false })?.size;
-  if (size === undefined || size > MAX_WORDS) {
+  if (!existsSync(path)) {
     return;
   }
-  return readPrivateText(path, MAX_WORDS)
+  return readPrivateTail(path, TAIL_BYTES)
     .split("\n")
     .findLast((line) => line.trim().length > 0)
     ?.replace("seatd-pipe: ", "")
@@ -47,16 +47,34 @@ function lastWords(record: Registration): string | undefined {
 
 const LAUNCHER_FLAG = "--managed-v2";
 const USAGE_MS = 10_000;
+const MS_PER_SECOND = 1000;
+const MAX_USAGE = 1_048_576;
+/** What a launcher says it takes. Whatever is at its path is asked, so it gets a time to answer in and a length. */
 async function usageOf(launcher: string): Promise<string> {
   const asked = Bun.spawn([launcher, "--help"], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    timeout: USAGE_MS,
+    killSignal: "SIGKILL",
+    maxBuffer: MAX_USAGE,
   });
-  const said = await Promise.all([new Response(asked.stdout).text(), new Response(asked.stderr).text()]);
-  await asked.exited;
-  return said.join("");
+  const late = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    asked.kill();
+    late.reject(new Error(`no answer to --help within ${USAGE_MS / MS_PER_SECOND} seconds`));
+  }, USAGE_MS);
+  try {
+    const [stdout, stderr, code] = await Promise.race([
+      Promise.all([new Response(asked.stdout).text(), new Response(asked.stderr).text(), asked.exited]),
+      late.promise,
+    ]);
+    if (code !== 0) {
+      throw new Error(`--help ended with ${asked.signalCode ?? code}`);
+    }
+    return stdout + stderr;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 /** The launchers found able to run managed sessions, each as the file it was then. An install replaces the file. */
 const ABLE = new Set<string>();

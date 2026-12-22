@@ -99,15 +99,19 @@ class LineDriver implements PipeDriver, PipeObserver {
   /** One line the adapter cannot take costs that line alone: the program wrote it, and goes on. */
   read(protocol: Protocol, line: string): readonly AdapterFact[] {
     const { evidence } = this;
-    if (evidence !== undefined) {
-      evidence.made = [];
+    if (evidence === undefined) {
+      return [];
     }
+    const made: AdapterFact[] = [];
+    evidence.made = made;
     try {
       return protocol.line(line);
     } catch (error) {
       this.unread.note(describeError(error));
       // What it had established by then stands, and later facts may cite it.
-      return evidence?.made ?? [];
+      return made;
+    } finally {
+      evidence.made = undefined;
     }
   }
   close(): Promise<void> {

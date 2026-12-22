@@ -132,7 +132,7 @@ function loadJournalDiskState(directory: string, isExisting: boolean): LoadedJou
     paths: createPrivateJournalDir(directory),
     receipt: undefined,
     frames,
-    scanned: { validBytes: 0, truncatedBytes: 0 },
+    scanned: { validBytes: 0, truncatedBytes: 0, hasUnknownLine: false },
     watermarks: {},
   };
 }

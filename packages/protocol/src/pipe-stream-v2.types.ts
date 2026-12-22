@@ -6,7 +6,8 @@ type PipeStreamV2Descriptor = "stdout" | "stderr";
 
 type PipeStreamV2Kind = "output" | "process" | "fact" | "action" | "outcome" | "catalog" | "gap" | "closed";
 
-type PipeProcessEventKind = "started" | "exited";
+/** `snapshot` is only read: launchers before revision 2 of the recorder wrote what a process used several times a second. */
+type PipeProcessEventKind = "started" | "exited" | "snapshot";
 
 type PipeProcessCoverage = "complete" | "sampled" | "partial";
 

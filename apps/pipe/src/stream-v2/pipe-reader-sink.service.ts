@@ -9,7 +9,8 @@ import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { TranslatorSession } from "../translators-v2/pipe-translator.port.ts";
 import { openTranslator } from "../translators-v2/pipe-translator.service.ts";
 import { selectTranslator } from "../translators-v2/pipe-translator-profile.adapter.ts";
-import { eventOf, writeOutput } from "./pipe-translate.service.ts";
+import { eventOf } from "./pipe-frame-event.policy.ts";
+import { writeOutput } from "./pipe-translate.service.ts";
 
 /* Where a reader's frames go: to stdout as they are, or through a translator that puts them in the reader's words. */
 

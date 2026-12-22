@@ -32,7 +32,10 @@ they are not signatures against that same user.
 
 To choose storage explicitly, use `--stream-v2 NEW_DIR`. Give a new absolute directory
 under real trusted ancestors, with room for `/stream-v2.sock` and `/actions.sock`. This
-directory is the handle instead of the automatic registry. The managed launcher's storage
+directory is the handle instead of the automatic registry. A directory that cannot be made this way
+is refused before the program starts. When the launcher's own folder takes no journal, a program
+without an adapter runs without one, and a program with one is recorded in the system's temporary
+folder; both say so on stderr. The managed launcher's storage
 is chosen by the daemon. Obtain its directory and source from the authenticated launch
 receipt. The daemon binds the actual seat episode to this source; the launcher uses the
 preallocated source as its registration episode when that is what the daemon supplies.
@@ -50,7 +53,9 @@ seatd-pipe --read-v2 DIR --after 0 --translator filter
 A range is inclusive. A cursor resumes at the following sequence. A snapshot projects
 open turns, prompts, tasks and processes through N and is followed by N+1 onward.
 `--translator` comes last and puts the frames in a consumer's own words, live or after exit: a
-built-in name, or a definition as JSON. It reads only, so an action it would send goes nowhere. An
+built-in name, or a definition as JSON. It reads only, so an action it would send goes nowhere. A
+cursor past the end of a journal that is over gets a line on stderr that says where it ended, and
+exit 2. An
 active reader connects to the private Unix socket; after exit the reader scans the
 journal. A live peer sends one JSON line: `{"mode":"range","fromSeq":1,"toSeq":10}`,
 `{"mode":"after","cursorSeq":10}`, `{"mode":"snapshot","seq":10}` (seq optional), or
@@ -84,17 +89,20 @@ false without complete containment evidence.
 
 Frames are written to the file before they are published. Actions, their outcomes, facts, gaps and
 the end are synced to the disk first, since somebody decides by them; output and process frames are
-not, so a power cut can lose the last of those and nothing else. Child exit is distinct from
+not, so a power cut can lose the last of those and nothing else. A full disk does not stop a program:
+live readers and its translator still get every frame, and the journal says what it lacks. A managed
+program is the exception and ends with the reason, since a workflow acts only on what is on record. Child exit is distinct from
 `closed`. The reader reports an unsealed or torn stream as incomplete (exit 2); a
 range alone cannot certify a whole launch. Check health, gaps and the seal before relying on any
 proof. A `gap` says what is missing in its `reason` and `detail`:
 
 | `reason` | Meaning |
 |---|---|
-| `append-failed` | The disk did not take some frames. Recording is tried again, and this gap says how many were lost. A managed launch stops taking input instead. |
+| `append-failed` | The disk did not take some frames. Recording is tried again, and this gap says how many were lost. |
 | `stream-incomplete` | A descriptor closed or broke before all of it was read. |
 | `unreadable` | An adapter could not read some lines. They are on record as the program wrote them, and the lines after them are read. |
 | `adapter-stopped` | The adapter cannot go on. The program and the recording do; no more facts follow. |
+| `dropped` | Part of the journal was gone before a translator got to it, or the program did not take what was written to it. |
 | `torn-tail` | Recovery cut an unfinished last frame. |
 
 ## Files and disk
@@ -107,7 +115,9 @@ when reading the files yourself.
 
 All journals of one folder together hold at most a tenth of the disk they could have: what is free
 and what they hold already. `SEATD_PIPE_JOURNAL_BYTES` sets a fixed number of bytes instead. Past it
-the oldest ended journals are removed first. A running one is never removed; when the ended ones were
+the oldest ended journals are removed first. That goes for the launcher's own folder and the daemon's,
+and only for the journals they made there; in a folder you chose, nothing but the journal itself is
+managed. A running one is never removed; when the ended ones were
 not enough it gives up its own oldest files. A managed journal is kept for a day after its last
 change, so a workflow can still read it. A reader whose place is gone starts at the oldest frame kept.
 
@@ -116,7 +126,8 @@ seatd-pipe --recover-v2 DIR
 ```
 
 Recovery verifies the private registration, takes the capture lease (refusing a live
-writer), and truncates a torn tail at the last whole frame. It records a gap and ends
+writer), and truncates a torn tail at the last whole frame. A whole line that this version does not
+know is left alone and recovery is refused, since a later version may have written it. It records a gap and ends
 an abandoned journal **unsealed**, returning 2. Recovery never starts a program, repeats an
 action, or assumes the child stopped. A sealed journal returns 0. Do not delete a journal
 or its ledger yourself while receipts or durable readers still refer to it. `--sources-v2` passes over

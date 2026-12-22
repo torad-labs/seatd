@@ -23,6 +23,8 @@ import type { StreamV2CaptureRun } from "./pipe-stream-v2-capture.adapter.ts";
 
 interface PipeStreamV2Options {
   readonly directory: string;
+  /** Whose folder the directory is in (`JournalRetention`). */
+  readonly folder: "sources" | "managed" | "asked";
   readonly signals: PipeRunDeps["signals"];
   readonly processes?: PipeRunDeps["processes"];
   readonly timer: PipeTimer;
@@ -184,6 +186,7 @@ async function closeResources(
 function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   const retention = new JournalRetention({
     directory: options.directory,
+    folder: options.folder,
     lease: options.pathLease,
     budget: options.journalBytes,
     now: (): number => options.timer.now(),

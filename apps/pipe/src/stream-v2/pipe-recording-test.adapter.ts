@@ -5,6 +5,7 @@ import { CORE, isCoreName, isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
 import { PipeStreamV2Decoder } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { recordingFilesOf } from "../adapters/host-files/pipe-journal-files.adapter.ts";
 import { readLaunchProfile } from "../adapters/host-files/pipe-profile-file.adapter.ts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { openAdapter } from "../adapters-v2/pipe-profile.adapter.ts";
@@ -22,14 +23,16 @@ interface Recording {
 }
 const BUILT_INS = new Set(["acp", "agy", "codex", "claude-stream", "desktop", "filter", "passthrough"]);
 const LF = 10;
-function recording(bytes: Uint8Array): Recording {
+/** What a recording's files hold: a corpus is one file, and a journal may be several. */
+function recording(files: readonly Uint8Array[]): Recording {
+  const [bytes = new Uint8Array(0)] = files;
   const first: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, bytes.indexOf(LF))));
   if (isObject(first) && isName(first.dir)) {
     const corpus = parseRecordedCorpus(new TextDecoder().decode(bytes));
     return { corpus, frames: [], actor: corpus[0]?.seat ?? "host" };
   }
   const decoder = new PipeStreamV2Decoder();
-  const { frames } = decoder.push(bytes);
+  const frames = files.flatMap((part) => decoder.push(part).frames);
   const end = decoder.finish();
   if (
     end.failure !== undefined ||
@@ -127,7 +130,7 @@ async function testRecording(args: readonly string[]): Promise<0 | 1 | 2> {
     return 2;
   }
   try {
-    const trace = recording(await Bun.file(path).bytes());
+    const trace = recording(await Promise.all(recordingFilesOf(path).map((file) => Bun.file(file).bytes())));
     const profile = optionsOf(name, kind === "adapter");
     if (kind === "translator" && trace.frames.length > 0) {
       await replayTranslator(

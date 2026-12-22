@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { AdapterCatalog, Fields } from "@seatd/protocol/pipe-interfaces.types";
-import { ENTRY, env, framesOf, parent } from "./_managed-launch.ts";
+import { CATALOG, inFolder, ofKind, pipe, RUNNER } from "./_driven-scene.ts";
+import { framesOf } from "./_managed-launch.ts";
 
 /* What goes wrong between a program, its adapter and its client costs what went wrong, and never the program. */
 
@@ -10,67 +8,6 @@ const EXIT = 5;
 const PICTURE_CHARS = 1_000_000;
 const PICTURE = "A".repeat(PICTURE_CHARS);
 const REWARD = 0.5;
-const CATALOG: AdapterCatalog = {
-  adapter: "runner",
-  revision: "1",
-  interfaces: ["progress@1"],
-  facts: { progress: { type: "object" } },
-  actions: { say: { type: "object", required: ["text"] } },
-  evidenceKinds: ["process"],
-};
-const RUNNER: Fields = {
-  kind: "declarative",
-  framing: "line",
-  catalog: CATALOG,
-  rules: [
-    {
-      name: "progress",
-      regex: /^(?<metric>\w+)=(?<value>\S+)$/u.source,
-      payload: { metric: "{metric}", value: "{number:value}" },
-      evidence: "process",
-    },
-  ],
-  templates: { say: "{text}" },
-};
-
-interface Ran {
-  readonly code: number;
-  readonly said: readonly (JsonObject | undefined)[];
-  readonly stderr: string;
-}
-
-async function pipe(args: readonly string[], input = ""): Promise<Ran> {
-  const proc = Bun.spawn([process.execPath, ENTRY, ...args], {
-    env,
-    stdin: new Blob([input]),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [code, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const said = stdout
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line));
-  return { code, said, stderr };
-}
-
-async function inFolder(run: (root: string) => Promise<void>): Promise<void> {
-  const root = parent();
-  try {
-    await run(root);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-function ofKind(ran: Ran, kind: string): (JsonObject | undefined)[] {
-  return ran.said.filter((event) => event?.kind === kind);
-}
-
 test("each message that does nothing is refused with its reason, and the good one goes through", async () => {
   await inFolder(async (root) => {
     const say = { name: "say", id: "good", payload: { text: "hello there" } };
@@ -173,10 +110,22 @@ test("a message with a picture in it goes in as it came, however large it is", a
     const line = JSON.stringify({ type: "user", uuid: "picture", message: { role: "user", content } });
     const args = ["--stream-v2", `${root}/run`, "--adapter", "claude-stream", "--translator", "desktop"];
     const script = `read -r line; printf '%s\\n' "$line"; exit ${EXIT}`;
-    const ran = await pipe([...args, "--", "/bin/bash", "-c", script], `${line}\n`);
-    expect({ code: ran.code, stderr: ran.stderr }).toEqual({ code: EXIT, stderr: "" });
+    const ran = await pipe([...args, "--", "/bin/sh", "-c", script], `${line}\n`);
+    expect(ran.code).toBe(EXIT);
+    expect(ran.stderr).not.toContain("seatd-pipe:");
     expect(ran.said).toEqual([JSON.parse(line)]);
     const entered = framesOf(`${root}/run`).find((frame) => frame.kind === "fact" && frame.fact === "input");
     expect(entered).toMatchObject({ payload: { input: "picture" } });
+  });
+});
+
+test("a program under an adapter runs though the user's folder for journals takes none", async () => {
+  await inFolder(async (root) => {
+    await Bun.write(`${root}/.seatd-pipes`, "not a folder");
+    const args = ["--adapter", JSON.stringify(RUNNER), "--translator", "filter", "--", "/bin/sh", "-c"];
+    const ran = await pipe([...args, `echo step=1; exit ${EXIT}`], "", root);
+    expect(ran.code).toBe(EXIT);
+    expect(ofKind(ran, "fact")).toMatchObject([{ fact: { payload: { metric: "step", value: 1 } } }]);
+    expect(ran.stderr).toContain("no folder for a journal");
   });
 });

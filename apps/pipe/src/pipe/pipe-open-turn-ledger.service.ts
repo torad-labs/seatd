@@ -8,7 +8,7 @@ import {
 } from "./pipe-open-turn.policy.ts";
 import {
   type Ledger,
-  noteRead,
+  readMessageState,
   readSessionState,
   takeEcho,
   takeInput,
@@ -132,6 +132,7 @@ function readResult(ledger: Ledger, frame: SeatFrame): void {
   } else {
     if (owner !== null) {
       ledger.pending.delete(owner);
+      ledger.held.delete(owner);
     }
     if (ledger.first !== undefined && ledger.first !== owner && !ledger.pending.has(ledger.first)) {
       return;
@@ -199,11 +200,7 @@ function readOutput(
     return undefined;
   }
   if (read.kind === "message") {
-    if (read.isOver) {
-      takeInput(ledger, read.uuid);
-    } else {
-      noteRead(ledger, [read.uuid]);
-    }
+    readMessageState(ledger, read);
     return undefined;
   }
   if (read.kind === "turn") {

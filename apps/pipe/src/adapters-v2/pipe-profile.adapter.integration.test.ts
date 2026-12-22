@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parseCodexBridgeConfig } from "../acp/acp-bridge-config.policy.ts";
 import { bridgedCommand } from "./bridged-program.policy.ts";
 import { observe } from "./pipe-adapter.contract.ts";
 import { openAdapter } from "./pipe-profile.adapter.ts";
@@ -51,10 +52,19 @@ test("what a profile gets wrong is said", async () => {
 
 test("an agent with a bridge runs behind it, with its own program and its own arguments", () => {
   const self = { path: "/bin/seatd-pipe", leadingArgs: ["--x"] };
-  const command = bridgedCommand("codex", self, { path: "/bin/codex", args: ["--model=m"] });
+  const command = bridgedCommand("codex", self, {
+    path: "/bin/codex",
+    args: ["--model=m", "--codex-bin=/bin/another"],
+    flags: ["--agy-reads=off"],
+  });
   const [path, ...args] = command;
   expect(path).toBe("/bin/seatd-pipe");
   expect(args.join(" ")).toStartWith("--x --codex --codex-bin=/bin/codex ");
   expect(command).toContain("--output-format=stream-json");
-  expect(command.at(-1)).toBe("--model=m");
+  // What the program is given decides nothing about the bridge.
+  expect(parseCodexBridgeConfig(command.slice(self.leadingArgs.length + 2))).toMatchObject({
+    binary: "/bin/codex",
+    agyReads: "off",
+    restArgv: expect.arrayContaining(["--model=m", "--codex-bin=/bin/another"]),
+  });
 });

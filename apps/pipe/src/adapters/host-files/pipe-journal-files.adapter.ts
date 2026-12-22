@@ -1,4 +1,14 @@
-import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  ftruncateSync,
+  readdirSync,
+  statSync,
+  writeSync,
+} from "node:fs";
+import { journalSegmentsOf } from "@seatd/protocol/pipe-journal-segments";
 import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
 import { writeAllBytesSync } from "./append-file.adapter.ts";
 import type { LiveJournalStore } from "./pipe-journal-facade.adapter.ts";
@@ -104,5 +114,13 @@ function rollWhenFull(store: LiveJournalStore): boolean {
   return true;
 }
 
+/** The files a recording is in, in order: a journal directory's own, or the one file that was named. */
+function recordingFilesOf(path: string): string[] {
+  if (!statSync(path).isDirectory()) {
+    return [path];
+  }
+  return journalSegmentsOf(readdirSync(path)).map((segment) => `${path}/${segment.name}`);
+}
+
 export type { WriteFailure };
-export { APPEND_FLAGS, rollWhenFull, trimToBudget, truncateTailSync, writeFrameBytes };
+export { APPEND_FLAGS, recordingFilesOf, rollWhenFull, trimToBudget, truncateTailSync, writeFrameBytes };

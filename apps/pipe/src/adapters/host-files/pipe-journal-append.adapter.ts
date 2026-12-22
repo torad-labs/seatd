@@ -91,7 +91,13 @@ function commitFrame(store: LiveJournalStore, { frame, bytes }: MadeFrame): Writ
 }
 
 /** A program that matters more than its record goes on: live readers get the frame, and the next write says so. */
-function publishUnsaved(store: LiveJournalStore, { frame, bytes }: MadeFrame, reason: string): void {
+function publishUnsaved(store: LiveJournalStore, made: MadeFrame, reason: string): void {
+  const { bytes } = made;
+  let { frame } = made;
+  if (frame.kind === "closed") {
+    // A journal whose end is not on disk is not sealed, whatever all before it was.
+    frame = { ...frame, isSealed: false };
+  }
   const isFirst = store.lost === undefined;
   store.lost = {
     reason,
@@ -126,7 +132,9 @@ function writeOneStoreFrame(
   const failure = store.lost ?? commitFrame(store, made);
   if (failure === undefined) {
     const { catalog } = store.frames.tip;
-    if (rollWhenFull(store) && catalog !== undefined) {
+    // Nothing follows the end, and a catalog has just been written where a file begins with one.
+    const mayRoll = frame.kind !== "closed" && frame.kind !== "catalog";
+    if (mayRoll && rollWhenFull(store) && catalog !== undefined) {
       // Older files may go, so each one starts with what is needed to read its facts.
       writeOneStoreFrame(store, catalog, { child: catalog.child, at: options.at });
     }

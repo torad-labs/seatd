@@ -1,11 +1,13 @@
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { bridgedCommand, isBridged } from "../adapters-v2/bridged-program.policy.ts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { openAdapter } from "../adapters-v2/pipe-profile.adapter.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import { bridgeFlagsOf } from "../pipe/pipe-translator-args.policy.ts";
 import { openTranslator } from "../translators-v2/pipe-translator.service.ts";
 import { selectTranslator } from "../translators-v2/pipe-translator-profile.adapter.ts";
 import {
@@ -45,7 +47,13 @@ async function translationOf(
   }
 }
 
-function openStream(deps: PipeRunDeps, options: Configured): PipeStreamV2Session {
+type Unopened = Omit<Configured, "unrecorded">;
+
+function openStream(
+  deps: PipeRunDeps,
+  options: Unopened,
+  onUnhealthy: (reason: string) => void,
+): PipeStreamV2Session {
   const { directory, source, episode, argv, owner, isManaged } = options;
   const catalog = options.adapter?.catalog ?? RAW;
   const parentSource = deps.env[SEATD_VARIABLE.pipeParentSource.current];
@@ -54,6 +62,7 @@ function openStream(deps: PipeRunDeps, options: Configured): PipeStreamV2Session
   }
   return openPipeStreamV2({
     directory,
+    folder: options.folder,
     source,
     episode,
     argv,
@@ -70,10 +79,37 @@ function openStream(deps: PipeRunDeps, options: Configured): PipeStreamV2Session
     isDriven: options.adapter !== undefined,
     hasTranslator: options.opened !== undefined,
     isManaged,
+    ...(isManaged && { onUnhealthy }),
     catalog: catalogBody(catalog),
     ...(!isManaged && { callerInput: deps.callerInput }),
   });
 }
+
+/**
+ * Opens the record an adapter and a translator write to. A launch that named no place for it may have it in the
+ * system's temporary folder when its own cannot take it.
+ */
+function openSomewhere(
+  deps: PipeRunDeps,
+  options: Unopened,
+): { readonly stream: PipeStreamV2Session; readonly configured: Configured } {
+  const lost = Promise.withResolvers<string>();
+  const open = (given: Unopened): ReturnType<typeof openSomewhere> => ({
+    stream: openStream(deps, given, lost.resolve),
+    configured: { ...given, unrecorded: lost.promise },
+  });
+  try {
+    return open(options);
+  } catch (error) {
+    const directory = `${sourceRoot({})}/${options.source}`;
+    if (options.folder !== "sources" || directory === options.directory) {
+      throw error;
+    }
+    deps.err(`seatd-pipe: the journal goes to ${directory}: ${describeError(error)}`);
+    return open({ ...options, directory });
+  }
+}
+
 /** The command a launch runs: the program itself, or the bridge that speaks for it. */
 function commandOf(asked: PipeOptions, deps: PipeRunDeps, adapter: unknown): string[] {
   const path = deps.resolve(asked.command);
@@ -81,7 +117,7 @@ function commandOf(asked: PipeOptions, deps: PipeRunDeps, adapter: unknown): str
     throw new Error(`${asked.command}: program not found`);
   }
   if (isBridged(adapter)) {
-    return bridgedCommand(adapter, deps.self(), { path, args: asked.args });
+    return bridgedCommand(adapter, deps.self(), { path, args: asked.args, flags: bridgeFlagsOf(asked) });
   }
   return [path, ...asked.args];
 }
@@ -99,8 +135,15 @@ function drivenOptions(
     source = env[SEATD_VARIABLE.managedSource.current] ?? source;
     episode = env[SEATD_VARIABLE.managedEpisode.current] ?? source;
   }
+  let folder: DrivenOptions["folder"] = "sources";
+  if (isManaged) {
+    folder = "managed";
+  } else if (asked.streamV2 !== undefined) {
+    folder = "asked";
+  }
   return {
     directory: details.directory,
+    folder,
     source,
     episode,
     owner: asked.name ?? "host",
@@ -125,8 +168,8 @@ async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRun
         spec = "filter";
       }
       opened = await translationOf(spec, catalog, { options, signal });
-      const stream = openStream(deps, { ...options, adapter, opened });
-      return await drive(deps, stream, { ...options, adapter, opened });
+      const { stream, configured } = openSomewhere(deps, { ...options, adapter, opened });
+      return await drive(deps, stream, configured);
     } finally {
       await opened?.session.close();
       await adapter?.driver.close();

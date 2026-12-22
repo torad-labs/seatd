@@ -4,6 +4,7 @@ import {
   type JournalSegment,
   journalSegmentsOf,
   nextSegment,
+  segmentAt,
 } from "@seatd/protocol/pipe-journal-segments";
 import { followsSequence } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
@@ -13,7 +14,7 @@ import {
   type SnapshotAccumulator,
 } from "../../stream-v2/pipe-snapshot.policy.ts";
 import { createOwnedSync, openOwnedSync } from "./append-file.adapter.ts";
-import { framesOfFile } from "./pipe-journal-lines.adapter.ts";
+import { framesOfFile, hasLineAfter } from "./pipe-journal-lines.adapter.ts";
 import { openPrivateReadSync } from "./private-record.adapter.ts";
 
 /*
@@ -41,6 +42,8 @@ interface ScannedJournal {
   readonly validBytes: number;
   /** Bytes of the last file after its last whole frame. */
   readonly truncatedBytes: number;
+  /** Whether those bytes hold a whole line that is no frame this version knows, and not just an unfinished one. */
+  readonly hasUnknownLine: boolean;
 }
 
 function sizeOf(path: string): number {
@@ -63,13 +66,19 @@ class JournalFrames {
   readonly #recent: RecentFrame[] = [];
   #recentBytes = 0;
   #end = 0;
+  #published = 0;
 
   constructor(directory: string) {
     this.directory = directory;
   }
 
   get lastSeq(): number {
-    return this.last?.seq ?? 0;
+    return Math.max(this.last?.seq ?? 0, this.#published);
+  }
+
+  /** Goes on after a sequence that was published once. The next frame has to be a gap when it is past the last kept. */
+  resumeAfter(seq: number): void {
+    this.#published = Math.max(this.#published, seq);
   }
 
   /** Where the next frame goes, over every file there ever was. */
@@ -122,10 +131,14 @@ class JournalFrames {
         throw new Error("journal files do not follow each other");
       }
       if (next === undefined) {
-        return { validBytes: this.#end, truncatedBytes: segment.base + total - this.#end };
+        return {
+          validBytes: this.#end,
+          truncatedBytes: segment.base + total - this.#end,
+          hasUnknownLine: hasLineAfter(path, this.#end - segment.base),
+        };
       }
     }
-    return { validBytes: 0, truncatedBytes: 0 };
+    return { validBytes: 0, truncatedBytes: 0, hasUnknownLine: false };
   }
 
   /** The file to write to, opened again after `scan`. */
@@ -181,23 +194,46 @@ class JournalFrames {
     }
   }
 
-  /** Kept frames from a sequence on, oldest first. Reads the disk only for what the recent tail no longer has. */
+  /**
+   * Kept frames from a sequence on, oldest first. Reads the disk only for what the recent tail no longer has. Frames
+   * are added, dropped from the tail and trimmed from the disk while a reader is between two of them, so where the
+   * next one is gets decided each time.
+   */
   *from(seq: number): Generator<PipeStreamV2Frame, void> {
     let next = Math.max(seq, 1);
-    const oldest = this.#recent[0]?.frame.seq;
-    if (oldest !== undefined && next < oldest) {
-      for (const frame of this.#stored(next)) {
-        if (frame.seq >= oldest) {
-          break;
-        }
-        yield frame;
+    for (;;) {
+      const [oldest] = this.#recent;
+      if (oldest === undefined) {
+        return;
       }
-      next = oldest;
+      const wanted = next;
+      if (wanted < oldest.frame.seq) {
+        for (const frame of this.#storedBeforeRecent(wanted)) {
+          next = frame.seq + 1;
+          yield frame;
+        }
+        if (next === wanted) {
+          // The disk does not have it either, so it is lost, and a gap after it says so.
+          next = oldest.frame.seq;
+        }
+      } else {
+        const found = this.#recentAt(wanted);
+        if (found === undefined) {
+          return;
+        }
+        next = found.seq + 1;
+        yield found;
+      }
     }
-    // Frames can be added or dropped while a reader is between two of them, so the place is found again each time.
-    for (let found = this.#recentAt(next); found !== undefined; found = this.#recentAt(next)) {
-      yield found;
-      next = found.seq + 1;
+  }
+
+  /** Stored frames from a sequence on, up to where the recent tail begins by the time each one is read. */
+  *#storedBeforeRecent(seq: number): Generator<PipeStreamV2Frame, void> {
+    for (const frame of this.#stored(seq)) {
+      if (frame.seq >= (this.#recent[0]?.frame.seq ?? frame.seq)) {
+        return;
+      }
+      yield frame;
     }
   }
 
@@ -216,17 +252,18 @@ class JournalFrames {
     if (mark === undefined) {
       return;
     }
-    const segments = this.#segments.filter((_segment, index) => {
-      const after = this.#segments[index + 1];
-      return after === undefined || after.base > mark.offset;
-    });
-    for (const segment of segments) {
-      const start = Math.max(0, mark.offset - segment.base);
+    let segment = segmentAt(this.#segments, mark.offset);
+    let start = mark.offset - (segment?.base ?? 0);
+    while (segment !== undefined) {
+      const { base } = segment;
       for (const { frame } of framesOfFile(this.#pathOf(segment), start)) {
         if (frame.seq >= seq) {
           yield frame;
         }
       }
+      // By now the file after it may be another than when reading began: the oldest may have gone.
+      segment = this.#segments.find((later) => later.base > base);
+      start = 0;
     }
   }
 

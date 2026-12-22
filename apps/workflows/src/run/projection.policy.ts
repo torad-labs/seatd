@@ -53,7 +53,7 @@ function project(
   if (frame.kind === "fact") {
     return adapterEvent(translator, frame, observer);
   }
-  if (frame.kind === "process") {
+  if (frame.kind === "process" && frame.event !== "snapshot") {
     let fact = "processStarted";
     if (frame.event === "exited") {
       fact = "processExited";

@@ -47,8 +47,10 @@ function acp(line: string): void {
       });
     } else {
       write({ id, result: { stopReason: "end_turn" } });
-      process.exitCode = 0;
-      process.stdin.pause();
+      if (gate !== "turns") {
+        process.exitCode = 0;
+        process.stdin.pause();
+      }
     }
   } else if (id === request && result.outcome.optionId === "yes") {
     update(" approved");

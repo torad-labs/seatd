@@ -20,7 +20,8 @@ seatd-pipe --pipe-profile /path/to/profile.json -- /path/to/program
 These explicit driver commands run standalone and negotiate before starting the program. `agy` and
 `codex` run the program behind the same bridge a Desktop session gets, so an agent behaves the same
 wherever it runs; name the program itself, and give it the options Claude Code would get, such as
-`--model`. Their output is Claude Code's stream, read as `claude-stream` reads it. `acp` is for any
+`--model`. What decides about the bridge goes before the program: `--agy-reads` and
+`--extra-settings`. Their output is Claude Code's stream, read as `claude-stream` reads it. `acp` is for any
 other agent that speaks the Agent Client Protocol: the command after `--` is the protocol program.
 Use
 `--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`
@@ -35,9 +36,11 @@ without a matching UUID or identified result the driver cannot certify entry.
 
 What an adapter cannot read costs that line and nothing more. It is recorded as the program wrote it,
 an `unreadable` gap says how many there were and why the last one was not read, and reading goes on.
-An adapter that stops leaves an `adapter-stopped` gap, and the program runs to its own end without
-it; only a managed program is ended, since nothing could act on it any more. A translator that stops
-is said on stderr, the program gets the end of its input, and a launch whose program succeeded exits
+An adapter that stops, or will not start, leaves an `adapter-stopped` gap, and the program runs to its
+own end without it; only a managed program is ended, since nothing could act on it any more. A
+program that reads no more input leaves a `dropped` gap and is read on. In both cases what a client
+sends from then on is refused, with the reason. Up to 64 MiB wait for a program that is slow to read. A
+translator that stops is said on stderr, the program gets the end of its input, and a launch whose program succeeded exits
 1, because its caller did not read everything.
 
 `tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
@@ -103,8 +106,8 @@ its stderr goes into the reason. A declarative translator has `kind:"declarative
 
 ```sh
 seatd-pipe --check --v2 NEW_DIR --adapter codex --translator filter -- codex
-seatd-pipe adapter test codex NEW_DIR/journal.ndjson
-seatd-pipe translator test filter NEW_DIR/journal.ndjson
+seatd-pipe adapter test codex NEW_DIR
+seatd-pipe translator test filter NEW_DIR
 seatd-pipe translator test passthrough fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl
 ```
 
@@ -114,7 +117,7 @@ conversations additionally need confirmed entry and an isolated successful reply
 every input. The ordinary Desktop `--check` scenarios remain separate.
 
 Adapter replay takes a built-in name or profile file and a complete single-generation
-journal. It replays dispatched actions and program output, compares the causal facts
+journal: its directory, or its file when it has only one. It replays dispatched actions and program output, compares the causal facts
 and checks the exercised interfaces. `--conformance` additionally requires evidence
 for every declared core interface. Translator replay takes a name or profile and
 renders a complete journal, or compares both directions of native Desktop and passthrough

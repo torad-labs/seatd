@@ -22,6 +22,18 @@ function stateOf(state: "running" | "idle"): string {
   return `{"type":"system","subtype":"session_state_changed","state":"${state}","session_id":"${OLD_ID}"}`;
 }
 
+/** Where the program says a message stands. */
+function messageState(uuid: string, state: "queued" | "completed"): string {
+  return JSON.stringify(
+    Object.fromEntries([
+      ["type", "command_lifecycle"],
+      ["command_uuid", uuid],
+      ["state", state],
+      ["session_id", OLD_ID],
+    ]),
+  );
+}
+
 /** Claude Code answers what it is asked in the order it reads, so what was written before has been read. */
 async function answerWhatIsRead({ first, seen }: Scene): Promise<string> {
   const asked = (): string | undefined => [...inputOf(first).matchAll(ASKED)].at(-1)?.groups?.id;
@@ -42,6 +54,7 @@ test("a message that is over without a word of it does not keep a switch waiting
       const { first, host, running, seen } = scene;
       await queueMessage(scene, FABLE);
       first?.say(resultFor("brief-1"));
+      first?.say(messageState("brief-1", "completed"));
       first?.say(stateOf("idle"));
       await until(() => seen().includes(stateOf("idle")), "the old program is idle");
       host.send(`${SET_GEMINI}\n`);
@@ -76,6 +89,33 @@ test("a message the program says is running finishes before the switch", async (
         resultFor("brief-1"),
         resultFor(MESSAGE),
       ]);
+      await acceptSwitch(host.started[1], "r-gemini");
+      host.started[1]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { firstLines: [BRIEF] },
+  );
+});
+
+test("a message the program still holds keeps a switch waiting, though it says it is idle between two", async () => {
+  await onSession(
+    launchArgsOn(FABLE),
+    async (scene) => {
+      const { first, host, running, seen } = scene;
+      await queueMessage(scene, FABLE);
+      first?.say(messageState(MESSAGE, "queued"));
+      first?.say(resultFor("brief-1"));
+      first?.say(messageState("brief-1", "completed"));
+      first?.say(stateOf("idle"));
+      await until(() => seen().includes(stateOf("idle")), "the old program is between two messages");
+      host.send(`${SET_GEMINI}\n`);
+      await answerWhatIsRead(scene);
+      expect(host.started).toHaveLength(1);
+      first?.say(stateOf("running"));
+      first?.say(echoOf(MESSAGE));
+      first?.say(resultFor(MESSAGE));
+      first?.say(messageState(MESSAGE, "completed"));
+      await until(() => inputOf(host.started[1]).includes(SET_GEMINI), "the replacement read the switch");
       await acceptSwitch(host.started[1], "r-gemini");
       host.started[1]?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);

@@ -28,14 +28,29 @@ function readsClaudeStream(adapter: unknown): boolean {
   return adapter === "claude-stream" || isBridged(adapter);
 }
 
-/** The command that runs `program` behind its bridge. Its own arguments come last, so they win. */
+/** Where the bridge's own flags end. What follows is as Claude Desktop would give it to `claude`. */
+const BRIDGE_ENDS = "--stands-in-for=claude";
+
+/**
+ * The command that runs `program` behind its bridge. `flags` are the launcher's own options for bridges. The program's
+ * arguments come last, so they win over the ones given here, and none of them can choose what the bridge does.
+ */
 function bridgedCommand(
   adapter: Bridged,
   self: SelfCommand,
-  program: { readonly path: string; readonly args: readonly string[] },
+  program: { readonly path: string; readonly args: readonly string[]; readonly flags?: readonly string[] },
 ): string[] {
   const { bridge, program: named } = BRIDGES[adapter];
-  return [self.path, ...self.leadingArgs, bridge, `${named}=${program.path}`, ...WIRE, ...program.args];
+  return [
+    self.path,
+    ...self.leadingArgs,
+    bridge,
+    `${named}=${program.path}`,
+    ...(program.flags ?? []),
+    BRIDGE_ENDS,
+    ...WIRE,
+    ...program.args,
+  ];
 }
 
 export { bridgedCommand, isBridged, readsClaudeStream };

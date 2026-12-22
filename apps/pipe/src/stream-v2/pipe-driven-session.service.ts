@@ -49,6 +49,7 @@ function environment(env: Environment): Record<string, string> {
 
 interface DrivenOptions {
   readonly directory: string;
+  readonly folder: "sources" | "managed" | "asked";
   readonly source: string;
   readonly owner: string;
   readonly episode: string;
@@ -59,6 +60,8 @@ const FAILED = 1;
 type Configured = DrivenOptions & {
   readonly adapter: PipeAdapter | undefined;
   readonly opened: Opened | undefined;
+  /** Settles with the reason once a record that is required can no longer be kept. */
+  readonly unrecorded: Promise<string>;
 };
 interface Link {
   live: PipeChild;
@@ -124,10 +127,25 @@ async function session(link: Link, options: Configured): Promise<number> {
   await read;
   await stream.drain();
   await driver?.finish(code);
-  if (driver !== undefined && !driver.isReady) {
+  if (isManaged && driver !== undefined && !driver.isReady) {
     throw new Error("child exited before adapter readiness");
   }
   return code;
+}
+
+/** The daemon matches a managed launch by its catalog. Any other program runs without the file as well. */
+function saveCatalog({ adapter, directory, isManaged }: Configured, err: (line: string) => void): void {
+  if (adapter === undefined) {
+    return;
+  }
+  try {
+    writePrivateJsonAtomic(`${directory}/catalog.json`, adapter.catalog);
+  } catch (error) {
+    if (isManaged) {
+      throw error;
+    }
+    err(`seatd-pipe: the adapter's catalog was not saved: ${describeError(error)}`);
+  }
 }
 
 async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Configured): Promise<number> {
@@ -141,12 +159,11 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
   function endInput(): void {
     void Promise.resolve(child?.input?.end()).catch(fail);
   }
+  void options.unrecorded.then((reason) => fail(new Error(`it is no longer recorded: ${reason}`)), fail);
   let translation: Translation | undefined;
   let code: number | undefined;
   try {
-    if (adapter !== undefined) {
-      writePrivateJsonAtomic(`${options.directory}/catalog.json`, adapter.catalog);
-    }
+    saveCatalog(options, deps.err);
     child = stream.start(argv, {
       cwd: deps.cwd,
       env: environment(deps.env),

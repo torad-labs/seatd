@@ -5,7 +5,7 @@ import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { diffFrameStreams } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
-import { driverAction } from "./pipe-live-driver.service.ts";
+import { driverAction } from "./pipe-driver-action.policy.ts";
 
 function equal(
   expected: readonly unknown[],

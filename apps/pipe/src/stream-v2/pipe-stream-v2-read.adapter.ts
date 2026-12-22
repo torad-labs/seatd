@@ -87,6 +87,11 @@ async function readFromJournalDisk(
 ): Promise<ReadV2ExitCode> {
   try {
     const { reader, recovery } = openPipeJournalReader(directory);
+    const { lastSeq } = reader.identity();
+    if (request.mode === "after" && request.cursorSeq > lastSeq) {
+      await sayError(`the journal ends at ${lastSeq}, and holds nothing after ${request.cursorSeq}`);
+      return EXIT_INCOMPLETE;
+    }
     let frames: Iterable<PipeStreamV2Frame>;
     let toSeq = Number.POSITIVE_INFINITY;
     if (request.mode === "range") {

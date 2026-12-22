@@ -1,0 +1,55 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
+import type { DriverAction, DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
+
+/* An action as its adapter is given it, and whether what the adapter says of it can be waited for. */
+
+function driverAction(action: PipeAction, generation: number, owner: string): DriverAction | undefined {
+  const { sender, id, payload, kind, targetEntity } = action;
+  if (!isJsonObjectValue(payload)) {
+    return undefined;
+  }
+  let name = kind;
+  let actor = sender;
+  if (kind === "answer_prompt" || kind === "answer_question") {
+    if (
+      targetEntity?.id !== payload.prompt ||
+      (kind === "answer_prompt" && payload.decision !== "allow" && payload.decision !== "deny")
+    ) {
+      return undefined;
+    }
+    // A delegated delivery carries the owner’s exact approval. The action and
+    // its outcome still name the delegate who delivered that decision.
+    actor = owner;
+    name = "question";
+    if (kind === "answer_prompt") {
+      name = "permission";
+    }
+  } else if (
+    kind === "permission" ||
+    kind === "question" ||
+    ((kind === "interrupt" || kind === "steer") &&
+      targetEntity !== undefined &&
+      (targetEntity.kind !== "turn" || targetEntity.id !== payload.turn))
+  ) {
+    return undefined;
+  }
+  return { actor, id, generation, name, payload, ...(sender !== actor && { deliveredBy: sender }) };
+}
+
+// Executable adapters may return entry evidence in the action reply itself,
+// or leave an uncertain write for a later observation to confirm.
+function trackable(action: PipeAction, result: DriverResult): boolean {
+  if (result.outcome === "accepted") {
+    return true;
+  }
+  if (action.kind !== "input" && action.kind !== "steer") {
+    return false;
+  }
+  return (
+    result.outcome === "uncertain" ||
+    result.facts.some((fact) => fact.name === "input" && fact.payload.input === action.id)
+  );
+}
+
+export { driverAction, trackable };

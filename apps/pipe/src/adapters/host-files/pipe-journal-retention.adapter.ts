@@ -12,11 +12,21 @@ const DISK_SHARE = 10;
 const DAY_MS = 86_400_000;
 const SOURCE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const MANAGED = /^m-[\w-]+$/u;
+const NAMES: Readonly<Record<RetentionOptions["folder"], RegExp | undefined>> = {
+  sources: SOURCE,
+  managed: MANAGED,
+  asked: undefined,
+};
 const WHOLE = /^[1-9]\d*$/u;
 
 interface RetentionOptions {
-  /** The journal being written. Its siblings in the same folder share the budget. */
+  /** The journal being written. */
   readonly directory: string;
+  /**
+   * Whose folder it is in. The launcher keeps every source's journal in one of its own and the daemon every managed
+   * one's, and there its siblings share the budget. In a folder somebody asked for, nothing but this journal is ours.
+   */
+  readonly folder: "sources" | "managed" | "asked";
   readonly lease: PathLease;
   /** A fixed budget in bytes, in place of the share of the disk. */
   readonly budget: string | undefined;
@@ -33,8 +43,12 @@ function isGone(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
+/** What a folder holds, if it is a journal's: only those have a receipt that names their source. */
 function storedAt(directory: string): StoredJournal | undefined {
   try {
+    if (readIdentityReceiptSync(`${directory}/identity.json`) === undefined) {
+      return undefined;
+    }
     let bytes = 0;
     let changedAt = 0;
     for (const name of readdirSync(directory)) {
@@ -54,13 +68,6 @@ function storedAt(directory: string): StoredJournal | undefined {
   }
 }
 
-/** A managed journal has files of the daemon's beside it, which nobody needs once it is gone. */
-function remove(directory: string): void {
-  for (const path of [directory, `${directory}.seat`, `${directory}.stderr`]) {
-    rmSync(path, { recursive: true, force: true });
-  }
-}
-
 class JournalRetention {
   readonly #options: RetentionOptions;
   readonly #root: string;
@@ -68,10 +75,8 @@ class JournalRetention {
 
   constructor(options: RetentionOptions) {
     this.#options = options;
-    const place = options.directory.lastIndexOf("/");
-    this.#root = options.directory.slice(0, place);
-    // A folder the caller chose holds whatever the caller put there. Only folders of journals are swept.
-    this.#names = [SOURCE, MANAGED].find((names) => names.test(options.directory.slice(place + 1)));
+    this.#root = options.directory.slice(0, options.directory.lastIndexOf("/"));
+    this.#names = NAMES[options.folder];
   }
 
   #budget(held: number): number {
@@ -83,20 +88,38 @@ class JournalRetention {
     return Math.floor((bavail * bsize + held) / DISK_SHARE);
   }
 
-  /** Whether nobody writes a journal any more: its writer said it ended, or has been gone for a day. */
-  #isDisposable({ directory, changedAt }: StoredJournal): boolean {
-    const held = this.#options.lease.take(`${directory}/capture`);
-    if (held.ok) {
-      held.value.release();
-    } else if (held.error.reason === "held") {
-      return false;
-    }
+  /** Whether a journal that nobody writes is over: its writer said so, or has been gone for a day. */
+  #isOver({ directory, changedAt }: StoredJournal): boolean {
     if (this.#options.now() - changedAt > DAY_MS) {
       return true;
     }
     // A managed one may have ended a moment ago with a workflow still to read it.
     const identity = readIdentityReceiptSync(`${directory}/identity.json`);
-    return this.#names === SOURCE && (identity?.isSealed === true || identity?.health === "closedUnsealed");
+    return (
+      this.#options.folder === "sources" &&
+      (identity?.isSealed === true || identity?.health === "closedUnsealed")
+    );
+  }
+
+  /** Removes a journal that is over, while its lease keeps everybody else from taking it up again. */
+  #remove(directory: string): boolean {
+    const held = this.#options.lease.take(`${directory}/capture`);
+    if (!held.ok) {
+      return false;
+    }
+    const journal = storedAt(directory);
+    if (journal === undefined || !this.#isOver(journal)) {
+      held.value.release();
+      return false;
+    }
+    rmSync(directory, { recursive: true, force: true });
+    if (this.#options.folder === "managed") {
+      // What the daemon kept beside it, which nobody needs without it.
+      rmSync(`${directory}.seat`, { force: true });
+      rmSync(`${directory}.stderr`, { force: true });
+    }
+    held.value.retire();
+    return true;
   }
 
   /** Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. */
@@ -118,8 +141,7 @@ class JournalRetention {
       if (held <= budget) {
         return budget;
       }
-      if (journal.directory !== directory && this.#isDisposable(journal)) {
-        remove(journal.directory);
+      if (journal.directory !== directory && this.#isOver(journal) && this.#remove(journal.directory)) {
         held -= journal.bytes;
       } else {
         live.push(journal);

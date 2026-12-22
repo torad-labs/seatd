@@ -84,25 +84,29 @@ class HelperProcess {
   }
 
   async #next(): Promise<unknown> {
-    const milliseconds = this.#options.timeoutMs ?? ANSWER_MS;
-    const read = await within(SYSTEM_TIMER, this.#replies.next(), { milliseconds });
-    if (read.kind === "timeout") {
-      throw new Error(`no answer within ${milliseconds} ms`);
-    }
-    if (read.value.done === true) {
+    const read = await this.#replies.next();
+    if (read.done === true) {
       throw new Error("it ended");
     }
-    return read.value.value;
+    return read.value;
   }
 
-  /** Runs one step with it. Any failure ends it, since what it would say next answers nobody knows what. */
+  /**
+   * Runs one step with it, which has to be over in time: one that no longer reads its input answers as little as one
+   * that says nothing. Any failure ends it, since what it would say next answers nobody knows what.
+   */
   async #step<Value>(step: () => Promise<Value>): Promise<Value> {
     if (this.#isAnswering || this.isClosed) {
       throw new Error(`the ${this.#options.what} is not running`);
     }
     this.#isAnswering = true;
+    const milliseconds = this.#options.timeoutMs ?? ANSWER_MS;
     try {
-      return await step();
+      const done = await within(SYSTEM_TIMER, step(), { milliseconds });
+      if (done.kind === "timeout") {
+        throw new Error(`no answer within ${milliseconds} ms`);
+      }
+      return done.value;
     } catch (error: unknown) {
       await this.close();
       let said = "";
