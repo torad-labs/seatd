@@ -13,7 +13,7 @@ import { type Recovered, recoverSwap } from "../adapters/host-files/swap-recover
 import { takeUpgradeLock, type UpgradeLock } from "../adapters/sqlite/upgrade-lock.sqlite.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
-import { diskFlush, processFacts, releasePlatform } from "../composition/platform.ts";
+import { builtPlatform, diskFlush, processFacts, releasePlatform } from "../composition/platform.ts";
 import { UpgradeDatabases } from "./daemon-database.service.ts";
 import { managedByOf, managedRefusal } from "./managed-install.policy.ts";
 import { libraryNameOf } from "./release-assets.policy.ts";
@@ -25,10 +25,14 @@ import { daemonUnitRoots } from "./unit-restarts.service.ts";
  * its lock, so one run changes it at a time, and a settled journal from any run before.
  */
 
-/** What a test points elsewhere: the installed folder, the archive platform, and the host's processes and disk. */
+/**
+ * What a test points elsewhere: the installed folder, the machine's archive platform and the one this build is of (the
+ * machine's unless given), and the host's processes and disk.
+ */
 interface InstallHost {
   readonly install?: OwnInstall | undefined;
   readonly platform?: string | undefined;
+  readonly builtPlatform?: string | undefined;
   readonly processes?: ProcessFacts | undefined;
   readonly disk?: DiskFlush | undefined;
   readonly systemdBooted?: string | undefined;
@@ -42,6 +46,8 @@ interface InstallHost {
 interface Installed {
   readonly install: OwnInstall;
   readonly platform: string;
+  /** The platform this build is of: another than `platform` for an Intel build on Apple silicon. */
+  readonly builtPlatform: string;
   readonly processes: ProcessFacts | undefined;
   readonly disk: DiskFlush | undefined;
   /** Where systemctl is looked for, to read the root the daemon's unit names; undefined for the PATH's folders. */
@@ -85,6 +91,7 @@ function installedOf(host: InstallHost): Result<Installed, CliFailure> {
   return ok({
     install: install.value,
     platform,
+    builtPlatform: host.builtPlatform ?? host.platform ?? builtPlatform() ?? platform,
     processes: host.processes ?? processFacts(),
     disk: host.disk ?? diskFlush(),
     systemdBooted: host.systemdBooted,

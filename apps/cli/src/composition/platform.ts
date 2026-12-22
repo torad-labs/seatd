@@ -4,7 +4,7 @@ import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
-import { releasePlatformOf } from "../upgrade/release-assets.policy.ts";
+import { machinePlatformOf, releasePlatformOf } from "../upgrade/release-assets.policy.ts";
 
 /** The runtime's name for the platform, as `seatd version --json` reports it, whether or not seatd runs on it. */
 function hostPlatformName(): string {
@@ -16,9 +16,36 @@ function hostPlatform(): HostPlatform | undefined {
   return hostPlatformOf(process.platform);
 }
 
-/** The platform a release archive names for this host, such as linux-x86_64; undefined where none is built. */
-function releasePlatform(): string | undefined {
+/** The platform a release archive names for this build, such as linux-x86_64; undefined where none is built. */
+function builtPlatform(): string | undefined {
   return releasePlatformOf(process.platform, process.arch);
+}
+
+/** The platform a release archive names for this machine, whichever build of seatd runs on it. */
+function releasePlatform(): string | undefined {
+  const isTranslated = translationFacts()?.isTranslated?.(process.pid) === true;
+  return machinePlatformOf({ platform: process.platform, arch: process.arch, isTranslated });
+}
+
+/**
+ * What says whether Rosetta 2 translates a process. Undefined off a Mac, and on a macOS whose processes this build cannot
+ * read: the daemon does not start there, and doctor and upgrade, which mend that, still have to run.
+ */
+function translationFacts(
+  platform: HostPlatform | undefined = hostPlatform(),
+  read: () => ProcessFacts = createDarwinProcessFacts,
+): ProcessFacts | undefined {
+  if (platform !== "darwin") {
+    return undefined;
+  }
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (error instanceof Error) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -58,4 +85,12 @@ function processFacts(): ProcessFacts | undefined {
   return undefined;
 }
 
-export { diskFlush, hostPlatform, hostPlatformName, processFacts, releasePlatform };
+export {
+  builtPlatform,
+  diskFlush,
+  hostPlatform,
+  hostPlatformName,
+  processFacts,
+  releasePlatform,
+  translationFacts,
+};

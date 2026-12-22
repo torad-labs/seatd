@@ -97,6 +97,8 @@ export interface MemoryProcess {
   readonly environment?: Readonly<Record<string, string>>;
   /** Whether the host proves it blocked reading its terminal. */
   readonly isReadingTerminal?: boolean;
+  /** Whether the host translates it from another processor's code. */
+  readonly isTranslated?: boolean;
   /** What it uses; nothing unless given. */
   readonly use?: ProcessUse;
   /** Whether it runs as another user, so the table's `ofUser` leaves it out. */
@@ -131,6 +133,7 @@ export function createProcessFactsMemory(): ProcessFactsMemory {
       readOf(table, { pid, read: "children" }, () => pidsWhere(table, (entry) => entry.fact.parent === pid)),
     hasTerminalInputWait: (fact: ProcessFact): boolean =>
       table.get(fact.pid)?.holds.isReadingTerminal === true,
+    isTranslated: (pid: number): boolean => table.get(pid)?.holds.isTranslated === true,
     openFiles: (pid: number, limit: number): Read<OpenFiles> =>
       readOf(table, { pid, read: "openFiles" }, (entry) => openFilesIn(entry, limit)),
     openPaths: (pid: number, limit: number): Read<readonly string[]> =>

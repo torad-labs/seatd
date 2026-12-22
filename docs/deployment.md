@@ -38,7 +38,8 @@ The runtime floors are for the release archives. A source build's runtime floor 
 library symbols the resulting binaries reference.
 The Intel Mac archive is cross-built on an Apple-silicon Mac and its programs are only run under Rosetta 2 before
 release; no Intel Mac proves it natively, and nothing measures its macOS floor, so treat that platform as built but
-unproven. Windows and musl Linux are not built. Bun and Rust are only needed to build; the compiled programs carry their own runtime.
+unproven. On a Mac with Apple silicon take the arm64 archive: Rosetta 2 runs the Intel one, more slowly, and
+`seatd doctor` then says so and `seatd upgrade` replaces it. Windows and musl Linux are not built. Bun and Rust are only needed to build; the compiled programs carry their own runtime.
 
 On Linux, seatd also uses:
 
