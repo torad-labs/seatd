@@ -33,8 +33,8 @@ bridge's own record of the session, the [interaction trace](pipe-interaction-ide
 started with `--acp-wire=record`, writes each fact of the trace as a JSON line, and reads each action as one
 (`{"action":"id","name":"set_model","payload":{"value":"…"}}`), answering a setting or a stop with
 `{"kind":"answer","action":"id","status":"done"}` or `"refused"` and a `detail`. Nothing it would draw for
-Desktop is written, so no fact is guessed from a drawing. The adapter does not report subagents' progress,
-compaction or the bridge's notices, cannot stop one task, and drops pictures from an `input`.
+Desktop is written, so no fact is guessed from a drawing. The adapter does not report subagents' progress
+or the bridge's notices, and drops pictures from an `input`.
 
 Use
 `--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`

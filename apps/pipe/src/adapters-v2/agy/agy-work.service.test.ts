@@ -28,6 +28,22 @@ test("a stop goes to the one task it names, and only a refusal is told of it", a
   holdTogether(agy.adapter, agy.facts);
 });
 
+test("a plan kept with a tool is told as one that is announced", async () => {
+  const agy = await session();
+  const call = { call: "c1", turn: "t1", tool: "update_steps" };
+  const steps = [{ title: "Look", status: "done" }];
+  await agy.hears(
+    told("turn", "opened", { turn: "t1", opener: null }),
+    told("tool", "started", { ...call, input: { steps } }),
+    told("plan", "set", { steps }),
+  );
+  expect(agy.facts.slice(1).map(({ name }) => name)).toEqual(["toolStarted", "plan"]);
+  expect(agy.facts.at(-1)?.payload).toEqual({
+    steps: [{ title: "Look", status: "completed" }],
+    turn: "1:t1",
+  });
+});
+
 test("a session says its settings, plan and compactions when they change, and only then", async () => {
   const agy = await session();
   const settings = { model: "gem", effort: "low" };

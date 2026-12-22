@@ -47,12 +47,19 @@ class ClaudeSessionFacts {
       return [];
     }
     return message.content.filter(isObject).flatMap((block) => {
-      const field = PLAN_TOOLS.get(block.name);
-      if (block.type !== "tool_use" || field === undefined || !isObject(block.input)) {
+      if (block.type !== "tool_use" || !isObject(block.input)) {
         return [];
       }
-      return this.plan(block.input[field], turn);
+      return this.called(block.name, block.input, turn);
     });
+  }
+  /** The plan a call of `tool` sets, if it is one that keeps it. */
+  called(tool: unknown, input: Fields, turn: string | undefined): AdapterFact[] {
+    const field = PLAN_TOOLS.get(tool);
+    if (field === undefined) {
+      return [];
+    }
+    return this.plan(input[field], turn);
   }
   system(frame: Fields, turn: string | undefined): AdapterFact[] {
     const facts = this.plan(frame.seatd_plan, turn);

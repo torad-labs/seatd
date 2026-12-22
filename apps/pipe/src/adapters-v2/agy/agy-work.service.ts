@@ -45,6 +45,7 @@ class AgyWork {
       const { tool, input } = fact;
       const turn = turns.active?.turn ?? null;
       this.#calls.set(call, turns.emit("toolStarted", { call, tool, turn, input }, turns.parents));
+      turns.facts.push(...this.#session.called(tool, input, turns.active?.turn));
       return;
     }
     const { outcome: result, output } = fact;
