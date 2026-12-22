@@ -82,13 +82,14 @@ allowance can cause an explicit gap. Managed capture drains independently of cal
 The direct child's start and exit come from the actual spawn and wait, and carry the coverage
 **partial**. Every process below it is reported when it starts and when it ends, with its command,
 working directory, parent, how it ended and what it had used when that could be read. A process that
-becomes another program after it was reported gets one more `started` with the new command. An empty
+becomes another program after it was reported gets one more `started` with the new command where the host
+says so (`events`); of several changes in quick succession, macOS may tell only the last. An empty
 command means the process ended before anyone could read what it was. The frame says how it was seen:
 
 | `coverage` | How the process was seen |
 |---|---|
-| `events` | The host said so. On Linux (6.6 or later, outside a container) the kernel tells of every process, however short, with its exit code or signal. On macOS the kernel tells of each fork, program change and exit, and children are looked up when a fork is told of, at most 50 ms later, so one that ends sooner is missed. |
-| `sampled` | The launcher found it by looking every 250 ms, where the host tells nothing. Shorter ones are missed. |
+| `events` | The host said so. On Linux (6.6 or later, outside a container) the kernel tells of every process, however short, with its exit code or signal. On macOS the kernel tells of each fork, program change and exit, and children are looked up when a fork is told of, about every 50 ms, so one that ends sooner is missed. |
+| `sampled` | The launcher found it by looking every 250 ms, where the host tells nothing. Shorter ones are missed, and each keeps the command it was first seen with. |
 
 One listener in the daemon hears the whole machine and serves every launcher through the `processEvents` verb, so
 seats do not each pay for one. A launcher with no daemon listens itself, and one whose daemon is older samples. If the

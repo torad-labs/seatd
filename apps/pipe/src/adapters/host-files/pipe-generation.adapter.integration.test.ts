@@ -10,6 +10,7 @@ import {
   watchFile,
 } from "node:fs";
 import { dirname } from "node:path";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { PEER_PATH } from "../../adapters-v2/_stdio-peer.adapter.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
@@ -51,26 +52,41 @@ function isDescendant({ coverage }: { readonly coverage?: string }): boolean {
   return coverage === "sampled" || coverage === "events";
 }
 
-// The runner may be descheduled for longer than a sample interval. Keep a
-// real child alive until its start is in the journal, then let its parent reap it.
-async function untilDescended(path: string, exited: Promise<number>): Promise<void> {
-  const seen = Promise.withResolvers<void>();
+/** Whether the frame says a descendant runs `command`. One found by looking keeps the name it was first seen with. */
+function isStartOf(frame: PipeStreamV2Frame, command: string): boolean {
+  return (
+    frame.kind === "process" &&
+    frame.event === "started" &&
+    isDescendant(frame) &&
+    (frame.coverage === "sampled" || frame.command.includes(command))
+  );
+}
+
+// The runner may be descheduled for longer than a sample interval, and a child for longer than it takes to be told of
+// as the shell it was forked from. Keep a real child alive until the journal says it started as `command`, then let its
+// parent reap it. Gives what the journal said of processes while the child was kept.
+async function untilDescended(
+  path: string,
+  command: string,
+  exited: Promise<number>,
+): Promise<readonly PipeStreamV2Frame[]> {
+  const seen = Promise.withResolvers<readonly PipeStreamV2Frame[]>();
   const interval = 25;
   const deadline = 10_000;
   const check = (): void => {
     // The receipt is written after the file is there.
     if (existsSync(`${dirname(path)}/identity.json`)) {
       const frames = openPipeJournalReader(dirname(path)).reader.after(0);
-      if (frames.some((frame) => frame.kind === "process" && isDescendant(frame))) {
-        seen.resolve();
+      if (frames.some((frame) => isStartOf(frame, command))) {
+        seen.resolve(frames.filter((frame) => frame.kind === "process"));
       }
     }
   };
-  const limit = setTimeout(() => seen.reject(new Error("no descendant")), deadline);
+  const limit = setTimeout(() => seen.reject(new Error(`no descendant became ${command}`)), deadline);
   watchFile(path, { interval }, check);
   try {
     check();
-    await Promise.race([seen.promise, exited]);
+    return await Promise.race([seen.promise, exited.then(() => [])]);
   } finally {
     clearTimeout(limit);
     unwatchFile(path, check);
@@ -103,8 +119,9 @@ test("a descendant has its own lifetime, whether told of or found, and is no com
       ],
       { env: {}, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
     );
+    let whileKept: readonly PipeStreamV2Frame[] = [];
     try {
-      await untilDescended(`${dir}/journal.ndjson`, child.exited);
+      whileKept = await untilDescended(`${dir}/journal.ndjson`, "cat", child.exited);
     } finally {
       closeSync(writer);
     }
@@ -113,10 +130,14 @@ test("a descendant has its own lifetime, whether told of or found, and is no com
       .reader.after(0)
       .filter((frame) => frame.kind === "process");
     const direct = rows.find((frame) => frame.coverage === "partial" && frame.event === "started");
-    const below = rows.findLast((frame) => isDescendant(frame) && frame.event === "started");
+    const below = rows.findLast((frame) => isStartOf(frame, "cat"));
     expect(below?.parentPid).toBe(direct?.pid);
-    expect(below?.command).toContain("cat");
-    expect(rows.some((frame) => frame.pid === below?.pid && frame.event === "exited")).toBe(true);
+    // It is told of as ended once, after it was let go.
+    const isEnd = (frame: PipeStreamV2Frame): boolean =>
+      frame.kind === "process" && frame.event === "exited" && frame.pid === below?.pid;
+    expect(whileKept).not.toBeEmpty();
+    expect(whileKept.filter(isEnd)).toEqual([]);
+    expect(rows.filter(isEnd)).toHaveLength(1);
     expect(rows.some((frame) => frame.coverage === "complete")).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });

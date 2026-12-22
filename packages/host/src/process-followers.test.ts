@@ -40,3 +40,43 @@ test("a process there that the host will not name makes what was told less than 
   };
   expect(followed({ ...facts, identity })).toEqual({ isWhole: false, started: [CHILD] });
 });
+
+test("what one becomes just after it was read is told, by a host that tells only of those it was asked about", () => {
+  const facts = family();
+  const asked = new Set<number>();
+  const changed: number[] = [];
+  const commands = new Map<number, string>();
+  // Each goes on to its next program as soon as it has been read.
+  const fact: ProcessFacts["fact"] = (pid: number) => {
+    const read = facts.fact(pid);
+    if (read.kind !== "known") {
+      return read;
+    }
+    const command = commands.get(pid) ?? "sh";
+    if (command === "sh") {
+      commands.set(pid, "cat");
+      if (asked.has(pid)) {
+        changed.push(pid);
+      }
+    }
+    return { ...read, value: { ...read.value, command } };
+  };
+  const followers = new ProcessFollowers(
+    { ...facts, fact },
+    () => undefined,
+    (pid) => asked.add(pid),
+  );
+  const told = new Map<number, string | null>();
+  followers.follow(ROOT, (event: ProcessEvent) => {
+    if (event.kind !== "exited") {
+      told.set(event.pid, event.command);
+    }
+  });
+  for (const pid of changed) {
+    followers.replaced(pid);
+  }
+  expect([...told]).toEqual([
+    [CHILD, "cat"],
+    [HIDDEN, "cat"],
+  ]);
+});
