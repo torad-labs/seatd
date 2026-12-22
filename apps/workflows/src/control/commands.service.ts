@@ -23,7 +23,7 @@ function verified(value: unknown): WorkflowPlan {
   return verdict.plan;
 }
 
-function description(run: Graph, actor: Principal): unknown {
+function description(run: Graph, actor: Principal, coordinator?: Coordinator): unknown {
   const { id, status, digest: hash, cases, accepted, reason, migrations } = run;
   const effects = run.effects.map((effect) => ({
     id: effect.id,
@@ -35,6 +35,11 @@ function description(run: Graph, actor: Principal): unknown {
     reason: effect.reason,
     evidence: effect.evidence,
     ...(actor.kind === "host" && { prompts: effect.proof.prompts }),
+    ...(coordinator !== undefined &&
+      actor.kind === "host" &&
+      (effect.kind === "observe" || (run.plan.translator !== undefined && effect.session !== undefined)) && {
+        facts: coordinator.store.events(run.id, effect.id),
+      }),
     source: effect.source,
     episode: effect.episode,
   }));
@@ -109,7 +114,7 @@ function execute(
     ) {
       throw new Error("not a participant");
     }
-    return description(run, actor);
+    return description(run, actor, coordinator);
   }
   return description(
     store.update(id, (run) => {

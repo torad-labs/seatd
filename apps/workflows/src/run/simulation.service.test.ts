@@ -4,7 +4,7 @@ import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
 import type { WorkflowCase, WorkflowFact } from "@seatd/workflow/plan";
 import { planOf, running, worker } from "./_fixtures.ts";
 import { brief } from "./managed.adapter.ts";
-import { simulate } from "./simulation.service.ts";
+import { simulate, start, supply } from "./simulation.service.ts";
 
 const EXPECTED = { outcome: "accepted", output: { value: "yes" } };
 const RECORD = { source: "source", sender: "worker", actionId: "invocation", generation: 1 };
@@ -103,6 +103,30 @@ test("only the complete recording for this input with a proven uncontaminated re
   expect(() => simulate(PLAN, fixture({ entrant: "other" }))).toThrow("entry");
   expect(() => simulate(PLAN, fixture({ contributor: "foreign" }))).toThrow("contributions");
   expect(() => simulate(PLAN, fixture({ reply: '{"value":"other"}' }))).toThrow("disagrees");
+});
+
+test("managed projections expose only selected facts without filtering causal evidence or trusting reply fields", () => {
+  const plan = {
+    ...planOf({
+      work: worker("follow"),
+      follow: { ...worker("done"), reads: [{ node: "work", field: "$pipeFacts" }] },
+    }),
+    translator: { facts: ["turnOpened"] },
+  };
+  const scenario = fixture();
+  const run = start(plan, scenario);
+  const [first] = scenario.facts;
+  if (first === undefined) {
+    throw new Error("missing recording");
+  }
+  const options = { at: 1, expected: undefined };
+  const seen = supply(run, first, options);
+  expect(run.effects[1]?.inputs[0]).toMatchObject([{ fact: "turnOpened" }, { fact: "turnEnded" }]);
+  const edited = start({ ...plan, translator: {} }, scenario);
+  expect(supply(edited, first, { ...options, expected: seen })).toBeUndefined();
+  expect(() => supply(edited, { node: "work", ...EXPECTED }, options)).toThrow("require a journal");
+  supply(edited, first, options);
+  expect(edited.effects[1]?.inputs[0]).toMatchObject([{ fact: "turnEnded" }]);
 });
 
 test("replay stops at the first activity whose inputs differ", () => {

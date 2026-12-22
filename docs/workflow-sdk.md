@@ -97,6 +97,58 @@ export default workflow("publish", flow(
   and defaults to one. A retry budget is not permission to repeat an
   activity whose outcome is uncertain.
 
+## Observing pipes
+
+Use the **source and directory together** from one `seatd-pipe --sources-v2` record, or the
+registration of an existing managed launch. Copy the values into trusted project configuration
+before building. A seat name never identifies a journal. For example, given an imported receipt:
+
+```ts
+import { flow, human, observe, pipeFacts, workflow } from "@seatd/workflow";
+import { directory, source } from "./build-receipt";
+
+const finished = observe("finished", {
+  directory, source, fact: "processExited", deadline: "1h",
+});
+const review = human("review", {
+  role: "reviewer", deadline: "1h",
+  protects: [finished.output.payload, pipeFacts(finished)],
+});
+export default workflow("watch-build", flow(finished, review), {
+  translator: { facts: ["testSummary"], interfaces: ["progress@1"] },
+});
+```
+
+`observe` reads an existing private journal, including history. It accepts the **first**
+matching fact after `after` (exclusive sequence, default zero). On a loop the same node
+continues after its last match. Two nodes and two runs each have independent cursors.
+The output contains `source`, `seq`, `child`, `at`, `fact`, `evidence` and `payload`.
+A process exit is evidence of that process exiting, **not** proof that every process
+exited or the build passed. Check the child, PID, code and coverage. An observer never
+reserves a worker, writes input, answers a prompt, drains, stops or archives the pipe.
+An incomplete capture, wrong binding or closure before a match fails the attempt. The
+normal deadline, retry and intervention rules apply. Cancellation stops only the read.
+
+The optional workflow `translator` takes the union of exact `facts` names and versioned
+core `interfaces` (for example `task@1`). Use exact names for custom facts. An empty
+selector keeps only mandatory events: turn ends, prompts, failures and process exits.
+Without a translator, an observation also selects its named fact. With one, `check`
+rejects a wait excluded by that selection. Neither a selection nor an observed prompt
+grants control. The managed reply and permission checks always see the raw evidence.
+
+Use `pipeFacts(step)` in reads or a gate's protected inputs to get the selected events,
+in journal order through that accepted agent reply or observed match. An observation
+retry keeps the prefix from earlier attempts of the same wait. A new loop iteration
+starts a new projection. These are not fields supplied by the worker. The host can inspect the projection on each observer or
+translator-enabled worker in `seatd workflow show ID`. Use a new run to change a
+translator or rebind a previously activated observer. Migration also refuses a new
+read of pipe facts that were not frozen when the original result was accepted.
+
+For offline cases supply `observation: { ndjson }` on the recorded observation fact,
+with the complete sealed v2 journal, and the exact expected event as `output`. An
+agent whose selected facts are read needs its bound `journal` recording. Test and
+replay do not open the observed directory or contact the program.
+
 ## Decisions and activities
 
 Name an ESM export relative to the workflow entry with

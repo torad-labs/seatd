@@ -70,7 +70,10 @@ async function readFrames(directory: string, offset: number): Promise<Captured[]
   if (file.size < offset) {
     throw new Error("journal truncated before committed cursor");
   }
-  const bytes = await file.slice(offset, offset + WINDOW).bytes();
+  return framesOf(await file.slice(offset, offset + WINDOW).bytes(), offset);
+}
+
+function framesOf(bytes: Uint8Array, offset: number): Captured[] {
   const frames: Captured[] = [];
   let from = 0;
   for (let end = bytes.indexOf(LF); end >= 0; end = bytes.indexOf(LF, from)) {
@@ -97,4 +100,15 @@ function replayDirectory(): Disposable & { path: string } {
   };
 }
 
-export { materialize, publish, readFrames, removeSocket, replayDirectory, sealSocket, verifyRoot };
+export type { Captured };
+export {
+  framesOf,
+  materialize,
+  publish,
+  readFrames,
+  removeSocket,
+  replayDirectory,
+  sealSocket,
+  verifyRoot,
+  WINDOW,
+};

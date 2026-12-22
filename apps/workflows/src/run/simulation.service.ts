@@ -20,8 +20,8 @@ function start(plan: WorkflowPlan, fixture: WorkflowCase): Graph {
   const initial: Acceptance[] = [];
   for (const fact of fixture.initial ?? []) {
     const spec = plan.nodes[fact.node];
-    if (spec === undefined || spec.kind === "human") {
-      throw new Error("initial facts cannot mint approvals");
+    if (spec === undefined || spec.kind === "human" || spec.kind === "observe") {
+      throw new Error("initial facts cannot mint approvals or observations");
     }
     checkOutput(spec, fact.output);
     initial.push({ ...fact, activation: -1, version: initial.length, sources: [] });
@@ -51,7 +51,11 @@ function supply(
   } else if (spec.kind === "decide") {
     templates = spec.pool.map((name) => sessions[name]);
   }
-  const fingerprint = digest([spec, step.inputs, step.sources, templates]);
+  let selection: WorkflowPlan["translator"];
+  if (spec.kind === "observe" || templates !== undefined) {
+    selection = run.plan.translator;
+  }
+  const fingerprint = digest([spec, step.inputs, step.sources, templates, selection]);
   if (options.expected !== undefined && options.expected.fingerprint !== fingerprint) {
     return undefined;
   }
