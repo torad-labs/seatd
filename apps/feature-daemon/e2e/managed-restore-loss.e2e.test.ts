@@ -127,7 +127,7 @@ test(
     });
     const { host } = await boot(cleanups, place);
     // Nobody inspects it: seatd has to look by itself, once the launcher has had its time to begin.
-    await onceSaved(place, ({ source, receipt }) => source !== first.source && receipt.status === "ready");
+    await onceSaved(place, ({ source, receipt }) => source !== first.source && receipt.episode !== undefined);
     const second = await ready(host);
     expect(second.restore?.starts).toBe(2);
     await settle(host, second.episode);
