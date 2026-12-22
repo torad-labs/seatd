@@ -19,11 +19,15 @@ const TERMINAL = 0x10_00_00_03;
 const STOPPED = 4;
 const ZOMBIE = 5;
 const RUNNING_STATUS = 2;
+/** `PROC_FLAG_SLEADER` and `PROC_FLAG_CONTROLT` (sys/proc_info.h). */
+const SESSION_LEADER = 0x20;
+const ON_CONTROLLING_TERMINAL = 0x80;
 /** A structure one field shorter than the offsets assume. */
 const SHORTER = 224;
 
 /** Where `proc_taskallinfo`'s fields are, from sys/proc_info.h as offsetof gave them on an Apple Silicon Mac. */
 const AT = {
+  flags: 0,
   status: 4,
   pid: 12,
   parent: 16,
@@ -41,6 +45,7 @@ const AT = {
 
 /** A `proc_taskallinfo` holding these fields at the header's offsets, every other byte zero. */
 function written(fields: {
+  readonly flags?: number;
   readonly status?: number;
   readonly device?: number;
   readonly name?: string;
@@ -49,6 +54,7 @@ function written(fields: {
 }): Uint8Array {
   const bytes = new Uint8Array(TASKALLINFO_BYTES);
   const view = new DataView(bytes.buffer);
+  view.setUint32(AT.flags, fields.flags ?? 0, true);
   view.setUint32(AT.status, fields.status ?? RUNNING_STATUS, true);
   view.setInt32(AT.pid, PID, true);
   view.setInt32(AT.parent, PARENT, true);
@@ -100,11 +106,22 @@ describe("a fact from proc_taskallinfo", () => {
         group: PID,
         terminal: 0,
         foregroundGroup: 0,
+        isSessionLeader: false,
         run: "sleeping",
         cpuTicks: 12,
         command: "sleep",
       },
     });
+  });
+
+  test("a session's leader is told by its flag alone, among the others", () => {
+    const leads = [SESSION_LEADER, ON_CONTROLLING_TERMINAL, SESSION_LEADER + ON_CONTROLLING_TERMINAL].map(
+      (flags) => {
+        const read = factOf(taskAllInfoOf(written({ flags, device: TERMINAL })), APPLE_SILICON);
+        return read.kind === "known" && read.value.isSessionLeader;
+      },
+    );
+    expect(leads).toEqual([true, false, true]);
   });
 
   test("a terminal is its device, the longer name wins over the short one, and the run state follows the threads", () => {

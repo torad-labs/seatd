@@ -64,6 +64,7 @@ function factFor(kind: ChildKind, options: { readonly pid: number; readonly now:
     group: options.pid,
     terminal: 0,
     foregroundGroup: 0,
+    isSessionLeader: false,
     run: "sleeping",
     cpuTicks: 0,
     command: kind,
@@ -72,7 +73,7 @@ function factFor(kind: ChildKind, options: { readonly pid: number; readonly now:
     return { ...base, run: "running" };
   }
   if (kind === "on-terminal") {
-    return { ...base, terminal: TERMINAL, foregroundGroup: options.pid };
+    return { ...base, terminal: TERMINAL, foregroundGroup: options.pid, isSessionLeader: true };
   }
   return base;
 }

@@ -147,6 +147,7 @@ function putProcess(watched: Watched, pid: number): number {
     terminal: 0,
     group: pid,
     foregroundGroup: 0,
+    isSessionLeader: false,
     run: "sleeping",
     cpuTicks: 0,
     command: "claude",

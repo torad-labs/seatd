@@ -44,16 +44,13 @@ function leaderOf(facts: ProcessFacts, containment: ContainmentKey): ProcessFact
 }
 
 /**
- * The terminal that is the seat's own: the leader's, where its parent is not on it too. A leader that shares the
- * terminal it was started from (a pipe seat started in someone's shell) has no terminal of its own, and every
- * process on that terminal is not the seat's.
+ * The terminal that is the seat's own: the leader's, where the leader leads that terminal's session. A leader that
+ * shares the terminal it was started from (a pipe seat started in someone's shell, or by a daemon run in one) has no
+ * terminal of its own, and every process on that terminal is not the seat's. Its parent cannot tell the two apart:
+ * once whatever started it dies, its parent is init, on no terminal, and the terminal is still not the seat's.
  */
-function ownTerminalOf(facts: ProcessFacts, leader: ProcessFact): number {
-  if (leader.terminal === 0) {
-    return 0;
-  }
-  const parent = facts.identity(leader.parent);
-  if (parent.kind === "known" && parent.value.terminal === leader.terminal) {
+function ownTerminalOf(leader: ProcessFact): number {
+  if (!leader.isSessionLeader) {
     return 0;
   }
   return leader.terminal;
@@ -94,7 +91,7 @@ function isOnSeatOrBelow(
   facts: ProcessFacts,
   request: { readonly fact: ProcessFact; readonly leader: ProcessFact },
 ): boolean {
-  const terminal = ownTerminalOf(facts, request.leader);
+  const terminal = ownTerminalOf(request.leader);
   if (terminal !== 0 && request.fact.terminal === terminal) {
     return true;
   }

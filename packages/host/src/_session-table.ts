@@ -21,6 +21,8 @@ interface Scripted {
   readonly pid: number;
   readonly parent?: number;
   readonly terminal?: number;
+  /** It leads its session, as the process a terminal was opened for does. */
+  readonly isSessionLeader?: boolean;
   /** The scope its variable names; undefined for an environment that carries none. */
   readonly scope?: string;
   /** Its environment cannot be read, as a restricted binary's on macOS. */
@@ -56,6 +58,7 @@ function createSessionTable(): SessionTable {
       group: scripted.pid,
       terminal,
       foregroundGroup: 0,
+      isSessionLeader: scripted.isSessionLeader === true,
       run: "sleeping",
       cpuTicks: 0,
       command: "scripted",

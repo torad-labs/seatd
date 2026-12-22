@@ -38,6 +38,8 @@ const TREE_CHILD = 20;
 const TERMINAL_MATE = 21;
 const NESTED_LEADER = 22;
 const NESTED_CHILD = 23;
+/** What was started on the terminal in place of a starter that died, as a daemon run again in its shell. */
+const STARTERS_SUCCESSOR = 24;
 const NOT_PLACED = 31;
 const CARRIER = 40;
 const CARRIER_CHILD = 41;
@@ -124,7 +126,7 @@ containmentMembershipContract("session containment, over a scripted table", tabl
 function seatTable(): SessionTable {
   const table = createSessionTable();
   table.put({ pid: STARTER });
-  table.put({ pid: LEADER, parent: STARTER, terminal: TERMINAL, scope: SCOPE });
+  table.put({ pid: LEADER, parent: STARTER, terminal: TERMINAL, isSessionLeader: true, scope: SCOPE });
   return table;
 }
 
@@ -152,6 +154,21 @@ describe("session containment's evidence, in order", () => {
     const membership = createSessionMembership({ facts: table.facts });
     const answers = [membership.membership(KEY, ON_TERMINAL), membership.membership(KEY, ALSO_ON_TERMINAL)];
     expect(answers).toEqual(["unknown", "outside"]);
+  });
+
+  test("a terminal shared with a starter that died is still not the seat's, for a member, a scan or a stop", () => {
+    const table = createSessionTable();
+    table.put({ pid: LEADER, terminal: TERMINAL, scope: SCOPE });
+    table.put({ pid: TREE_CHILD, parent: LEADER, terminal: TERMINAL, isHidden: true });
+    table.put({ pid: STARTERS_SUCCESSOR, terminal: TERMINAL });
+    table.put({ pid: ON_TERMINAL, terminal: TERMINAL, isHidden: true });
+    const membership = createSessionMembership({ facts: table.facts });
+    const placed = [membership.membership(KEY, STARTERS_SUCCESSOR), membership.membership(KEY, ON_TERMINAL)];
+    expect(placed).toEqual(["outside", "unknown"]);
+    const read = membership.members(KEY, ROOMY);
+    expect(read.kind === "known" && read.value.pids).toEqual([LEADER, TREE_CHILD]);
+    const swept = sweep({ facts: table.facts }, { id: SCOPE, leader: LEADER, budget: ROOMY });
+    expect(swept).toEqual({ kind: "known", value: [LEADER, TREE_CHILD] });
   });
 
   test("a hidden environment below the leader is inside by descent, and unknown once its parents end elsewhere", () => {

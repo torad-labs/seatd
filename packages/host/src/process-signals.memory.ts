@@ -148,6 +148,7 @@ function factIn(state: MemoryState, pid: number): Read<ProcessFact> {
       terminal: 0,
       group: running.group,
       foregroundGroup: 0,
+      isSessionLeader: false,
       run: "sleeping",
       cpuTicks: 0,
       command: "memory",
