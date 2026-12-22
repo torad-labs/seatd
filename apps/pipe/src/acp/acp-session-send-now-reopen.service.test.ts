@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
-import type { TraceEvent } from "./_acp-model-trace.ts";
+import { echoedOf, type TraceEvent } from "./_acp-model-trace.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
+import { SHOWN_STEER_LOST } from "./_acp-session-model-returned-send-now-regressions.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
 
 test("Send now overtakes the unread retry lost through its final steer, not a completed turn", async () => {
@@ -41,4 +42,25 @@ test("Send now overtakes the unread retry lost through its final steer, not a co
     return event;
   });
   expect(sendNowViolations(missing).map((fault) => fault.subject)).toContain(notStopped);
+});
+
+test("a steer lost with the retry is no part of it only when Desktop was shown it as given and agy never read it", async () => {
+  const { trace } = await runModel(SHOWN_STEER_LOST.ops, SHOWN_STEER_LOST.flags);
+  const subjects = (events: typeof trace): readonly string[] =>
+    sendNowViolations(events).map((fault) => fault.subject);
+  const steer = trace.findLast((event) => event.kind === "prompt" && event.launch === 1);
+  const last = trace.findLast((event) => event.kind === "prompt");
+  expect(steer).toMatchObject({ message: "user-3" });
+  expect(last).toMatchObject({ message: "user-4", joined: ["user-2"] });
+  expect(subjects(trace)).toEqual([]);
+
+  const notStopped = "the work it was pressed in was not stopped";
+  const unshown = trace.filter((event) => !(event.kind === "frame" && echoedOf(event.line) === "user-3"));
+  expect(unshown).toHaveLength(trace.length - 1);
+  expect(subjects(unshown)).toEqual([notStopped]);
+  if (steer?.kind !== "prompt") {
+    throw new Error("the second launch was given no steer");
+  }
+  const read: TraceEvent = { kind: "read", launch: 1, prompt: steer.prompt, isCut: false };
+  expect(subjects(trace.toSpliced(trace.indexOf(steer) + 1, 0, read))).toEqual([notStopped]);
 });
