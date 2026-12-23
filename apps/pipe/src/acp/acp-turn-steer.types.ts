@@ -118,6 +118,8 @@ interface TurnSteerState {
   nativeFinish: "bare" | "with-usage" | undefined;
   /** Whether this turn's last planner step was cancelled, contradicting a bare end_turn on exit. */
   isPlannerCancelled: boolean;
+  /** Whether the last this turn said is that `agy` could not go on, which it then ends as it ends a reply. */
+  isNoticeLast?: boolean;
   /** New agent output ends the wait for shutdown evidence so it can be drawn in its own turn. */
   nextOutput?: PromiseWithResolvers<void> | undefined;
   /** The messages `agy` was waiting to read when it finished: a prompt given after its finish is not read by it. */

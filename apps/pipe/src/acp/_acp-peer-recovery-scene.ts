@@ -28,6 +28,8 @@ const REPLIED: AcpAnswer = {
 };
 /** Longer than a test may run: a killed turn ends because its `agy` is gone, not because this ran out. */
 const UNREACHED_SETTLE_MS = 60_000;
+/** How long a reply waits for `agy` to answer the prompt before it ends the turn itself. */
+const REPLY_SETTLE_MS = 5;
 const PEER_WORDS = "the cache is stale";
 const UNANSWERED = "Unanswered messages";
 
@@ -151,9 +153,11 @@ async function unanswered(
   });
   const stdin = createLineStream();
   const shutdown = Promise.withResolvers<void>();
-  const running = runAcpSession({ ...harness.deps, canSteerTurns: true }, stdin.iterable, {
-    shutdown: shutdown.promise,
-  });
+  const running = runAcpSession(
+    { ...harness.deps, canSteerTurns: true, replySettleMs: REPLY_SETTLE_MS },
+    stdin.iterable,
+    { shutdown: shutdown.promise },
+  );
   const closeBridge = async (): Promise<void> => {
     shutdown.resolve();
     await running;

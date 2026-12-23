@@ -8,7 +8,7 @@ import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
 import { isNativeEndTurn } from "./acp-turn-end.service.ts";
-import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
+import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 
 /*
  * What the bridge writes to the Claude transcript about a peer message's passage through a running turn, which is
@@ -91,9 +91,16 @@ function persistPeerRead(
     );
 }
 
-/** True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. */
-function hasReplied(answer: AcpAnswer): boolean {
-  return answer.kind === "result" && answer.result.stopReason === "end_turn";
+/**
+ * True when the turn ended with `agy`'s reply: the one given while background work goes on, or its own finish. A finish
+ * that names no usage is no sign of a reply, as a killed `agy` gives it too (`settledAnswer`), and neither is one on
+ * `agy`'s notice that it could not go on.
+ */
+function hasReplied({ nativeFinish, isNoticeLast }: TurnSteerState, answer: AcpAnswer): boolean {
+  if (answer.kind !== "result" || answer.result.stopReason !== "end_turn" || isNoticeLast === true) {
+    return false;
+  }
+  return nativeFinish === "with-usage" || !isNativeEndTurn(answer);
 }
 
 /** The peer messages a turn's first prompt carried, and what showed that `agy` read that prompt as it answered. */
@@ -144,17 +151,17 @@ async function settlePeerHandoff(
   turn: { readonly carried: CarriedPeers; readonly answer: AcpAnswer },
 ): Promise<void> {
   const { peerUuids, uuid: opener, hasRead, hasFinished } = turn.carried;
-  // A killed `agy`'s finish proves no read. Its transcript does, and may show it only after that answer.
-  const isReadByFinish =
-    hasFinished && (turn.answer.kind !== "ended" || !isAwaitingRead(state.steer.reads, opener));
+  // `agy`'s transcript can show the read only after its answer. A finish shows one too, unless `agy` was killed on it.
+  const isRead =
+    hasRead || !isAwaitingRead(state.steer.reads, opener) || (hasFinished && turn.answer.kind !== "ended");
   let settled: readonly string[] = [];
-  if (hasRead || isReadByFinish) {
+  if (isRead) {
     settled = peerUuids;
   }
   for (const uuid of settled) {
     live.unansweredPeers.add(uuid);
   }
-  const isAnswered = hasReplied(turn.answer);
+  const isAnswered = hasReplied(state.steer, turn.answer);
   if (isAnswered) {
     settled = [...live.unansweredPeers];
     live.unansweredPeers.clear();

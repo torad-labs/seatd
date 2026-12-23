@@ -1,5 +1,6 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import {
+  CLOSED_BEFORE_ANSWER,
   EMPTY_USAGE,
   hasNonZeroUsage,
   type PromptUsage,
@@ -169,6 +170,18 @@ async function settleInboxHandoffs(
   }
 }
 
+/** Why the turn has no result: the session closed first, or what `agy` said as it refused the prompt or exited. */
+function failureOf(state: AcpSessionState, live: LiveSession, answer: AcpAnswer): string {
+  if (state.isClosed && answer.kind === "ended") {
+    return CLOSED_BEFORE_ANSWER;
+  }
+  let detail = live.connection.lastWords();
+  if (detail.length === 0) {
+    detail = state.unusableReason ?? "";
+  }
+  return unusableReasonOf(answer, detail);
+}
+
 /** Ends the turn: its result, unless its message is the next turn again (`settleSteersAtTurnEnd`); false then. */
 async function endPromptTurn(
   state: AcpSessionState,
@@ -220,11 +233,7 @@ async function endPromptTurn(
     noteAnswered(state, options.uuid);
     return true;
   }
-  let detail = live.connection.lastWords();
-  if (detail.length === 0) {
-    detail = state.unusableReason ?? "";
-  }
-  const error = unusableReasonOf(answer, detail);
+  const error = failureOf(state, live, answer);
   // Given back by an `agy` that was lost, with none opened in its place, it is in no turn that ends with this.
   const failedAttempt = { durationMs, model: state.currentModel, window };
   state.interaction.settleInput(options.uuid, { status: "dropped", reason: error, failedAttempt });

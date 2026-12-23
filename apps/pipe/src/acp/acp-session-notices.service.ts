@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { isAgyNotice } from "./acp-agy-notice.policy.ts";
 import { commandsOfUpdate, usageOfSessionUpdate } from "./acp-control.policy.ts";
 import { commandListOf } from "./acp-control-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
@@ -86,6 +87,9 @@ function drawTurnUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, updat
   }
   if (isDrawnTurnUpdate(update)) {
     state.hasTurnDrawnOutput = true;
+  }
+  if (update.sessionUpdate === "agent_message_chunk") {
+    state.steer.isNoticeLast = isAgyNotice(stringField(recordField(update, "content"), "text") ?? "");
   }
   wakeup.onTurnAcpUpdate(update);
   state.live.drawer.onUpdate(update, "acp");

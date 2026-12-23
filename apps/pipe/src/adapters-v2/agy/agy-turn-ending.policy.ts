@@ -1,13 +1,9 @@
+import { isAgyNotice } from "../../acp/acp-agy-notice.policy.ts";
 import type { TurnEndedFact } from "../../acp/acp-interaction.types.ts";
 
 /* How a turn of agy's ended, beyond what the bridge can tell of it. */
 
 const MAX_DETAIL = 2000;
-/**
- * How `agy` says that it could not go on, as when its quota is spent: as text of the turn, which it then ends like
- * any other. No reply of a model begins with an empty line and this sign, and is that one line.
- */
-const AGY_NOTICE = /^\n⚠ [^\n]+\n$/u;
 
 /** A turn that used no more than its end: its message goes to another, or its connection was let go of. */
 const ENDS_ALONE: ReadonlySet<TurnEndedFact["outcome"]> = new Set(["requeued", "replaced"]);
@@ -23,7 +19,7 @@ function endingOf(
   heard: { readonly error: string | undefined; readonly said: string },
 ): { readonly end: TurnEndedFact; readonly detail: string } {
   const reply = end.reply?.text ?? "";
-  if (end.outcome === "succeeded" && AGY_NOTICE.test(reply)) {
+  if (end.outcome === "succeeded" && isAgyNotice(reply)) {
     return { end: { ...end, outcome: "failed", reply: undefined }, detail: reply.trim() };
   }
   const detail = (heard.error ?? heard.said).trim().slice(0, MAX_DETAIL);
