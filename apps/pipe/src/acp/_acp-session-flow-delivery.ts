@@ -271,7 +271,10 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
     return;
   }
   for (const [message, prompts] of state.prompts) {
-    const held = prompts.filter((given) => state.endings.get(given) !== "refused" && !state.lost.has(given));
+    const held = prompts.filter(
+      (given) =>
+        state.endings.get(given) !== "refused" && !(state.lost.has(given) || state.ungiven.has(given)),
+    );
     if (held.length > 0) {
       state.read.add(message);
     }

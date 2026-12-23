@@ -25,8 +25,10 @@ test("Send now overtakes the unread retry lost through its final steer, not a co
   if (prompt?.kind !== "prompt_end") {
     throw new Error("the launch lost no running steer");
   }
-  const last = trace.findLast((event) => event.kind === "prompt");
-  expect(last).toMatchObject({ message: "user-4", joined: ["user-2", "user-3"] });
+  // The retry goes behind the moved message; the steer, never given to `agy`, joins them as one just sent does.
+  const [moved, steer] = trace.filter((event) => event.kind === "prompt").slice(-2);
+  expect(moved).toMatchObject({ message: "user-4", joined: ["user-2"] });
+  expect(steer).toMatchObject({ message: "user-3" });
   expect(unexcused(run)).toEqual([]);
 
   const broken = (replacement: TraceEvent): readonly string[] =>

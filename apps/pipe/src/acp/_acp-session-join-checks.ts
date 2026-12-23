@@ -76,12 +76,13 @@ function onPrompt(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "p
 }
 
 /**
- * A steer of a turn that failed waits again, unless it was given again since, and the messages sent after it behind
- * it.
+ * A steer of a turn that failed, or that ended before `agy` was given it, waits again, unless it was given again since,
+ * and the messages sent after it behind it.
  */
 function onFailedSteer(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   const carried = walk.carried.get(event.prompt);
-  if (event.ending !== "refused" || carried === undefined || carried.message === carried.opener) {
+  const isWaiting = event.ending === "refused" || event.isUngiven === true;
+  if (!isWaiting || carried === undefined || carried.message === carried.opener) {
     return;
   }
   const isGivenSince = [...walk.carried].some(

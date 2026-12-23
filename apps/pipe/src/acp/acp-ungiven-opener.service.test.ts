@@ -26,6 +26,7 @@ import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
 
 const AGAIN = 4;
 const ALONE = 5;
+const BOTH_ASIDES = /First aside.*Second aside/su;
 const FAILED: AgentAnswer = { kind: "refused", message: "agy could not start" };
 
 function agyAt(scene: ReadScene, at: number): SeenAgy {
@@ -94,34 +95,27 @@ test.each([
   },
 );
 
-test("a message joined to one agy was never given is the next turn though no read of agy's can be seen", async () => {
+test("messages agy was never given run next, in the order sent, though no read of agy's can be seen", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" }, false);
   const seen = agyAt(scene, 0);
-  seen.ungiven
-    .add(2)
-    .add(AGAIN - 1)
-    .add(AGAIN);
+  seen.ungiven.add(2).add(AGAIN - 1);
   scene.send("u-2", "First aside");
   await given(seen, 2);
   scene.send("u-3", "Second aside");
   await given(seen, AGAIN - 1);
   await scene.control("stop-1", { subtype: "interrupt" });
-  await given(seen, AGAIN);
-  seen.finish(AGAIN, FAILED);
   await given(seen, ALONE);
   seen.finish(ALONE, END_TURN);
-  await results(scene, ALONE - 2);
+  await results(scene, 2);
   await scene.end();
 
-  expect(promptTextOf(seen.agy, AGAIN)).toContain("Second aside");
-  expect(promptTextOf(seen.agy, ALONE)).toBe("Second aside");
+  expect([AGAIN, ALONE].map((nth) => promptTextOf(seen.agy, nth))).toEqual(["First aside", "Second aside"]);
   expect(shownOf(scene)).toEqual([
     "echo u-1",
     "echo u-2",
     "echo u-3",
     "result u-1 cancelled",
-    "result u-2 error",
-    "result u-3 end_turn",
+    "result u-2 end_turn",
   ]);
 });
 
@@ -139,13 +133,11 @@ test("messages sent as agy worked on what it began itself are given to the next 
   scene.send("u-3", "And how many are square?");
   await given(lost, AGAIN - 1);
   lost.exit();
-  await given(next, 1);
-  scene.read(1, 1);
-  next.finish(1, END_TURN);
   await given(next, 2);
+  scene.read(1, 1);
   scene.read(1, 2);
   next.finish(2, END_TURN);
-  await results(scene, AGAIN - 1);
+  await results(scene, 2);
   await scene.end();
 
   expect([1, 2].map((nth) => promptTextOf(next.agy, nth))).toEqual([
@@ -159,9 +151,8 @@ test("messages sent as agy worked on what it began itself are given to the next 
     "echo u-1",
     "result u-1 end_turn",
     "echo u-2",
-    "result u-2 end_turn",
     "echo u-3",
-    "result u-3 end_turn",
+    "result u-2 end_turn",
   ]);
 });
 
@@ -192,7 +183,7 @@ test("an inbox message agy was never given is given to the next agy, and is told
   expect(shownOf(scene).at(-1)).toBe("result u-2 end_turn");
 });
 
-test("messages joined to one agy was never given run next though none can be opened in its place", async () => {
+test("messages agy was never given are the next turn when no agy can be opened in place of the lost one", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
   const [lost, next] = [agyAt(scene, 0), agyAt(scene, 1)];
   scene.send("u-2", "First aside");
@@ -202,19 +193,20 @@ test("messages joined to one agy was never given run next though none can be ope
   lost.ungiven.add(AGAIN);
   await scene.control("stop-1", { subtype: "interrupt" });
   await given(lost, AGAIN);
-  scene.failNextOpen();
+  scene.failNextStart();
   lost.exit();
   await given(next, 1);
+  scene.read(1, 1);
   next.finish(1, END_TURN);
-  await results(scene, ALONE - 2);
+  await results(scene, 2);
   await scene.end();
 
-  expect(promptTextOf(next.agy, 1)).toBe("Second aside");
+  expect(promptTextOf(next.agy, 1)).toMatch(BOTH_ASIDES);
   expect(shownOf(scene)).toEqual([
     "echo u-1",
     "result u-1 cancelled",
-    "result u-2 error",
+    "echo u-2",
     "echo u-3",
-    "result u-3 end_turn",
+    "result u-2 end_turn",
   ]);
 });

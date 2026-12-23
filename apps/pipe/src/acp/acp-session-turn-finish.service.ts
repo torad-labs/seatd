@@ -19,7 +19,7 @@ import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { isOpenerUngiven, turnAnswer } from "./acp-turn-end.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import { sendUserPrompt } from "./acp-turn-prompt.service.ts";
-import { endSteerableTurn, requeueUngiven } from "./acp-turn-steer.service.ts";
+import { endSteerableTurn, requeueUngivenJoined } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /**
@@ -74,7 +74,7 @@ async function finishPromptTurn(
     await state.wakeup?.beforeTurnEnd();
     const durationMs = Math.max(0, state.deps.now() - startedAt);
     if (await isOpenerUngiven(answer, finished.original)) {
-      requeueUngiven(state, finished.joined);
+      requeueUngivenJoined(state, finished.joined);
       const pending = state.steer.inboxPrompts.get(finished.uuid);
       if (pending !== undefined) {
         // It was not given, so no read of it can still show.

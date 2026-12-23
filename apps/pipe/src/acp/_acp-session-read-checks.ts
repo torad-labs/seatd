@@ -63,7 +63,10 @@ function carriedBy(walk: ReadWalk, prompt: number): readonly string[] {
 /** Whether `agy` took a prompt carrying `message`, first or joined. */
 function isTaken(walk: ReadWalk, message: string, prompts: readonly number[]): boolean {
   return prompts.some(
-    (prompt) => carriedBy(walk, prompt).includes(message) && walk.endings.get(prompt) !== "refused",
+    (prompt) =>
+      carriedBy(walk, prompt).includes(message) &&
+      walk.endings.get(prompt) !== "refused" &&
+      !walk.lost.has(prompt),
   );
 }
 

@@ -1,7 +1,7 @@
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
-import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
+import { requeueInSendOrder, retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
@@ -65,16 +65,25 @@ function createTurnSteerState(): TurnSteerState {
   };
 }
 
-/** The turn ended before `agy` was given the messages: they are the next turn. One shown as it was sent is not again. */
-function requeueUngiven(state: AcpSessionState, entries: readonly QueuedUserAction[]): void {
+/** A message the turn ended before `agy` was given, as it waits again: one shown as it was sent is not shown again. */
+function waitingAgain(state: AcpSessionState, entry: QueuedUserAction): QueuedUserAction {
+  if (takeUnshownSteer(state.steer, entry)) {
+    return entry;
+  }
+  return { ...entry, isQueued: false, isReplayed: true };
+}
+
+/** Never given to `agy`, it waits in its place as one just sent does: it joins the running turn, or is the next. */
+function requeueUngiven(state: AcpSessionState, entry: QueuedUserAction): void {
+  requeueInSendOrder(state, waitingAgain(state, entry));
+  state.kickActions();
+}
+
+/** Given once before and let go of unread, those joined to a message `agy` was not given are still the next turn. */
+function requeueUngivenJoined(state: AcpSessionState, joined: readonly QueuedUserAction[]): void {
   requeueHeld(
     state,
-    entries.map((entry) => {
-      if (takeUnshownSteer(state.steer, entry)) {
-        return entry;
-      }
-      return { ...entry, isQueued: false, isReplayed: true };
-    }),
+    joined.map((entry) => waitingAgain(state, entry)),
   );
   state.kickActions();
 }
@@ -127,7 +136,7 @@ function submitSteer(
       } else if (settled.kind === "refused" && isPromptOfTurn(state.steer, steered)) {
         retireSteer(state, { prompt: steered, entry: accepted, reason: settled.message });
       } else if (settled.isUngiven === true) {
-        requeueUngiven(state, [accepted]);
+        requeueUngiven(state, accepted);
       }
     },
     (error: unknown): void => {
@@ -291,6 +300,6 @@ export {
   endSteerableTurn,
   observeInputRead,
   observeTurnUpdate,
-  requeueUngiven,
+  requeueUngivenJoined,
   steerQueuedUser,
 };

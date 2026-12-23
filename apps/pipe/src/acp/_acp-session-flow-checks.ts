@@ -94,7 +94,8 @@ function onGiven(state: FlowState, given: { readonly message: string; readonly p
   const isGivenBefore = (state.prompts.get(message) ?? []).some((before) => !state.ungiven.has(before));
   const isWatched = state.watched.has(state.launchOf.get(prompt) ?? -1);
   // Shown as it was sent, in a turn that ended before `agy` was given it: its read is not waited for either.
-  if (!isGivenBefore && (!isWatched || state.presented.has(message))) {
+  const isShownAtOnce = !isGivenBefore && (!isWatched || state.presented.has(message));
+  if (state.watched.size === 0 || isShownAtOnce) {
     state.unwatched.add(message);
   }
   if (state.withdrawn.has(message)) {

@@ -19,7 +19,7 @@ const UNGIVEN_REGRESSIONS: readonly Regression[] = [
     ],
   },
   {
-    name: "a message never given in its turn, then cancelled unread once in its own, is given to that agy once more",
+    name: "a message never given in its turn, then cancelled unread in its own, is answered by that turn's result",
     ops: [
       { kind: "user" },
       { kind: "read", isCut: false },
@@ -31,7 +31,7 @@ const UNGIVEN_REGRESSIONS: readonly Regression[] = [
     ],
   },
   {
-    name: "messages shown as they were sent and never given are given together, and are the next agy's from then on",
+    name: "messages shown as they were sent and never given run next, and are the next agy's from then on",
     ops: [
       { kind: "user" },
       { kind: "user" },
@@ -51,6 +51,63 @@ const UNGIVEN_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "finish", end: "failed" },
       { kind: "exit" },
+    ],
+  },
+  {
+    name:
+      "messages agy was never given run next, though no read of agy's can be seen " +
+      "(seeds 563432739, 104872771 and -279785109, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    name:
+      "a steer agy was lost before it was given joins the turn that goes on in the next agy, ahead of one sent since " +
+      "(seeds -382671685 and 1018116692, shrunk)",
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user", priority: "later" },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "exit" },
+      { kind: "send_now", pick: 0 },
+      { kind: "user" },
+    ],
+  },
+  {
+    name: "a message agy was never given waits behind a change of mode, and is no message agy took in the turn before it",
+    ops: [
+      { kind: "user" },
+      { kind: "user", priority: "later" },
+      { kind: "initialize" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "mode", mode: "default" },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    name: "with no read of agy's to be seen, a message it was never given and then was is agy's when it is given",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "failed" },
+      { kind: "exit" },
+      { kind: "finish", end: "cancelled" },
     ],
   },
 ];
