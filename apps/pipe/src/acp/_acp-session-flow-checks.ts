@@ -245,7 +245,7 @@ function onEvent(state: FlowState, event: TraceEvent, trace: Trace, at: number):
     if (event.kind === "exited") {
       state.exited.add(event.launch);
     }
-  } else if (event.kind === "cancel") {
+  } else if (event.kind === "cancel" || event.kind === "cancel_idle") {
     state.stoppedUpTo.set(event.launch, Math.max(-1, ...state.launchOf.keys()));
   } else if (event.kind === "prompt_end") {
     onPromptEnd(state, event);

@@ -47,7 +47,10 @@ interface FlowState {
    */
   readonly watched: Set<number>;
   readonly unwatched: Set<string>;
-  /** The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each was stopped in. */
+  /**
+   * The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each had been given as a
+   * stop reached it, whether or not it still ran one.
+   */
   readonly launchOf: Map<number, number>;
   readonly exited: Set<number>;
   /** The `agy`s that exited or were closed, and the prompts given to one after it was gone, which no `agy` took. */
