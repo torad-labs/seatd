@@ -2,7 +2,7 @@ import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interface
 import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import type { PipeAdapter, PipeDriver, PipeObserver, PipeReader } from "./pipe-adapter.port.ts";
+import type { PipeAdapter, PipeDriver, PipeObserver } from "./pipe-adapter.port.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
 import { Lines } from "./pipe-lines.policy.ts";
@@ -23,9 +23,8 @@ function refused(reason: string): DriverResult {
 function framers(): { readonly stdout: Lines; readonly stderr: Lines } {
   return { stdout: new Lines(), stderr: new Lines() };
 }
-class LineDriver implements PipeDriver, PipeObserver, PipeReader {
+class LineDriver implements PipeDriver, PipeObserver {
   readonly catalog: AdapterCatalog;
-  readonly shouldReadStderr: boolean;
   readonly factory: (source: Evidence) => Protocol;
   generation = 0;
   lines = framers();
@@ -33,13 +32,12 @@ class LineDriver implements PipeDriver, PipeObserver, PipeReader {
   evidence: Evidence | undefined;
   readonly unread = new UnreadLines();
   readonly lifetime = new AbortController();
-  constructor(catalog: AdapterCatalog, factory: (source: Evidence) => Protocol, shouldReadStderr: boolean) {
+  constructor(catalog: AdapterCatalog, factory: (source: Evidence) => Protocol) {
     if (!isAdapterCatalog(catalog)) {
       throw new Error("invalid adapter catalog");
     }
     this.catalog = catalog;
     this.factory = factory;
-    this.shouldReadStderr = shouldReadStderr;
   }
   initialize(generation: number): Promise<DriverResult> {
     if (this.generation !== 0) {
@@ -152,18 +150,26 @@ function lineAdapter(
   factory: (source: Evidence) => Protocol,
   { shouldReadStderr = false }: { readonly shouldReadStderr?: boolean } = {},
 ): LineAdapter {
-  const driver = new LineDriver(catalog, factory, shouldReadStderr);
+  const driver = new LineDriver(catalog, factory);
   const adapter = {
     catalog,
     driver,
     observers: [
-      { observe: (output: ProgramOutput): ReturnType<LineDriver["observe"]> => driver.observe(output) },
+      { observe: (output: ProgramOutput): Promise<readonly AdapterFact[]> => driver.observe(output) },
     ],
   };
-  if (Object.keys(catalog.actions).length === 0) {
-    return { ...adapter, reader: driver };
+  if (Object.keys(catalog.actions).length > 0) {
+    return adapter;
   }
-  return adapter;
+  const reader = {
+    shouldReadStderr,
+    open(generation: number): LineDriver {
+      const one = new LineDriver(catalog, factory);
+      one.bindNow(generation);
+      return one;
+    },
+  };
+  return { ...adapter, reader };
 }
 
 export type { LineAdapter, Protocol };

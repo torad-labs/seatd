@@ -129,8 +129,8 @@ and `SEATD_MANAGED_EPISODE`. No second registration, scope escape or unseated fa
 is attempted. The child never receives caller stdin. Registration creates the two
 private sockets, `owner.token` and the launch receipt. The child number advances
 on spawn. The committed driver generation advances on acceptance: for ACP after
-`initialize` and a successful session open, for every other adapter after driver
-initialization. A startup refusal
+`initialize` and a successful session open, for an adapter that only reads as soon as the program
+has started, for every other adapter after driver initialization. A startup refusal
 does not enter queued input. The daemon retains the durable seat-to-source binding.
 
 Use the [action socket](../apps/pipe/src/actions-v2/README.md) or the daemon's managed
@@ -288,14 +288,16 @@ value per line otherwise. Profiles and their regular expressions are operator-co
 Descriptors support JSON Schema object type, required names and property types, with optional descriptions.
 Unsupported validation keywords are rejected.
 
-A declarative or JSONL adapter whose `actions` is empty only reads the program. An `interrupt` on the action socket
-then sends SIGINT, as it does to a program without an adapter. With `--translator passthrough` the launch is an
-ordinary one with a reader beside it: the program has its seat, its caller's stdin and its own stdout and stderr,
-and the facts are in its journal.
+A declarative or JSONL adapter whose `actions` is empty only reads the program. The action socket then serves it as
+one without an adapter: `interrupt` sends SIGINT, `input` types its text, and it takes both as soon as the program has
+started. With `--translator passthrough` the launch is an ordinary one with a reader beside it: the program has its
+seat, its caller's stdin and its own stdout and stderr, and the facts are in its journal. A session Claude Desktop
+started, and a managed one, keep the launch they have.
 
 Many test runners report on stderr, as `bun test` does. A declarative adapter that only reads can have that output
 too, with `"shouldReadStderr": true` beside `rules`. Each output keeps its own lines, and the facts come in the order
-the journal records the two.
+the journal records the two. A line ends at a newline, so a progress bar redrawn with carriage returns alone says
+nothing before it is done. The last line of an output that was cut is not read.
 
 ## Writing an adapter in TypeScript
 

@@ -1,12 +1,11 @@
-import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { PipeStreamV2Body, PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream-v2.types";
 import type { PipeReader } from "../adapters-v2/pipe-adapter.port.ts";
+import type { DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
 import { textReader } from "../adapters-v2/pipe-lines.policy.ts";
-import type { ChildSubscriber } from "../pipe/pipe-child-capture.adapter.ts";
-import type { PipeJournal } from "./pipe-journal.port.ts";
+import type { ChildSubscriber, OutputCut } from "../pipe/pipe-child-capture.adapter.ts";
 
 interface ReadStream {
-  readonly journal: PipeJournal;
   publish(body: PipeStreamV2Body, options: { readonly child: number }): boolean;
   publishAdapterFacts(facts: readonly AdapterFact[], options: { readonly child: number }): boolean;
   /** Told when a workflow lacks a fact in its record. Any other program outlives that. */
@@ -14,44 +13,40 @@ interface ReadStream {
 }
 
 /**
- * Records what an adapter that only reads says of a program. It hears each output right after the journal has it, so a
- * replay of the recording makes the same facts, and nothing it does is between the program and its caller.
+ * Records what an adapter that only reads says of each program. It hears an output right after the journal has it, so
+ * a replay of the recording finds the same facts in the same order. It writes nothing to the program or its caller.
  */
 class AdapterReader {
-  readonly catalog: AdapterCatalog;
-  readonly journal: PipeJournal;
-  /** Nothing is sent to the program through it. */
-  readonly dispatched = new Map<string, never>();
   readonly #reader: PipeReader;
   readonly #stream: ReadStream;
-  generation = 0;
 
   constructor(reader: PipeReader, stream: ReadStream) {
-    this.catalog = reader.catalog;
-    this.journal = stream.journal;
     this.#reader = reader;
     this.#stream = stream;
   }
 
-  /** Reads the program of a generation, in place of the one before. */
   observe(generation: number): ChildSubscriber {
-    this.generation = generation;
-    this.#reader.bindNow(generation);
+    const program = this.#reader.open(generation);
     const decoders = { stdout: textReader(), stderr: textReader() };
-    const unended = new Set(["stdout", "stderr"]);
+    /** How each output ended: whole, or cut, and then its last line may be half of one. */
+    const ends = new Map<PipeStreamV2Descriptor, OutputCut | undefined>();
     const read = (stream: PipeStreamV2Descriptor, bytes?: Uint8Array): void => {
       if (stream === "stdout" || this.#reader.shouldReadStderr) {
         const chunk = decoders[stream].decode(bytes, { stream: bytes !== undefined });
-        this.#record(generation, stream, { chunk, isFinal: bytes === undefined });
+        const isFinal = bytes === undefined;
+        this.#record(program.receiveNow({ generation, stream, chunk, isFinal }), stream, generation);
       }
     };
     return {
       output: read,
-      endOutput(stream: PipeStreamV2Descriptor): void {
-        unended.delete(stream);
-        if (unended.size === 0) {
-          read("stderr");
-          read("stdout");
+      endOutput(stream: PipeStreamV2Descriptor, cut?: OutputCut): void {
+        ends.set(stream, cut);
+        if (ends.size === 2) {
+          for (const whole of ["stderr", "stdout"] as const) {
+            if (ends.get(whole) === undefined) {
+              read(whole);
+            }
+          }
         }
       },
       incompleteInput(): void {
@@ -63,21 +58,15 @@ class AdapterReader {
     };
   }
 
-  #record(
-    generation: number,
-    stream: PipeStreamV2Descriptor,
-    output: { readonly chunk: string; readonly isFinal: boolean },
-  ): void {
-    const child = { child: generation };
-    const { facts, unread } = this.#reader.receiveNow({ ...output, generation, stream });
+  #record({ facts, unread }: DriverResult, stream: PipeStreamV2Descriptor, child: number): void {
     for (const fact of facts) {
       // One that is too large for the journal leaves a gap there.
-      if (!this.#stream.publishAdapterFacts([fact], child)) {
+      if (!this.#stream.publishAdapterFacts([fact], { child })) {
         this.#stream.onUnhealthy?.(`the fact ${fact.name} could not be recorded`);
       }
     }
     if (unread !== undefined) {
-      this.#stream.publish({ kind: "gap", reason: "unreadable", stream, detail: unread }, child);
+      this.#stream.publish({ kind: "gap", reason: "unreadable", stream, detail: unread }, { child });
     }
   }
 }

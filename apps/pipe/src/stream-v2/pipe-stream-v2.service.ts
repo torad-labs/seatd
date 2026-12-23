@@ -1,6 +1,6 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessEvents } from "@seatd/host/process-events.port";
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { DEFAULT_QUIET_FLUSH_MS } from "@seatd/protocol/pipe-line-framer";
 import type { PipeCatalogFrameBody, PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
 import { adapterFactFromFrame, factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2-facts";
@@ -54,7 +54,7 @@ interface PipeStreamV2Options extends ChildOptions {
   readonly session?: string;
   readonly catalog?: PipeCatalogFrameBody;
   /** The adapter that reads the program, where that is all it does. */
-  readonly reader?: PipeReader | undefined;
+  readonly reader?: { readonly catalog: AdapterCatalog; readonly reader: PipeReader } | undefined;
   /** The bytes all journals beside this one may hold, as the user set it. */
   readonly journalBytes?: string | undefined;
   readonly meter?: { recordTurnEntry(fact: AdapterFact): unknown };
@@ -249,8 +249,9 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   const published = publishers(opened.journal, options);
   let reader: AdapterReader | undefined;
   if (options.reader !== undefined) {
-    reader = new AdapterReader(options.reader, { ...options, ...published, journal: opened.journal });
-    followUsage(reader, options.directory, options.err);
+    const { catalog, reader: programs } = options.reader;
+    reader = new AdapterReader(programs, { ...options, ...published });
+    followUsage({ catalog, journal: opened.journal }, options.directory, options.err);
   }
   const { start, drain } = streamChildren(options, managedActions, reader);
   let isClosed = false;

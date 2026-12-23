@@ -168,6 +168,24 @@ test.each([
   });
 });
 
+test.each(["passthrough", "filter", "managed"])(
+  "a launch that is only read ends though something the program left still holds its outputs, %s",
+  async (translator) => {
+    await inFolder(async (root) => {
+      const script = `sleep 60 & echo $! > "${root}/holder"; printf '3 pass\\n4 fa'; exit ${EXIT}`;
+      const program = start(root, script, { translator });
+      try {
+        expect(await program.exited).toBe(EXIT);
+      } finally {
+        process.kill(Number(readFileSync(`${root}/holder`, "utf8")), "SIGKILL");
+      }
+      expect(framesOf(`${root}/run`).at(-1)).toMatchObject({ kind: "closed", code: EXIT });
+      // The output was cut within its last line, which may be half of one.
+      expect(measured(root)).toEqual([{ metric: "pass", value: 3 }]);
+    });
+  },
+);
+
 test("what a program that is only read says it used is counted", async () => {
   await inFolder(async (root) => {
     const program = start(root, `echo 'took ${TOOK_MS} ms'`, { adapter: TIMES });

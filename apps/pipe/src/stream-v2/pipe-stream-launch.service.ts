@@ -87,18 +87,15 @@ function isLeftAlone({ launch, isDesktop }: Request, profile: Unopened | undefin
 
 /** Who reads the program, and whether anybody drives it or speaks for it. */
 function partsOf(
-  request: Request,
   profile: Unopened | undefined,
+  isAlone: boolean,
 ): Pick<PipeStreamV2Options, "reader" | "isDriven" | "hasTranslator"> {
-  if (profile === undefined) {
-    return {};
+  const hasTranslator = profile?.opened !== undefined && !isAlone;
+  if (profile?.adapter?.reader === undefined) {
+    return { isDriven: profile?.adapter !== undefined, hasTranslator };
   }
-  const { adapter, opened } = profile;
-  return {
-    reader: adapter?.reader,
-    isDriven: adapter !== undefined && adapter.reader === undefined,
-    hasTranslator: opened !== undefined && !isLeftAlone(request, profile),
-  };
+  const { catalog, reader } = profile.adapter;
+  return { reader: { catalog, reader }, hasTranslator };
 }
 
 function journalFolder(asked: PipeOptions): "sources" | "asked" {
@@ -115,10 +112,11 @@ function open(
   profile: Unopened | undefined,
   opening: {
     readonly processEvents: ReturnType<NonNullable<PipeRunDeps["openProcessEvents"]>> | undefined;
+    readonly isAlone: boolean;
     lost(reason: string): void;
   },
 ): PipeStreamV2Session {
-  const { processEvents, lost } = opening;
+  const { processEvents, isAlone, lost } = opening;
   const { asked, deps, events, isDesktop } = request;
   if (deps.pathLease === undefined) {
     throw new Error("host does not support an exclusive action writer");
@@ -149,7 +147,7 @@ function open(
     timer: deps.timer,
     parentPid: deps.launcher?.pid ?? null,
     journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
-    ...partsOf(request, profile),
+    ...partsOf(profile, isAlone),
     isManaged,
     ...(isManaged && { onUnhealthy: lost }),
     ...(!isManaged && { callerInput: deps.callerInput }),
@@ -161,11 +159,13 @@ async function run(request: Request, requested: string, profile?: Unopened): Pro
   const { deps, asked } = request;
   const lost = Promise.withResolvers<string>();
   const processEvents = deps.openProcessEvents?.(asked.root);
+  const isAlone = isLeftAlone(request, profile);
+  const opening = { processEvents, isAlone, lost: lost.resolve };
   let directory = requested;
   let stream: PipeStreamV2Session | undefined;
   try {
     try {
-      stream = open(request, directory, profile, { processEvents, lost: lost.resolve });
+      stream = open(request, directory, profile, opening);
     } catch (error) {
       if (profile?.folder !== "sources") {
         throw error;
@@ -175,7 +175,7 @@ async function run(request: Request, requested: string, profile?: Unopened): Pro
         throw error;
       }
       deps.err(`seatd-pipe: the journal goes to ${directory}: ${describeError(error)}`);
-      stream = open(request, directory, profile, { processEvents, lost: lost.resolve });
+      stream = open(request, directory, profile, opening);
     }
     await processEvents;
   } catch (error) {
@@ -194,7 +194,7 @@ async function run(request: Request, requested: string, profile?: Unopened): Pro
     deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${describeError(error)}`);
     return await relay(request);
   }
-  if (profile === undefined || isLeftAlone(request, profile)) {
+  if (profile === undefined || isAlone) {
     return await relay(request, stream);
   }
   return await drive({ ...deps, start: stream.start }, stream, {

@@ -9,12 +9,11 @@ import type { SeatOwnerBinding } from "../metering-v2/fleet-meter.types.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
 
-/** Whose facts are counted, and the inputs it has handed to its program. */
 interface Metered {
   readonly catalog: AdapterCatalog;
   readonly journal: PipeJournal;
-  readonly generation: number;
-  readonly dispatched: ReadonlyMap<string, PipeAction>;
+  /** The driver whose facts are counted, and the inputs it has handed to its program. Without one all facts are. */
+  readonly driver?: { readonly generation: number; readonly dispatched: ReadonlyMap<string, PipeAction> };
 }
 
 function binding(action: PipeAction | undefined): SeatOwnerBinding | undefined {
@@ -27,8 +26,12 @@ function binding(action: PipeAction | undefined): SeatOwnerBinding | undefined {
 
 // Committed facts are delivered synchronously before the driver settles the
 // dispatched input. Neither admission nor a same-ID control establishes ownership.
-function followUsage(driver: Metered, directory: string, err: (line: string) => void): void {
-  const meter = createFleetMeterConsumer({ catalog: driver.catalog });
+function followUsage(
+  { catalog, journal, driver }: Metered,
+  directory: string,
+  err: (line: string) => void,
+): void {
+  const meter = createFleetMeterConsumer({ catalog });
   let isBehind = false;
   /** Each count replaces the one before, so one the disk does not take is made up for by the next. */
   function save(at: number): void {
@@ -42,11 +45,13 @@ function followUsage(driver: Metered, directory: string, err: (line: string) => 
       isBehind = true;
     }
   }
-  driver.journal.subscribe(
+  journal.subscribe(
     { kind: "after", cursorSeq: 0 },
     {
       onFrame(frame: PipeStreamV2Frame): true {
-        if (frame.kind !== "fact" || frame.generation !== driver.generation || !isMetered(frame.fact)) {
+        const isForeign =
+          driver !== undefined && "generation" in frame && frame.generation !== driver.generation;
+        if (frame.kind !== "fact" || isForeign || !isMetered(frame.fact)) {
           return true;
         }
         const fact = adapterFactFromFrame(frame);
@@ -56,7 +61,7 @@ function followUsage(driver: Metered, directory: string, err: (line: string) => 
           typeof input === "string" &&
           (status === "entered" || status === "absorbed")
         ) {
-          meter.setActiveOwner(binding(driver.dispatched.get(input)));
+          meter.setActiveOwner(binding(driver?.dispatched.get(input)));
           // An absorbed input cannot reassign an already bound turn.
           meter.setActiveOwner(meter.recordTurnEntry(fact));
         } else if (

@@ -116,9 +116,7 @@ async function session(link: Link, options: Configured): Promise<number> {
   if (adapter !== undefined) {
     driver = new LiveDriver(adapter, stream, { input: live.input, pid: live.pid, isManaged, fail });
     stream.actions.driver.protocol = driver;
-    const { generation, dispatched } = driver;
-    const metered = { catalog: adapter.catalog, journal: stream.journal, generation, dispatched };
-    followUsage(metered, options.directory, deps.err);
+    followUsage({ catalog: adapter.catalog, journal: stream.journal, driver }, options.directory, deps.err);
     await driver.initialize();
   }
   if (!isManaged && handlesInput(options) && translation !== undefined) {
@@ -249,7 +247,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
       cwd: deps.cwd,
       env: environment(deps.env, options.isProgramRecorded),
       isRelayed: handlesInput(options),
-      isStdoutRelayed: adapter !== undefined || opened !== undefined,
+      isStdoutRelayed: driverOf(options) !== undefined || opened !== undefined,
     };
     ({ child, recorded } = startProgram(deps, options, () => stream.start(argv, start)));
     if (opened !== undefined) {
