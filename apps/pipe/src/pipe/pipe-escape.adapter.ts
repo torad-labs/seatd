@@ -20,7 +20,7 @@ import {
   readyStartFileOf,
 } from "./pipe-escape-handoff.policy.ts";
 import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
-import { FORWARDED_SIGNALS } from "./pipe-signals.policy.ts";
+import { forwardSignals, guardStops } from "./pipe-signals.adapter.ts";
 
 /*
  * The escape's confined Linux I/O (11-bun-native-policy.md, the `systemd-run` row): this process's own status,
@@ -35,8 +35,6 @@ import { FORWARDED_SIGNALS } from "./pipe-signals.policy.ts";
 
 /** One step of a watch: short, because it ends the moment the ready file stands, the run ends, or a pid goes. */
 const WATCH_POLL_MS = 25;
-/** The listener count at which the stop guard below is the only one holding a signal, and so must act on it. */
-const SOLE_LISTENER_COUNT = 1;
 
 /**
  * This launcher as a command, for `systemd-run` to run again. It is named by this process's own
@@ -135,52 +133,6 @@ function signalEscapedRun(
   }
 }
 
-/**
- * The call that leaves this process's stops held by one guard, however often it is made: two guards would each
- * see another listener and neither would ever act. The guard ends the process with the signal's own exit, but
- * only while it is the signal's sole listener; the moment anything else handles a stop (the program's forwarding,
- * once it is installed) the guard yields to it, and if that handler later comes off, the guard is sole again and
- * a stop in that hand-over is held, never dropped. It exits rather than letting the signal land, because a
- * service's main process ended by a signal is not what `systemd-run --wait` reports: it answers 0 for some
- * signals and 255 for others, where a run in place would have ended 128 and the signal's number.
- */
-function stopGuardOf(signalExit: (signal: string) => number): () => void {
-  let hasInstalled = false;
-  return (): void => {
-    if (hasInstalled) {
-      return;
-    }
-    hasInstalled = true;
-    for (const signal of FORWARDED_SIGNALS) {
-      process.on(signal, (): void => {
-        if (process.listenerCount(signal) === SOLE_LISTENER_COUNT) {
-          process.exit(signalExit(signal));
-        }
-      });
-    }
-  };
-}
-
-/**
- * Puts each signal that would end this process into `forward`'s hands instead of letting it land, and answers
- * with the call that gives them back, so nothing of the escape outlives the escape itself.
- */
-function forwardSignals(forward: (signal: string) => void): () => void {
-  const handlers: { signal: string; handler(): void }[] = [];
-  for (const signal of FORWARDED_SIGNALS) {
-    const handler = (): void => {
-      forward(signal);
-    };
-    process.on(signal, handler);
-    handlers.push({ signal, handler });
-  }
-  return (): void => {
-    for (const { signal, handler } of handlers) {
-      process.off(signal, handler);
-    }
-  };
-}
-
 /** This process's own uid, for telling the hand-off folder's files from another user's put in their place. */
 function ownUid(): number {
   return process.getuid?.() ?? -1;
@@ -227,7 +179,7 @@ function createPipeEscapeDeps(options: {
     signalRun: (run: EscapedRun, signal: string): void => signalEscapedRun(signals, { run, signal }),
     presenceOf: (run: ExactProcess | PidOnly): Presence => signals.presenceOf(run),
     signalExit: options.signalExit,
-    guardStops: stopGuardOf(options.signalExit),
+    guardStops: (): void => guardStops(options.signalExit),
     claimHandoff: claimHandoffSync,
     createHandoffDir: createHandoffDirSync,
     writeHandoff: writeHandoffSync,

@@ -122,19 +122,20 @@ test("a session that ends during the wait leaves in its transcript why its last 
 });
 
 const UNANSWERED = "Unanswered messages";
+const PEER_WORDS = "the cache is stale";
 const OWED = [
   { type: "user", uuid: "prior-u1", message: { role: "user", content: "We are debugging." } },
   {
     type: "queue-operation",
     operation: "enqueue",
     commandUuid: "p-1",
-    content: "the cache is stale",
+    content: PEER_WORDS,
     origin: { kind: "peer", from: "builder" },
   },
   { type: "queue-operation", operation: "dequeue", commandUuid: "p-1" },
 ].map((line) => JSON.stringify(line));
 
-test("a peer message handed to a turn that fails on a drop is still unanswered for the next conversation", async () => {
+test("a peer message handed to a turn that fails on a drop is read, and still unanswered", async () => {
   const argv = ["--resume=claude-sess-99"];
   const failed = await startSession({ argv, existingTranscript: OWED.join("\n") });
   expect(promptTextOf(failed.agy, 1)).toContain(UNANSWERED);
@@ -150,4 +151,14 @@ test("a peer message handed to a turn that fails on a drop is still unanswered f
   expect(promptTextOf(next.agy, 1)).toContain(UNANSWERED);
   await next.finish("Cleared it.");
   await next.close();
+
+  // The conversation it was handed to holds it, and is not handed it again.
+  const same = await startSession({
+    argv,
+    existingTranscript,
+    takenBack: failed.harness.sessionMappings,
+  });
+  expect(promptTextOf(same.agy, 1)).not.toContain(PEER_WORDS);
+  await same.finish("Cleared it.");
+  await same.close();
 });

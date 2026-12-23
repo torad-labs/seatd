@@ -13,14 +13,14 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * One Desktop turn on an `agy` whose backend can drop a reply, on a clock the test moves. It refuses every resume, so
- * each session opens a conversation that holds nothing.
+ * each session opens a conversation that holds nothing, unless it takes back the one `takenBack` names.
  */
 
 const DROP = "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n";
@@ -52,6 +52,7 @@ interface SceneOptions {
   readonly canRetryAgyDrops?: boolean;
   readonly argv?: readonly string[];
   readonly existingTranscript?: string;
+  readonly takenBack?: ReadonlyMap<string, AcpSessionMapping>;
   readonly hooks?: SettingsHooks;
 }
 
@@ -82,7 +83,7 @@ function launcherEnds(): Pick<Scene, "ends"> & {
 async function startSession(options: SceneOptions = {}): Promise<Scene> {
   const answers: PromiseWithResolvers<AcpAnswer>[] = [];
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "session/new" || (method === "session/resume" && options.takenBack !== undefined)) {
       return { kind: "result", result: ROSTER_RESULT };
     }
     if (method === "session/resume") {
@@ -101,6 +102,7 @@ async function startSession(options: SceneOptions = {}): Promise<Scene> {
     agy,
     wakeupWatch: wakeup.port,
     existingTranscript: options.existingTranscript ?? "",
+    ...(options.takenBack !== undefined && { initialMappings: options.takenBack }),
   });
   const clock = manualPipeTimer();
   const stdin = createLineStream();

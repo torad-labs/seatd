@@ -216,12 +216,20 @@ async function runMarked(
   }
   const { child } = started;
   let signalTarget = (signal: string): void => child.signal(signal);
-  deps.onSignal((signal) => signalTarget(signal));
+  let stop: string | undefined;
+  const release = deps.onSignal((signal) => {
+    stop = signal;
+    signalTarget(signal);
+  });
   const relayed = { ...input, child, planned, extraSuffix, isStdoutRelayed };
   if (plan.scope !== undefined && plan.argv[0] !== executable) {
     const arrival = await arrivalIn(deps, { child, scope: plan.scope });
     if (arrival.kind === "endedFirst") {
-      return await endedBeforeScope(deps, { ...relayed, mark }, arrival.exit);
+      const takeStops = (): string | undefined => {
+        release();
+        return stop;
+      };
+      return await endedBeforeScope(deps, { ...relayed, mark, takeStops }, arrival.exit);
     }
   }
   const attached = attachRelayedProgram(deps, relayed);
@@ -248,6 +256,9 @@ async function runPipe(argv: readonly string[], deps: PipeLaunchDeps): Promise<n
 }
 
 async function launch(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
+  // A stop ends the launcher only while no program runs. One that comes as the program starts would otherwise end the
+  // launcher before it hears signals, and leave the program running, never told.
+  deps.guardStops();
   // The model another session asked for this one is put in place before anything is started or asked of seatd.
   const options = { ...asked, args: await startArgsOf(deps, asked.args) };
   const executable = deps.resolve(options.command);
