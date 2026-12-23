@@ -9,9 +9,10 @@ import {
 import type { Violation } from "./_acp-session-invariants.ts";
 import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
+  isHalted,
   isLostGiveBackReopening,
-  isNothingTaken,
-  isStoppedIdle,
+  isStopPaid,
+  type OpenTurn,
   onApplied,
   onCancel,
   onTooLate,
@@ -34,19 +35,21 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   whose `agy` was lost and is being opened again to be given its prompt owes the stop too. One exception, the
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
- * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
- *   `agy` refused at the door and given again later waits again until then; one never given again answers to the
- *   outcome rule, not to a waiting one. A steer shown and then refused, not read, waits again in the queue in the order
- *   sent, so a `too_late` behind it was right only if a change still waiting its turn at the press (of mode, model
- *   or effort, not yet sent to `agy`: `_acp-session-send-now-barriers.ts`) waits between them, which the moved
- *   message may not pass: else it went ahead of the steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
- *   again itself; only once the turn ends without that does it wait.
+ * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given, and none `agy`
+ *   had let go of unread opens a turn ahead of it. A message `agy` refused at the door and given again later waits
+ *   again until then; one never given again answers to the outcome rule, not to a waiting one. A steer shown and then
+ *   refused, not read, waits again in the queue in the order sent, so a `too_late` behind it was right only if a change
+ *   still waiting its turn at the press (of mode, model or effort, not yet sent to `agy`:
+ *   `_acp-session-send-now-barriers.ts`) waits between them, which the moved message may not pass: else it went ahead
+ *   of the steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn
+ *   gives it again itself; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
- * A turn is open until its result, or, when it ends with none, until its message goes again with the next turn
- * (`isTurnGivenBack`).
- * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
- * once the message is answered without reaching `agy`, as one that could not run.
+ * A turn is open until its result. One that ends with none is over once its message goes again with the next turn
+ * (`isTurnGivenBack`), or once a press finds the next message taken (`atPress.taken`): the runner takes one only when
+ * the turn before is over. One `agy` cancelled on its own, whose message then opens the next, is followed as one turn.
+ * An `applied` no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered
+ * `applied`), or once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
  * on the message that is the next to run, waiting for no message before it, while a turn is open or while `agy` is open
  * with no request unanswered, so nothing can have taken it: there, nothing stood in the way of `applied`. A message
@@ -77,24 +80,23 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
   }
   walk.open = undefined;
   returnRefused(walk, open.opener, open.refusedOpener);
-  const isStopped = result.isStopped || open.isStopped;
+  open.isStopped ||= result.isStopped;
   if (walk.pressed?.first === open) {
-    onFirstEnded(walk, walk.pressed, isStopped || isNothingTaken(open));
+    onFirstEnded(walk, walk.pressed, open);
   }
   const owed = walk.pressed?.owedStop;
   if (owed !== open || walk.pressed === undefined) {
     return;
   }
   walk.pressed.owedStop = undefined;
-  const isNothingRun = isNothingTaken(owed) || isStoppedIdle(walk, owed);
-  if (!(isStopped || isNothingRun || walk.deciding.has(walk.pressed.uuid))) {
+  if (!(isStopPaid(walk, owed) || walk.deciding.has(walk.pressed.uuid))) {
     report(walk, "the work it was pressed in was not stopped", walk.pressed.uuid);
   }
 }
 
-function onFirstEnded(walk: SendNowWalk, pressed: Pressed, isStopped: boolean): void {
+function onFirstEnded(walk: SendNowWalk, pressed: Pressed, first: OpenTurn): void {
   pressed.first = undefined;
-  if (!isStopped) {
+  if (!isHalted(first)) {
     walk.pressed = undefined;
     report(walk, "a waiting message went ahead of it", pressed.uuid);
   }
@@ -120,54 +122,61 @@ function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
   }
 }
 
+/** Notes that `event` gives `message`, and in which turn. Whether it opens that turn. */
+function noteGiven(
+  walk: SendNowWalk,
+  event: Extract<TraceEvent, { readonly kind: "prompt" }>,
+  message: string,
+): boolean {
+  const { prompt } = event;
+  const messages = [message, ...(event.joined ?? [])];
+  walk.carried.set(prompt, message);
+  walk.promptLaunch.set(prompt, event.launch);
+  walk.promptMessages.set(prompt, messages);
+  for (const carried of messages) {
+    walk.gives.set(carried, [...(walk.gives.get(carried) ?? []), prompt]);
+  }
+  walk.given.add(message);
+  const turn = turnOf(walk, event, message);
+  const isOpening = turn !== walk.open;
+  walk.open = turn;
+  turn.prompts.add(prompt);
+  if (message === turn.opener) {
+    turn.refusedOpener = undefined;
+  }
+  return isOpening;
+}
+
 function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
   const { message } = event;
   if (message === undefined) {
     return;
   }
-  walk.carried.set(event.prompt, message);
-  walk.promptLaunch.set(event.prompt, event.launch);
-  walk.promptMessages.set(event.prompt, [message, ...(event.joined ?? [])]);
-  walk.gives.set(message, [...(walk.gives.get(message) ?? []), event.prompt]);
-  const turn = turnOf(walk, event, message);
-  const isOpening = turn !== walk.open;
-  walk.open = turn;
-  turn.prompts.add(event.prompt);
-  if (message === turn.opener) {
-    turn.refusedOpener = undefined;
-  }
-  if (walk.given.has(message)) {
-    return;
-  }
-  walk.given.add(message);
+  const isOpening = noteGiven(walk, event, message);
   const { pressed } = walk;
-  if (pressed === undefined || !pressed.waiting.has(message)) {
+  // A message given before and let go of unread waits again too: it went ahead if it opens a turn first.
+  if (pressed === undefined || !(isOpening || pressed.waiting.has(message))) {
     return;
-  }
-  // The turn the Send now was pressed in rode into this prompt joined behind it when the `agy` that lost it was
-  // opened again to give its unread give-back: the reopening was turned away the moment the stop was marked
-  // (`promptStop`), so the message runs only here, once, and no work it owed ran a second time. An opener merely
-  // joined behind the moved message, with its prompt still running, is no evidence of a stop.
-  const { owedStop } = pressed;
-  if (
-    owedStop !== undefined &&
-    !owedStop.isStopped &&
-    message === pressed.uuid &&
-    isLostGiveBackReopening(walk, owedStop, event)
-  ) {
-    owedStop.isStopped = true;
   }
   if (message !== pressed.uuid && pressed.canOneGoFirst && isOpening) {
     // A message on its way to `agy` as Send now was pressed may open its turn first, if that turn is stopped.
     pressed.canOneGoFirst = false;
     pressed.waiting.delete(message);
-    pressed.first = turn;
+    pressed.first = walk.open;
     return;
   }
   walk.pressed = undefined;
-  if (message !== pressed.uuid || pressed.first !== undefined) {
+  const { first, owedStop } = pressed;
+  if (message !== pressed.uuid || (first !== undefined && !isHalted(first))) {
     report(walk, "a waiting message went ahead of it", pressed.uuid);
-  } else if (pressed.owedStop !== undefined && !pressed.owedStop.isStopped) {
+    return;
+  }
+  // A turn whose `agy` was lost owes no stop when it rides into this prompt, joined: `agy` was being opened again to give
+  // its unread give-back, and the stop, marked then, turned that away (`promptStop`), so its message runs only here. An
+  // opener merely joined behind the moved message, its prompt still running, is no evidence of a stop.
+  const isStopOwed =
+    owedStop !== undefined && !(isStopPaid(walk, owedStop) || isLostGiveBackReopening(walk, owedStop, event));
+  if (isStopOwed) {
     report(walk, "the work it was pressed in was not stopped", message);
   }
 }
@@ -209,6 +218,10 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
   const uuid = stringField(event.request, "message_uuid");
   if (subtype === "update_queued_message" && uuid !== undefined) {
     walk.atPress = event.atPress;
+    if (event.atPress?.taken !== undefined) {
+      // The turn before is over, with no result if it is still open here.
+      walk.open = undefined;
+    }
     walk.asked.set(event.id, uuid);
     return;
   }

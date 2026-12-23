@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, result } from "./_acp-model-trace-lines.ts";
+import { answer, endedWithNone, result } from "./_acp-model-trace-lines.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
@@ -189,7 +189,7 @@ test("a message given again after agy refused it is followed: moved by Send now,
   expect(subjectsOf(regiven)).toEqual([]);
 });
 
-test("pressed with no turn open, a message on its way may go first only if its turn is stopped or took nothing", () => {
+test("pressed with no turn open, a message on its way may go first only if its turn is stopped or took nothing, however that turn ends", () => {
   const first = (isStopped: boolean, ending: "done" | "refused"): Trace => [
     OPENED,
     USER_1,
@@ -204,11 +204,10 @@ test("pressed with no turn open, a message on its way may go first only if its t
     result("user-2"),
     SETTLED,
   ];
-  expect([first(true, "done"), first(false, "done"), first(false, "refused")].map(subjectsOf)).toEqual([
-    [],
-    ["a waiting message went ahead of it"],
-    [],
-  ]);
+  const runs = [first(true, "done"), first(false, "done"), first(false, "refused")];
+  const expected = [[], ["a waiting message went ahead of it"], []];
+  expect(runs.map(subjectsOf)).toEqual(expected);
+  expect(runs.map((run) => subjectsOf(endedWithNone(run, "user-1", "user-2")))).toEqual(expected);
 });
 
 test("a turn's opening message agy refused is taken while its turn gives it again; a refused steer waits again", () => {

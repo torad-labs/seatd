@@ -52,7 +52,7 @@ interface SendNowWalk {
   /** Prompts `agy` turned away at the door, saying it never took them. */
   readonly atDoor: Set<number>;
   readonly gone: Set<number>;
-  /** Every message's prompts in order, and the messages a read showed. */
+  /** The prompts that carried each message, first or joined, in order, and the messages a read showed. */
   readonly gives: Map<string, number[]>;
   readonly read: Set<string>;
   /** Messages that will not run as sent: answered, withdrawn, or waiting when a Stop came with no turn open. */
@@ -117,6 +117,16 @@ function isStoppedIdle(walk: SendNowWalk, turn: OpenTurn): boolean {
   );
 }
 
+/** Whether `turn` was stopped, or `agy` took none of its prompts, so there was nothing to stop. */
+function isHalted(turn: OpenTurn): boolean {
+  return turn.isStopped || isNothingTaken(turn);
+}
+
+/** Whether the stop owed to `turn` was made, or there was nothing of it left to stop. */
+function isStopPaid(walk: SendNowWalk, turn: OpenTurn): boolean {
+  return isHalted(turn) || isStoppedIdle(walk, turn);
+}
+
 /**
  * Whether `open` ended with no result, `agy` having let go of its message unread once more (`settleSteersAtTurnEnd`),
  * and `event` gives that message again with the next turn: joined behind the one that opens it, as no turn gives its
@@ -164,9 +174,10 @@ function isWaiting(walk: SendNowWalk, message: string): boolean {
   return !(walk.given.has(message) || isSettled(walk, message));
 }
 
+/** Whether `agy` refused the last prompt that carried `message`, its own: one joined is answered with the prompt's first. */
 function isLastGiveRefused(walk: SendNowWalk, message: string): boolean {
   const last = walk.gives.get(message)?.at(-1);
-  return last !== undefined && walk.endings.get(last) === "refused";
+  return last !== undefined && walk.carried.get(last) === message && walk.endings.get(last) === "refused";
 }
 
 /** What a Send now may not pass: a change still queued, or a message a Stop reached, whose result comes first. */
@@ -242,8 +253,8 @@ function isBarrierBetween(walk: SendNowWalk, ahead: string, moved: string): bool
 
 /**
  * Whether `event` is the lost launch's reopening to give `turn`'s unread give-back: its opener was given before in
- * another turn, accepted but never read. This launch lost the opener or a steer that superseded it, and the next
- * launch gets that unread work joined behind the message Send now moved.
+ * another turn, accepted but never read, and this launch lost it. The next launch gets it joined behind the message
+ * Send now moved.
  */
 function isLostGiveBackReopening(
   walk: SendNowWalk,
@@ -254,47 +265,22 @@ function isLostGiveBackReopening(
   if (walk.read.has(opener) || event.joined?.includes(opener) !== true) {
     return false;
   }
-  const given = [...turn.prompts].filter((prompt) => walk.carried.get(prompt) === opener);
-  const last = given.at(-1);
-  if (last === undefined) {
+  const last = [...turn.prompts].findLast((prompt) => walk.carried.get(prompt) === opener);
+  if (last === undefined || walk.endings.get(last) !== "ended") {
     return false;
   }
-  const earlier = (walk.gives.get(opener) ?? []).some(
+  const isGivenBefore = (walk.gives.get(opener) ?? []).some(
     (prompt) => prompt < last && !turn.prompts.has(prompt) && !walk.atDoor.has(prompt),
   );
   const launch = walk.promptLaunch.get(last) ?? -1;
-  if (!(earlier && walk.gone.has(launch)) || event.launch === launch) {
-    return false;
-  }
-  if (walk.endings.get(last) === "ended") {
-    return true;
-  }
-  // Under steer_done a newer prompt ends the opener without a read. The last steer, not the opener,
-  // then takes the loss. The incoming prompt is already in the turn, so look strictly before it. A steer given before
-  // that `agy` showed any read is shown as it goes and not given again (`isAgyWatched`), so it is not joined here.
-  const prior = [...turn.prompts].filter((prompt) => prompt >= last && prompt < event.prompt);
-  const tail = prior.at(-1);
-  return (
-    tail !== undefined &&
-    walk.endings.get(tail) === "ended" &&
-    prior.every(
-      (prompt) =>
-        walk.promptLaunch.get(prompt) === launch &&
-        (prompt === tail || walk.endings.get(prompt) === "done") &&
-        walk.promptMessages
-          .get(prompt)
-          ?.every(
-            (uuid) => !walk.read.has(uuid) && (event.joined?.includes(uuid) === true || walk.shown.has(uuid)),
-          ) === true,
-    )
-  );
+  return isGivenBefore && walk.gone.has(launch) && event.launch !== launch;
 }
 
 export {
   INVARIANT,
+  isHalted,
   isLostGiveBackReopening,
-  isNothingTaken,
-  isStoppedIdle,
+  isStopPaid,
   type OpenTurn,
   onApplied,
   onCancel,
