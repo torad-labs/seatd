@@ -11,7 +11,7 @@ import {
   started,
 } from "./_seat-process-log-rig.ts";
 
-test("a seat's launch environment is its running process's, never an exited run's or another seat's", async () => {
+test("a seat's launch environment is its latest running process's, never an exited run's or another seat's", async () => {
   const { log, launcher, exit } = rig();
   const launchedWith = async (seat: SeatName, run: string): Promise<MemoryProcess> => {
     await log.launcher.spawn({ ...specOf(CODEX_IN_SHARED), env: { run } });
@@ -31,4 +31,7 @@ test("a seat's launch environment is its running process's, never an exited run'
   await launchedWith(beta, "other");
   expect(log.environmentOf(alpha)).toEqual({ run: "second" });
   expect(log.environmentOf(beta)).toEqual({ run: "other" });
+  // An episode can end while its process runs on, so the seat's next run may start beside it.
+  await launchedWith(alpha, "third");
+  expect(log.environmentOf(alpha)).toEqual({ run: "third" });
 });

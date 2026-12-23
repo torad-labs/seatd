@@ -29,7 +29,7 @@ interface SeatTableRow {
  * process it knows, and the transcript layout of every provider any of them names. The reader's own lookup reads them
  * from here, so it finds each seat's transcript as the daemon's would: it reads the asked seat's row, and the binding of
  * each seat known running that may hold the same session. Any other seat has no row, only its processes: one that has
- * exited, or one whose own launcher started its program, as a pipe seat's does.
+ * exited, or one whose launch the process log does not follow, as a pipe seat's or an isolated one's.
  */
 interface SeatTable {
   readonly seats: Readonly<Record<string, SeatTableRow>>;
