@@ -31,12 +31,13 @@ const STEER_DONE: Regression["flags"] = {
  * Send now rightly `applied` in a turn whose prompts `agy` had finished, failed and turned away: the stop it sent found
  * nothing running, and the checker took that for no stop at all (seed 1762143472). And Send now rightly `too_late` on
  * the message that opened the running turn, whose prompt `agy` had failed: the turn before it had ended with no result,
- * its message given again behind this one's, and the checker still followed that turn (seed -851064012). The last five
+ * its message given again behind this one's, and the checker still followed that turn (seed -851064012). The last six
  * are of turns that ended so too. `too_late` was right on the message given again, which `agy` ran joined behind the
  * one Send now had moved: the checker judged it by the prompt before, its own, which `agy` had failed. The next three
  * are pressed while the next message waits for an `agy` being opened, the turn before it over. The checker took that
  * turn for the open one, owed a stop, or the next message's turn for a part of it, and so its message, stopped as it
- * may be, for one that went ahead. In the last, Send now stopped the turn when `agy` ran nothing of it any more, and its
+ * may be, for one that went ahead. The one after them is pressed before that, as the runner serves a request between the
+ * two turns: nothing shows yet that the first is over, and nothing of it is left to stop. In the last, Send now stopped the turn when `agy` ran nothing of it any more, and its
  * message went again behind the one moved: neither this checker nor the flow checker counted that stop. Each holds every
  * invariant.
  */
@@ -125,6 +126,11 @@ const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
     name: "Send now while the message moved before it waits for agy to open: that one goes first, and is stopped",
     ops: [USER, READ, USER, CANCELLED, LATER, SEND_NOW, SLOW_OPEN, EXIT, USER, SEND_NOW],
+    flags: STEER_DONE,
+  },
+  {
+    name: "Send now while a request opens agy, between a turn over with no result and the next message, owes no stop",
+    ops: [USER, READ, USER, EXIT, USER, { kind: "initialize" }, SLOW_OPEN, EXIT, LATER, SEND_NOW],
     flags: STEER_DONE,
   },
   {

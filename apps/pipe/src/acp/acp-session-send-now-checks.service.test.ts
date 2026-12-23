@@ -245,7 +245,7 @@ test("a turn's opening message agy refused is taken while its turn gives it agai
   ]);
 });
 
-test("a joined opener does not stand for a stop, unless the lost launch is reopened for an unread give-back", () => {
+test("a joined opener does not stand for a stop", () => {
   const live: Trace = [
     OPENED,
     USER_1,
@@ -258,34 +258,5 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     result("user-1"),
     SETTLED,
   ];
-  const lostGiveBack = (firstEnding: "cancelled" | "refused", isAtDoor?: true): Trace => [
-    OPENED,
-    USER_1,
-    PROMPT_1,
-    { kind: "read", launch: 0, prompt: 1, isCut: false },
-    { kind: "user", uuid: "user-2" },
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: firstEnding, ...(isAtDoor && { isAtDoor }) },
-    result("user-1"),
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-    { kind: "exited", launch: 0 },
-    { kind: "prompt_end", prompt: 3, ending: "ended" },
-    { kind: "opened", launch: 1 },
-    { kind: "user", uuid: "user-3" },
-    ...sendNow("applied", "user-3"),
-    { kind: "prompt", launch: 1, prompt: 4, message: "user-3", joined: ["user-2"] },
-    { kind: "prompt_end", prompt: 4, ending: "done" },
-    result("user-3"),
-    SETTLED,
-  ];
-  expect([
-    subjectsOf(live),
-    subjectsOf(lostGiveBack("cancelled")),
-    subjectsOf(lostGiveBack("refused", true)),
-  ]).toEqual([
-    ["the work it was pressed in was not stopped"],
-    [],
-    ["the work it was pressed in was not stopped"],
-  ]);
+  expect(subjectsOf(live)).toEqual(["the work it was pressed in was not stopped"]);
 });

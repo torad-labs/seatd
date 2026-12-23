@@ -10,7 +10,6 @@ import type { Violation } from "./_acp-session-invariants.ts";
 import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isHalted,
-  isLostGiveBackReopening,
   isStopPaid,
   type OpenTurn,
   onApplied,
@@ -47,7 +46,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
  * A turn is open until its result. One that ends with none is over once its message goes again with the next turn
  * (`isTurnGivenBack`), or once a press finds the next message taken (`atPress.taken`): the runner takes one only when
- * the turn before is over. One `agy` cancelled on its own, whose message then opens the next, is followed as one turn.
+ * the turn before is over. A press can come before either, while the runner serves a request: a turn that may be over by
+ * then owes the stop only if it runs again (`isMaybeOver`). One `agy` cancelled on its own, whose message then opens the
+ * next, is followed as one turn.
  * An `applied` no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered
  * `applied`), or once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
@@ -171,12 +172,7 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
     report(walk, "a waiting message went ahead of it", pressed.uuid);
     return;
   }
-  // A turn whose `agy` was lost owes no stop when it rides into this prompt, joined: `agy` was being opened again to give
-  // its unread give-back, and the stop, marked then, turned that away (`promptStop`), so its message runs only here. An
-  // opener merely joined behind the moved message, its prompt still running, is no evidence of a stop.
-  const isStopOwed =
-    owedStop !== undefined && !(isStopPaid(walk, owedStop) || isLostGiveBackReopening(walk, owedStop, event));
-  if (isStopOwed) {
+  if (owedStop !== undefined && !isStopPaid(walk, owedStop)) {
     report(walk, "the work it was pressed in was not stopped", message);
   }
 }
