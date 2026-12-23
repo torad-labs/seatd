@@ -46,7 +46,12 @@ test("a newer daemon's receipt and status preserve the same id and report unknow
       expect(queued).toEqual({
         code: OK_EXIT,
         err: [],
-        out: ["✓ queued a message for builder-a", `  message  ${MESSAGE_ID}`, "  state    unknown"],
+        out: [
+          "✓ accepted a message for builder-a; not delivered yet",
+          `  message  ${MESSAGE_ID}`,
+          "  state    unknown",
+          `  verdict  seatd delivery-status ${MESSAGE_ID}`,
+        ],
       });
       const receipt = await runSend({ ...message, isJson: true });
       expect(receipt.code).toBe(queued.code);

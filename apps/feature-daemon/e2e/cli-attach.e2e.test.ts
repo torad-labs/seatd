@@ -127,7 +127,7 @@ describe("seatd attach", () => {
       await awaitAttachedOutput(
         daemon,
         started,
-        "attach-seen-2",
+        "attach-seen-builder-b",
         "the started seat's answer on the started terminal",
       );
 

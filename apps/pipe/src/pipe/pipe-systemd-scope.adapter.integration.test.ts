@@ -1,4 +1,4 @@
-import { expect, jest, test } from "bun:test";
+import { test as bunTest, expect, jest } from "bun:test";
 import { runSystemctlVerb } from "./pipe-systemd-scope.adapter.ts";
 
 /*
@@ -6,6 +6,8 @@ import { runSystemctlVerb } from "./pipe-systemd-scope.adapter.ts";
  * and reported rather than discarded, while benign "not loaded" exits for already-unloaded scopes stay quiet.
  */
 
+// The fake clock is process-wide: no other stop may have a live timeout while it is installed.
+const test: typeof bunTest = bunTest.serial;
 const SHORT_TIMEOUT_MS = 50;
 const REPORTED_FAILURE = /systemctl --user stop seat-test\.scope exited [1-9]\d*: \S/u;
 

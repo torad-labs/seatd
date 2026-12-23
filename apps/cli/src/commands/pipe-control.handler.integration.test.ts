@@ -19,6 +19,7 @@ describe("seatd set-model CLI handler", () => {
     expect(ran.code).toBe(EXIT.ok);
     expect(ran.asked[0]?.args).toEqual({
       seat: "eli",
+      acceptUncertain: true,
       action: { kind: "setModel", model: "claude-antigravity--gem-4-carbon" },
     });
     expect(JSON.parse(ran.out[0] ?? "")).toMatchObject({
@@ -127,6 +128,7 @@ test("answer reports the accepted tool choice and request ID", async () => {
   expect(answered.asked.map((request) => request.args)).toEqual([
     {
       seat: "eli",
+      acceptUncertain: true,
       action: {
         kind: "answerQuestion",
         toolUseId: "toolu_1",
@@ -165,6 +167,7 @@ test("answer reports a stale tool request as not pending", async () => {
   expect(notPending.asked.map((request) => request.args)).toEqual([
     {
       seat: "eli",
+      acceptUncertain: true,
       action: { kind: "answerQuestion", toolUseId: "toolu_9", deny: true, message: "later" },
     },
   ]);

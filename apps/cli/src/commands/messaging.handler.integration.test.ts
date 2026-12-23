@@ -12,6 +12,8 @@ import {
 } from "./_messaging-run-fixtures.ts";
 import { MESSAGE_ID } from "./_stand-in-messaging-daemon.ts";
 
+const WAITING_FOR_VERDICT = `message ${MESSAGE_ID} accepted (queued) for builder-a; waiting for its verdict`;
+
 /** A refusal after the queued line: the cross line with what happened, then its code and exit code. */
 const REFUSAL_LINES = 3;
 
@@ -54,7 +56,7 @@ describe("sendMessage --wait when the connection drops after the daemon accepted
       const run = await runSend({ ...request, isJson: true });
       expect(run.code).toBe(REFUSED_EXIT);
       expect(run.err).toHaveLength(1);
-      expect(run.err[0]).toContain(`message ${MESSAGE_ID} queued`);
+      expect(run.err[0]).toContain(WAITING_FOR_VERDICT);
       expect(run.out).toHaveLength(1);
       const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
       expect(reply).toMatchObject({
@@ -122,7 +124,7 @@ test(
     expect(human.code).toBe(run.code);
     expect(human.out).toEqual([]);
     expect(human.err).toHaveLength(REFUSAL_LINES);
-    expect(human.err[0]).toContain(`message ${MESSAGE_ID} queued`);
+    expect(human.err[0]).toContain(WAITING_FOR_VERDICT);
     expect(human.err[1]).toContain(reason);
     expect(human.err[2]).toBe(`  DELIVERY_UNSETTLED · exit ${UNSETTLED_EXIT}`);
   },

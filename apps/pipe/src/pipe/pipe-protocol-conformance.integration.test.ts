@@ -264,11 +264,20 @@ test("relays unfamiliar future frames and subtypes untouched while checkCorpusCo
   const expectedCli = DRIFT_CORPUS.filter((entry) => entry.dir === "cli->app").map((entry) => entry.frame);
   expect(replayed.exitCode).toBe(0);
   expect(diffFrameStreams(expectedApp, replayed.childFrames)).toEqual([]);
-  expect(diffFrameStreams(expectedCli, replayed.desktopFrames)).toEqual([]);
+  // The relay forwards every frame, then closes both outstanding requests on program exit.
+  const onExit = parsedLinesOf([
+    '{"type":"control_response","response":{"subtype":"error","request_id":"r2","error":"The program exited before it answered this request."}}',
+    '{"type":"control_cancel_request","request_id":"c2"}',
+  ]);
+  expect(diffFrameStreams([...expectedCli, ...onExit], replayed.desktopFrames)).toEqual([]);
+
+  const pending = checkCorpusContract(DRIFT_CORPUS, contract);
+  expect(pending.missingAppResponses).toEqual(["r2:brand_new_op"]);
+  expect(pending.missingCliResponses).toEqual(["c2:unmapped_cli_ask"]);
 
   const report = checkCorpusContract(replayed.recorded, contract);
-  expect(report.missingAppResponses).toEqual(["r2:brand_new_op"]);
-  expect(report.missingCliResponses).toEqual(["c2:unmapped_cli_ask"]);
+  expect(report.missingAppResponses).toEqual([]);
+  expect(report.missingCliResponses).toEqual([]);
   expect(report.unknownAppSubtypes).toEqual(["future_desktop_request", "brand_new_op"]);
   expect(report.unknownCliFrames).toEqual(["system/future_notice", "future_cli_frame"]);
   expect(report.unknownCliSubtypes).toEqual(["future_cli_dialog", "unmapped_cli_ask"]);
