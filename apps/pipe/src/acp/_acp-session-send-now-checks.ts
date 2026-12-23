@@ -17,7 +17,6 @@ import {
   onCancel,
   onTooLate,
   onWithdrawalAnswered,
-  type Pressed,
   report,
   type SendNowWalk,
   turnOf,
@@ -51,11 +50,11 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * An `applied` no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered
  * `applied`), or once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
- * on the message that is the next to run, waiting for no message before it, while a turn is open or while `agy` is open
- * with no request unanswered, so nothing can have taken it: there, nothing stood in the way of `applied`. A message
- * given to `agy` whose echo Desktop has not been shown yet is still before it: `agy` has not read it, and a Stop for
- * the message sent now makes it the next turn (`settleSteersAtTurnEnd`). A message whose hooks were heard from is
- * left out, since they may hold it behind a change.
+ * on the message that is the next to run, waiting for no message before it, when nothing can have taken it: the queue
+ * the press found holds it, or a turn is open, or `agy` is open with no request unanswered. There, nothing stood in the
+ * way of `applied`. A message given to `agy` whose echo Desktop has not been shown yet is still before it: `agy` has
+ * not read it, and a Stop for the message sent now makes it the next turn (`settleSteersAtTurnEnd`). A message whose
+ * hooks were heard from is left out, since they may hold it behind a change.
  */
 
 /** The last prompt that carried each Desktop message, over the whole run. */
@@ -78,27 +77,33 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
   if (open === undefined || result.uuid !== open.opener) {
     return;
   }
-  walk.open = undefined;
   returnRefused(walk, open.opener, open.refusedOpener);
   open.isStopped ||= result.isStopped;
-  if (walk.pressed?.first === open) {
-    onFirstEnded(walk, walk.pressed, open);
+  if (pressed?.owedStop === open) {
+    // The turn went on, to a result that says whether it was stopped.
+    pressed.isStopUnseen = false;
   }
-  const owed = walk.pressed?.owedStop;
-  if (owed !== open || walk.pressed === undefined) {
-    return;
-  }
-  walk.pressed.owedStop = undefined;
-  if (!(isStopPaid(walk, owed) || walk.deciding.has(walk.pressed.uuid))) {
-    report(walk, "the work it was pressed in was not stopped", walk.pressed.uuid);
-  }
+  onTurnOver(walk, open);
 }
 
-function onFirstEnded(walk: SendNowWalk, pressed: Pressed, first: OpenTurn): void {
-  pressed.first = undefined;
-  if (!isHalted(first)) {
-    walk.pressed = undefined;
-    report(walk, "a waiting message went ahead of it", pressed.uuid);
+/**
+ * `open` is over, by its result or as a press finds it (`isOverAtPress`). The Send now pressed before is judged on it:
+ * whether it could go first, or was stopped as it owed.
+ */
+function onTurnOver(walk: SendNowWalk, open: OpenTurn): void {
+  walk.open = undefined;
+  const { pressed } = walk;
+  if (pressed?.first === open) {
+    pressed.first = undefined;
+    if (!isHalted(open)) {
+      walk.pressed = undefined;
+      report(walk, "a waiting message went ahead of it", pressed.uuid);
+    }
+  } else if (pressed?.owedStop === open) {
+    pressed.owedStop = undefined;
+    if (!(pressed.isStopUnseen || isStopPaid(walk, open) || walk.deciding.has(pressed.uuid))) {
+      report(walk, "the work it was pressed in was not stopped", pressed.uuid);
+    }
   }
 }
 
@@ -217,7 +222,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
   if (subtype === "update_queued_message" && uuid !== undefined) {
     walk.atPress = event.atPress;
     if (walk.open !== undefined && isOverAtPress(walk.open, event.atPress)) {
-      walk.open = undefined;
+      onTurnOver(walk, walk.open);
     }
     walk.asked.set(event.id, uuid);
     return;

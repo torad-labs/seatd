@@ -31,19 +31,36 @@ const GIVEN_AGAIN: readonly ModelOp[] = [
 ];
 const PRESSED: readonly ModelOp[] = [LATER, SEND_NOW, END_TURN, END_TURN];
 
-/** The table, but Send now on a message free to go next moves it and stops nothing. */
-const STOPS_NOTHING: SendNowRows = SEND_NOW_ROWS.map(
-  ([pair, decision]): readonly [SendNowPair, SendNowDecision] => {
-    if (pair === "busy:free") {
-      return [pair, "next"];
+/** Changes `agy` is slow to take: the session still serves them once the turn they were asked in is over. */
+const SLOW_CHANGES: readonly ModelOp[] = [
+  { kind: "slow_open", isSlow: true },
+  { kind: "set_model", isOffered: true, pick: 1 },
+  { kind: "effort", level: "high" },
+  { kind: "set_model", isOffered: true, pick: 0 },
+];
+
+/** The table with `pair` decided as `decision`. */
+function rowsWith(pair: SendNowPair, decision: SendNowDecision): SendNowRows {
+  return SEND_NOW_ROWS.map((row): readonly [SendNowPair, SendNowDecision] => {
+    if (row[0] === pair) {
+      return [pair, decision];
     }
-    return [pair, decision];
-  },
-);
+    return row;
+  });
+}
+
+/** Send now on a message free to go next moves it and stops nothing. */
+const STOPS_NOTHING = rowsWith("busy:free", "next");
+/** Send now on a message free to go next is too late while no turn runs. */
+const TOO_LATE_BETWEEN_TURNS = rowsWith("idle:free", "too-late");
 
 test.each([
   ["joined behind the message that opens it", [...GIVEN_AGAIN, LATER, SEND_NOW, ...STOPPED, ...PRESSED]],
   ["as the message that opens it", [...GIVEN_AGAIN, ...STOPPED, ...PRESSED]],
+  [
+    "though a second Send now finds that turn over, ended by agy itself",
+    [...GIVEN_AGAIN, ...SLOW_CHANGES, LATER, SEND_NOW, CANCELLED, SEND_NOW],
+  ],
 ] as const)(
   "a Send now that stops nothing is reported in a turn that gives a let-go message again, %s",
   async (_place, ops) => {
@@ -53,6 +70,14 @@ test.each([
     expect(unexcused(await runModel(ops))).toEqual([]);
   },
 );
+
+test("too_late on the message free to go next is reported between a turn over with no result and the next one", async () => {
+  const ops = [...GIVEN_AGAIN, ...SLOW_CHANGES, LATER, CANCELLED, SEND_NOW];
+  expect(unexcused(await runModel(ops, undefined, TOO_LATE_BETWEEN_TURNS))).toEqual([
+    expect.stringContaining("it was answered too late while it was the next message to run"),
+  ]);
+  expect(unexcused(await runModel(ops))).toEqual([]);
+});
 
 test("a let-go message given again before the one Send now moved is reported, though agy was given it before", async () => {
   const { trace } = await runModel([...GIVEN_AGAIN, LATER, SEND_NOW, CANCELLED]);

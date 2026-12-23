@@ -176,9 +176,9 @@ function isLetGoEnding(
  * The open turn's message was given again after `agy` let go of it unread, and `agy` let go of it unread once more: it
  * goes back to the queue, still handed over and owed to `agy`, and the turn ends with no result
  * (`settleSteersAtTurnEnd`). Only a let-go ending takes this route (`isLetGoEnding`); an opening prompt `agy` refused
- * is an answer that settles the turn with its refusal's result, so the turn stays open for it. Desktop was already
- * shown as taken in (its echo frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so the turn
- * ends with its result as any turn does.
+ * is an answer that settles the turn with its refusal's result, so the turn stays open for it. A message Desktop was
+ * already shown as taken in (its echo frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so
+ * its turn ends with its result as any turn does.
  */
 function closeGivenBack(state: FlowState): void {
   const { open } = state;

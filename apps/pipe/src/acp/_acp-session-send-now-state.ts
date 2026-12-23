@@ -110,8 +110,9 @@ function isOverAtPress(open: OpenTurn, atPress: PressQueue | undefined): boolean
 
 /**
  * Whether `agy` was lost in `turn` and is being opened again to be given its message, which it was given before in
- * another turn. A stop is only marked then (`promptStop`): the turn ends with no result, and its message goes again
- * behind the one Send now moved. Unstopped, the turn goes on, with a prompt or a result of its own.
+ * another turn. A stop is only marked then (`promptStop`): a turn whose message is unread ends with no result, and the
+ * message goes again behind the one Send now moved. Unstopped, the turn goes on, with a prompt or a result of its own,
+ * unless that `agy` is lost too, which leaves nothing of it to stop.
  */
 function isReopening(walk: SendNowWalk, turn: OpenTurn): boolean {
   const isLost = [...turn.prompts].every((prompt) => walk.gone.has(walk.promptLaunch.get(prompt) ?? -1));
@@ -249,7 +250,7 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
     return;
   }
   if (walk.atPress?.queue.includes(uuid) === true) {
-    if (!isBarredAtPress(walk, uuid) && (walk.atPress.taken !== undefined || !canBeTaken)) {
+    if (!isBarredAtPress(walk, uuid)) {
       report(walk, TOO_LATE, uuid);
     }
     return;

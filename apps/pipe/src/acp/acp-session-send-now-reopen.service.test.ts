@@ -8,8 +8,8 @@ import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * The Send now checker on a turn whose `agy` is lost as Send now is pressed, and is being opened again. A turn whose
- * message was given before in another turn ends with no result when it is stopped then, so nothing shows the stop but
- * that the turn goes no further. Any other ends with a result, which says whether it was stopped.
+ * message was given before in another turn, unread, ends with no result when it is stopped then, so nothing shows the
+ * stop but that the turn goes no further. Any other ends with a result, which says whether it was stopped.
  */
 
 const NOT_STOPPED = "the work it was pressed in was not stopped";
@@ -45,8 +45,32 @@ test("Send now owes no stop to an unread retry lost through its final steer, whe
   if (pressed?.kind !== "control" || pressed.atPress?.taken !== "user-2") {
     throw new Error("Send now was not pressed with user-2 taken");
   }
-  const untaken: TraceEvent = { ...pressed, atPress: { ...pressed.atPress, taken: undefined } };
+  const { queue } = pressed.atPress;
+  const untaken: TraceEvent = {
+    ...pressed,
+    atPress: { ...pressed.atPress, queue: ["user-2", ...queue], taken: undefined },
+  };
   expect(subjectsOf(trace.with(press, untaken))).toEqual([]);
+});
+
+test("a stop that leaves no sign is owed no more once a second Send now finds the turn over", async () => {
+  const run = await runModel([
+    { kind: "user" },
+    { kind: "read", isCut: false },
+    { kind: "user" },
+    { kind: "exit", isPromptFirst: false },
+    { kind: "slow_open", isSlow: true },
+    { kind: "exit", isPromptFirst: false },
+    { kind: "user", priority: "later" },
+    { kind: "send_now", pick: 0 },
+    { kind: "exit", isPromptFirst: false },
+    { kind: "send_now", pick: 0 },
+  ]);
+  expect(run.trace.filter((event) => event.kind === "control")).toMatchObject([
+    { atPress: { queue: ["user-3"], taken: undefined } },
+    { atPress: { queue: ["user-2"], taken: "user-3" } },
+  ]);
+  expect(unexcused(run)).toEqual([]);
 });
 
 /** Send now on `uuid`, answered `applied`. */
@@ -122,7 +146,7 @@ const ANSWERED_FIRST: readonly TraceEvent[] = [
   result("user-3"),
 ];
 
-test("a lost turn whose message agy had let go of before owes the stop only if it goes on", () => {
+test("a lost turn whose message agy had let go of before is reported as not stopped only if it goes on", () => {
   const runs = [JOINED_NEXT, RUN_AGAIN, ANSWERED_FIRST].map((after) =>
     subjectsOf(pressedInTurn(LET_GO, LOST, after)),
   );
