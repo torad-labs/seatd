@@ -32,23 +32,22 @@ test("a login shell uses its configured profile even when its binary also names 
   expect(catalog.profileOfLaunch({ executable, isShell: false })?.provider).toBe("claude");
 });
 
-test("a local harness is identified by its executable name", () => {
-  const profile = builtIn.profileOfLaunch({ executable: "/opt/harness/openclaw", isShell: false });
-  expect(profile?.provider).toBe("openclaw");
-  expect(profile?.endpointEnvKey).toBe("OPENAI_BASE_URL");
-  expect(builtIn.localHarnessBasename).toBe("openclaw");
-  expect(
-    builtIn.profileOfLaunch({ executable: "/opt/harness/openclaw-wrapper", isShell: false }),
-  ).toBeUndefined();
-});
-
 describe("configured profiles join the built-in ones", () => {
-  const catalog = catalogWith({ provider: "ink", executable: "ink-cli", endpointEnv: "INK_URL" });
-
-  test("the distinct executable joins trust while its provider takes the configured endpoint", () => {
-    const launched = catalog.profileOfLaunch({ executable: "/usr/bin/ink-cli", isShell: false });
-    expect(launched?.provider).toBe("ink");
-    expect(launched?.endpointEnvKey).toBe("INK_URL");
+  test("adding a provider keeps the local harness and maps endpoints by executable, not prefix", () => {
+    const catalog = catalogWith({ provider: "ink", executable: "ink-cli", endpointEnv: "INK_URL" });
+    const launch = (executable: string): string[] | undefined => {
+      const profile = catalog.profileOfLaunch({ executable, isShell: false });
+      if (profile?.endpointEnvKey === undefined) {
+        return undefined;
+      }
+      return [profile.provider, profile.endpointEnvKey];
+    };
+    expect(launch("/opt/harness/openclaw")).toEqual(["openclaw", "OPENAI_BASE_URL"]);
+    expect(launch("/usr/bin/ink-cli")).toEqual(["ink", "INK_URL"]);
+    expect(catalog.localHarnessBasename).toBe("openclaw");
+    expect(
+      catalog.profileOfLaunch({ executable: "/opt/harness/openclaw-wrapper", isShell: false }),
+    ).toBeUndefined();
     expect(catalog.allowlist).toEqual(["claude", "codex", "ink-cli"]);
     expect(catalog.endpointProviders).toEqual(["openclaw", "ink"]);
   });
@@ -99,7 +98,7 @@ test("status matchers are optional profile data, with warnings for future fields
   expect(profile?.warnings).toContain("status has an unknown key 'future'; ignored");
 });
 
-test("named input borders and unstyled placeholders can be changed without replacing the profile", () => {
+test("named input borders keep the inherited placeholder, but its style must be recognized", () => {
   const profile = catalogWith({
     provider: "claude",
     inputBox: {
@@ -116,9 +115,7 @@ test("named input borders and unstyled placeholders can be changed without repla
   expect(profile?.inputBox?.echoPattern?.test("not the pasted message")).toBe(false);
   expect(profile?.inputBox?.placeholder?.test('Try "how does a file work?"')).toBe(true);
   expect(profile?.warnings).toContain("inputBox.rulePattern has an unknown key 'future'; ignored");
-});
 
-test("a misspelled placeholder style is rejected", () => {
   const result = parseConfiguredProfiles(
     JSON.stringify([{ provider: "claude", inputBox: { placeholderStyle: "unrecognised" } }]),
   );

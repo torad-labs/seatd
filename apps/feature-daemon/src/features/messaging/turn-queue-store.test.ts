@@ -77,40 +77,26 @@ describe("a store that refuses a write", () => {
     expect(world.inbox.find(world.seat, "m1")).toBeUndefined();
   });
 
-  test("a typing mark it refuses sends no key and no entering; the next look types the message once", async () => {
+  test("failed typing and Enter marks block their own effects; recovery enters the message exactly once", async () => {
     const world = queueWorld();
     const caller = world.listener();
     world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
       row.seam.kind === "terminal" && row.seam.typingAt !== undefined;
-
     await world.send(message("m1", "Ship it"), caller);
-
     expect(world.entry.entered()).toEqual([]);
     expect(caller.receiptsOf("m1")).not.toContain("entering");
     expect(world.inbox.find(world.seat, "m1")?.stage).toBe("waiting");
 
-    world.inbox.breaksUpdate = (): boolean => false;
-    await world.tick();
-
-    expect(world.entry.entered().map((entered) => entered.text)).toEqual(["Ship it"]);
-    expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entering")).toHaveLength(1);
-  });
-
-  test("an enter mark it refuses presses no Enter; the next look enters the message once", async () => {
-    const world = queueWorld();
-    const caller = world.listener();
     world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
       row.seam.kind === "terminal" && row.seam.enterAt !== undefined;
-
-    await world.send(message("m1", "Ship it"), caller);
-
+    await world.tick();
     expect(world.entry.entered()).toEqual([]);
+    expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entering")).toHaveLength(1);
     expect(caller.receiptsOf("m1")).not.toContain("entered");
     expect(caller.heldOf("m1").at(-1)).toMatchObject({ reason: "store-failed" });
 
     world.inbox.breaksUpdate = (): boolean => false;
     await world.tick();
-
     expect(world.entry.entered().map((entered) => entered.text)).toEqual(["Ship it"]);
     expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entered")).toHaveLength(1);
   });

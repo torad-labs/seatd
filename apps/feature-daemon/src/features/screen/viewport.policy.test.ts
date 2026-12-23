@@ -153,20 +153,15 @@ function paintCursorAndDigestTests(): void {
     expect(near.digest).not.toBe(far.digest);
     expect(far.viewportInput).toEqual({ col: 6, row: 2, mouseEncoding: "legacy" });
   });
-  test("a cursor outside the crop is parked at the last cell and hidden", () => {
+  test("a clipped cursor parks at the edge, but a hidden cursor retains its in-crop position", () => {
+    const viewport = { cols: 4, rows: 2 };
     const screen = screenOf(["abcdefghij", "klmnopqrst"], { col: 40, row: 0 });
-    const paint = paintViewport(screen, { cols: 4, rows: 2 });
-    expect(paint.viewportInput).toMatchObject({ col: 6, row: 0 });
-    expect(paint.bytes).toContain(`${ESC}[2;4H${ESC}[?25l`);
-  });
-
-  test("a hidden canonical cursor stays hidden in the paint", () => {
-    const screen = screenOf(["abc"], { col: 1, row: 0 });
-    const paint = paintViewport(
-      { ...screen, modes: { ...screen.modes, isCursorVisible: false } },
-      { cols: 4, rows: 1 },
-    );
-    expect(paint.bytes).toContain(`${ESC}[1;2H${ESC}[?25l`);
+    const clipped = paintViewport(screen, viewport);
+    expect(clipped.viewportInput).toMatchObject({ col: 6, row: 0 });
+    expect(clipped.bytes).toContain(`${ESC}[2;4H${ESC}[?25l`);
+    const inside = screenOf(["abcdefghij", "klmnopqrst"], { col: 1, row: 0 });
+    const hidden = paintViewport({ ...inside, modes: { ...inside.modes, isCursorVisible: false } }, viewport);
+    expect(hidden.bytes).toContain(`${ESC}[1;2H${ESC}[?25l`);
   });
 }
 

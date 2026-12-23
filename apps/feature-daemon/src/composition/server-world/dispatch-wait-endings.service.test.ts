@@ -14,28 +14,23 @@ import { DEADLINE_MS, running, waitingWorld } from "./_waits-world.ts";
 const FRACTIONAL_MS = 2.5;
 
 describe("a waiting verb's deadline", () => {
-  test("ends the wait at the deadline, and the call answers what it saw", async () => {
+  test("a screen deadline leaves the independent default wait parked until its own maximum", async () => {
     const { world } = waitingWorld();
     await world.features.spawnSeat("builder-a");
-    const call = running(
+    const short = running(
       world.run("probeWaitScreen", { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS }),
     );
+    const call = running(world.run("waitExit", { seat: "missing" }));
     world.features.clock.advance(DEADLINE_MS - 1);
     await settle();
-    expect(call.isAnswered()).toBe(false);
-
+    expect(short.isAnswered()).toBe(false);
     world.features.clock.advance(1);
     await settle();
-    expect(replyOf(await call.answer)).toEqual({ met: false, ending: "deadline" });
-  });
-
-  test("absent, is the longest wait", async () => {
-    const { world } = waitingWorld();
-    const call = running(world.run("waitExit", { seat: "builder-a" }));
-    world.features.clock.advance(MAX_WAIT_MS - 1);
+    expect(replyOf(await short.answer)).toEqual({ met: false, ending: "deadline" });
+    expect(call.isAnswered()).toBe(false);
+    world.features.clock.advance(MAX_WAIT_MS - DEADLINE_MS - 1);
     await settle();
     expect(call.isAnswered()).toBe(false);
-
     world.features.clock.advance(1);
     await settle();
     expect(replyOf(await call.answer)).toEqual({

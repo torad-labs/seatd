@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createJsonLogger, type LogLevel } from "./json-logger.adapter.ts";
+import { createJsonLogger } from "./json-logger.adapter.ts";
 
 /** Three calls, one per level, in the first test. */
 const CALLS = 3;
@@ -66,32 +66,35 @@ describe("json logger, the lines it writes", () => {
     });
   });
 
-  const thresholds: readonly { readonly level: LogLevel; readonly written: readonly string[] }[] = [
-    { level: "warn", written: ["warn", "error"] },
-    { level: "error", written: ["error"] },
-  ];
-  for (const row of thresholds) {
-    test(`at level ${row.level}, ${row.written.join(", ")} are written`, async () => {
+  test("each threshold retains exactly the matching suffix of the same messages", async () => {
+    const written: string[][] = [];
+    for (const level of ["info", "warn", "error"] as const) {
       await withLogFile(async (file) => {
-        const logger = createJsonLogger({ sink: file, level: row.level });
+        const logger = createJsonLogger({ sink: file, level });
         logger.info("a");
         logger.warn("b");
         logger.error("c");
-        expect((await linesOf(file)).map((line) => line.level)).toEqual([...row.written]);
+        written.push((await linesOf(file)).map((line) => `${line.level}:${line.message}`));
       });
-    });
-  }
+    }
+    expect(written).toEqual([["info:a", "warn:b", "error:c"], ["warn:b", "error:c"], ["error:c"]]);
+  });
 });
 
 describe("json logger, fields that are not plain", () => {
-  test("reserved names and __proto__ survive as fields without replacing the log's metadata", async () => {
+  test("a cyclic field fails locally and reserved names on the next line cannot replace metadata", async () => {
     await withLogFile(async (file) => {
       const logger = createJsonLogger({ sink: file, level: "info" });
+      const loop: Record<string, unknown> = {};
+      loop.self = loop;
+      logger.info("cyclic", { loop });
       const fields = parseObject(
         '{"__proto__":{"isAdmin":true},"level":"debug","message":"fake","time":"yesterday"}',
       );
       logger.warn("real message", fields);
-      const [line] = await linesOf(file);
+      const [failed, line] = await linesOf(file);
+      expect(failed).toMatchObject({ level: "info", message: "cyclic" });
+      expect(String(failed?.loggingError)).toContain("cyclic");
       expect(line).toMatchObject({
         level: "warn",
         message: "real message",
@@ -104,18 +107,6 @@ describe("json logger, fields that are not plain", () => {
       expect(Object.entries(line ?? {})).toContainEqual(["__proto__", { isAdmin: true }]);
       const plain: Record<string, unknown> = {};
       expect(plain.isAdmin).toBeUndefined();
-    });
-  });
-
-  test("a circular field still produces a line that says so", async () => {
-    await withLogFile(async (file) => {
-      const logger = createJsonLogger({ sink: file, level: "info" });
-      const loop: Record<string, unknown> = {};
-      loop.self = loop;
-      logger.info("cyclic", { loop });
-      const [line] = await linesOf(file);
-      expect(line).toMatchObject({ level: "info", message: "cyclic" });
-      expect(String(line?.loggingError)).toContain("cyclic");
     });
   });
 });

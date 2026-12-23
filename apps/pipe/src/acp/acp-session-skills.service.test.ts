@@ -9,6 +9,7 @@ import {
   helloWithAppend,
   initializeSkills,
   promptCallsOf,
+  RESUME_ARGV,
   reloadSkillsIn,
   replyBodyOf,
   startSkillsWorld,
@@ -44,13 +45,14 @@ const IMAGE = {
 const DEPLOY_EXPANSION =
   "<command-name>/deploy</command-name>\n<command-args>prod</command-args>\n\nShip it.\n\nARGUMENTS: prod";
 
-test("a malformed roster enables no expansion; after a real roster the image and document stay first", async () => {
+test("after a refused resume, a malformed roster enables no expansion; the real roster preserves attachment order", async () => {
   const agy = createSkillsAgy({
     hello: helloWithAppend(true, { canTakeImages: true }),
+    isResumeAccepted: false,
     rosterOnOpen: "not-a-list",
     rostersOnPrompts: [[]],
   });
-  const world = startSkillsWorld({ agy, discoveries: [DEPLOY] });
+  const world = startSkillsWorld({ agy, argv: RESUME_ARGV, discoveries: [DEPLOY] });
   await initializeSkills(world);
   await userTurnIn(world, userLine("u-1", "/deploy prod"));
   const document = { type: "document", source: { type: "text", data: "Release notes" } };

@@ -35,7 +35,7 @@ const RESOLVED_READ: ResolveSessionResult = {
 };
 
 describe("resolveSession's arguments", () => {
-  test("all nonempty combinations of session references are kept; nulls are absent", () => {
+  test("every nonempty reference subset survives, but none can mask a mistyped reference", () => {
     const read = RESOLVE_SESSION_VERB.parseArguments;
     const reference = { sessionId: SESSION, desktopId: DESKTOP, seat: "eli" };
     const keys = Object.keys(reference);
@@ -45,17 +45,14 @@ describe("resolveSession's arguments", () => {
       const expected = Object.fromEntries(sent);
       const padded = { sessionId: null, desktopId: null, seat: null, ...expected };
       expect<unknown>(read(padded), String(mask)).toEqual(accepts(expected));
+      for (const key of keys) {
+        expect<unknown>(read({ ...padded, [key]: 4 }), key).toEqual(
+          refusal("sessionId, desktopId and seat must each be a string when given"),
+        );
+      }
     }
     expect<unknown>(read(undefined)).toEqual(refusal("name a sessionId, a desktopId or a seat"));
-  });
-  test("a valid seat cannot mask a malformed second reference", () => {
-    const read = RESOLVE_SESSION_VERB.parseArguments;
-    const valid = { seat: "eli", sessionId: SESSION, desktopId: DESKTOP };
-    for (const key of Object.keys(valid)) {
-      expect<unknown>(read({ ...valid, [key]: 4 }), key).toEqual(
-        refusal("sessionId, desktopId and seat must each be a string when given"),
-      );
-    }
+    const valid = reference;
     expect<unknown>(read({ ...valid, desktopId: DESKTOP.slice("local_".length) })).toEqual(
       refusal("desktopId must be a Claude Desktop session id: local_ and a lowercase uuid"),
     );
@@ -74,9 +71,7 @@ describe("resolveSession's reply", () => {
       accepts({ ...RESOLVED_READ, desktopId: undefined, sessionId: undefined }),
     );
     expect<unknown>(read(RESOLVED)).toEqual(accepts(RESOLVED_READ));
-  });
-  test("only the unknown part of a newer reply falls back", () => {
-    const read = RESOLVE_SESSION_VERB.readResult;
+
     expect<unknown>(read({ ...RESOLVED, io: "socket" })).toEqual(
       accepts({ ...RESOLVED_READ, io: "unknown" }),
     );

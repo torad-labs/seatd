@@ -26,12 +26,16 @@ const ROOMY = 64;
 const NOT_SET = "SEATD_WORLD_NOT_SET";
 
 function lifeTests(makeWorld: () => ProcessWorld): void {
-  test("a single thread and its process identity survive stop and resume but disappear on reap", () =>
+  test("only the reaped child disappears after stop and resume; its sibling retains a distinct identity", () =>
     inWorld(makeWorld, async (run: Run) => {
+      const sibling = await run.start("sleeping");
+      const siblingStart = known(run.world.facts.fact(sibling.pid)).start;
+      await run.world.pass(APART_MS);
       const child = await run.start("sleeping");
       const { facts } = run.world;
       const first = known(facts.fact(child.pid));
       expect(first.pid).toBe(child.pid);
+      expect(first.start).not.toBe(siblingStart);
       expect(first.parent).toBe(child.parent);
       expect(known(facts.children(child.parent))).toContain(child.pid);
       const threads = known(facts.threads(child.pid));
@@ -48,21 +52,10 @@ function lifeTests(makeWorld: () => ProcessWorld): void {
       expect(facts.threads(child.pid).kind).toBe("absent");
       expect(known(facts.children(child.parent))).not.toContain(child.pid);
       expect(facts.fact(run.world.absentPid()).kind).toBe("absent");
-    }));
-
-  test("two children have distinct starts; only the survivor stays in the sorted user listing", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const first = await run.start("sleeping");
-      await run.world.pass(APART_MS);
-      const second = await run.start("sleeping");
-      const firstStart = known(run.world.facts.fact(first.pid)).start;
-      expect(known(run.world.facts.fact(second.pid)).start).not.toBe(firstStart);
-      await run.world.pass(APART_MS);
-      expect(known(run.world.facts.fact(first.pid)).start).toBe(firstStart);
-      await second.end();
-      const listed = known(run.world.facts.ofUser());
-      expect(listed).toEqual(expect.arrayContaining([first.parent, first.pid]));
-      expect(listed).not.toContain(second.pid);
+      expect(known(facts.fact(sibling.pid)).start).toBe(siblingStart);
+      const listed = known(facts.ofUser());
+      expect(listed).toEqual(expect.arrayContaining([sibling.parent, sibling.pid]));
+      expect(listed).not.toContain(child.pid);
       expect(listed).toEqual(listed.toSorted((left, right) => left - right));
     }));
 }

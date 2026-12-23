@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { parseWorkLabel } from "./work-label.ts";
 
 /*
@@ -20,23 +20,17 @@ function labelResult(value: string, isAllowed: boolean): unknown {
   return { ok: false, error: expect.stringContaining(JSON.stringify(value)) };
 }
 
-describe("work labels", () => {
-  test("one through 64 characters are carried unchanged; either side names the offending input", () => {
-    expect<unknown>(parseWorkLabel("9")).toEqual({ ok: true, value: "9" });
-    expect<unknown>(parseWorkLabel(LONGEST_LABEL)).toEqual({ ok: true, value: LONGEST_LABEL });
-    expect(parseWorkLabel("")).toEqual({ ok: false, error: expect.stringContaining('""') });
-    const over = `${LONGEST_LABEL}z`;
-    expect(parseWorkLabel(over)).toEqual({ ok: false, error: expect.stringContaining(JSON.stringify(over)) });
-  });
-
-  test("only letters and digits can start a label; separators become legal inside it", () => {
-    for (let code = 0; code < LATIN_1_SIZE; code += 1) {
-      const character = String.fromCodePoint(code);
-      const first = `${character}work`;
-      const last = `work${character}`;
-      const allowed = LETTER_OR_DIGIT.test(character);
-      expect<unknown>(parseWorkLabel(first)).toEqual(labelResult(first, allowed));
-      expect<unknown>(parseWorkLabel(last)).toEqual(labelResult(last, allowed || "._/-".includes(character)));
-    }
-  });
+test("work labels accept their exact alphabet up to 64 characters, with no leading separators", () => {
+  const over = `${LONGEST_LABEL}z`;
+  for (let length = 0; length <= over.length; length += 1) {
+    const label = over.slice(0, length);
+    expect<unknown>(parseWorkLabel(label)).toEqual(labelResult(label, length > 0 && length <= LONGEST));
+  }
+  for (let code = 0; code < LATIN_1_SIZE; code += 1) {
+    const character = String.fromCodePoint(code);
+    const last = LONGEST_LABEL.slice(0, -1) + character;
+    const allowed = LETTER_OR_DIGIT.test(character);
+    expect<unknown>(parseWorkLabel(character)).toEqual(labelResult(character, allowed));
+    expect<unknown>(parseWorkLabel(last)).toEqual(labelResult(last, allowed || "._/-".includes(character)));
+  }
 });

@@ -180,27 +180,15 @@ if (!workDir.ok) {
 }
 
 describe("generic PTY program resolution", () => {
-  test("a program needs no profile and user-writable PATH entries are searched in order", () => {
-    expect(judgeProvider("python3", context)).toMatchObject({
-      kind: "trusted",
-      executable: "/usr/bin/python3",
-    });
-    expect(judgeProvider("claude", context)).toMatchObject({
-      kind: "trusted",
-      executable: "/home/u/.local/bin/claude",
-    });
-  });
-
-  test("absolute paths and relative paths run without profile or directory restrictions", () => {
-    expect(judgeProvider("/opt/homebrew/bin/aider", context)).toMatchObject({
-      kind: "trusted",
-      executable: "/opt/homebrew/bin/aider",
-    });
-    expect(judgeProvider(".local/bin/claude", context, { workDir: workDir.value, env: {} })).toMatchObject({
-      kind: "trusted",
-      executable: "/home/u/.local/bin/claude",
-    });
-    expect(judgeProvider("/srv/providers/quill", context)).toMatchObject({ kind: "trusted", isShell: false });
+  test("unprofiled paths resolve literally, while a bare name follows the first executable on PATH", () => {
+    const home = "/home/u/.local/bin/claude";
+    const launch = { workDir: workDir.value, env: {} };
+    const found = { kind: "trusted", executable: home, isShell: false };
+    expect(judgeProvider("claude", context)).toMatchObject(found);
+    expect(judgeProvider(".local/bin/claude", context, launch)).toMatchObject(found);
+    for (const absolute of [home, "/srv/providers/quill", "/opt/homebrew/bin/aider"]) {
+      expect(judgeProvider(absolute, context)).toMatchObject({ ...found, executable: absolute });
+    }
   });
 
   test("caller PATH controls lookup and the operator override wins for lookup and child PATH", () => {
@@ -232,6 +220,10 @@ describe("generic PTY program resolution", () => {
   });
 
   test("a nonexecutable PATH entry is skipped before the next executable", () => {
+    expect(judgeProvider("python3", context)).toMatchObject({
+      kind: "trusted",
+      executable: "/usr/bin/python3",
+    });
     const files = { ...hostFiles, isExecutableFile: (path: string): boolean => path === "/usr/bin/python3" };
     const ctx = { ...context, files };
     expect(

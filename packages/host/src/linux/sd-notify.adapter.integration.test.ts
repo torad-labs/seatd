@@ -89,29 +89,20 @@ function failureReasonOf(result: Result<void, NotifyFailure>): string {
 
 /* What only systemd's notifier can get wrong. The limit's own parse is watchdog-limit.test.ts's. */
 describe("sd_notify: when a watchdog is armed", () => {
-  test("undefined outside systemd, whatever WATCHDOG_USEC says", () => {
-    expect(
-      serviceWith([
-        ["NOTIFY_SOCKET", undefined],
-        ["WATCHDOG_USEC", "60000000"],
-      ]).watchdogInterval(),
-    ).toBeUndefined();
-    expect(
-      serviceWith([
-        ["NOTIFY_SOCKET", "   "],
-        ["WATCHDOG_USEC", "60000000"],
-      ]).watchdogInterval(),
-    ).toBeUndefined();
-  });
-
-  test("undefined when WATCHDOG_PID names another pid, defined when absent, blank or this one", () => {
-    const nineSeconds: Variable = ["WATCHDOG_USEC", "9000000"];
-    for (const watchdogPid of [undefined, "   ", String(PID), `  ${PID}  `]) {
-      expect(serviceWith([nineSeconds, ["WATCHDOG_PID", watchdogPid]]).watchdogInterval()).toBe(
-        BEAT_OF_9_S_WATCHDOG_MS,
+  test("only a reachable manager address and an absent, blank or matching PID arm a watchdog", () => {
+    const pids = [undefined, "   ", String(PID), `  ${PID}  `, "99"];
+    const intervals = (address: string | undefined): readonly (number | undefined)[] =>
+      pids.map((pid) =>
+        serviceWith([
+          ["NOTIFY_SOCKET", address],
+          ["WATCHDOG_USEC", "9000000"],
+          ["WATCHDOG_PID", pid],
+        ]).watchdogInterval(),
       );
-    }
-    expect(serviceWith([nineSeconds, ["WATCHDOG_PID", "99"]]).watchdogInterval()).toBeUndefined();
+    expect(intervals(undefined).filter((value) => value !== undefined)).toEqual([]);
+    expect(intervals("   ")).toEqual(intervals(undefined));
+    const beat = BEAT_OF_9_S_WATCHDOG_MS;
+    expect(intervals("/run/notify.sock")).toEqual([beat, beat, beat, beat, undefined]);
   });
 });
 

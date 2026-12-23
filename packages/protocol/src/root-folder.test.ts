@@ -58,9 +58,7 @@ describe("the root rule", () => {
       ok: false,
       error: { kind: "noHome" },
     });
-  });
 
-  test("HOME trailing slashes collapse without losing the filesystem root", () => {
     expect(chooseRoot(envOf(["HOME", "/"]))).toEqual(defaults("/.torad", "/.local/state/seatd"));
     expect(chooseRoot(envOf(["HOME", "/home/m//"]))).toEqual(chooseRoot(envOf(["HOME", "/home/m"])));
   });
@@ -75,7 +73,8 @@ const ROOTS: DefaultRoots = {
 
 describe("the default root, once the proof is looked at", () => {
   test("a proof that cannot be looked at is refused with its path and reason, never guessed", () => {
-    const settled = settleRoot(ROOTS, { kind: "unreadable", reason: "EACCES: permission denied" });
+    const failure = findingOfLookFailure("EACCES", "EACCES: permission denied");
+    const settled = settleRoot(ROOTS, failure);
     expect(settled).toEqual({
       ok: false,
       error: {

@@ -63,21 +63,13 @@ describe("a key a section does not know warns where it is written, nested or not
     );
   });
 
-  test("a typed composer that does not compile is refused, naming it", () => {
+  test("known fields with invalid values are errors at their precise path rather than unknown-key warnings", () => {
     expect(refusalOf({ screenState: { ...SCREEN_STATE, typedComposer: { source: "(" } } })).toContain(
       "screenState.typedComposer",
     );
-  });
-});
-
-describe("the paste fold rule and the interrupt keys", () => {
-  test("a rule missing one number is refused, naming it", () => {
     expect(
       refusalOf({ inputBox: { ...BOX, pasteFold: { maxChars: 800, maxNewlines: 2, reservedRows: 10 } } }),
     ).toContain("inputBox.pasteFold.settleMs");
-  });
-
-  test("an empty interrupt is refused, naming the field", () => {
     expect(refusalOf({ interruptKeys: "" })).toContain("interruptKeys");
     expect(refusalOf({ interruptKeys: 27 })).toContain("interruptKeys");
   });

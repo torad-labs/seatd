@@ -170,33 +170,27 @@ describe("start with a declaration behind it uses what is stored", () => {
   });
 });
 
-describe("start never resumes, and says so when it is given a session id", () => {
-  for (const provider of ["claude", "codex", "shell"]) {
-    test(`a ${provider} start given a session id answers ok with the discarded warning`, async () => {
-      const world = createMemoryFeatures();
-      world.declarations.declare({ seat: "builder-a", provider, workDir: "/x" });
-
-      const started = await world.drive(
-        world.declarations.start({ seat: "builder-a", resumeSessionId: "abc" }),
-      );
-
-      expect(started.ok).toBe(true);
-      expect(started.ok && started.value.warnings).toEqual(["discardedSessionIdWarning"]);
-      const [args] = argsOf(world, "builder-a");
-      expect(args).not.toContain("abc");
-      expect(args).not.toContain("--resume");
-    });
+test("a fresh launch discards resume IDs with a warning only on seats given a nonblank one", async () => {
+  const world = createMemoryFeatures();
+  const launches = [
+    { seat: "a", provider: "claude", resumeSessionId: "abc" },
+    { seat: "b", provider: "claude", resumeSessionId: "  " },
+    { seat: "c", provider: "codex", resumeSessionId: "abc" },
+    { seat: "d", provider: "claude" },
+    { seat: "e", provider: "shell", resumeSessionId: "abc" },
+  ];
+  const warnings: (readonly string[])[] = [];
+  for (const { seat, provider, ...options } of launches) {
+    world.declarations.declare({ seat, provider, workDir: "/x" });
+    const started = await world.drive(world.declarations.start({ seat, ...options }));
+    if (!started.ok) {
+      throw new Error(`start ${seat}: ${started.error.kind}`);
+    }
+    warnings.push(started.value.warnings);
+    const [args] = argsOf(world, seat);
+    expect(args, seat).not.toContain("abc");
+    expect(args, seat).not.toContain("--resume");
   }
-
-  test("a start with no session id, or a blank one, has no warning", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "a", provider: "claude", workDir: "/x" });
-    world.declarations.declare({ seat: "b", provider: "claude", workDir: "/x" });
-
-    const bare = await world.drive(world.declarations.start({ seat: "a" }));
-    const blank = await world.drive(world.declarations.start({ seat: "b", resumeSessionId: "  " }));
-
-    expect(bare.ok && bare.value.warnings).toEqual([]);
-    expect(blank.ok && blank.value.warnings).toEqual([]);
-  });
+  const discarded = ["discardedSessionIdWarning"];
+  expect(warnings).toEqual([discarded, [], discarded, [], discarded]);
 });

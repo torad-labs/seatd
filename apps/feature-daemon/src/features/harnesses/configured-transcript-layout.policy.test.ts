@@ -8,16 +8,6 @@ const TRANSCRIPTS = {
   projectsDir: ".quill/projects",
 };
 
-test("a malformed process identity names the field, not a generic unreadable record", () => {
-  for (const field of ["pidField", "procStartField"]) {
-    const transcripts = { ...TRANSCRIPTS, [field]: 0 };
-    const result = parseConfiguredProfiles(
-      JSON.stringify([{ provider: "quill", executable: "quill", transcripts }]),
-    );
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining(`transcripts.${field}`) });
-  }
-});
-
 test("neither a registry nor a transcript may configure an empty or unknown set of start forms", () => {
   const provider = { provider: "quill", executable: "quill" };
   for (const procStartForms of [[], ["ticks"]]) {
@@ -133,4 +123,11 @@ test("process records can use custom identity fields and templated or absolute r
     throw new Error(configured.error);
   }
   expect(configured.value[0]?.transcripts).toEqual(transcripts);
+  for (const field of ["pidField", "procStartField"]) {
+    const broken = { ...transcripts, [field]: 0 };
+    const result = parseConfiguredProfiles(
+      JSON.stringify([{ provider: "quill", executable: "quill", transcripts: broken }]),
+    );
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining(`transcripts.${field}`) });
+  }
 });

@@ -28,35 +28,26 @@ describe("principal", () => {
     expect(parsed.filter((value) => !hasHostRights(value)).map(formatPrincipal)).toEqual(["attach:eli-7:m1"]);
   });
 
-  test("a bare word must be an exact principal spelling or a valid role", () => {
-    for (const name of ["2nd", "Host", "seat", "attach"]) {
-      expect(parsePrincipal(name), name).toEqual({ ok: false, error: { kind: "unknownPrincipal" } });
-    }
-  });
-
-  test("an invalid seat name fails under both seat and attach prefixes", () => {
-    const invalidSeat = { ok: false, error: { kind: "seatNameInvalid" } } as const;
-    const invalidAttach = { ok: false, error: { kind: "attachMalformed" } } as const;
-    expect(parsePrincipal("seat:")).toEqual(invalidSeat);
-    expect(parsePrincipal("attach::m1")).toEqual(invalidAttach);
-    expect(parsePrincipal("seat:a\tb")).toEqual(invalidSeat);
-    expect(parsePrincipal("attach:a\tb:m1")).toEqual(invalidAttach);
-  });
-
-  test("attach needs exactly one nonempty mint id", () => {
+  test("seat syntax is shared by standing and attach tokens, but only attach needs exactly one mint id", () => {
     const malformed = { ok: false, error: { kind: "attachMalformed" } } as const;
-    expect(parsePrincipal("attach:eli-7")).toEqual(malformed);
-    expect(parsePrincipal("attach:eli-7:")).toEqual(malformed);
-    expect(parsePrincipal("attach:eli-7:m1:x")).toEqual(malformed);
+    for (const seat of ["", "a\tb"]) {
+      expect(parsePrincipal(`seat:${seat}`)).toEqual({ ok: false, error: { kind: "seatNameInvalid" } });
+      expect(parsePrincipal(`attach:${seat}:m1`)).toEqual(malformed);
+    }
+    for (const tail of ["", ":", ":m1:x"]) {
+      expect(parsePrincipal(`attach:eli-7${tail}`)).toEqual(malformed);
+    }
   });
 });
 
 describe("role names", () => {
-  test("principal prefixes and the host cannot be configured as roles", () => {
-    const reserved = { ok: false, error: { kind: "reserved" } } as const;
-    expect(parseRoleName("host")).toEqual(reserved);
-    expect(parseRoleName("seat")).toEqual(reserved);
-    expect(parseRoleName("attach")).toEqual(reserved);
+  test("reserved bare names never become roles, even when valid as host or credential prefixes", () => {
+    for (const name of ["host", "seat", "attach"]) {
+      expect(parseRoleName(name), name).toEqual({ ok: false, error: { kind: "reserved" } });
+    }
+    for (const name of ["2nd", "Host", "seat", "attach"]) {
+      expect(parsePrincipal(name), name).toEqual({ ok: false, error: { kind: "unknownPrincipal" } });
+    }
   });
 
   test("a role has one to 32 characters inclusive", () => {

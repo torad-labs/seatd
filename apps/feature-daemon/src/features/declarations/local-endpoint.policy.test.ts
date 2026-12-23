@@ -7,11 +7,6 @@ const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 const C0_COUNT = 32;
 
 describe("a local seat's endpoint stays on this machine", () => {
-  test("only an absolute unix socket path is local", () => {
-    expect(isLocalEndpoint("unix:/run/model.sock")).toBe(true);
-    expect(isLocalEndpoint("unix:run/model.sock")).toBe(false);
-  });
-
   test("only an exact loopback authority with a numeric port is local in either scheme", () => {
     const impostors = ["localhost.evil.example", "127.0.0.2", "10.0.0.5", "user@127.0.0.1"];
     for (const scheme of ["http", "https"]) {
@@ -38,7 +33,9 @@ describe("a local seat's endpoint stays on this machine", () => {
     }
   });
 
-  test("the scheme must be present, supported and lowercase", () => {
+  test("only exact schemes with absolute targets are eligible, including Unix sockets", () => {
+    expect(isLocalEndpoint("unix:/run/model.sock")).toBe(true);
+    expect(isLocalEndpoint("unix:run/model.sock")).toBe(false);
     expect(isLocalEndpoint("")).toBe(false);
     expect(isLocalEndpoint("127.0.0.1:8080")).toBe(false);
     expect(isLocalEndpoint("ftp://127.0.0.1:21")).toBe(false);

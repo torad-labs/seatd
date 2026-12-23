@@ -52,21 +52,17 @@ describe("the environment a declared seat starts with", () => {
 describe("the model and effort a declared seat is started with", () => {
   const claude = builtInProfileOf("claude").choiceFlags;
 
-  test("a declared arg that already names the flag wins, and a blank value passes nothing", () => {
-    expect(choiceArgs(claude, { model: "haiku", effort: " ", extraArgs: ["--model=sonnet"] })).toEqual([]);
-    expect(choiceArgs(claude, { model: "haiku", effort: "low", extraArgs: ["--effort", "high"] })).toEqual([
-      "--model",
-      "haiku",
-    ]);
-  });
-
-  test("a word after -- is an operand, so a prompt that looks like a flag does not stand in for the declared one", () => {
-    expect(
-      choiceArgs(claude, { model: "haiku", effort: undefined, extraArgs: ["--", "--model", "x"] }),
-    ).toEqual(["--model", "haiku"]);
-    expect(
-      choiceArgs(claude, { model: "haiku", effort: undefined, extraArgs: ["--model", "x", "--"] }),
-    ).toEqual([]);
+  test("only actual options before -- suppress a choice, independently for model and effort", () => {
+    const model = "haiku";
+    const effort = "low";
+    const flags = ["--model", "x", "--effort", "high"];
+    const choices = (extraArgs: string[]): readonly string[] =>
+      choiceArgs(claude, { model, effort, extraArgs });
+    expect(choices(["--", ...flags])).toEqual(["--model", model, "--effort", effort]);
+    expect(choices(["--model", "x", "--", "--effort", "high"])).toEqual(["--effort", effort]);
+    expect(choices(["--effort", "high"])).toEqual(["--model", model]);
+    expect(choices([...flags, "--"])).toEqual([]);
+    expect(choiceArgs(claude, { model, effort: " ", extraArgs: ["--model=sonnet"] })).toEqual([]);
   });
 
   test("a harness that takes no choice flags is told nothing", () => {

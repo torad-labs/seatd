@@ -160,16 +160,19 @@ describe("recover reads each row again just before its seat starts", () => {
   });
 });
 
-describe("a new seat's name is at most 64 UTF-8 bytes", () => {
-  test("declare and start refuse 65 bytes without side effects but accept the full 64 bytes", async () => {
+describe("a new seat name must be valid Unicode and fit in 64 UTF-8 bytes", () => {
+  test("declare and start reject malformed or overlong names without reserving the last valid name", async () => {
     const world = createMemoryFeatures();
 
-    const declared = world.declarations.declare({ seat: pastBound, provider: "claude", workDir: "/a" });
-    const started = await answeredAtOnce(
-      world.declarations.start({ seat: pastBound, provider: "claude", workDir: "/a" }),
-    );
-
-    expect([declared, started]).toEqual([tooLong, tooLong]);
+    for (const [seat, refusal] of [
+      [pastBound, tooLong],
+      [loneName, loneRefused],
+    ] as const) {
+      const input = { seat, provider: "claude", workDir: "/a" };
+      const declared = world.declarations.declare(input);
+      const started = await answeredAtOnce(world.declarations.start(input));
+      expect([declared, started]).toEqual([refusal, refusal]);
+    }
     expect(world.declarations.listDeclarations()).toEqual([]);
     expect(world.launcher.processes).toEqual([]);
 
@@ -201,20 +204,7 @@ describe("a longer name stored before the bound", () => {
   });
 });
 
-describe("a new seat's name holds no lone surrogate", () => {
-  test("declare and start refuse one before a row is written or a process started", async () => {
-    const world = createMemoryFeatures();
-
-    const declared = world.declarations.declare({ seat: loneName, provider: "claude", workDir: "/a" });
-    const started = await answeredAtOnce(
-      world.declarations.start({ seat: loneName, provider: "claude", workDir: "/a" }),
-    );
-
-    expect([declared, started]).toEqual([loneRefused, loneRefused]);
-    expect(world.declarations.listDeclarations()).toEqual([]);
-    expect(world.launcher.processes).toEqual([]);
-  });
-
+describe("a stored name with a lone surrogate", () => {
   // Only what both stores do is checked here. The memory store keeps the name as it was put, so its
   // recover lists the row as failed. The daemon's SQLite store reads a lone surrogate back as three U+FFFD,
   // a name that finds no row, so there recover skips it (19-contracts.md section 5). Neither starts it.

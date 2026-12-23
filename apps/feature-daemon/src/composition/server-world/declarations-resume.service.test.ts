@@ -68,35 +68,22 @@ describe("plain terminals restart fresh", () => {
 });
 
 describe("resume continues a session", () => {
-  test("resume claude continues the session given on the call, and the declaration then names it", async () => {
+  test("an explicit ID replaces the stored choice; a blank one uses it, or -c on a bare seat", async () => {
     const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      harnessSessionId: "stored",
-    });
-    const result = await world.drive(world.declarations.resume({ seat: "builder-a", sessionId: "explicit" }));
-    expect(result.ok && result.value.isWakeSent).toBe(true);
-    expect(typedInto(world, "builder-a")).toBe(WAKE_TEXT);
-    expect(result.ok && result.value.warnings).toEqual([]);
-    expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--resume", "explicit"]]);
-    expect(storedBy(world, "builder-a")?.harnessSessionId).toBe("explicit");
-  });
-
-  test("resume claude with no session to continue falls back to -c, and a blank id on the call is none", async () => {
-    const world = createMemoryFeatures();
+    const seat = "builder-a";
+    world.declarations.declare({ seat, provider: "claude", workDir: "/x", harnessSessionId: "stored" });
     world.declarations.declare({ seat: "bare", provider: "claude", workDir: "/x" });
-    world.declarations.declare({
-      seat: "pinned",
-      provider: "claude",
-      workDir: "/x",
-      harnessSessionId: "stored",
-    });
+    const result = await world.drive(world.declarations.resume({ seat, sessionId: "explicit" }));
+    expect(result.ok && result.value.isWakeSent).toBe(true);
+    expect(typedInto(world, seat)).toBe(WAKE_TEXT);
+    expect(result.ok && result.value.warnings).toEqual([]);
+    expect(storedBy(world, seat)?.harnessSessionId).toBe("explicit");
+    await exitsOnItsOwn(world, seat);
     expect((await world.drive(world.declarations.resume({ seat: "bare", sessionId: "  " }))).ok).toBe(true);
-    expect((await world.drive(world.declarations.resume({ seat: "pinned", sessionId: "" }))).ok).toBe(true);
+    expect((await world.drive(world.declarations.resume({ seat, sessionId: "" }))).ok).toBe(true);
     expect(argsOf(world, "bare")).toEqual([[...CHOICE, "-c"]]);
-    expect(argsOf(world, "pinned")).toEqual([[...CHOICE, "--resume", "stored"]]);
+    const resume = [...CHOICE, "--resume", "explicit"];
+    expect(argsOf(world, seat)).toEqual([resume, resume]);
     expect(storedBy(world, "bare")?.harnessSessionId).toBeUndefined();
   });
 });

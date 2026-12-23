@@ -21,16 +21,14 @@ describe("crypto id source", () => {
     expect(new Set(draws).size).toBe(DRAWS);
   });
 
-  for (const bytes of [ATTACH_MINT_ID_BYTES, TOKEN_FILE_NAME_BYTES]) {
-    test(`a ${bytes}-byte token is ${bytes * 2} lowercase hex characters`, () => {
-      expect(ids.token(bytes)).toMatch(new RegExp(`^[0-9a-f]{${bytes * 2}}$`, "u"));
-    });
-  }
-
-  test("seat tokens are distinct strings of 64 lowercase hex digits", () => {
-    const tokens = Array.from({ length: DRAWS }, () => ids.token(SEAT_TOKEN_BYTES));
-    expect(new Set(tokens).size).toBe(DRAWS);
-    expect(tokens.filter((token) => !SEAT_TOKEN.test(token))).toEqual([]);
+  test("tokens preserve both lowercase hex digits per byte at all three requested lengths", () => {
+    for (const bytes of [ATTACH_MINT_ID_BYTES, TOKEN_FILE_NAME_BYTES, SEAT_TOKEN_BYTES] as const) {
+      const tokens = Array.from({ length: DRAWS }, () => ids.token(bytes));
+      const pattern = new RegExp(`^[0-9a-f]{${bytes * 2}}$`, "u");
+      expect(tokens.filter((token) => !pattern.test(token))).toEqual([]);
+      expect(new Set(tokens).size).toBe(DRAWS);
+    }
+    expect(ids.token(SEAT_TOKEN_BYTES)).toMatch(SEAT_TOKEN);
   });
 
   test("scope suffixes retain both lowercase hex digits of every byte, even small ones", () => {

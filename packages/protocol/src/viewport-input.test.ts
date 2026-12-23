@@ -32,39 +32,42 @@ const REPORTS = [
   },
 ] as const;
 
-test.each(REPORTS)("$name binds a report to the paint at its first byte, at every split", (report) => {
-  const original = { col: 50, row: 30, mouseEncoding: report.mouseEncoding };
-  const next = { ...original, col: 0, row: 0 };
-  for (let cut = 1; cut < report.full.length; cut += 1) {
-    const first = report.full.subarray(0, cut);
-    const rest = report.full.subarray(cut);
-    const mapper = new ViewportMouseMapper();
-    mapper.update(original, { cols: 500, rows: 1 });
-    expect(mapper.accept(report.full)).toHaveLength(0);
-    mapper.update(original, { cols: 1, rows: 200 });
-    expect(mapper.accept(first)).toHaveLength(0);
-    mapper.update(original, { cols: 500, rows: 200 });
-    expect(mapper.accept(rest), `clipped column, cut ${cut}`).toHaveLength(0);
-    expect(mapper.accept(report.full)).toEqual(report.cropped);
-    mapper.update(original);
-    expect(mapper.accept(first)).toHaveLength(0);
-    mapper.beginPaint();
-    expect(mapper.accept(rest), `before paint, cut ${cut}`).toEqual(report.cropped);
-    expect(mapper.accept(first)).toHaveLength(0);
-    mapper.completePaint(next);
-    expect(mapper.accept(rest), `during paint, cut ${cut}`).toHaveLength(0);
-    expect(mapper.accept(report.full)).toEqual(report.full);
-    expect(mapper.accept(first)).toHaveLength(0);
-    mapper.beginPaint();
-    mapper.completePaint(original);
-    expect(mapper.accept(rest), `across paint, cut ${cut}`).toEqual(report.full);
-    mapper.invalidateGeometry();
-    expect(mapper.accept(first)).toHaveLength(0);
-    mapper.completePaint(original);
-    mapper.restoreGeometry();
-    expect(mapper.accept(rest), `invalid geometry, cut ${cut}`).toHaveLength(0);
-    expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
-    expect(mapper.accept(report.full)).toEqual(report.cropped);
+test("encoding changes between paints never reinterpret an earlier report at any split", () => {
+  const mapper = new ViewportMouseMapper();
+  for (const report of REPORTS) {
+    const original = { col: 50, row: 30, mouseEncoding: report.mouseEncoding };
+    const next = { ...original, col: 0, row: 0 };
+    for (let cut = 1; cut < report.full.length; cut += 1) {
+      const first = report.full.subarray(0, cut);
+      const rest = report.full.subarray(cut);
+      mapper.update(original, { cols: 500, rows: 1 });
+      expect(mapper.accept(report.full)).toHaveLength(0);
+      mapper.update(original, { cols: 1, rows: 200 });
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.update(original, { cols: 500, rows: 200 });
+      expect(mapper.accept(rest), `clipped column, cut ${cut}`).toHaveLength(0);
+      expect(mapper.accept(report.full)).toEqual(report.cropped);
+      mapper.update(original);
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.beginPaint();
+      expect(mapper.accept(rest), `before paint, cut ${cut}`).toEqual(report.cropped);
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.completePaint(next);
+      expect(mapper.accept(rest), `during paint, cut ${cut}`).toHaveLength(0);
+      expect(mapper.accept(report.full)).toEqual(report.full);
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.beginPaint();
+      mapper.completePaint(original);
+      expect(mapper.accept(rest), `across paint, cut ${cut}`).toEqual(report.full);
+      mapper.invalidateGeometry();
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.completePaint(original);
+      mapper.restoreGeometry();
+      expect(mapper.accept(rest), `invalid geometry, cut ${cut}`).toHaveLength(0);
+      expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
+      expect(mapper.accept(report.full), report.name).toEqual(report.cropped);
+      expect(mapper.hasPending).toBe(false);
+    }
   }
 });
 
@@ -81,21 +84,17 @@ test("a click reaches the same canonical cell through differently sized crops, i
   expect(decoder.decode(uncropped)).toBe("\u001b[<0;62;33M");
 });
 
-test("legacy and UTF-8 reports preserve buttons, releases and non-ASCII coordinate bytes", () => {
+test("legacy overflow drops one report without corrupting the next release or UTF-8 coordinate", () => {
   const mapper = new ViewportMouseMapper();
+  mapper.update({ col: 222, row: 0, mouseEncoding: "legacy" });
+  expect(mapper.accept(binaryBytes('\u001b[M "!'))).toHaveLength(0);
+  expect(decoder.decode(mapper.accept(encoder.encode("x")))).toBe("x");
   mapper.update({ col: 100, row: 30, mouseEncoding: "legacy" });
   expect(mapper.accept(binaryBytes(LEGACY_RELEASE))).toEqual(binaryBytes("\u001b[M#è@"));
   mapper.update({ col: 900, row: 70, mouseEncoding: "utf8" });
   const report = encoder.encode('\u001b[M è"');
   expect(mapper.accept(report.subarray(0, SPLIT_COORDINATE_BYTE))).toHaveLength(0);
   expect(decoder.decode(mapper.accept(report.subarray(SPLIT_COORDINATE_BYTE)))).toBe("\u001b[M Ѭh");
-});
-
-test("unrepresentable legacy targets are dropped without wrapping onto another application cell", () => {
-  const mapper = new ViewportMouseMapper();
-  mapper.update({ col: 222, row: 0, mouseEncoding: "legacy" });
-  expect(mapper.accept(binaryBytes('\u001b[M "!'))).toHaveLength(0);
-  expect(decoder.decode(mapper.accept(encoder.encode("x")))).toBe("x");
 });
 
 test("literal flushes preserve recognition of delayed opening and closing paste delimiters", () => {

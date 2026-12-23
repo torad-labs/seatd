@@ -6,7 +6,6 @@ import type { ResponseFrame } from "@seatd/protocol/messages.types";
 import { errorOf, okResult, onlyResponse, Peer, settled, untilUnread, utf8 } from "./_connection-peer.ts";
 import {
   attachTokenFor,
-  hostPeer,
   liveSeat,
   refusalOf,
   startedWorld,
@@ -44,26 +43,20 @@ function sendLargeWhoamis(peer: Peer, count: number): void {
 }
 
 describe("who may call a verb is judged before its arguments", () => {
-  test("an attach token sending a verb outside its set with bad arguments is denied, never told their shape", async () => {
-    const world = await startedWorld();
-    const { seat } = await liveSeat(world, "agent-1");
-    const peer = await tokenPeer(world, attachTokenFor(world, seat));
-    peer.verb("declare", { seat });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("PRINCIPAL_DENIED");
-    peer.verb("spawn", { seat: "agent-2" });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("PRINCIPAL_DENIED");
-    await world.server.close();
-  });
-
-  test("a seat writing to itself with bad arguments is told they are malformed, and nothing is typed", async () => {
+  test("for the same seat, attach scope is checked before parsing while a seat is told its error", async () => {
     const world = await startedWorld();
     const { seat, process, token } = await liveSeat(world, "agent-1");
-    const peer = await tokenPeer(world, token);
-    peer.verb("write", { seat, bytes: 5 });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("MALFORMED");
+    const attached = await tokenPeer(world, attachTokenFor(world, seat));
+    const owner = await tokenPeer(world, token);
+    attached.verb("declare", { seat });
+    attached.verb("spawn", { seat: "agent-2" });
+    owner.verb("write", { seat, bytes: 5 });
+    await Promise.all([untilUnread(attached, 2), untilUnread(owner, 1)]);
+    expect(attached.messages().map((message) => errorOf(onlyResponse([message])).error)).toEqual([
+      "PRINCIPAL_DENIED",
+      "PRINCIPAL_DENIED",
+    ]);
+    expect(errorOf(onlyResponse(owner.messages())).error).toBe("MALFORMED");
     expect(typedInto(process)).toBe("");
     await world.server.close();
   });
@@ -82,7 +75,7 @@ describe("a refused token", () => {
 });
 
 describe("framing on the connection", () => {
-  test("a frame split across chunks authenticates once whole", async () => {
+  test("a split handshake admits traffic beyond the lifetime budget, counting only retained bytes", async () => {
     const world = await startedWorld();
     const peer = new Peer(world.listener.openConnection());
     const encoded = encodeFrame(buildTokenFrame(world.features.hostToken()));
@@ -95,12 +88,6 @@ describe("framing on the connection", () => {
     peer.sendBytes(encoded.value.subarray(FRAME_PREFIX_BYTES));
     await untilUnread(peer, 1);
     expect(okResult(onlyResponse(peer.messages())).authenticated).toBe(true);
-    await world.server.close();
-  });
-
-  test("lifetime traffic past the inbound budget still answers, only retained bytes count", async () => {
-    const world = await startedWorld();
-    const peer = await hostPeer(world);
     sendLargeWhoamis(peer, LARGE_FRAMES_EACH_SIDE);
     // A malformed chunk between the large frames: its bytes are consumed, not held.
     peer.sendBytes(utf8("hello"));

@@ -35,9 +35,14 @@ import { arrayField, stringField } from "./acp-json.policy.ts";
 
 const OPEN_METHODS = new Set(["session/new", "session/resume"]);
 
+const WITH_SHADOWED_HARDEN: typeof AUDIT_DISCOVERY = {
+  ...AUDIT_DISCOVERY,
+  commands: [...AUDIT_DISCOVERY.commands, { name: "harden", description: "lower precedence", hint: "" }],
+};
+
 test("a cold reload and initialization agree on local skills; only the agent sees their expansion", async () => {
   const agy = createSkillsAgy({ hello: helloWithAppend(true), rosterOnOpen: [GOAL_NATIVE] });
-  const world = startSkillsWorld({ agy, discoveries: [AUDIT_DISCOVERY] });
+  const world = startSkillsWorld({ agy, discoveries: [WITH_SHADOWED_HARDEN] });
   const cold = await reloadSkillsIn(world);
   expect(replyBodyOf(cold)?.skills).toContainEqual({
     name: "audit",

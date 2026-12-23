@@ -37,39 +37,40 @@ test("omitting inputModes and opting out replay identical raw bytes before the w
   }
 });
 
-test.each(["attach", "watch"] as const)(
-  "legacy %s and explicit inputModes=false paint identical visual state and bracketed paste only",
-  async (verb) => {
-    const world = await startedWorld();
-    try {
-      const { seat, process } = await liveSeat(world, "legacy-viewport");
-      await printed(process, `${CSI}?1;1000;1004;1006;2004h\u001b=visible`);
-      const legacy = await hostPeer(world);
-      const explicit = await hostPeer(world);
-      const viewport = { cols: 80, rows: 24 };
-      legacy.verb(verb, { seat, viewport });
-      explicit.verb(verb, { seat, viewport, inputModes: false });
-      await Promise.all([untilUnread(legacy, 2), untilUnread(explicit, 2)]);
-      await settled();
-      const bytes = joinedOutput(legacy.messages().slice(1));
-      expect(joinedOutput(explicit.messages().slice(1))).toBe(bytes);
-      expect(bytes).toContain("visible");
-      expect(bytes).toContain(`${CSI}?2004h`);
-      for (const generated of [
-        "\u0018",
-        `${CSI}?1h`,
-        `${CSI}?1000l`,
-        `${CSI}?1004h`,
-        `${CSI}?1006h`,
-        "\u001b=",
-      ]) {
-        expect(bytes).not.toContain(generated);
+test("legacy and explicit inputModes=false produce the same visual-only paint for attach and watch", async () => {
+  const world = await startedWorld();
+  try {
+    const { seat, process } = await liveSeat(world, "legacy-viewport");
+    await printed(process, `${CSI}?1;1000;1004;1006;2004h\u001b=visible`);
+    const viewport = { cols: 80, rows: 24 };
+    const paints = new Set<string>();
+    for (const verb of ["attach", "watch"] as const) {
+      for (const options of [{}, { inputModes: false }]) {
+        const peer = await hostPeer(world);
+        peer.verb(verb, { seat, viewport, ...options });
+        await untilUnread(peer, 2);
+        await settled();
+        paints.add(joinedOutput(peer.messages().slice(1)));
       }
-    } finally {
-      await world.server.close();
     }
-  },
-);
+    expect(paints.size).toBe(1);
+    const [bytes] = paints;
+    expect(bytes).toContain("visible");
+    expect(bytes).toContain(`${CSI}?2004h`);
+    for (const generated of [
+      "\u0018",
+      `${CSI}?1h`,
+      `${CSI}?1000l`,
+      `${CSI}?1004h`,
+      `${CSI}?1006h`,
+      "\u001b=",
+    ]) {
+      expect(bytes).not.toContain(generated);
+    }
+  } finally {
+    await world.server.close();
+  }
+});
 
 test("a held synchronized update keeps newer replay modes without injecting output at its deadline", async () => {
   const world = await startedWorld();

@@ -44,58 +44,27 @@ const STATUS: JsonObject = {
   ],
 };
 
-describe("a launch's group and caps", () => {
-  test("spawn carries a group and its seat's caps as sent", () => {
-    const parsed = parseSpawn({
-      seat: "files",
-      provider: "/usr/bin/bun",
-      group: "space-programs",
-      limits: { memoryMax: "512M", cpuWeight: 20 },
-    });
-    expect(parsed).toMatchObject({
-      ok: true,
-      value: { group: "space-programs", limits: { memoryMax: "512M", cpuWeight: 20 } },
-    });
-  });
-
-  test("a group that is not a string, or caps that are not an object, are refused", () => {
-    const badGroup = { seat: "s", provider: "p", workDir: "/w", group: 7 };
-    const invalid = refusal("group must be a string");
-    expect<unknown>(parseDeclare(badGroup)).toEqual(invalid);
-    expect<unknown>(parseStart(badGroup)).toEqual(invalid);
-    expect<unknown>(parseSpawn(badGroup)).toEqual(invalid);
-    expect<unknown>(parseSpawn({ seat: "s", provider: "p", limits: "512M" })).toEqual(
-      refusal("limits must be an object"),
-    );
-  });
-
-  test("declare and start carry a group, and one left out keeps what is stored", () => {
-    expect<unknown>(
-      parseDeclare({ seat: "s", provider: "p", workDir: "/w", group: "space-sessions" }),
-    ).toMatchObject({
-      ok: true,
-      value: { group: "space-sessions" },
-    });
-    expect<unknown>(parseStart({ seat: "s", group: "space-sessions" })).toMatchObject({
-      ok: true,
-      value: { group: "space-sessions" },
-    });
-    expect<unknown>(parseStart({ seat: "s" })).toMatchObject({ ok: true, value: { group: undefined } });
-  });
+test("every launch accepts the same group and rejects non-strings rather than dropping them", () => {
+  const launch = { seat: "files", provider: "/usr/bin/bun", workDir: "/w" };
+  const group = "space-programs";
+  for (const parse of [parseSpawn, parseDeclare, parseStart]) {
+    expect(parse({ ...launch, group })).toMatchObject({ ok: true, value: { group } });
+    expect<unknown>(parse({ ...launch, group: 7 })).toEqual(refusal("group must be a string"));
+  }
+  expect<unknown>(parseStart({ seat: "files" })).toMatchObject({ ok: true, value: { group: undefined } });
+  const limits = { memoryMax: "512M", cpuWeight: 20 };
+  expect(parseSpawn({ ...launch, group, limits })).toMatchObject({ ok: true, value: { group, limits } });
+  expect<unknown>(parseSpawn({ ...launch, limits: "512M" })).toEqual(refusal("limits must be an object"));
 });
 
-test("neither a read nor a change may default a missing group", () => {
-  expect<unknown>(GROUP_SET_VERB.parseArguments({ caps: {} })).toEqual(refusal("missing group"));
-  expect<unknown>(GROUP_STATUS_VERB.parseArguments({})).toEqual(refusal("missing group"));
-  expect<unknown>(GROUP_STATUS_VERB.parseArguments({ group: "space", caps: {} })).toEqual(
-    accepts({ group: "space" }),
-  );
-});
-
-test("groupSet requires a caps object and carries the raw units to the daemon", () => {
+test("a group is mandatory for both verbs but only groupSet takes caps", () => {
   const group = "space";
   const caps = { memoryHigh: "8G", cpuQuota: "none" };
-  expect<unknown>(GROUP_SET_VERB.parseArguments({ group, caps })).toEqual(accepts({ group, caps }));
+  const request = { group, caps };
+  expect<unknown>(GROUP_SET_VERB.parseArguments({ caps })).toEqual(refusal("missing group"));
+  expect<unknown>(GROUP_STATUS_VERB.parseArguments({})).toEqual(refusal("missing group"));
+  expect<unknown>(GROUP_STATUS_VERB.parseArguments(request)).toEqual(accepts({ group }));
+  expect<unknown>(GROUP_SET_VERB.parseArguments(request)).toEqual(accepts(request));
   expect<unknown>(GROUP_SET_VERB.parseArguments({ group, caps: [] })).toEqual(
     refusal("caps must be an object"),
   );

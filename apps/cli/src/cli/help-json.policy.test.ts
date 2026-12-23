@@ -119,6 +119,7 @@ test("the index describes every command in order with runnable examples and abso
     expect(entry.examples, command).toEqual(examples);
     expect(examples, command).toHaveLength(EXAMPLES_PER_COMMAND);
     for (const example of examples) {
+      expect(Array.isArray(example.argv), command).toBe(true);
       const line = parse(...example.argv);
       expect(typeof example.text, command).toBe("string");
       expect(line, example.text).toMatchObject({ kind: "run", command: { name: command } });

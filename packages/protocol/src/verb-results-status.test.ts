@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { accepts, refusal, requiredFieldViolations, without } from "./_verb-result-rows.ts";
 import { readStatusResult } from "./verb-results-status.ts";
 
@@ -127,21 +127,10 @@ test("an exited process retains its model but does not accept a numeric signal",
   ).toEqual(refusal("reply has no signal"));
 });
 
-test("a null section is not a malformed object and only optional sections may be null", () => {
-  for (const key of ["process", "lastAssistant"]) {
-    expect<unknown>(readStatusResult({ ...fullStatus, [key]: null }), key).toEqual(
-      refusal(`reply has no ${key}`),
-    );
-  }
-  for (const key of ["process", "screen", "episode", "declaration", "lastAssistant"]) {
-    expect<unknown>(readStatusResult({ ...fullStatus, [key]: "invalid" }), key).toEqual(
-      refusal(`reply ${key} is not an object`),
-    );
-  }
-});
-
-test("non-string sources are errors, not future enum values", () => {
-  for (const key of ["processSource", "screenSource", "episodeSource", "declarationSource"]) {
+test("a status needs all sections, valid sources and complete fields even where null is permitted", () => {
+  const enumerated = ["processSource", "screenSource", "episodeSource", "declarationSource"];
+  expect(requiredFieldViolations(readStatusResult, fullStatus, { enumerated })).toEqual([]);
+  for (const key of enumerated) {
     expect<unknown>(readStatusResult({ ...fullStatus, [key]: null }), key).toEqual(
       refusal(`reply has no valid ${key}`),
     );
@@ -149,28 +138,24 @@ test("non-string sources are errors, not future enum values", () => {
   expect<unknown>(
     readStatusResult({ ...fullStatus, lastAssistant: { text: "x", source: ["memory"] } }),
   ).toEqual(refusal("reply has no valid source"));
-});
-
-describe("status", () => {
-  test("each section and its source must be present even if the section can be null", () => {
+  for (const section of ["process", "screen", "episode", "declaration", "lastAssistant"] as const) {
+    expect<unknown>(readStatusResult({ ...fullStatus, [section]: "invalid" }), section).toEqual(
+      refusal(`reply ${section} is not an object`),
+    );
     expect(
-      requiredFieldViolations(readStatusResult, fullStatus, {
-        enumerated: ["processSource", "screenSource", "episodeSource", "declarationSource"],
-      }),
+      requiredFieldViolations(
+        (fields) => readStatusResult({ ...fullStatus, [section]: fields }),
+        fullStatus[section],
+        { enumerated: ["source"] },
+      ),
+      section,
     ).toEqual([]);
-  });
-
-  test("a partial nested section identifies the missing field, including nullable process metadata", () => {
-    for (const section of ["process", "screen", "episode", "declaration", "lastAssistant"] as const) {
-      expect(
-        requiredFieldViolations(
-          (fields) => readStatusResult({ ...fullStatus, [section]: fields }),
-          fullStatus[section],
-          { enumerated: ["source"] },
-        ),
-      ).toEqual([]);
-    }
-  });
+  }
+  for (const key of ["process", "lastAssistant"]) {
+    expect<unknown>(readStatusResult({ ...fullStatus, [key]: null }), key).toEqual(
+      refusal(`reply has no ${key}`),
+    );
+  }
 });
 
 test("only true signals incomplete output and a malformed marker fails the read", () => {

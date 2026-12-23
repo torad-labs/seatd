@@ -17,21 +17,19 @@ const CODEX = shippedNaming("codex");
 const SESSION = "4d1c0f4e-7a51-4a8e-9f0e-8f4b7c2a1d10";
 
 describe("a Claude Code seat's session is named at launch", () => {
-  test("only options before -- can supply a name or receive the seat name", () => {
-    const args = ["--print", "--", "--name", "is a prompt"];
+  test("a name is inserted once before -- and never replaces an operator choice", () => {
+    const tail = ["--", "--name", "is a prompt"];
+    const args = ["--print", ...tail];
     expect(launchNameIn(CLAUDE, args)).toBeUndefined();
     const named = namedLaunchArgs(CLAUDE, { args, name: "seat" });
-    expect(named).toEqual(["--print", "--name", "seat", "--", "--name", "is a prompt"]);
+    expect(named).toEqual(["--print", "--name", "seat", ...tail]);
     expect(launchNameIn(CLAUDE, named)).toBe("seat");
-  });
-
-  test("existing naming options survive launch and a missing value names nothing", () => {
-    const short = ["-n", "mine", "--model", "opus"];
-    const attached = ["--name=mine"];
-    expect(namedLaunchArgs(CLAUDE, { args: short, name: "seat" })).toEqual(short);
-    expect(namedLaunchArgs(CLAUDE, { args: attached, name: "seat" })).toEqual(attached);
-    expect(launchNameIn(CLAUDE, short)).toBe("mine");
-    expect(launchNameIn(CLAUDE, attached)).toBe("mine");
+    expect(namedLaunchArgs(CLAUDE, { args: named, name: "other" })).toEqual(named);
+    for (const choice of [["-n", "mine", "--model", "opus"], ["--name=mine"]]) {
+      const original = [...choice, ...tail];
+      expect(namedLaunchArgs(CLAUDE, { args: original, name: "seat" })).toEqual(original);
+      expect(launchNameIn(CLAUDE, original)).toBe("mine");
+    }
     expect(launchNameIn(CLAUDE, ["-n"])).toBeUndefined();
   });
 

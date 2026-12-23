@@ -47,12 +47,15 @@ function used(read: Result<ScopeUse, string>): ScopeUse {
 /** Registers the contract's tests for one implementation; each test makes a fresh world with `makeWorld`. */
 function scopeUsageContract(name: string, makeWorld: () => UsageWorld): void {
   describe(`ScopeUsage: ${name}`, () => {
-    test("CPU, resident memory and child counts follow their own live scope across interleaved reads", () =>
+    test("usage follows each live scope, never a foreign leader between samples", () =>
       inWorld(makeWorld, async (world: UsageWorld) => {
         const holder = await world.start("holds");
         const family = await world.start("withChild");
         const busy = await world.start("busy");
         const before = used(await world.usage.read(busy));
+        const foreign = await world.usage.read(await world.stranger());
+        expect(foreign.ok).toBe(false);
+        expect(!foreign.ok && foreign.error.length > 0).toBe(true);
         const memory = used(await world.usage.read(holder));
         expect(memory.memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
         await world.pass();
@@ -61,13 +64,6 @@ function scopeUsageContract(name: string, makeWorld: () => UsageWorld): void {
         expect(after.cpuUsec).toBeGreaterThan(before.cpuUsec);
         expect(after.cpuUserUsec + after.cpuSystemUsec).toBeLessThanOrEqual(after.cpuUsec + 1);
         expect(used(await world.usage.read(holder)).memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
-      }));
-
-    test("a leader that is not in its scope is an error with a reason, never another process's figures", () =>
-      inWorld(makeWorld, async (world: UsageWorld) => {
-        const read = await world.usage.read(await world.stranger());
-        expect(read.ok).toBe(false);
-        expect(!read.ok && read.error.length > 0).toBe(true);
       }));
   });
 }

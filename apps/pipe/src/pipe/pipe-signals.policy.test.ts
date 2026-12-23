@@ -13,31 +13,29 @@ const SIGKILL_EXIT = 137;
 const SIGNAL_EXIT_BASE = 128;
 
 describe("a program a signal ended", () => {
-  test.each(["linux", "darwin"] as const)(
-    "%s forwards and reports every signal by its host number",
-    (host) => {
+  test("names follow the host table, while numeric exits are identical across hosts", () => {
+    const numbers = Array.from({ length: MAX_REPORTED }, (_, at) => at + 1);
+    const exits = numbers.map((number) => SIGNAL_EXIT_BASE + number);
+    for (const host of ["linux", "darwin"] as const) {
       const signals = signalNumbersOf(host);
       for (const [name, number] of signals) {
         expect(signalNumberOf(signals, name), name).toBe(number);
         expect(signalExitOf(signals, name), name).toBe(SIGNAL_EXIT_BASE + number);
       }
-    },
-  );
-
-  test("bare one- to three-digit signal numbers map to their numeric exit regardless of host names", () => {
-    const signals = signalNumbersOf("darwin");
-    const numbers = Array.from({ length: MAX_REPORTED }, (_, at) => at + 1);
-    expect(numbers.map((number) => signalExitOf(signals, String(number)))).toEqual(
-      numbers.map((number) => SIGNAL_EXIT_BASE + number),
-    );
-    expect(signalExitOf(signals, "07")).toBe(SIGKILL_EXIT);
-    expect(signalExitOf(signals, "0")).toBe(SIGKILL_EXIT);
-    expect(signalExitOf(signals, String(MAX_REPORTED + 1))).toBe(SIGKILL_EXIT);
+      expect(
+        numbers.map((number) => signalExitOf(signals, String(number))),
+        host,
+      ).toEqual(exits);
+    }
   });
 
-  test("a name no signal has exits as SIGKILL's", () => {
-    expect(signalNumberOf(signalNumbersOf("linux"), "SIGINFO")).toBeUndefined();
-    expect(signalExitOf(signalNumbersOf("linux"), "SIGNOTONE")).toBe(SIGKILL_EXIT);
-    expect(signalExitOf(signalNumbersOf("linux"), undefined)).toBe(SIGKILL_EXIT);
+  test("unrecognized names and out-of-range numbers fall back to SIGKILL", () => {
+    const linux = signalNumbersOf("linux");
+    expect(signalNumberOf(linux, "SIGINFO")).toBeUndefined();
+    const invalid = ["07", "0", String(MAX_REPORTED + 1), "SIGNOTONE", undefined];
+    for (const host of ["linux", "darwin"] as const) {
+      const signals = signalNumbersOf(host);
+      expect(invalid.map((name) => signalExitOf(signals, name))).toEqual(invalid.map(() => SIGKILL_EXIT));
+    }
   });
 });

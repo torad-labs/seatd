@@ -76,6 +76,14 @@ test("split, resize and close preserve the surviving pane identity and leave the
   const closed = change(resized, { kind: "closePane", paneId: "added" });
   expect(rootOf(closed)).toEqual(rootOf(base));
   expect(closed.revision).toBe(resized.revision + 1);
+  const absent = {
+    ok: false,
+    error: { code: "MALFORMED", reason: "workspace pane or split does not exist" },
+  } as const;
+  expect(editWorkspace(closed, { edit: { kind: "closePane", paneId: "added" }, ids })).toEqual(absent);
+  for (const splitId of ["original", "split"]) {
+    expect(editWorkspace(closed, { edit: { kind: "resizePane", splitId, ratio: 0.5 }, ids })).toEqual(absent);
+  }
 });
 test("saved layouts restore window order, split IDs and ratios without altering the saved snapshot", () => {
   const twoWindows = change(split(), { kind: "newWindow", name: "logs", seat: "log" });
@@ -84,7 +92,12 @@ test("saved layouts restore window order, split IDs and ratios without altering 
   const restored = change(closed, { kind: "restoreLayout", name: "daily" });
   expect(restored.windows).toEqual(twoWindows.windows);
   expect(restored.layouts[0]?.windows).toEqual(twoWindows.windows);
-  expect(change(restored, { kind: "deleteLayout", name: "daily" }).layouts).toEqual([]);
+  const deleted = change(restored, { kind: "deleteLayout", name: "daily" });
+  expect(deleted.layouts).toEqual([]);
+  expect(editWorkspace(deleted, { edit: { kind: "restoreLayout", name: "daily" }, ids })).toMatchObject({
+    ok: false,
+    error: { reason: "workspace layout does not exist" },
+  });
 });
 test("refused edits cannot remove the last pane, empty the workspace or allocate a duplicate window", () => {
   const snapshot = structuredClone(base);
@@ -102,21 +115,6 @@ test("refused edits cannot remove the last pane, empty the workspace or allocate
   expect(base).toEqual(snapshot);
 });
 
-test("closing a pane leaves stale references invalid, including a pane used as a split", () => {
-  const closed = change(split(), { kind: "closePane", paneId: "added" });
-  const absent = {
-    ok: false,
-    error: { code: "MALFORMED", reason: "workspace pane or split does not exist" },
-  } as const;
-  expect(editWorkspace(closed, { edit: { kind: "closePane", paneId: "added" }, ids })).toEqual(absent);
-  for (const splitId of ["original", "split"]) {
-    expect(editWorkspace(closed, { edit: { kind: "resizePane", splitId, ratio: 0.5 }, ids })).toEqual(absent);
-  }
-  expect(editWorkspace(closed, { edit: { kind: "restoreLayout", name: "missing" }, ids })).toMatchObject({
-    ok: false,
-    error: { reason: "workspace layout does not exist" },
-  });
-});
 test("new fields in valid metadata are tolerated and discarded by the reader", () => {
   expect(
     accepted(readWorkspaceResult({ workspace: { ...base, future: true }, future: true })).workspace,

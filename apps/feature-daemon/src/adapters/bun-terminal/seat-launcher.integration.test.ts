@@ -123,25 +123,15 @@ describe("bun terminal launcher: output", () => {
 });
 
 describe("bun terminal launcher: a launch that fails", () => {
-  test("a missing executable is a launch failure with a reason, not a throw", async () => {
-    const result = await createBunTerminalAdapter().spawn(specOf({ executable: "/nonexistent/binary" }));
-
-    expect(result.ok).toBe(false);
-    expect(!result.ok && result.error.kind).toBe("launchFailed");
-    expect(!result.ok && result.error.reason).toContain("ENOENT");
-  });
-
-  test("a file that is not executable is a launch failure", async () => {
-    const result = await createBunTerminalAdapter().spawn(specOf({ executable: "/etc/passwd" }));
-
-    expect(result.ok).toBe(false);
-    expect(!result.ok && result.error.reason).toContain("EACCES");
-  });
-
-  test("a missing working directory is a launch failure", async () => {
-    const result = await createBunTerminalAdapter().spawn(specOf({ cwd: "/nonexistent/directory" }));
-
-    expect(result.ok).toBe(false);
-    expect(!result.ok && result.error.kind).toBe("launchFailed");
+  test("bad executable paths and directories are distinct launch failures, not throws", async () => {
+    const adapter = createBunTerminalAdapter();
+    const missing = await adapter.spawn(specOf({ executable: "/nonexistent/binary" }));
+    const denied = await adapter.spawn(specOf({ executable: "/etc/passwd" }));
+    const badCwd = await adapter.spawn(specOf({ cwd: "/nonexistent/directory" }));
+    for (const result of [missing, denied, badCwd]) {
+      expect(result).toMatchObject({ ok: false, error: { kind: "launchFailed" } });
+    }
+    expect(!missing.ok && missing.error.reason).toContain("ENOENT");
+    expect(!denied.ok && denied.error.reason).toContain("EACCES");
   });
 });

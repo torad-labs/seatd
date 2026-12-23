@@ -54,21 +54,25 @@ function replayUnder(name: string, value: string): ReturnType<typeof loadHolderC
 }
 
 describe("the replay size", () => {
-  test.each([CURRENT, FORMER])("%s takes unsigned whole bytes from one byte to one GiB", (name) => {
-    const refused = { ok: false, error: expect.stringMatching(new RegExp(`^${name} `, "u")) };
-    expect(replayUnder(name, "0"), "zero").toMatchObject(refused);
-    expect(replayUnder(name, String(GIB + 1)), "over the cap").toMatchObject(refused);
-    expect(replayUnder(name, "lots"), "not numeric").toMatchObject(refused);
-
-    // At every binary scale, the plain count is valid but its signed or fractional forms are not.
+  test("both replay settings have the same range and accept the same unsigned decimal spelling", () => {
     for (let bytes = 1; bytes <= GIB; bytes *= 2) {
-      expect(replayUnder(name, String(bytes)), String(bytes)).toMatchObject({
-        ok: true,
-        value: { replayBytes: bytes },
-      });
-      expect(replayUnder(name, `-${bytes}`), `-${bytes}`).toMatchObject(refused);
-      expect(replayUnder(name, `+${bytes}`), `+${bytes}`).toMatchObject(refused);
-      expect(replayUnder(name, `${bytes}.5`), `${bytes}.5`).toMatchObject(refused);
+      const current = replayUnder(CURRENT, String(bytes));
+      expect(current).toMatchObject({ ok: true, value: { replayBytes: bytes } });
+      expect(replayUnder(FORMER, String(bytes))).toEqual(current);
+      for (const name of [CURRENT, FORMER]) {
+        const refused = { ok: false, error: expect.stringMatching(new RegExp(`^${name} `, "u")) };
+        for (const raw of [`-${bytes}`, `+${bytes}`, `${bytes}.5`]) {
+          expect(replayUnder(name, raw), raw).toMatchObject(refused);
+        }
+      }
+    }
+    for (const name of [CURRENT, FORMER]) {
+      for (const raw of ["0", String(GIB + 1), "lots"]) {
+        expect(replayUnder(name, raw), raw).toMatchObject({
+          ok: false,
+          error: expect.stringContaining(name),
+        });
+      }
     }
   });
 

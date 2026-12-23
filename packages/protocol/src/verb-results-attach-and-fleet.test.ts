@@ -49,22 +49,16 @@ test("a stream acknowledgement must name its seat and confirm the requested mode
 });
 
 describe("declare and undeclare", () => {
-  test("a declaration identifies the seat and distinguishes creating from updating", () => {
+  test("creation, update and removal require the seat plus their own disposition", () => {
     const seat = "builder-a";
     expect(requiredFieldViolations(readDeclareResult, { seat, updated: false })).toEqual([]);
-    expect<unknown>(readDeclareResult(null)).toEqual(refusal("reply result is not an object"));
-    expect<unknown>(readDeclareResult({ seat, updated: false, future: true })).toEqual(
-      accepts({ seat, isUpdated: false }),
-    );
-    expect<unknown>(readDeclareResult({ seat, updated: true })).toEqual(accepts({ seat, isUpdated: true }));
-  });
-
-  test("an undeclaration must identify the seat and say whether it was removed", () => {
-    const seat = "builder-a";
     expect(requiredFieldViolations(readUndeclareResult, { seat, removed: true })).toEqual([]);
-    expect<unknown>(readUndeclareResult({ seat, removed: true, future: true })).toEqual(
-      accepts({ seat, isRemoved: true }),
-    );
+    expect<unknown>(readDeclareResult(null)).toEqual(refusal("reply result is not an object"));
+    for (const updated of [true, false]) {
+      const row = { seat, updated, removed: !updated, future: true };
+      expect<unknown>(readDeclareResult(row)).toEqual(accepts({ seat, isUpdated: updated }));
+      expect<unknown>(readUndeclareResult(row)).toEqual(accepts({ seat, isRemoved: !updated }));
+    }
   });
 });
 
@@ -72,7 +66,7 @@ describe("start, resume and restart", () => {
   const spawned = { seat: "builder-a", pid: 4242, token: "a".repeat(TOKEN_LENGTH) };
   const started = { ...spawned, wakeSent: true, warnings: ["first", "second"] };
 
-  test("only extension fields go into the extensions; warnings stay in order", () => {
+  test("the launch identity and ordered string warnings are required, and only new fields extend the reply", () => {
     expect<unknown>(readStartResult({ ...started, probeId: "p-1" })).toEqual(
       accepts({
         ...spawned,
@@ -81,9 +75,7 @@ describe("start, resume and restart", () => {
         warnings: ["first", "second"],
       }),
     );
-  });
 
-  test("the complete spawn identity, wake flag and string warnings are required", () => {
     expect(requiredFieldViolations(readStartResult, started)).toEqual([]);
     expect<unknown>(readStartResult({ ...started, warnings: ["fine", A_NON_STRING] })).toEqual(
       refusal("reply warnings holds a non-string"),
@@ -95,7 +87,7 @@ describe("recover", () => {
   const success = { seat: "builder-a", pid: 10, wakeSent: true };
   const failure = { seat: "builder-b", reason: "provider untrusted" };
 
-  test("reports every success and failure, including seats that were not woken", () => {
+  test("both result lists and every row are required, even after a valid unwoken seat", () => {
     expect<unknown>(
       readRecoverResult({
         recovered: [
@@ -114,16 +106,14 @@ describe("recover", () => {
         failed: [failure],
       }),
     );
-  });
 
-  test("neither list can be absent and a truncated row invalidates the whole recovery", () => {
     expect<unknown>(readRecoverResult({ recovered: [{ ...success, warnings: [1] }], failed: [] })).toEqual(
       refusal("reply warnings holds a non-string"),
     );
     expect(requiredFieldViolations(readRecoverResult, { recovered: [], failed: [] })).toEqual([]);
     expect(
       requiredFieldViolations(
-        (row) => readRecoverResult({ recovered: [success, row], failed: [failure] }),
+        (row) => readRecoverResult({ recovered: [{ ...success, wakeSent: false }, row], failed: [failure] }),
         success,
       ),
     ).toEqual([]);

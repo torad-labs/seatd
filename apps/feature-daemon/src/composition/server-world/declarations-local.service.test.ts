@@ -101,33 +101,26 @@ describe("a local seat's endpoint is kept by a re-declare and dropped by a chang
     expect(storedBy(world, "a")?.endpoint).toBeUndefined();
   });
 
-  test("a start that switches a local seat to another provider drops its endpoint", async () => {
-    const world = createMemoryFeatures({ hasLocalHarness: true });
-    world.declarations.declare({ seat: "a", provider: "local", workDir: "/x", endpoint: LOOPBACK_ENDPOINT });
-
-    const started = await world.drive(world.declarations.start({ seat: "a", provider: "claude" }));
-
-    expect(started.ok).toBe(true);
-    const spec = launchedAs(newestOf(world, "a"));
-    expect(spec.executable).toBe(CLAUDE);
-    expect(spec.env.OPENAI_BASE_URL).toBeUndefined();
-    expect(storedBy(world, "a")?.endpoint).toBeUndefined();
-  });
-
-  test("switching between two endpoint-capable profiles also drops the old endpoint", async () => {
+  test("neither a plain nor an endpoint-aware replacement inherits the old provider's server", async () => {
     const world = createMemoryFeatures({
       hasLocalHarness: true,
       harnessProfiles: JSON.stringify([
         { provider: "quill", executable: "quill", endpointEnv: "QUILL_BASE_URL" },
       ]),
     });
-    world.declarations.declare({ seat: "a", provider: "local", workDir: "/x", endpoint: LOOPBACK_ENDPOINT });
-    const started = await world.drive(world.declarations.start({ seat: "a", provider: "quill" }));
-    expect(started.ok).toBe(true);
-    const spec = launchedAs(newestOf(world, "a"));
-    expect(spec.executable).toBe("/usr/bin/quill");
-    expect(spec.env.QUILL_BASE_URL).toBeUndefined();
-    expect(storedBy(world, "a")?.endpoint).toBeUndefined();
+    for (const [seat, provider, executable] of [
+      ["a", "claude", CLAUDE],
+      ["b", "quill", "/usr/bin/quill"],
+    ] as const) {
+      world.declarations.declare({ seat, provider: "local", workDir: "/x", endpoint: LOOPBACK_ENDPOINT });
+      const started = await world.drive(world.declarations.start({ seat, provider }));
+      expect(started.ok).toBe(true);
+      const spec = launchedAs(newestOf(world, seat));
+      expect(spec.executable).toBe(executable);
+      expect(spec.env.OPENAI_BASE_URL).toBeUndefined();
+      expect(spec.env.QUILL_BASE_URL).toBeUndefined();
+      expect(storedBy(world, seat)?.endpoint).toBeUndefined();
+    }
   });
 });
 

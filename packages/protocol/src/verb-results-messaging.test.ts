@@ -40,7 +40,7 @@ test("send and status agree on every documented state, including idempotent repe
   }
 });
 
-test("omitting any column, including a nullable one, makes the receipt incomplete", () => {
+test("nullable receipt fields still require a column and the correct type", () => {
   expect(
     requiredFieldViolations(
       readSendMessageResult,
@@ -51,9 +51,7 @@ test("omitting any column, including a nullable one, makes the receipt incomplet
   expect(
     requiredFieldViolations(readDeliveryStatusResult, row, { enumerated: ["state", "lastCheck"] }),
   ).toEqual([]);
-});
 
-test("a nullable column may be null, not a value of the wrong type", () => {
   for (const key of ["idempotencyKey", "failureReason", "baselineBytes"]) {
     expect<unknown>(readDeliveryStatusResult({ ...row, [key]: false })).toEqual(
       refusal(`reply has no ${key}`),

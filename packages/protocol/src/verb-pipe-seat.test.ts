@@ -84,17 +84,6 @@ describe("pipeSpawn", () => {
 });
 
 describe("pipeSpawn results", () => {
-  test("reads a plan's argv, environment and scope", () => {
-    const plan = {
-      seat: "seatd-dev-desktop",
-      token: "minted",
-      argv: ["systemd-run", "--user", "--scope", "--", "/bin/claude"],
-      env: Object.fromEntries([["SEATD_SEAT", "seatd-dev-desktop"]]),
-      scope: "seatd-spawn-seatd-dev-desktop-0001.scope",
-    };
-    expect(readPipeSpawnResult(plan)).toEqual({ ok: true, value: plan });
-  });
-
   test("reads the model switch a plan carries, including optional translatorArgs, and ignores a partial one", () => {
     const modelSwitch = {
       prefix: "claude-antigravity--",
@@ -122,7 +111,7 @@ describe("pipeSpawn results", () => {
 });
 
 describe("pipeSpawn's Desktop session", () => {
-  test("desktop identity and adoption scope are independent optional fields", () => {
+  test("only canonical desktop identities may accompany a launch or adoption with any scope", () => {
     for (const hostSession of [undefined, DESKTOP_SESSION]) {
       const linked: PipeSpawnArguments = { ...LAUNCH, hostSession };
       expect(parsePipeSpawn(pipeSpawnArgumentsOf(linked))).toEqual({ ok: true, value: linked });
@@ -136,9 +125,7 @@ describe("pipeSpawn's Desktop session", () => {
       ok: true,
       value: LAUNCH,
     });
-  });
 
-  test("the entire host session string must be a canonical Desktop id", () => {
     const launch = pipeSpawnArgumentsOf(LAUNCH);
     const invalid = refusal(
       "pipeSpawn hostSession must be a Claude Desktop session id: local_ and a lowercase uuid",
@@ -219,11 +206,12 @@ describe("the plan's one-shot bypass", () => {
     seat: "seatd-dev-desktop",
     token: "minted",
     argv: ["systemd-run", "--user", "--scope", "--", "/bin/claude"],
-    env: {},
+    env: Object.fromEntries([["SEATD_SEAT", "seatd-dev-desktop"]]),
     scope: "seatd-spawn-seatd-dev-desktop-0001.scope",
   };
 
-  test("an enabled bypass uses defaults unless the profile supplies a complete argument list", () => {
+  test("only literal true enables a bypass and only a complete argument list replaces its defaults", () => {
+    expect(readPipeSpawnResult(wrapperPlan)).toEqual({ ok: true, value: wrapperPlan });
     const enabled = { ...wrapperPlan, firstLaunchBypass: true } as const;
     const custom = { ...enabled, bypassArgs: ["--no-confirm"] };
     expect(readPipeSpawnResult(custom)).toEqual({ ok: true, value: custom });
@@ -232,9 +220,7 @@ describe("the plan's one-shot bypass", () => {
       ok: true,
       value: enabled,
     });
-  });
 
-  test("truthy text cannot enable a bypass even with custom flags", () => {
     expect(readPipeSpawnResult({ ...wrapperPlan, firstLaunchBypass: "true", bypassArgs: ["--one"] })).toEqual(
       {
         ok: true,

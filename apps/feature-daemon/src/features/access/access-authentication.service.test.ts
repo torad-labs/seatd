@@ -15,18 +15,6 @@ import {
 } from "./_access-world.ts";
 
 describe("access service: the host's token", () => {
-  test("the host token authenticates as host once it has been written", () => {
-    const { access, clientTokens } = createFixture();
-
-    expectOk(access.publishClientTokens());
-    const token = clientTokens.stored(host);
-
-    expect(token).toBeDefined();
-    expect(access.identify(token ?? "")).toBeUndefined();
-    expect(clientTokens.writtenOrder()).toEqual(["host"]);
-    expect(expectOk(access.authenticate(token ?? ""))).toEqual(host);
-  });
-
   test("a failed write leaves no host grant behind", () => {
     const { access, clientTokens, ids } = createFixture();
     const path = parseAbsolutePath("/home/user/.torad/host.token");
@@ -55,7 +43,11 @@ describe("access service: the roles' tokens", () => {
     expect(clientTokens.writtenOrder()).toEqual(["host", "orchestrator", "gym"]);
     const gymToken = clientTokens.stored(gym) ?? "";
     const orchestratorToken = clientTokens.stored(roleOf("orchestrator")) ?? "";
-    const issued = [clientTokens.stored(host) ?? "", gymToken, orchestratorToken];
+    const hostToken = clientTokens.stored(host);
+    expect(hostToken).toBeDefined();
+    expect(access.identify(hostToken ?? "")).toBeUndefined();
+    expect(expectOk(access.authenticate(hostToken ?? ""))).toEqual(host);
+    const issued = [hostToken ?? "", gymToken, orchestratorToken];
     expect(access.identify(gymToken)).toBeUndefined();
     expect(new Set(issued).size).toBe(issued.length);
     // A role's grant, like the host's, is not spent by being presented.

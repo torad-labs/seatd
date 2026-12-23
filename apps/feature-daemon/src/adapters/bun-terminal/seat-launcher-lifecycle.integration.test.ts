@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
 import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { collect, LOOP_FOREVER, reap, scriptSpec, start } from "./_seat-launcher-fixtures.ts";
+import { collect, LOOP_FOREVER, scriptSpec, start } from "./_seat-launcher-fixtures.ts";
 
 const KILLING = [
   { signal: "SIGKILL" },
@@ -11,37 +11,24 @@ const KILLING = [
 ] as const;
 
 describe("bun terminal launcher: resize and signals", () => {
-  test("a resize changes the terminal's size and tells the process", async () => {
-    using seatProcess = await start(
-      scriptSpec(`trap 'echo winch-$(stty size)' WINCH; echo ready; ${LOOP_FOREVER}`),
-    );
-    const output = collect(seatProcess);
-
-    await output.waitFor("ready");
-    seatProcess.resize({ cols: 120, rows: 40 });
-
-    await output.waitFor("winch-40 120");
-    expect(output.text()).toContain("winch-40 120");
-
-    await reap(seatProcess);
-  });
-
-  test("a signal the process handles is delivered, and the process lives on", async () => {
+  test("a resize notifies the same process that handles USR1 and exits on TERM", async () => {
     using seatProcess = await start(
       scriptSpec(
-        `trap 'echo got-usr1' USR1; trap 'echo got-term; exit 4' TERM; echo "pid=$$"; ${LOOP_FOREVER}`,
+        `trap 'echo winch-$(stty size)' WINCH; trap 'echo got-usr1' USR1; trap 'echo got-term; exit 4' TERM; echo "pid=$$"; ${LOOP_FOREVER}`,
       ),
     );
     const output = collect(seatProcess);
 
     await output.waitFor(`pid=${seatProcess.pid}\r\n`);
     expect(output.text()).toBe(`pid=${seatProcess.pid}\r\n`);
+    seatProcess.resize({ cols: 120, rows: 40 });
+    await output.waitFor("winch-40 120");
     seatProcess.signal("SIGUSR1");
     await output.waitFor("got-usr1");
     seatProcess.signal("SIGTERM");
 
     expect(await seatProcess.exited).toEqual({ code: 4, signal: undefined });
-    expect(output.text()).toContain("got-term");
+    expect(output.text()).toContain("winch-40 120\r\ngot-usr1\r\ngot-term");
   });
 });
 

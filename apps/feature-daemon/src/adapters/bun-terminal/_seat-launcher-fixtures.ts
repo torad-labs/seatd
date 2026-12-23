@@ -143,11 +143,4 @@ export function collect(seatProcess: SeatProcess): Output {
   };
 }
 
-/** Ends a seat a test left running, so no test leaves a process behind. */
-export async function reap(seatProcess: SeatProcess): Promise<void> {
-  seatProcess.signal("SIGKILL");
-  await seatProcess.exited;
-  seatProcess[Symbol.dispose]();
-}
-
 export const LOOP_FOREVER = "while :; do sleep 0.02; done";

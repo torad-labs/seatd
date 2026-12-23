@@ -27,6 +27,8 @@ describe("a resume of a harness described by exact flags", () => {
       "big",
     ];
     const before = [...declared];
+    expect(sessions.declaredSession(declared)).toBe(PIN);
+    expect(sessions.sessionOfLaunch(declared)).toBeUndefined();
     expect(sessions.argsKeptOnResume(declared)).toEqual(["--verbose", "prompt", "--model", "big"]);
     expect(declared).toEqual(before);
   });
@@ -37,15 +39,12 @@ describe("a resume of a harness described by exact flags", () => {
     expect(sessions.sessionOfLaunch(args)).toBeUndefined();
   });
 
-  test("a switch makes a live id uncertain, not the first id chosen in the declaration", () => {
-    const args = ["--continue", "--session", "one", "--resume=two"];
-    expect(sessions.declaredSession(args)).toBe("one");
-    expect(sessions.sessionOfLaunch(args)).toBeUndefined();
-  });
-
   test("fresh starts respect both inline and separate id choices without adding a pin", () => {
     const inline = ["--resume=abc"];
     const separate = ["--session", "one", "--verbose"];
+    const ambiguous = ["--continue", ...separate, "--resume=two"];
+    expect(sessions.declaredSession(ambiguous)).toBe("one");
+    expect(sessions.sessionOfLaunch(ambiguous)).toBeUndefined();
     expect(sessions.freshStart(inline, () => PIN)).toEqual({ extraArgs: inline, runningSessionId: "abc" });
     expect(sessions.sessionOfLaunch(inline)).toBe("abc");
     expect(sessions.freshStart(separate, () => PIN)).toEqual({

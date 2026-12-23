@@ -86,7 +86,7 @@ describe("access service: minting an attach token is journaled and gated", () =>
 });
 
 describe("access service: the outstanding-lease caps", () => {
-  test("refuses a third outstanding lease for one seat until a lease expires", () => {
+  test("per-seat refusal leaves the global pool available and expiry releases both limits", () => {
     const { access, journal, clock } = createFixture();
     expectOk(access.mintAttachToken(mintCommand()));
     expectOk(access.mintAttachToken(mintCommand()));
@@ -100,27 +100,22 @@ describe("access service: the outstanding-lease caps", () => {
     });
     expect(mintFailureOf(refusal).code).toBe("BACKEND_DENIED");
     expect(journal.entries).toHaveLength(PER_SEAT_CAP);
-    clock.advanceBy(defaultLimits.lifetimeMs + 1);
-    expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
-  });
-
-  test("refuses a mint past 64 outstanding leases in total", () => {
-    const { access } = createFixture();
-    for (let index = 0; index < SEATS_TO_FILL_THE_GLOBAL_CAP; index += 1) {
+    // One seat already holds its full share.
+    for (let index = 1; index < SEATS_TO_FILL_THE_GLOBAL_CAP; index += 1) {
       const sprayed = mintCommand({ seat: seatName(`seat-${index}`) });
       expectOk(access.mintAttachToken(sprayed));
       expectOk(access.mintAttachToken(sprayed));
     }
 
-    const refusal = expectErr(
-      access.mintAttachToken(mintCommand({ seat: seatName(`seat-${SEATS_TO_FILL_THE_GLOBAL_CAP}`) })),
-    );
-
-    expect(refusal).toEqual({
+    const another = mintCommand({ seat: seatName(`seat-${SEATS_TO_FILL_THE_GLOBAL_CAP}`) });
+    expect(expectErr(access.mintAttachToken(another))).toEqual({
       kind: "limitReached",
       limit: "outstandingGlobal",
       reason: "MINT_LEASE_EXHAUSTED: 64 outstanding attach leases (global cap)",
     });
+    clock.advanceBy(defaultLimits.lifetimeMs + 1);
+    expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
+    expect(access.mintAttachToken(another).ok).toBe(true);
   });
 });
 

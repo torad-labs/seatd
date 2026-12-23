@@ -9,16 +9,30 @@ const encoder = new TextEncoder();
 const DETACH_DRAIN_MS = 500;
 
 describe("holder session socket write failure", () => {
-  test("socket.write() returning -1 ends the session as a connection failure instead of looping", () => {
-    const fake = createFakeSocket();
-    fake.writeBehavior = "minus-one";
-    const { session, disconnected } = liveSession(fake);
-
-    send(session, encodeCheckpoint({ id: 1, offset: 0, ...CHECKPOINT_GRID, screen: encoder.encode("A") }));
-
-    expect(fake.isEnded).toBe(true);
-    expect(disconnected).toEqual([
+  test("a rejected write ends only that session, with the original socket diagnostic", () => {
+    const checkpoint = encodeCheckpoint({
+      id: 1,
+      offset: 0,
+      ...CHECKPOINT_GRID,
+      screen: encoder.encode("A"),
+    });
+    const rejected = createFakeSocket();
+    rejected.writeBehavior = "minus-one";
+    const broken = createFakeSocket();
+    broken.writeBehavior = "throw";
+    const first = liveSession(rejected);
+    const second = liveSession(broken);
+    send(first.session, checkpoint);
+    expect(rejected.isEnded).toBe(true);
+    expect(broken.isEnded).toBe(false);
+    expect(second.disconnected).toEqual([]);
+    send(second.session, checkpoint);
+    expect(broken.isEnded).toBe(true);
+    expect(first.disconnected).toEqual([
       { kind: "lost", reason: "writing to the terminal holder failed: socket write returned -1" },
+    ]);
+    expect(second.disconnected).toEqual([
+      { kind: "lost", reason: "writing to the terminal holder failed: Error: EPIPE" },
     ]);
   });
 
@@ -42,19 +56,6 @@ describe("holder session socket write failure", () => {
     flush(session);
     expect(await stopping).toBe(false);
     expect(disconnected).toMatchObject([{ kind: "lost" }]);
-  });
-
-  test("synchronous socket.write() throws end the session cleanly", () => {
-    const fake = createFakeSocket();
-    fake.writeBehavior = "throw";
-    const { session, disconnected } = liveSession(fake);
-
-    send(session, encodeCheckpoint({ id: 1, offset: 0, ...CHECKPOINT_GRID, screen: encoder.encode("A") }));
-
-    expect(fake.isEnded).toBe(true);
-    expect(disconnected).toEqual([
-      { kind: "lost", reason: "writing to the terminal holder failed: Error: EPIPE" },
-    ]);
   });
 });
 

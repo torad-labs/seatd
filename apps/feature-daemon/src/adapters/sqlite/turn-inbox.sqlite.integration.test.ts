@@ -166,20 +166,27 @@ test("open scans preserve healthy neighbors in order and identify each damaged c
 });
 
 describe("the SQLite turn inbox's checks", () => {
-  test.each([
-    ["stage", "typing"],
-    ["origin", "phone"],
-  ])("the table and the reader independently reject an unknown %s (%s)", (column, value) => {
+  test("the schema and reader both reject invalid enums without hiding an intact sibling", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
     const repository = repositoryOf(seatd.database);
-    repository.insert(waitingMessage("m-1"));
-    const damage = (): void => {
-      seatd.database.run(`UPDATE turn_inbox SET ${column} = ?`, [value]);
-    };
-    expect(damage).toThrow("CHECK constraint failed");
+    const intact = waitingMessage("intact");
+    repository.insert(intact);
+    const invalid = [
+      ["stage", "typing"],
+      ["origin", "phone"],
+    ] as const;
+    for (const [column, value] of invalid) {
+      repository.insert(waitingMessage(column));
+      expect(() =>
+        seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [value, column]),
+      ).toThrow("CHECK constraint failed");
+    }
     seatd.database.run("PRAGMA ignore_check_constraints = ON");
-    damage();
-    expect(() => repository.findByMessageId("m-1")).toThrow(`unknown ${column}: ${value}`);
+    for (const [column, value] of invalid) {
+      seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [value, column]);
+      expect(() => repository.findByMessageId(column)).toThrow(`unknown ${column}: ${value}`);
+    }
+    expect(repository.findByMessageId("intact")).toEqual(intact);
   });
 
   test("the table holds what being over means: a final stage has final_at, and a row that is over keeps no words", () => {

@@ -23,7 +23,7 @@ describe("pipeControl verb spec", () => {
 });
 
 describe("pipeControl arguments", () => {
-  test("a model name is trimmed once and sent back in canonical form", () => {
+  test("trim plain spaces but never accept empty models or trim away forbidden controls", () => {
     const parsed = parsePipeControl({
       seat: "eli",
       action: { kind: "setModel", model: "  claude-opus-4-6  " },
@@ -34,12 +34,9 @@ describe("pipeControl arguments", () => {
     const expected = { seat: "eli", action: { kind: "setModel", model: "claude-opus-4-6" } } as const;
     expect(parsed.value).toEqual(expected);
     expect(pipeControlArgumentsOf(parsed.value)).toEqual(expected);
-  });
 
-  test("refuses empty or control-character models", () => {
     for (const model of ["", "   ", "claude\nopus", "claude\r", "claude\t1", "bad\u0000model"]) {
-      const parsed = parsePipeControl({ seat: "eli", action: { kind: "setModel", model } });
-      expect(parsed.ok).toBe(false);
+      expect(parsePipeControl({ seat: "eli", action: { kind: "setModel", model } }).ok, model).toBe(false);
     }
   });
 

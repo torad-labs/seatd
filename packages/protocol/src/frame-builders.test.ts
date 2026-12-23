@@ -37,7 +37,7 @@ const legacyCapabilities = [
 ] as const;
 
 describe("the handshake", () => {
-  test("the token and its protocol 1 hello keep the exact legacy field order", () => {
+  test("modern capabilities extend the legacy hello without changing handshake field order", () => {
     expect(JSON.stringify(buildTokenFrame("a".repeat(TOKEN_LENGTH)))).toBe(
       `{"token":"${"a".repeat(TOKEN_LENGTH)}"}`,
     );
@@ -46,9 +46,7 @@ describe("the handshake", () => {
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc"],' +
         '"writeEnc":["latin1","base64"]}}',
     );
-  });
 
-  test("the port's hello adds the core's capabilities at the end of the list", () => {
     expect(JSON.stringify(buildHelloFrame())).toBe(
       '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc",' +

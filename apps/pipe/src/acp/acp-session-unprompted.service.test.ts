@@ -71,7 +71,9 @@ function startSession(mode: string, requestOf = permissionRequest): World {
       turn += 1;
       const asked = turn;
       self.emit(requestOf(asked, `run-${asked}`));
-      await waitUntil(() => answers.length >= asked || asksDesktop(emitted).length > 0);
+      await waitUntil(
+        () => answers.some((answer) => answer.id === asked) || asksDesktop(emitted).includes(`run-${asked}`),
+      );
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -123,33 +125,31 @@ test("switching from dontAsk to bypass changes rejection to approval without pro
   expect(asksDesktop(world.emitted)).toEqual([]);
 });
 
-test("a session taken out of bypass asks Desktop again from the next request on", async () => {
+test("leaving bypass restores prompts; switching from acceptEdits to dontAsk resets agy to default", async () => {
   const world = startSession("bypassPermissions");
   world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
   await waitUntil(() => resultsIn(world) === 1);
   world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "default" }));
   await waitUntil(() => findControlReply(world.emitted, "mode-1") !== undefined);
   world.stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "And again" } });
-  world.stdin.end();
-  await world.running;
-
-  expect(world.answers[0]).toEqual({ id: 1, result: selected("allow") });
-  expect(asksDesktop(world.emitted)).toEqual(["run-2"]);
-});
-
-test("dontAsk set after acceptEdits puts agy back in the mode in which it asks, so the bridge is asked and rejects", async () => {
-  const world = startSession("acceptEdits");
-  world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
-  await waitUntil(() => asksDesktop(world.emitted).length > 0);
-  world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "dontAsk" }));
-  await waitUntil(() => findControlReply(world.emitted, "mode-1") !== undefined);
+  await waitUntil(() => asksDesktop(world.emitted).includes("run-2"));
+  world.stdin.push(controlLine("mode-2", { subtype: "set_permission_mode", mode: "acceptEdits" }));
+  await waitUntil(() => findControlReply(world.emitted, "mode-2") !== undefined);
+  world.stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "Run another" } });
+  await waitUntil(() => asksDesktop(world.emitted).includes("run-3"));
+  world.stdin.push(controlLine("mode-3", { subtype: "set_permission_mode", mode: "dontAsk" }));
+  await waitUntil(() => findControlReply(world.emitted, "mode-3") !== undefined);
+  world.stdin.push({ type: "user", uuid: "u-4", message: { role: "user", content: "Last attempt" } });
   world.stdin.end();
   await world.running;
 
   const modes = world.agy.calls
     .filter((call) => call.method === "session/set_mode")
     .map((call) => call.params.modeId);
-  expect(modes).toEqual(["accept-edits", "default"]);
+  expect(modes.slice(-2)).toEqual(["accept-edits", "default"]);
+  expect(world.answers[0]).toEqual({ id: 1, result: selected("allow") });
+  expect(asksDesktop(world.emitted)).toEqual(["run-2", "run-3"]);
+  expect(world.answers.at(-1)).toEqual({ id: 4, result: selected("reject") });
 });
 
 test("Desktop can deny an explicit session place even when ordinary tool permissions are bypassed", async () => {

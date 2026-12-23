@@ -10,7 +10,7 @@ import {
 } from "./_acp-fake.ts";
 import { commandHook, settingsOf } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, DiscoveredSkills, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, DiscoveredSkills } from "./acp.types.ts";
 import type { HookRunInput, HookRunOutcome } from "./acp-hook-edge.types.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -65,13 +65,12 @@ test("after a spawn error the queued prompt still completes and returns to idle 
   expect(harness.records.at(-1)?.isBusy).toBe(false);
 });
 
-function respondingAgent(prompts: JsonRecord[]): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy((method, params) => {
+function respondingAgent(): ReturnType<typeof createFakeAgy> {
+  return createFakeAgy((method) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     if (method === "session/prompt") {
-      prompts.push(params);
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -81,8 +80,7 @@ function respondingAgent(prompts: JsonRecord[]): ReturnType<typeof createFakeAgy
 test("EOF drains a hook-held turn and still closes agy and runs SessionEnd when removing the record fails", async () => {
   let isAgyClosed = false;
   let isSessionEndCalled = false;
-  const prompts: JsonRecord[] = [];
-  const agy = respondingAgent(prompts);
+  const agy = respondingAgent();
   const hookDone = Promise.withResolvers<HookRunOutcome>();
   const wrappedAgy = {
     ...agy,
@@ -129,6 +127,7 @@ test("EOF drains a hook-held turn and still closes agy and runs SessionEnd when 
   hookDone.resolve({ exitCode: 0, stdout: "", stderr: "", isTimedOut: false });
   await running;
 
+  const prompts = agy.calls.filter((call) => call.method === "session/prompt");
   expect(prompts).toHaveLength(1);
   expect(JSON.stringify(prompts[0])).toContain("Do not drop me");
   expect(isAgyClosed).toBe(true);

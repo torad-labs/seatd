@@ -152,7 +152,7 @@ test("dialog matching needs a non-empty list of stateless, compilable patterns",
   );
 });
 
-test("only a day-folder root accepts a wildcard, and only as a whole segment", () => {
+test("only day folders accept whole-segment wildcards; registry roots never expand the environment", () => {
   const reason = "may hold * only as a whole segment of a dayFolders root";
   const invalid = (transcripts: unknown): string => diagnostic({ ...QUILL, transcripts });
   expect(invalid({ ...QUILL.transcripts, projectsDir: ".quill/*" })).toStartWith(
@@ -164,9 +164,7 @@ test("only a day-folder root accepts a wildcard, and only as a whole segment", (
   expect(invalid({ format: "sqlite" })).toStartWith(
     "profile 2 (quill): transcripts.format must be 'processRecords', 'dayFolders' or 'sessionFiles'",
   );
-});
 
-test("registry roots cannot use the transcript environment expansion", () => {
   const sessionRegistry = { roots: [`${ENV_PREFIX}{HOME}/sessions`], sessionIdField: "sessionId" };
   expect(diagnostic({ ...QUILL, sessionRegistry })).toStartWith(
     "profile 2 (quill): sessionRegistry.roots[0] must not contain environment templates",

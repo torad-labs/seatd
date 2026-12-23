@@ -101,6 +101,9 @@ describe("every holder frame kind round-trips", () => {
     expect(frames.map((frame) => frame.kind)).toEqual(
       CONTROLLER_FIXTURES.map((message) => STABLE_NUMBERS[message.kind]),
     );
+    expect(frames.map((frame) => readHolderFrame(frame))).toEqual(
+      frames.map(() => ({ ok: true, value: undefined })),
+    );
     expect(frames.map((frame) => readControllerFrame(frame))).toEqual(
       CONTROLLER_FIXTURES.map((message) => ({ ok: true, value: message })),
     );
@@ -111,6 +114,9 @@ describe("every holder frame kind round-trips", () => {
     const frames = fragmentedFrames(stream);
     expect(frames.map((frame) => frame.kind)).toEqual(
       HOLDER_FIXTURES.map((message) => STABLE_NUMBERS[message.kind]),
+    );
+    expect(frames.map((frame) => readControllerFrame(frame))).toEqual(
+      frames.map(() => ({ ok: true, value: undefined })),
     );
     expect(frames.map((frame) => readHolderFrame(frame))).toEqual(
       HOLDER_FIXTURES.map((message) => ({ ok: true, value: message })),
@@ -136,14 +142,13 @@ describe("holder frames built by their own encoders", () => {
     expect(readHolderFrame(frame)).toEqual({ ok: true, value: { kind: "terminal", ...running } });
   });
 
-  test("a data frame carries its terminal id as 4 big-endian bytes, then the bytes raw", () => {
-    const frame = onlyFrame(wireOf(encodeData({ id: SPELLED_ID, bytes: Uint8Array.fromHex("ff00") })));
-    expect(frame.payload.toHex()).toBe("01020304ff00");
-  });
-
-  test("a data frame of the most bytes a frame carries is written, and one byte more is refused", () => {
-    expect(encodeData({ id: 1, bytes: new Uint8Array(MAX_FRAME_DATA_BYTES) }).ok).toBe(true);
-    expect(encodeData({ id: 1, bytes: new Uint8Array(MAX_FRAME_DATA_BYTES + 1) }).ok).toBe(false);
+  test("the four-byte big-endian terminal id leaves exactly the documented room for raw bytes", () => {
+    const bytes = new Uint8Array(MAX_FRAME_DATA_BYTES);
+    bytes.set(Uint8Array.fromHex("ff00"));
+    const frame = onlyFrame(wireOf(encodeData({ id: SPELLED_ID, bytes })));
+    expect(frame.payload.subarray(0, ZERO_ID_AND_TWO_BYTES).toHex()).toBe("01020304ff00");
+    expect(frame.payload.byteLength).toBe(bytes.length + Uint32Array.BYTES_PER_ELEMENT);
+    expect(encodeData({ id: SPELLED_ID, bytes: new Uint8Array(bytes.length + 1) }).ok).toBe(false);
   });
 });
 
@@ -157,13 +162,6 @@ describe("what a reader reads past", () => {
       expect(readControllerFrame(frame), String(frame.kind)).toEqual({ ok: true, value: undefined });
       expect(readHolderFrame(frame), String(frame.kind)).toEqual({ ok: true, value: undefined });
     }
-  });
-
-  test("a frame only the other end sends reads as nothing", () => {
-    const heldEnd = onlyFrame(wireOf(encodeHolderMessage({ kind: "heldEnd" })));
-    expect(readControllerFrame(heldEnd)).toEqual({ ok: true, value: undefined });
-    const detach = onlyFrame(wireOf(encodeControllerMessage({ kind: "detach" })));
-    expect(readHolderFrame(detach)).toEqual({ ok: true, value: undefined });
   });
 
   test("a field a message does not know is ignored, nested ones included", () => {

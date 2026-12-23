@@ -50,20 +50,33 @@ test("reads user and project memory with their imports, leaving out what agy loa
   });
 });
 
-test("outside any repository every ancestor is read too, and a file agy loads in ~/.gemini is left out", async () => {
+test("outside a repository, ancestor memory and internal links load but symlink escapes and native files do not", async () => {
   await inTempRoot(async (root) => {
     const geminiFile = agyFixturePathOf(`${root}/home/user`, "GEMINI.md");
     await Bun.write(geminiFile, "Gemini's own.\n");
     await Bun.write(`${root}/config/CLAUDE.md`, `@${geminiFile}\n`);
     await Bun.write(`${root}/loose/CLAUDE.md`, "Loose folder law.\n");
     await Bun.write(`${root}/CLAUDE.md`, "Parent, not a repository.\n");
-    await Bun.write(`${root}/loose/deeper/CLAUDE.local.md`, "Deeper notes.\n");
+    const cwd = `${root}/loose/deeper`;
+    await Promise.all([
+      Bun.write(`${root}/secret.token`, "SUPER_SECRET_HOST_TOKEN\n"),
+      Bun.write(`${root}/outside.md`, "OUTSIDE_SECRET_NOTE\n"),
+      Bun.write(`${cwd}/internal.md`, "Safe internal link.\n"),
+      Bun.write(`${root}/outside/hidden.md`, "Outside the session."),
+    ]);
+    await Bun.$`mkdir -p ${cwd}/.claude && ln -s ${root}/secret.token ${cwd}/CLAUDE.md && ln -s ${root}/outside.md ${cwd}/.claude/CLAUDE.md && ln -s internal.md ${cwd}/CLAUDE.local.md`.quiet();
+    await Bun.$`ln -s ${root}/outside ${cwd}/.claude/rules`.quiet();
     const files = await readClaudeMemory({
-      cwd: `${root}/loose/deeper`,
+      cwd,
       configDir: `${root}/config`,
       home: `${root}/home/user`,
     });
     const inRoot = files.filter((file) => file.path.startsWith(root));
+    expect(inRoot.at(-1)).toEqual({
+      path: `${cwd}/CLAUDE.local.md`,
+      type: "Local",
+      text: "Safe internal link.\n",
+    });
     expect(inRoot.map((file) => file.path.slice(root.length))).toEqual([
       "/config/CLAUDE.md",
       "/CLAUDE.md",
@@ -232,24 +245,6 @@ test("rule aliases are loaded once across imports and discovery, and agy's own f
       `${cwd}/agy-import.md`,
       `${rules}/b-rule.md`,
       `${rules}/c-dir/linked.md`,
-    ]);
-  });
-});
-
-test("symlinked project memory and the rules root must stay inside their folder", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo`;
-    await Promise.all([
-      Bun.write(`${root}/secret.token`, "SUPER_SECRET_HOST_TOKEN\n"),
-      Bun.write(`${root}/outside.md`, "OUTSIDE_SECRET_NOTE\n"),
-      Bun.write(`${cwd}/internal.md`, "Safe internal link.\n"),
-      Bun.write(`${root}/outside/hidden.md`, "Outside the session."),
-    ]);
-    await Bun.$`mkdir -p ${cwd}/.claude && ln -s ${root}/secret.token ${cwd}/CLAUDE.md && ln -s ${root}/outside.md ${cwd}/.claude/CLAUDE.md && ln -s internal.md ${cwd}/CLAUDE.local.md`.quiet();
-    await Bun.$`ln -s ${root}/outside ${cwd}/.claude/rules`.quiet();
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root))).toEqual([
-      { path: `${cwd}/CLAUDE.local.md`, type: "Local", text: "Safe internal link.\n" },
     ]);
   });
 });
