@@ -205,6 +205,18 @@ test("resolving a scoped harness's environment reads as much for 48 threads a pr
   expect(threaded.reads).toBeLessThan(lean.reads + READ_SLACK);
 });
 
+test("resolving a harness's environment looks at its processes once, as confirming the answer does", async () => {
+  const observer = await writtenSeat(harnessTree(FEW_THREADS));
+  const resolving = measured(() => environmentOf(observer));
+  const resolved = resolving.answer;
+  if (resolved.kind !== "resolved") {
+    throw new Error("the harness's environment was not resolved");
+  }
+  const confirming = measured(() => resolved.isCurrent());
+  expect(confirming.answer).toBe(true);
+  expect(resolving.reads).toBeLessThan(confirming.reads + READ_SLACK);
+});
+
 test("an idle seat with no record costs one ownership lookup for its program and transcript together", async () => {
   const observer = await writtenSeat([{ pid: LEADER, parent: 1, threads: FEW_THREADS, group: SCOPE }]);
   expect(configDirOf(environmentOf(observer))).toBe(CONFIG_DIR);

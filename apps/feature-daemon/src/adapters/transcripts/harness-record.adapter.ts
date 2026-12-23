@@ -77,6 +77,8 @@ export function recordedTranscriptOf(
     readonly layout: ProcessRecordsLayout;
     readonly lookup: TranscriptLookup;
     readonly process: SeatProcess;
+    /** Whether the layout is still the one the process uses, asked before a session it did not store is recorded. */
+    isCurrent(): boolean;
   },
 ): string | undefined {
   const { layout, lookup, process } = query;
@@ -101,11 +103,13 @@ export function recordedTranscriptOf(
     stored: lookup.sessionId,
   };
   state.recordedSessions.set(seat, recorded);
-  // The comparison with the stored session alone gates the hand-over, on every look: a record that names a session
+  // The comparison with the stored session gates the hand-over, on every look: a record that names a session
   // the declaration does not is handed over whenever it is read, so a re-declare that lands after the record first
   // spoke is overridden on the next look, as a re-declare before it is. Once recorded, the stored session is the
   // record's and the comparison stops; while recording is refused the doc lets the next look try again.
-  if (found.sessionId !== lookup.sessionId) {
+  // A layout that is no longer the process's puts it off to the next look too: the record names this very process, so
+  // its session is kept and answered, and the caller asks once more before it uses the path.
+  if (found.sessionId !== lookup.sessionId && query.isCurrent()) {
     tellRecordedSession(state, seat, recorded);
   }
   return found.path;
