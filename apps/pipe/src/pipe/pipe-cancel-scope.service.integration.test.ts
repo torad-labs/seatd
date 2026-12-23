@@ -100,7 +100,7 @@ for (const variant of [
 }
 
 test("direct agy advertises a cancel scope despite Codex listed first and drops it and translator flags on return", async () => {
-  const args = ["--agy", "--agy-reads=off", `--stands-in-for=${PROGRAM}`, ...ARGS];
+  const args = ["--agy", "--extra-settings=/project/one.json", `--stands-in-for=${PROGRAM}`, ...ARGS];
   await inScene(
     { pipeSpawn: switchPlan(TRANSLATOR, args, { modelSwitches: [CODEX_SWITCH, AGY_SWITCH] }), pipeInput: [] },
     async ({ daemon, host, deps }) => {

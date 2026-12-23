@@ -217,7 +217,7 @@ function createWakeupWatchPort(agy: AgyState, options?: WakeupWatchOptions): Wak
   }
   return {
     watch: (input: WatchInput): WakeupWatcher => {
-      if (!agy.canRead || input.agySessionId.length === 0) {
+      if (input.agySessionId.length === 0) {
         return NOOP_WATCHER;
       }
       const state: WakeupWatchState = {

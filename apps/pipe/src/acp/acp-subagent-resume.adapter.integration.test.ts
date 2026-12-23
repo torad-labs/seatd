@@ -62,7 +62,7 @@ function progressOf(emitted: readonly JsonRecord[], summary: string): readonly J
 }
 
 function portOver(home: string): ReturnType<typeof createSubagentWatchPort> {
-  return createSubagentWatchPort(createTranslatorAgyState(home, "session"), { pollMs: POLL_MS });
+  return createSubagentWatchPort(createTranslatorAgyState(home), { pollMs: POLL_MS });
 }
 
 test("a conversation begun here draws the transcript its spawn's prompt matches, with no name given", async () => {

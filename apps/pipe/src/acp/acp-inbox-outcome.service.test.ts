@@ -47,12 +47,12 @@ async function close(world: SteerWorld): Promise<void> {
   await world.running;
 }
 
-test("an inbox message queued when turn steering is disabled starts its own turn after turn end and enters on read", async () => {
+test("an inbox message sent for later starts its own turn after the running one and enters on read", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: false, replySettleMs: REPLY_SETTLE_MS });
-  submit(world, A);
+  const world = await startTurn(agy, { firstPrompt, replySettleMs: REPLY_SETTLE_MS });
+  submit(world, A, { priority: "later" });
   await emitReply(world, "Finishing first turn.");
   firstPrompt.resolve(END);
   await waitUntil(() => promptCalls(agy).length === SECOND, "queued inbox message started its own turn");
@@ -69,8 +69,8 @@ test("an inbox message its line says no person wrote is recorded as Claude Code 
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: false, replySettleMs: REPLY_SETTLE_MS });
-  submit(world, A, { isSynthetic: true });
+  const world = await startTurn(agy, { firstPrompt, replySettleMs: REPLY_SETTLE_MS });
+  submit(world, A, { isSynthetic: true, priority: "later" });
   await emitReply(world, "Finishing first turn.");
   firstPrompt.resolve(END);
   await waitUntil(() => promptCalls(agy).length === SECOND, "the program's message started its own turn");
@@ -122,7 +122,7 @@ async function idleInbox(): Promise<{
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const submitted = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => submitted.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   firstPrompt.resolve(END);
   await waitUntil(() => desktopHasEnded(world));
   submit(world, A);

@@ -69,7 +69,6 @@ async function endFirstTurnAtReply(options: {
   });
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     ...(options.unsolicitedIdleMs !== undefined && { unsolicitedIdleMs: options.unsolicitedIdleMs }),
   });
   sendSuiteToBackground(world);
@@ -142,7 +141,7 @@ test("a new message closes agy's own open call once; its late result and reply c
 test("a late chunk starting on a word-boundary space matches the drawn tail and opens no second turn", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
   agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " The suite" } }));
   await waitUntil(() => wasDrawn(world, " The suite"));
@@ -203,7 +202,7 @@ async function runParallelCalls(
   agy: FakeAgy,
   firstPrompt: PromiseWithResolvers<AgentAnswer>,
 ): Promise<SteerWorld> {
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   for (const [toolCallId, title, kind] of PARALLEL_CALLS) {
     agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId, title, kind }));
   }

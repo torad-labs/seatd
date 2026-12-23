@@ -184,19 +184,12 @@ async function readConfig(
   if (outside !== undefined) {
     return textOf(outside);
   }
-  // An override inside the tree is allowed only for the designated config and only in session mode.
+  // An override inside the tree is allowed only for the designated config.
   const permitted = await files.path(MCP_CONFIG);
   if (permitted !== undefined && (await options.resolvePath(overridePath)) === permitted) {
     return textOf(permitted);
   }
   return undefined;
-}
-
-function sessionFilesOf(live: Files, canRead: boolean): Files {
-  if (canRead) {
-    return live;
-  }
-  return { path: () => Promise.resolve(undefined), isAgyPath: live.isAgyPath };
 }
 
 async function watchTranscript(
@@ -239,11 +232,8 @@ function transcriptOf(fileName: string, files: Files, options: StateOptions): Tr
 }
 
 function createAgyState(options: StateOptions): AgyState {
-  const live = filesOf(options.home, options.resolvePath);
-  const canRead = options.mode === "session" && Boolean(options.home);
-  const files = sessionFilesOf(live, canRead);
+  const files = filesOf(options.home, options.resolvePath);
   return {
-    canRead,
     ...transcriptOf(TRANSCRIPT_NAME, files, options),
     whole: transcriptOf(FULL_TRANSCRIPT_NAME, files, options),
     async readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined> {
@@ -265,7 +255,7 @@ function createAgyState(options: StateOptions): AgyState {
         return { path, text };
       }
     },
-    resolveOutside: (path: string): Promise<string | undefined> => resolveOutside(live, options, path),
+    resolveOutside: (path: string): Promise<string | undefined> => resolveOutside(files, options, path),
   };
 }
 

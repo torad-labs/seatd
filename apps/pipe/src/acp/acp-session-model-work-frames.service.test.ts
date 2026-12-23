@@ -7,9 +7,10 @@ import { wireObject } from "./acp-json.policy.ts";
 import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
 
 /*
- * Focused classification tests for `isAgentWorkFrame`: agent-originated work frames (`tool_progress`, `tool_use_summary` and
- * agent-work `control_request` subtypes among them) count as work; translator-originated frames (token refreshes, hook/UI control requests, disconnect warnings, unread notices,
- * session state, echoes, results) do not.
+ * Focused classification tests for `isAgentWorkFrame`: agent-originated work frames (`tool_progress`,
+ * `tool_use_summary` and agent-work `control_request` subtypes among them) count as work; translator-originated
+ * frames (token refreshes, hook/UI control requests, disconnect warnings, unread notices, session state, echoes,
+ * results) do not.
  */
 
 function controlRequest(id: string, subtype: string): JsonRecord {

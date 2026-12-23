@@ -59,7 +59,7 @@ async function peerSteer(): Promise<{
 }> {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   pushPeer(world, "t-1", "First peer");
   await waitUntil(() => promptCalls(agy).length === SECOND);
   return { world, firstPrompt };

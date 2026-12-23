@@ -33,10 +33,11 @@ import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 /*
  * A command whose turn ends over its open call before `agy` named its task, by an interrupt or by itself, takes by
  * its call's id only what the id held as the turn ended. `agy` may use the id again once the turn is over: its hook
- * then records the next use's launch under that id, and nothing recorded says which use a launch found there is of. So a launch first read under the id after the turn's end is never that
- * command's, on its connection, after its `agy` is lost or in the session that resumes it; and a command whose own
- * launch was recorded when its turn ended is still stopped as itself. Through the real sessions, drawers, hook,
- * shims, folders, leases and real shells: no command but the one a Stop is of is ever signalled.
+ * then records the next use's launch under that id, and nothing recorded says which use a launch found there is of.
+ * So a launch first read under the id after the turn's end is never that command's, on its connection, after its
+ * `agy` is lost or in the session that resumes it; and a command whose own launch was recorded when its turn ended is
+ * still stopped as itself. Through the real sessions, drawers, hook, shims, folders, leases and real shells: no
+ * command but the one a Stop is of is ever signalled.
  */
 
 afterAll(endOwned);
@@ -59,7 +60,10 @@ const TURN_ENDS = [
 /** Each way the turn ends, with the row in each place Desktop may ask about it. */
 const CASES = TURN_ENDS.flatMap((turn) => ROW_STATES.map((state) => ({ ...turn, state })));
 
-/** `agy` uses the call's id again in the next turn: its hook is asked at that use's own step, and a real shell runs it. */
+/**
+ * `agy` uses the call's id again in the next turn: its hook is asked at that use's own step, and a real shell runs
+ * it.
+ */
 async function nextUseLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
   const witness = witnessOf(scene);
   await scene.begin("go on");

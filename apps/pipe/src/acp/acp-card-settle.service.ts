@@ -164,7 +164,7 @@ function isTypedByHuman(line: JsonRecord): boolean {
   );
 }
 
-function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boolean {
+function canHumanAnswerOpenCard(line: JsonRecord): boolean {
   if (!isTypedByHuman(line)) {
     return false;
   }
@@ -172,7 +172,7 @@ function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boole
   if (priority === "now") {
     return true;
   }
-  return (priority === undefined || priority === "next") && state.deps.canSteerTurns === true;
+  return priority === undefined || priority === "next";
 }
 
 /**
@@ -181,7 +181,7 @@ function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boole
  * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
  */
 function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void {
-  if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
+  if (!canHumanAnswerOpenCard(line) || state.pendingPermissions.size === 0) {
     return;
   }
   for (const questionId of [...state.pendingPermissions.keys()]) {

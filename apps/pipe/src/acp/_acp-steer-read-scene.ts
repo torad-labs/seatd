@@ -188,7 +188,6 @@ function sceneDeps(
         awaited.run();
       }
     },
-    canSteerTurns: true,
     startAgy: (...args: Parameters<AcpSessionDeps["startAgy"]>): ReturnType<AcpSessionDeps["startAgy"]> => {
       starts += 1;
       const next = agys[starts - 1];

@@ -187,7 +187,9 @@ async function keepConversation(root: string, how: Reopening): Promise<void> {
   }
 }
 
-/** How the turn of the second bridge ends: answered, failed with its message unread, or killed before `agy` reads it. */
+/**
+ * How the turn of the second bridge ends: answered, failed with its message unread, or killed before `agy` reads it.
+ */
 type TurnEnd = "answered" | "failed" | "killed";
 
 const PLANS: Readonly<Record<TurnEnd, FakeAgyPlan>> = {

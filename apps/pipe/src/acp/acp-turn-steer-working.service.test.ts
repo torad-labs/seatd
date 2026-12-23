@@ -22,7 +22,7 @@ test("a message sent while a command runs reaches agy at once and is shown after
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const end: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
   const agy = createSteerableAgy(firstPrompt, () => end);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   agy.emit(
     updateOf({
       sessionUpdate: "tool_call",

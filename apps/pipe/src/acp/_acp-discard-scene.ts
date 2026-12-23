@@ -147,7 +147,6 @@ async function startWorld(retryWaitMs?: number): Promise<SteerWorld> {
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   return await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: REPLY_SETTLE_MS,
     unsolicitedIdleMs: QUIET_MS,
     ...(retryWaitMs !== undefined && { retryWaitMs }),
@@ -202,7 +201,6 @@ async function startWaitingToSend(retryWaitMs: number): Promise<WaitingToSend> {
         },
       };
     },
-    canSteerTurns: true,
     replySettleMs: REPLY_SETTLE_MS,
     retryWaitMs,
   };

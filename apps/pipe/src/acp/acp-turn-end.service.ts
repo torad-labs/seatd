@@ -38,14 +38,14 @@ function awaitsRead(steer: TurnSteerState): boolean {
 
 /**
  * True when `agy`'s reply may end the turn: `agy` has read every prompt the turn waits on, no permission or question
- * card is open, and `agy` can take a fresh message if the Desktop turn closes while `agy` holds the current prompt open. Open calls are not asked about: by `agy`'s own loop none runs in the foreground once it replied.
+ * card is open, and `agy` can take a fresh message if the Desktop turn closes while `agy` holds the current prompt
+ * open. Open calls are not asked about: by `agy`'s own loop none runs in the foreground once it replied.
  */
 function isReplyReadyToEnd(state: AcpSessionState): boolean {
   const { steer } = state;
   return (
     state.isTurnRunning &&
     !awaitsRead(steer) &&
-    state.deps.canSteerTurns === true &&
     steer.replied !== undefined &&
     state.pendingPermissions.size === 0
   );

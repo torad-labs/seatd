@@ -81,7 +81,9 @@ function allowAskResponse(requestId: string, naming: JsonRecord = {}): JsonRecor
   };
 }
 
-/** A session at the question `agy` asks in its first turn: the request Desktop was sent, and the pieces to answer it. */
+/**
+ * A session at the question `agy` asks in its first turn: the request Desktop was sent, and the pieces to answer it.
+ */
 async function askedSession(args: readonly string[] = []): Promise<{
   readonly agy: FakeAgy;
   readonly turn: PromiseWithResolvers<AgentAnswer>;
@@ -95,7 +97,7 @@ async function askedSession(args: readonly string[] = []): Promise<{
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon", ...args], agy });
   const { emitted } = harness;
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, canSteerTurns: true }, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Design the hero" } });

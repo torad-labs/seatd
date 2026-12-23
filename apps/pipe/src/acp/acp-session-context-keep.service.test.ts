@@ -25,7 +25,10 @@ const USAGE_OUTPUT_TOKENS = 10;
 /** How long the transcript read takes to find the step, longer than the answer takes without waiting for it. */
 const READ_MS = 30;
 
-/** One `agy` process, which starts the conversation `agySessionId`; each prompt reports `contextUsed` when it is given. */
+/**
+ * One `agy` process, which starts the conversation `agySessionId`; each prompt reports `contextUsed` when it is
+ * given.
+ */
 function conversationAgy(options: { readonly agySessionId: string; readonly contextUsed?: number }): FakeAgy {
   return createFakeAgy((method, _params, self) => {
     if (method === "reopen") {

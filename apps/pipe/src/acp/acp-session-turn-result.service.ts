@@ -56,8 +56,7 @@ async function resolveTurnUsage(
 
 /**
  * How a person's turn that `agy` answered with `answer` ended, for the interaction trace. Only `agy`'s own `end_turn`,
- * or the reply its transcript recorded ending the turn (`turnAnswer`), is a success; a stop is an interruption, and
- * any other stop reason leaves the turn's work incomplete.
+ * or the reply its transcript recorded ending the turn (`turnAnswer`), is a success; a stop is an interruption.
  */
 function turnOutcomeOf(answer: AgentAnswer): Pick<TurnEnding, "outcome" | "stopReason"> {
   if (answer.kind === "ended") {
@@ -67,13 +66,9 @@ function turnOutcomeOf(answer: AgentAnswer): Pick<TurnEnding, "outcome" | "stopR
     return { outcome: "failed", stopReason: undefined };
   }
   const stopReason = stopReasonOf(answer.result);
-  let outcome: TurnOutcome = "incomplete";
+  let outcome: TurnOutcome = "interrupted";
   if (stopReason === "end_turn") {
     outcome = "succeeded";
-  } else if (stopReason === "cancelled") {
-    outcome = "interrupted";
-  } else if (stopReason === "refusal") {
-    outcome = "failed";
   }
   return { outcome, stopReason };
 }

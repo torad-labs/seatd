@@ -4,7 +4,7 @@ import type { JsonRecord } from "../../acp/acp.types.ts";
 import { contextSizeOf } from "../../acp/acp-context-usage.policy.ts";
 import { toolResultTextOf, usageOfSessionUpdate } from "../../acp/acp-control.policy.ts";
 import { recordField, stringField } from "../../acp/acp-json.policy.ts";
-import { sessionNoticeOf } from "../../acp/acp-notifications.policy.ts";
+import { sessionFieldsOf } from "../../acp/acp-notifications.policy.ts";
 import { ClaudeSessionFacts } from "../claude-session-facts.service.ts";
 import type { Session } from "./rpc-session.service.ts";
 
@@ -33,8 +33,9 @@ class AcpObservations {
         this.host.usage(contextSizeOf(usage), "snapshot", "usage_update");
       }
     }
-    if (kind === "plan" || kind === "current_mode_update" || kind === "config_option_update") {
-      events.facts.push(...this.session.system(sessionNoticeOf(update) ?? {}, events.active?.turn));
+    const fields = sessionFieldsOf(update);
+    if (fields !== undefined) {
+      events.facts.push(...this.session.system(fields, events.active?.turn));
     }
     if (kind === "tool_call" || kind === "tool_call_update") {
       this.tool(update);

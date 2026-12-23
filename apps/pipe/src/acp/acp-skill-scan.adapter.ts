@@ -17,7 +17,7 @@ import type { LocalSkillItem } from "./acp-skills.types.ts";
 
 /*
  * Reads skill and command folders in sorted order (capped at 1,000 per root and 16 MiB total body bytes),
- * resolving real paths through the catalog's resolver so `--agy-reads=off` refuses links into `agy`'s tree.
+ * resolving real paths through the catalog's resolver, which refuses links into `agy`'s tree.
  */
 
 const COMMAND_SUFFIX = ".md";

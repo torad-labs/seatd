@@ -62,7 +62,7 @@ for (const scenario of cases) {
   test(`a tool permission card is open and ${scenario.name}`, async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(firstPrompt, () => END);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     await openPermissionCard(world);
 
     world.stdin.push({

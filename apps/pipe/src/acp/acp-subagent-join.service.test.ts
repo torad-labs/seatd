@@ -199,7 +199,8 @@ test("a spawn that failed unnamed while its acknowledgement waited does not leav
   acknowledge(scene, SUB_A, STEP);
   expect(scene.watch.boundId("sub-b")).toBeUndefined();
 
-  // agy ends the first spawn on its stream and names no conversation: its row's end says nothing of the acknowledgement.
+  // agy ends the first spawn on its stream and names no conversation: its row's end says nothing of the
+  // acknowledgement.
   endByDriver(scene, "sub-a", "failed");
   expect(endsOf(scene, "sub-a")).toEqual(["failed"]);
   expect(scene.watch.boundId("sub-b")).toBeUndefined();
@@ -209,7 +210,8 @@ test("a spawn that failed unnamed while its acknowledgement waited does not leav
   expect(listed(scene)).toEqual([rowB]);
   expect(stoppable(scene, rowB)).toBeUndefined();
 
-  // The second acknowledgement is one of each, with no one pairing: the row is settled only by the name its own call gives.
+  // The second acknowledgement is one of each, with no one pairing: the row is settled only by the name its own call
+  // gives.
   acknowledge(scene, SUB_B, STEP + 1);
   expect(scene.watch.boundId("sub-b")).toBeUndefined();
   expect(report(scene, SUB_B)).toBe(false);

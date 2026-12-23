@@ -152,7 +152,7 @@ async function unanswered(
     wakeupWatch: wakeup.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, canSteerTurns: true }, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Continue please" } });
   await waitUntil(() => answers.length === 1, "the prompt that hands the message over");

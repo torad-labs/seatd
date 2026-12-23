@@ -129,17 +129,11 @@ test("cancel_async_message keeps queued inbox entry when withdrawal persistence 
     type: "user",
     uuid: "u-inbox",
     seatdInbox: true,
+    priority: "later",
     message: { role: "user", content: "Keep me" },
   });
-  stdin.push(
-    controlLine(
-      "cancel-fail",
-      wireObject([
-        ["subtype", "cancel_async_message"],
-        ["message_uuid", "u-inbox"],
-      ]),
-    ),
-  );
+  const cancel = { subtype: "cancel_async_message", ...wireObject([["message_uuid", "u-inbox"]]) };
+  stdin.push(controlLine("cancel-fail", cancel));
   await waitUntil(() => findControlReply(harness.emitted, "cancel-fail") !== undefined);
   firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();

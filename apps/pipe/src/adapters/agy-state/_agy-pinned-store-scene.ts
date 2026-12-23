@@ -115,7 +115,6 @@ function rowsOf(path: string): readonly Uint8Array[] {
 /** The originals a run hands over to be kept, in order, as they came. */
 function keptBy(originals: Uint8Array[]): UnpinOptions {
   return {
-    reads: "session",
     keepOriginal: (original: Uint8Array): KeptOriginal => {
       originals.push(Uint8Array.from(original));
       return { kind: "saved" };

@@ -32,14 +32,13 @@ function holdsLaterMessages(action: Extract<QueuedAction, { readonly kind: "cont
  * nor past a request that keeps its order with the messages after it.
  */
 function steerableHead(state: AcpSessionState): QueuedUserAction | undefined {
-  const canSteer =
-    state.deps.canSteerTurns === true &&
+  const canJoin =
     state.isTurnRunning &&
     !state.isClosed &&
     state.pendingPermissions.size === 0 &&
     state.steer.activePrompt?.isAnswered === false &&
     state.steer.replied !== undefined;
-  if (!canSteer) {
+  if (!canJoin) {
     return undefined;
   }
   for (const action of state.queuedActions) {
@@ -56,8 +55,8 @@ function steerableHead(state: AcpSessionState): QueuedUserAction | undefined {
 
 /**
  * What a queued action means for steering the messages from it on: `steer` it now, `hold` it and everything after
- * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, one waiting to be given
- * again, or one whose hooks have not admitted it yet).
+ * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, one waiting to be
+ * given again, or one whose hooks have not admitted it yet).
  */
 function steerVerdictOf(state: AcpSessionState, action: QueuedAction): "steer" | "hold" | "pass" {
   if (action.kind === "control") {

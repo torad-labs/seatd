@@ -46,7 +46,6 @@ test("a held reply settles once despite a late tail, freeing the next message to
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: FAST_REPLY_SETTLE_MS,
   });
 
@@ -92,7 +91,6 @@ test("a tool call and a thought agy streams after its reply put the turn's end o
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: LONG_REPLY_SETTLE_MS,
     turnTimer,
   });
@@ -129,7 +127,6 @@ test("a timer agy sets before its reply does not hold the turn open: the reply e
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: LONG_REPLY_SETTLE_MS,
   });
 
@@ -210,7 +207,6 @@ test("Desktop gets its next turn while an agy cron is still scheduled", async ()
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: FAST_REPLY_SETTLE_MS,
   });
   try {

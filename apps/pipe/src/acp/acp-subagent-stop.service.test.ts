@@ -261,12 +261,12 @@ test("a subagent whose conversation search gave up is still running: its watcher
   await end();
 });
 
-const READS_OFF_TIMEOUT_MS = 100;
+const SEARCH_TIMEOUT_MS = 100;
 
-test("with reads off, a stop for a subagent no one names is answered once as not made, though nothing can look for it", async () => {
-  // The real port over an agy whose files are not read: its watcher can find nothing, and no spawn result names one.
-  const reader = createTranslatorAgyState(undefined, "off");
-  const port = createSubagentWatchPort(reader, { discoveryTimeoutMs: READS_OFF_TIMEOUT_MS });
+test("where no agy file can be found, a stop for a subagent no one names is answered once as not made, though nothing can look for it", async () => {
+  // The real port over an agy with no home: its watcher can find nothing, and no spawn result names one.
+  const reader = createTranslatorAgyState(undefined);
+  const port = createSubagentWatchPort(reader, { discoveryTimeoutMs: SEARCH_TIMEOUT_MS });
   const { harness, cancels, end } = await earlyStop({ isAnswered: false }, port);
   await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined, "the stop's answer");
   await end();

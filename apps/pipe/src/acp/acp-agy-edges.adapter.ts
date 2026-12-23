@@ -11,7 +11,7 @@ import { readClaudeMemory } from "./acp-memory.adapter.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 
-/** What only the default `agy` has: its transcripts, MCP catalog and rule files, the gateway's models, steering. */
+/** What the session reads of `agy`'s own files: its transcripts, MCP catalog, rule files and wake-ups. */
 function agyEdgesOf(options: {
   readonly cwd: string;
   readonly agy: AgyState;
@@ -19,26 +19,19 @@ function agyEdgesOf(options: {
   readonly canSeeWrites?: boolean;
 }): Partial<AcpSessionDeps> {
   const { cwd, agy, configDir, canSeeWrites } = options;
-  let catalog: Pick<AcpSessionDeps, "readAgyCatalog"> = {};
-  if (agy.canRead) {
-    catalog = {
-      readAgyCatalog: (
-        names: readonly string[],
-        reading?: { readonly isDescribed: boolean },
-      ): Promise<readonly AgyCatalogServer[]> => readAgyCatalog(agy, names, reading),
-    };
-  }
   return {
     readAgyUsage: (id: string): Promise<TurnUsage | undefined> => readAgyTranscriptUsage(agy, id),
     readAgyTranscriptHead: (id: string): Promise<AgyTranscriptHead | undefined> =>
       readAgyTranscriptHead(agy, id),
-    ...catalog,
+    readAgyCatalog: (
+      names: readonly string[],
+      reading?: { readonly isDescribed: boolean },
+    ): Promise<readonly AgyCatalogServer[]> => readAgyCatalog(agy, names, reading),
     readAgyRuleFiles: (): Promise<readonly MemoryFileText[]> => readAgyRuleFiles(agy, cwd),
     readClaudeMemory: (): Promise<readonly MemoryFileText[]> =>
-      readClaudeMemory({ cwd, configDir, home: Bun.env.HOME, agy }),
+      readClaudeMemory({ cwd, configDir, home: Bun.env.HOME }),
     subagentWatch: createSubagentWatchPort(agy, { canSeeWrites: canSeeWrites === true }),
     wakeupWatch: createWakeupWatchPort(agy),
-    canSteerTurns: true,
   };
 }
 

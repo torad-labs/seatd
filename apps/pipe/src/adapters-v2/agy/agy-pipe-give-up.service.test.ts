@@ -5,8 +5,8 @@ import { leftRunning, over, settled } from "./_agy-pipe-records.ts";
 import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
 
 /*
- * `agy` gives a turn up, as when its backend stays unreachable: it says why on its pipe, says beside it whether the same
- * may work later, and its process ends (agy 1.6.3).
+ * `agy` gives a turn up, as when its backend stays unreachable: it says why on its pipe, says beside it whether the
+ * same may work later, and its process ends (agy 1.6.3).
  */
 
 const WHY = "There was a network issue connecting to the server, please try again.";

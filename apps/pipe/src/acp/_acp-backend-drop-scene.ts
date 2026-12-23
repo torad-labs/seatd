@@ -127,7 +127,6 @@ async function startSession(options: SceneOptions = {}): Promise<Scene> {
   const facts: SessionFact[] = [];
   const deps = {
     ...harness.deps,
-    canSteerTurns: true,
     hooks: options.hooks,
     turnTimer: clock,
     observeInteraction: (fact: SessionFact): void => {

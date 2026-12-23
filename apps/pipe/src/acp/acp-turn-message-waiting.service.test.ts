@@ -44,7 +44,6 @@ async function steeredTurn(second: PromiseWithResolvers<AgentAnswer>): Promise<{
   });
   const world = await startTurn(agy, {
     firstPrompt: first,
-    canSteerTurns: true,
     replySettleMs: NEVER_SETTLES_MS,
   });
   return { world, first };

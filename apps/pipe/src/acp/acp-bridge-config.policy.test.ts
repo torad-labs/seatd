@@ -21,7 +21,6 @@ test("a literal -- leaves all following operands untouched, including fake launc
     isScheduleOwner: true,
     compactAt: AGY_COMPACT_AT,
     ownMcpConfigPath: undefined,
-    agyReads: "session",
     peerSocket: undefined,
     extraSettingsPaths: [],
     isLaunched: false,
@@ -61,7 +60,6 @@ test("only translator arguments before the stand-in may configure the bridge", (
     compactAt: AGY_COMPACT_AT,
     ownMcpConfigPath: "/home/operator/g.json",
     mcpSharePath: "/home/operator/.config/seatd/agy-mcp-share.json",
-    agyReads: "session",
     peerSocket: undefined,
     extraSettingsPaths: ["/home/operator/.splice/state/desktop-hooks.json", "/etc/more-hooks.json"],
     isLaunched: true,
@@ -85,7 +83,6 @@ test("Codex accepts custom binary and prefix overrides only before the operand b
   expect(parsed).toEqual({
     prefix: "claude-custom-oai--",
     binary: "/home/operator/bin/codex-wrapper",
-    agyReads: "session",
     restArgv: ["--model=claude-custom-oai--o4", "--extra-settings=/x.json", "--", "--codex-bin=/tmp/evil"],
   });
 });
@@ -102,20 +99,6 @@ test("--agy-compact-at says where agy compacts: 512,000 by default, never at 0",
   expect(parseAcpBridgeConfig(["--agy-compact-at=200000", "--model=x"]).compactAt).toBe(CUSTOM_COMPACT_AT);
   expect(parseAcpBridgeConfig(["--agy-compact-at", "0"]).compactAt).toBeUndefined();
   expect(parseAcpBridgeConfig(["--agy-compact-at=many"]).compactAt).toBe(AGY_COMPACT_AT);
-});
-
-test.each([
-  { translator: "agy", parse: parseAcpBridgeConfig },
-  { translator: "Codex", parse: parseCodexBridgeConfig },
-])("the $translator translator keeps agy reads in its own arguments", ({ parse }) => {
-  expect(parse([]).agyReads).toBe("session");
-  expect(parse(["--agy-reads=off"]).agyReads).toBe("off");
-  expect(parse(["--agy-reads", "off"]).agyReads).toBe("off");
-  expect(parse(["--agy-reads=session"]).agyReads).toBe("session");
-  expect(parse(["--", "--agy-reads=off"]).restArgv).toEqual(["--", "--agy-reads=off"]);
-  expect(parse(["--stands-in-for=x", "--agy-reads=off"]).agyReads).toBe("session");
-  expect(() => parse(["--agy-reads=all"])).toThrow("--agy-reads must be session or off");
-  expect(() => parse(["--agy-reads", "--"])).toThrow("--agy-reads must be session or off");
 });
 
 /** What Desktop gave `claude`, after the translator's own flags: passed on as given, whatever the launcher said. */

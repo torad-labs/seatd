@@ -1,5 +1,5 @@
 import type { TranscriptRange, TranscriptSlice, TranscriptStat } from "./agy-file.adapter.ts";
-import type { AgyReadMode, AgyRuleName } from "./agy-paths.policy.ts";
+import type { AgyRuleName } from "./agy-paths.policy.ts";
 
 type ResolvePath = (path: string) => Promise<string | undefined>;
 
@@ -19,7 +19,6 @@ interface WatchFileOptions extends WatchTranscriptOptions {
 
 interface StateOptions {
   readonly home: string | undefined;
-  readonly mode: AgyReadMode;
   readonly resolvePath: ResolvePath;
   statFile(path: string): TranscriptStat | undefined;
   watchFile(options: WatchFileOptions): TranscriptWatch | undefined;
@@ -49,7 +48,6 @@ interface TranscriptSource {
 }
 
 interface AgyState extends TranscriptSource {
-  readonly canRead: boolean;
   /** The transcript that shortens nothing, which `agy` writes right after the other. */
   readonly whole: TranscriptSource;
   readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined>;

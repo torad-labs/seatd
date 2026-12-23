@@ -141,7 +141,6 @@ test("a second reply arriving in two chunks keeps the same end_turn stop_reason 
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_WAIT_MS,
     turnTimer,
   });
@@ -170,7 +169,6 @@ test("trailing whitespace on the first streamed reply still separates a subseque
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_WAIT_MS,
     turnTimer,
   });

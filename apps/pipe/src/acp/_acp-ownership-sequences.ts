@@ -136,7 +136,10 @@ interface Named {
   readonly origin?: FolderOrigin;
 }
 
-/** `agy` uses call `b`'s id again after `by` ended its turn. One Desktop interrupted runs nothing until the next prompt. */
+/**
+ * `agy` uses call `b`'s id again after `by` ended its turn. One Desktop interrupted runs nothing until the next
+ * prompt.
+ */
 function usedAgainAfter(by: TurnEnd): readonly ModelOp[] {
   if (by === "cancel") {
     return [PROMPT, witnessed("b", LAST_STEP)];

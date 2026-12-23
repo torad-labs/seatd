@@ -37,7 +37,9 @@ interface WakeupState {
   userTurnText: string;
   hasUserTurnTextOutput: boolean;
   ownStepText: string;
-  /** All the driver told in the turn `agy` began on its own, across its steps, and what its recorded reply began with. */
+  /**
+   * All the driver told in the turn `agy` began on its own, across its steps, and what its recorded reply began with.
+   */
   ownTurnText: string;
   /** A prompt was read after this turn's call began and before its first word. */
   hasReadBeforeOwnText?: boolean;
@@ -58,9 +60,11 @@ interface WakeupState {
    */
   turnStepText: string;
   readonly openOwnTools: Map<string, OpenTool>;
-  /** Whether a step of this session's transcript was ever read (none watched, `--agy-reads=off`, a store elsewhere). */
+  /** Whether a step of this session's transcript was ever read (none watched, a store elsewhere). */
   hasReadTranscript: boolean;
-  /** Whether Desktop was told that `agy`'s own work is shown only from its pipe, no transcript step having been read. */
+  /**
+   * Whether Desktop was told that `agy`'s own work is shown only from its pipe, no transcript step having been read.
+   */
   hasToldUnread: boolean;
   /** Cancels the wait that ends a turn of `agy`'s own when the driver falls quiet, or when `agy` does not try again. */
   idleTimer: (() => void) | undefined;

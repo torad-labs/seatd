@@ -6,8 +6,9 @@ import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 /*
  * A turn drawer on its own with subagents on it, for the tests of what a stop made of one does
  * (`acp-subagent-cancel.service.test.ts`) and of which row an acknowledgement is attributed to
- * (`acp-subagent-join.service.test.ts`). What `agy` says on its stream is given to the drawer as updates, what Desktop is
- * told is read from the frames it writes, and the watcher of each subagent's transcript is the fake at the edge.
+ * (`acp-subagent-join.service.test.ts`). What `agy` says on its stream is given to the drawer as updates, what
+ * Desktop is told is read from the frames it writes, and the watcher of each subagent's transcript is the fake at the
+ * edge.
  */
 
 const CLOCK = 1_700_000_000_000;

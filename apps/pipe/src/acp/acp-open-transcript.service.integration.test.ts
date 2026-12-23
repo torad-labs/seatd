@@ -73,7 +73,7 @@ async function resumeOver(
   const prompts: JsonRecord[] = [];
   const harness = createSessionHarness({ argv: [`--resume=${SESSION}`], agy: warmAgy(prompts) });
   const roots = {
-    agyState: createTranslatorAgyState(root, "session"),
+    agyState: createTranslatorAgyState(root),
     backupRoot: `${root}/state/transcript-backups`,
   };
   const deps = {

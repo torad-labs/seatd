@@ -112,7 +112,6 @@ async function startTurn(
   agy: FakeAgy,
   options: {
     readonly firstPrompt: PromiseWithResolvers<AgentAnswer>;
-    readonly canSteerTurns: boolean;
     log?(message: string): void;
     readonly subagentWatch?: SubagentWatchPort;
     readonly agyUsage?: TurnUsage;
@@ -138,7 +137,6 @@ async function startTurn(
   const stdin = createLineStream();
   const deps = {
     ...harness.deps,
-    canSteerTurns: options.canSteerTurns,
     ...(options.log !== undefined && { log: options.log }),
     ...(options.replySettleMs !== undefined && { replySettleMs: options.replySettleMs }),
     ...(options.retryWaitMs !== undefined && { retryWaitMs: options.retryWaitMs }),

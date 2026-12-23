@@ -9,9 +9,9 @@ import { bodyOfPrompt } from "./acp-prompt-read-match.policy.ts";
  * every message it was given before, and writes the read to its transcript as a step of its own, which the translator
  * watches. A read may be one `agy` cut short: it holds the start of the text and no closing mark. How much of a text
  * such a read keeps is not measured; the model's texts are short, and its cut read holds the whole text, unclosed, so a
- * cut read too short to tell two texts apart is not modelled. An `agy` whose turn is over holds nothing unread: one that
- * finished had read it all, though that read may reach the transcript only after the turn, so it is not written; one
- * that was stopped, failed or was lost has let go of what it had not read, which the session still has to give.
+ * cut read too short to tell two texts apart is not modelled. An `agy` whose turn is over holds nothing unread: one
+ * that finished had read it all, though that read may reach the transcript only after the turn, so it is not written;
+ * one that was stopped, failed or was lost has let go of what it had not read, which the session still has to give.
  */
 
 interface TakenPrompt {

@@ -1,11 +1,11 @@
-import type { AgyReadMode } from "../adapters/agy-state/agy-paths.policy.ts";
 import { MODEL_PREFIX } from "./acp-args.policy.ts";
 import { LAUNCHER_FLAGS, type LauncherSaid, launcherSaidOf } from "./acp-launcher-identity.policy.ts";
 import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 
 /*
- * Declarative bridge flags for `seatd-pipe --agy` and `seatd-pipe --codex`, passed via `pipeModelSwitches[].translatorArgs`
- * in `harness-profiles.json`, so how each harness is wired into Desktop changes without editing code.
+ * Declarative bridge flags for `seatd-pipe --agy` and `seatd-pipe --codex`, passed via
+ * `pipeModelSwitches[].translatorArgs` in `harness-profiles.json`, so how each harness is wired into Desktop changes
+ * without editing code.
  */
 
 const DEFAULT_AGY_BINARY = "agy";
@@ -20,7 +20,6 @@ const STANDS_IN_FOR = "--stands-in-for";
  */
 const DEFAULT_AGY_COMPACT_AT = 512_000;
 const WHOLE_TOKENS = /^\d+$/u;
-const AGY_READS = "--agy-reads";
 const EXTRA_SETTINGS = "--extra-settings";
 /** Where `agy` is, for a launcher that found it itself. */
 const AGY_BIN = "--agy-bin";
@@ -31,10 +30,9 @@ const WIRE = "--agy-wire";
  * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
  * flags are among them: one written bare was still given, and is read as said in no usable way, never as not said.
  */
-const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET, WIRE, ...LAUNCHER_FLAGS]);
+const WORD_FLAGS = new Set([PEER_SOCKET, WIRE, ...LAUNCHER_FLAGS]);
 
 const AGY_FLAGS = new Set([
-  AGY_READS,
   PEER_SOCKET,
   WIRE,
   AGY_BIN,
@@ -46,7 +44,7 @@ const AGY_FLAGS = new Set([
   ...LAUNCHER_FLAGS,
   EXTRA_SETTINGS,
 ]);
-const CODEX_FLAGS = new Set([AGY_READS, "--codex-bin", "--codex-prefix"]);
+const CODEX_FLAGS = new Set(["--codex-bin", "--codex-prefix"]);
 
 /** What the launcher that started the translator said of itself (`acp-launcher-identity.policy.ts`) is part of it. */
 interface AcpBridgeConfig extends Partial<LauncherSaid> {
@@ -60,7 +58,6 @@ interface AcpBridgeConfig extends Partial<LauncherSaid> {
   readonly compactAt: number | undefined;
   /** The agent's own MCP config, which it loads itself (`--agy-own-mcp-config`); its servers are listed too. */
   readonly ownMcpConfigPath: string | undefined;
-  readonly agyReads: AgyReadMode;
   /**
    * What a launcher said of the daemon holding this seat (`--peer-socket`), and `undefined` when none said anything.
    * `acp-peer-record.policy.ts` turns it into what the session record says of the socket this bridge serves.
@@ -81,7 +78,6 @@ interface AcpBridgeConfig extends Partial<LauncherSaid> {
 interface CodexBridgeConfig {
   readonly prefix: string;
   readonly binary: string;
-  readonly agyReads: AgyReadMode;
   readonly restArgv: readonly string[];
 }
 
@@ -185,17 +181,6 @@ function isRecordedBy(values: ReadonlyMap<string, readonly string[]>): boolean {
   return wires.at(-1) === "record";
 }
 
-function agyReadModeOf(values: ReadonlyMap<string, string[]>): AgyReadMode {
-  let mode: AgyReadMode = "session";
-  for (const value of values.get(AGY_READS) ?? []) {
-    if (value !== "session" && value !== "off") {
-      throw new Error("--agy-reads must be session or off");
-    }
-    mode = value;
-  }
-  return mode;
-}
-
 function compactAtOf(values: ReadonlyMap<string, string[]>): number | undefined {
   const raw = lastNonEmpty(values.get("--agy-compact-at"))?.trim();
   let tokens = DEFAULT_AGY_COMPACT_AT;
@@ -230,7 +215,6 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
     mcpSharePath: mcpSharePathOf(values, homeDir),
     compactAt: compactAtOf(values),
     ownMcpConfigPath,
-    agyReads: agyReadModeOf(values),
     peerSocket: peerSocketModeOf(values),
     ...(isRecordedBy(values) && { isRecorded: true }),
     extraSettingsPaths: (values.get(EXTRA_SETTINGS) ?? [])
@@ -249,7 +233,6 @@ function parseCodexBridgeConfig(argv: readonly string[], homeDir?: string | unde
   return {
     prefix: lastNonEmpty(values.get("--codex-prefix")) ?? DEFAULT_CODEX_PREFIX,
     binary: expandHomePath(rawBin, homeDir),
-    agyReads: agyReadModeOf(values),
     restArgv,
   };
 }

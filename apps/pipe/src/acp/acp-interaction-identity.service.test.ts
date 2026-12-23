@@ -25,9 +25,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * delivered (A) runs its own turn, in which `agy` asks a permission Desktop allows and gives a final answer split
  * across lines after a tool call, while a later message (B) waits for a turn of its own; `agy` then says something
  * nobody asked for, which is a turn of its own with no input; a message with no id of its own (N) is given one; and
- * when `agy` is lost before it answers a message (C), C runs again on a new `agy`, where an ask about a call of the same
- * id as the old one's is a new prompt, and nothing the lost one says late reaches it. Desktop is shown the same lines with
- * the trace observed or not.
+ * when `agy` is lost before it answers a message (C), C runs again on a new `agy`, where an ask about a call of the
+ * same id as the old one's is a new prompt, and nothing the lost one says late reaches it. Desktop is shown the same
+ * lines with the trace observed or not.
  */
 
 const A = "5eed0000-0000-4000-8000-0000000000a1";

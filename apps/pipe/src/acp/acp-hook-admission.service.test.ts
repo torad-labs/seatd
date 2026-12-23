@@ -9,7 +9,8 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
  * UserPromptSubmit on an `agy` session, ported from Splice's DesktopAcpHooksTest and DoorLogin: Splice's `/login`
  * hook (laid in `<state>/desktop-hooks.json`) answers `/login` with its block reason and the prompt never reaches
  * `agy`; a `/login` sent while a turn runs never mixes into that turn's answer; a hook's added context goes to `agy`
- * beside the prompt, never as the person's words; prompts reach `agy` in the order Desktop sent them; a peer message never runs the hook.
+ * beside the prompt, never as the person's words; prompts reach `agy` in the order Desktop sent them; a peer message
+ * never runs the hook.
  */
 
 const LOGIN_HOOK = "/state/splice-login-hook.sh";
@@ -114,8 +115,8 @@ test("a slow prompt hook keeps context with its prompt in submission order, drop
   });
   scene.stdin.push(INITIALIZE);
   scene.stdin.push(userLine("u-1", "first"));
-  scene.stdin.push(userLine("u-2", "second"));
-  scene.stdin.push(userLine("u-k", "sk-ant-123"));
+  scene.stdin.push(userLine("u-2", "second", { priority: "later" }));
+  scene.stdin.push(userLine("u-k", "sk-ant-123", { priority: "later" }));
   await waitUntil(() => scene.runs.length > 0);
   expect(promptTexts(scene.agy.calls)).toEqual([]);
   slow.resolve();
@@ -142,7 +143,6 @@ test("a prompt typed into a running turn stays queued until the turn ends and it
   const gate = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    canSteer: true,
     answers: {
       [LOGIN_HOOK]: (payload: JsonRecord) => {
         if (payload.prompt === "also check the tests") {

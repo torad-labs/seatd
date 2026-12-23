@@ -57,7 +57,6 @@ async function inboxTurn(readSettleMs?: number): Promise<InboxTurn> {
   const running = runAcpSession(
     {
       ...harness.deps,
-      canSteerTurns: true,
       ...(readSettleMs !== undefined && { readSettleMs }),
       observeInteraction: (fact: SessionFact): void => {
         if (fact.kind === "input") {

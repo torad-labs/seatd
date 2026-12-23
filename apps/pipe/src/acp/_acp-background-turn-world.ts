@@ -40,7 +40,7 @@ async function openTurn(replySettleMs: number = SHORT_SETTLE_MS): Promise<Turn> 
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer(MODEL_START_MS);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs, turnTimer });
+  const world = await startTurn(agy, { firstPrompt, replySettleMs, turnTimer });
   return { world, lines: transcriptLines() };
 }
 

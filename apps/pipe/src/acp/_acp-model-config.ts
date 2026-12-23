@@ -7,11 +7,11 @@ import { stringField } from "./acp-json.policy.ts";
 
 /*
  * What the session model's `agy` offers, and how it takes a model or an effort. Its roster offers two models, each with
- * the efforts it has. It opens on the model and effort asked for: a model it does not offer fails the open, and an effort
- * the model does not have leaves it at the usual one, in `agy`'s words (1.6.2). A change made while it runs holds from
- * its next message on, and is refused only while work runs in the background. It is not checked then: an effort the new
- * model does not have is said when the next turn begins, as an open says it. Each launch that is asked for neither runs
- * the roster's first model at its usual effort.
+ * the efforts it has. It opens on the model and effort asked for: a model it does not offer fails the open, and an
+ * effort the model does not have leaves it at the usual one, in `agy`'s words (1.6.2). A change made while it runs
+ * holds from its next message on, and is refused only while work runs in the background. It is not checked then: an
+ * effort the new model does not have is said when the next turn begins, as an open says it. Each launch that is asked
+ * for neither runs the roster's first model at its usual effort.
  */
 
 const PREFIX = "claude-antigravity--";

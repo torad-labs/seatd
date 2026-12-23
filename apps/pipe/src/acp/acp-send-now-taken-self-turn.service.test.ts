@@ -51,7 +51,6 @@ async function startOwnTurn(gates: Gates): Promise<HooksScene> {
   const wakeup = createFakeWakeupWatch();
   const scene = startHooksScene({
     settings: settingsOf([["UserPromptSubmit", [commandHook(PROMPT_HOOK)]]]),
-    canSteer: true,
     wakeupWatch: wakeup.port,
     answers: {
       [PROMPT_HOOK]: (payload: JsonRecord) => {

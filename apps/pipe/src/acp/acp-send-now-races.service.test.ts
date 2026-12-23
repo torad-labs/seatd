@@ -48,7 +48,7 @@ function inboxPrompt(uuid: string, priority: "next" | "now", content: string): J
 test("a message sent now waits for the stopped turn to end, though agy writes its reply before that", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
   world.stdin.push({
     type: "user",
@@ -80,7 +80,7 @@ for (const { name, answer } of [
   test(`peer messages agy had not read when its turn ${name} run after a message sent now, in the order they were sent`, async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(firstPrompt, () => END);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     for (const [uuid, content] of PEER_MESSAGES) {
       world.stdin.push({ type: "user", uuid, origin: PEER_ORIGIN, message: { role: "user", content } });
     }
@@ -120,7 +120,7 @@ async function interruptOpenCommand(): Promise<{
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "bash-1", ...OPEN_COMMAND }));
   await waitUntil(() => world.harness.emitted.some((line) => line.subtype === "task_started"));
   world.stdin.push({
@@ -177,7 +177,7 @@ test("background_tasks during a cancel answers false, and the cancel tells the o
 test("in a turn agy began itself, a person's next message runs at once, and one sent now stops that turn and runs", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   const results = (): number => countOf(world.harness.emitted, (line) => line.type === "result");
   const beginOwnTurn = async (toolCallId: string): Promise<void> => {
     agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId, title: "bun test", kind: "execute" }));

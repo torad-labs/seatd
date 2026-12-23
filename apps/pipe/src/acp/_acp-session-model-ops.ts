@@ -18,13 +18,14 @@ import type { AgentAskKind } from "./_acp-model-trace.ts";
  * Desktop's control requests (every one the installed Desktop can send, and a line naming one no Desktop sends), time
  * passing by a tick or the model's wait, a
  * request sent again under an id it already used, the launcher's drain with and without leave to interrupt, messages,
- * one sent "later", which waits unsteered for the running turn's end, withdrawing one and Send now on one, answers to question cards, junk lines, interrupts and closing its input; the
- * model picker's requests (a model the roster offers or one it does not, a thinking level, which the model then holding
- * may not offer, and a read of the settings); `agy`'s updates of every kind, what it asks, waiting on an ask no more, ending
- * the turn it is in, the translator reading what `agy` told, `agy` reading a prompt it took (its transcript's step,
- * whole or cut short), exiting on its own, failing to start when the session next starts it, being slow to answer an
- * open, and having work in the background, which keeps it from taking a change of settings. Each run also draws what
- * Desktop launched the session with: a model the roster offers or not, and no effort or one the model may not offer.
+ * one sent "later", which waits unsteered for the running turn's end, withdrawing one and Send now on one, answers to
+ * question cards, junk lines, interrupts and closing its input; the model picker's requests (a model the roster
+ * offers or one it does not, a thinking level, which the model then holding may not offer, and a read of the
+ * settings); `agy`'s updates of every kind, what it asks, waiting on an ask no more, ending the turn it is in, the
+ * translator reading what `agy` told, `agy` reading a prompt it took (its transcript's step, whole or cut short),
+ * exiting on its own, failing to start when the session next starts it, being slow to answer an open, and having work
+ * in the background, which keeps it from taking a change of settings. Each run also draws what Desktop launched the
+ * session with: a model the roster offers or not, and no effort or one the model may not offer.
  */
 
 /** Every request the installed Desktop can send (`desktop-requests.json`). */
@@ -51,7 +52,10 @@ type ModelOp =
    */
   | { readonly kind: "effort"; readonly level: Level; readonly ultracode?: boolean | undefined }
   | { readonly kind: "get_settings" }
-  /** Desktop sends a message: at its default priority, which joins a running turn, or "later", which waits for its end. */
+  /**
+   * Desktop sends a message: at its default priority, which joins a running turn, or "later", which waits for its
+   * end.
+   */
   | { readonly kind: "user"; readonly priority?: "later" }
   /** Desktop withdraws a message it sent, picked from those it sent, as Desktop's cancel button does. */
   | { readonly kind: "cancel_message"; readonly pick: number }
@@ -78,7 +82,9 @@ type ModelOp =
   | { readonly kind: "finish"; readonly end: PromptEnd }
   /** The translator reads what `agy` told and it has not read yet, the answer to a slow open among it. */
   | { readonly kind: "deliver" }
-  /** `agy` reads the next prompt it took, its transcript showing the read whole or cut short (`_acp-model-reads.ts`). */
+  /**
+   * `agy` reads the next prompt it took, its transcript showing the read whole or cut short (`_acp-model-reads.ts`).
+   */
   | { readonly kind: "read"; readonly isCut: boolean }
   /** `agy` exits on its own. */
   | { readonly kind: "exit" }

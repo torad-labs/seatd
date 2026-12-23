@@ -1,5 +1,4 @@
 import { chmodSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
 import { parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 
@@ -54,7 +53,7 @@ function socketPathOf(dir: string): string {
   if (new TextEncoder().encode(inside).byteLength <= LONGEST_PATH) {
     return inside;
   }
-  return `${dirname(dir)}/${Bun.hash(dir).toString(NAME_RADIX)}.sock`;
+  return `${dir.slice(0, dir.lastIndexOf("/"))}/${Bun.hash(dir).toString(NAME_RADIX)}.sock`;
 }
 
 interface HookSocket {

@@ -108,7 +108,6 @@ test("clipped planner replies and whitespace-differing late chunks never duplica
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_WAIT_MS,
     turnTimer,
   });
@@ -147,7 +146,7 @@ test("clipped planner reply followed by multi-chunk untruncated driver text emit
   });
   const stdin = createLineStream();
   const running = runAcpSession(
-    { ...harness.deps, canSteerTurns: true, replySettleMs: SETTLE_WAIT_MS, turnTimer },
+    { ...harness.deps, replySettleMs: SETTLE_WAIT_MS, turnTimer },
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));

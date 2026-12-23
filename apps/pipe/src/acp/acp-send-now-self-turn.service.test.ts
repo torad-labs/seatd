@@ -73,7 +73,6 @@ async function openHookedSelfTurn(
   const wakeup = createFakeWakeupWatch();
   const scene = startHooksScene({
     settings: GATE_SETTINGS,
-    canSteer: true,
     wakeupWatch: wakeup.port,
     answers: { [GATE_HOOK]: (payload: JsonRecord) => gateHookAnswer(payload, allowGate) },
     turnUpdates: [[{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Started." } }]],
@@ -169,7 +168,7 @@ test("what agy still streams of a turn being stopped never opens a phantom selfT
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, unsolicitedIdleMs: SHORT_IDLE_MS });
+  const world = await startTurn(agy, { firstPrompt, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
   agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "self-work", title: "lint", kind: "execute" }));
@@ -200,7 +199,7 @@ test("what agy still streams of a turn being stopped never opens a phantom selfT
 test("a standalone interrupt during a selfTurn clears cancellingPrompt once settled so later wakeups still render", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, unsolicitedIdleMs: SHORT_IDLE_MS });
+  const world = await startTurn(agy, { firstPrompt, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
   agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "self-stop", title: "lint", kind: "execute" }));

@@ -70,8 +70,6 @@ interface SceneOptions {
   /** Updates `agy` streams before it answers each prompt, by prompt index. */
   readonly turnUpdates?: readonly (readonly JsonRecord[])[];
   prompt?(index: number): Promise<AgentAnswer> | AgentAnswer;
-  /** `agy` takes a second message into a running turn. */
-  readonly canSteer?: boolean;
   readonly wakeupWatch?: WakeupWatchPort;
   /** The session's edges as the test changes them, such as one that holds a write. */
   wrapDeps?(deps: AcpSessionDeps): AcpSessionDeps;
@@ -164,7 +162,6 @@ function startHooksScene(options: SceneOptions): HooksScene {
   const agyEnvs: Readonly<Record<string, string>>[] = [];
   const deps: AcpSessionDeps = {
     ...harness.deps,
-    canSteerTurns: options.canSteer,
     hooks: fakeHooks(hookTableOf(options.settings), { runs, removed, answers: options.answers }),
     startAgy: (launch: ClaudeLaunchArgs, started: { readonly hookEnv: Readonly<Record<string, string>> }) => {
       agyEnvs.push(started.hookEnv);

@@ -50,7 +50,8 @@ const DONE = { answer: "success", ended: 1 } as const;
 const REFUSED = { answer: "refused", ended: 0 } as const;
 
 /**
- * Command 0 is the first use's own, announced before its turn ended over it; command 1 is the id's next use's. The first use's row is stopped as itself, and the next use's command runs on.
+ * Command 0 is the first use's own, announced before its turn ended over it; command 1 is the id's next use's. The
+ * first use's row is stopped as itself, and the next use's command runs on.
  */
 function ownLaunchCutOff(by: TurnEnd, said: string): Control {
   return {

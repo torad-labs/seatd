@@ -71,7 +71,7 @@ test("a read that could be either of two prompts with the same words takes neith
     }
     return third.promise;
   });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   firstPrompt.resolve(END);
   await waitUntil(() => desktopResults(world) === 1);
   // First "ok" ends without its read seen yet, leaving its text still outstanding in this conversation.
@@ -104,7 +104,7 @@ for (const scenario of [
   test(`messages given in a running turn that agy shows no read of are settled only once that turn ${scenario.name}`, async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(firstPrompt, () => END);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, readSettleMs: REPLY_SETTLE_MS });
+    const world = await startTurn(agy, { firstPrompt, readSettleMs: REPLY_SETTLE_MS });
     submit(world);
     submit(world, { uuid: B, words: "A second note" });
     await waitUntil(() => promptCalls(agy).length === THIRD);

@@ -22,9 +22,9 @@ import {
  *
  * A read whose text is exactly one outstanding prompt's text is that prompt's read, and a sender is told so, so it may
  * not be a guess; it is also the read of each message given in that one prompt with the first. Part of a text proves
- * nothing: the message "1" is inside most longer ones. A read two prompts' text both match is neither's. A read `agy` cut short is the first prompt's whose text starts so, or none's when that is not
- * plain. Any other read is taken by order, as `agy` reads its prompts in the order given: the oldest the turn waits on
- * (`withUnnamedRead`).
+ * nothing: the message "1" is inside most longer ones. A read two prompts' text both match is neither's. A read `agy`
+ * cut short is the first prompt's whose text starts so, or none's when that is not plain. Any other read is taken by
+ * order, as `agy` reads its prompts in the order given: the oldest the turn waits on (`withUnnamedRead`).
  *
  * Only a read says anything. That no read of a prompt has shown says nothing of it: `agy` can write the step after it
  * answers the prompt's request (measured, agy 1.5.17: a prompt sent as it stopped the running one was answered

@@ -52,7 +52,7 @@ function pushPeer(world: SteerWorld, uuid: string, content: string): void {
 test("a turn does not end at agy's reply while agy has yet to read a message given in it", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   pushPeer(world, "t-1", "First peer");
   await waitUntil(() => promptCalls(agy).length === SECOND);
   pushPeer(world, "t-2", "Second peer");
@@ -82,7 +82,7 @@ test("a peer message given again after its turn failed is waited on once: its tu
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const again = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => again.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   pushPeer(world, "t-1", "First peer");
   await waitUntil(() => promptCalls(agy).length === SECOND);
   firstPrompt.resolve({ kind: "refused", message: "Internal error" });
@@ -113,7 +113,6 @@ test("a prior turn’s late read cannot end a chat answer’s turn; its own askQ
   const agy = createSteerableAgy(firstPrompt, () => second.promise);
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     canSeeReads: false,
     replySettleMs: REPLY_SETTLE_MS,
   });

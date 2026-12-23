@@ -100,7 +100,7 @@ test("a mode sent between two waiting messages holds for the second and never fo
   set("plan");
   stdin.push(userSays("first", "first"));
   await waitUntil(() => given(agy).length === 1, "the first message given");
-  stdin.push(userSays("second", "second"));
+  stdin.push({ ...userSays("second", "second"), priority: "later" });
   set("default");
   stdin.push(userSays("third", "third"));
   stdin.push(controlLine("again", { subtype: "set_permission_mode", mode: "plan" }));

@@ -243,7 +243,7 @@ test("hooks begun before agy was lost with a queued mode change still stop the r
     },
   });
   await waitUntil(() => promptsOf(first).length === 1, "the first agy given the prompt");
-  scene.stdin.push(userLine("u-2", "later task"));
+  scene.stdin.push(userLine("u-2", "later task", { priority: "later" }));
   sendMode(scene, "plan", "plan");
   scene.stdin.push(NOW);
   await begun.promise;

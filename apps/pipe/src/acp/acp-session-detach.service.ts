@@ -150,8 +150,8 @@ function abandonOpenedAcpSession(state: AcpSessionState, live: NonNullable<AcpSe
 
 /**
  * Lets go of a dead `agy`: refuses its open permission questions and MCP calls, resets live state and forgets it. EOF
- * can win the race with the prompt answer: an open turn keeps its watcher through beforeTurnEnd, so a buffered read or
- * cancelled planner is seen before retirement. The connection's end has answered its prompt.
+ * can win the race with the prompt answer: an open turn keeps its watcher through beforeTurnEnd, so a buffered read is
+ * seen before retirement. The connection's end has answered its prompt.
  */
 function detachDeadAcpSession(state: AcpSessionState, connection: AgyConnection): void {
   const { live } = state;

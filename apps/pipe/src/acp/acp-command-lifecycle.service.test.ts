@@ -106,7 +106,7 @@ function resultCount(emitted: readonly JsonRecord[]): number {
   return emitted.filter((frame) => stringField(frame, "type") === "result").length;
 }
 
-test("a message sent while a turn runs is told queued at once, and started only when its own turn begins", async () => {
+test("a message sent for later while a turn runs is told queued at once, and started only when its own turn begins", async () => {
   const session = openHeldSession();
   await initialized(session);
   session.stdin.push(userLine("u-first"));
@@ -114,7 +114,7 @@ test("a message sent while a turn runs is told queued at once, and started only 
     () => session.calls.some((call) => call.method === "prompt"),
     "the first message's turn running",
   );
-  session.stdin.push(userLine("u-waiting", { origin: PEER_ORIGIN }));
+  session.stdin.push(userLine("u-waiting", { origin: PEER_ORIGIN, priority: "later" }));
   await waitUntil(() => lifecycleOf(session.emitted).includes("queued:u-waiting"), "u-waiting told queued");
   // Still waiting behind the first turn: queued, and nothing more of it.
   expect(lifecycleOf(session.emitted)).toEqual(["queued:u-first", "started:u-first", "queued:u-waiting"]);
@@ -165,7 +165,7 @@ test("a message folded into the running turn, as agy sessions run, is told queue
   const end: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
   const agy = createSteerableAgy(firstPrompt, () => end);
   // Steering on, as `acp-process.adapter.ts` runs every session: a message sent while agy works joins its turn.
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   const { emitted } = world.harness;
   sendSuiteToBackground(world);
   queueFollowUp(world);

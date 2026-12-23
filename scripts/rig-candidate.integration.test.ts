@@ -65,12 +65,12 @@ test("only a clean, current candidate gets a review handoff with the checked SHA
 test("twenty distinct seed results and successful workers are both necessary for a sweep", async () => {
   const run = await gate("complete", "sweep-acp-model");
   expect(run.exit, run.stdout + run.stderr).toBe(0);
-  expect(run.stdout).toContain(`ACP sweep passed on ${run.sha}`);
+  expect(run.stdout).toContain(`Session model sweep passed on ${run.sha}`);
   const invalid = await Promise.all(
     ["repeated", "lost", "queued"].map((outcome) => gate(outcome, "sweep-acp-model")),
   );
   for (const result of invalid) {
     expect(result.exit, result.stdout + result.stderr).not.toBe(0);
-    expect(result.stdout).not.toContain("ACP sweep passed");
+    expect(result.stdout).not.toContain("Session model sweep passed");
   }
 });

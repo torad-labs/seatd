@@ -73,18 +73,13 @@ interface AcpProcessOptions {
  * Takes a dead launcher's bridge servers out of an `agy` conversation before it is resumed with the MCP folder,
  * keeping each conversation's first original metadata beside the session maps so it can be put back by hand.
  */
-function agyUnpinOf(
-  options: AcpProcessOptions,
-  sessionsDir: string | undefined,
-): Pick<AcpSessionDeps, "unpinAgyConversation"> {
-  const { bridge } = options;
+function agyUnpinOf(sessionsDir: string | undefined): Pick<AcpSessionDeps, "unpinAgyConversation"> {
   if (sessionsDir === undefined) {
     return {};
   }
   return {
     unpinAgyConversation: (id: string): Promise<AgyUnpinOutcome> =>
       unpinAgyConversation(Bun.env.HOME, id, {
-        reads: bridge.agyReads,
         keepOriginal: (original: Uint8Array): FirstOriginal =>
           keepFirstOriginalSync(
             `${sessionsDir}/${AGY_ORIGINALS_DIR}`,
@@ -189,7 +184,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
     desktopModelIds: desktopModelIdsOf(bridge.restArgv),
     readGatewayModels: (): Promise<GatewayModels> => readGatewayModels(Bun.env),
     agyRegistration: options.registration,
-    ...agyUnpinOf(options, sessionsDir),
+    ...agyUnpinOf(sessionsDir),
     readAgyRoster: agyRosterReader({
       binary: bridge.binary,
       env: Bun.env,
@@ -224,7 +219,7 @@ async function runAcpProcess(
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
   const cwd = process.cwd();
-  const agy = createTranslatorAgyState(Bun.env.HOME, bridge.agyReads);
+  const agy = createTranslatorAgyState(Bun.env.HOME);
   const witnesses = startedWitnessesOf(bridge, { launch, log });
   signals.cleanup.add((): void => witnesses.closeAll());
   const registration = createAgyRegistration({ env: Bun.env });

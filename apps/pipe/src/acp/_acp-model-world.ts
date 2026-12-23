@@ -29,8 +29,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * One Desktop session over the real `runAcpSession`, every edge in memory, for the generated session model and the
- * agent-surface sweep, with `canSteerTurns` on as the production deps set it (`acp-process.adapter.ts`), and each
- * launch of `agy` one of `_acp-model-launch.ts`. Everything that crosses an edge is logged in `trace`, in order.
+ * agent-surface sweep, each launch of `agy` one of `_acp-model-launch.ts`. Everything that crosses an edge is logged in
+ * `trace`, in order.
  * `settle` waits for quiescence without a clock: it yields to the event loop until nothing observable changes.
  */
 
@@ -138,7 +138,6 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       },
       observeSendNow: observePress(core.trace),
       startAgy: startAgyIn(core),
-      canSteerTurns: true,
       replySettleMs: MODEL_WAIT_MS,
       retryWaitMs: MODEL_WAIT_MS,
       cancelTimeoutMs: MODEL_WAIT_MS,

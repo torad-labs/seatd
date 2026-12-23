@@ -10,7 +10,8 @@ import { describeError } from "./acp-error.policy.ts";
 /*
  * The MCP folder of a `seatd-pipe --agy` process (`acp-agy-registration.policy.ts`): made once before `agy` starts,
  * given to it as an added directory, rewritten whenever the session's servers change (`agy` reads it again as each
- * turn starts) and removed with the translator. It holds the loopback bridge's bearer, so it is the person's alone (0700, the file 0600) under their runtime folder.
+ * turn starts) and removed with the translator. It holds the loopback bridge's bearer, so it is the person's alone
+ * (0700, the file 0600) under their runtime folder.
  */
 
 const DEFAULT_TEMP_DIR = "/tmp";

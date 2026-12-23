@@ -27,9 +27,9 @@ const SHOWN_STEER_LOST: Regression = {
 /**
  * Send now on a message behind others given back. The first: rightly `applied` on a message sent while `agy` was opened
  * again for one given back unread, lost once more with a steer over it, which Desktop was shown as it was given and so
- * is not given again (seed -696674460). The second: `agy` failed a turn holding two messages with a card still open, and
- * the second message was steered back into that failed turn, which then ended as a success; it opens the next turn, and
- * the failed one ends as failed. Each holds every invariant.
+ * is not given again (seed -696674460). The second: `agy` failed a turn holding two messages with a card still open,
+ * and the second message was steered back into that failed turn, which then ended as a success; it opens the next
+ * turn, and the failed one ends as failed. Each holds every invariant.
  */
 const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   SHOWN_STEER_LOST,

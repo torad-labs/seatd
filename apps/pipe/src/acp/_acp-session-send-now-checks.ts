@@ -31,13 +31,13 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
  *   of a turn `agy` failed or was lost in, given again later, waits again until then; one never given again answers to
- *   the outcome rule, not to a waiting one. A steer shown whose turn then failed, not read, waits again in the queue in the order
- *   sent, so a `too_late` behind it was right only if a change still waiting its turn at the press (of mode, model
- *   or effort, not yet sent to `agy`: `_acp-session-send-now-barriers.ts`) waits between them, which the moved
- *   message may not pass: else it went ahead of the steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
- *   again itself; only once the turn ends without that does it wait.
- *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
- *   stopped: the table counts that message's turn as work about to run.
+ *   the outcome rule, not to a waiting one. A steer shown whose turn then failed, not read, waits again in the queue
+ *   in the order sent, so a `too_late` behind it was right only if a change still waiting its turn at the press (of
+ *   mode, model or effort, not yet sent to `agy`: `_acp-session-send-now-barriers.ts`) waits between them, which the
+ *   moved message may not pass: else it went ahead of the steer. The message that opened the open turn stays taken
+ *   while that turn is open, refused or not: the turn gives it again itself; only once the turn ends without that
+ *   does it wait. Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that
+ *   turn is stopped: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
  * once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
@@ -266,7 +266,10 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
   }
 }
 
-/** Each `applied` whose message was not the next given to `agy` or whose turn was not stopped; each `too_late` on the next to run. */
+/**
+ * Each `applied` whose message was not the next given to `agy` or whose turn was not stopped; each `too_late` on the
+ * next to run.
+ */
 function sendNowViolations(trace: Trace): readonly Violation[] {
   const walk: SendNowWalk = {
     at: 0,

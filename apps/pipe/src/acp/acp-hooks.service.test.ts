@@ -129,7 +129,7 @@ test("SessionStart exports persist without the env file but its context reaches 
   });
   scene.stdin.push(INITIALIZE);
   scene.stdin.push(userLine("u-1", "first"));
-  scene.stdin.push(userLine("u-2", "second"));
+  scene.stdin.push(userLine("u-2", "second", { priority: "later" }));
   await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === 2);
   scene.stdin.end();
   await scene.running;

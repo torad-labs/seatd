@@ -3,7 +3,6 @@ import { updateOf } from "./_acp-fake-connection.ts";
 import {
   agyReads,
   BACKGROUND_TASK,
-  backgroundTheSuite,
   countOf,
   createSteerableAgy,
   emitReply,
@@ -34,7 +33,7 @@ const STEERED_TWICE = 3;
 test("a message queued while a background command runs before agy replies steers the open turn, which ends once", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
   queueFollowUp(world);
   await waitUntil(() => promptCalls(agy).length === 2);
@@ -67,7 +66,7 @@ test("two peer messages a failed turn left unread are given again in order, the 
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const again = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => again.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   for (const [uuid, content] of [
     ["t-1", "First peer"],
     ["t-2", "Second peer"],
@@ -94,7 +93,7 @@ test("two peer messages a failed turn left unread are given again in order, the 
 test("a peer message agy read and answered is not given again when agy fails after the turn ended at its reply", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs: SETTLE_MS });
+  const world = await startTurn(agy, { firstPrompt, replySettleMs: SETTLE_MS });
   world.stdin.push({
     type: "user",
     uuid: "t-1",
@@ -117,7 +116,7 @@ test("a peer message agy read and answered is not given again when agy fails aft
 test("a message sent after a command went to the background steers the turn with no planner step seen", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   agy.emit(
     updateOf({
       sessionUpdate: "tool_call",
@@ -145,12 +144,16 @@ test("a message sent after a command went to the background steers the turn with
   expect(agy.calls.some((call) => call.method === "stop")).toBe(false);
 });
 
-test("an agent that cannot steer keeps the message queued until its turn ends", async () => {
+test("a message sent for later stays queued until the turn ends", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: false });
-  backgroundTheSuite(world);
-  queueFollowUp(world);
+  const world = await startTurn(agy, { firstPrompt });
+  world.stdin.push({
+    type: "user",
+    uuid: "u-2",
+    priority: "later",
+    message: { role: "user", content: "Also check linux" },
+  });
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const promptsWhileWaiting = promptCalls(agy).length;
   firstPrompt.resolve(END);
@@ -166,7 +169,7 @@ test("an agent that cannot steer keeps the message queued until its turn ends", 
 test("a human message arriving while a turn runs steers immediately into agy without queueing", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   world.stdin.push({
     type: "user",
     uuid: "human-1",

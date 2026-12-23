@@ -67,39 +67,26 @@ test("switches Claude to Gemini via an explicit map while keeping GPT on Claude 
   expect(await running).toBe(0);
 });
 
-test.each(["session", "off"])(
-  "starts directly on the bundled translator with AGY reads %s and both settings paths",
-  async (mode) => {
-    const { host, deps } = hostDeps(CALLER_ENV);
-    const running = runPipe(
-      [
-        "--harness-map",
-        HARNESS_MAP,
-        ...SETTINGS,
-        `--agy-reads=${mode}`,
-        "--",
-        PROGRAM,
-        ...PROGRAM_ARGS,
-        `--model=${GEMINI}`,
-      ],
-      { ...deps, self: () => selfCommandOf({ execPath: "/renamed/seatd-pipe", linuxLauncherPid: 4100 }) },
-    );
-    const child = await startedAt(host, 1);
-    expect(child.argv).toEqual([
-      "/proc/4100/exe",
-      "--agy",
-      "--extra-settings=/project/one.json",
-      "--extra-settings=/project/with spaces.json",
-      `--agy-reads=${mode}`,
-      `--stands-in-for=${PROGRAM}`,
-      ...PROGRAM_ARGS,
-      `--model=${GEMINI}`,
-    ]);
-    host.close();
-    child.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  },
-);
+test("starts directly on the bundled translator with both settings paths", async () => {
+  const { host, deps } = hostDeps(CALLER_ENV);
+  const running = runPipe(
+    ["--harness-map", HARNESS_MAP, ...SETTINGS, "--", PROGRAM, ...PROGRAM_ARGS, `--model=${GEMINI}`],
+    { ...deps, self: () => selfCommandOf({ execPath: "/renamed/seatd-pipe", linuxLauncherPid: 4100 }) },
+  );
+  const child = await startedAt(host, 1);
+  expect(child.argv).toEqual([
+    "/proc/4100/exe",
+    "--agy",
+    "--extra-settings=/project/one.json",
+    "--extra-settings=/project/with spaces.json",
+    `--stands-in-for=${PROGRAM}`,
+    ...PROGRAM_ARGS,
+    `--model=${GEMINI}`,
+  ]);
+  host.close();
+  child.end({ code: 0, signal: undefined });
+  expect(await running).toBe(0);
+});
 
 test("a missing harness map is logged once and the built-in translator still receives stdin", async () => {
   const missingMap = `/tmp/seatd-harness-map-${crypto.randomUUID()}.json`;
@@ -153,18 +140,7 @@ test("a capable daemon keeps its own plan, with launcher flags prepended before 
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PROGRAM_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
     const running = runPipe(
-      [
-        "--root",
-        daemon.root,
-        "--name",
-        "desk",
-        ...SETTINGS,
-        "--agy-reads",
-        "off",
-        "--",
-        PROGRAM,
-        ...PROGRAM_ARGS,
-      ],
+      ["--root", daemon.root, "--name", "desk", ...SETTINGS, "--", PROGRAM, ...PROGRAM_ARGS],
       deps,
     );
     expect((await startedAt(host, 1)).argv).toEqual([...WRAPPER, PROGRAM, ...PROGRAM_ARGS]);
@@ -177,7 +153,6 @@ test("a capable daemon keeps its own plan, with launcher flags prepended before 
       "--agy",
       "--extra-settings=/project/one.json",
       "--extra-settings=/project/with spaces.json",
-      "--agy-reads=off",
       // This daemon advertises `pipe-peer-socket`, so its bridge may name the peer socket in its session record.
       PEER_SOCKET_ON,
       `--stands-in-for=${PROGRAM}`,

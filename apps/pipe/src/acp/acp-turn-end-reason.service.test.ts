@@ -128,7 +128,6 @@ test("a pending reply waiting on replySettleMs never emits stop_reason end_turn 
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_WAIT_MS,
     turnTimer,
   });

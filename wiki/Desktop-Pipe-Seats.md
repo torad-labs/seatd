@@ -172,7 +172,7 @@ protocol for other agent CLIs; `--sync-agy` mirrors transcripts and can run with
 
 | Mode | What it does |
 |---|---|
-| `seatd-pipe --agy …` | Runs `agy` on its own pipe and hooks and translates between it and Desktop's stream. Options: `--agy-bin`, `--agy-prefix`, `--agy-reads`, `--agy-mcp-share`, `--agy-compact-at`, `--agy-own-mcp-config`, `--agy-schedule-owner`. |
+| `seatd-pipe --agy …` | Runs `agy` on its own pipe and hooks and translates between it and Desktop's stream. Options: `--agy-bin`, `--agy-prefix`, `--agy-mcp-share`, `--agy-compact-at`, `--agy-own-mcp-config`, `--agy-schedule-owner`. |
 | `seatd-pipe --codex …` | Translates Desktop's stream to `codex app-server`. Options: `--codex-bin`, `--codex-prefix` (default model prefix `claude-oai--`). |
 | `seatd-pipe --sync-agy [--watch]` | Mirrors standalone `agy` CLI transcripts into `~/.claude/projects/` so they appear alongside Claude Code's. `--watch` rescans every 5 s. On Linux the optional `seatd-agy-mirror.service` runs it. |
 
@@ -273,8 +273,9 @@ cannot be told from another's is refused.
   work `agy` has itself left running, a command not seen to end since its turn was interrupted, or a command
   carried from an earlier connection, one whose state is not known included. Otherwise it is `backgrounded: false`
   with `unsupported_request` and the reason.
-- **Interrupts.** Interrupting a turn is a request to `agy`, not an exit. A command that turn was running stays
-  listed, as not seen to end, until its exit is seen or `agy` reports it. An exit seen with no report from `agy` is
+- **Interrupts.** Interrupting a turn while nothing runs in the background ends `agy`'s process and the command that
+  turn was running; the next message takes the conversation up again. With work in the background the turn alone is
+  ended, and that work runs on. A command not seen to end stays listed until its exit is seen or `agy` reports it. An exit seen with no report from `agy` is
   told as any unreported end is: the row says so and leaves the list, with no final status.
 - **Messages from `agy`.** A command's or schedule's row ends on a message only when the message is that task's
   own banner, naming it (`Task id "<name>" finished`, `failed` or `was cancelled`); a one-shot timer of `agy`'s
@@ -381,10 +382,9 @@ cannot be told from another's is refused.
   signalled or removed through it. Where its connection had a folder and the row was not kept in it (the folder was
   temporary, the row is known by no name a record takes, or its record could not be written), it says "State
   unknown: it could not be verified whether this command still runs." and its Stop is refused with
-  `unsupported_request`. Where its connection recorded no launches at all (no folder could be made for it),
-  it says "State unknown: its launch was not recorded, so
-  it could not be verified." and its Stop is refused as an ordinary error, "could not identify this command's
-  launch". Only the translator that showed it knows of it, so it stays for as long as that translator runs, and a
+  `unsupported_request`. One whose own launch was never recorded says "State unknown: its launch was
+  not recorded, so it could not be verified." and its Stop is refused as an ordinary error, "could not identify this
+  command's launch". Only the translator that showed it knows of it, so it stays for as long as that translator runs, and a
   translator that later resumes the session is told nothing of it: its command, if it still runs, runs on unlisted
   there.
 

@@ -59,7 +59,6 @@ interface SceneOptions {
   readonly isObserved?: boolean;
   /** How many `agy`s the bridge may start, one after another; one unless given. */
   readonly agyCount?: number;
-  readonly canSteerTurns?: boolean;
   /** How many times `agy` can be started before no start of it works any more; always unless given. */
   readonly workingStarts?: number;
   /** A start that does not work throws, rather than saying why. */
@@ -115,7 +114,6 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
       ...harness.deps,
       unsolicitedIdleMs: IDLE_MS,
       replySettleMs: IDLE_MS,
-      canSteerTurns: options.canSteerTurns ?? true,
       ...(options.readAgyUsage !== undefined && { readAgyUsage: options.readAgyUsage }),
       writeLine: (line: JsonRecord): void => {
         seen.push({ kind: "frame", line });

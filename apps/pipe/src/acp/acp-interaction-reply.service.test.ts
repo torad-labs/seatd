@@ -21,13 +21,13 @@ import type { AgentAnswer, WakeupTranscriptStep } from "./acp.types.ts";
 /*
  * A turn's reply, as the trace tells it through the real session: exactly the text of `agy`'s last answer, never its
  * progress words before a tool call, its thoughts, or an attempt it threw away; the transcript's copy of it is its
- * evidence, and a late copy over the pipe does not say it twice. A turn stopped or failed has no reply. Desktop's result
- * text stays empty throughout: the reply is the trace's, not a change to what Desktop is shown.
+ * evidence, and a late copy over the pipe does not say it twice. A turn stopped or failed has no reply. Desktop's
+ * result text stays empty throughout: the reply is the trace's, not a change to what Desktop is shown.
  */
 
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 const STEER = "5eed0000-0000-4000-8000-0000000000b2";
-const REFUSED: AgentAnswer = { kind: "result", result: { stopReason: "refusal" } };
+const REFUSED: AgentAnswer = { kind: "refused", message: "Internal error" };
 
 function plannerStep(content: string, isDiscarded = false): WakeupTranscriptStep {
   return { kind: "planner", thinking: "", content, toolCalls: [], usage: undefined, isDiscarded };

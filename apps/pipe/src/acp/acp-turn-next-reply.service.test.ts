@@ -44,7 +44,6 @@ async function endFirstTurnAtTheReply(): Promise<Scene> {
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_MS,
     turnTimer,
   });

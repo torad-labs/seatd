@@ -199,7 +199,9 @@ function note(world: Pick<World, "control">, event: JsonObject): void {
   appendLine({ pid: process.pid, ...event }, [`${world.control}/log.jsonl`]);
 }
 
-/** Whether something of the group still runs. A group of the dead alone is refused by macOS, and is no more by Linux. */
+/**
+ * Whether something of the group still runs. A group of the dead alone is refused by macOS, and is no more by Linux.
+ */
 function isGroupThere(leader: number): boolean {
   try {
     return process.kill(-leader, 0);

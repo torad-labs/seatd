@@ -25,9 +25,9 @@ import { AgyTurn } from "./agy-pipe-turn.service.ts";
  * any other time a message goes in through a hook: before the next model call while `agy` works, and at once while it
  * only waits on background work, since its `Stop` hook is then left unanswered until there is something to go on with.
  *
- * An interrupt ends the process and every command it runs, and so does a turn `agy` gives up. The next process takes the
- * conversation up where it was.
- * With work in the background a stop ends the turn alone: the call it is in is ended, and `agy` is told to go no further.
+ * An interrupt ends the process and every command it runs, and so does a turn `agy` gives up. The next process takes
+ * the conversation up where it was. With work in the background a stop ends the turn alone: the call it is in is
+ * ended, and `agy` is told to go no further.
  */
 
 class AgyPipe {
@@ -265,8 +265,8 @@ class AgyPipe {
   }
 
   /**
-   * The conversation outlives an `agy` that gave a turn up: the next message starts another. Any other end is a loss, and
-   * so is one that took background work with it, or a turn only `agy` knew of.
+   * The conversation outlives an `agy` that gave a turn up: the next message starts another. Any other end is a loss,
+   * and so is one that took background work with it, or a turn only `agy` knew of.
    */
   async exited(program: AgyProgram): Promise<void> {
     const { refusal, canRetry } = this.runner;

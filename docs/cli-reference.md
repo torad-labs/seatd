@@ -1989,9 +1989,7 @@ agent as a person's kill would: a stop signal to the recorder, which passes it o
 again on the conversation and gives it the message again. It is judged as `held-at-stop` is, by counts: the message's
 command started exactly once, Desktop shown it as taken in exactly once, and one result naming it, not an error, with
 the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
-agent started again also reads the copy the one before it kept is not judged. On shutdown agy 1.6.1 can answer
-`end_turn` without usage even though it cancelled its planner step and exited before reading the message. The bridge
-checks that evidence before counting the message as read.
+agent started again also reads the copy the one before it kept is not judged.
 
 One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages. Counts and durations vary
 with the agent. The agent

@@ -25,10 +25,10 @@ import {
 } from "./_acp-skills-scene.ts";
 
 /*
- * What a session over the person's own skill folders is given, from Splice's DesktopSkillIndexTest: the catalog reads folders and links each test writes, and a scripted `agy` shows
- * what reached it. A skill in one of the person's folders is indexed whatever it links to, by the path where they
- * put it; the person's copy of a name wins over a project's; and a session taken up again expands a typed skill
- * from its first turn on. The project boundary is in
+ * What a session over the person's own skill folders is given, from Splice's DesktopSkillIndexTest: the catalog reads
+ * folders and links each test writes, and a scripted `agy` shows what reached it. A skill in one of the person's
+ * folders is indexed whatever it links to, by the path where they put it; the person's copy of a name wins over a
+ * project's; and a session taken up again expands a typed skill from its first turn on. The project boundary is in
  * `acp-session-skill-boundary.service.integration.test.ts`.
  */
 

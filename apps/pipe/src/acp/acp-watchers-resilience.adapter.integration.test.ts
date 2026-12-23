@@ -30,7 +30,6 @@ function stubAgy(overrides: {
   return {
     ...transcript,
     whole: transcript,
-    canRead: true,
     resolveOutside: (): Promise<string | undefined> => Promise.resolve(undefined),
     ruleRealPath: () => Promise.resolve(undefined),
     readRule: () => Promise.resolve(undefined),

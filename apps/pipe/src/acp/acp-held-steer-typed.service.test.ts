@@ -6,8 +6,8 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
 
 /*
  * A message typed while a question of `agy`'s is open, with a steer already in the turn. The typed message closes the
- * question's card, and closing the last card wakes what waited for it (`closeCard`): the typed message joins the running
- * turn at once, as one typed in place of an answer is meant to. The turn's one result settles all three.
+ * question's card, and closing the last card wakes what waited for it (`closeCard`): the typed message joins the
+ * running turn at once, as one typed in place of an answer is meant to. The turn's one result settles all three.
  */
 
 const USER: ModelOp = { kind: "user" };

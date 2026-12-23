@@ -77,8 +77,8 @@ function progressOf(emitted: readonly JsonRecord[], summary: string): readonly J
   return emitted.filter((line) => line.subtype === "task_progress" && line.summary === summary);
 }
 
-function portOver(home: string | undefined, mode: "session" | "off"): SubagentWatchPort {
-  return createSubagentWatchPort(createTranslatorAgyState(home, mode), {
+function portOver(home: string | undefined): SubagentWatchPort {
+  return createSubagentWatchPort(createTranslatorAgyState(home), {
     pollMs: POLL_MS,
     discoveryTimeoutMs: SEARCH_MS,
   });
@@ -88,7 +88,7 @@ test("a subagent agy answered but never named is not ended when the search gives
   await using fixture = subagentFixture();
   const turn = Promise.withResolvers<AgentAnswer>();
   const agy = openingAgy({ updates: [spawn(), answered()], end: turn.promise });
-  const session = sessionOver([agy], portOver(fixture.home, "session"));
+  const session = sessionOver([agy], portOver(fixture.home));
   const { emitted } = session.harness;
 
   session.say("Review it");
@@ -121,10 +121,10 @@ test("a subagent agy answered but never named is not ended when the search gives
   await session.finish();
 });
 
-test("with reads off, a subagent agy answered but never named stays running past the search, and a name given after the turn ended can be stopped", async () => {
+test("where no agy file can be found, a subagent agy answered but never named stays running past the search, and a name given after the turn ended can be stopped", async () => {
   const turn = Promise.withResolvers<AgentAnswer>();
   const agy = openingAgy({ updates: [spawn(), answered()], end: turn.promise });
-  const session = sessionOver([agy], portOver(undefined, "off"));
+  const session = sessionOver([agy], portOver(undefined));
   const { emitted } = session.harness;
 
   session.say("Review it");

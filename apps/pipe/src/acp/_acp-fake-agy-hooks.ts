@@ -3,7 +3,8 @@ import type { World } from "./_acp-fake-agy-wire.adapter.ts";
 
 /*
  * The hooks of the stand-in `agy` (`_acp-fake-agy.adapter.ts`): those of the `.agents/hooks.json` in each folder it was
- * given, each run through a shell with the event on its stdin, and obeyed. One that fails is passed over, as `agy` does.
+ * given, each run through a shell with the event on its stdin, and obeyed. One that fails is passed over, as `agy`
+ * does.
  */
 
 type HookEvent = "PreToolUse" | "PreInvocation" | "Stop";
@@ -61,7 +62,10 @@ async function answerOf(command: string, input: string): Promise<JsonObject | un
   return parsed(answer);
 }
 
-/** Runs the hooks of the event for the conversation, a subagent's or its own; the first refusal, or what the last said. */
+/**
+ * Runs the hooks of the event for the conversation, a subagent's or its own; the first refusal, or what the last
+ * said.
+ */
 async function askHooks(
   world: World,
   event: HookEvent,

@@ -70,7 +70,10 @@ interface AtTheEnd {
   readonly states: number;
 }
 
-/** The transcript records the reply `agy` streamed only the start of; the turn ends at it, and the stream owes the rest. */
+/**
+ * The transcript records the reply `agy` streamed only the start of; the turn ends at it, and the stream owes the
+ * rest.
+ */
 async function endedOwing(world: SteerWorld, lines: TranscriptLines): Promise<AtTheEnd> {
   written(world, lines.reply(RECORDED));
   await quiet(world);

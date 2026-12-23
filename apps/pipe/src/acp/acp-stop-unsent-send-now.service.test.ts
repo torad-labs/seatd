@@ -82,7 +82,7 @@ test("with nothing running, a message sent now goes ahead of the first message w
   const { agy, harness, stdin, running, open } = await heldOpenOf();
   // A rename is served in its turn from the queue and is neither a change of mode nor of model or effort.
   stdin.push(controlLine("rename-1", { subtype: "rename_session", title: "Renamed first" }));
-  stdin.push(userLine("u-waiting", "the waiting task"));
+  stdin.push(userLine("u-waiting", "the waiting task", { priority: "later" }));
   stdin.push(userLine("u-now", "the urgent task", { priority: "now" }));
   // Answered at once, so every line before it was read while the queue was still held.
   stdin.push(controlLine("version-1", { subtype: "get_binary_version" }));
@@ -100,7 +100,7 @@ test("with nothing running, a message sent now goes ahead of the first message w
 
 test("with nothing running, Send now on a message waiting behind another is applied, and agy is given it first", async () => {
   const { agy, harness, stdin, running, open } = await heldOpenOf();
-  stdin.push(userLine("u-1", "the first task"));
+  stdin.push(userLine("u-1", "the first task", { priority: "later" }));
   stdin.push(userLine("u-2", "the second task"));
   stdin.push(
     controlLine(

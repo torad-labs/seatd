@@ -125,8 +125,8 @@ interface AcpSessionMapping {
   readonly agySessionId: string;
   readonly lastSyncedUuid: string | null;
   /**
-   * Whether `agy`'s conversation was created holding MCP servers handed over ACP by an older seatd, which it keeps for good
-   * (`acp-pinned-servers.policy.ts`); absent when nothing recorded it.
+   * Whether `agy`'s conversation was created holding MCP servers handed over ACP by an older seatd, which it keeps
+   * for good (`acp-pinned-servers.policy.ts`); absent when nothing recorded it.
    */
   readonly hasPinnedServers?: boolean | undefined;
 }
@@ -233,9 +233,6 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly turnTimer?: PipeTimer | undefined;
   /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
   readonly retryWaitMs?: number | undefined;
-  /** A second prompt steers a running one (`agy`); `yieldedIdleMs` is the quiet that means waiting. */
-  readonly canSteerTurns?: boolean | undefined;
-  readonly yieldedIdleMs?: number | undefined;
   /**
    * The rows Send now is decided by (`acp-send-now.policy.ts`); its one table, `SEND_NOW_ROWS`, when unset. The table's
    * own test gives a copy with one row changed, decided by the same code.

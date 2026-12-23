@@ -59,7 +59,7 @@ test("two transcripts quoting one prompt are both left unfollowed until agy name
   await using fixture = subagentFixture();
   await writeReview(fixture.brain, "sub-one", "One works");
   await writeReview(fixture.brain, "sub-two", "Two works");
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
     discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
   });
@@ -78,7 +78,7 @@ test("two transcripts quoting one prompt are both left unfollowed until agy name
 test("two spawns of the same words follow nothing by prompt while neither is named, and the one left follows what only it can own", async () => {
   await using fixture = subagentFixture();
   await writeReview(fixture.brain, "sub-one", "One works");
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
   });
   const claimed = new Set<string>();
@@ -103,7 +103,7 @@ test("two spawns of the same words follow nothing by prompt while neither is nam
 
 test("a spawn that ended with no conversation known leaves a transcript of its words to no later spawn", async () => {
   await using fixture = subagentFixture();
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
     discoveryTimeoutMs: DISCOVERY_TIMEOUT_MS,
   });

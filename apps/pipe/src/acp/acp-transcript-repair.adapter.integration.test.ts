@@ -74,7 +74,7 @@ async function placeWithAgyCompaction(): Promise<Place> {
     root,
     transcriptPath: `${root}/projects/-work/claude-1.jsonl`,
     roots: {
-      agyState: createTranslatorAgyState(root, "session"),
+      agyState: createTranslatorAgyState(root),
       backupRoot: `${root}/state/transcript-backups`,
     },
   };

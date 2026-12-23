@@ -30,7 +30,6 @@ test("a message a Stop reached while a peer's message waited is not steered into
   const busy = Promise.withResolvers<void>();
   const written = Promise.withResolvers<void>();
   const world = await startPeerSession(process.pid, {
-    canSteer: true,
     firstPrompt: peerTurn.promise,
     beforeBusyWrite: async (): Promise<void> => {
       busy.resolve();

@@ -5,8 +5,8 @@ import type { McpShare } from "./acp-mcp-share.types.ts";
 /*
  * Reads the person's MCP share for a `seatd-pipe --agy` launch (`acp-mcp-share.policy.ts`) from the file
  * `--agy-mcp-share` names. Read once per launch, so an edit takes effect in the next session Desktop starts. A
- * missing or broken file is logged and changes nothing, and so is one its resolver refuses (with `--agy-reads=off`,
- * a file in `agy`'s tree, or one a link leads into it).
+ * missing or broken file is logged and changes nothing, and so is one its resolver refuses (a
+ * file in `agy`'s tree, or one a link leads into it).
  */
 
 type ShareRead =

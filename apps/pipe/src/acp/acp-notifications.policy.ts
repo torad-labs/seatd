@@ -35,44 +35,6 @@ function isToldLine(line: string): boolean {
   return frame?.type === "system" && frame.subtype === TOLD;
 }
 
-/** Session notices are not model output. They never start a turn or complete somebody else's task. */
-function notice(content: string | undefined): JsonRecord | undefined {
-  if (content === undefined || content.trim().length === 0) {
-    return undefined;
-  }
-  return { subtype: "informational", content, level: "notice" };
-}
-
-function planText(update: JsonRecord): string {
-  const lines: string[] = [];
-  for (const entry of arrayField(update, "entries")) {
-    if (isJsonRecord(entry) && typeof entry.content === "string") {
-      const status = stringField(entry, "status");
-      if (status === undefined) {
-        lines.push(entry.content);
-      } else {
-        lines.push(`[${status}] ${entry.content}`);
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
-function configText(update: JsonRecord): string {
-  const lines: string[] = [];
-  for (const option of arrayField(update, "configOptions")) {
-    if (isJsonRecord(option)) {
-      // Never forward arbitrary configuration values, paths or authentication material to the transcript.
-      const key = stringField(option, "id");
-      const value = stringField(option, "currentValue");
-      if ((key === "model" || key === "thought_level") && value !== undefined) {
-        lines.push(`${key}: ${value}`);
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
 function planStepsOf(update: JsonRecord): JsonRecord[] {
   return arrayField(update, "entries")
     .filter(isJsonRecord)
@@ -92,21 +54,6 @@ function configSettingsOf(update: JsonRecord): JsonRecord {
   );
 }
 
-/** A notice with the fields it stands for. Where there is nothing to draw, as of a plan now empty, the fields go alone. */
-function withField(event: JsonRecord | undefined, field: JsonRecord | undefined): JsonRecord | undefined {
-  if (field === undefined) {
-    return event;
-  }
-  return { ...(event ?? { subtype: TOLD }), ...field };
-}
-
-function planOf(update: JsonRecord): JsonRecord | undefined {
-  if (!Array.isArray(update.entries)) {
-    return undefined;
-  }
-  return planField(planStepsOf(update));
-}
-
 function configOf(update: JsonRecord): JsonRecord | undefined {
   const settings = configSettingsOf(update);
   if (Object.keys(settings).length === 0) {
@@ -115,30 +62,17 @@ function configOf(update: JsonRecord): JsonRecord | undefined {
   return settingsField(settings);
 }
 
-/** Only display fields cross protocols. A notification cannot grant privileges or introduce a control frame. */
-function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
+/** What an update says of the session's plan or settings, in the fields a frame holds them by. */
+function sessionFieldsOf(update: JsonRecord): JsonRecord | undefined {
   switch (update.sessionUpdate) {
-    case "session_info_update": {
-      const title = stringField(update, "title");
-      if (title !== undefined && title.trim().length > 0) {
-        return { subtype: "session_title_changed", title };
-      }
-      return undefined;
-    }
     case "plan":
-      return withField(notice(planText(update)), planOf(update));
-    case "current_mode_update": {
-      const mode = stringField(update, "currentModeId");
-      // Multiple Desktop restrictions use the same upstream mode. A notice cannot change them.
-      if (mode !== undefined) {
-        return withField(notice(`Agent mode: ${mode}`), settingsField({ mode }));
-      }
-      return undefined;
-    }
+      return planField(planStepsOf(update));
+    case "current_mode_update":
+      return settingsField({ mode: update.currentModeId });
     case "config_option_update":
-      return withField(notice(configText(update)), configOf(update));
+      return configOf(update);
     default:
-      return notice(stringField(update, "message") ?? stringField(update, "text"));
+      return undefined;
   }
 }
 
@@ -146,4 +80,4 @@ function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): 
   return { type: "system", ...event, uuid, ...wireObject([["session_id", sessionId]]) };
 }
 
-export { isToldLine, notificationFrame, planField, sessionNoticeOf, settingsField, toldFrame };
+export { isToldLine, notificationFrame, planField, sessionFieldsOf, settingsField, toldFrame };

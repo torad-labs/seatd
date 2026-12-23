@@ -16,10 +16,10 @@ import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Where a turn of `agy`'s own begins and ends depends on whether a step of the session's transcript was ever read.
- * Until one is, what `agy` streams opens the turn and its quiet ends it, a turn of thoughts alone included, and Desktop is told once,
- * when a person's turn ends, that this is how `agy`'s own work is shown. Once one is, what `agy` says with no turn open
- * still opens its own turn at once, drawn live; a Stop ends that turn as stopped, and a person's message ends it
- * before the person's own turn begins.
+ * Until one is, what `agy` streams opens the turn and its quiet ends it, a turn of thoughts alone included, and
+ * Desktop is told once, when a person's turn ends, that this is how `agy`'s own work is shown. Once one is, what
+ * `agy` says with no turn open still opens its own turn at once, drawn live; a Stop ends that turn as stopped, and a
+ * person's message ends it before the person's own turn begins.
  */
 
 const QUIET_MS = 20;

@@ -1,7 +1,15 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
-import { createLineStream, createSessionHarness, type LineStream, type SessionHarness } from "./_acp-fake.ts";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import {
+  controlLine,
+  createLineStream,
+  createSessionHarness,
+  findControlReply,
+  type LineStream,
+  type SessionHarness,
+} from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { inboxKeyPath, peerFolder, validPeerAuth } from "./_acp-peer-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpSessionDeps,
   AgentAnswer,
@@ -21,7 +29,6 @@ import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
 interface SceneOptions {
   readonly open?: Promise<AgentAnswer>;
   readonly firstPrompt?: Promise<AgentAnswer>;
-  readonly canSteer?: boolean;
   readonly hasLocalSkills?: boolean;
   discovery?(): Promise<DiscoveredSkills>;
   readonly isUnusable?: boolean;
@@ -53,7 +60,7 @@ const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn"
 function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore> {
   // A directory cannot be appended as a transcript.
   return createTranscriptStore(root, {
-    roots: { agyState: createTranslatorAgyState(undefined, "off"), backupRoot: undefined },
+    roots: { agyState: createTranslatorAgyState(undefined), backupRoot: undefined },
     sessionsDir: undefined,
     log: (): void => undefined,
   });
@@ -61,11 +68,8 @@ function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore
 
 function sceneAgent(options: SceneOptions): FakeAgy {
   let isFirstPrompt = true;
-  return createFakeAgy((method, _params, agy) => {
+  return createFakeAgy((method) => {
     if (method === "open") {
-      if (options.hasLocalSkills === true) {
-        agy.emit(updateOf({ sessionUpdate: "available_commands_update", availableCommands: [] }));
-      }
       return options.open ?? { kind: "result", result: ROSTER_RESULT };
     }
     if (method === "prompt" && isFirstPrompt) {
@@ -114,7 +118,6 @@ function sceneDeps(
   const { root, record, env } = options;
   return {
     ...harness.deps,
-    ...(options.canSteer !== undefined && { canSteerTurns: options.canSteer }),
     ...(options.isUnusable === true && {
       startAgy: () => ({ connection: undefined, reason: "agent did not start" }),
     }),
@@ -202,5 +205,13 @@ async function startPeerSession(
   };
 }
 
+/** Desktop sends a message for later, which waits for the running turn and holds every message sent after it. */
+async function holdNextMessages(scene: SessionScene): Promise<void> {
+  const content = "the task for later";
+  scene.stdin.push({ type: "user", uuid: "held", priority: "later", message: { role: "user", content } });
+  scene.stdin.push(controlLine("read-1", { subtype: "get_binary_version" }));
+  await waitUntil(() => findControlReply(scene.harness.emitted, "read-1") !== undefined, "the message read");
+}
+
 export type { SceneOptions };
-export { startPeerSession, TURN_END };
+export { holdNextMessages, startPeerSession, TURN_END };

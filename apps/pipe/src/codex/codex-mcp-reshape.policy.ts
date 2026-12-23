@@ -9,8 +9,8 @@ import { mcpToolReferenceForInstructions } from "./codex-mcp-reference.policy.ts
  * MCP servers, kept as it was while the bridge did this for every agent: tools compacted
  * (`codex-mcp-compact.policy.ts`), `scope` required on `ccd_turn.update_plan`, the two session model tools pointed
  * at the model ids in their server's instructions, and each server's `instructions` (the guide of
- * `codex-mcp-guides.json` when it gives none) given a tool reference and the gateway's model ids. `seatd-pipe --agy` gives its agent every reply whole instead; whether Codex should too was
- * not measured, so nothing here changed.
+ * `codex-mcp-guides.json` when it gives none) given a tool reference and the gateway's model ids. `seatd-pipe --agy`
+ * gives its agent every reply whole instead; whether Codex should too was not measured, so nothing here changed.
  */
 
 const MAX_LISTED_TOOLS = 8;

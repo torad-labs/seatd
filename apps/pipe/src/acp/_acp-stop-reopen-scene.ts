@@ -112,8 +112,6 @@ function startReopenScene(
     readonly argv?: readonly string[];
     readonly existingTranscript?: string;
     readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
-    /** Whether the session steers a message sent during a turn into it (`canSteerTurns`). */
-    readonly canSteer?: boolean;
     /** The settings hooks the session runs, through the fake hook edge. */
     readonly hooks?: {
       readonly settings: JsonRecord;
@@ -132,7 +130,6 @@ function startReopenScene(
   let count = 0;
   const deps: AcpSessionDeps = {
     ...harness.deps,
-    canSteerTurns: options.canSteer === true,
     ...(options.hooks !== undefined && {
       hooks: fakeHooks(hookTableOf(options.hooks.settings), {
         runs: [],

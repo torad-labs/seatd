@@ -18,9 +18,9 @@ import { complain, type FakeAgyPlan, note, print, shell, type World } from "./_a
  * A stand-in for Google's `agy` on its own pipe (`agy --print= --input-format stream-json …`), run as a real program
  * that a test names with `--agy-bin` or puts on a PATH (`_acp-fake-agy-control.adapter.ts`). It is the provider edge of
  * the tests and nothing of seatd's: it and its parts (`_acp-fake-agy-*.ts`) import no project code but the tests' own
- * word for where `agy` keeps its state. It takes the person's messages on stdin and tells its steps on stdout, runs the hooks and connects the MCP servers of the folders
- * it is given with `--add-dir`, starts real commands, and writes its transcript in the test's own HOME. The shapes are
- * those `agy` 1.6.2 was recorded writing.
+ * word for where `agy` keeps its state. It takes the person's messages on stdin and tells its steps on stdout, runs
+ * the hooks and connects the MCP servers of the folders it is given with `--add-dir`, starts real commands, and
+ * writes its transcript in the test's own HOME. The shapes are those `agy` 1.6.2 was recorded writing.
  *
  * What the model does is the test's to say, over a loopback control port the program announces in its control folder:
  * one JSON cue a request, one JSON answer. Tests that need no more of it than an answer lay a plan beside it instead.

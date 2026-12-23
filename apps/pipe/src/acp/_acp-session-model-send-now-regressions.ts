@@ -31,20 +31,21 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * The tenth (seeds 2048233306, 875441550, -2110606834 and -1943763133): Send now on a message behind a mode change,
  * while the message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it
  * stops the turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and
- * 1639332840): a message waits for the open card, and Send now on it tells what happened. The twelfth (seed 2076434425): that
- * stop was made as the taken message's turn started, `agy` was then lost
- * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
- * turn was open; on main that stop was not made at all (seed 1737689556, the same with no effort chosen). The thirteenth (seed 638058072): `too_late` on a turn's opening message `agy` refused, pressed while
- * `agy` was opened again to be given it as that turn, was right, and the checker took the message as waiting. The
- * fourteenth (seed 1859081042): the message on its way as Send now was pressed, given while `agy` asked, was
- * answered as failed, which the checker took for work that went ahead of the moved message. The
- * fifteenth: Send now moved a message past an effort change sent before it that `agy` had not been sent yet. The
- * sixteenth is the eighth with an effort chosen at launch, kept so each answer stays true to what happened. The
- * seventeenth: a steer `agy` refused while it waited on a question the translator had not read yet waits in the turn
- * until the question is answered; Send now on it is `applied` and stops the turn, where `too_late` would leave the
- * person's next message stuck behind a question they never saw. The eighteenth (seed -170403989): a Stop while a
- * turn `agy` began itself ran cancelled that turn and left the waiting messages to run; the checker took a waiting
- * message for settled by the Stop and called the `too_late` on a later message, rightly behind it, wrong.
+ * 1639332840): a message waits for the open card, and Send now on it tells what happened. The twelfth (seed
+ * 2076434425): that stop was made as the taken message's turn started, `agy` was then lost holding it, and the turn's
+ * result said stopped, which the stop ledger heard only from a Send now pressed while a turn was open; on main that
+ * stop was not made at all (seed 1737689556, the same with no effort chosen). The thirteenth (seed 638058072):
+ * `too_late` on a turn's opening message `agy` refused, pressed while `agy` was opened again to be given it as that
+ * turn, was right, and the checker took the message as waiting. The fourteenth (seed 1859081042): the message on its
+ * way as Send now was pressed, given while `agy` asked, was answered as failed, which the checker took for work that
+ * went ahead of the moved message. The fifteenth: Send now moved a message past an effort change sent before it that
+ * `agy` had not been sent yet. The sixteenth is the eighth with an effort chosen at launch, kept so each answer stays
+ * true to what happened. The seventeenth: a steer `agy` refused while it waited on a question the translator had not
+ * read yet waits in the turn until the question is answered; Send now on it is `applied` and stops the turn, where
+ * `too_late` would leave the person's next message stuck behind a question they never saw. The eighteenth (seed
+ * -170403989): a Stop while a turn `agy` began itself ran cancelled that turn and left the waiting messages to run;
+ * the checker took a waiting message for settled by the Stop and called the `too_late` on a later message, rightly
+ * behind it, wrong.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {

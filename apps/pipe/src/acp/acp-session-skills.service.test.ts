@@ -82,7 +82,7 @@ test("after a denied reload the old catalog works until a mid-turn reload refres
   permissions.canRead = true;
   catalog = freshDiscovery;
   world.stdin.push(controlLine("reload-mid", { subtype: "reload_skills" }));
-  world.stdin.push(userLine("u-2", "/fresh now"));
+  world.stdin.push({ ...userLine("u-2", "/fresh now"), priority: "later" });
   // Answered while the turn is still open.
   await waitUntil(
     () => findControlReply(world.harness.emitted, "reload-mid") !== undefined,

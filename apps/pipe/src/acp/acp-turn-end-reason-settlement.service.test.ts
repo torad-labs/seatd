@@ -77,7 +77,7 @@ async function startHeldPollSession(): Promise<{
   });
   const stdin = createLineStream();
   const running = runAcpSession(
-    { ...harness.deps, canSteerTurns: true, replySettleMs: SETTLE_WAIT_MS, turnTimer },
+    { ...harness.deps, replySettleMs: SETTLE_WAIT_MS, turnTimer },
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
@@ -142,7 +142,6 @@ test("two planner replies separated by a wakeup with steering enabled stay separ
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: SETTLE_WAIT_MS,
     turnTimer,
   });
@@ -182,7 +181,7 @@ test("an outstanding compacted tool and a read steer never emit end_turn before 
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
 
   agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "cmd-1", title: "sleep 10", kind: "execute" }));
   await waitUntil(() => wasDrawn(world, "cmd-1"), "tool drawn");

@@ -67,7 +67,6 @@ async function standaloneInbox(options: SceneOptions = {}): Promise<{
   const agy = createSteerableAgy(firstPrompt, () => submitted.promise);
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     replySettleMs: REPLY_SETTLE_MS,
     ...(options.canSeeReads !== undefined && { canSeeReads: options.canSeeReads }),
     ...(options.readSettleMs !== undefined && { readSettleMs: options.readSettleMs }),

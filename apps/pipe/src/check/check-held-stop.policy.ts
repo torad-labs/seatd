@@ -19,7 +19,8 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  *
  * The same is asked of one message held as the agent ends, killed as a person's kill ends it (`exitHolding`): the
  * translator starts the agent again on the conversation and gives it the message again, and what is judged is the same:
- * the message run once and shown once, and one result for it. An agent that read the message before it ended asks nothing.
+ * the message run once and shown once, and one result for it. An agent that read the message before it ended asks
+ * nothing.
  */
 
 const RESULT = "one result for the held messages";

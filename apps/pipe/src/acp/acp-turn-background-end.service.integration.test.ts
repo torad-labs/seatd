@@ -78,7 +78,7 @@ async function witnessedTurn(root: string): Promise<WitnessedTurn> {
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
   const world = await startTurn(
     { ...agy, connection: { ...agy.connection, bindings } },
-    { firstPrompt, canSteerTurns: true, replySettleMs: NEVER_SETTLES_MS },
+    { firstPrompt, replySettleMs: NEVER_SETTLES_MS },
   );
   return {
     world,
@@ -199,7 +199,7 @@ test("read from agy's transcript file: two commands of one step, one sent to the
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
-    wakeupWatch: createWakeupWatchPort(createTranslatorAgyState(root, "session"), { pollMs: POLL_MS }),
+    wakeupWatch: createWakeupWatchPort(createTranslatorAgyState(root), { pollMs: POLL_MS }),
   });
   const world: FileWorld = {
     emitted: harness.emitted,
@@ -214,7 +214,7 @@ test("read from agy's transcript file: two commands of one step, one sent to the
   const lines = transcriptLines();
   await world.write(lines.reply("An earlier reply."));
   const stdin = createLineStream();
-  const deps = { ...harness.deps, canSteerTurns: true, replySettleMs: FILE_SETTLE_MS };
+  const deps = { ...harness.deps, replySettleMs: FILE_SETTLE_MS };
   const running = runAcpSession(deps, stdin.iterable);
   try {
     stdin.push(controlLine("init-1", { subtype: "initialize" }));

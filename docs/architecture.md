@@ -123,19 +123,16 @@ it leaves no turn open, so replacing that program adds nothing for Desktop. An e
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
 
 The `agy` translator takes news from the driver of one connection, never by the most recent prompt.
-Titles and command lists use Desktop's own frames. Plans and display messages use informational frames;
-an agent notification is never a Desktop control request. Model and effort readback reports the session's
+What it says beside an answer goes in informational frames and is never a Desktop control request. Model and effort readback reports the session's
 applied values, not host configuration files.
 
-A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
-A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
-not proof of a read. Those records follow the answer, so a turn that ends on a bare `end_turn`
-waits up to a second for them; EOF or new output ends the wait, and a finish with usage has none.
-If EOF comes first, the turn keeps its watcher through the final transcript
-poll. A matching read confirms that input, not the success of the cancelled turn. Read evidence
+A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry:
+`agy`'s transcript showing the message is, or `agy` finishing the turn it was given in. A turn that ends any other
+way keeps its watcher through one final transcript poll. A matching read confirms that input, not the
+success of the turn. Read evidence
 for a joined retry is checked before any resend. A connection kept for this poll cannot serve
-an MCP refresh: reconnection waits for its replacement. An unread inbox opener or steer stays
-unconfirmed and is not replayed. A definitive refusal drops the opener in both the transcript
+an MCP refresh: reconnection waits for its replacement. An inbox message still unread when a turn is
+stopped, fails or loses `agy` stays unconfirmed and is not given again. A definitive refusal drops the opener in both the transcript
 and the interaction trace even if another prompt is outstanding at launcher shutdown.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
@@ -212,8 +209,8 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   `agy`'s own readers do. One that holds a dead bridge's servers has them taken out under the write lock
   (`agy-pinned-servers.policy.ts`), and the same conversation resumes with its own context and the
   folder's servers, lazily, at the live address. After a resume of a conversation the store showed
-  clean, the map records that it holds none, so a launch with `--agy-reads=off`, which never opens
-  `agy`'s store, resumes it on that record; any other conversation such a launch is handed over.
+  clean, the map records that it holds none, so a launch that cannot open `agy`'s store resumes it on
+  that record; any other conversation such a launch is handed over.
 
   Before the row changes, its original is written whole under a name of its own, owner-only, synced,
   and only then linked to `<sessions>/agy-originals/<agy conversation>.trajectory_metadata_blob`
@@ -231,8 +228,7 @@ schema, and the model ids Desktop accepts. Two channels carry it.
     "UPDATE trajectory_metadata_blob SET data = readfile('$HOME/.claude/sessions/agy-originals/<id>.trajectory_metadata_blob')"
   ```
 
-  A restored conversation is cleaned again at its next open through seatd (with `--agy-reads=off` it
-  would resume holding the dead servers, on the map's record), so a restore is for reading the original
+  A restored conversation is cleaned again at its next open through seatd, so a restore is for reading the original
   or for using the conversation outside seatd. A store the policy does not recognise is left
   untouched, and that conversation is not resumed: a new `agy` conversation is opened and handed the
   Claude transcript as text, and the map names it from then on (`acp-pinned-servers.policy.ts`).
@@ -259,8 +255,10 @@ effect on relaunch.
 ### Desktop permissions
 
 `seatd-pipe --agy` applies Desktop mode changes in order. A message, including a peer message,
-waits for its preceding change. If `agy` refuses the mode, the bridge reports the failure instead
-of running that message under the previous mode. A later accepted mode admits new messages.
+waits for its preceding change. `agy` is told nothing of a mode: seatd decides each call by the mode
+it is asked in, except that a plan-mode message says so.
+`agy` changes its model or effort only by starting again, so either change is refused, with the
+reason, while work it started runs in the background; stop that work or let it finish first.
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
@@ -334,9 +332,8 @@ mode change still queued behind the running work and then on its hooks, or that 
 answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
 queue in the order sent; one refused in an earlier turn joins the running turn as any message
 does, so it never holds a message typed after it out of a turn that message can join. No message
-starts a turn while a card is open, as none is steered: `agy` refuses a prompt while it waits on its
-own question, and a turn's opening message refused at the door, once a message was steered over it,
-would get no result of its own. A card holds messages and nothing else: a change sent after a
+starts a turn while a card is open, as none is steered: `agy` reads nothing until the card is closed.
+A card holds messages and nothing else: a change sent after a
 message waiting for it, a mode change included, is made at once, and the message runs under it once
 the card closes. A message sent "later" waits for the card's answer; one typed in place of an
 answer closes the cards as it comes, even while it waits for a mode change, and Send now on one

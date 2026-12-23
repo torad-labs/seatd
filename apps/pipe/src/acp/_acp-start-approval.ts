@@ -94,7 +94,6 @@ async function openWorld(
   const running = runAgyDesktop(
     {
       ...harness.deps,
-      canSteerTurns: true,
       mcpCallTimeoutMs,
       async startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle> {
         bridge = await startSdkMcpBridge(options);

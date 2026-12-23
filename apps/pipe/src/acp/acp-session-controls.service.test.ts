@@ -53,7 +53,12 @@ async function runPriorityAndCancelScenario(): Promise<{
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-first", message: { role: "user", content: "Long running turn" } });
   await waitUntil(() => promptTexts.length === 1);
-  stdin.push({ type: "user", uuid: "u-cancel", message: { role: "user", content: "Please cancel me" } });
+  stdin.push({
+    type: "user",
+    uuid: "u-cancel",
+    priority: "later",
+    message: { role: "user", content: "Please cancel me" },
+  });
   stdin.push({
     type: "user",
     uuid: "u-urgent",
@@ -98,8 +103,8 @@ const APPLIED = { outcome: "applied", order: ["b", "a"] };
 const TOO_LATE = { outcome: "too_late", order: ["a", "b"] };
 
 /**
- * While the replacement open is held, Desktop sends A, repeats the effort, sends B and presses Send now on B. An `agy`
- * in `between` is started before the replacement, and answers as it does.
+ * While the replacement open is held, Desktop sends A for later, repeats the effort, sends B for later and presses
+ * Send now on B. An `agy` in `between` is started before the replacement, and answers as it does.
  */
 async function sendBehindChange(
   first: FakeAgy,
@@ -115,9 +120,9 @@ async function sendBehindChange(
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
   await prepare(stdin, harness, second);
-  stdin.push(userLine("a"));
+  stdin.push({ ...userLine("a"), priority: "later" });
   stdin.push(CHANGE);
-  stdin.push(userLine("b"));
+  stdin.push({ ...userLine("b"), priority: "later" });
   const now = { subtype: "update_queued_message", priority: "now", ...wireObject([["message_uuid", "b"]]) };
   stdin.push(controlLine("now", now));
   await waitUntil(() => findControlReply(harness.emitted, "now") !== undefined, "Send now answered");

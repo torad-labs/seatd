@@ -104,6 +104,7 @@ test("a cold handoff gives agy the brief, never with the message, and again with
   };
   stdin.push(controlLine("init-1", init));
   stdin.push({ type: "user", uuid: "u-after", message: { role: "user", content: "Continue please" } });
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"), "the first turn over");
   stdin.push(controlLine("set-1", { subtype: "mcp_set_servers", sdkMcpServers: ["ccd_turn", "ccd_view"] }));
   stdin.push({ type: "user", uuid: "u-more", message: { role: "user", content: "And now?" } });
   stdin.end();

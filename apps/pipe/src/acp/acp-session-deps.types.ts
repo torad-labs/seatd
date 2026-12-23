@@ -186,7 +186,9 @@ interface AcpSessionEdges extends PeerEdges {
   isLauncherGone?(): boolean;
   /** The Claude Code settings hooks the session runs (`acp-hooks.service.ts`); none runs none. */
   readonly hooks?: SettingsHooks | undefined;
-  /** The servers the person keeps from the agent or routes through the bridge, read once at start (`--agy-mcp-share`). */
+  /**
+   * The servers the person keeps from the agent or routes through the bridge, read once at start (`--agy-mcp-share`).
+   */
   readonly mcpShare?: McpShare | undefined;
   /** The context size at which the agent compacts on its own (`--agy-compact-at`); none when it is not known to. */
   readonly compactAt?: number | undefined;

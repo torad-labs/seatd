@@ -263,7 +263,6 @@ function backgroundTasksChangedFrame(context: FrameContext, tasks: readonly Acti
 export {
   backgroundTasksChangedFrame,
   canUseToolRequest,
-  commandListOf,
   controlCancelRequest,
   controlError,
   controlOk,

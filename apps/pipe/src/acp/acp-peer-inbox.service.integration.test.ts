@@ -2,7 +2,12 @@ import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
-import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
+import {
+  holdNextMessages,
+  type SceneOptions,
+  startPeerSession,
+  TURN_END,
+} from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
@@ -155,18 +160,19 @@ test("an input failure cleans up both the key and the Unix socket", async () => 
   expect(peerPathExists(world.socketPath)).toBe(false);
 });
 
-test("a busy transcript queues a peer entry that Desktop can cancel before it reaches agy", async () => {
+test("a peer entry waiting behind a message sent for later can be cancelled by Desktop before it reaches agy", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startSession({ firstPrompt: firstPrompt.promise });
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "local", message: { role: "user", content: "hold" } });
     await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
+    await holdNextMessages(world);
     await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "cancel-me", "unwanted"), ""]);
     await waitUntil(() => world.harness.transcriptLines.some((line) => line.includes("cancel-me")));
     const queued = world.harness.transcriptLines
       .map((line): unknown => JSON.parse(line))
-      .find((row) => isJsonRecord(row) && row.type === "queue-operation" && row.operation === "enqueue");
+      .findLast((row) => isJsonRecord(row) && row.type === "queue-operation" && row.operation === "enqueue");
     if (!isJsonRecord(queued) || typeof queued.commandUuid !== "string") {
       throw new Error("peer queue entry has no cancel id");
     }
@@ -193,12 +199,16 @@ test("a busy transcript queues a peer entry that Desktop can cancel before it re
     world.stdin.end();
     await world.running;
   }
-  expect(world.agy.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
+  const prompts = world.agy.calls.filter((call) => call.method === "prompt");
+  expect(prompts.map((call) => JSON.stringify(call.params.prompt))).toEqual([
+    expect.stringContaining("hold"),
+    expect.stringContaining("the task for later"),
+  ]);
 });
 
 test("an idle step on a running turn can steer an authenticated peer message, shown once agy has it, without a second replay", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const world = await startSession({ firstPrompt: firstPrompt.promise, canSteer: true });
+  const world = await startSession({ firstPrompt: firstPrompt.promise });
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "local", message: { role: "user", content: "hold" } });

@@ -4,7 +4,12 @@ import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
-import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
+import {
+  holdNextMessages,
+  type SceneOptions,
+  startPeerSession,
+  TURN_END,
+} from "./_acp-peer-session-scene.ts";
 import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
@@ -83,7 +88,6 @@ async function steerPeerDuringTool(isWatched: boolean): Promise<PeerDuringTool> 
   const transcript = createFakeWakeupWatch();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
-    canSteer: true,
     ...(isWatched && { wakeupWatch: transcript.port }),
   });
   const sender = await receivePeerReceipt(world.root);
@@ -147,7 +151,6 @@ test("a peer steered during a foreground tool whose line cannot be saved is drop
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
-    canSteer: true,
     isTranscriptBroken: true,
   });
   const sender = await receivePeerReceipt(world.root);
@@ -173,7 +176,7 @@ test("a peer steered during a foreground tool whose line cannot be saved is drop
 });
 
 test(
-  "a peer message queued behind a running turn waits for it, then starts the next turn and is delivered once",
+  "a peer message behind one sent for later waits for the running turn, then follows it and is delivered once",
   async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const world = await startSession({ firstPrompt: firstPrompt.promise });
@@ -181,6 +184,7 @@ test(
     try {
       world.stdin.push({ type: "user", message: { role: "user", content: "hold" } });
       await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
+      await holdNextMessages(world);
       await sendPeerLines(world.socketPath, [
         world.auth,
         peerMessage(world.root, "waits", "after the turn"),
@@ -188,7 +192,6 @@ test(
       ]);
       await Bun.sleep(LONG_WAIT_MS);
       expect(sender.received).toEqual([]);
-
       firstPrompt.resolve(TURN_END);
 
       expect(await sender.receipt).toMatchObject(
@@ -198,12 +201,13 @@ test(
         ]),
       );
       const prompts = world.agy.calls.filter((call) => call.method === "prompt");
-      expect(prompts).toHaveLength(2);
-      expect(JSON.stringify(prompts[1]?.params.prompt)).toContain("after the turn");
-      const queued = transcriptRecords(world.harness.transcriptLines).filter(
-        (line) => line.type === "queue-operation",
-      );
-      expect(queued.map((line) => line.operation)).not.toContain("remove");
+      expect(prompts.map((call) => JSON.stringify(call.params.prompt))).toEqual([
+        expect.stringContaining("hold"),
+        expect.stringContaining("the task for later"),
+        expect.stringContaining("after the turn"),
+      ]);
+      const records = transcriptRecords(world.harness.transcriptLines);
+      expect(records.map((line) => line.operation)).not.toContain("remove");
     } finally {
       sender.close();
       firstPrompt.resolve(TURN_END);
@@ -248,7 +252,6 @@ test("a human next message and a peer message arriving during a turn both steer 
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
-    canSteer: true,
   });
   const sender = await receivePeerReceipt(world.root);
   try {

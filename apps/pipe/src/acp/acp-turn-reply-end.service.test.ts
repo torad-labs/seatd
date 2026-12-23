@@ -87,7 +87,6 @@ test("the research-lead sequence: a turn ends at agy's reply while its subagent 
   });
   const world = await startTurn(agy, {
     firstPrompt,
-    canSteerTurns: true,
     subagentWatch: createFakeSubagentWatch().port,
     agyUsage: TRANSCRIPT_USAGE,
   });
@@ -132,7 +131,7 @@ test("the research-lead sequence: a turn ends at agy's reply while its subagent 
 test("a turn with no background work ends on agy's answer, not on its reply step", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   await emitReply(world, "Nothing runs in the background.");
   await Bun.sleep(SETTLE_MS);
   const resultsBeforeAnswer = resultsOf(world).length;
@@ -153,7 +152,7 @@ test("a reply step before agy has read a steered message does not end the turn; 
     firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     return secondPrompt.promise;
   });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
   queueFollowUp(world);
   await waitUntil(() => promptCalls(agy).length === 2);
@@ -187,7 +186,7 @@ function beginCommand(agy: ReturnType<typeof createSteerableAgy>): void {
 test("a background command closes only its task; interrupt still reaches the held prompt after the turn ends", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   beginCommand(agy);
   await waitUntil(() => wasDrawn(world, "cmd-1"));
   backgroundTheSuite(world);

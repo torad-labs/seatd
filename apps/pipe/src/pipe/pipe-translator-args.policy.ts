@@ -10,12 +10,8 @@ import type { PipeOptions } from "./pipe-options.policy.ts";
 const PEER_SOCKET_ON = "--peer-socket=on";
 
 /** The options of the launcher that are a bridge's to act on. */
-function bridgeFlagsOf(options: Pick<PipeOptions, "extraSettings" | "agyReads">): string[] {
-  const flags = options.extraSettings.map((path) => `--extra-settings=${path}`);
-  if (options.agyReads !== undefined) {
-    flags.push(`--agy-reads=${options.agyReads}`);
-  }
-  return flags;
+function bridgeFlagsOf(options: Pick<PipeOptions, "extraSettings">): string[] {
+  return options.extraSettings.map((path) => `--extra-settings=${path}`);
 }
 
 function withTranslatorArgs(

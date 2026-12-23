@@ -99,7 +99,7 @@ test(
   "peer messages sent while a permission card is open wait for it to close, then reach agy once each, in order",
   async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
-    const world = await startSession({ firstPrompt: firstPrompt.promise, canSteer: true });
+    const world = await startSession({ firstPrompt: firstPrompt.promise });
     const sender = await receivePeerReceipt(world.root);
     try {
       world.stdin.push({

@@ -218,7 +218,7 @@ test("an agy that cannot be started leaves no folder of its connection", async (
       throw new Error("no witness could be made");
     }
     expect(await foldersLeftIn(root)).toHaveLength(1);
-    const agy = createTranslatorAgyState(root, "session");
+    const agy = createTranslatorAgyState(root);
     const connection = createAgyConnection({
       binary: `${root}/no-such-agy`,
       cwd: root,

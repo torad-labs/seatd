@@ -110,7 +110,9 @@ interface TurnSteerState {
   readonly unshown: QueuedUserAction[];
   /** The messages of `unshown` `agy` has read: its transcript showed the read, or its finished turn says so. */
   readonly readSteers: Set<string>;
-  /** `agy` finished the turn on its last outstanding prompt. An earlier finish is a handoff and says nothing of reads. */
+  /**
+   * `agy` finished the turn on its last outstanding prompt. An earlier finish is a handoff and says nothing of reads.
+   */
   hasFinished: boolean;
   /** The messages `agy` was waiting to read when it finished: a prompt given after its finish is not read by it. */
   readAtFinish: ReadonlySet<string>;

@@ -1,4 +1,3 @@
-type AgyReadMode = "session" | "off";
 type AgyRuleName = "AGENTS.md" | "GEMINI.md";
 
 const BRAIN_DIR = "antigravity-cli/brain";
@@ -74,7 +73,7 @@ function serverDirOf(server: string): string | undefined {
   return `${CATALOG_DIR}/${server}`;
 }
 
-export type { AgyReadMode, AgyRuleName };
+export type { AgyRuleName };
 export {
   agyRootOf,
   BRAIN_DIR,

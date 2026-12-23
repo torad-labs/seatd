@@ -107,7 +107,7 @@ async function connectionsOver(
     log: (): void => undefined,
     resolve: (path: string): Promise<string | undefined> => Promise.resolve(path),
     witnesses,
-    agy: createTranslatorAgyState(root, "session"),
+    agy: createTranslatorAgyState(root),
     mcpFolder: `${root}/mcp`,
   });
   const startAgy: AcpSessionDeps["startAgy"] = (...args) => {

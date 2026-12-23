@@ -115,7 +115,6 @@ async function startBusyAcpScene(rig: Rig): Promise<LiveBridgeScene> {
   });
   const deps = {
     ...harness.deps,
-    canSteerTurns: true,
     openTranscript: (): TranscriptStore => ({
       readExisting: (): Promise<undefined> => Promise.resolve(undefined),
       appendLine: (line: string): Promise<void> => {

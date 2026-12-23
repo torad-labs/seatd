@@ -101,7 +101,7 @@ async function startedWith(scene: Scene, hookPath: string | undefined): Promise<
     log: (): void => undefined,
     resolve: (path: string): Promise<string | undefined> => Promise.resolve(path),
     witnesses: createConnectionWitnesses({ env, isScheduleDenied: false, log: (): void => undefined }),
-    agy: createTranslatorAgyState(root, "session"),
+    agy: createTranslatorAgyState(root),
     mcpFolder: folderIn(root, "mcp"),
   });
   const hookEnv: Record<string, string> = {};

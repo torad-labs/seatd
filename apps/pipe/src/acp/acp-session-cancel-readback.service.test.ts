@@ -67,7 +67,6 @@ test("detaches hung agy when cancelling held prompt times out and auto-revives f
   });
   const deps = {
     ...harness.deps,
-    canSteerTurns: true,
     replySettleMs: 1,
     cancelTimeoutMs: SHORT_CANCEL_TIMEOUT_MS,
     startAgy: () => {

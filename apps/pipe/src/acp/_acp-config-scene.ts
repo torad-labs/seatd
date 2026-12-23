@@ -5,8 +5,9 @@ import { stringField } from "./acp-json.policy.ts";
 
 /*
  * The scene of the configuration tests (`acp-session-config-verdict.service.test.ts`,
- * `acp-session-switch-effort.service.test.ts`): an `agy` that answers each prompt with a line, refuses what a test names in
- * its own words, can hold its open and can end under a request, and a session that starts the `agy`s a test gives it.
+ * `acp-session-switch-effort.service.test.ts`): an `agy` that answers each prompt with a line, refuses what a test
+ * names in its own words, can hold its open and can end under a request, and a session that starts the `agy`s a test
+ * gives it.
  */
 
 /** Event-loop turns a queued control needs to reach the point where it waits, with nothing else for it to wait on. */

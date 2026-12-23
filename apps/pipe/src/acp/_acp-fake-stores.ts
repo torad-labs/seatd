@@ -274,7 +274,9 @@ function createFakeContextEdges(options: FakeContextOptions): Partial<AcpSession
 
 const BRIDGE_URL_PREFIX = "http://127.0.0.1:41000/mcp";
 
-/** `agy` connects the relayed servers of its folder with its first message, listing each one's tools on the loopback. */
+/**
+ * `agy` connects the relayed servers of its folder with its first message, listing each one's tools on the loopback.
+ */
 function connectingRelayed(
   connection: AgyConnection,
   options: {

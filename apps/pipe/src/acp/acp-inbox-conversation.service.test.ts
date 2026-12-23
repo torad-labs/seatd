@@ -50,7 +50,7 @@ test("a replacement conversation starts its own step count and can confirm words
   const inboxTurn = Promise.withResolvers<AgentAnswer>();
   const asked = [firstPrompt, lostWithIt, typedTurn, inboxTurn] as const;
   const agy = createReplacingAgy((index) => asked[index - 1]?.promise ?? END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, canSeeReads: false });
+  const world = await startTurn(agy, { firstPrompt, canSeeReads: false });
   world.wakeup.emit({ ...readStepOf(agy, 1), stepIndex: OLD_CONVERSATION_STEP });
   firstPrompt.resolve(END);
   await waitUntil(() => desktopResults(world) === 1);

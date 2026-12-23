@@ -164,7 +164,7 @@ test("a Stop after a turn's result, while its end is still kept, stops the messa
   stdin.push(INITIALIZE);
   stdin.push(userLine("u-1", "first task"));
   await waitUntil(() => promptsOf(agy).length > 0, "agy working on the first message");
-  stdin.push(userLine("u-2", "next task"));
+  stdin.push(userLine("u-2", "next task", { priority: "later" }));
   record.arm(false);
   firstEnds.resolve();
   await record.reached;

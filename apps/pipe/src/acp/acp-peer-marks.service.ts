@@ -50,9 +50,7 @@ function enqueuedOf(live: LiveSession, entry: QueuedUserAction): Promise<void> {
 /**
  * `agy` has read a steered peer message whose own line is still due after a foreground tool's result. The transcript
  * records it as absorbed into the running turn, which is what it was, and a conversation `agy` takes back after a
- * crash is not handed it again, since `agy`'s own conversation now holds it (`acp-peer-owed.policy.ts`). With
- * `--agy-reads=off` the bridge sees no read at all, so nothing is marked and such a message is handed over once more
- * on a resume, which is the honest answer when nothing says `agy` kept it.
+ * crash is not handed it again, since `agy`'s own conversation now holds it (`acp-peer-owed.policy.ts`).
  */
 function markPeerRead(state: AcpSessionState, uuid: string): void {
   const { live } = state;

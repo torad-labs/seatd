@@ -169,7 +169,7 @@ test("a prompt answered by an agy started again after the first died keeps the s
 test("work agy starts on its own while a turn that ended at its reply is still closing keeps Desktop told working", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => firstPrompt.promise);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   // The turn's last look at agy's transcript takes time, as a real read does.
   const finishLook = world.wakeup.holdLooks();
   backgroundTheSuite(world);

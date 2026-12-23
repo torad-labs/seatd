@@ -65,7 +65,7 @@ test("delivers appended and atomically replaced lines via fs.watch without waiti
   await Bun.write(transcriptPath, initial);
 
   const steps: WakeupTranscriptStep[] = [];
-  const watcher = createWakeupWatchPort(createTranslatorAgyState(root, "session"), {
+  const watcher = createWakeupWatchPort(createTranslatorAgyState(root), {
     pollMs: LONG_POLL_MS,
   }).watch({
     agySessionId: "conv-fs",

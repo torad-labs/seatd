@@ -558,8 +558,8 @@ name both: a pass with one named says nothing of the other, and a
   invariant, a hand-built trace that breaks it and nothing else, and for the
   exceptions, that each excuses only the request or message it concerns.
 - `acp-agent-surface.service.test.ts` sends the translator each kind of news its `agy` driver can give
-  once. Its table (`_acp-agent-surface-table.ts`) says what must happen to it:
-  forwarded, answered, refused, or dropped with a verdict.
+  once. Its table (`_acp-agent-surface-table.ts`) says what Desktop must be sent
+  for it, and what `agy` must be told when it asked something.
 
 **Replaying a failure.** fast-check shrinks a failing run to its shortest
 sequence, and the failure ends with the command that replays it:
@@ -621,24 +621,12 @@ manual clock fire it with an `advance` operation. Do not use `setTimeout`,
 `Bun.sleep` or `performance.now` for a session wait; process edges such as hook
 command deadlines and owned schedules keep their own clocks.
 
-**Adding a surface row.** Add the method, or the `session/update` kind and an
-example, to `_acp-agent-surface-rows.ts`. Then add its row and disposition to
-`SURFACE` in `_acp-agent-surface-table.ts`. A dropped row is `intended` only
-when a translator function decides it, which its reason says and its cite
-names; otherwise it is a `gap`. The model draws its agent updates from the
-same examples.
+**Adding a surface row.** Add the kind of news and an example to
+`_acp-agent-surface-rows.ts`. Then add its row, with the frames Desktop must be
+sent, to `SURFACE` in `_acp-agent-surface-table.ts`. The model draws its agent
+updates from the same examples.
 
-**Known gaps and defects.** What the checks pin today that nobody has fixed:
-
-| Where | What happens |
-| --- | --- |
-| Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
-| Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
-
-What the model picker's checks do not cover: a permission mode `agy` refuses
-(every Desktop mode maps to one of `agy`'s own, and no refusal has been
-measured), `agy`'s words for a model it does not offer (not measured; the
-checks need only that they reach Desktop), what `agy` does to its level when
+What the model picker's checks do not cover: what `agy` does to its level when
 its model changes (the model's `agy` keeps it), and a change answered before
 `initialize` that the open then has `agy` refuse, which is answered success as a
 launch flag (an `intended` exception, the owner's call).

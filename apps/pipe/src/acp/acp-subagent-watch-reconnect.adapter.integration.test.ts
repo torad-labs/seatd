@@ -70,7 +70,7 @@ function namedBy(toolCallId: string, conversationId: string): JsonRecord {
 
 test("a spawn on the original connection does not take the transcript of a sibling that already finished", async () => {
   await using fixture = subagentFixture();
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
   });
   const connection = connectionOver(port, false);
@@ -97,7 +97,7 @@ test("a spawn on the original connection does not take the transcript of a sibli
 
 test("a replaced connection's spawn draws nothing of a sibling that finished unseen, and follows the conversation agy names", async () => {
   await using fixture = subagentFixture();
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
+  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home), {
     pollMs: POLL_MS,
   });
   // The old connection's child finished before any scan found it: nothing in this process knows its conversation.

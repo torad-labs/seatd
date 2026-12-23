@@ -107,7 +107,7 @@ async function startPlanModeSession(): Promise<PlanModeSession> {
     wakeupWatch: wakeup.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, canSteerTurns: true }, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "init");
   return { agy, answers, wakeup, harness, stdin, running };
@@ -225,7 +225,7 @@ async function startHeldPollReply(initialText = "Suite started."): Promise<HeldP
   });
   const stdin = createLineStream();
   const running = runAcpSession(
-    { ...harness.deps, canSteerTurns: true, replySettleMs: HELPER_SETTLE_MS, turnTimer },
+    { ...harness.deps, replySettleMs: HELPER_SETTLE_MS, turnTimer },
     stdin.iterable,
   );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));

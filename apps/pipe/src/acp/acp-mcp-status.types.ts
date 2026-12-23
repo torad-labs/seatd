@@ -33,8 +33,8 @@ interface OwnMcpServer {
 }
 
 /**
- * When a server was handed to the running `agy` process (`since`), and when `agy` is done connecting it (`settledAt`): a
- * grace after the turn whose start connects it began.
+ * When a server was handed to the running `agy` process (`since`), and when `agy` is done connecting it
+ * (`settledAt`): a grace after the turn whose start connects it began.
  */
 interface McpWatch {
   readonly since: number;

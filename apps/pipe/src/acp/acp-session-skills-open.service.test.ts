@@ -25,7 +25,8 @@ import { arrayField, stringField } from "./acp-json.policy.ts";
 /*
  * Behavior tests for skills when an `agy` session opens, ported from Splice's DesktopSkillsTest and AcpSkillsTest:
  * Desktop is offered the skills and commands discovered on disk, and the local skill index closes the session's brief,
- * a new conversation's and a resumed one's alike. What a typed skill becomes is in `acp-session-skills.service.test.ts`.
+ * a new conversation's and a resumed one's alike. What a typed skill becomes is in
+ * `acp-session-skills.service.test.ts`.
  */
 
 const OPEN_METHODS = new Set(["open", "reopen"]);

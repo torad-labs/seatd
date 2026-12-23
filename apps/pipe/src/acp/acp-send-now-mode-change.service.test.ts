@@ -50,7 +50,6 @@ function sceneOf(): Taken {
   const turn = Promise.withResolvers<AgentAnswer>();
   const scene = startHooksScene({
     settings: SETTINGS,
-    canSteer: true,
     answers: {
       [PROMPT_HOOK]: (payload: JsonRecord) => {
         if (payload.prompt === TAKEN) {

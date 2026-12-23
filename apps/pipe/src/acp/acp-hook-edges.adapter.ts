@@ -17,8 +17,7 @@ import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
  */
 
 const DEFAULT_TEMP_DIR = "/tmp";
-/** Why no `agy` is started: what it says and asks reaches the session through its transcript and its private folder. */
-const UNREAD = "--agy-reads=off keeps seatd from the transcript an agy session is shown from";
+/** Why no `agy` is started: what it asks reaches the session through its private folder. */
 const NO_FOLDER =
   "no private folder could be made for the session's hooks in the runtime folder, TMPDIR or /tmp";
 const TRAILING_SLASHES = /\/+$/u;
@@ -49,7 +48,7 @@ interface HookProcessOptions {
   readonly mcpFolder: string;
   transcriptPathOf(sessionId: string): string | undefined;
   log(line: string): void;
-  /** The real path a settings file is read at, or none when it may not be read (`--agy-reads=off`). */
+  /** The real path a settings file is read at, or none for one in `agy`'s own tree. */
   resolve(path: string): Promise<string | undefined>;
 }
 
@@ -69,9 +68,6 @@ async function hookEdgesOf(options: HookProcessOptions): Promise<Pick<AcpSession
     launch: ClaudeLaunchArgs,
     { hookEnv }: { readonly hookEnv: Readonly<Record<string, string>> },
   ): ReturnType<AcpSessionDeps["startAgy"]> => {
-    if (!options.agy.canRead) {
-      return { connection: undefined, reason: UNREAD };
-    }
     // One environment for the witness and the `agy` it watches: its shims resolve the shells that `agy`'s PATH finds.
     const childEnv = childEnvWith(env, hookEnv);
     const witness = options.witnesses.start(childEnv);

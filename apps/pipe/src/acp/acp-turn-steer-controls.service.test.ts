@@ -95,7 +95,7 @@ test(
   async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const { agy, endAll } = holdingAgy(firstPrompt);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     sendSuiteToBackground(world);
     world.stdin.push(message("u-2", "Also check linux"));
     await waitUntil(() => promptCalls(agy).length === 2, "the first message steered into the turn");
@@ -127,7 +127,7 @@ interface Dealt {
 async function controlThenMessage(subtype: string): Promise<Dealt> {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const { agy, endAll } = holdingAgy(firstPrompt);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
   world.stdin.push(controlLine("asked-1", { subtype }));
   world.stdin.push(message("u-2", "Also check linux"));
@@ -176,7 +176,7 @@ test(
   async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const { agy, endAll } = holdingAgy(firstPrompt);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     world.stdin.push(message("u-2", "Run this after", "later"));
     sendNow(world, "send-now-1", "u-2");
     await waitUntil(
@@ -202,7 +202,7 @@ test(
   async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const { agy, endAll } = holdingAgy(firstPrompt);
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt });
     sendNow(world, "unknown-1", "u-404");
     await waitUntil(
       () => outcomeOf(world, "unknown-1") !== undefined,

@@ -90,7 +90,10 @@ function isSettled(walk: SendNowWalk, message: string): boolean {
   return walk.settled.has(message) || [...walk.withdrawing.values()].includes(message);
 }
 
-/** A withdrawal answered `cancelled: true` settles its message. One refused takes nothing back: the message still runs. */
+/**
+ * A withdrawal answered `cancelled: true` settles its message. One refused takes nothing back: the message still
+ * runs.
+ */
 function onWithdrawalAnswered(walk: SendNowWalk, id: string, isWithdrawn: boolean): void {
   const uuid = walk.withdrawing.get(id);
   walk.withdrawing.delete(id);
@@ -112,7 +115,9 @@ function isBarrierAtPress(walk: SendNowWalk, entry: PressEntry): boolean {
   return barrier !== undefined && isWaitingAt(barrier, walk.at);
 }
 
-/** Whether `entry` of the queue is a message that still runs: no Stop and no withdrawal reached it as Desktop pressed. */
+/**
+ * Whether `entry` of the queue is a message that still runs: no Stop and no withdrawal reached it as Desktop pressed.
+ */
 function isRunnableAtPress(walk: SendNowWalk, entry: PressEntry): boolean {
   return typeof entry === "string" && !isSettled(walk, entry) && !isReachedAtPress(walk, entry);
 }
@@ -150,7 +155,8 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
 
 /**
  * Whether `event` is the lost launch's reopening to give `turn`'s unread give-back: its opener was given before in
- * another turn, accepted but never read. This launch lost the opener, and the next launch gets that unread work joined behind the message Send now moved.
+ * another turn, accepted but never read. This launch lost the opener, and the next launch gets that unread work
+ * joined behind the message Send now moved.
  */
 function isLostGiveBackReopening(
   walk: SendNowWalk,

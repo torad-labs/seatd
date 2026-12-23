@@ -136,7 +136,6 @@ test("Send Now after a held steer and mode interrupts without waiting for the lo
   const hold = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    canSteer: true,
     answers: {
       [LOGIN_HOOK]: (payload: JsonRecord) => {
         if (payload.prompt === "held") {
@@ -177,13 +176,12 @@ test("Send Now after a held steer and mode interrupts without waiting for the lo
   expect(promptTexts(scene.agy.calls).at(-1)).toContain(NOW_PROMPT);
 });
 
-test("Send Now interrupts only the active turn and preserves unsteerable work before its mode", async () => {
+test("Send Now interrupts only the active turn and keeps the messages sent for later before its mode change", async () => {
   const turn = Promise.withResolvers<void>();
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    canSteer: false,
     answers: { [LOGIN_HOOK]: spliceLoginHook },
     prompt: async (index: number) => {
       await [turn, first, second][index]?.promise;
@@ -194,8 +192,8 @@ test("Send Now interrupts only the active turn and preserves unsteerable work be
     scene.stdin.push(INITIALIZE);
     scene.stdin.push(userLine("long", "long"));
     await waitUntil(() => promptTexts(scene.agy.calls).length === 1);
-    scene.stdin.push(userLine("first", "first waiting"));
-    scene.stdin.push(userLine("second", "second waiting"));
+    scene.stdin.push(userLine("first", "first waiting", { priority: "later" }));
+    scene.stdin.push(userLine("second", "second waiting", { priority: "later" }));
     scene.stdin.push(controlLine("plan", { subtype: "set_permission_mode", mode: "plan" }));
     scene.stdin.push(userLine("ordinary", "also waiting"));
     scene.stdin.push(userLine("peer", "peer note", { origin: { kind: "peer" } }));
@@ -235,7 +233,6 @@ test("hooks that allow during a later turn do not interrupt that turn for the mo
   const begun = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
-    canSteer: false,
     answers: {
       [LOGIN_HOOK]: (payload: JsonRecord): { readonly until?: Promise<void> } => {
         if (payload.prompt === NOW_PROMPT) {
@@ -260,7 +257,7 @@ test("hooks that allow during a later turn do not interrupt that turn for the mo
     scene.stdin.push(INITIALIZE);
     scene.stdin.push(userLine("u-1", "first task"));
     await waitUntil(() => promptTexts(scene.agy.calls).length === 1, "the first prompt given");
-    scene.stdin.push(userLine("u-2", "second task"));
+    scene.stdin.push(userLine("u-2", "second task", { priority: "later" }));
     scene.stdin.push(controlLine("rename-1", { subtype: "rename_session", title: "Renamed" }));
     scene.stdin.push(controlLine("plan", { subtype: "set_permission_mode", mode: "plan" }));
     scene.stdin.push(userLine("u-now", NOW_PROMPT, { priority: "now" }));

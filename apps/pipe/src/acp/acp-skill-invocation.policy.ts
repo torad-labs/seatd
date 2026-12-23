@@ -5,16 +5,15 @@ import type { AgyCommand } from "./acp-skills.types.ts";
 /*
  * A Claude skill or command typed as `/name args` in an `agy` session, expanded the way Claude Code expands one and
  * the way Splice's Kotlin `SkillInvocation` does: the command's name and arguments, the skill's folder (so relative
- * `scripts/` and `references/` paths resolve), then its body with `$ARGUMENTS` filled in. A name `agy` offers
- * itself is left for `agy`, and `/login` and `/splice:login` never expand, whatever a local command of that name
- * says. The body is the one discovery read; `reload_skills` reads them again. What expands is what the user typed
- * (Desktop's content as sent), decided before attachments are rewritten into prompt blocks, so an attached file
- * can never stand in for the typed text.
+ * `scripts/` and `references/` paths resolve), then its body with `$ARGUMENTS` filled in. `/login` and
+ * `/splice:login` never expand, whatever a local command of that name says. The body is the one discovery read;
+ * `reload_skills` reads them again. What expands is what the user typed (Desktop's content as sent), decided before
+ * attachments are rewritten into prompt blocks, so an attached file can never stand in for the typed text.
  *
- * A project's skill whose document lies outside the project carries no body (`unaccountedFile`), and answers with one line saying the document was not sent, so `agy`'s side of the
- * transcript shows why the skill did nothing. The line names no path: where the document is belongs in Desktop's
- * menu, where the person decides, and telling the model would aim its own read at the file the index refuses to
- * name.
+ * A project's skill whose document lies outside the project carries no body (`unaccountedFile`), and answers with one
+ * line saying the document was not sent, so `agy`'s side of the transcript shows why the skill did nothing. The line
+ * names no path: where the document is belongs in Desktop's menu, where the person decides, and telling the model
+ * would aim its own read at the file the index refuses to name.
  */
 
 const INVOCATION = /^\/(?<name>\S+)(?:\s+(?<args>[\s\S]*))?$/u;

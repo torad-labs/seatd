@@ -39,9 +39,8 @@ seatd-pipe --pipe-profile /path/to/profile.json -- /path/to/program
 These explicit driver commands run standalone and negotiate before starting the program. `agy` and
 `codex` run the program behind the same bridge a Desktop session gets, so an agent behaves the same
 wherever it runs; name the program itself, and give it the options Claude Code would get, such as
-`--model`. What decides about the bridge goes before the program: `--agy-reads` and
-`--extra-settings`. `acp` is for any other agent that speaks the Agent Client Protocol: the command
-after `--` is the protocol program.
+`--model`. What decides about the bridge goes before the program: `--extra-settings`.
+`acp` is for any other agent that speaks the Agent Client Protocol: the command after `--` is the protocol program.
 
 `codex` reads its bridge's output as Claude Code's stream, as `claude-stream` does. `agy` reads its
 bridge's own record of the session, the [interaction trace](pipe-interaction-identity.md): the bridge is

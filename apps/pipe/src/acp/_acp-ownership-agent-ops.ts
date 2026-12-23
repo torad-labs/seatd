@@ -129,7 +129,10 @@ function adoptAwaited(run: Run, use: Use): void {
   }
 }
 
-/** Desktop says `text` on the open connection. Whether an `agy` was given it: not once the session or its `agy` is gone. */
+/**
+ * Desktop says `text` on the open connection. Whether an `agy` was given it: not once the session or its `agy` is
+ * gone.
+ */
 async function reachesAgy(run: Run, connection: Connection, text: string): Promise<boolean> {
   const { desk } = connection.desk;
   const given = await run.stage.messagesGiven();

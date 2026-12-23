@@ -3,10 +3,10 @@ import type { ByteReader } from "../pipe/pipe-stream.types.ts";
 import { type CheckEnv, variablesOf } from "./check-env.policy.ts";
 
 /*
- * Runs one short command the check asks of the agent (its version, its own delete) with an end the check controls. The command
- * runs in a process group of its own; when its time runs out, or the run is stopped, the group is killed and the
- * answer is decided at once. Once the command exited, what it wrote is read for only a moment more: a process it
- * left behind that holds its output never holds the run. It starts from the run's environment, never the person's
+ * Runs one short command the check asks of the agent (its version, its own delete) with an end the check controls.
+ * The command runs in a process group of its own; when its time runs out, or the run is stopped, the group is killed
+ * and the answer is decided at once. Once the command exited, what it wrote is read for only a moment more: a process
+ * it left behind that holds its output never holds the run. It starts from the run's environment, never the person's
  * whole one, so it is handed no more than the translator.
  */
 

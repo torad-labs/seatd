@@ -83,7 +83,7 @@ test("two identical inbox messages read across a foreground tool boundary are ea
   const nextUuid = "5eed0000-0000-4000-8000-000000000002";
   const end: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
   const agy = createSteerableAgy(firstPrompt, () => end);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   await openTool(world);
   world.stdin.push(inboxLine());
   await waitUntil(() => promptCalls(agy).length === 2);
@@ -120,7 +120,7 @@ test("an inbox message held behind an open permission withdraws immediately on c
     kind: "result",
     result: { stopReason: "end_turn" },
   }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt });
   agy.emit(askOf({ toolCallId: "perm-1", title: "rm", kind: "execute" }));
   await waitUntil(() => world.harness.emitted.some((line) => line.type === "control_request"));
   world.stdin.push(inboxLine());
@@ -166,7 +166,7 @@ for (const scenario of [
     const prior = Promise.withResolvers<AgentAnswer>();
     const submitted = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(prior, () => submitted.promise);
-    const world = await startTurn(agy, { firstPrompt: prior, canSteerTurns: true });
+    const world = await startTurn(agy, { firstPrompt: prior });
     prior.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
     world.stdin.push(inboxLine());

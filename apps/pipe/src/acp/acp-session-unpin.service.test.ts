@@ -13,7 +13,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * for the MCP folder's servers, so the same conversation goes on with its own memory instead of a new one told the
  * transcript (proved with agy 1.5.23 on copies of real conversations, December 2026). This protects that such a
  * conversation is resumed once its store is clean, that every open that can read the store looks at it again rather
- * than at an earlier open's word, that one that may not read it (`--agy-reads=off`) resumes a conversation an earlier
+ * than at an earlier open's word, that one that cannot read it resumes a conversation an earlier
  * open found clean, and that it is handed over as before when its store cannot be made clean.
  */
 
@@ -152,7 +152,7 @@ test("a conversation no record speaks for is cleaned and resumed the same way", 
   expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.hasPinnedServers).toBe(false);
 });
 
-test("a conversation an earlier open found clean is resumed by a launch that may not read agy's store", async () => {
+test("a conversation an earlier open found clean is resumed by a launch that cannot read agy's store", async () => {
   const first = worldOf({
     mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
     unpin: unpinnedInStore,
@@ -164,7 +164,7 @@ test("a conversation an earlier open found clean is resumed by a launch that may
   }
   const next = worldOf({
     mapping: leftByFirst,
-    unpin: () => ({ kind: "kept", reason: "agy's own files are not opened here (--agy-reads=off)" }),
+    unpin: () => ({ kind: "kept", reason: "its store could not be rewritten (database is locked)" }),
   });
   await runTurn(next.deps, "And the notes");
 

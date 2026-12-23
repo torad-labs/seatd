@@ -45,7 +45,6 @@ const BASE_FIELDS = {
   pendingSkillsRefresh: undefined,
   desktopPrompt: undefined,
   modelIds: undefined,
-  contextWindowOverride: undefined,
   wakeup: undefined,
   isTurnRunning: false,
   isFinalizingTurn: false,

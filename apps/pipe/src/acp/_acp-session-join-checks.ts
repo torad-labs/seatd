@@ -8,7 +8,8 @@ import { stringField } from "./acp-json.policy.ts";
  * side: nothing that is only waiting for the turn to end holds it. A message can join when, as it arrives:
  * - a Desktop turn is open and the prompt `agy` was last given in it is still running, on an `agy` that has not
  *   exited or been closed;
- * - Desktop has not stopped that turn (a Stop is the turn's end), and `agy` waits on nothing it asked, whose card holds it;
+ * - Desktop has not stopped that turn (a Stop is the turn's end), and `agy` waits on nothing it asked, whose card
+ *   holds it;
  * - every message Desktop sent before it has reached `agy`, so it goes in the order sent;
  * - no change the person made before writing it is still unanswered: of model, effort, permission mode or MCP servers,
  *   which a message written after it is written for;
@@ -74,7 +75,10 @@ function onPrompt(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "p
   walk.carried.set(event.prompt, { message: event.message, opener: walk.open.opener });
 }
 
-/** A steer of a turn that failed waits again, unless it was given again since, and the messages sent after it behind it. */
+/**
+ * A steer of a turn that failed waits again, unless it was given again since, and the messages sent after it behind
+ * it.
+ */
 function onFailedSteer(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   const carried = walk.carried.get(event.prompt);
   if (event.ending !== "refused" || carried === undefined || carried.message === carried.opener) {
