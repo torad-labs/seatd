@@ -1,6 +1,7 @@
 import type { WakeupTranscriptStep } from "./acp.types.ts";
 import { observePromptRead } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { drawDrop } from "./acp-session-notices.service.ts";
 import { noteJoinedRead, noteSteerRead } from "./acp-steer-read.service.ts";
 import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
 import { releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
@@ -75,6 +76,8 @@ async function resumeWatcher(state: WakeupState): Promise<void> {
 
 /** Closes any active unsolicited self-turn and stops the wakeup watcher and timers when `agy` dies. */
 function detachLiveWakeup(state: WakeupState): void {
+  // A turn cut off here ends on the notice kept back, which Desktop takes only while this `agy` is the live one.
+  drawDrop(state.session);
   clearReplySettleTimer(state);
   clearAcpIdleTimer(state);
   clearRecentTurnDedup(state);

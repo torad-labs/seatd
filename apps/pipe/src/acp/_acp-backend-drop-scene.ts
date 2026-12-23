@@ -1,4 +1,5 @@
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import { emitText } from "./_acp-end-turn-helpers.ts";
 import {
   controlLine,
@@ -16,7 +17,6 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * One Desktop turn on an `agy` whose backend can drop a reply, on a clock the test moves. It refuses every resume, so
@@ -118,7 +118,7 @@ async function startSession(options: SceneOptions = {}): Promise<Scene> {
     },
   };
   const { ends, hears } = launcherEnds();
-  const running = runAcpSession(deps, stdin.iterable, hears);
+  const running = runAgyDesktop(deps, stdin.iterable, hears);
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
   stdin.push({ type: "user", uuid: "first", message: { role: "user", content: "Do this exactly once" } });

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import { letSessionRun, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
 import { assistantTexts, emitText } from "./_acp-end-turn-helpers.ts";
 import {
@@ -12,7 +13,6 @@ import {
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps } from "./acp.types.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * A mode the person chose while `agy` was being opened, which that `agy` refuses once a message has begun on it. Desktop
@@ -68,7 +68,7 @@ async function begunBeforeRefusal(edges: Partial<AcpSessionDeps> = {}): Promise<
   const harness = createSessionHarness({ argv: ["--permission-mode=bypassPermissions"], agy: first });
   const stdin = createLineStream();
   const deps = { ...startingInTurn(harness, [first, agy, next]), ...edges };
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAgyDesktop(deps, stdin.iterable);
   const isAsked = (method: string, modeId?: string): boolean =>
     agy.calls.some((call) => call.method === method && call.params.modeId === modeId);
   stdin.push(controlLine("init", { subtype: "initialize" }));
@@ -115,6 +115,7 @@ test("a message begun on an agy that then refuses the mode chosen as it opened r
 });
 
 const DROP = "\n⚠ UNAVAILABLE (code 503): no backend\n";
+const NEWER_DROP = "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n";
 
 test("a turn waiting to go on past a backend drop ends when its agy refuses the mode, and never goes on in the old one", async () => {
   const clock = manualPipeTimer();
@@ -144,6 +145,23 @@ test("the notice of a dropped call is shown though its agy is closed for refusin
   const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
   expect(results).toEqual([["begun", true]]);
   expect(assistantTexts(harness.emitted)).toEqual([DROP]);
+  stdin.end();
+  await running;
+});
+
+test("a turn cut off in its wait says the newer notice in its result, as it shows it", async () => {
+  const clock = manualPipeTimer();
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
+  const { agy, refusal, answered, harness, stdin, running } = scene;
+  emitText(agy, DROP);
+  answered.resolve(FINISHED);
+  await waitUntil(() => clock.pending() > 0, "the wait");
+  emitText(agy, NEWER_DROP);
+  await letSessionRun();
+  refusal.resolve();
+  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
+  expect(assistantTexts(harness.emitted)).toEqual([NEWER_DROP]);
+  expect(turnResults(harness.emitted).map((line) => line.result)).toEqual([NEWER_DROP.trim()]);
   stdin.end();
   await running;
 });

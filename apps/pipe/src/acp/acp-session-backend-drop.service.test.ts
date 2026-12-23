@@ -243,15 +243,17 @@ test("a lost connection retires a pending retry without replaying the original p
   expect(scene.results()[0]?.result).toContain("NOT_FOUND");
 });
 
-test("a turn that ends on a newer notice says that one in its result, as it shows it", async () => {
+test("a turn that ends on a newer notice says that one in its result, and nothing agy said before it", async () => {
   const scene = await startSession();
+  emitText(scene.agy, "Looking.");
   await scene.finish(DROP);
   emitText(scene.agy, UNAVAILABLE);
   await Bun.sleep(0);
   scene.agy.closeIncoming();
   await waitUntil(() => scene.results().length > 0);
   await scene.close();
-  expect(assistantTexts(scene.harness.emitted)).toEqual([UNAVAILABLE]);
+  expect(assistantTexts(scene.harness.emitted)).toEqual([`Looking.${UNAVAILABLE}`]);
+  expect(scene.results()[0]?.is_error).toBe(true);
   expect(scene.results()[0]?.result).toBe(UNAVAILABLE.trim());
 });
 

@@ -57,7 +57,13 @@ function beginPromptTurn(
     if (isGivenBack) {
       ({ steersFrom } = previous);
     }
-    state.promptStop = { uuid: prompt.uuid, isStopped: false, steersFrom, steersUntil: undefined };
+    state.promptStop = {
+      uuid: prompt.uuid,
+      isStopped: false,
+      shownDrop: "",
+      steersFrom,
+      steersUntil: undefined,
+    };
   }
   tellSessionState(state, live);
   const work = state.dispatching?.entry;

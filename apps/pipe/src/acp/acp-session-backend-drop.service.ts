@@ -101,24 +101,23 @@ async function recoverBackendDrop(
   if (turn?.drop === undefined || state.isClosed) {
     return answer;
   }
-  const text = turn.drop.trim();
   if (!isFinish(answer)) {
-    drawDrop(state, live);
+    drawDrop(state);
     return answer;
   }
   if (turn.isStopped) {
     return stopped(turn);
   }
   const failed = (): AcpAnswer => {
-    // A newer notice may have taken the place of the one the wait began on: the result says the one that is shown.
-    const backendError = turn.drop?.trim() ?? text;
-    drawDrop(state, live);
-    return { ...answer, backendError };
+    drawDrop(state);
+    // The one shown, which may have taken the place of the one the wait began on.
+    return { ...answer, backendError: turn.shownDrop.trim() };
   };
   const delay = attempt?.delay ?? FIRST_DELAY_MS;
   if (delay > MAX_DELAY_MS || !isStillOpen(state, live)) {
     return failed();
   }
+  const text = turn.drop.trim();
   state.deps.log(`seatd-pipe: agy's backend dropped the turn (${text}); asking agy to go on in ${delay} ms`);
   await waitForRetry(state, turn, delay);
   if (turn.isStopped) {

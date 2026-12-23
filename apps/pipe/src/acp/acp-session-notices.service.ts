@@ -64,21 +64,20 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
     }
     return;
   }
-  const { live } = state;
-  if (live === undefined) {
+  if (state.live === undefined) {
     return;
   }
   if (!isTurnUpdate(kind)) {
     const noted = notedIn(update);
     if (noted !== undefined) {
-      state.interaction.turnOutput(live.connection, noted);
+      state.interaction.turnOutput(state.live.connection, noted);
     }
     report(state, sessionNoticeOf(update), isWorkNoticeUpdate(kind));
     return;
   }
   observeToolUpdate(state, update);
   if (state.isTurnRunning) {
-    takeTurnUpdate(state, live, wakeup, update);
+    takeTurnUpdate(state, wakeup, update);
     return;
   }
   wakeup.onUnsolicitedAcpUpdate(update);
@@ -105,12 +104,7 @@ function dropIn(state: AcpSessionState, update: JsonRecord): string | undefined 
  * nothing of that, as its record can come after the call made on it was dropped too: it waits with the notice
  * (`showSteered`).
  */
-function takeTurnUpdate(
-  state: AcpSessionState,
-  live: LiveSession,
-  wakeup: WakeupCoordinator,
-  update: JsonRecord,
-): void {
+function takeTurnUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
   const turn = state.promptStop;
   if (turn !== undefined && isOutput(update)) {
     const drop = dropIn(state, update);
@@ -132,7 +126,7 @@ function takeTurnUpdate(
     }
     passDrop(state);
   }
-  drawTurnUpdate(state, live, wakeup, update);
+  drawTurnUpdate(state, wakeup, update);
 }
 
 /** What `agy` says next is a message of its own, and what it said before is no part of the turn's reply. */
@@ -145,23 +139,21 @@ function startReply(state: AcpSessionState, live: LiveSession): void {
 /** More of the turn is about to be drawn: a notice kept back comes first, as `agy` went past it by itself. */
 function passDrop(state: AcpSessionState): void {
   if (state.live !== undefined && state.promptStop?.drop !== undefined) {
-    drawDrop(state, state.live);
+    drawDrop(state);
     startReply(state, state.live);
   }
 }
 
-/**
- * Draws the notice kept back, if there is one: the turn ends on it, or `agy` went past it. It is drawn in the turn's own
- * session (`live`), which a turn cut off by its `agy`'s close is let go of before it ends.
- */
-function drawDrop(state: AcpSessionState, live: LiveSession): void {
+/** Draws the notice kept back, if there is one: the turn ends on it, or `agy` went past it. */
+function drawDrop(state: AcpSessionState): void {
   const turn = state.promptStop;
   if (turn?.drop === undefined || state.wakeup === undefined) {
     return;
   }
   const text = turn.drop;
   turn.drop = undefined;
-  drawTurnUpdate(state, live, state.wakeup, {
+  turn.shownDrop = text;
+  drawTurnUpdate(state, state.wakeup, {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text },
   });
@@ -170,15 +162,17 @@ function drawDrop(state: AcpSessionState, live: LiveSession): void {
 /** A line ACP sends in a person's turn is drawn in it. */
 function drawTurnUpdate(
   state: AcpSessionState,
-  live: LiveSession,
   wakeup: Pick<WakeupCoordinator, "onTurnAcpUpdate">,
   update: JsonRecord,
 ): void {
+  if (state.live === undefined) {
+    return;
+  }
   if (isDrawnTurnUpdate(update)) {
     state.hasTurnDrawnOutput = true;
   }
   wakeup.onTurnAcpUpdate(update);
-  live.drawer.onUpdate(update, "acp");
+  state.live.drawer.onUpdate(update, "acp");
   observeTurnUpdate(state, update);
   observeTurnText(state, update);
 }
