@@ -76,7 +76,7 @@ async function resumeWatcher(state: WakeupState): Promise<void> {
 
 /** Closes any active unsolicited self-turn and stops the wakeup watcher and timers when `agy` dies. */
 function detachLiveWakeup(state: WakeupState): void {
-  // A turn cut off here ends on the notice kept back, which Desktop takes only while this `agy` is the live one.
+  // The notice kept back in a turn cut off here is shown now: Desktop takes it only while this `agy` is the live one.
   drawDrop(state.session);
   clearReplySettleTimer(state);
   clearAcpIdleTimer(state);

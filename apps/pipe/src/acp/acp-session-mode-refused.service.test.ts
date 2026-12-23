@@ -129,6 +129,15 @@ const NEWER_DROP = "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\
 /** How long a turn waits after its first dropped call before `agy` is asked to go on. */
 const FIRST_WAIT_MS = 2000;
 
+/** How the turn ended, as Desktop is told it, and all `agy` was shown to say in it. */
+async function endOf({ harness, stdin, running }: Begun): Promise<readonly unknown[]> {
+  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
+  stdin.end();
+  await running;
+  const results = turnResults(harness.emitted).map((line) => [line.is_error, line.stop_reason, line.result]);
+  return [...results, assistantTexts(harness.emitted).join("")];
+}
+
 test("a turn waiting to go on past a backend drop ends when its agy refuses the mode, and never goes on in the old one", async () => {
   const clock = manualPipeTimer();
   const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
@@ -149,16 +158,11 @@ test("a turn waiting to go on past a backend drop ends when its agy refuses the 
 
 test("the notice of a dropped call is shown though its agy is closed for refusing the mode before it answers", async () => {
   const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: manualPipeTimer() });
-  const { agy, refuse, harness, stdin, running } = scene;
-  emitText(agy, DROP);
+  emitText(scene.agy, DROP);
   await letSessionRun();
-  refuse();
-  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
-  const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
-  expect(results).toEqual([["begun", true]]);
-  expect(assistantTexts(harness.emitted)).toEqual([DROP]);
-  stdin.end();
-  await running;
+  scene.refuse();
+  const why = "agy exited: agy did not take permission mode plan: plan is disabled here";
+  expect(await endOf(scene)).toEqual([[true, null, why], DROP]);
 });
 
 test("a turn cut off in its wait says the newer notice in its result, as it shows it", async () => {
@@ -177,15 +181,6 @@ test("a turn cut off in its wait says the newer notice in its result, as it show
   stdin.end();
   await running;
 });
-
-/** How the turn ended, as Desktop is told it, and all `agy` was shown to say in it. */
-async function endOf({ harness, stdin, running }: Begun): Promise<readonly unknown[]> {
-  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
-  stdin.end();
-  await running;
-  const results = turnResults(harness.emitted).map((line) => [line.is_error, line.stop_reason, line.result]);
-  return [...results, assistantTexts(harness.emitted).join("")];
-}
 
 test.each([
   ["finish", "refuse"],
