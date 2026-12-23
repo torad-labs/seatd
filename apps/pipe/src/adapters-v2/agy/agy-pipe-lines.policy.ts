@@ -17,6 +17,8 @@ import type {
 const PIPE_ARGS = ["--print=", "--input-format", "stream-json", "--output-format", "stream-json"] as const;
 /** How `agy` starts an answer it is to plan. */
 const PLAN = "/plan ";
+/** Before the record of the error it ends with, which it writes beside the pipe (agy 1.6.3). */
+const GAVE_UP = "AGY_ERROR: ";
 const EFFORT_REFUSED = /has no "[^"]*" effort/u;
 const UNKNOWN_CONVERSATION = /conversation "[^"]*" not found/u;
 const HOOK_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PreInvocation", "PostInvocation", "Stop"]);
@@ -88,7 +90,16 @@ function stepLinesOf(update: JsonRecord | undefined): readonly AgyLine[] {
   return lines;
 }
 
+/** Whether a line `agy` wrote is one of its pipe's, and not words for a person. */
+function isPipeLine(line: string): boolean {
+  return line.startsWith("{") || line.startsWith(GAVE_UP);
+}
+
 function agyLinesOf(line: string): readonly AgyLine[] {
+  if (line.startsWith(GAVE_UP)) {
+    const error: unknown = JSON.parse(line.slice(GAVE_UP.length));
+    return [{ kind: "gave_up", canRetry: isJsonRecord(error) && error.retryable === true }];
+  }
   const record: unknown = JSON.parse(line);
   if (!isJsonRecord(record)) {
     throw new Error("agy wrote a line that is no record");
@@ -149,4 +160,12 @@ function hookRunOf(
   };
 }
 
-export { agyLinesOf, hookRunOf, isEffortRefusal, isUnknownConversation, messageLineOf, pipeArgsOf };
+export {
+  agyLinesOf,
+  hookRunOf,
+  isEffortRefusal,
+  isPipeLine,
+  isUnknownConversation,
+  messageLineOf,
+  pipeArgsOf,
+};

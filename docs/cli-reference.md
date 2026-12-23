@@ -1833,9 +1833,11 @@ still runs.
   on proof that the program has not run yet, so one that fails at once is never run a second time.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
   daemon's plan.
-- SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded. After a daemon restart, the launcher tries to re-register a
-  still-running child; a permanent refusal ends those attempts. A seat renamed with [`seatd rename`](#rename) keeps
-  its new name through a reconnect and a re-registration. A queued message addressed to that
+- SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded, including one that arrives while the program starts. One that
+  arrives earlier ends the launcher, and no program is started.
+- After a daemon restart, the launcher tries to re-register a still-running child; a permanent refusal ends those
+  attempts. A seat renamed with [`seatd rename`](#rename) keeps its new name through a reconnect and a
+  re-registration. A queued message addressed to that
   episode waits up to the input wait window for re-registration. Only a matching continuous session
   can receive it. A replacement with the same name cannot. Check the original receipt before deciding
   whether to send again; a message already in flight may have reached the program.
@@ -1843,7 +1845,7 @@ still runs.
 | Exit | Meaning |
 |---|---|
 | program's code | Normal exit |
-| 128 + n | Program died from signal n |
+| 128 + n | Program died from signal n, or the launcher was sent it before the program started |
 | 0 | Help (`-h`, `--help`, printed on stderr) |
 | 2 | Bad invocation |
 | 127 | Program not found, or could not be spawned unseated |

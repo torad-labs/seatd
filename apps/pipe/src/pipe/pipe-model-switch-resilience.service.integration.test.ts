@@ -66,8 +66,9 @@ test("a stop signal arriving mid-switch aborts replacement launch and ends clean
     });
     const runDeps = {
       ...deps,
-      onSignal: (forward: (signal: string) => void): void => {
+      onSignal: (forward: (signal: string) => void): (() => void) => {
         deliverSignal = forward;
+        return (): void => undefined;
       },
     };
     host.send(`${INITIALIZE}\n`);

@@ -105,10 +105,9 @@ function parsePlanner(record: JsonRecord): WakeupTranscriptStep {
   const usage = usageFromPlannerRecord(record);
   const isBlank = toolCalls.length === 0 && (content + thinking).trim().length === 0;
   const status = stringField(record, "status")?.toUpperCase();
-  const isCancelled = status === "CANCELED" || status === "CANCELLED";
   const isDiscarded = isBlank || status === "ERROR";
   const step = { kind: "planner", thinking, content, toolCalls, usage } as const;
-  return { ...step, ...(isDiscarded && { isDiscarded }), ...(isCancelled && { isCancelled }) };
+  return { ...step, ...(isDiscarded && { isDiscarded }) };
 }
 
 function timeOf(isoTime: string | undefined): number | undefined {

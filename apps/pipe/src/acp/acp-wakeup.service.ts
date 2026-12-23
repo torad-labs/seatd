@@ -182,7 +182,6 @@ function handleUnsolicitedUpdate(state: WakeupState, update: JsonRecord): void {
   }
   if (isFinalizingTurn) {
     state.pendingPostTurnEvents.push({ kind: "update", update });
-    steer.nextOutput?.resolve();
     return;
   }
   drawUnsolicitedLine(state, update);

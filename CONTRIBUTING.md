@@ -624,9 +624,9 @@ command deadlines and owned schedules keep their own clocks.
 **Adding a surface row.** Add the method, or the `session/update` kind and an
 example, to `_acp-agent-surface-rows.ts`. Then add its row and disposition to
 `SURFACE` in `_acp-agent-surface-table.ts`. A dropped row is `intended` only
-when the ACP schema or a translator function decides it, which its reason
-says and its cite names; otherwise it is a `gap`. The model draws its agent
-updates from the same examples.
+when a translator function decides it, which its reason says and its cite
+names; otherwise it is a `gap`. The model draws its agent updates from the
+same examples.
 
 **Known gaps and defects.** What the checks pin today that nobody has fixed:
 
@@ -771,8 +771,12 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   (GitHub.com, `gh` with `event listen`). It reads current checks on attach,
   reconnect and events, and exits when both platform checks pass for the
   same head. It reports a changed head, conflict, failed CI job or lost
-  stream instead of treating missing checks as success. It does not push,
-  approve, check other workflows or merge.
+  stream instead of treating missing checks as success. When it has to wait,
+  it makes a GitHub event subscription and deletes it on the way out, also
+  when stopped by a signal; one that was already there for the same PR and
+  events is used and kept. An account holds at most 100. At that limit it
+  says that no subscription could be made and CI was not judged. It does not
+  push, approve, check other workflows or merge.
 - Resolve review findings and any required model sweep before merging the
   reviewed head. Don't wait for unrelated work. If a check fails, fix or
   diagnose that failure immediately; the budget never overrides a gate.

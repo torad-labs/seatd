@@ -86,7 +86,7 @@ function answerOf(answer: AgyAnswer): AgentAnswer {
     return { kind: "result", result: { stopReason: "cancelled" } };
   }
   if (answer.kind === "failed") {
-    return { kind: "refused", message: answer.message };
+    return { kind: "refused", message: answer.message, canRetry: answer.canRetry };
   }
   return { kind: "ended" };
 }

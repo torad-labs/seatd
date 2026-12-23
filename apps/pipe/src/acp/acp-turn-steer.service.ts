@@ -44,8 +44,7 @@ function createTurnSteerState(): TurnSteerState {
     background: createBackgroundTies(),
     unshown: [],
     readSteers: new Set(),
-    nativeFinish: undefined,
-    isPlannerCancelled: false,
+    hasFinished: false,
     readAtFinish: new Set(),
     inboxPrompts: new Map(),
     inboxAtEnd: new Set(),
@@ -252,8 +251,7 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AgentAnswer>
   state.steer.activePrompt = opener;
   state.steer.inboxAtEnd.clear();
   state.steer.inboxByRead.clear();
-  state.steer.nativeFinish = undefined;
-  state.steer.isPlannerCancelled = false;
+  state.steer.hasFinished = false;
   state.steer.readAtFinish = new Set();
   watchFinish(state, opener);
   state.steer.unreadPrompts = takeUnreadAtTurnStart(state.steer, uuid);

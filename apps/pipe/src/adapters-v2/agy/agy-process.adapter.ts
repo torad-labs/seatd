@@ -3,7 +3,7 @@ import { describeError } from "../../acp/acp-error.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
-import { pipeArgsOf } from "./agy-pipe-lines.policy.ts";
+import { isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts";
 
 /* Starts `agy` on its own pipe, reads what it writes, and ends it. */
 
@@ -51,21 +51,16 @@ function startAgyProcess(
     stderr: "pipe",
   });
   options.children.own(proc);
-  const readOutput = async (): Promise<void> => {
-    for await (const line of linesOfBytes(bytesOfReadable(proc.stdout))) {
-      if (line.startsWith("{")) {
+  const readLines = async (output: typeof proc.stdout): Promise<void> => {
+    for await (const line of linesOfBytes(bytesOfReadable(output))) {
+      if (isPipeLine(line)) {
         started.onLine(line);
       } else {
         options.onWords(line);
       }
     }
   };
-  const readWords = async (): Promise<void> => {
-    for await (const line of linesOfBytes(bytesOfReadable(proc.stderr))) {
-      options.onWords(line);
-    }
-  };
-  const read = Promise.all([readOutput(), readWords()]);
+  const read = Promise.all([readLines(proc.stdout), readLines(proc.stderr)]);
   const end = (signal: "SIGINT" | "SIGTERM"): void => {
     proc.kill(signal);
     const outstayed = setTimeout(() => proc.kill("SIGKILL"), END_GRACE_MS);

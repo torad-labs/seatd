@@ -98,6 +98,7 @@ function interruptAgyTurn(state: AcpSessionState): void {
   // Kept for when no `agy` holds the prompt to hear the cancel: one lost, or one opened to be given it again.
   if (state.promptStop !== undefined) {
     state.promptStop.isStopped = true;
+    state.promptStop.backoff?.end();
   }
   state.live?.connection.stop();
   state.wakeup?.onInterrupt();
@@ -118,6 +119,7 @@ function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionS
   // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
   runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
   state.live = undefined;
+  state.promptStop?.backoff?.end();
   state.interaction.release(live.connection);
   state.steer.heldPrompt = undefined;
   state.steer.cancellingPrompt = undefined;
@@ -167,7 +169,7 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AgyConnection)
   if (state.isTurnRunning || state.isFinalizingTurn) {
     state.pendingDeadConnection = connection;
     state.steer.replied = undefined;
-    state.steer.nextOutput?.resolve();
+    state.promptStop?.backoff?.end();
     // Nobody waits for the answers any more, and Desktop would read a question from an `agy` that is gone.
     refuseHeld(state);
     return;

@@ -25,7 +25,8 @@ import { AgyRunner } from "./agy-pipe-runner.service.ts";
  * any other time a message goes in through a hook: before the next model call while `agy` works, and at once while it
  * only waits on background work, since its `Stop` hook is then left unanswered until there is something to go on with.
  *
- * An interrupt ends the process and every command it runs, and the next process takes the conversation up where it was.
+ * An interrupt ends the process and every command it runs, and so does a turn `agy` gives up. The next process takes the
+ * conversation up where it was.
  * With work in the background a stop ends the turn alone: the call it is in is ended, and `agy` is told to go no further.
  */
 
@@ -114,7 +115,7 @@ class AgyPipe {
       await this.runner.current();
     } catch (error: unknown) {
       this.isIdle = true;
-      this.finish({ kind: "failed", message: describeError(error) });
+      this.finish({ kind: "failed", message: describeError(error), canRetry: this.runner.canRetry });
       return;
     }
     if (this.turn !== turn) {
@@ -243,22 +244,23 @@ class AgyPipe {
       await this.ended(line);
     } else if (line.kind === "ended") {
       this.background.over(line.step);
+    } else if (line.kind === "gave_up") {
+      this.runner.canRetry = line.canRetry;
     } else {
       this.output.line(line);
     }
   }
 
   async ended(result: Extract<AgyLine, { readonly kind: "result" }>): Promise<void> {
+    if (result.isInterrupted) {
+      return;
+    }
     this.runner.refusal = result.error;
-    if (result.isInterrupted || this.runner.starting !== undefined) {
+    if (result.error !== undefined) {
+      // `agy` ends with a turn it gives up: its exit follows.
       return;
     }
     await this.deps.readTranscript();
-    if (result.error !== undefined) {
-      this.isIdle = true;
-      this.finish({ kind: "failed", message: result.error });
-      return;
-    }
     if (this.intake.messages.length > 0) {
       // Given after the last hook of the turn that just ended, so no hook took it; the next one takes any after it.
       // Not waited for here: a process that has to start first says that it is ready through the same chain.
@@ -279,12 +281,26 @@ class AgyPipe {
     turn?.resolve(answer);
   }
 
-  exited(program: AgyProgram): void {
-    if (this.runner.exited(program)) {
-      this.isIdle = true;
-      this.background.lost();
-      this.asks.waiting.clear();
+  /**
+   * The conversation outlives an `agy` that gave a turn up: the next message starts another. Any other end is a loss, and
+   * so is one that took background work with it, or a turn only `agy` knew of.
+   */
+  async exited(program: AgyProgram): Promise<void> {
+    const { refusal, canRetry } = this.runner;
+    if (!this.runner.exited(program)) {
+      return;
+    }
+    await this.deps.readTranscript();
+    const isOver = refusal !== undefined && this.turn !== undefined && !this.background.isAnythingLeft();
+    this.isIdle = true;
+    this.background.lost();
+    this.asks.waiting.clear();
+    if (refusal === undefined) {
       this.finish({ kind: "lost" });
+    } else {
+      this.finish({ kind: "failed", message: refusal, canRetry });
+    }
+    if (!isOver) {
       this.deps.onLost();
     }
   }

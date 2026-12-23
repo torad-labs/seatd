@@ -159,8 +159,6 @@ type WakeupTranscriptStep =
       readonly usage: TurnUsage | undefined;
       /** True for an attempt `agy` threw away and tries again: it failed, or held nothing. Never its reply. */
       readonly isDiscarded?: boolean | undefined;
-      /** The agent recorded cancellation of its planner step, including on process shutdown. */
-      readonly isCancelled?: boolean | undefined;
     }
   | {
       readonly kind: "tool_result";

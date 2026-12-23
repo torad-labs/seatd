@@ -102,7 +102,6 @@ function loseInput({ live, stream, deps }: Link, error: unknown): void {
 async function session(link: Link, options: Configured): Promise<number> {
   const { live, stream, deps, translation, fail } = link;
   const { adapter, isManaged } = options;
-  deps.onSignal((signal: string) => live.signal(signal));
   let driver: LiveDriver | undefined;
   if (live.input === undefined) {
     throw new Error("missing driver input");
@@ -177,13 +176,17 @@ function startProgram(
   { directory, isProgramRecorded, isBridge }: DrivenOptions,
   start: () => PipeChild,
 ): RecordedProgram {
+  let child: PipeChild | undefined;
+  // Listens before it starts the program: a signal that ended the launcher after that would leave the program running.
+  // One that comes during the start is heard once this turn is over, when the program is there and written down.
+  deps.onSignal((signal: string) => child?.signal(signal));
   if (!isProgramRecorded) {
-    return { child: start(), recorded: undefined };
+    child = start();
+    return { child, recorded: undefined };
   }
   const path = `${directory}/program.json`;
   // Said before it is started: a launcher killed right after that leaves a program nothing else tells of.
   writePrivateJsonAtomic(path, { isBridge });
-  let child: PipeChild;
   try {
     child = start();
   } catch (error) {

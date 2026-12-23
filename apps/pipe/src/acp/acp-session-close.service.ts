@@ -7,6 +7,7 @@ import { runSessionEnd } from "./acp-hooks.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import type { PeerInbox } from "./acp-peer.types.ts";
 import { servedChangeOf } from "./acp-served-change.service.ts";
+import { drawDrop } from "./acp-session-backend-drop.service.ts";
 import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
 import {
   dropCards,
@@ -168,9 +169,12 @@ async function closeAcpSession(
 ): Promise<void> {
   const { log } = state.deps;
   runCloseStep(log, "draw withheld lines", (): void => options.wakeup.drawWithheld());
+  // A turn waiting to go on past a dropped call ends here: its transcript says why while it still can.
+  runCloseStep(log, "draw what agy said of a dropped call", (): void => drawDrop(state));
   // Nothing runs after the close, so a drain the launcher is waiting on is answered now, whatever was still running.
   runCloseStep(log, "answer drains", (): void => answerDrains(state));
   state.isClosed = true;
+  state.promptStop?.backoff?.end();
   flushPendingDeadAcpSession(state);
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());
@@ -215,6 +219,7 @@ async function closeAcpSession(
 function forceCloseSession(state: AcpSessionState): void {
   // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
   state.isClosed = true;
+  state.promptStop?.backoff?.end();
   state.ownedSchedules?.close();
   state.hookState.ending.abort();
   state.deps.hooks?.runner.stopSync?.();

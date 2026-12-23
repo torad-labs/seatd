@@ -2,10 +2,9 @@ import { expect, test } from "bun:test";
 import { createLineStream, createSessionHarness, parsedRecord } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { countedWakeup } from "./_acp-interaction-edges.ts";
-import { END_TURN } from "./_acp-interaction-scene.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import type { InputFact } from "./acp-interaction.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -18,14 +17,7 @@ const WITH_USAGE: AgentAnswer = {
 };
 const READ_WINDOW_MS = 100;
 const FAILED: AgentAnswer = { kind: "refused", message: "Internal error" };
-const CANCELLED_STEP: WakeupTranscriptStep = {
-  kind: "planner",
-  isCancelled: true,
-  thinking: "Working",
-  content: "",
-  toolCalls: [],
-  usage: undefined,
-};
+const LOST: AgentAnswer = { kind: "ended" };
 
 interface InboxTurn {
   readonly agy: ReturnType<typeof createFakeAgy>;
@@ -124,8 +116,7 @@ test.each(["emit", "write"] as const)(
   async (delivery) => {
     const scene = await inboxTurn();
     scene.wakeup[delivery](readStepOf(scene.agy, 1));
-    scene.wakeup.write(CANCELLED_STEP);
-    scene.turn.resolve(END_TURN);
+    scene.turn.resolve(LOST);
     scene.agy.closeIncoming();
     await scene.close();
     expect(scene.removals(OPENER)).toEqual(["inbox_entered"]);
@@ -147,32 +138,21 @@ test("the read of a message given in a turn that failed counts though it shows o
   expect(scene.statuses(STEER)).toEqual(["admitted", "dispatched", "absorbed"]);
 });
 
-test("an unmatched transcript input cannot turn a shutdown end_turn into an inbox receipt", async () => {
+test("a transcript input that matches no message is no receipt of the one a lost agy was given", async () => {
   const scene = await inboxTurn();
   scene.wakeup.emit({ kind: "user_input", content: "words from another prompt" });
-  scene.wakeup.emit(CANCELLED_STEP);
-  scene.turn.resolve(END_TURN);
-  scene.agy.closeIncoming();
-  await scene.close();
-  expect(scene.removals(OPENER)).toEqual(["inbox_unconfirmed"]);
-});
-
-test("EOF before the next transcript poll does not lose the cancelled planner step", async () => {
-  const scene = await inboxTurn();
-  scene.wakeup.write(CANCELLED_STEP);
-  scene.turn.resolve(END_TURN);
+  scene.turn.resolve(LOST);
   scene.agy.closeIncoming();
   await scene.close();
   expect(scene.removals(OPENER)).toEqual(["inbox_unconfirmed"]);
   expect(scene.statuses(OPENER)).toEqual(["admitted", "dispatched", "uncertain"]);
 });
 
-test("the last transcript poll preserves a matching read even on a cancelled shutdown", async () => {
+test("the last transcript poll preserves a matching read of an agy that is gone", async () => {
   const scene = await inboxTurn();
   await scene.join();
   scene.wakeup.write(readStepOf(scene.agy, 1));
-  scene.wakeup.write(CANCELLED_STEP);
-  scene.turn.resolve(END_TURN);
+  scene.turn.resolve(LOST);
   scene.agy.closeIncoming();
   await scene.close();
   expect(scene.removals(OPENER)).toEqual(["inbox_entered"]);
@@ -184,7 +164,6 @@ test("the last transcript poll preserves a matching read even on a cancelled shu
 test("a turn that fails as agy shuts down leaves both messages it had not read uncertain", async () => {
   const scene = await inboxTurn();
   await scene.join();
-  scene.wakeup.write(CANCELLED_STEP);
   scene.turn.resolve(FAILED);
   scene.agy.closeIncoming();
   await scene.close();

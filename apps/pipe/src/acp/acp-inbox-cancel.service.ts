@@ -170,19 +170,11 @@ function observePromptRead(
  * about a tenth of a second after its prompt is sent), so the transcript is looked at only once that time has
  * passed. An `agy` that is gone writes no more, and is looked at as it is.
  */
-async function readSettled(
-  state: AcpSessionState,
-  answer: AgentAnswer,
-  until?: Promise<void>,
-): Promise<void> {
+async function readSettled(state: AcpSessionState, answer: AgentAnswer): Promise<void> {
   if (answer.kind !== "ended" && !state.isClosed && state.pendingDeadConnection === undefined) {
     const wait = waitOnTimer(timerOf(state.deps), state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
     try {
-      if (until === undefined) {
-        await wait.done;
-      } else {
-        await Promise.race([wait.done, until]);
-      }
+      await wait.done;
     } finally {
       wait.cancel();
     }

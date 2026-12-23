@@ -3,7 +3,7 @@ import { type JsonObject, numberOf, objectOf, textOf } from "./_acp-fake-agy-jso
 import { callMcp } from "./_acp-fake-agy-mcp.ts";
 import { startSubagent, subagentsOf, takeSubagentStep } from "./_acp-fake-agy-subagents.ts";
 import { endTurn, next, say, takeWord } from "./_acp-fake-agy-turns.ts";
-import { exitSoon, type World } from "./_acp-fake-agy-wire.adapter.ts";
+import { exitSoon, giveUp, type World } from "./_acp-fake-agy-wire.adapter.ts";
 
 /*
  * What each cue of a test (`FakeAgyCue`) does in the stand-in `agy` (`_acp-fake-agy.adapter.ts`).
@@ -90,6 +90,10 @@ async function runCue(world: World, cue: JsonObject): Promise<JsonObject> {
       params: objectOf(cue, "params") ?? {},
       id: textOf(cue, "id"),
     });
+  }
+  if (kind === "giveUp") {
+    giveUp(textOf(cue, "message") ?? "", cue.canRetry === true);
+    return {};
   }
   if (kind === "exit") {
     exitSoon(numberOf(cue, "code") ?? 0);

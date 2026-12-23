@@ -34,10 +34,10 @@ interface AgyPrompt {
   readonly isPlan: boolean;
 }
 
-/** `ended` when `agy` ended first. */
+/** `ended` when `agy` ended first; `canRetry` when `agy` says that what it gave up may work later. */
 type AgentAnswer =
   | { readonly kind: "result"; readonly result: JsonRecord }
-  | { readonly kind: "refused"; readonly message: string }
+  | { readonly kind: "refused"; readonly message: string; readonly canRetry?: boolean }
   | { readonly kind: "ended" };
 
 /** What `agy` says, in the order it says it. A call is a record as the turn's drawer reads one. */

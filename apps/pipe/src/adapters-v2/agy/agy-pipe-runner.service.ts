@@ -27,6 +27,8 @@ class AgyRunner {
   ending: Promise<void> = Promise.resolve();
   /** Why the process ends, in `agy`'s own words. */
   refusal: string | undefined;
+  /** Whether `agy` says that what it ends for may work later. */
+  canRetry = false;
 
   constructor(deps: RunnerDeps, settings: AgySettings) {
     this.deps = deps;
@@ -54,6 +56,7 @@ class AgyRunner {
     const starting = Promise.withResolvers<void>();
     this.starting = starting;
     this.refusal = undefined;
+    this.canRetry = false;
     this.started = this.settings;
     const program = this.deps.start({
       conversation: this.conversation,

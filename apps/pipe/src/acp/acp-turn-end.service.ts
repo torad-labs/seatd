@@ -151,10 +151,7 @@ function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: A
     steer.activePrompt = running;
     return;
   }
-  steer.nativeFinish = "bare";
-  if (answer.kind === "result" && answer.result.usage !== undefined) {
-    steer.nativeFinish = "with-usage";
-  }
+  steer.hasFinished = true;
   const held = steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);
   // Positional reads consume the read queue, not the receipt for a native handoff.
   for (const receipt of steer.inboxAtEnd) {

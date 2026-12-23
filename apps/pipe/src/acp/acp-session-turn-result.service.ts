@@ -19,6 +19,7 @@ import {
 import type { TurnEnding } from "./acp-interaction.service.ts";
 import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { type CarriedPeers, settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
@@ -83,7 +84,7 @@ function turnOutcomeOf(answer: AgentAnswer): Pick<TurnEnding, "outcome" | "stopR
  * whose prompt `agy` failed waits to be given again: it is the turn's that runs it.
  */
 function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
-  if (state.steer.nativeFinish === undefined) {
+  if (!state.steer.hasFinished) {
     return;
   }
   const isGivenAgain = (uuid: string): boolean =>
@@ -97,39 +98,8 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
   }
 }
 
-/**
- * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, then records a cancelled planner step and
- * closes stdout, all within half a second. The answer alone cannot be told from a finished turn's, whatever of the
- * turn was read, so every bare finish gets the usual read-settle window. An ordinary finish carries usage and does
- * not wait. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment.
- */
-async function settledAnswer(
-  state: AcpSessionState,
-  live: LiveSession,
-  answer: AgentAnswer,
-): Promise<AgentAnswer> {
-  const { steer } = state;
-  if (steer.nativeFinish !== "bare") {
-    return answer;
-  }
-  steer.nextOutput = Promise.withResolvers<void>();
-  try {
-    await readSettled(state, answer, steer.nextOutput.promise);
-  } finally {
-    steer.nextOutput = undefined;
-  }
-  // A matching read settles only the input. It cannot make a cancelled turn succeed.
-  // EOF may have detached the connection or left it here for the final transcript poll.
-  const lost = state.live?.connection !== live.connection || state.pendingDeadConnection === live.connection;
-  if (!(lost && steer.isPlannerCancelled)) {
-    return answer;
-  }
-  steer.nativeFinish = undefined;
-  steer.readAtFinish = new Set();
-  if (answer.kind === "refused") {
-    return answer;
-  }
-  return { kind: "ended" };
+function isStopped(answer: AgentAnswer): boolean {
+  return answer.kind === "result" && stopReasonOf(answer.result) === "cancelled";
 }
 
 /** A handoff is not a read. Give the transcript its normal late-read window after a Stop or loss. */
@@ -139,11 +109,11 @@ async function settleInboxHandoffs(
   answer: AgentAnswer,
   opener: string,
 ): Promise<void> {
-  const { inboxAtEnd, inboxByRead, inboxPrompts, nativeFinish, readAtFinish } = state.steer;
+  const { hasFinished, inboxAtEnd, inboxByRead, inboxPrompts, readAtFinish } = state.steer;
   const uncertain: InboxPrompt[] = [];
   for (const pending of inboxAtEnd) {
     if (stillAdmitted(state, pending)) {
-      if (nativeFinish !== undefined && readAtFinish.has(pending.uuid)) {
+      if (hasFinished && readAtFinish.has(pending.uuid)) {
         confirmInboxPrompt(state, pending.uuid);
       } else {
         uncertain.push(pending);
@@ -153,9 +123,8 @@ async function settleInboxHandoffs(
   inboxAtEnd.clear();
   // A failed steer owns its own read window even when a different prompt finished with usage.
   // Join that window before the trace seals its contributors or the launcher flushes the transcript.
-  const isStopped = answer.kind === "result" && stopReasonOf(answer.result) === "cancelled";
   const reads = [...inboxByRead]
-    .filter((uuid) => uuid !== opener || !isStopped)
+    .filter((uuid) => uuid !== opener || !isStopped(answer))
     .flatMap((uuid) => inboxPrompts.get(uuid)?.settling ?? []);
   if (uncertain.length > 0) {
     reads.push(readSettled(state, answer));
@@ -173,11 +142,12 @@ async function endPromptTurn(
   options: {
     readonly answer: AgentAnswer;
     readonly uuid: string;
+    readonly carried: CarriedPeers;
     readonly durationMs: number;
   },
 ): Promise<boolean> {
-  const { durationMs } = options;
-  const answer = await settledAnswer(state, live, options.answer);
+  const { answer, carried, durationMs } = options;
+  await settlePeerHandoff(state, live, { carried, answer });
   const opener = state.steer.inboxPrompts.get(options.uuid);
   if (opener !== undefined && opener.settling === undefined) {
     state.steer.inboxAtEnd.add(opener);

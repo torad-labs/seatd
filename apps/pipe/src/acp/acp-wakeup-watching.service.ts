@@ -94,9 +94,6 @@ function detachLiveWakeup(state: WakeupState): void {
  * (`acp-subagent-join.policy.ts`).
  */
 function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string | undefined {
-  if (step.kind === "planner" && (state.session.isTurnRunning || state.session.isFinalizingTurn)) {
-    state.session.steer.isPlannerCancelled = step.isCancelled === true;
-  }
   let seen: ReturnType<typeof observePromptRead> | undefined;
   if (step.kind === "user_input") {
     seen = observePromptRead(state.session, step);

@@ -4,7 +4,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
 import { finishInboxPrompt, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
+import { carriedPeersOf } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
 import { advanceSessionCursor } from "./acp-session-cursor.service.ts";
@@ -56,11 +56,11 @@ async function finishPromptTurn(
     readonly startedAt: number;
   },
 ): Promise<void> {
-  const { answer, original, uuid, handoff, startedAt } = finished;
+  const { answer, startedAt } = finished;
   let hasWrittenIdle = false;
   let hasClearedBusy = false;
   try {
-    const settlement = settlePeerHandoff(state, live, { answer, original, uuid, handoff });
+    const carried = carriedPeersOf(state, finished);
     // An `agy` that ended lost every ask still open on it, before the cards close for Desktop.
     if (answer.kind === "ended") {
       state.interaction.release(live.connection);
@@ -69,11 +69,9 @@ async function finishPromptTurn(
     dropCards(state);
     endSteerableTurn(state);
     moveTurn(state, "answered");
-    await settlement;
-    dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    const isAnswered = await endPromptTurn(state, live, { ...finished, durationMs });
+    const isAnswered = await endPromptTurn(state, live, { ...finished, carried, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {

@@ -151,7 +151,14 @@ interface AcpSessionState {
    * (`interruptAgyTurn`): the turn ends as stopped, not given again, if the `agy` holding it is lost
    * (`stoppedAnswerOf`). Kept when the prompt is given again to an `agy` opened in place of a lost one.
    */
-  promptStop?: { readonly uuid: string; isStopped: boolean } | undefined;
+  promptStop?:
+    | {
+        readonly uuid: string;
+        isStopped: boolean;
+        /** The wait before `agy` is asked to go on past a call its backend dropped, and what `agy` said of the drop. */
+        backoff?: { readonly reason: string; end(): void } | undefined;
+      }
+    | undefined;
   resumeSessionId: string | undefined;
   hasEmittedSystemInit: boolean;
   pendingHandoff: Handoff | undefined;

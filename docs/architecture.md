@@ -148,6 +148,31 @@ asking, the line's bridge was replaced.
 The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
 uncertain, not permission to switch again on a different connection.
 
+### Recovering an interrupted agy turn
+
+When its backend drops a call, `agy` tries again by itself for two to three minutes. It then gives the
+turn up: it writes an error result on its pipe, says in an `AGY_ERROR:` line on stderr whether the same
+may work later, and its process exits (agy 1.6.3). The conversation outlives the process, and the next
+message starts another `agy` on it.
+
+The translator asks for the turn to go on when `agy` says that it may work later, or when its words are
+one of the missing-entity 404, backend 500 and 503, deadline and stream-reset forms in
+`acp-agy-recovery.json`. Validation, authentication, permission, quota and cancellation failures never
+trigger it, whatever `agy` says of them.
+
+With all tools and permission requests settled, the translator waits 2, 4, 8, 16, 32 and 64 seconds
+before successive attempts. Each attempt gives a short continuation to a new `agy` on the same
+conversation. The original input, tool results and Desktop turn stay in place. Text `agy` streamed before
+the failure stays a message of its own, and the turn's reply is what it says after going on. A message
+sent during a wait, or not yet read when `agy` gave up, joins the turn with the next attempt. Desktop sees
+one result and the session stays busy until success, Stop or final failure. A turn that cannot go on ends
+with `agy`'s error, not as a success, and the peer messages it was given stay unanswered. Stop, shutdown
+and the loss of `agy` cancel a pending wait. An `agy` that gives up beside background work takes that work
+with it, which is a loss: the turn ends with the error and is not tried again.
+
+An `agy` that is killed is lost, not giving up, though it writes an error as it goes. A lost process
+follows the separate crash recovery path only before any output.
+
 ### What a Gemini session is given
 
 A session on `agy` is given what a Claude session in Claude Desktop is given, with nothing cut to fit:

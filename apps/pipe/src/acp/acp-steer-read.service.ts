@@ -142,9 +142,7 @@ function isReadByEnd(state: AcpSessionState, entry: QueuedUserAction): boolean {
   const { steer } = state;
   return (
     steer.readSteers.has(entry.uuid) ||
-    (steer.nativeFinish !== undefined &&
-      steer.readAtFinish.has(entry.uuid) &&
-      isAwaitingRead(steer.reads, entry.uuid))
+    (steer.hasFinished && steer.readAtFinish.has(entry.uuid) && isAwaitingRead(steer.reads, entry.uuid))
   );
 }
 

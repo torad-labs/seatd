@@ -4,6 +4,7 @@ import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import { PEER_READ_REASON } from "./acp-peer-owed.policy.ts";
+import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
 import { isNativeEndTurn } from "./acp-turn-end.service.ts";
@@ -95,34 +96,57 @@ function hasReplied(answer: AgentAnswer): boolean {
   return answer.kind === "result" && answer.result.stopReason === "end_turn";
 }
 
+/** The peer messages a turn's first prompt carried. */
+interface CarriedPeers {
+  readonly peerUuids: readonly string[];
+  /** The message whose prompt carried them. */
+  readonly uuid: string;
+  /** `agy` finished the turn on that prompt. */
+  readonly hasFinished: boolean;
+}
+
 /**
- * Confirm the peer text actually carried in the first prompt. A later steer's success alone proves nothing
- * about the first prompt; only an observed read or the original prompt's successful completion does. A turn that
- * also ended with its reply has answered what it was handed, which is what stops a later conversation from being
- * handed the same messages as unanswered.
+ * The peer text actually carried in the first prompt. A later steer's success alone proves nothing about the first
+ * prompt; only an observed read or the original prompt's successful completion does. Taken as `agy` answers, before
+ * the turn lets go of its prompts (`endSteerableTurn`), and settled once the turn's end is known.
  */
-async function settlePeerHandoff(
+function carriedPeersOf(
   state: AcpSessionState,
-  live: LiveSession,
   sent: {
     readonly answer: AgentAnswer;
     readonly original: Promise<AgentAnswer>;
     readonly uuid: string;
     readonly handoff: Handoff | undefined;
   },
+): CarriedPeers {
+  return {
+    peerUuids: sent.handoff?.peerUuids ?? [],
+    uuid: sent.uuid,
+    hasFinished: state.steer.activePrompt?.answer === sent.original && isNativeEndTurn(sent.answer),
+  };
+}
+
+/** `agy`'s transcript showed it read the prompt, which it may only once the turn is over. */
+function hasShownRead({ steer }: AcpSessionState, live: LiveSession, uuid: string): boolean {
+  return steer.readsOf?.connection === live.connection && !isAwaitingRead(steer.reads, uuid);
+}
+
+/**
+ * A turn that ended with its reply has answered what it was handed, which is what stops a later conversation from being
+ * handed the same messages as unanswered. One that ended without, on an `agy` that was lost or gave the turn up, was
+ * read all the same when the transcript shows it.
+ */
+async function settlePeerHandoff(
+  state: AcpSessionState,
+  live: LiveSession,
+  turn: { readonly carried: CarriedPeers; readonly answer: AgentAnswer },
 ): Promise<void> {
-  const ids = sent.handoff?.peerUuids ?? [];
-  if (ids.length === 0) {
-    return;
-  }
-  // A turn whose `agy` was lost tracks no prompt any more (`endSteerableTurn`): nothing says the prompt was read.
-  const isTracked = state.steer.activePrompt !== undefined;
-  const hasRead = isTracked && !state.steer.unreadPrompts.includes(sent.uuid);
-  const hasCompleted = state.steer.activePrompt?.answer === sent.original && isNativeEndTurn(sent.answer);
-  if (hasRead || hasCompleted) {
-    const isAnswered = hasCompleted || hasReplied(sent.answer);
-    await Promise.all(ids.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
+  const { peerUuids, uuid: opener, hasFinished } = turn.carried;
+  if (hasFinished || hasShownRead(state, live, opener)) {
+    const isAnswered = hasReplied(turn.answer);
+    await Promise.all(peerUuids.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
   }
 }
 
-export { markPeerRead, settlePeerHandoff, takenOf };
+export type { CarriedPeers };
+export { carriedPeersOf, markPeerRead, settlePeerHandoff, takenOf };

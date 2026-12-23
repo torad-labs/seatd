@@ -53,7 +53,8 @@ interface AgyProgram {
 type AgyAnswer =
   | { readonly kind: "done"; readonly usage: TurnUsage }
   | { readonly kind: "stopped" }
-  | { readonly kind: "failed"; readonly message: string }
+  /** `agy` gave the turn up, in its own words; `canRetry` when it says that the same may work later. */
+  | { readonly kind: "failed"; readonly message: string; readonly canRetry: boolean }
   | { readonly kind: "lost" };
 
 /** `answer` is the person's answer to a question `agy` asked: the call is over with it. */
@@ -81,7 +82,9 @@ type AgyLine =
   | { readonly kind: "ready"; readonly conversation: string; readonly model: string | undefined }
   | { readonly kind: "text"; readonly step: number; readonly text: string }
   | { readonly kind: "ended"; readonly step: number }
-  | { readonly kind: "result"; readonly error: string | undefined; readonly isInterrupted: boolean };
+  | { readonly kind: "result"; readonly error: string | undefined; readonly isInterrupted: boolean }
+  /** What `agy` says of the error it ends with. */
+  | { readonly kind: "gave_up"; readonly canRetry: boolean };
 
 /** What the driver needs of the machine. */
 interface AgyPipeDeps {

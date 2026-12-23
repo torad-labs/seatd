@@ -5,6 +5,9 @@ import { isObject, type Json, type JsonObject, snakeCased } from "./_acp-fake-ag
  * pipe on stdout, a word on stderr, and a shell for the one thing Bun has no call for, appending to a file.
  */
 
+/** What it ends with when it gives a turn up. */
+const GAVE_UP = 3;
+
 /** How the stand-in behaves without being cued. */
 interface FakeAgyPlan {
   /** The id of a conversation it begins; one of its own when left out. */
@@ -71,6 +74,8 @@ type FakeAgyCue =
     }
   /** The subagent takes its next step, or says once more that it ended. */
   | { readonly cue: "subagentStep"; readonly conversation: string }
+  /** Its backend drops the call it makes, so that it gives the turn up and ends. */
+  | { readonly cue: "giveUp"; readonly message: string; readonly canRetry: boolean }
   | { readonly cue: "exit"; readonly code: number };
 
 /** One message `agy` read: a person's, with what it was told beside it before the model saw it. */
@@ -151,15 +156,19 @@ interface World {
   nextMcpId: number;
 }
 
-/** One line of the pipe. */
-function print(line: JsonObject): void {
-  const written = JSON.stringify(line, (_key: string, value: unknown): unknown => {
+/** A record in `agy`'s own spelling. */
+function written(record: JsonObject): string {
+  return JSON.stringify(record, (_key: string, value: unknown): unknown => {
     if (isObject(value)) {
       return snakeCased(value);
     }
     return value;
   });
-  process.stdout.write(`${written}\n`);
+}
+
+/** One line of the pipe. */
+function print(line: JsonObject): void {
+  process.stdout.write(`${written(line)}\n`);
 }
 
 /** A word for whoever reads the translator's stderr when a test fails. */
@@ -211,6 +220,13 @@ function exitSoon(code: number): void {
   setTimeout(() => process.exit(code), 0);
 }
 
+/** Gives the turn up in its own words and ends, as when its backend stays unreachable (agy 1.6.3). */
+function giveUp(message: string, canRetry: boolean): void {
+  print({ event: "result", result: { status: "ERROR", error: message, finishedReason: "error" } });
+  process.stderr.write(`AGY_ERROR: ${written({ shortError: message, retryable: canRetry })}\n`);
+  exitSoon(GAVE_UP);
+}
+
 export type {
   AnnouncedCall,
   FakeAgyCue,
@@ -222,4 +238,4 @@ export type {
   Subagent,
   World,
 };
-export { appendLine, complain, exitSoon, isGroupThere, killGroup, note, print, shell };
+export { appendLine, complain, exitSoon, giveUp, isGroupThere, killGroup, note, print, shell };

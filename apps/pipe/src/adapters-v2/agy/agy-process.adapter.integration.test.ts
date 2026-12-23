@@ -74,10 +74,10 @@ test("messages to an agy that closed its input raise nothing, and its end is sti
 
 test("all agy wrote is read before its end is told: the lines of its pipe, and its last words apart from them", async () => {
   const { process, lines, words } = await agyThat(
-    `echo 'not a line of the pipe'; echo '{"event":"result"}'; echo 'agy: signed out' >&2; exit 3`,
+    `echo 'not a line of the pipe'; echo '{"event":"result"}'; echo 'agy: signed out' >&2; echo 'AGY_ERROR: {}' >&2; exit 3`,
   );
   await process.exited;
-  expect(lines).toEqual(['{"event":"result"}']);
+  expect(lines.toSorted()).toEqual(["AGY_ERROR: {}", '{"event":"result"}']);
   expect(words.toSorted()).toEqual(["agy: signed out", "not a line of the pipe"]);
 });
 

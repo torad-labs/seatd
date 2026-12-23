@@ -1,7 +1,15 @@
 import { askHooks } from "./_acp-fake-agy-hooks.ts";
 import { asObject, type JsonObject, listOf, objectOf, snakeCased, textOf } from "./_acp-fake-agy-json.ts";
 import { connectMcpServers } from "./_acp-fake-agy-mcp.ts";
-import { appendLine, complain, note, print, shell, type World } from "./_acp-fake-agy-wire.adapter.ts";
+import {
+  appendLine,
+  complain,
+  giveUp,
+  note,
+  print,
+  shell,
+  type World,
+} from "./_acp-fake-agy-wire.adapter.ts";
 
 /*
  * The turns of the stand-in `agy` (`_acp-fake-agy.adapter.ts`), in the shapes `agy` 1.6.2 was recorded writing: the
@@ -169,7 +177,7 @@ async function takeMessage(world: World, text: string): Promise<void> {
   if (failure !== undefined || isStuck === true) {
     note(world, { event: "left unread", text });
     if (failure !== undefined) {
-      print({ event: "result", result: { status: "ERROR", error: failure } });
+      giveUp(failure, false);
     }
     return;
   }
