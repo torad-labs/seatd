@@ -13,8 +13,8 @@ const COLUMNS = 80;
 const ROWS = 24;
 /** What a child of each kind runs: programs every platform has, so the world holds nothing platform-bound. */
 const PROGRAMS = {
-  sleeping: ["sleep", "600"],
-  busy: ["sh", "-c", "while :; do :; done"],
+  sleeping: ["sh", "-c", "echo held; read -r line"],
+  busy: ["sh", "-c", "echo held; while :; do :; done"],
 } as const;
 /** Bun holding 64 MiB it has written to, so every page of it is the process's own, and waiting. */
 const MEMORY_HOLDER: readonly string[] = [
@@ -66,7 +66,7 @@ async function fileAt(path: string): Promise<WorldFile> {
 
 /**
  * The child, once it has said it holds what it was started for: a spawn can return before the program it starts has
- * its environment, let alone before that program has done anything.
+ * its environment (Linux) or its thread's id (macOS), let alone before that program has done anything.
  */
 async function onceHeld<Child extends Bun.Subprocess<"ignore" | "pipe", "pipe", "ignore">>(
   subprocess: Child,
@@ -158,12 +158,8 @@ export function createRealProcessWorld(facts: ProcessFacts): ProcessWorld {
       if (kind === "holding") {
         return await holdingChild();
       }
-      const subprocess = Bun.spawn([...PROGRAMS[kind]], {
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-      });
-      return childOf(subprocess);
+      const program = Bun.spawn([...PROGRAMS[kind]], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+      return childOf(await onceHeld(program));
     },
     pass: (ms: number): Promise<void> => Bun.sleep(ms),
     absentPid: (): number => NO_SUCH_PID,

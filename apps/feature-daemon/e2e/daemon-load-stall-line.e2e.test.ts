@@ -1,4 +1,4 @@
-import { createSeatdClient } from "@seatd/client/seatd-client";
+import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterAll, beforeAll, describe, expect, test } from "@seatd/host/_linux-tests";
 import { holdMainThread, type MainThreadHold } from "@seatd/host/linux/_main-thread-hold";
 import { notificationSocket } from "@seatd/host/linux/_notify-socket";
@@ -89,6 +89,18 @@ async function stopFor(ms: number): Promise<void> {
   }
 }
 
+async function connectToDaemon(replyTimeoutMs: number): Promise<SeatdClient> {
+  const connected = await createSeatdClient({
+    socketPath: daemon.socketPath,
+    token: daemon.token,
+    replyTimeoutMs,
+  });
+  if (!connected.ok) {
+    throw new Error(connected.error.reason);
+  }
+  return connected.value;
+}
+
 async function runHeldDaemon(): Promise<HeldRun> {
   using beating = notificationSocket();
   const watchdog = Object.fromEntries([
@@ -154,22 +166,15 @@ test("a daemon answering ordinary requests, never late, writes no warning", asyn
 test(
   "stopped for 8 s while it answers a waitFor, it writes one warning once continued: how late, the verb, and the share of its watchdog",
   async () => {
-    const connected = await createSeatdClient({
-      socketPath: daemon.socketPath,
-      token: daemon.token,
-      replyTimeoutMs: WAITING_MS,
-    });
-    if (!connected.ok) {
-      throw new Error(connected.error.reason);
-    }
-    const waiter = connected.value;
+    const waiter = await connectToDaemon(WAITING_MS);
     const waited = waiter.call("waitFor", {
       args: { channel: "nobody-signals", timeoutMs: WAITING_MS },
       read: readWaitForResult,
     });
     try {
-      // The daemon reads its sockets in the order bytes reached them: once it answers this, it holds the wait.
-      await daemon.host.whoami();
+      // The daemon reads its sockets in the order bytes reached them: once it has answered a later connection's
+      // hello, it holds the wait. A hello is no verb, so the warning counts the wait alone.
+      (await connectToDaemon(WAITING_MS)).close();
       const from = (await daemon.logLines()).length;
       await stopFor(STOP_MS);
       const warnings = await warningsAfter(from, 1);
