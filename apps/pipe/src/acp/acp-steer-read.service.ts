@@ -192,24 +192,22 @@ function showKeptCopies(state: AcpSessionState): void {
 
 /**
  * Puts the messages `agy` let go of unread back in the queue as the next turn, in the order sent, but behind the
- * answers a Stop owes the messages of the turn it ended (`stoppedMessages`): those belong to that turn and come first.
+ * answers a Stop owes the messages of the turn it ended (`stoppedMessages`): those belong to that turn and come first,
+ * also before a message waiting to be given again already. Each is placed as if the queue began behind those answers,
+ * so none goes ahead of a mode change or a message sent now that waits there.
  */
 function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[]): void {
-  for (const entry of entries) {
-    requeueInSendOrder(state, { ...entry, isHeldByAgy: true });
-  }
   const { queuedActions } = state;
-  const isStoppedAnswer = (action: QueuedAction): boolean =>
-    action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true;
-  const ahead = queuedActions
-    .slice(0, queuedActions.findLastIndex(isStoppedAnswer) + 1)
-    .filter((action) => action.kind === "user" && action.isHeldByAgy === true);
-  if (ahead.length === 0) {
-    return;
+  const lastAnswer = queuedActions.findLastIndex(
+    (action) => action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true,
+  );
+  const isHeld = (action: QueuedAction): boolean => action.kind === "user" && action.isHeldByAgy === true;
+  const upToAnswers = queuedActions.slice(0, lastAnswer + 1);
+  const first = upToAnswers.filter((action) => !isHeld(action));
+  reorderQueue(state, [...first, ...upToAnswers.filter(isHeld), ...queuedActions.slice(lastAnswer + 1)]);
+  for (const entry of entries) {
+    requeueInSendOrder(state, { ...entry, isHeldByAgy: true }, first.length);
   }
-  const rest = queuedActions.filter((action) => !ahead.includes(action));
-  rest.splice(rest.findLastIndex(isStoppedAnswer) + 1, 0, ...ahead);
-  reorderQueue(state, rest);
 }
 
 /**

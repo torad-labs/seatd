@@ -28,6 +28,14 @@ import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
 const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+/** What `agy` answers a prompt it turned away at the door: its own word that it never took it, with an error code. */
+const TURNED_AWAY: AcpAnswer = {
+  kind: "refused",
+  code: -32_603,
+  message:
+    "Can't add this prompt to session agy-sess-1: the running prompt is waiting for a permission or question " +
+    "answer; answer it or send session/cancel, then send this prompt again",
+};
 const READ_NOTE =
   "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-17T06:49:04-06:00.\n</ADDITIONAL_METADATA>";
 /** Turns of the event loop with nothing new that count as the translator having done all it will. */
@@ -38,6 +46,8 @@ interface SeenAgy {
   readonly agy: FakeAgy;
   /** `agy` ends its prompt number `nth` (from 1) with `answer`. */
   finish(nth: number, answer: AcpAnswer): void;
+  /** The next prompt `agy` is given is turned away at the door, and the one it runs goes on. */
+  turnAwayNext(): void;
   /** `agy` exits: the prompt it runs ends unanswered, and its channel closes. */
   exit(): void;
 }
@@ -65,6 +75,7 @@ function readStepOf(agy: FakeAgy, nth: number): WakeupTranscriptStep {
 function seenAgy(): SeenAgy {
   const answers: PromiseWithResolvers<AcpAnswer>[] = [];
   let running: PromiseWithResolvers<AcpAnswer> | undefined;
+  let isTurningAway = false;
   const settle = (prompt: PromiseWithResolvers<AcpAnswer> | undefined, answer: AcpAnswer): void => {
     if (prompt !== undefined && running === prompt) {
       running = undefined;
@@ -80,6 +91,10 @@ function seenAgy(): SeenAgy {
     }
     const prompt = Promise.withResolvers<AcpAnswer>();
     answers.push(prompt);
+    if (isTurningAway) {
+      isTurningAway = false;
+      return TURNED_AWAY;
+    }
     settle(running, END_TURN);
     running = prompt;
     if (answers.length === 1) {
@@ -109,6 +124,9 @@ function seenAgy(): SeenAgy {
   return {
     agy,
     finish: (nth: number, answer: AcpAnswer): void => settle(answers[nth - 1], answer),
+    turnAwayNext: (): void => {
+      isTurningAway = true;
+    },
     exit: (): void => {
       settle(running, { kind: "ended" });
       agy.closeIncoming();
@@ -266,4 +284,4 @@ async function startReadScene(
 }
 
 export type { ReadScene, SeenAgy };
-export { CANCELLED, END_TURN, promptsOf, promptTextOf, readStepOf, startReadScene };
+export { CANCELLED, END_TURN, promptsOf, promptTextOf, readStepOf, startReadScene, TURNED_AWAY };

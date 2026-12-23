@@ -5,6 +5,7 @@ import {
   type ReadScene,
   type SeenAgy,
   startReadScene,
+  TURNED_AWAY,
 } from "./_acp-steer-read-scene.ts";
 import { isEchoOf, queueRecordsOf } from "./_acp-steer-read-shown.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -23,14 +24,6 @@ const THIRD_PROMPT = 3;
 const FOURTH_PROMPT = 4;
 const FIFTH_PROMPT = 5;
 const REFUSED: AcpAnswer = { kind: "refused", code: -32_603, message: "Internal error" };
-/** What `agy` answers a prompt it turned away at the door: its own word that it never took it, with an error code. */
-const TURNED_AWAY: AcpAnswer = {
-  kind: "refused",
-  code: -32_603,
-  message:
-    "Can't add this prompt to session agy-sess-1: the running prompt is waiting for a permission or question " +
-    "answer; answer it or send session/cancel, then send this prompt again",
-};
 
 function agyOf(scene: ReadScene): SeenAgy {
   const [seen] = scene.agys;

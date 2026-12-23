@@ -33,14 +33,17 @@ const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
  * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, never ahead of a queued
  * control, keeping send order among refused steers. One to run again stays behind a `priority: "now"` message; one a
  * Stop reached only needs its stopped answer, which belongs to the turn it was shown in, so it goes ahead of a `now`
- * message sent after that turn.
+ * message sent after that turn. It goes nowhere ahead of `from` in the queue.
  */
-function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): void {
+function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction, from = 0): void {
   state.interaction.requeue(entry.uuid, "given back");
   const order = entry.steerOrder ?? 0;
   const isStopped = state.stoppedMessages?.has(entry.uuid) === true;
-  const at = state.queuedActions.findIndex((queued) => {
-    if (queued.kind !== "user" || (stringField(queued.line, "priority") === "now" && !isStopped)) {
+  const at = state.queuedActions.findIndex((queued, index) => {
+    if (index < from || queued.kind !== "user") {
+      return false;
+    }
+    if (stringField(queued.line, "priority") === "now" && !isStopped) {
       return false;
     }
     return queued.steerOrder === undefined || queued.steerOrder > order;
