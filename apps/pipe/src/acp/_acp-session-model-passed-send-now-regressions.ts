@@ -64,6 +64,18 @@ const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
     ops: [USER, { kind: "read", isCut: true }, USER, EXIT, SLOW_OPEN, USER, EXIT, LATER, SEND_NOW],
     flags: { model: NEON_NAME, effort: undefined },
   },
+  {
+    name: "Send now goes ahead of a message agy was never given, on another it was never given, as agy is opened again",
+    // Seed -1453644164.
+    ops: [USER, USER, USER, USER, USER, SLOW_OPEN, EXIT, SEND_NOW],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now goes ahead of a message still waiting, in a turn stopped before agy was given it",
+    // Seed 811029641.
+    ops: [USER, LATER, USER, LATER, END_TURN, USER, SEND_NOW, EXIT, { kind: "finish", end: "cancelled" }],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 export { PASSED_SEND_NOW_REGRESSIONS };

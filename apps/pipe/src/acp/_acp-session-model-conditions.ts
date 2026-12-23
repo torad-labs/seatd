@@ -11,8 +11,20 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * and goes ahead of the messages still waiting, as one sent at priority "now" does.
  */
 function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
-  const firstGiven = trace.findIndex((event) => event.kind === "prompt" && event.message === uuid);
-  const before = trace.slice(0, Math.max(0, firstGiven));
+  const ungiven = new Set<number>();
+  for (const event of trace) {
+    if (event.kind === "prompt_end" && event.isUngiven === true) {
+      ungiven.add(event.prompt);
+    }
+  }
+  // Pressed after a prompt `agy` was never given, it still comes before `agy` was first given the message.
+  const firstGiven = trace.findIndex(
+    (event) => event.kind === "prompt" && event.message === uuid && !ungiven.has(event.prompt),
+  );
+  let before = trace;
+  if (firstGiven >= 0) {
+    before = trace.slice(0, firstGiven);
+  }
   const asked = new Set<string>();
   for (const event of before) {
     const isSendNow =
