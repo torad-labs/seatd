@@ -13,7 +13,6 @@ const OK_EXIT = 0;
 const USAGE_EXIT = 2;
 const REFUSED_EXIT = 4;
 const WORKER_PID = 101;
-const SETTLE_MS = 50;
 
 function makeRoot(): string {
   const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-sub-events-cli.XXXXXX"]);
@@ -108,11 +107,14 @@ async function runCli(input: {
   readonly argv: readonly string[];
   readonly stdinEnds?: Promise<void>;
   readonly readerLeavesAt?: number;
+  /** Called with the count of lines printed, after each one. */
+  onLine?(printed: number): void;
 }): Promise<{ readonly code: number; readonly out: readonly string[]; readonly err: readonly string[] }> {
   const out: string[] = [];
   const err: string[] = [];
   const take = (line: string): OutWrite => {
     out.push(line);
+    input.onLine?.(out.length);
     if (out.length === input.readerLeavesAt) {
       return "closed";
     }
@@ -188,9 +190,13 @@ describe("seatd subscribe --group / --all streaming", () => {
       const running = runCli({
         argv: ["subscribe", "--group", "workers", "--until-stdin-closes", "--json", "--root", root],
         stdinEnds: stdinGate.promise,
+        // The reply to the subscription and a line for each event: only then does standard input end.
+        onLine: (printed: number): void => {
+          if (printed === SAMPLE_GROUP_EVENTS.length + 1) {
+            stdinGate.resolve();
+          }
+        },
       });
-      await Bun.sleep(SETTLE_MS);
-      stdinGate.resolve();
       const result = await running;
       expect(result.code).toBe(OK_EXIT);
       expect(daemon.requests).toEqual([

@@ -58,9 +58,15 @@ function scopeUsageContract(name: string, makeWorld: () => UsageWorld): void {
         expect(!foreign.ok && foreign.error.length > 0).toBe(true);
         const memory = used(await world.usage.read(holder));
         expect(memory.memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
-        await world.pass();
-        expect(used(await world.usage.read(family)).tasks).toBeGreaterThanOrEqual(2);
-        const after = used(await world.usage.read(busy));
+        // A loaded host takes its own time to start the child and to give the busy one a turn.
+        let tasks: number;
+        let after: typeof before;
+        do {
+          await world.pass();
+          ({ tasks } = used(await world.usage.read(family)));
+          after = used(await world.usage.read(busy));
+        } while (tasks < 2 || after.cpuUsec <= before.cpuUsec);
+        expect(tasks).toBeGreaterThanOrEqual(2);
         expect(after.cpuUsec).toBeGreaterThan(before.cpuUsec);
         expect(after.cpuUserUsec + after.cpuSystemUsec).toBeLessThanOrEqual(after.cpuUsec + 1);
         expect(used(await world.usage.read(holder)).memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);

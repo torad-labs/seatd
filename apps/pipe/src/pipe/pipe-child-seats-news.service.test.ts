@@ -16,7 +16,7 @@ import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 const CLOCK_MS = 20;
 const SAFETY_PASS_MS = 60_000;
-/** Long enough for the old clock to read several times. */
+/** Longer than several turns of the old clock, for a case that then shows no further read. */
 const WATCH_MS = 200;
 const CLOCK_READS_AT_LEAST = 4;
 /** A safety pass short enough to come within a test, and long against the old clock. */
@@ -58,6 +58,13 @@ function watched(listed?: () => Promise<readonly SeatRow[]>, safetyPassMs = SAFE
   return { watcher, rows, reads, reachable };
 }
 
+/** Until the watcher has read the roster this often: a loaded machine turns its clock late. */
+async function readsReach(reads: { readonly count: number }, count: number): Promise<void> {
+  while (reads.count < count) {
+    await Bun.sleep(1);
+  }
+}
+
 const RUNNING = makeRow({ seat: "helper", id: "seat_5", requester: "seat:parent" });
 
 test("with the news heard and no task running, the roster is read when the news begins and on each news", async () => {
@@ -75,7 +82,7 @@ test("while a task runs, the roster is read on the old clock though the news is 
   const { watcher, rows, reads } = watched();
   rows.current = [RUNNING];
   watcher.hearsNews(true);
-  await Bun.sleep(WATCH_MS);
+  await readsReach(reads, CLOCK_READS_AT_LEAST);
   expect(reads.count).toBeGreaterThanOrEqual(CLOCK_READS_AT_LEAST);
   watcher.stop();
 });
@@ -86,7 +93,7 @@ test("news no longer heard brings the old clock back at once", async () => {
   await Bun.sleep(WATCH_MS);
   expect(reads.count).toBe(1);
   watcher.hearsNews(false);
-  await Bun.sleep(WATCH_MS);
+  await readsReach(reads, 1 + CLOCK_READS_AT_LEAST);
   expect(reads.count).toBeGreaterThanOrEqual(1 + CLOCK_READS_AT_LEAST);
   watcher.stop();
 });
@@ -128,7 +135,7 @@ test("a safety pass that fails after a clean read brings the old clock back", as
   await Bun.sleep(SHORT_SAFETY_PASS_MS / 2);
   expect(reads.count).toBe(1);
   listing.isFailing = true;
-  await Bun.sleep(SHORT_SAFETY_PASS_MS + WATCH_MS);
+  await readsReach(reads, 2 + CLOCK_READS_AT_LEAST);
   expect(reads.count).toBeGreaterThanOrEqual(2 + CLOCK_READS_AT_LEAST);
   watcher.stop();
 });

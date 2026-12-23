@@ -8,6 +8,7 @@ import {
   settledWithin,
   startWaitDaemon,
   untilBlocked,
+  type WaitRig,
 } from "./_wait-daemon.ts";
 
 const EVENT_DELAY_MS = 25;
@@ -15,6 +16,13 @@ const TIMEOUT_TEST_MS = 35;
 const QUIET_RECHECKS = 3;
 const BURST_EVENTS = 200;
 const BURST_ARRIVAL_MS = 50;
+
+/** Until the daemon has received a status read, for a wait that may hold no timer. */
+async function untilRead(rig: WaitRig): Promise<void> {
+  while (rig.statusReads() === 0) {
+    await Bun.sleep(1);
+  }
+}
 
 describe("seatd wait event-driven blocking", () => {
   test("wakes on a seat event and returns the newly matched state and assistant reply", async () => {
@@ -71,14 +79,19 @@ test("a daemon offering activity wakes needs no periodic status reads", async ()
   const rig = startWaitDaemon(undefined, true);
   const time = manualClock();
   try {
+    rig.holdStatuses();
     const waiting = runWaitAgainst(rig, { until: ["idle"], timeoutMs: undefined, clock: time.clock });
-    await Bun.sleep(BURST_ARRIVAL_MS);
-    expect(rig.statusReads()).toBe(1);
-    expect(time.sleeping()).toBe(0);
-    rig.setState("idle");
+    await untilRead(rig);
+    // Sent ahead of the first status reply, so the wait finds it as soon as it turns to the stream.
     rig.pushEvent("activity");
+    rig.releaseStatuses();
+    rig.setState("idle");
+    // The burst window the event opens.
     await time.fireNextSleep();
     expect(matchedOf((await settledWithin(waiting)).out)).toBe("idle");
+    expect(rig.statusReads()).toBe(2);
+    // That window was the only sleep: none was for a periodic status read.
+    expect(time.started()).toBe(1);
   } finally {
     rig.stop();
   }

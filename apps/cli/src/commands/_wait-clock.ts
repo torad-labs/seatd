@@ -13,11 +13,14 @@ interface ManualClock {
   /** Moves the clock on without ending any sleep, as a process that was not scheduled for a while sees time. */
   advance(ms: number): void;
   sleeping(): number;
+  /** How many sleeps the command has started, ended or cancelled ones too. */
+  started(): number;
 }
 
 function manualClock(): ManualClock {
   let nowMs = 0;
   let started = Promise.withResolvers<void>();
+  const startedSleeps: number[] = [];
   const sleepers = new Set<{ readonly atMs: number; wake(): void }>();
   const clock: WaitClock = {
     now: (): number => nowMs,
@@ -25,6 +28,7 @@ function manualClock(): ManualClock {
       const slept = Promise.withResolvers<undefined>();
       const sleeper = { atMs: nowMs + ms, wake: (): void => slept.resolve(undefined) };
       sleepers.add(sleeper);
+      startedSleeps.push(ms);
       started.resolve();
       started = Promise.withResolvers<void>();
       return {
@@ -55,6 +59,7 @@ function manualClock(): ManualClock {
     fireNextSleep,
     advance,
     sleeping: (): number => sleepers.size,
+    started: (): number => startedSleeps.length,
   };
 }
 

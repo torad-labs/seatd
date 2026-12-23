@@ -1,4 +1,4 @@
-import { callWaiting } from "@seatd/client/seatd-client";
+import { createSeatdClient } from "@seatd/client/seatd-client";
 import { afterAll, beforeAll, describe, expect, test } from "@seatd/host/_linux-tests";
 import { holdMainThread, type MainThreadHold } from "@seatd/host/linux/_main-thread-hold";
 import { notificationSocket } from "@seatd/host/linux/_notify-socket";
@@ -18,7 +18,6 @@ const WATCHDOG_USEC = 40_000_000;
 const WATCHDOG_LIMIT_MS = 40_000;
 const STOP_MS = 8000;
 const SHORT_STOP_MS = 6000;
-const BETWEEN_MS = 3000;
 const QUIET_MS = 3000;
 const WAIT_MS = 15_000;
 const SETTLE_MS = 1500;
@@ -29,8 +28,6 @@ const TEST_MS = 60_000;
 const BEATING_WATCHDOG_USEC = 3_000_000;
 const BEATING_LIMIT_MS = 3000;
 const HOLD_MS = 8000;
-const BEFORE_HOLD_MS = 4000;
-const AFTER_HOLD_MS = 6000;
 const RECEIVE_MS = 50;
 /** A beat this close to the hold's start may have been sent before it, and one this close to its end, after it. */
 const HOLD_EDGES = { start: 300, end: 100 };
@@ -56,13 +53,21 @@ type HeldRunOutcome =
   | { readonly ok: false; readonly error: unknown };
 
 /**
- * The held daemon's run, started with the file: it waits 18 s in real time on a daemon of its own, so it runs while
+ * The held daemon's run, started with the file: it waits a long hold in real time on a daemon of its own, so it runs while
  * the stopped daemon's tests wait theirs instead of after them (a check machine at 2 CPUs took 51 s over this file).
  */
 let heldRun: Promise<HeldRunOutcome>;
 
 async function warningsFrom(from: number, of: PlainDaemon = daemon): Promise<LogLine[]> {
   return (await of.logLines()).slice(from).filter((line) => line.level === "warn");
+}
+
+/** Waits until a beat received at `atMs` or later is in, or WAIT_MS passes and the run's tests say what is missing. */
+async function beatSince(beats: readonly number[], atMs: number): Promise<void> {
+  const deadline = Date.now() + WAIT_MS;
+  while (!beats.some((at) => at >= atMs) && Date.now() < deadline) {
+    await Bun.sleep(POLL_MS);
+  }
 }
 
 /** Waits until at least `count` warnings follow `from`, and a moment more, and answers every one of them. */
@@ -98,10 +103,10 @@ async function runHeldDaemon(): Promise<HeldRun> {
     beats.push(...beatsNow.map(() => at));
   }, RECEIVE_MS);
   try {
-    await Bun.sleep(BEFORE_HOLD_MS);
+    await beatSince(beats, 0);
     const from = (await held.logLines()).length;
     const hold = await holdMainThread(held.pid, HOLD_MS);
-    await Bun.sleep(AFTER_HOLD_MS);
+    await beatSince(beats, hold.releasedAt - HOLD_EDGES.end);
     return { hold, warnings: await warningsAfter(from, 1, held), beats };
   } finally {
     clearInterval(receiving);
@@ -149,19 +154,22 @@ test("a daemon answering ordinary requests, never late, writes no warning", asyn
 test(
   "stopped for 8 s while it answers a waitFor, it writes one warning once continued: how late, the verb, and the share of its watchdog",
   async () => {
-    const waiting = new AbortController();
-    const waited = callWaiting(
-      { socketPath: daemon.socketPath, token: daemon.token },
-      {
-        verb: "waitFor",
-        args: { channel: "nobody-signals" },
-        timeoutMs: WAITING_MS,
-        read: readWaitForResult,
-        signal: waiting.signal,
-      },
-    );
+    const connected = await createSeatdClient({
+      socketPath: daemon.socketPath,
+      token: daemon.token,
+      replyTimeoutMs: WAITING_MS,
+    });
+    if (!connected.ok) {
+      throw new Error(connected.error.reason);
+    }
+    const waiter = connected.value;
+    const waited = waiter.call("waitFor", {
+      args: { channel: "nobody-signals", timeoutMs: WAITING_MS },
+      read: readWaitForResult,
+    });
     try {
-      await Bun.sleep(SETTLE_MS);
+      // The daemon reads its sockets in the order bytes reached them: once it answers this, it holds the wait.
+      await daemon.host.whoami();
       const from = (await daemon.logLines()).length;
       await stopFor(STOP_MS);
       const warnings = await warningsAfter(from, 1);
@@ -173,7 +181,7 @@ test(
       expect(line?.watchdogShare).toBeWithin(SHARE_RANGE.low, SHARE_RANGE.high);
       expect(line?.message).toContain("waitFor");
     } finally {
-      waiting.abort();
+      waiter.close();
       await waited;
     }
   },
@@ -185,7 +193,8 @@ test(
   async () => {
     const from = (await daemon.logLines()).length;
     await stopFor(SHORT_STOP_MS);
-    await Bun.sleep(BETWEEN_MS);
+    // The first warning is written before the daemon is stopped again, or the two stops could read as one.
+    await warningsAfter(from, 1);
     await stopFor(SHORT_STOP_MS);
     const warnings = await warningsAfter(from, 2);
     expect(warnings).toHaveLength(2);

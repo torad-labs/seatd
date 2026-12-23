@@ -12,10 +12,8 @@ import type { ProcessWorld, WorldFile } from "./process-world.types.ts";
 
 /** Long enough apart that two children's starts differ on a host that counts in 10 ms ticks. */
 const APART_MS = 50;
-/** Long enough for a busy child to use several 10 ms ticks. */
-const BUSY_MS = 300;
-/** Long enough for a signal to take effect. */
-const SIGNAL_MS = 100;
+/** How long passes between two looks at a child that has yet to reach the state awaited. */
+const LOOK_MS = 100;
 
 /** What the holding child holds: 64 MiB. */
 const HELD_BYTES = 67_108_864;
@@ -24,6 +22,13 @@ const HELD_BYTES = 67_108_864;
 const ROOMY = 64;
 /** A variable no child of the suite has. */
 const NOT_SET = "SEATD_WORLD_NOT_SET";
+
+/** Passes time until the child is as awaited: a loaded host takes its own time over a signal or a busy loop. */
+async function until(run: Run, isReached: () => boolean): Promise<void> {
+  while (!isReached()) {
+    await run.world.pass(LOOK_MS);
+  }
+}
 
 function lifeTests(makeWorld: () => ProcessWorld): void {
   test("only the reaped child disappears after stop and resume; its sibling retains a distinct identity", () =>
@@ -41,10 +46,9 @@ function lifeTests(makeWorld: () => ProcessWorld): void {
       const threads = known(facts.threads(child.pid));
       expect(threads).toEqual([expect.any(String)]);
       child.signal("SIGSTOP");
-      await run.world.pass(SIGNAL_MS);
-      expect(known(facts.fact(child.pid)).run).toBe("stopped");
+      await until(run, () => known(facts.fact(child.pid)).run === "stopped");
       child.signal("SIGCONT");
-      await run.world.pass(SIGNAL_MS);
+      await until(run, () => known(facts.fact(child.pid)).run === "sleeping");
       expect(known(facts.fact(child.pid))).toMatchObject({ ...identityIn(first), run: "sleeping" });
       expect(known(facts.threads(child.pid))).toEqual(threads);
       await child.end();
@@ -81,10 +85,16 @@ function runTests(makeWorld: () => ProcessWorld): void {
       const sleeping = await run.start("sleeping");
       const busy = await run.start("busy");
       const { facts } = run.world;
+      await until(run, () => known(facts.fact(sleeping.pid)).run === "sleeping");
       const sleptBefore = known(facts.fact(sleeping.pid));
       const busyBefore = known(facts.fact(busy.pid));
       const usedBefore = known(facts.use(busy.pid));
-      await run.world.pass(BUSY_MS);
+      await until(
+        run,
+        () =>
+          known(facts.fact(busy.pid)).cpuTicks > busyBefore.cpuTicks &&
+          known(facts.use(busy.pid)).cpuUserUsec > usedBefore.cpuUserUsec,
+      );
       const sleptAfter = known(facts.fact(sleeping.pid));
       const busyAfter = known(facts.fact(busy.pid));
       expect(sleptAfter.run).toBe("sleeping");
@@ -167,8 +177,8 @@ function useTests(makeWorld: () => ProcessWorld): void {
   test("a busy child's CPU time read alone lies between the uses read before and after it, and a reaped child has none", () =>
     inWorld(makeWorld, async (run: Run) => {
       const busy = await run.start("busy");
-      await run.world.pass(BUSY_MS);
       const { facts } = run.world;
+      await until(run, () => known(facts.cpu(busy.pid)).cpuUserUsec > 0);
       const [before, alone, after] = [facts.use(busy.pid), facts.cpu(busy.pid), facts.use(busy.pid)];
       if (before.kind !== "known" || alone.kind !== "known" || after.kind !== "known") {
         throw new Error(`expected known reads, read ${before.kind}, ${alone.kind} and ${after.kind}`);

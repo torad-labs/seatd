@@ -13,6 +13,8 @@ import { type BootedDaemon, type DaemonHome, unwrap } from "./_harness.ts";
 import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { DESKTOP_FIRST } from "./_pipe-desktop.ts";
 import { turnTo } from "./_pipe-turn.ts";
+import { awaitFile, awaitPidGone, PID_POLL_MS } from "./_process-waits.ts";
+import { makeReconnectingPipe } from "./_reconnecting-pipe.ts";
 
 /*
  * Real daemon + real `seatd-pipe` regression tests for exit-report races:
@@ -42,10 +44,7 @@ const EXECUTABLE = "755";
 const HOST_SESSION_VAR = "CLAUDE_CODE_HOST_SESSION_ID";
 const HOST_SESSION_ID = "local_2c9c7404-6835-4311-8fff-b11ab2550f99";
 const HOLD_DRAIN_SENTINEL = "hold-drain";
-const RECONNECT_SETTLE_MS = 2000;
 const POLL_SETTLE_MS = 100;
-const PID_EXIT_DEADLINE_MS = 5000;
-const PID_POLL_MS = 10;
 const ENDED_STATES: readonly string[] = ["actuated", "confirmed", "unverifiable", "failed"];
 
 const cleanups = createCleanups();
@@ -55,7 +54,12 @@ const rig = memoryHolderRig(cleanups);
 function launchWorker(
   home: DaemonHome,
   command: readonly string[],
-  options: { readonly seat?: string; readonly env?: readonly (readonly [string, string])[] } = {},
+  options: {
+    readonly seat?: string;
+    readonly env?: readonly (readonly [string, string])[];
+    /** What Bun runs as seatd-pipe, with its own arguments; absent, seatd-pipe itself. */
+    readonly entry?: readonly string[];
+  } = {},
 ): Bun.Subprocess<"pipe", "pipe", "pipe"> {
   const seat = options.seat ?? SEAT;
   let envOptions: { readonly env?: readonly (readonly [string, string])[] } = {};
@@ -63,7 +67,16 @@ function launchWorker(
     envOptions = { env: options.env };
   }
   const child = Bun.spawn(
-    [process.execPath, PIPE_ENTRY, "--name", seat, "--group", GROUP, "--", ...command],
+    [
+      process.execPath,
+      ...(options.entry ?? [PIPE_ENTRY]),
+      "--name",
+      seat,
+      "--group",
+      GROUP,
+      "--",
+      ...command,
+    ],
     {
       cwd: home.dir,
       env: childEnvironment(envOptions, home.rootDir),
@@ -119,22 +132,6 @@ function missingExitWarnings(logger: MemoryLogger): readonly string[] {
     .lines()
     .map((line) => line.message)
     .filter((message) => message.includes(MISSING_EXIT_LINE));
-}
-
-function isPidGone(pid: number): boolean {
-  const result = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]);
-  const stat = result.stdout.toString().trim();
-  return stat.length === 0 || stat.startsWith("Z");
-}
-
-async function awaitPidGone(pid: number): Promise<void> {
-  const deadline = performance.now() + PID_EXIT_DEADLINE_MS;
-  while (!isPidGone(pid)) {
-    if (performance.now() > deadline) {
-      throw new Error(`process ${pid} did not exit in time`);
-    }
-    await Bun.sleep(PID_POLL_MS);
-  }
 }
 
 async function makeDrainHoldFiles(dir: string): Promise<{
@@ -201,28 +198,19 @@ function spawnDrainingDesktop(
   return desktop;
 }
 
-async function awaitFile(path: string): Promise<void> {
-  const deadline = performance.now() + PID_EXIT_DEADLINE_MS;
-  while (!(await Bun.file(path).exists())) {
-    if (performance.now() > deadline) {
-      throw new Error(`marker file ${path} did not appear in time`);
-    }
-    await Bun.sleep(PID_POLL_MS);
-  }
-}
-
 test(
   "a plain seatd-pipe worker keeps its one-poll exit-report grace after an idle reconnect",
   async () => {
     const home = await rig.freshHome();
     const logger = createMemoryLogger();
     const daemon = await rig.bootOver(home, memoryHolder(), { logger });
-    const worker = launchWorker(home, ["/bin/sh", "-c", "sleep 60"]);
+    const pipe = await makeReconnectingPipe(home.dir);
+    const worker = launchWorker(home, ["/bin/sh", "-c", "sleep 60"], { entry: [pipe.entry, pipe.marker] });
     const before = await liveRow(daemon, SEAT);
 
     daemon.root.clock.advance(AUTHENTICATED_IDLE_TIMEOUT_MS + 1);
-    // Let seatd-pipe finish its 1s reconnect delay and held-seat pipeSpawn refresh while the manual clock holds still.
-    await Bun.sleep(RECONNECT_SETTLE_MS);
+    // seatd-pipe connects again after its 1 s delay and registers the held seat, while the manual clock holds still.
+    await awaitFile(pipe.marker);
     const host = await daemon.connect(daemon.hostToken);
     cleanups.add(() => host.close());
 
