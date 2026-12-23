@@ -72,6 +72,8 @@ interface Scene {
   readonly root: string;
   /** Where the transcript of the session the process runs is. */
   readonly path: string;
+  /** The file a `processRecords` harness names its session in. */
+  readonly record: string;
   readonly facts: ReturnType<typeof processScopeFixture>["facts"];
   readonly pid: number;
   /** The sessions handed on to be recorded, each stored on the seat's declaration as the daemon would store it. */
@@ -92,8 +94,9 @@ async function withMovedOnSeat(kept: Kept, run: (scene: Scene) => void): Promise
     }
     await using harness = await holdRollouts(open, [], { environment: { [ROOT_KEY]: root } });
     const { pid } = harness.process;
+    const record = `${root}/sessions/${pid}.json`;
     writeFile(
-      `${root}/sessions/${pid}.json`,
+      record,
       JSON.stringify({ pid, procStart: claudeRecordedStartOf(pid), sessionId: SESSION, cwd: home }),
     );
     const scope = processScopeFixture([harness.process]);
@@ -112,7 +115,7 @@ async function withMovedOnSeat(kept: Kept, run: (scene: Scene) => void): Promise
         recorded.push(sessionId);
       },
     });
-    run({ root, path, facts: scope.facts, pid, recorded, locate: () => adapter.locate(SEAT)?.path });
+    run({ root, path, record, facts: scope.facts, pid, recorded, locate: () => adapter.locate(SEAT)?.path });
   });
 }
 
@@ -142,3 +145,12 @@ for (const [format, kept] of Object.entries(FORMATS)) {
     });
   });
 }
+
+test("a session the process's record named is kept though no look confirmed it, while the record is half written", async () => {
+  await withMovedOnSeat(FORMATS.processRecords, ({ root, path, record, facts, pid, locate }) => {
+    facts.becomeAfterRead(pid, { [ROOT_KEY]: `${root}-of-another` }, { forReads: 1 });
+    expect(locate()).toBe(path);
+    writeFile(record, "{");
+    expect(locate()).toBe(path);
+  });
+});

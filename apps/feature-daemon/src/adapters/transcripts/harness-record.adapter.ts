@@ -96,12 +96,6 @@ export function recordedTranscriptOf(
     state.recordedSessions.delete(seat);
     return undefined;
   }
-  const isNew = found.sessionId !== lookup.sessionId;
-  // Answered but not kept: the caller asks once more before it uses the path, and a later look records the session. No
-  // answer here would send the caller on to the stored session, which this process's record has already overridden.
-  if (isNew && !query.isCurrent()) {
-    return found.path;
-  }
   const recorded: RecordedSession = {
     process: { pid: process.pid, startedAtMs: process.startedAtMs },
     sessionId: found.sessionId,
@@ -109,11 +103,13 @@ export function recordedTranscriptOf(
     stored: lookup.sessionId,
   };
   state.recordedSessions.set(seat, recorded);
-  // The comparison with the stored session alone gates the hand-over, on every look: a record that names a session
+  // The comparison with the stored session gates the hand-over, on every look: a record that names a session
   // the declaration does not is handed over whenever it is read, so a re-declare that lands after the record first
   // spoke is overridden on the next look, as a re-declare before it is. Once recorded, the stored session is the
   // record's and the comparison stops; while recording is refused the doc lets the next look try again.
-  if (isNew) {
+  // A layout that is no longer the process's puts it off to the next look too: the record names this very process, so
+  // its session is kept and answered, and the caller asks once more before it uses the path.
+  if (found.sessionId !== lookup.sessionId && query.isCurrent()) {
     tellRecordedSession(state, seat, recorded);
   }
   return found.path;
