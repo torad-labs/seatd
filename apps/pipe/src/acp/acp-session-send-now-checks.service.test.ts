@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, result } from "./_acp-model-trace-lines.ts";
+import { answer, endedWithNone, result } from "./_acp-model-trace-lines.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
@@ -189,7 +189,7 @@ test("a message given again after agy refused it is followed: moved by Send now,
   expect(subjectsOf(regiven)).toEqual([]);
 });
 
-test("pressed with no turn open, a message on its way may go first only if its turn is stopped or took nothing", () => {
+test("pressed with no turn open, a message on its way may go first only if its turn is stopped or took nothing, however that turn ends", () => {
   const first = (isStopped: boolean, ending: "done" | "refused"): Trace => [
     OPENED,
     USER_1,
@@ -204,11 +204,10 @@ test("pressed with no turn open, a message on its way may go first only if its t
     result("user-2"),
     SETTLED,
   ];
-  expect([first(true, "done"), first(false, "done"), first(false, "refused")].map(subjectsOf)).toEqual([
-    [],
-    ["a waiting message went ahead of it"],
-    [],
-  ]);
+  const runs = [first(true, "done"), first(false, "done"), first(false, "refused")];
+  const expected = [[], ["a waiting message went ahead of it"], []];
+  expect(runs.map(subjectsOf)).toEqual(expected);
+  expect(runs.map((run) => subjectsOf(endedWithNone(run, "user-1", "user-2")))).toEqual(expected);
 });
 
 test("a turn's opening message agy refused is taken while its turn gives it again; a refused steer waits again", () => {
@@ -246,7 +245,7 @@ test("a turn's opening message agy refused is taken while its turn gives it agai
   ]);
 });
 
-test("a joined opener does not stand for a stop, unless the lost launch is reopened for an unread give-back", () => {
+test("a joined opener does not stand for a stop", () => {
   const live: Trace = [
     OPENED,
     USER_1,
@@ -259,34 +258,5 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     result("user-1"),
     SETTLED,
   ];
-  const lostGiveBack = (firstEnding: "cancelled" | "refused", isAtDoor?: true): Trace => [
-    OPENED,
-    USER_1,
-    PROMPT_1,
-    { kind: "read", launch: 0, prompt: 1, isCut: false },
-    { kind: "user", uuid: "user-2" },
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: firstEnding, ...(isAtDoor && { isAtDoor }) },
-    result("user-1"),
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-    { kind: "exited", launch: 0 },
-    { kind: "prompt_end", prompt: 3, ending: "ended" },
-    { kind: "opened", launch: 1 },
-    { kind: "user", uuid: "user-3" },
-    ...sendNow("applied", "user-3"),
-    { kind: "prompt", launch: 1, prompt: 4, message: "user-3", joined: ["user-2"] },
-    { kind: "prompt_end", prompt: 4, ending: "done" },
-    result("user-3"),
-    SETTLED,
-  ];
-  expect([
-    subjectsOf(live),
-    subjectsOf(lostGiveBack("cancelled")),
-    subjectsOf(lostGiveBack("refused", true)),
-  ]).toEqual([
-    ["the work it was pressed in was not stopped"],
-    [],
-    ["the work it was pressed in was not stopped"],
-  ]);
+  expect(subjectsOf(live)).toEqual(["the work it was pressed in was not stopped"]);
 });

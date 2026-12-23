@@ -190,7 +190,7 @@ interface AcpSessionEdges extends PeerEdges {
   readonly mcpShare?: McpShare | undefined;
   /** The context size at which the agent compacts on its own (`--acp-compact-at`); none when it is not known to. */
   readonly compactAt?: number | undefined;
-  /** Only the default `agy` reports a failed backend call as a warning followed by a normal prompt result. */
+  /** Only the default `agy` reports a failed backend call as a notice followed by a normal prompt result. */
   readonly canRetryAgyDrops?: boolean;
   /** Each conversation's measured baseline, so a resumed bridge has it. */
   readonly contextBaselines?: ContextBaselineStore | undefined;

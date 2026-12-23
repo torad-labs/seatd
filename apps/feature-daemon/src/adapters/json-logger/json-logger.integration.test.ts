@@ -175,7 +175,7 @@ const LOGS_AFTER_HANG_UP = `
     for (const line of ["first", "second", "third"]) {
       logger.info(line);
     }
-    await Bun.sleep(50);
+    while (told.length === 0) await Bun.sleep(1);
     logger.info("later");
     await Bun.sleep(50);
     await Bun.write(process.argv[2], JSON.stringify({ unhandled, told }));

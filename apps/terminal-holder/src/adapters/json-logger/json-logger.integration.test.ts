@@ -51,7 +51,7 @@ test("lines logged once the terminal under stderr has closed leave no rejection 
     `for (const line of ["first", "second", "third"]) {
        logger.info(line);
      }
-     await Bun.sleep(50);
+     while (report.told.length === 0) await Bun.sleep(1);
      logger.info("later");
      await Bun.sleep(50);`,
   );

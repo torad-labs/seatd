@@ -15,7 +15,10 @@ import { PASSED_SEND_NOW_REGRESSIONS } from "./_acp-session-model-passed-send-no
 import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
-import { RETURNED_SEND_NOW_REGRESSIONS } from "./_acp-session-model-returned-send-now-regressions.ts";
+import {
+  EXCUSED_RETURNED_SEND_NOW_REGRESSIONS,
+  RETURNED_SEND_NOW_REGRESSIONS,
+} from "./_acp-session-model-returned-send-now-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 import { SWEEP_EXCUSED_REGRESSIONS, SWEEP_REGRESSIONS } from "./_acp-session-model-sweep-regressions.ts";
 import { TWICE_REGRESSIONS } from "./_acp-session-model-twice-regressions.ts";
@@ -165,6 +168,7 @@ test.each(
     ...SWEEP_EXCUSED_REGRESSIONS,
     ...TWICE_REGRESSIONS,
     ...PASSED_SEND_NOW_REGRESSIONS,
+    ...EXCUSED_RETURNED_SEND_NOW_REGRESSIONS,
     ...EXCUSED_RESENT_REGRESSIONS,
     ...OPENER_REGRESSIONS,
     ...HELD_REGRESSIONS,

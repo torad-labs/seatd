@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { ok, type Result } from "@seatd/protocol/protocol-result";
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
@@ -16,10 +16,12 @@ import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 const CLOCK_MS = 20;
 const SAFETY_PASS_MS = 60_000;
-/** Long enough for the old clock to read several times. */
+/** Longer than several turns of the old clock, for a case that then shows no further read. */
 const WATCH_MS = 200;
 const CLOCK_READS_AT_LEAST = 4;
-/** A safety pass short enough to come within a test, and long against the old clock. */
+/** More promise turns than one read and its rescheduling take. */
+const TURNS_PER_READ = 20;
+/** A safety pass long against the old clock. */
 const SHORT_SAFETY_PASS_MS = 100;
 
 interface Watched {
@@ -58,6 +60,13 @@ function watched(listed?: () => Promise<readonly SeatRow[]>, safetyPassMs = SAFE
   return { watcher, rows, reads, reachable };
 }
 
+/** Until the watcher has read the roster this often: a loaded machine turns its clock late. */
+async function readsReach(reads: { readonly count: number }, count: number): Promise<void> {
+  while (reads.count < count) {
+    await Bun.sleep(1);
+  }
+}
+
 const RUNNING = makeRow({ seat: "helper", id: "seat_5", requester: "seat:parent" });
 
 test("with the news heard and no task running, the roster is read when the news begins and on each news", async () => {
@@ -75,7 +84,7 @@ test("while a task runs, the roster is read on the old clock though the news is 
   const { watcher, rows, reads } = watched();
   rows.current = [RUNNING];
   watcher.hearsNews(true);
-  await Bun.sleep(WATCH_MS);
+  await readsReach(reads, CLOCK_READS_AT_LEAST);
   expect(reads.count).toBeGreaterThanOrEqual(CLOCK_READS_AT_LEAST);
   watcher.stop();
 });
@@ -86,7 +95,7 @@ test("news no longer heard brings the old clock back at once", async () => {
   await Bun.sleep(WATCH_MS);
   expect(reads.count).toBe(1);
   watcher.hearsNews(false);
-  await Bun.sleep(WATCH_MS);
+  await readsReach(reads, 1 + CLOCK_READS_AT_LEAST);
   expect(reads.count).toBeGreaterThanOrEqual(1 + CLOCK_READS_AT_LEAST);
   watcher.stop();
 });
@@ -116,21 +125,40 @@ test("a read that cannot run keeps the old clock until one runs", async () => {
   watcher.stop();
 });
 
+/** Lets a read that began, and what it sets going when it ends, run to their ends. */
+async function readEnds(): Promise<void> {
+  for (let turn = 0; turn < TURNS_PER_READ; turn += 1) {
+    await Promise.resolve();
+  }
+}
+
+// On a clock the test moves: the old clock and the safety pass differ only in how soon the next read comes.
 test("a safety pass that fails after a clean read brings the old clock back", async () => {
-  const listing: { isFailing: boolean } = { isFailing: false };
-  const { watcher, reads } = watched((): Promise<readonly SeatRow[]> => {
-    if (listing.isFailing) {
-      return Promise.reject(new Error("the daemon went away"));
+  jest.useFakeTimers();
+  try {
+    const listing: { isFailing: boolean } = { isFailing: false };
+    const { watcher, reads } = watched((): Promise<readonly SeatRow[]> => {
+      if (listing.isFailing) {
+        return Promise.reject(new Error("the daemon went away"));
+      }
+      return Promise.resolve([]);
+    }, SHORT_SAFETY_PASS_MS);
+    watcher.hearsNews(true);
+    await readEnds();
+    expect(reads.count).toBe(1);
+    listing.isFailing = true;
+    jest.advanceTimersByTime(SHORT_SAFETY_PASS_MS);
+    await readEnds();
+    expect(reads.count).toBe(2);
+    for (let tick = 0; tick < CLOCK_READS_AT_LEAST; tick += 1) {
+      jest.advanceTimersByTime(CLOCK_MS);
+      await readEnds();
     }
-    return Promise.resolve([]);
-  }, SHORT_SAFETY_PASS_MS);
-  watcher.hearsNews(true);
-  await Bun.sleep(SHORT_SAFETY_PASS_MS / 2);
-  expect(reads.count).toBe(1);
-  listing.isFailing = true;
-  await Bun.sleep(SHORT_SAFETY_PASS_MS + WATCH_MS);
-  expect(reads.count).toBeGreaterThanOrEqual(2 + CLOCK_READS_AT_LEAST);
-  watcher.stop();
+    expect(reads.count).toBe(2 + CLOCK_READS_AT_LEAST);
+    watcher.stop();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("news that comes while the roster is read is read once more after it", async () => {

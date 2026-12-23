@@ -20,6 +20,8 @@ const MULTIPLIER = 2;
 const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 
 type Turn = NonNullable<AcpSessionState["promptStop"]>;
+type Drop = NonNullable<Turn["drop"]>;
+type Finish = Extract<AcpAnswer, { kind: "result" }>;
 
 async function waitForRetry(state: AcpSessionState, turn: Turn, delay: number): Promise<void> {
   const wait = Promise.withResolvers<void>();
@@ -33,12 +35,23 @@ async function waitForRetry(state: AcpSessionState, turn: Turn, delay: number): 
   }
 }
 
-function canContinue(state: AcpSessionState, live: LiveSession): boolean {
+/** The turn is still open on the `agy` that held it, which can be asked to go on. */
+function isStillOpen(state: AcpSessionState, live: LiveSession): boolean {
   return (
     state.live === live &&
     state.pendingDeadConnection === undefined &&
     state.isTurnRunning &&
-    !state.steer.isPlannerCancelled &&
+    !state.steer.isPlannerCancelled
+  );
+}
+
+/**
+ * No card waits on the person and no call on its answer: `agy` is never asked to go on past one, as it may make the
+ * call again. Asked once the wait is over, not before: `agy`'s transcript can say that a command went to the
+ * background after the call made on it was dropped.
+ */
+function isSettled(state: AcpSessionState, live: LiveSession): boolean {
+  return (
     state.pendingPermissions.size === 0 &&
     state.steer.openForegroundTools.size === 0 &&
     !live.drawer.hasUnansweredTools()
@@ -75,8 +88,14 @@ function stopped(turn: Turn): AcpAnswer {
   return CANCELLED;
 }
 
+/** The turn ends on the notice `drop`, shown now if it was not as the turn's `agy` was let go of. */
+function failedOn(state: AcpSessionState, answer: Finish, drop: Drop): AcpAnswer {
+  drawDrop(state);
+  return { ...answer, backendError: drop.text.trim() };
+}
+
 /** `agy` finished the prompt. A reply it gave with the prompt still open, a refusal and a cancel are other ends. */
-function isFinish(answer: AcpAnswer): answer is Extract<AcpAnswer, { kind: "result" }> {
+function isFinish(answer: AcpAnswer): answer is Finish {
   return answer.kind === "result" && (isNativeEndTurn(answer) || stopReasonOf(answer.result) === undefined);
 }
 
@@ -87,10 +106,10 @@ async function recoverBackendDrop(
   attempt?: { readonly delay: number; readonly uuid: string },
 ): Promise<AcpAnswer> {
   const turn = state.promptStop;
-  if (turn?.drop === undefined || state.isClosed) {
+  const drop = turn?.drop;
+  if (turn === undefined || drop === undefined || state.isClosed) {
     return answer;
   }
-  const text = turn.drop.trim();
   if (!isFinish(answer)) {
     drawDrop(state);
     return answer;
@@ -98,14 +117,11 @@ async function recoverBackendDrop(
   if (turn.isStopped) {
     return stopped(turn);
   }
-  const failed = (): AcpAnswer => {
-    drawDrop(state);
-    return { ...answer, backendError: text };
-  };
   const delay = attempt?.delay ?? FIRST_DELAY_MS;
-  if (delay > MAX_DELAY_MS || !canContinue(state, live)) {
-    return failed();
+  if (delay > MAX_DELAY_MS || !isStillOpen(state, live)) {
+    return failedOn(state, answer, drop);
   }
+  const text = drop.text.trim();
   state.deps.log(`seatd-pipe: agy's backend dropped the turn (${text}); asking agy to go on in ${delay} ms`);
   await waitForRetry(state, turn, delay);
   if (turn.isStopped) {
@@ -114,8 +130,9 @@ async function recoverBackendDrop(
   if (state.isClosed) {
     return answer;
   }
-  if (!canContinue(state, live)) {
-    return failed();
+  if (!(isStillOpen(state, live) && isSettled(state, live))) {
+    // A newer notice may have taken the place of the one the wait began on.
+    return failedOn(state, answer, turn.drop ?? drop);
   }
   turn.drop = undefined;
   const uuid = attempt?.uuid ?? state.deps.uuid();

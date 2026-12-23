@@ -31,8 +31,6 @@ const TOO_FEW = 2;
 const WRITE_FLAGS = "02001";
 const READ_FLAGS = "0100000";
 const SELF_STAT = "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n";
-/** Long enough for a child to block in its first read of its terminal. */
-const SETTLE_MS = 300;
 const COLUMNS = 80;
 const ROWS = 24;
 
@@ -220,8 +218,9 @@ testsOn("linux", () => {
       });
       const sleeping = Bun.spawn(["sleep", "600"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       try {
-        await Bun.sleep(SETTLE_MS);
-        expect(facts.hasTerminalInputWait(known(facts.fact(reading.pid)))).toBe(true);
+        while (!facts.hasTerminalInputWait(known(facts.fact(reading.pid)))) {
+          await Bun.sleep(1);
+        }
         expect(facts.hasTerminalInputWait(known(facts.fact(sleeping.pid)))).toBe(false);
       } finally {
         reading.kill("SIGKILL");

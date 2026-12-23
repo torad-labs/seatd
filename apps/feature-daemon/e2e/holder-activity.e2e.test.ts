@@ -10,7 +10,6 @@ import {
 } from "./_holder-activity-rig.ts";
 
 const TEST_MS = 30_000;
-const SAMPLE_MS = 250;
 const QUIET_MS = 2500;
 const HOLDER_REASON = /\bholder\b/u;
 const SEAT_SCOPE = /seatd-spawn-ordinary-bash-.*\.scope/u;
@@ -85,8 +84,11 @@ test(
       }, "the real unique seat scope");
       expect(cgroup).toMatch(SEAT_SCOPE);
       const first = await statusWhen(rig, "ordinary-bash", { accepts: isIdle });
-      await Bun.sleep(SAMPLE_MS);
-      const second = await statusWhen(rig, "ordinary-bash", { accepts: isIdle });
+      const second = await statusWhen(rig, "ordinary-bash", {
+        accepts: (status: StatusResult) =>
+          isIdle(status) &&
+          (status.activity?.evidence?.sampledAt ?? 0) > (first.activity?.evidence?.sampledAt ?? 0),
+      });
       expect(second.activity?.evidence?.sampledAt).toBeGreaterThan(first.activity?.evidence?.sampledAt ?? 0);
       unwrap(await rig.host.write({ seat: "ordinary-bash", bytes: "printf 'live-round-trip\\n'\r" }));
       await until(async () => {
