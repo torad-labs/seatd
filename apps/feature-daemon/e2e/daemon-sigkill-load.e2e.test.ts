@@ -221,6 +221,7 @@ test(
   "a daemon killed under write load loses no acknowledged line, types none twice, and gives back every seat",
   async () => {
     const rig = await holderActivityRig();
+    const load: Load = { isStopped: false, window: 0 };
     try {
       const pids = await launch(rig);
       const ledger: Ledger = {
@@ -230,7 +231,6 @@ test(
         windows: new Map(),
         sent: 0,
       };
-      const load: Load = { isStopped: false, window: 0 };
       const writing = writeUntil(rig, ledger, load);
       const recoveries: number[] = [];
       for (let kill = 0; kill < KILLS; kill += 1) {
@@ -270,6 +270,7 @@ test(
         expect(recovery).toBeLessThan(RECOVERY_LIMIT_MS);
       }
     } finally {
+      load.isStopped = true;
       await rig.close();
     }
   },

@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
+import { manualPipeTimer } from "./_manual-pipe-timer.ts";
 import { createExitPatience, readPatiently } from "./pipe-exit-patience.service.ts";
 import type { ByteRead } from "./pipe-stream.types.ts";
 import type { TimeoutOutcome } from "./pipe-stream-drain.service.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 const GRACE_MS = 300;
-const HOLD_MS = 800;
+/** One tick of the patient read. */
+const TICK_MS = 100;
 
 function textOf(outcome: TimeoutOutcome<ByteRead>): string {
   if (outcome.kind !== "value" || outcome.value.done) {
@@ -25,36 +27,24 @@ function pipeOf(program: string): Bun.Subprocess<"ignore", "pipe", "ignore"> {
   return Bun.spawn(["/bin/sh", "-c", program], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
 }
 
-test("input that arrived while the loop was held is delivered even with the grace already spent", async () => {
-  const scratch = `/tmp/seatd-patience-${crypto.randomUUID()}`;
-  const holder = pipeOf("printf go; sleep 5");
-  const child = pipeOf(
-    `while [ ! -e ${scratch}.go ]; do sleep 0.01; done; printf waiting; : > ${scratch}.said; sleep 5`,
-  );
+// The tick a held loop finds overdue fires before the input that arrived during the hold is polled. The ticks here are
+// the test's, so how long the child takes to print decides nothing.
+test("input that arrives after a silent tick, the grace already spent, is still delivered", async () => {
+  const child = Bun.spawn(["/bin/sh", "-c", "read -r go; printf waiting; sleep 5"], {
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const timer = manualPipeTimer();
   try {
-    // The hold starts inside another stream's read, as a blocking write of that stream's chunk to the caller
-    // does: the input arrives during it, and the timers that came due run before the loop polls again.
-    const held = holder.stdout
-      .getReader()
-      .read()
-      .then(() => {
-        Bun.spawnSync(["touch", `${scratch}.go`]);
-        holdUntilMade(`${scratch}.said`);
-        Bun.sleepSync(HOLD_MS);
-      });
-    // The grace is spent, and the tick that came due during the hold can run before the input is delivered:
-    // giving the read up on that tick alone would lose it.
     const patience = { waitedMs: GRACE_MS, bytes: 0 };
-    const reading = readPatiently(child.stdout.getReader().read(), patience, {
-      graceMs: GRACE_MS,
-      timer: SYSTEM_TIMER,
-    });
+    const reading = readPatiently(child.stdout.getReader().read(), patience, { graceMs: GRACE_MS, timer });
+    timer.advance(TICK_MS);
+    child.stdin.write("go\n");
+    await child.stdin.flush();
     expect(textOf(await reading)).toBe("waiting");
-    await held;
   } finally {
-    holder.kill();
     child.kill();
-    Bun.spawnSync(["rm", "-f", "--", `${scratch}.go`, `${scratch}.said`]);
   }
 });
 
