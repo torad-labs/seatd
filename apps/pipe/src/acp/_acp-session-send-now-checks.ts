@@ -47,7 +47,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * A turn is open until its result. One that ends with none is over once its message goes again with the next turn
  * (`isTurnGivenBack`), or once a press finds the next message taken (`atPress.taken`): the runner takes one only when
  * the turn before is over. A press can come before either, while the runner serves a request: a turn that may be over by
- * then owes the stop only if it runs again (`isMaybeOver`). One `agy` cancelled on its own, whose message then opens the
+ * then owes the stop only if it goes on (`isMaybeOver`). One `agy` cancelled on its own, whose message then opens the
  * next, is followed as one turn.
  * An `applied` no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered
  * `applied`), or once the message is answered without reaching `agy`, as one that could not run.
@@ -155,6 +155,9 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   }
   const isOpening = noteGiven(walk, event, message);
   const { pressed } = walk;
+  if (pressed !== undefined && walk.open === pressed.owedStop) {
+    pressed.isOwedMaybeOver = false;
+  }
   // A message given before and let go of unread waits again too: it went ahead if it opens a turn first.
   if (pressed === undefined || !(isOpening || pressed.waiting.has(message))) {
     return;
@@ -167,12 +170,12 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
     return;
   }
   walk.pressed = undefined;
-  const { first, owedStop } = pressed;
+  const { first, owedStop, isOwedMaybeOver } = pressed;
   if (message !== pressed.uuid || (first !== undefined && !isHalted(first))) {
     report(walk, "a waiting message went ahead of it", pressed.uuid);
     return;
   }
-  if (owedStop !== undefined && !isStopPaid(walk, owedStop)) {
+  if (owedStop !== undefined && !(isOwedMaybeOver || isStopPaid(walk, owedStop))) {
     report(walk, "the work it was pressed in was not stopped", message);
   }
 }

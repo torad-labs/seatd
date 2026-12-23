@@ -17,11 +17,8 @@ interface OpenTurn {
   /** The prompts `agy` was given in the turn, and those it refused at the door. */
   readonly prompts: Set<number>;
   readonly refused: Set<number>;
-  /**
-   * The turn's prompts that were over as a stop found nothing of it running: one that reached an `agy` running nothing,
-   * or one owed to a turn that may have ended (`isMaybeOver`). Undefined while no such stop came.
-   */
-  overAtStop: ReadonlySet<number> | undefined;
+  /** The turn's prompts that had ended as a stop reached an `agy` running none; undefined while no such stop came. */
+  endedAtIdleStop: ReadonlySet<number> | undefined;
 }
 
 interface Pressed {
@@ -30,6 +27,8 @@ interface Pressed {
   readonly waiting: Set<string>;
   /** The turn owed a stop, until it is stopped. */
   owedStop: OpenTurn | undefined;
+  /** Whether that turn may have been over already (`isMaybeOver`): it owes no stop then, unless it goes on. */
+  isOwedMaybeOver: boolean;
   /** Pressed with no turn open: one message already on its way to `agy` may open a turn first, if it is stopped. */
   canOneGoFirst: boolean;
   /** The turn of the message that went first, until it ends. */
@@ -90,18 +89,22 @@ function onApplied(walk: SendNowWalk, uuid: string): void {
   let owedStop: OpenTurn | undefined;
   if (walk.open !== undefined && !walk.open.isStopped) {
     owedStop = walk.open;
-    if (isMaybeOver(walk, owedStop)) {
-      owedStop.overAtStop = new Set(owedStop.prompts);
-    }
   }
-  walk.pressed = { uuid, waiting, owedStop, canOneGoFirst: walk.open === undefined, first: undefined };
+  walk.pressed = {
+    uuid,
+    waiting,
+    owedStop,
+    isOwedMaybeOver: owedStop !== undefined && isMaybeOver(walk, owedStop),
+    canOneGoFirst: walk.open === undefined,
+    first: undefined,
+  };
 }
 
 /**
  * Whether `turn` may be over as Send now is pressed, with nothing to show it: its `agy` is lost, and its message was
  * given before in another turn. Either `agy` is being opened again to be given that message, and the turn owes the
- * stop, or the turn ended with no result and the runner serves a request ahead of the next message. Only the first
- * gives a prompt of the turn again.
+ * stop, or the turn ended with no result and the runner serves a request ahead of the next message. Only the first can
+ * go on, with a prompt or a result of the turn before the moved message runs.
  */
 function isMaybeOver(walk: SendNowWalk, turn: OpenTurn): boolean {
   const isLost = [...turn.prompts].every((prompt) => walk.gone.has(walk.promptLaunch.get(prompt) ?? -1));
@@ -122,18 +125,18 @@ function onCancel(walk: SendNowWalk, isIdle: boolean): void {
     return;
   }
   if (isIdle) {
-    open.overAtStop = new Set([...open.prompts].filter((prompt) => walk.endings.has(prompt)));
+    open.endedAtIdleStop = new Set([...open.prompts].filter((prompt) => walk.endings.has(prompt)));
   } else {
     open.isStopped = true;
   }
 }
 
-/** Whether the stop came with nothing left of `turn` to stop: each prompt was over, or `agy` never took it. */
+/** Whether the stop came with nothing left of `turn` to stop: each prompt had ended, or `agy` never took it. */
 function isStoppedIdle(walk: SendNowWalk, turn: OpenTurn): boolean {
-  const { overAtStop } = turn;
+  const { endedAtIdleStop } = turn;
   return (
-    overAtStop !== undefined &&
-    [...turn.prompts].every((prompt) => overAtStop.has(prompt) || walk.atDoor.has(prompt))
+    endedAtIdleStop !== undefined &&
+    [...turn.prompts].every((prompt) => endedAtIdleStop.has(prompt) || walk.atDoor.has(prompt))
   );
 }
 
@@ -172,7 +175,7 @@ function turnOf(
     refusedOpener: undefined,
     prompts: new Set(),
     refused: new Set(),
-    overAtStop: undefined,
+    endedAtIdleStop: undefined,
   };
 }
 
