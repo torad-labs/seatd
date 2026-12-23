@@ -33,18 +33,7 @@ function observeOne(processes: ProcessFacts, id: number, watched: Watched): void
     tracked,
     run: { journal, generation: child, timer },
   } = watched;
-  const known = tracked.get(id);
-  const isMeasured = watched.samples % SAMPLES_PER_USE === 0;
-  if (known !== undefined) {
-    if (isMeasured) {
-      known.use.look(id);
-    }
-    return;
-  }
-  if (id === pid) {
-    if (isMeasured) {
-      watched.use.look(id);
-    }
+  if (id === pid || tracked.has(id)) {
     return;
   }
   const current = processes.fact(id);
@@ -92,6 +81,13 @@ function retireGone(facts: ProcessFacts, tracked: Map<number, Tracked>, run: Sam
     }
   }
 }
+/** Looks at what each process still there uses, one that has left the tree since it was recorded too. */
+function measure({ root, tracked, use }: Watched): void {
+  use.look(root);
+  for (const [id, one] of tracked) {
+    one.use.look(id);
+  }
+}
 // For a launcher the host tells nothing. Revalidate pid lifetimes before
 // publishing a sample and never infer an exit just from reparenting.
 function sampleProcesses(run: Samples, pid: number): () => ProcessUse | undefined {
@@ -116,11 +112,14 @@ function sampleProcesses(run: Samples, pid: number): () => ProcessUse | undefine
     if (root.kind !== "known" || root.value.start !== start.value.start) {
       return;
     }
+    if (watched.samples % SAMPLES_PER_USE === 0) {
+      measure(watched);
+    }
+    watched.samples += 1;
     if (read.kind === "known") {
       for (const id of read.value) {
         observeOne(processes, id, watched);
       }
-      watched.samples += 1;
     }
     cancel = timer.after(INTERVAL_MS, sample);
   };

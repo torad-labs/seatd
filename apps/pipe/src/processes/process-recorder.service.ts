@@ -142,6 +142,8 @@ class ProcessRecorder {
       this.#started(event);
     } else if (event.kind === "exited") {
       this.#exited(event);
+    } else if (event.pid === this.#root) {
+      this.#use?.becameAnother();
     } else {
       const below = this.#below.get(event.pid);
       if (below !== undefined) {
