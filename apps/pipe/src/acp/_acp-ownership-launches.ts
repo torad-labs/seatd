@@ -1,17 +1,9 @@
 import { commandAllowedBySession, commandCall, waitReady } from "./_acp-launch-witness-scene.ts";
 import { countingCommand, SERVE } from "./_acp-ownership-agent.ts";
-import { isOverForAgent } from "./_acp-ownership-agent-ops.ts";
+import { isOverForAgent, speakingConnection } from "./_acp-ownership-agent-ops.ts";
 import { namesIn } from "./_acp-ownership-evidence.ts";
 import type { Call, ModelOp, Step } from "./_acp-ownership-model-ops.ts";
-import {
-  CALL_IDS,
-  type Connection,
-  newestUse,
-  openConnection,
-  type Run,
-  skipped,
-  type Use,
-} from "./_acp-ownership-run.ts";
+import { CALL_IDS, type Connection, newestUse, type Run, skipped, type Use } from "./_acp-ownership-run.ts";
 import { CONVERSATION } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 
@@ -51,9 +43,9 @@ async function announceCall(
   run: Run,
   op: { readonly call: Call; readonly step: Step; readonly isStubborn?: boolean },
 ): Promise<void> {
-  const connection = openConnection(run);
+  const connection = speakingConnection(run);
   if (connection === undefined) {
-    skipped(run, "no connection is open");
+    skipped(run, "no agy runs");
     return;
   }
   const callId = CALL_IDS[op.call];

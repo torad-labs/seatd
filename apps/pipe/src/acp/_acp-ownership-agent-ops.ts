@@ -1,3 +1,4 @@
+import { updateOf } from "./_acp-fake-connection.ts";
 import type { Killer } from "./_acp-owned-processes.ts";
 import { drawnCall, type StartKind } from "./_acp-ownership-agent.ts";
 import type { Call } from "./_acp-ownership-model-ops.ts";
@@ -30,6 +31,11 @@ import type { AgyNews } from "./acp.types.ts";
 /** How many of the last lines Desktop was told a failure to close quotes. */
 const TOLD_LAST = 4;
 const SESSION_DIGITS = 12;
+/** `agy` begins its reply. */
+const SPOKE: AgyNews = updateOf({
+  sessionUpdate: "agent_message_chunk",
+  content: { type: "text", text: "On it." },
+});
 
 function sessionIdOf(n: number): string {
   return `0b6a2f4e-5d1c-4e7a-9a3b-${String(n).padStart(SESSION_DIGITS, "0")}`;
@@ -98,11 +104,20 @@ function isOverForAgent(use: Use): boolean {
   return use.isAnswered || use.isCutOff;
 }
 
-async function openUse(run: Run, call: Call): Promise<void> {
+/** The open connection while an `agy` runs on it: one a Stop ended asks no hook and says nothing more. */
+function speakingConnection(run: Run): Connection | undefined {
   const connection = openConnection(run);
+  if (connection?.hasAgy === true) {
+    return connection;
+  }
+  return undefined;
+}
+
+async function openUse(run: Run, call: Call): Promise<void> {
+  const connection = speakingConnection(run);
   const callId = CALL_IDS[call];
   if (connection === undefined) {
-    skipped(run, "no connection is open");
+    skipped(run, "no agy runs");
     return;
   }
   const newest = newestUse(run, connection, callId);
@@ -150,8 +165,12 @@ async function loseAgent(run: Run): Promise<void> {
     skipped(run, "no connection is open");
     return;
   }
-  if (!(connection.hasAgy || (await reachesAgy(run, connection, "next")))) {
-    throw new Error("the prompt that starts the agy to be lost never reached it");
+  if (!connection.hasAgy) {
+    if (!(await reachesAgy(run, connection, "next"))) {
+      throw new Error("the prompt that starts the agy to be lost never reached it");
+    }
+    // Lost with nothing said, it would have its prompt given again to an `agy` the session opens in its place.
+    await agySaid(run, connection, SPOKE);
   }
   run.stage.crashAgy();
   if (
@@ -237,5 +256,6 @@ export {
   reachesAgy,
   reopenAgent,
   restartTranslator,
+  speakingConnection,
   startRun,
 };
