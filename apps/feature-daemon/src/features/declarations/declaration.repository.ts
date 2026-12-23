@@ -1,5 +1,5 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { DeclarationRead, StoredDeclaration } from "./declaration.types.ts";
+import type { DeclarationMark, DeclarationRead, StoredDeclaration } from "./declaration.types.ts";
 
 /**
  * Durable seat declarations, one row per seat (§2.1). Synchronous like every repository.
@@ -12,6 +12,11 @@ export interface DeclarationRepository {
   get(seat: SeatName): DeclarationRead | undefined;
   /** Every row in insertion order, a damaged one as a failed read so the rest stay reachable. */
   list(): readonly DeclarationRead[];
+  /**
+   * Every row's mark in insertion order, a damaged row's too: nothing else of a row is read, so nothing else of it is
+   * judged. It costs a small part of what `list` does, whose rows carry their environments.
+   */
+  marks(): readonly DeclarationMark[];
   /**
    * Inserts or replaces the row for the seat. Its environment is stored without seatd's authority
    * (`storableLaunchEnv`), whatever the writer copied into it, so no write path keeps a caller's tokens.

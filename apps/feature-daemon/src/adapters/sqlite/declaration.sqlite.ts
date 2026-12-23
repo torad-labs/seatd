@@ -1,6 +1,10 @@
 import type { Database } from "bun:sqlite";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
-import type { DeclarationRead, StoredDeclaration } from "#features/declarations/declaration.types.ts";
+import type {
+  DeclarationMark,
+  DeclarationRead,
+  StoredDeclaration,
+} from "#features/declarations/declaration.types.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -249,6 +253,9 @@ export function createDeclarationRepositorySqlite(options: {
   const selectAll = database.query<DeclarationRow, []>(
     "SELECT seat, provider, work_dir AS workDir, model, effort, extra_args AS extraArgs, env, seat_group AS seatGroup, work_label AS workLabel, harness_session_id AS harnessSessionId, endpoint, declared_at AS declaredAt, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
   );
+  const selectMarks = database.query<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []>(
+    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
+  );
   const selectExists = database.query<{ present: number }, [string]>(
     "SELECT 1 AS present FROM seat_declarations WHERE seat = ? LIMIT 1",
   );
@@ -277,6 +284,8 @@ export function createDeclarationRepositorySqlite(options: {
       return rowToDeclaration(row);
     },
     list: (): readonly DeclarationRead[] => selectAll.all().map(rowToDeclaration),
+    marks: (): readonly DeclarationMark[] =>
+      selectMarks.all().map((row) => ({ ...row, seat: readSeatName(row.seat) })),
     put: (declaration: StoredDeclaration): void => {
       upsert.run(...declarationParams(declaration));
     },

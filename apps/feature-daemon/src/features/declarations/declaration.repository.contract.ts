@@ -1,50 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { parseWorkLabel } from "#kernel/work-label.ts";
-import type { DeclarationRepository } from "./declaration.repository.ts";
-import type { DeclarationRead, StoredDeclaration } from "./declaration.types.ts";
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in contract: ${raw}`);
-  }
-  return parsed.value;
-}
-
-/** The declaration of a row the contract expects to read back whole. */
-function whole(read: DeclarationRead | undefined): StoredDeclaration | undefined {
-  if (read === undefined) {
-    return undefined;
-  }
-  if (!read.ok) {
-    throw new Error(`contract row for ${read.error.seat} is corrupt: ${read.error.reason}`);
-  }
-  return read.value;
-}
-
-function declarationFor(
-  seatRaw: string,
-  overrides: Partial<Omit<StoredDeclaration, "seat">> = {},
-): StoredDeclaration {
-  const seat = seatNamed(seatRaw);
-  return {
-    seat,
-    provider: "claude",
-    workDir: "/home/m/x",
-    model: undefined,
-    effort: "high",
-    extraArgs: [],
-    harnessSessionId: undefined,
-    endpoint: undefined,
-    declaredAt: 1000,
-    updatedAt: 1000,
-    ...overrides,
-  };
-}
-
-type CreateRepository = () => DeclarationRepository;
+import { type CreateRepository, declarationFor, seatNamed, whole } from "./_declaration-contract-fixtures.ts";
+import { defineMarkTests } from "./declaration-marks.repository.contract.ts";
 
 function defineStoredRowTests(create: CreateRepository): void {
   test("an empty repository has no rows", () => {
@@ -292,6 +250,7 @@ export function runDeclarationRepositoryContract(name: string, create: CreateRep
     defineStoredRowTests(create);
     defineInsertIfAbsentTests(create);
     defineMoveTests(create);
+    defineMarkTests(create);
     defineOptionalFieldTests(create);
     defineGroupTests(create);
     defineAuthorityTests(create);
