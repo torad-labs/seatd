@@ -201,7 +201,13 @@ async function onSession(
       launched = { ...launched, launcher };
     }
     if (onSignal !== undefined) {
-      launched = { ...launched, onSignal };
+      launched = {
+        ...launched,
+        onSignal: (forward: (signal: string) => void): (() => void) => {
+          onSignal(forward);
+          return (): void => undefined;
+        },
+      };
     }
     if (sleep !== undefined) {
       launched = { ...launched, sleep: (ms: number): Promise<void> => sleep(ms, desktop.deps.sleep) };

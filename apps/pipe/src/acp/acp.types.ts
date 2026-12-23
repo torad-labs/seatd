@@ -82,7 +82,7 @@ interface TurnEnd {
 }
 
 type AcpAnswer =
-  | { readonly kind: "result"; readonly result: JsonRecord }
+  | { readonly kind: "result"; readonly result: JsonRecord; readonly backendError?: string }
   | { readonly kind: "refused"; readonly code: number; readonly message: string }
   | { readonly kind: "ended" };
 

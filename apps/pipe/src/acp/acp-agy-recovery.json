@@ -1,0 +1,10 @@
+{
+  "notice": "^\\n⚠ ([^\\n]+)\\n$",
+  "continuation": "Continue the interrupted turn from the last completed step. Use the existing conversation and tool results. Do not repeat completed actions.",
+  "transient": [
+    "^NOT_FOUND \\(code 404\\): Requested entity was not found\\.$",
+    "^(?:UNAVAILABLE \\(code 503\\)|INTERNAL \\(code 500\\)|DEADLINE_EXCEEDED \\(code (?:4|504)\\))(?::.*)?$",
+    "^(?:upstream (?:request )?(?:deadline exceeded|timeout)|(?:context )?deadline exceeded|(?:upstream )?(?:stream reset|connection reset by peer)|upstream connect error or disconnect/reset before headers)\\b.*$"
+  ],
+  "permanent": "\\b(?:INVALID_ARGUMENT|PERMISSION_DENIED|UNAUTHENTICATED|RESOURCE_EXHAUSTED|400|401|403|429|quota|cancelled|canceled)\\b"
+}

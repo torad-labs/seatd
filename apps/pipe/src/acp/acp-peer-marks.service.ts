@@ -94,7 +94,7 @@ function persistPeerRead(
 /**
  * True when the turn ended with `agy`'s reply: the one given while background work goes on, or its own finish. A finish
  * that names no usage is no sign of a reply, as a killed `agy` gives it too (`settledAnswer`), and neither is one on
- * `agy`'s notice that it could not go on.
+ * `agy`'s notice that it could not go on, its quota spent or a call dropped by its backend.
  */
 function hasReplied({ nativeFinish, isNoticeLast }: TurnSteerState, answer: AcpAnswer): boolean {
   if (answer.kind !== "result" || answer.result.stopReason !== "end_turn" || isNoticeLast === true) {

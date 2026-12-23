@@ -15,6 +15,7 @@ import {
 } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
+import { passDrop } from "./acp-session-notices.service.ts";
 import { answerPendingControls } from "./acp-session-pending-controls.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
@@ -168,9 +169,12 @@ async function closeAcpSession(
 ): Promise<void> {
   const { log } = state.deps;
   runCloseStep(log, "draw withheld lines", (): void => options.wakeup.drawWithheld());
+  // A turn waiting to go on past a dropped call ends here: its transcript says why while it still can.
+  runCloseStep(log, "write a dropped call's notice", (): void => passDrop(state));
   // Nothing runs after the close, so a drain the launcher is waiting on is answered now, whatever was still running.
   runCloseStep(log, "answer drains", (): void => answerDrains(state));
   state.isClosed = true;
+  state.promptStop?.endBackoff?.();
   flushPendingDeadAcpSession(state);
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());
@@ -215,6 +219,7 @@ async function closeAcpSession(
 function forceCloseSession(state: AcpSessionState): void {
   // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
   state.isClosed = true;
+  state.promptStop?.endBackoff?.();
   state.ownedSchedules?.close();
   state.hookState.ending.abort();
   state.deps.hooks?.runner.stopSync?.();

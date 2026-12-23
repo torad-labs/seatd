@@ -208,6 +208,8 @@ for replay after exit. Keep the state directory private: it holds raw program da
 Use `seatd-pipe --sources-v2` to discover recordings and `--stream-v2 NEW_DIR` to select a directory.
 For sessions using `agy`, see [Desktop permissions](docs/architecture.md#desktop-permissions)
 for the difference between a permission mode, a launch rule and a one-time approval.
+If the default `agy` reports a [temporary backend failure](docs/architecture.md#recovering-an-interrupted-agy-turn),
+the launcher keeps the turn open and asks the same conversation to continue. Stop cancels the wait.
 
 ## Project workflows
 

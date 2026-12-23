@@ -202,9 +202,9 @@ async function repliedAfterNotice(turn: HandedTurn): Promise<void> {
 }
 
 /** Work `agy` left in the background holds the prompt open: only its transcript shows that it replied. */
-async function repliedAheadOfItsAnswer(turn: HandedTurn): Promise<void> {
+async function repliedAheadOfItsAnswer(turn: HandedTurn, streamed = "Cleared it."): Promise<void> {
   const before = turn.results();
-  say(turn.agy, "Cleared it.");
+  say(turn.agy, streamed);
   await barrier(turn.agy);
   turn.wakeup.emit(readStepOf(turn.agy, turn.answers.length));
   const reply = { thinking: "", content: "Cleared it.", toolCalls: [], usage: undefined };
@@ -232,6 +232,12 @@ for (const { what, first, later, isWaiting } of [
     what: "a Stop, then a reply ahead of agy's answer",
     first: stopped,
     later: repliedAheadOfItsAnswer,
+    isWaiting: false,
+  },
+  {
+    what: "a Stop, then a reply agy streamed nothing of after a notice",
+    first: stopped,
+    later: (turn: HandedTurn): Promise<void> => repliedAheadOfItsAnswer(turn, NOTICE),
     isWaiting: false,
   },
 ]) {

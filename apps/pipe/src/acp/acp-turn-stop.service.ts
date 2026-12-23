@@ -238,6 +238,7 @@ interface DrawerTaskMethods {
   bindTranscriptSubagent(acknowledgement: SubagentAcknowledgement): void;
   /** True while a subagent or a backgrounded command the agent started is still running. */
   hasBackgroundWork(): boolean;
+  hasUnansweredTools(): boolean;
   progressExternalTask(taskId: string, summary: string): boolean;
   /**
    * Ends a task on what `agy`'s transcript says of it, or on the session's own word for a schedule it runs. Never a
@@ -271,6 +272,7 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     bindTranscriptSubagent: (acknowledgement: SubagentAcknowledgement): void =>
       bindTranscriptSubagentConversationId(state, acknowledgement),
     hasBackgroundWork: (): boolean => hasBackgroundTasks(state),
+    hasUnansweredTools: (): boolean => state.unansweredToolUses.size > 0,
     progressExternalTask: (taskId: string, summary: string): boolean =>
       progressTrackedTask(state, taskId, summary),
     completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>

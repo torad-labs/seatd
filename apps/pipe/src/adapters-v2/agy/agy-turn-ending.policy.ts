@@ -1,4 +1,4 @@
-import { isAgyNotice } from "../../acp/acp-agy-notice.policy.ts";
+import { noticeIn } from "../../acp/acp-agy-recovery.policy.ts";
 import type { TurnEndedFact } from "../../acp/acp-interaction.types.ts";
 
 /* How a turn of agy's ended, beyond what the bridge can tell of it. */
@@ -19,7 +19,7 @@ function endingOf(
   heard: { readonly error: string | undefined; readonly said: string },
 ): { readonly end: TurnEndedFact; readonly detail: string } {
   const reply = end.reply?.text ?? "";
-  if (end.outcome === "succeeded" && isAgyNotice(reply)) {
+  if (end.outcome === "succeeded" && noticeIn(reply) !== undefined) {
     return { end: { ...end, outcome: "failed", reply: undefined }, detail: reply.trim() };
   }
   const detail = (heard.error ?? heard.said).trim().slice(0, MAX_DETAIL);
