@@ -91,7 +91,10 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
 function onGiven(state: FlowState, given: { readonly message: string; readonly prompt: number }): void {
   const { message, prompt } = given;
   state.letGo.delete(message);
-  if (!(state.watched.has(state.launchOf.get(prompt) ?? -1) || state.prompts.has(message))) {
+  const isGivenBefore = (state.prompts.get(message) ?? []).some((before) => !state.ungiven.has(before));
+  const isWatched = state.watched.has(state.launchOf.get(prompt) ?? -1);
+  // Shown as it was sent, in a turn that ended before `agy` was given it: its read is not waited for either.
+  if (!isGivenBefore && (!isWatched || state.presented.has(message))) {
     state.unwatched.add(message);
   }
   if (state.withdrawn.has(message)) {
@@ -297,6 +300,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     presented: new Set(),
     watched: new Set(),
     unwatched: new Set(),
+    ungiven: new Set(),
     launchOf: new Map(),
     exited: new Set(),
     gone: new Set(),

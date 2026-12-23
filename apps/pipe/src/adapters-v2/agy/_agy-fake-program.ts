@@ -10,12 +10,15 @@ class FakeProgram implements AgyProgram {
   readonly end: PromiseWithResolvers<void> = Promise.withResolvers<void>();
   readonly onLine: (line: string) => void;
   isInterrupted: boolean;
+  /** Whether it takes a while to end once it is interrupted: the test ends it, with `close`. */
+  isSlowToEnd: boolean;
 
   constructor(options: Parameters<AgyPipeDeps["start"]>[0]) {
     this.conversation = options.conversation;
     this.settings = options.settings;
     this.onLine = options.onLine;
     this.isInterrupted = false;
+    this.isSlowToEnd = false;
   }
 
   get exited(): Promise<void> {
@@ -37,7 +40,9 @@ class FakeProgram implements AgyProgram {
 
   interrupt(): void {
     this.isInterrupted = true;
-    this.end.resolve();
+    if (!this.isSlowToEnd) {
+      this.end.resolve();
+    }
   }
 
   close(): void {

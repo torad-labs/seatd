@@ -57,6 +57,26 @@ test("what agy said before a drop is a message of its own, and the turn's reply 
   expect(runs.map((run) => run.payload.last_assistant_message)).toEqual(["Fixed it."]);
 });
 
+test("a message agy gave up before it was given is given then, and only once it was is agy asked to go on", async () => {
+  const scene = await startSession();
+  await scene.finish({ ...gaveUp(), isUngiven: true });
+  await scene.goOn();
+  await prompted(scene, NEXT);
+  await scene.finish(gaveUp());
+  await scene.goOn(2 * FIRST_DELAY);
+  await prompted(scene, AFTER);
+  await scene.reply("Done.");
+  await scene.close();
+  const given = [1, NEXT, AFTER].map((nth) => promptTextOf(scene.agy, nth));
+  expect(given).toEqual([
+    "Do this exactly once",
+    "Do this exactly once",
+    expect.stringContaining("Continue"),
+  ]);
+  expect(shown(scene)).toEqual(["<first>", "Done."]);
+  expect(scene.results().map((line) => [line.user_message_uuid, line.is_error])).toEqual([["first", false]]);
+});
+
 test("a message sent during the wait joins the turn as soon as it goes on", async () => {
   const scene = await startSession();
   await scene.finish(gaveUp());

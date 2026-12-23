@@ -43,6 +43,20 @@ async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
   }
 }
 
+/** The messages waiting in the queue, given and not shown yet, or on their way to `agy`. */
+function messagesToGive(state: AcpSessionState): ReadonlySet<string> {
+  const uuids = new Set(state.steer.unshown.map(({ uuid }) => uuid));
+  for (const action of state.queuedActions) {
+    if (action.kind === "user") {
+      uuids.add(action.uuid);
+    }
+  }
+  if (state.dispatching !== undefined) {
+    uuids.add(state.dispatching.entry.uuid);
+  }
+  return uuids;
+}
+
 async function spawnLiveAcp(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
@@ -65,6 +79,7 @@ async function spawnLiveAcp(
       sessionRecord: state.sessionRecord,
       commands: () => slashCommandsOf(state),
       skills: () => state.discovered?.skillNames ?? [],
+      toGive: () => messagesToGive(state),
       onTurnOutput: (connection: AgyConnection, output: TurnOutput): void =>
         state.interaction.turnOutput(connection, output),
       onConnection: (connection: AgyConnection): void => {

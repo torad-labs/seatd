@@ -203,6 +203,14 @@ function onRead(turns: TurnStops, event: Extract<TraceEvent, { kind: "read" }>):
   }
 }
 
+/** The turn ended before `agy` was given the prompt: its messages were shown as sent, and are still to give. */
+function onUngiven(turns: TurnStops, prompt: number): void {
+  for (const message of turns.messageOf.get(prompt) ?? []) {
+    turns.unwatched.delete(message);
+    turns.lastPrompt.delete(message);
+  }
+}
+
 function noteTurnStop(
   turns: TurnStops,
   event: TraceEvent,
@@ -214,6 +222,9 @@ function noteTurnStop(
     onPrompt(turns, event, opener);
   } else if (event.kind === "prompt_end") {
     turns.endings.set(event.prompt, event.ending);
+    if (event.isUngiven === true) {
+      onUngiven(turns, event.prompt);
+    }
   } else if (event.kind === "read") {
     onRead(turns, event);
   } else if (opener !== undefined && event.kind === "control" && event.request.subtype === "interrupt") {

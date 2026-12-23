@@ -106,6 +106,12 @@ test("a peer message a conversation was handed and answered is history to the ne
   expect(second.firstPrompt.indexOf(PEER_WORDS)).toBeLessThan(second.firstPrompt.indexOf("Continue please"));
 });
 
+test("a message the session is giving itself is not handed over as unanswered beside it", async () => {
+  const { firstPrompt } = await reopened(INTERRUPTED, { uuid: "p-1", words: PEER_WORDS });
+  expect(firstPrompt).not.toContain(UNANSWERED);
+  expect(firstPrompt.split(PEER_WORDS)).toHaveLength(2);
+});
+
 /** When `agy`'s transcript shows it read the prompt that handed the message over. */
 type ReadShown = "before the answer" | "after the answer" | "never";
 

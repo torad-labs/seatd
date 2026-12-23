@@ -3,20 +3,20 @@ import { describeError } from "../../acp/acp-error.policy.ts";
 import { AgyBackground } from "./agy-background.service.ts";
 import { GOES_ON, LETS_END, STOPPED, stoppedAnswerOf } from "./agy-hook-answers.policy.ts";
 import type {
-  AgyAnswer,
   AgyDecision,
   AgyHookRun,
   AgyLine,
   AgyMessage,
+  AgyMessageAnswer,
   AgyPipeDeps,
   AgyProgram,
   AgySettings,
 } from "./agy-pipe.types.ts";
 import { AgyAsks } from "./agy-pipe-asks.service.ts";
 import { AgyIntake } from "./agy-pipe-intake.service.ts";
-import { messageLineOf } from "./agy-pipe-lines.policy.ts";
 import { AgyOutput } from "./agy-pipe-output.service.ts";
 import { AgyRunner } from "./agy-pipe-runner.service.ts";
+import { AgyTurn } from "./agy-pipe-turn.service.ts";
 
 /*
  * One `agy` conversation, driven over `agy`'s own pipe and the hooks it runs (agy 1.6.2).
@@ -36,17 +36,14 @@ class AgyPipe {
   readonly output: AgyOutput;
   readonly asks: AgyAsks;
   readonly intake = new AgyIntake();
+  readonly turn: AgyTurn;
   readonly background: AgyBackground;
-  /** Whether `agy` waits for a message on its pipe, with nothing under way. */
-  isIdle: boolean;
-  turn: PromiseWithResolvers<AgyAnswer> | undefined;
   isStopping: boolean;
   /** What `agy` said and asked is taken in the order it came. */
   chain: Promise<void> = Promise.resolve();
 
   constructor(deps: AgyPipeDeps, settings: AgySettings) {
     this.deps = deps;
-    this.isIdle = true;
     this.isStopping = false;
     this.runner = new AgyRunner(
       {
@@ -56,6 +53,7 @@ class AgyPipe {
       },
       settings,
     );
+    this.turn = new AgyTurn(this.intake, this.runner);
     this.asks = new AgyAsks(deps.tell);
     this.output = new AgyOutput((event) => {
       if (!this.isStopping || event.kind === "result") {
@@ -90,50 +88,26 @@ class AgyPipe {
   }
 
   /** Gives `agy` a message; settled with the end of the turn it goes in. */
-  async send(message: AgyMessage): Promise<AgyAnswer> {
+  async send(message: AgyMessage): Promise<AgyMessageAnswer> {
     for (const text of message.context ?? []) {
       this.intake.tell(text);
     }
-    if (this.turn === undefined) {
-      this.turn = Promise.withResolvers<AgyAnswer>();
+    if (this.turn.current === undefined) {
       this.output.takeSpent();
     }
-    const { turn } = this;
-    if (this.isIdle) {
-      this.isIdle = false;
-      await this.say(message);
+    const answer = this.turn.endOf(message);
+    if (this.turn.phase === "idle") {
+      this.follow(this.turn.say(message));
     } else {
       this.intake.messages.push(message);
       this.background.goOn(GOES_ON);
     }
-    return await turn.promise;
+    return await answer;
   }
 
-  async say(message: AgyMessage): Promise<void> {
-    const { turn } = this;
-    try {
-      await this.runner.current();
-    } catch (error: unknown) {
-      this.isIdle = true;
-      this.finish({ kind: "failed", message: describeError(error), canRetry: this.runner.canRetry });
-      return;
-    }
-    if (this.turn !== turn) {
-      // Stopped while `agy` was starting: the message is not given, and what came after the stop is next.
-      await this.sayNext();
-    } else if (this.runner.program?.say(messageLineOf(message)) === false) {
-      this.finish({ kind: "lost" });
-    }
-  }
-
-  /** Gives `agy` the first message no hook took, or leaves it idle. */
-  async sayNext(): Promise<void> {
-    const next = this.intake.messages.shift();
-    if (next === undefined) {
-      this.isIdle = true;
-    } else {
-      await this.say(next);
-    }
+  /** Not waited for: a process that has to start first says that it is ready through the same chain. */
+  follow(saying: Promise<void>): void {
+    saying.catch((error: unknown): void => this.deps.log(describeError(error)));
   }
 
   decide(call: string, decision: AgyDecision): void {
@@ -144,31 +118,42 @@ class AgyPipe {
   }
 
   async stop(): Promise<void> {
-    if (this.isIdle || this.background.isHolding()) {
+    if (this.turn.phase === "idle" || this.background.isHolding()) {
       return;
     }
-    if (this.runner.starting === undefined && this.background.isAnythingLeft()) {
+    if (this.turn.phase === "saying") {
+      this.turn.finish({ kind: "stopped" });
+    } else if (this.background.isAnythingLeft()) {
       this.isStopping = true;
       this.asks.denyAll(STOPPED);
       this.deps.stopCommands(this.output.openCalls());
-      this.finish({ kind: "stopped" });
-    } else if (this.runner.starting === undefined) {
+      this.turn.finish({ kind: "stopped" });
+    } else {
       // A message sent from here on is another turn's, and waits for the next process.
-      const { turn } = this;
-      this.turn = undefined;
-      this.intake.messages = [];
-      this.asks.waiting.clear();
-      this.isIdle = true;
-      this.background.lost();
+      const turn = this.turn.close();
+      this.processOver();
       await this.runner.end();
       turn?.resolve({ kind: "stopped" });
-    } else {
-      this.finish({ kind: "stopped" });
     }
   }
 
+  /** Nothing is under way any more, and nothing the process ran or asked is left. */
+  processOver(): void {
+    this.turn.phase = "idle";
+    this.isStopping = false;
+    this.asks.waiting.clear();
+    this.background.lost();
+  }
+
   close(): void {
-    this.runner.program?.close();
+    this.runner.close();
+  }
+
+  /** Takes in what the transcript holds by now; false when the process it was read for ended meanwhile. */
+  async readOn(): Promise<boolean> {
+    const { program } = this.runner;
+    await this.deps.readTranscript();
+    return program === this.runner.program;
   }
 
   take(next: () => Promise<void> | void): void {
@@ -178,9 +163,10 @@ class AgyPipe {
   }
 
   hook(run: AgyHookRun): void {
+    const { program } = this.runner;
     this.take(async () => {
-      if (this.runner.program === undefined) {
-        // Of the process a stop just ended.
+      if (program === undefined || program !== this.runner.program) {
+        // Of a process that ended.
         run.answer(stoppedAnswerOf(run.event));
         return;
       }
@@ -208,7 +194,10 @@ class AgyPipe {
 
   async asked(run: AgyHookRun): Promise<void> {
     // The reply that made the call is in the transcript by now, with the thinking that is shown before it.
-    await this.deps.readTranscript();
+    if (!(await this.readOn()) || this.isStopping) {
+      run.answer(stoppedAnswerOf(run.event));
+      return;
+    }
     if (run.call !== undefined && run.step !== undefined) {
       this.output.call(run.call, run.step);
     }
@@ -216,7 +205,10 @@ class AgyPipe {
   }
 
   async stopped(run: AgyHookRun): Promise<void> {
-    await this.deps.readTranscript();
+    if (!(await this.readOn())) {
+      run.answer(stoppedAnswerOf(run.event));
+      return;
+    }
     this.isStopping = false;
     if (this.intake.messages.length > 0) {
       run.answer(GOES_ON);
@@ -224,7 +216,7 @@ class AgyPipe {
       // The pipe's own result follows, and ends the turn.
       run.answer(LETS_END);
     } else {
-      this.finish({ kind: "done", usage: this.output.takeSpent() });
+      this.turn.finish({ kind: "done", usage: this.output.takeSpent() });
       this.background.hold(run);
     }
   }
@@ -260,25 +252,16 @@ class AgyPipe {
       // `agy` ends with a turn it gives up: its exit follows.
       return;
     }
-    await this.deps.readTranscript();
-    if (this.intake.messages.length > 0) {
-      // Given after the last hook of the turn that just ended, so no hook took it; the next one takes any after it.
-      // Not waited for here: a process that has to start first says that it is ready through the same chain.
-      this.sayNext().catch((error: unknown): void => this.deps.log(describeError(error)));
+    if (!(await this.readOn())) {
       return;
     }
-    this.isIdle = true;
-    this.finish({ kind: "done", usage: this.output.takeSpent() });
-  }
-
-  finish(answer: AgyAnswer): void {
-    const { turn } = this;
-    this.turn = undefined;
-    if (answer.kind !== "done") {
-      // Whoever gave a message `agy` has not read still has it to give.
-      this.intake.messages = [];
+    if (this.intake.messages.length > 0) {
+      // Given after the last hook of the turn that just ended, so no hook took it; the next one takes any after it.
+      this.follow(this.turn.sayNext());
+      return;
     }
-    turn?.resolve(answer);
+    this.turn.phase = "idle";
+    this.turn.finish({ kind: "done", usage: this.output.takeSpent() });
   }
 
   /**
@@ -290,15 +273,17 @@ class AgyPipe {
     if (!this.runner.exited(program)) {
       return;
     }
+    const isOver =
+      refusal !== undefined && this.turn.current !== undefined && !this.background.isAnythingLeft();
     await this.deps.readTranscript();
-    const isOver = refusal !== undefined && this.turn !== undefined && !this.background.isAnythingLeft();
-    this.isIdle = true;
-    this.background.lost();
-    this.asks.waiting.clear();
+    this.processOver();
     if (refusal === undefined) {
-      this.finish({ kind: "lost" });
+      this.turn.finish({ kind: "lost" });
+    } else if (this.turn.current === undefined) {
+      // It gave up what it began itself: nobody waits for an answer that says why.
+      this.deps.tell({ kind: "text", text: refusal });
     } else {
-      this.finish({ kind: "failed", message: refusal, canRetry });
+      this.turn.finish({ kind: "failed", message: refusal, canRetry });
     }
     if (!isOver) {
       this.deps.onLost();

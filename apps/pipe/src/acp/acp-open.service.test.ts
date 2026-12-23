@@ -21,6 +21,8 @@ interface OpenAttemptOptions {
   readonly lastWords?: string;
   /** What `agy` says to being opened; it opens unless given. */
   readonly answer?: AgentAnswer;
+  /** Why `agy` lists no models; it lists them unless given. */
+  readonly rosterFailure?: string;
 }
 
 interface OpenAttempt {
@@ -42,13 +44,19 @@ async function openWithFake(options: OpenAttemptOptions): Promise<OpenAttempt> {
     },
   };
   const harness = createSessionHarness({ argv: options.argv, agy });
-  const deps: AcpSessionDeps = { ...harness.deps, startAgy: () => ({ connection, reason: "" }) };
+  const { rosterFailure } = options;
+  const deps: AcpSessionDeps = {
+    ...harness.deps,
+    startAgy: () => ({ connection, reason: "" }),
+    ...(rosterFailure !== undefined && { readAgyRoster: () => Promise.reject(new Error(rosterFailure)) }),
+  };
   const result = await openLiveAcpSession(deps, {
     sessionId: "desktop-open-1",
     hookEnv: {},
     mcpFolderServers: [],
     serverNames: [],
     brief: () => undefined,
+    toGive: (): ReadonlySet<string> => new Set(),
     mcp: { applied: [], toolsListedAt: () => undefined },
     currentModel: "claude-antigravity--gem-4-neon",
     currentEffort: options.currentEffort,
@@ -91,6 +99,12 @@ test.each([
     opened: { answer: { kind: "ended" }, lastWords: "disk full" },
     reason: "disk full",
     isAskedToSignIn: false,
+  },
+  {
+    fate: "lists no models",
+    opened: { rosterFailure: "agy listed no models: not logged in" },
+    reason: "not logged in",
+    isAskedToSignIn: true,
   },
 ] as const)(
   "an agy that $fate fails the open, is closed, and Desktop is shown no session",

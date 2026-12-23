@@ -22,11 +22,11 @@ function carriedBy(given: Given): readonly (string | undefined)[] {
   return [given.message, ...(given.joined ?? [])];
 }
 
-/** Where each prompt ended in the trace, and how. */
+/** Where each prompt `agy` was given ended in the trace, and how. */
 function endsOf(trace: Trace): ReadonlyMap<number, { readonly at: number; readonly ending: PromptEnding }> {
   const ends = new Map<number, { readonly at: number; readonly ending: PromptEnding }>();
   for (const [at, event] of trace.entries()) {
-    if (event.kind === "prompt_end") {
+    if (event.kind === "prompt_end" && event.isUngiven !== true) {
       ends.set(event.prompt, { at, ending: event.ending });
     }
   }

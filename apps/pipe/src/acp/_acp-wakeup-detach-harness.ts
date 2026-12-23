@@ -179,6 +179,7 @@ async function openDetachHarness(options: {
     mcpFolderServers: [],
     serverNames: [],
     brief: () => undefined,
+    toGive: (): ReadonlySet<string> => new Set(),
     mcp: { applied: [], toolsListedAt: () => undefined },
     currentModel: state.currentModel,
     currentEffort: state.currentEffort,

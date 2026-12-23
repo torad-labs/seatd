@@ -8,12 +8,15 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { watchFinish } from "./acp-steer-read.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import { turnAnswer } from "./acp-turn-end.service.ts";
+import { sendUserPrompt } from "./acp-turn-prompt.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
+import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
  * A person's turn that failed because `agy`'s backend dropped a call of it: `agy` is asked, after a wait, to go on
  * with it, in the same conversation and the same Desktop turn. `agy` tries a call again by itself for minutes before
- * it gives the turn up.
+ * it gives the turn up. One that gave up before it was given the turn's message, as in a turn it began itself, is
+ * given that message then.
  */
 
 /** Six waits total 126 seconds, enough for a two-minute routing outage even when failures are immediate. */
@@ -23,6 +26,19 @@ const MULTIPLIER = 2;
 const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 
 type Turn = NonNullable<AcpSessionState["promptStop"]>;
+
+/** The turn's own message, with those given in its prompt after it. */
+interface Opener {
+  readonly entry: QueuedUserAction;
+  readonly joined: readonly QueuedUserAction[];
+  /** The answer to the prompt it was last sent in. */
+  readonly answered: Promise<AgentAnswer>;
+}
+
+interface DroppedTurn {
+  readonly answer: AgentAnswer;
+  readonly opener: Opener;
+}
 
 async function waitForRetry(
   state: AcpSessionState,
@@ -59,19 +75,38 @@ function startReply(state: AcpSessionState, live: LiveSession): void {
 }
 
 /**
- * The failed prompt already entered the conversation, so only a private continuation goes to `agy`. Its read is known
- * by an identity of its own, so that it is taken for no message's, and the Desktop turn, drawer, input receipts, tool
- * results and Stop owner stay as they are.
+ * The turn's message is in the conversation, so only a private continuation goes to `agy`. Its read is known by an
+ * identity of its own, so that it is taken for no message's.
  */
-async function continuePrompt(state: AcpSessionState, live: LiveSession): Promise<AgentAnswer> {
+function sendContinuation(
+  state: AcpSessionState,
+  live: LiveSession,
+): { readonly uuid: string; readonly answer: Promise<AgentAnswer> } {
   const blocks = [{ type: "text", text: forms.continuation }];
-  state.wakeup?.beforeUserTurn();
-  startReply(state, live);
   const isPlan = state.permissionMode === "plan";
   const uuid = state.deps.uuid();
   noteOwnPrompt(state.steer, blocks, { isPlanMode: isPlan });
   state.steer.reads = withPromptSent(state.steer.reads, uuid, blocks, { isPlanMode: isPlan });
-  const answer = live.connection.prompt({ blocks, context: [], isPlan });
+  return { uuid, answer: live.connection.prompt({ blocks, context: [], isPlan }) };
+}
+
+/** The Desktop turn, drawer, input receipts, tool results and Stop owner stay as they are. */
+async function goOn(state: AcpSessionState, live: LiveSession, opener: Opener): Promise<DroppedTurn> {
+  const isUngiven = (await opener.answered).isUngiven === true;
+  state.wakeup?.beforeUserTurn();
+  startReply(state, live);
+  let sent: ReturnType<typeof sendContinuation>;
+  let next = opener;
+  if (isUngiven) {
+    sent = {
+      uuid: opener.entry.uuid,
+      answer: sendUserPrompt(state, live, opener.entry, opener.joined),
+    };
+    next = { ...opener, answered: sent.answer };
+  } else {
+    sent = sendContinuation(state, live);
+  }
+  const { uuid, answer } = sent;
   const active = { uuid, answer, isAnswered: false, previous: undefined };
   state.steer.activePrompt = active;
   state.steer.unreadPrompts = [uuid];
@@ -79,16 +114,17 @@ async function continuePrompt(state: AcpSessionState, live: LiveSession): Promis
   watchFinish(state, active);
   // A message sent during the wait joins the turn now, as one waiting when a turn begins does.
   steerQueuedUser(state);
-  return await turnAnswer(state);
+  return { answer: await turnAnswer(state), opener: next };
 }
 
 /** The answer the turn ends with: `answer`, or that of the call `agy` was asked to make again. */
 async function recoverBackendDrop(
   state: AcpSessionState,
   live: LiveSession,
-  answer: AgentAnswer,
+  dropped: DroppedTurn,
   delay: number = FIRST_DELAY_MS,
 ): Promise<AgentAnswer> {
+  const { answer, opener } = dropped;
   const turn = state.promptStop;
   if (turn === undefined || answer.kind !== "refused" || !isBackendDrop(answer)) {
     return answer;
@@ -110,7 +146,7 @@ async function recoverBackendDrop(
   if (state.isClosed || !canContinue(state, live)) {
     return answer;
   }
-  return await recoverBackendDrop(state, live, await continuePrompt(state, live), delay * MULTIPLIER);
+  return await recoverBackendDrop(state, live, await goOn(state, live, opener), delay * MULTIPLIER);
 }
 
 /** The session closes while a turn waits to go on: its transcript says why the turn stopped while it still can. */

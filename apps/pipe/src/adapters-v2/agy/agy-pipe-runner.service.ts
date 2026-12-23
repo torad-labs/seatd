@@ -29,11 +29,13 @@ class AgyRunner {
   refusal: string | undefined;
   /** Whether `agy` says that what it ends for may work later. */
   canRetry = false;
+  isClosed: boolean;
 
   constructor(deps: RunnerDeps, settings: AgySettings) {
     this.deps = deps;
     this.settings = settings;
     this.started = settings;
+    this.isClosed = false;
   }
 
   /** Starts a process on the conversation, or on a new one; rejects with `agy`'s own words when it ends first. */
@@ -53,6 +55,9 @@ class AgyRunner {
   }
 
   run(): Promise<void> {
+    if (this.isClosed) {
+      throw new Error("agy was not started: the session is closed");
+    }
     const starting = Promise.withResolvers<void>();
     this.starting = starting;
     this.refusal = undefined;
@@ -118,6 +123,12 @@ class AgyRunner {
       this.ending = program.exited;
     }
     return this.ending;
+  }
+
+  /** Ends the process, and starts none after it. */
+  close(): void {
+    this.isClosed = true;
+    this.program?.close();
   }
 }
 

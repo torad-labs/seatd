@@ -57,6 +57,9 @@ type AgyAnswer =
   | { readonly kind: "failed"; readonly message: string; readonly canRetry: boolean }
   | { readonly kind: "lost" };
 
+/** The end of the turn a message went in; `isUngiven` when the turn ended before `agy` was given it. */
+type AgyMessageAnswer = AgyAnswer & { readonly isUngiven?: boolean };
+
 /** `answer` is the person's answer to a question `agy` asked: the call is over with it. */
 type AgyDecision = { readonly kind: "allow" } | { readonly kind: "deny" | "answer"; readonly text: string };
 
@@ -116,6 +119,7 @@ export type {
   AgyHookRun,
   AgyLine,
   AgyMessage,
+  AgyMessageAnswer,
   AgyPipeDeps,
   AgyProgram,
   AgySettings,

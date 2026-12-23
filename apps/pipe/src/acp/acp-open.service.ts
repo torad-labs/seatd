@@ -1,6 +1,7 @@
-import type { AcpSessionDeps, AcpSessionMapping, AgyConnection } from "./acp.types.ts";
+import type { AcpSessionDeps, AcpSessionMapping, AgyConnection, AgyRoster } from "./acp.types.ts";
 import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
 import { AGY_SIGN_IN_HINT } from "./acp-control.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
@@ -104,7 +105,7 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
       ...watched,
     },
     currentModel,
-    pendingHandoff: pendingHandoffOf(existingTranscript, opened),
+    pendingHandoff: pendingHandoffOf(existingTranscript, { ...opened, toGive: sessionOptions.toGive() }),
     // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
     sessionMapEntry: { agySessionId, lastSyncedUuid: lastUuid, ...pinnedServersRecordOf(opened) },
     unusableReason: undefined,
@@ -116,7 +117,7 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
  * `agy`'s own store is read first, whatever the map says, and a dead launcher's bridge servers are
  * taken out of it; a conversation the store shows clean is resumed, going on with its own context
  * (`hasCleanStore`). When the store cannot be read or made clean, the map decides as before: a conversation it says
- * holds none (such as one an earlier open cleaned, under `--agy-reads=off`) is resumed, and any other is handed over.
+ * holds none is resumed, and any other is handed over.
  */
 async function resumePlanOf(
   deps: AcpSessionDeps,
@@ -178,7 +179,13 @@ async function openLiveAcpSession(
     return failedOpen(undefined, { currentModel, reason });
   }
   options.onConnection(connection);
-  const roster = await deps.readAgyRoster();
+  let roster: AgyRoster;
+  try {
+    roster = await deps.readAgyRoster();
+  } catch (error: unknown) {
+    const failure = `agy could not start: ${describeError(error)}. ${AGY_SIGN_IN_HINT}`;
+    return failedOpen(connection, { currentModel, reason: failure });
+  }
   const { resumeId, mapped, existing, resume, hasCleanStore } = await resumePlanOf(deps, options);
   connection.instruct(options.brief());
   const asked = askedModelOf(deps, currentModel);

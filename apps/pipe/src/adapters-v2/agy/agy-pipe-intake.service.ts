@@ -8,6 +8,8 @@ const CONTEXT_TITLE = "From Claude Desktop, for the next message";
 
 class AgyIntake {
   messages: AgyMessage[] = [];
+  /** The messages `agy` was given, through a hook or over its pipe. */
+  readonly given = new WeakSet<AgyMessage>();
   readonly context = new Set<string>();
   brief: readonly Passage[] = [];
   /** The marks of the passages the conversation holds. */
@@ -39,7 +41,10 @@ class AgyIntake {
     for (const context of this.context) {
       steps.push(...systemStepsOf(CONTEXT_TITLE, context));
     }
-    steps.push(...this.messages.map((message) => ({ userMessage: message.text })));
+    for (const message of this.messages) {
+      steps.push({ userMessage: message.text });
+      this.given.add(message);
+    }
     this.context.clear();
     this.messages = [];
     if (steps.length === 0) {

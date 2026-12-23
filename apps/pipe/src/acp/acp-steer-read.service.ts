@@ -175,9 +175,11 @@ function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[
 }
 
 /**
- * The messages `agy` did not read by the turn's end, the inbox's own aside, which it gives again itself: none while no
- * read of `agy`'s can be seen at all. Each is given again, or is the turn's own message whose result the turn has. One given back to this `agy` already
- * (`isGivenBackHere`) is not given again, and is answered after the turn's result (`answerSpent`).
+ * The messages `agy` did not read by the turn's end: none while no read of `agy`'s can be seen at all. Each is given
+ * again, or is the turn's own message whose result the turn has. One given back to this `agy` already
+ * (`isGivenBackHere`) is not given again, and is answered after the turn's result (`answerSpent`). A message from the
+ * `seatd` inbox is not given again: its sender is told that it is not known whether `agy` read it
+ * (`finishInboxPrompt`).
  */
 function unreadAtEnd(state: AcpSessionState): QueuedUserAction[] {
   return state.steer.unshown.filter(
@@ -304,6 +306,7 @@ export {
   noteJoinedRead,
   noteOwnRead,
   noteSteerRead,
+  requeueHeld,
   settleSteersAtTurnEnd,
   showAtRead,
   showUnlessReadWatched,

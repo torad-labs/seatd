@@ -94,9 +94,13 @@ async function answerOfHook(witness: LaunchWitness, input: string): Promise<Json
   }
 }
 
-/** The hook's answer on a witness no connection listens on: a session that lets every call run stands in for it. */
-async function runHookOn(witness: LaunchWitness, input: string): Promise<JsonRecord> {
-  const session = listenForHooks(witness.dir, (hook) => hook.answer({ decision: "allow" }));
+/** The hook's answer on a witness no connection listens on: a session that answers every call `reply` stands in. */
+async function runHookOn(
+  witness: LaunchWitness,
+  input: string,
+  reply: JsonRecord = { decision: "allow" },
+): Promise<JsonRecord> {
+  const session = listenForHooks(witness.dir, (hook) => hook.answer(reply));
   try {
     return await answerOfHook(witness, input);
   } finally {

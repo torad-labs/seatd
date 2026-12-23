@@ -15,6 +15,7 @@ import {
   isReadWatchable,
   noteJoinedRead,
   noteSteerRead,
+  requeueHeld,
   showUnlessReadWatched,
   watchFinish,
 } from "./acp-steer-read.service.ts";
@@ -64,6 +65,16 @@ function createTurnSteerState(): TurnSteerState {
   };
 }
 
+/** The turn ended before `agy` was given the message: it is the next turn. One shown as it was sent is not again. */
+function requeueUngiven(state: AcpSessionState, entry: QueuedUserAction): void {
+  let held = entry;
+  if (!takeUnshownSteer(state.steer, entry)) {
+    held = { ...entry, isQueued: false, isReplayed: true };
+  }
+  requeueHeld(state, [held]);
+  state.kickActions();
+}
+
 function submitSteer(
   state: AcpSessionState,
   live: LiveSession,
@@ -111,6 +122,8 @@ function submitSteer(
         settleInboxSteer(state, { live, prompt: steered, entry: accepted, pending }, settled);
       } else if (settled.kind === "refused" && isPromptOfTurn(state.steer, steered)) {
         retireSteer(state, { prompt: steered, entry: accepted, reason: settled.message });
+      } else if (settled.isUngiven === true) {
+        requeueUngiven(state, accepted);
       }
     },
     (error: unknown): void => {

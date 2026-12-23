@@ -42,8 +42,13 @@ type TraceEvent =
       readonly message: string | undefined;
       readonly joined?: readonly string[] | undefined;
     }
-  /** Prompt `prompt` ended as `ending`, with every other prompt of its turn. */
-  | { readonly kind: "prompt_end"; readonly prompt: number; readonly ending: PromptEnding }
+  /** Prompt `prompt` ended as `ending`, with every other prompt of its turn; `isUngiven` before `agy` was given it. */
+  | {
+      readonly kind: "prompt_end";
+      readonly prompt: number;
+      readonly ending: PromptEnding;
+      readonly isUngiven?: boolean;
+    }
   /** `agy`'s transcript shows it read prompt number `prompt`, in a step it cut short (`isCut`) or whole. */
   | { readonly kind: "read"; readonly launch: number; readonly prompt: number; readonly isCut: boolean }
   /** `agy` asked for leave to run a call, or asked the person the questions of one. */

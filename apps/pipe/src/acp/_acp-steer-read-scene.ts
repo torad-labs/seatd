@@ -33,6 +33,8 @@ const MAX_TURNS = 5000;
 
 interface SeenAgy {
   readonly agy: FakeAgy;
+  /** The prompts, by number, whose turn ends before `agy` is given them. */
+  readonly ungiven: Set<number>;
   /** `agy` ends the turn its prompt number `nth` (from 1) is in with `answer`. */
   finish(nth: number, answer: AgentAnswer): void;
   /** `agy` exits: the turn it is in ends unanswered, and nothing more comes of it. */
@@ -63,6 +65,7 @@ function seenAgy(): SeenAgy {
   /** The turn each prompt went in, in the order given. */
   const turns: PromiseWithResolvers<AgentAnswer>[] = [];
   let running: PromiseWithResolvers<AgentAnswer> | undefined;
+  const ungiven = new Set<number>();
   const settle = (turn: PromiseWithResolvers<AgentAnswer> | undefined, answer: AgentAnswer): void => {
     if (running === turn) {
       running = undefined;
@@ -86,7 +89,13 @@ function seenAgy(): SeenAgy {
         }),
       );
     }
-    return running.promise;
+    const nth = turns.length;
+    return running.promise.then((answer): AgentAnswer => {
+      if (ungiven.has(nth)) {
+        return { ...answer, isUngiven: true };
+      }
+      return answer;
+    });
   });
   const agy: FakeAgy = {
     ...base,
@@ -100,6 +109,7 @@ function seenAgy(): SeenAgy {
   };
   return {
     agy,
+    ungiven,
     finish: (nth: number, answer: AgentAnswer): void => settle(turns[nth - 1], answer),
     exit: (): void => {
       settle(running, { kind: "ended" });
@@ -206,7 +216,7 @@ async function startReadScene(
     throw new Error("a scene needs an agy");
   }
   const wakeup = createFakeWakeupWatch();
-  // With no transcript watched, as with `--agy-reads=off` or none found, no read of `agy`'s is seen.
+  // With no transcript found, no read of `agy`'s is seen.
   const harness = createSessionHarness({
     argv: [MODEL_ARG],
     agy: opener.agy,

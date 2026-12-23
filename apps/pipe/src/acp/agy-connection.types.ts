@@ -34,11 +34,15 @@ interface AgyPrompt {
   readonly isPlan: boolean;
 }
 
-/** `ended` when `agy` ended first; `canRetry` when `agy` says that what it gave up may work later. */
-type AgentAnswer =
+/**
+ * `ended` when `agy` ended first; `canRetry` when `agy` says that what it gave up may work later. `isUngiven` when the
+ * turn ended before `agy` was given the message: nothing of it is in the conversation.
+ */
+type AgentAnswer = { readonly isUngiven?: boolean } & (
   | { readonly kind: "result"; readonly result: JsonRecord }
   | { readonly kind: "refused"; readonly message: string; readonly canRetry?: boolean }
-  | { readonly kind: "ended" };
+  | { readonly kind: "ended" }
+);
 
 /** What `agy` says, in the order it says it. A call is a record as the turn's drawer reads one. */
 type AgyNews =

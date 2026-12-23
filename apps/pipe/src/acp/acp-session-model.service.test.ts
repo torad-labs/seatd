@@ -23,6 +23,7 @@ import {
   READ_REGRESSIONS,
   REGIVEN_READ_REGRESSIONS,
 } from "./_acp-session-read-regressions.ts";
+import { UNGIVEN_REGRESSIONS } from "./_acp-session-ungiven-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -163,6 +164,7 @@ test.each(
     ...SEND_NOW_REGRESSIONS,
     ...SWEEP_EXCUSED_REGRESSIONS,
     ...TWICE_REGRESSIONS,
+    ...UNGIVEN_REGRESSIONS,
     ...PASSED_SEND_NOW_REGRESSIONS,
     ...EXCUSED_RESENT_REGRESSIONS,
     ...OPENER_REGRESSIONS,

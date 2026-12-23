@@ -126,6 +126,18 @@ test("a write in a granted folder runs with no card where the mode accepts edits
   }
 });
 
+test("an edit in the working directory runs with no card in auto mode, but for one agy would load a hook from", async () => {
+  const world = startSession("auto", [writeCall(`${CWD}/a.ts`), writeCall(`${CWD}/.agents/hooks.json`)]);
+  try {
+    await turn(world, 1);
+    await turn(world, 2);
+    expect(callsAllowed(world)).toEqual(["call-1"]);
+    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
+  } finally {
+    await end(world);
+  }
+});
+
 test("a later write replaces the one before: an allow it leaves out is withdrawn at once", async () => {
   const world = startSession("default", [commandCall("npm test"), commandCall("npm test")]);
   try {

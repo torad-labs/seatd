@@ -34,6 +34,20 @@ const SHOWN_STEER_LOST: Regression = {
 const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   SHOWN_STEER_LOST,
   {
+    name:
+      "Send now goes ahead of a message agy exited holding, while it is given again to an agy still opening " +
+      "(seed -1402126781, shrunk)",
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      { kind: "read", isCut: false },
+      USER,
+      EXIT,
+      USER,
+      { kind: "send_now", pick: 0 },
+    ],
+  },
+  {
     name: "a message of a turn agy failed, given again once its card closes, opens the next turn, which Send now stops",
     ops: [
       USER,

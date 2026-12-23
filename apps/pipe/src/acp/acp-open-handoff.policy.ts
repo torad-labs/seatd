@@ -7,7 +7,8 @@ import { PEER_MAX_LINE_BYTES } from "./acp-peer-wire.policy.ts";
  * says of a resume `agy` did not take. The handoff text itself is `acp-handoff.policy.ts`.
  *
  * A fresh conversation receives a transcript summary. A resumed conversation receives unconfirmed peer messages
- * separately from any cursor-based delta, which can also contain output written after the last saved cursor.
+ * separately from any cursor-based delta, which can also contain output written after the last saved cursor. A peer
+ * message the session still has to give comes as a prompt of its own, and is left out here.
  */
 
 const OWED_PEER_HEADER =
@@ -54,6 +55,8 @@ function pendingHandoffOf(
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
     readonly agySessionId: string;
+    /** The messages the session still has to give. */
+    readonly toGive?: ReadonlySet<string> | undefined;
   },
 ): Handoff | undefined {
   if (!options.isResumed && options.resumeId === undefined) {
@@ -75,7 +78,7 @@ function pendingHandoffOf(
     messages = owedPeerMessagesOf(records);
     delta = handoffPromptOf(existingTranscript);
   }
-  const owed = owedPeerPromptOf(messages);
+  const owed = owedPeerPromptOf(messages.filter(({ uuid }) => options.toGive?.has(uuid) !== true));
   const parts = [delta, owed?.text].filter((part): part is string => part !== undefined);
   if (parts.length === 0) {
     return undefined;

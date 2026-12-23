@@ -3,7 +3,7 @@ import { describeError } from "../../acp/acp-error.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
-import { isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts";
+import { isGiveUpLine, isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts";
 
 /* Starts `agy` on its own pipe, reads what it writes, and ends it. */
 
@@ -51,22 +51,28 @@ function startAgyProcess(
     stderr: "pipe",
   });
   options.children.own(proc);
-  const readLines = async (output: typeof proc.stdout): Promise<void> => {
+  const readLines = async (
+    output: typeof proc.stdout,
+    isForDriver: (line: string) => boolean,
+  ): Promise<void> => {
     for await (const line of linesOfBytes(bytesOfReadable(output))) {
-      if (isPipeLine(line)) {
+      if (isForDriver(line)) {
         started.onLine(line);
       } else {
         options.onWords(line);
       }
     }
   };
-  const read = Promise.all([readLines(proc.stdout), readLines(proc.stderr)]);
+  const read = Promise.all([readLines(proc.stdout, isPipeLine), readLines(proc.stderr, isGiveUpLine)]);
   const end = (signal: "SIGINT" | "SIGTERM"): void => {
     proc.kill(signal);
     const outstayed = setTimeout(() => proc.kill("SIGKILL"), END_GRACE_MS);
     const gone = (): void => clearTimeout(outstayed);
     proc.exited.then(gone, gone);
   };
+  // `agy` takes no more messages then, and its end is on its way.
+  const inputClosed = (error: unknown): void =>
+    options.onWords(`agy closed its input: ${describeError(error)}`);
   return {
     say: (text: string): boolean => {
       if (proc.exitCode !== null || proc.signalCode !== null) {
@@ -74,10 +80,10 @@ function startAgyProcess(
       }
       try {
         proc.stdin.write(text);
-        proc.stdin.flush();
+        // What the pipe has no room for yet goes later, and fails later.
+        Promise.resolve(proc.stdin.flush()).catch(inputClosed);
       } catch (error: unknown) {
-        // `agy` closed its input: it takes no more messages, and its end is on its way.
-        options.onWords(`agy closed its input: ${describeError(error)}`);
+        inputClosed(error);
         return false;
       }
       return true;

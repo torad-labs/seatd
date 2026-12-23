@@ -76,6 +76,8 @@ interface OpenSessionOptions {
   readonly sessionRecord: SessionRecord;
   commands(): readonly AgyCommand[];
   skills?(): readonly string[];
+  /** The messages the session still has to give `agy`, by uuid. */
+  toGive(): ReadonlySet<string>;
   onConnection(connection: AgyConnection): void;
   /** What the drawer drew in a turn on `connection`, for the session's interaction trace. */
   onTurnOutput?(connection: AgyConnection, output: TurnOutput): void;

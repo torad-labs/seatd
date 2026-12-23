@@ -153,6 +153,15 @@ test("unreadable hook input cannot start an unrecorded command", async () => {
   });
 });
 
+test("a call its session neither allows nor denies is refused, and so is one it denies, in the session's words", async () => {
+  await inScene(PLAIN, async ({ witness }) => {
+    const call = JSON.stringify(commandCall("call_u", "printf ready"));
+    expect((await runHookOn(witness, call, {})).decision).toBe("deny");
+    const denied = { decision: "deny", reason: "Not this one." };
+    expect(await runHookOn(witness, call, denied)).toEqual(denied);
+  });
+});
+
 test("the witness's folder goes when the scene closes it", async () => {
   const hookFiles: string[] = [];
   await inScene(PLAIN, async ({ witness }) => {

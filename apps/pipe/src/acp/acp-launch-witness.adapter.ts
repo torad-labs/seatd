@@ -9,7 +9,7 @@ import {
   createLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import { ownSurvivingSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
-import { hooksFileOf } from "../adapters-v2/agy/agy-hooks-file.policy.ts";
+import { ASKED_MARK, hooksFileOf } from "../adapters-v2/agy/agy-hooks-file.policy.ts";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
@@ -220,23 +220,34 @@ function announcedReplyOf(verdict: LaunchHookVerdict, dir: string, isBound: bool
   });
 }
 
-/** What the session answers `agy`'s step; a call it lets run is announced after, and one refused here is not asked. */
-async function sessionReplyOf(
+/** The answer to a call: the session's, announced when it lets the call run, or a refusal it is not asked about. */
+async function callReplyOf(
   input: JsonRecord,
   hook: { readonly dir: string; readonly isScheduleDenied: boolean },
 ): Promise<JsonRecord> {
   const { dir } = hook;
-  if (recordField(input, "toolCall") === undefined) {
-    return await askSession(dir, input);
-  }
   const verdict = launchHookVerdictOf(input, hook);
   if (verdict.kind === "allow") {
     const decided = await askSession(dir, input);
-    if (decided.decision !== "allow") {
+    if (decided.decision === "deny") {
       return decided;
+    }
+    if (decided.decision !== "allow") {
+      throw new Error("the session neither allowed nor denied the call");
     }
   }
   return announcedReplyOf(verdict, dir, true);
+}
+
+/** What the session answers `agy`'s step, as the hook file's shell takes it (`agy-hooks-file.policy.ts`). */
+async function sessionAnswerOf(
+  input: JsonRecord,
+  hook: { readonly dir: string; readonly isScheduleDenied: boolean },
+): Promise<string> {
+  if (recordField(input, "toolCall") === undefined) {
+    return JSON.stringify(await askSession(hook.dir, input));
+  }
+  return `${ASKED_MARK}${JSON.stringify(await callReplyOf(input, hook))}`;
 }
 
 /**
@@ -248,30 +259,28 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
   const [dir, ...flags] = argv;
   const isAsking = flags.includes(ASK_SESSION_FLAG);
   const isScheduleDenied = flags.includes(DENY_SCHEDULE_FLAG);
-  let reply: JsonRecord;
+  let answer: string;
   try {
     const input = parseJsonRecordLine(await Bun.stdin.text());
     if (dir === undefined || input === undefined) {
       throw new Error("missing launch directory or input");
     }
     if (isAsking) {
-      reply = await sessionReplyOf(input, { dir, isScheduleDenied });
+      answer = await sessionAnswerOf(input, { dir, isScheduleDenied });
     } else {
       const verdict = launchHookVerdictOf(input, { isScheduleDenied });
-      reply = announcedReplyOf(verdict, dir, flags.includes(BOUND_LAUNCH_FLAG));
+      answer = JSON.stringify(announcedReplyOf(verdict, dir, flags.includes(BOUND_LAUNCH_FLAG)));
     }
   } catch (error: unknown) {
     process.stderr.write(`seatd-pipe: launch hook: ${describeError(error)}\n`);
     if (isAsking) {
       return 1;
     }
-    reply = launchHookReplyOf({
-      kind: "deny",
-      reason: "Launch hook could not record the call; nothing was started.",
-    });
+    const reason = "Launch hook could not record the call; nothing was started.";
+    answer = JSON.stringify(launchHookReplyOf({ kind: "deny", reason }));
   }
   // This process ends with the call, and `agy` reads nothing of an answer that is cut short.
-  await writeStdoutWithBackpressure(new TextEncoder().encode(`${JSON.stringify(reply)}\n`));
+  await writeStdoutWithBackpressure(new TextEncoder().encode(`${answer}\n`));
   return 0;
 }
 

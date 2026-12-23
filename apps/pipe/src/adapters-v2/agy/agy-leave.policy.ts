@@ -1,3 +1,5 @@
+import { stringField } from "../../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { conversationFilesOf, OWN_READS } from "../../adapters/agy-state/agy-paths.policy.ts";
 
 /*
@@ -18,7 +20,6 @@ const FREE: ReadonlySet<string> = new Set([
   "list_resources",
   "manage_inbox",
   "manage_subagents",
-  "manage_task",
   "read_browser_page",
   "read_resource",
   "read_url_content",
@@ -45,6 +46,8 @@ const EDITS: ReadonlySet<string> = new Set([
   "write_to_file",
 ]);
 const EDITING_MODES: ReadonlySet<string> = new Set(["acceptEdits", "auto"]);
+/** What `manage_task` does that runs nothing: `send_input` types into a running shell (agy 1.6.3). */
+const FREE_TASK_ACTIONS: ReadonlySet<string> = new Set(["list", "status", "kill"]);
 
 /** Where a tool may go without the person's leave. */
 interface Reach {
@@ -54,13 +57,25 @@ interface Reach {
   readonly own: readonly string[];
 }
 
-/** Where the tool may go without the person's leave in Claude Desktop's permission mode, or that it may go anywhere. */
+interface LeaveCall {
+  readonly tool: string;
+  readonly input: JsonRecord;
+}
+
+function isFree({ tool, input }: LeaveCall): boolean {
+  return (
+    FREE.has(tool) || (tool === "manage_task" && FREE_TASK_ACTIONS.has(stringField(input, "Action") ?? ""))
+  );
+}
+
+/** Where the call may go without the person's leave in Claude Desktop's permission mode, or that it may go anywhere. */
 function reachOf(
-  tool: string,
+  call: LeaveCall,
   session: { readonly mode: string; readonly conversation: string },
 ): "anywhere" | Reach {
+  const { tool } = call;
   const files = conversationFilesOf(session.conversation);
-  if (FREE.has(tool) || (READS.has(tool) && session.mode === "auto")) {
+  if (isFree(call) || (READS.has(tool) && session.mode === "auto")) {
     return "anywhere";
   }
   if (READS.has(tool)) {

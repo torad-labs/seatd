@@ -43,6 +43,8 @@ interface FlowState {
    */
   readonly watched: Set<number>;
   readonly unwatched: Set<string>;
+  /** The prompts whose turn ended before `agy` was given them. */
+  readonly ungiven: Set<number>;
   /** The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each was stopped in. */
   readonly launchOf: Map<number, number>;
   readonly exited: Set<number>;
@@ -249,13 +251,20 @@ function isResendable(state: FlowState, message: string): boolean {
 }
 
 /**
- * A prompt ended. `agy` finishing a turn has read every prompt of it, so their messages are read.
+ * A prompt ended. `agy` finishing a turn has read every prompt of it, so their messages are read. One whose turn ended
+ * before `agy` was given it is owed to `agy`, though it was shown as it was sent.
  */
 function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   state.endings.set(event.prompt, event.ending);
   const turn = state.turnOfPrompt.get(event.prompt);
   if (event.ending === "ended" && turn?.hasShownWork === true) {
     state.lostAfterWork.add(event.prompt);
+  }
+  if (event.isUngiven === true) {
+    state.ungiven.add(event.prompt);
+    for (const { message } of turn?.prompts.filter((given) => given.prompt === event.prompt) ?? []) {
+      state.unwatched.delete(message);
+    }
   }
   const taken = turn?.prompts.filter((given) => state.endings.get(given.prompt) !== "refused") ?? [];
   if (event.ending !== "done" || taken.at(-1)?.prompt !== event.prompt) {

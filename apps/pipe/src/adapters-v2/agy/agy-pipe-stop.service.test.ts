@@ -8,6 +8,7 @@ test("a stop ends the process, and the next message takes the conversation up ag
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
   const turn = agy.pipe.send({ text: "count to a million" });
+  await settled();
   await agy.pipe.stop();
   expect((await turn).kind).toBe("stopped");
   expect(agy.programs[0]?.isInterrupted).toBe(true);

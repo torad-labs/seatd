@@ -17,7 +17,7 @@ import type {
 const PIPE_ARGS = ["--print=", "--input-format", "stream-json", "--output-format", "stream-json"] as const;
 /** How `agy` starts an answer it is to plan. */
 const PLAN = "/plan ";
-/** Before the record of the error it ends with, which it writes beside the pipe (agy 1.6.3). */
+/** Before the record of the error it ends with, which it writes to its error output (agy 1.6.3). */
 const GAVE_UP = "AGY_ERROR: ";
 const EFFORT_REFUSED = /has no "[^"]*" effort/u;
 const UNKNOWN_CONVERSATION = /conversation "[^"]*" not found/u;
@@ -90,9 +90,14 @@ function stepLinesOf(update: JsonRecord | undefined): readonly AgyLine[] {
   return lines;
 }
 
-/** Whether a line `agy` wrote is one of its pipe's, and not words for a person. */
+/** Whether a line of `agy`'s output is one of its pipe's, and not words for a person. */
 function isPipeLine(line: string): boolean {
-  return line.startsWith("{") || line.startsWith(GAVE_UP);
+  return line.startsWith("{");
+}
+
+/** Whether a line of `agy`'s error output is the record of the error it ends with. */
+function isGiveUpLine(line: string): boolean {
+  return line.startsWith(GAVE_UP);
 }
 
 function agyLinesOf(line: string): readonly AgyLine[] {
@@ -164,6 +169,7 @@ export {
   agyLinesOf,
   hookRunOf,
   isEffortRefusal,
+  isGiveUpLine,
   isPipeLine,
   isUnknownConversation,
   messageLineOf,

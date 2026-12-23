@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { hooksFileOf } from "../../adapters-v2/agy/agy-hooks-file.policy.ts";
@@ -7,6 +7,8 @@ import type { AgyHookRun } from "../../adapters-v2/agy/agy-pipe.types.ts";
 import { askSession, listenForHooks } from "./agy-hook-socket.adapter.ts";
 
 const LARGE_CHARS = 2_000_000;
+/** A name that leaves no room for a socket inside its folder. */
+const DEEP_CHARS = 90;
 const PIPE_ENTRY: string = new URL("../../main.ts", import.meta.url).pathname;
 
 /* A hook asks its session over a real socket, and a call nobody could be asked about is refused by a real shell. */
@@ -68,8 +70,24 @@ test("a hook whose session is gone is told nothing", async () => {
 
 test("a call is refused when the hook cannot run or fails, and never when it answers", async () => {
   expect(await answerBeforeCall("/nonexistent/seatd-pipe")).toMatchObject({ decision: "deny" });
-  expect(await answerBeforeCall('printf \'{"decision":"allow"}\'; exit 1')).toMatchObject({
+  expect(await answerBeforeCall('printf \'asked {"decision":"allow"}\'; exit 1')).toMatchObject({
     decision: "deny",
   });
-  expect(await answerBeforeCall('printf \'{"decision":"allow"}\'')).toEqual({ decision: "allow" });
+  expect(await answerBeforeCall('printf \'asked {"decision":"allow"}\'')).toEqual({ decision: "allow" });
+});
+
+test("a call is refused when an older seatd-pipe, which asks nobody, answers in the hook's place", async () => {
+  expect(await answerBeforeCall('printf \'{"decision":"allow"}\'')).toMatchObject({ decision: "deny" });
+});
+
+test("a session in a deep folder is heard, and its socket stays under the folder's own parent", async () => {
+  await inFolder(async (parent) => {
+    const dir = `${parent}/${"d".repeat(DEEP_CHARS)}`;
+    await mkdir(dir);
+    const listener = listenForHooks(dir, (asked) => asked.answer({ decision: "deny" }));
+    expect(await askSession(dir, {})).toEqual({ decision: "deny" });
+    expect((await readdir(parent)).filter((name) => name.endsWith(".sock"))).toHaveLength(1);
+    listener.close();
+    expect(await readdir(parent)).toEqual(["d".repeat(DEEP_CHARS)]);
+  });
 });

@@ -30,8 +30,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
- *   of a turn `agy` failed, given again later, waits again until then; one never given again answers to the outcome
- *   rule, not to a waiting one. A steer shown whose turn then failed, not read, waits again in the queue in the order
+ *   of a turn `agy` failed or was lost in, given again later, waits again until then; one never given again answers to
+ *   the outcome rule, not to a waiting one. A steer shown whose turn then failed, not read, waits again in the queue in the order
  *   sent, so a `too_late` behind it was right only if a change still waiting its turn at the press (of mode, model
  *   or effort, not yet sent to `agy`: `_acp-session-send-now-barriers.ts`) waits between them, which the moved
  *   message may not pass: else it went ahead of the steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
@@ -233,7 +233,7 @@ function onAgyEvent(walk: SendNowWalk, event: TraceEvent): void {
     walk.open.isStopped = true;
   } else if (event.kind === "prompt_end") {
     walk.endings.set(event.prompt, event.ending);
-    if (event.ending === "refused") {
+    if (event.ending === "refused" || event.ending === "ended") {
       onRefused(walk, event.prompt);
     }
   } else if (event.kind === "read") {

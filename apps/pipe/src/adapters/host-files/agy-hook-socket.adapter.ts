@@ -1,4 +1,5 @@
 import { chmodSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 
@@ -44,13 +45,16 @@ function sendRest(connection: Bun.Socket<Peer>): void {
   }
 }
 
-/** The folder's own name is random, so nobody else can know the name of a socket kept outside it. */
+/**
+ * Beside the folder under a shorter name when a path inside it would be too long. Only a user's own runtime folder is
+ * that deep, macOS's: nobody else can enter it.
+ */
 function socketPathOf(dir: string): string {
   const inside = `${dir}/${SOCKET_NAME}`;
   if (new TextEncoder().encode(inside).byteLength <= LONGEST_PATH) {
     return inside;
   }
-  return `/tmp/seatd-${Bun.hash(dir).toString(NAME_RADIX)}.sock`;
+  return `${dirname(dir)}/${Bun.hash(dir).toString(NAME_RADIX)}.sock`;
 }
 
 interface HookSocket {

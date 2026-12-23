@@ -3,7 +3,8 @@ import { openCard } from "./acp-card-close.service.ts";
 import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
+import type { JsonRecord } from "./acp-json.types.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { type CanUseToolMcpMetadata, canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -30,6 +31,13 @@ import type { AgyNews } from "./agy-connection.types.ts";
  */
 
 type AgyAsk = Extract<AgyNews, { readonly kind: "ask" }>;
+
+/** A call as `agy` makes it, and what the permission rules read of it. */
+interface AskedCall {
+  readonly tool: string;
+  readonly input: JsonRecord;
+  readonly facts: CallFacts;
+}
 
 /** What `agy` reads as the result of a call it was not let run. */
 const REFUSED = "The user's settings do not allow this call, so it was not run.";
@@ -81,34 +89,34 @@ function verdictOf(state: AcpSessionState, facts: CallFacts): RuleVerdict | unde
   });
 }
 
-/** Whether the call goes only where its tool may go with nobody asked (`reachOf`). */
-function staysInReach(
-  state: AcpSessionState,
-  live: LiveSession,
-  asked: { readonly tool: string; readonly facts: CallFacts },
-): boolean {
-  const { tool, facts } = asked;
+/** Whether the call goes only where it may go with nobody asked (`reachOf`). */
+function staysInReach(state: AcpSessionState, live: LiveSession, asked: AskedCall): boolean {
+  const { facts } = asked;
   const { cwd, home, realPlaceOf } = state.deps;
-  const reach = reachOf(tool, { mode: state.permissionMode, conversation: live.agySessionId });
-  if (reach === "anywhere" || (isRead(tool) && facts.paths.length === 0)) {
+  const reach = reachOf(asked, { mode: state.permissionMode, conversation: live.agySessionId });
+  let kind: "read" | "edit" = "edit";
+  if (isRead(asked.tool)) {
+    kind = "read";
+  }
+  if (reach === "anywhere" || (kind === "read" && facts.paths.length === 0)) {
     return true;
   }
   const own = reach.own.map((folder) => `${home}/${folder}`);
-  if (isRead(tool)) {
+  if (kind === "read") {
     own.push(live.connection.images);
   }
   const folders = [...folderPlacesOf(own, realPlaceOf)];
   if (reach.isSessionOpen) {
     folders.push(...sessionPlacesOf(state));
   }
-  return isInsideFolders(facts, { cwd, folders, realPlaceOf });
+  return isInsideFolders(facts, { cwd, folders, realPlaceOf }, kind);
 }
 
 /** What is answered of the call with nobody asked. */
 function unpromptedOf(
   state: AcpSessionState,
   live: LiveSession,
-  asked: { readonly tool: string; readonly facts: CallFacts },
+  asked: AskedCall,
 ): "allow" | "reject" | undefined {
   if (staysInReach(state, live, asked)) {
     return "allow";
@@ -145,7 +153,11 @@ function handlePermissionRequest(state: AcpSessionState, live: LiveSession, ask:
   }
   const card = live.drawer.cardForCall(ask.call, "driver");
   const facts = callFactsOf(card.name, ask.call, card.mcpServerName);
-  const unprompted = unpromptedOf(state, live, { tool: stringField(ask.call, "name") ?? "", facts });
+  const unprompted = unpromptedOf(state, live, {
+    tool: stringField(ask.call, "name") ?? "",
+    input: recordField(ask.call, "rawInput") ?? {},
+    facts,
+  });
   // A shell permission mode cannot approve a place on Desktop's behalf.
   let rules: AcpSessionState["launchRules"];
   if (card.name === START_SESSION) {

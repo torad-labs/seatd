@@ -1,7 +1,7 @@
 import type { TurnUsage } from "../../acp/acp.types.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { AgentAnswer, AgyNews } from "../../acp/agy-connection.types.ts";
-import type { AgyAnswer, AgyCall, AgyEvent } from "./agy-pipe.types.ts";
+import type { AgyAnswer, AgyCall, AgyEvent, AgyMessageAnswer } from "./agy-pipe.types.ts";
 
 /* What the driver of `agy`'s pipe tells, as the session's drawer and its turns read it. */
 
@@ -77,8 +77,7 @@ function newsOf(event: AgyEvent): AgyNews {
   return { kind: "ask", id: call.id, call: callRecordOf(call), isSubagents: event.subagent !== undefined };
 }
 
-/** How the turn ended. */
-function answerOf(answer: AgyAnswer): AgentAnswer {
+function endingOf(answer: AgyAnswer): AgentAnswer {
   if (answer.kind === "done") {
     return { kind: "result", result: { stopReason: "end_turn", usage: usageRecordOf(answer.usage) } };
   }
@@ -89,6 +88,14 @@ function answerOf(answer: AgyAnswer): AgentAnswer {
     return { kind: "refused", message: answer.message, canRetry: answer.canRetry };
   }
   return { kind: "ended" };
+}
+
+/** How the turn the message went in ended. */
+function answerOf(answer: AgyMessageAnswer): AgentAnswer {
+  if (answer.isUngiven === true) {
+    return { ...endingOf(answer), isUngiven: true };
+  }
+  return endingOf(answer);
 }
 
 export { answerOf, newsOf };

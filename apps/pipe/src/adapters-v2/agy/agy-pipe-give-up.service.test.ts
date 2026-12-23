@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import { leftRunning, settled } from "./_agy-pipe-records.ts";
+import { leftRunning, over, settled } from "./_agy-pipe-records.ts";
 import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
 
 /*
@@ -58,10 +58,27 @@ test("a message agy had not read when it gave the turn up is left to whoever gav
   agy.give("hello");
   const second = agy.pipe.send({ text: "and this" });
   await giveUp(agy, true);
-  expect((await second).kind).toBe("failed");
+  expect(await second).toMatchObject({ kind: "failed", isUngiven: true });
   agy.give("go on");
   await settled();
   expect(agy.programs[1]?.said).toEqual(["go on"]);
+});
+
+test("a turn agy began itself and gave up says why, and a message that waited for it was never given", async () => {
+  const { agy, held } = await leftRunning();
+  await agy.say(over(2));
+  expect(held.reply).toEqual({ decision: "" });
+  await giveUp(agy, true);
+  expect(agy.words()).toContain(WHY);
+});
+
+test("a message sent as agy works on what it began itself is known not to be given when agy gives that up", async () => {
+  const { agy } = await leftRunning();
+  await agy.say(over(2));
+  const turn = agy.pipe.send({ text: "what is 2+2?" });
+  await giveUp(agy, true);
+  expect(await turn).toEqual({ kind: "failed", message: WHY, canRetry: true, isUngiven: true });
+  expect(agy.losses).toBe(0);
 });
 
 test("an agy that gives a turn up beside background work is lost, with the work it took with it", async () => {

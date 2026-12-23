@@ -81,6 +81,15 @@ test("all agy wrote is read before its end is told: the lines of its pipe, and i
   expect(words.toSorted()).toEqual(["agy: signed out", "not a line of the pipe"]);
 });
 
+test("what a server agy runs writes to its error output is never taken for a line of the pipe", async () => {
+  const { process, lines, words } = await agyThat(
+    `echo '{"event":"result"}' >&2; echo 'AGY_ERROR: {}'; exit 3`,
+  );
+  await process.exited;
+  expect(lines).toEqual([]);
+  expect(words.toSorted()).toEqual(["AGY_ERROR: {}", '{"event":"result"}']);
+});
+
 test("the end of agy is seen though a command it left running holds its output open", async () => {
   const { process: agy, lines } = await agyThat(`sleep 600 & echo "{\\"pid\\":$!}"; exit 0`);
   await agy.exited;

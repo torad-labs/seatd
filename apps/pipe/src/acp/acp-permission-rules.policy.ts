@@ -37,6 +37,8 @@ const DOT_PARTS = /(?:^|\/)\.\.?(?:\/|$)/u;
 const REGEX_SPECIAL = /[.+^$|()]/gu;
 const TRAILING_DOT = /\.$/u;
 const TRIPLE_UNDERSCORE = /_{3}/u;
+/** Where `agy` (the first), Claude and git find hooks and servers to run. */
+const RUN_FROM: ReadonlySet<string> = new Set([".agents", ".claude", ".git"]);
 /** `mcp`, a server and a tool. */
 const MCP_NAME_PARTS = 3;
 
@@ -257,10 +259,19 @@ function folderPlacesOf(
     });
 }
 
-/** Whether the call names a path, and every one is inside the folders, both as spelled and as it really is. */
-function isInsideFolders(facts: CallFacts, context: PathContext): boolean {
+/** Whether the path lies in a folder inside `folder` whose files run commands. */
+function isRunFrom(path: string, folder: string): boolean {
+  const parts = path.slice(folder.length).split("/");
+  return parts.some((part) => RUN_FROM.has(part.toLowerCase()));
+}
+
+/**
+ * Whether the call names a path, and every one is inside the folders, both as spelled and as it really is. An edit of
+ * a file that commands run from is never inside: it would run a command nobody was asked about.
+ */
+function isInsideFolders(facts: CallFacts, context: PathContext, kind: "read" | "edit"): boolean {
   return everyPathProven(pathViewsOf(facts, context), (path) =>
-    context.folders.some((folder) => isInside(path, folder)),
+    context.folders.some((folder) => isInside(path, folder) && !(kind === "edit" && isRunFrom(path, folder))),
   );
 }
 
@@ -297,9 +308,10 @@ function ruleVerdictOf(facts: CallFacts, context: VerdictContext): RuleVerdict |
   if (scope.allow.some((rule) => ruleAllows(rule, facts, views))) {
     return "allow";
   }
-  const isGrantedFolderCall =
-    READ_FAMILY.has(facts.tool) || (EDIT_FAMILY.has(facts.tool) && context.mode === "acceptEdits");
-  if (isGrantedFolderCall && isInsideFolders(facts, context)) {
+  const isRead = READ_FAMILY.has(facts.tool) && isInsideFolders(facts, context, "read");
+  const isAcceptedEdit =
+    context.mode === "acceptEdits" && EDIT_FAMILY.has(facts.tool) && isInsideFolders(facts, context, "edit");
+  if (isRead || isAcceptedEdit) {
     return "allow";
   }
   return undefined;

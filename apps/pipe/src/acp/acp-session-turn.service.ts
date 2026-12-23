@@ -167,17 +167,18 @@ async function executePromptTurn(
     if (sent === undefined) {
       return;
     }
-    let { answered } = sent;
+    let { answered, joined } = sent;
     hasStartedTurn = true;
     let answer = await turnAnswer(state);
     // A joined retry can be given again only if the dying agent's final records still leave it unread.
-    if (answer.kind === "ended" && sent.joined.length > 0 && state.live === currentLive) {
+    if (answer.kind === "ended" && joined.length > 0 && state.live === currentLive) {
       await state.wakeup?.reconcileNow();
     }
-    if (canReviveEndedPrompt(state, answer, { entry, pending, joined: sent.joined })) {
+    if (canReviveEndedPrompt(state, answer, { entry, pending, joined })) {
+      joined = joinUnreadSteers(state, { entry, joined });
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
-        joined: joinUnreadSteers(state, { entry, joined: sent.joined }),
+        joined,
         pending,
         saved,
         answered,
@@ -188,7 +189,10 @@ async function executePromptTurn(
         ({ live: currentLive, answered, answer } = retried);
       }
     }
-    answer = await recoverBackendDrop(state, currentLive, answer);
+    answer = await recoverBackendDrop(state, currentLive, {
+      answer,
+      opener: { entry, joined, answered },
+    });
     answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
     if (!state.isClosed) {
       hasFinishedTurn = true;
