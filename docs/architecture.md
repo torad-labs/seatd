@@ -160,13 +160,16 @@ Validation, authentication, permission, quota and cancellation failures never tr
 other text is drawn as it comes, also a reply that opens with the same sign. Other ACP servers keep their
 own behavior.
 
-`agy` can go on past the failure by itself, with a message that was waiting. The notice is then drawn as
-a message of its own, above that message and the reply to it. If that call is dropped too, the newer
-notice takes its place. Only what `agy` says or calls counts as going on: the transcript can show a read
-after the call made on it has failed, so a message read while a notice is held waits to be shown.
+`agy` can go on past the failure by itself, with a message that was waiting. The notice is then drawn
+above that message and the reply to it, at the end of what `agy` was saying when the call failed, if it
+was saying anything. If that call is dropped too, the newer notice takes its place. Only what `agy` says
+or calls counts as going on: the transcript can show a read after the call made on it has failed, so a
+message read while a notice is held waits to be shown.
 
-With all tools and permission requests settled, the translator waits 2, 4, 8, 16, 32 and 64 seconds
-before successive attempts. Each attempt sends a short continuation to the same ACP conversation.
+The translator waits 2, 4, 8, 16, 32 and 64 seconds before successive attempts. Each attempt sends a
+short continuation to the same ACP conversation, and is made only with every tool call and permission
+request settled: one still open once the wait is over ends the turn. The wait comes first because the
+transcript can say that a command went to the background after the call made on it has failed.
 The original input, tool results and Desktop turn stay in place. Text `agy` streamed before the
 failure stays a message of its own, and the turn's reply is what it says after going on. A message
 sent during a wait joins the turn with the next attempt. Desktop sees one result and the session stays

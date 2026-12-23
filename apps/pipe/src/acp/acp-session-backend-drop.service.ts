@@ -33,12 +33,23 @@ async function waitForRetry(state: AcpSessionState, turn: Turn, delay: number): 
   }
 }
 
-function canContinue(state: AcpSessionState, live: LiveSession): boolean {
+/** The turn is still open on the `agy` that held it, which can be asked to go on. */
+function isStillOpen(state: AcpSessionState, live: LiveSession): boolean {
   return (
     state.live === live &&
     state.pendingDeadConnection === undefined &&
     state.isTurnRunning &&
-    !state.steer.isPlannerCancelled &&
+    !state.steer.isPlannerCancelled
+  );
+}
+
+/**
+ * No card waits on the person and no call on its answer: `agy` is never asked to go on past one, as it may make the
+ * call again. Asked once the wait is over, not before: `agy`'s transcript can say that a command went to the
+ * background after the call made on it was dropped.
+ */
+function isSettled(state: AcpSessionState, live: LiveSession): boolean {
+  return (
     state.pendingPermissions.size === 0 &&
     state.steer.openForegroundTools.size === 0 &&
     !live.drawer.hasUnansweredTools()
@@ -92,18 +103,20 @@ async function recoverBackendDrop(
   }
   const text = turn.drop.trim();
   if (!isFinish(answer)) {
-    drawDrop(state);
+    drawDrop(state, live);
     return answer;
   }
   if (turn.isStopped) {
     return stopped(turn);
   }
   const failed = (): AcpAnswer => {
-    drawDrop(state);
-    return { ...answer, backendError: text };
+    // A newer notice may have taken the place of the one the wait began on: the result says the one that is shown.
+    const backendError = turn.drop?.trim() ?? text;
+    drawDrop(state, live);
+    return { ...answer, backendError };
   };
   const delay = attempt?.delay ?? FIRST_DELAY_MS;
-  if (delay > MAX_DELAY_MS || !canContinue(state, live)) {
+  if (delay > MAX_DELAY_MS || !isStillOpen(state, live)) {
     return failed();
   }
   state.deps.log(`seatd-pipe: agy's backend dropped the turn (${text}); asking agy to go on in ${delay} ms`);
@@ -114,7 +127,7 @@ async function recoverBackendDrop(
   if (state.isClosed) {
     return answer;
   }
-  if (!canContinue(state, live)) {
+  if (!(isStillOpen(state, live) && isSettled(state, live))) {
     return failed();
   }
   turn.drop = undefined;

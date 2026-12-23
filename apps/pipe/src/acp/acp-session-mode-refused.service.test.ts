@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { letSessionRun, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
-import { emitText } from "./_acp-end-turn-helpers.ts";
+import { assistantTexts, emitText } from "./_acp-end-turn-helpers.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -114,11 +114,13 @@ test("a message begun on an agy that then refuses the mode chosen as it opened r
   expect(results).toEqual([["begun", false]]);
 });
 
+const DROP = "\n⚠ UNAVAILABLE (code 503): no backend\n";
+
 test("a turn waiting to go on past a backend drop ends when its agy refuses the mode, and never goes on in the old one", async () => {
   const clock = manualPipeTimer();
   const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
   const { agy, refusal, answered, harness, stdin, running } = scene;
-  emitText(agy, "\n⚠ UNAVAILABLE (code 503): no backend\n");
+  emitText(agy, DROP);
   answered.resolve(FINISHED);
   await waitUntil(() => clock.pending() > 0, "the wait");
   refusal.resolve();
@@ -127,6 +129,21 @@ test("a turn waiting to go on past a backend drop ends when its agy refuses the 
   expect(agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
   const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
   expect(results).toEqual([["begun", true]]);
+  expect(assistantTexts(harness.emitted)).toEqual([DROP]);
+  stdin.end();
+  await running;
+});
+
+test("the notice of a dropped call is shown though its agy is closed for refusing the mode before it answers", async () => {
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: manualPipeTimer() });
+  const { agy, refusal, harness, stdin, running } = scene;
+  emitText(agy, DROP);
+  await letSessionRun();
+  refusal.resolve();
+  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
+  const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
+  expect(results).toEqual([["begun", true]]);
+  expect(assistantTexts(harness.emitted)).toEqual([DROP]);
   stdin.end();
   await running;
 });

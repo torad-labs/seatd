@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
-import { DONE, DROP, FIRST_DELAY, startSession } from "./_acp-backend-drop-scene.ts";
+import { DONE, DROP, FIRST_DELAY, type Scene, startSession } from "./_acp-backend-drop-scene.ts";
 import { assistantTexts, emitText, replayUuids } from "./_acp-end-turn-helpers.ts";
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { askPermission } from "./_acp-interaction-scene.ts";
 import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import type { WakeupTranscriptStep } from "./acp.types.ts";
 
 test("a terminal agy 404 resumes in the same conversation without replay or a second Desktop turn", async () => {
   const scene = await startSession();
@@ -30,6 +32,15 @@ test("a terminal agy 404 resumes in the same conversation without replay or a se
   expect(harness.transcriptLines.join("")).not.toContain("NOT_FOUND");
 });
 
+/** The step `agy` records as it is told to end. */
+const CANCELLED_STEP: WakeupTranscriptStep = {
+  kind: "planner",
+  isCancelled: true,
+  thinking: "",
+  content: "",
+  toolCalls: [],
+  usage: undefined,
+};
 const UNAVAILABLE = "\n⚠ UNAVAILABLE (code 503): backend unavailable\n";
 const RETRIES = 6;
 const TWO_MINUTES = 120_000;
@@ -137,20 +148,70 @@ test("agy goes on past a notice by itself: both are kept; another ACP server's o
   expect(assistantTexts(other.harness.emitted)).toEqual([DROP]);
 });
 
-test("a cancelled native answer never retries and an unsettled call is never repeated", async () => {
-  const cancelled = await startSession();
-  await cancelled.finish(DROP, { kind: "result", result: { stopReason: "cancelled" } });
-  expect(cancelled.clock.pending()).toBe(0);
-  await cancelled.close();
-  expect(cancelled.results()[0]?.stop_reason).toBe("cancelled");
+test("a cancelled native answer never retries", async () => {
+  const scene = await startSession();
+  await scene.finish(DROP, { kind: "result", result: { stopReason: "cancelled" } });
+  expect(scene.clock.pending()).toBe(0);
+  await scene.close();
+  expect(scene.results()[0]?.stop_reason).toBe("cancelled");
+});
 
-  const busy = await startSession();
-  busy.agy.emit(updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "tool", title: "run_command" }));
-  await waitUntil(() => JSON.stringify(busy.harness.emitted).includes("tool_use"));
-  await busy.finish(DROP);
-  expect(busy.clock.pending()).toBe(0);
-  await busy.close();
-  expect(busy.results()[0]?.is_error).toBe(true);
+const ASK = 7;
+
+/** `agy` calls a command, and its backend drops the call that would have gone on from it. */
+async function droppedAfterCommand(): Promise<Scene> {
+  const scene = await startSession();
+  scene.agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call",
+      toolCallId: "tool",
+      name: "run_command",
+      title: "make lint",
+      kind: "execute",
+    }),
+  );
+  await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("tool_use"));
+  await scene.finish(DROP);
+  return scene;
+}
+
+test("a call still unanswered when the wait is over ends the turn, and is never repeated", async () => {
+  const scene = await droppedAfterCommand();
+  expect(scene.results()).toEqual([]);
+  scene.clock.advance(FIRST_DELAY);
+  await waitUntil(() => scene.results().length === 1);
+  await scene.close();
+  expect(scene.results()[0]?.is_error).toBe(true);
+  expect(promptsOf(scene.agy)).toHaveLength(1);
+});
+
+test("a card still open when the wait is over ends the turn, and agy is not asked to go on past it", async () => {
+  const scene = await startSession();
+  askPermission(scene.agy, ASK, "edit");
+  await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("can_use_tool"));
+  await scene.finish(DROP);
+  scene.clock.advance(FIRST_DELAY);
+  await waitUntil(() => scene.results().length + promptsOf(scene.agy).length > 1);
+  await scene.close();
+  expect(promptsOf(scene.agy)).toHaveLength(1);
+  expect(scene.results()[0]?.is_error).toBe(true);
+});
+
+test("a command agy's transcript shows in the background only after the drop does not keep the turn from going on", async () => {
+  const scene = await droppedAfterCommand();
+  scene.wakeup.emit({
+    kind: "tool_result",
+    status: "RUNNING",
+    content: "Tool is running as a background task with task id: agy-sess-1/task-3",
+    backgroundTaskId: "agy-sess-1/task-3",
+    backgroundDescription: "make lint",
+  });
+  scene.clock.advance(FIRST_DELAY);
+  await waitUntil(() => scene.answers.length + scene.results().length > 1);
+  expect(scene.results()).toEqual([]);
+  await scene.finish("Lint runs in the background.");
+  await scene.close();
+  expect(scene.results().map((line) => line.is_error)).toEqual([false]);
 });
 
 test("a stream reset can recover, but Stop while continuing wins over a second normal answer", async () => {
@@ -180,4 +241,31 @@ test("a lost connection retires a pending retry without replaying the original p
   expect(promptsOf(scene.agy)).toHaveLength(1);
   expect(scene.results()[0]?.is_error).toBe(true);
   expect(scene.results()[0]?.result).toContain("NOT_FOUND");
+});
+
+test("a turn that ends on a newer notice says that one in its result, as it shows it", async () => {
+  const scene = await startSession();
+  await scene.finish(DROP);
+  emitText(scene.agy, UNAVAILABLE);
+  await Bun.sleep(0);
+  scene.agy.closeIncoming();
+  await waitUntil(() => scene.results().length > 0);
+  await scene.close();
+  expect(assistantTexts(scene.harness.emitted)).toEqual([UNAVAILABLE]);
+  expect(scene.results()[0]?.result).toBe(UNAVAILABLE.trim());
+});
+
+test.each([
+  { end: "gone", seen: (scene: Scene): void => scene.agy.closeIncoming() },
+  { end: "told to end", seen: (scene: Scene): void => scene.wakeup.emit(CANCELLED_STEP) },
+])("agy $end as its call is dropped is not waited for, nor asked to go on", async ({ seen }) => {
+  const scene = await startSession();
+  emitText(scene.agy, DROP);
+  seen(scene);
+  scene.answers[0]?.resolve(DONE);
+  // The clock never moves: a wait begun now would never be over.
+  await waitUntil(() => scene.results().length > 0);
+  await scene.close();
+  expect(scene.results()[0]?.is_error).toBe(true);
+  expect(promptsOf(scene.agy)).toHaveLength(1);
 });
