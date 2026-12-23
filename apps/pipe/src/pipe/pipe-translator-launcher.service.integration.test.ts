@@ -17,7 +17,7 @@ import { SCOPE, until } from "./_pipe-scene.ts";
 import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
- * What a launcher says to the translators it starts (`acp/acp-launcher-identity.policy.ts`). An ACP translator is
+ * What a launcher says to the translators it starts (`acp/acp-launcher-identity.policy.ts`). An `agy` translator is
  * told which process the launcher is, among its own flags, so that it can tell the launcher's death from its own
  * parent's and so that what it may take over is said by the launcher and not by an inherited environment. At a clear
  * the fresh translator is told the conversation it is begun in place of, and nobody else ever is: not the program a
@@ -26,7 +26,7 @@ import { acceptSwitch } from "./_pipe-switch-scene.ts";
  */
 
 const LAUNCHER = { pid: 4141, start: "9000001" };
-const LAUNCHER_FLAG = "--acp-launcher=4141.9000001";
+const LAUNCHER_FLAG = "--agy-launcher=4141.9000001";
 const SECOND = 2;
 const THIRD = 3;
 
@@ -36,7 +36,7 @@ function saidTo(started: FakeProcess | undefined): {
   readonly after: string | undefined;
 } {
   const argv = started?.argv ?? [];
-  const flags = argv.filter((arg) => arg.startsWith("--acp-launcher") || arg.startsWith("--acp-succeeds"));
+  const flags = argv.filter((arg) => arg.startsWith("--agy-launcher") || arg.startsWith("--agy-succeeds"));
   const [firstFlag] = flags;
   let after: string | undefined;
   if (firstFlag !== undefined) {
@@ -45,11 +45,11 @@ function saidTo(started: FakeProcess | undefined): {
   return { flags, after };
 }
 
-test("an ACP translator is told its launcher right after its mode flag, and at a clear the conversation it succeeds; plain Claude is told nothing", async () => {
+test("an `agy` translator is told its launcher right after its mode flag, and at a clear the conversation it succeeds; plain Claude is told nothing", async () => {
   await onSession(
     launchArgsOn(GEMINI),
     async ({ host, running, first }) => {
-      expect(saidTo(first)).toEqual({ flags: [LAUNCHER_FLAG], after: "--acp" });
+      expect(saidTo(first)).toEqual({ flags: [LAUNCHER_FLAG], after: "--agy" });
       first?.say(initOf(OLD_ID, GEMINI));
 
       host.send(`${typed("/clear")}\n`);
@@ -57,14 +57,14 @@ test("an ACP translator is told its launcher right after its mode flag, and at a
       await until(() => host.started.length === SECOND, "a fresh program for the same model");
       const [, fresh] = host.started;
       expect(saidTo(fresh)).toEqual({
-        flags: [LAUNCHER_FLAG, `--acp-succeeds=${OLD_ID}`],
-        after: "--acp",
+        flags: [LAUNCHER_FLAG, `--agy-succeeds=${OLD_ID}`],
+        after: "--agy",
       });
       // The stood-in program's own arguments are as they were: what the launcher says is the translator's alone.
       const argv = fresh?.argv ?? [];
       const standIn = argv.findIndex((arg) => arg.startsWith("--stands-in-for"));
       expect(argv.indexOf(LAUNCHER_FLAG)).toBeLessThan(standIn);
-      expect(argv.slice(standIn).filter((arg) => arg.startsWith("--acp-"))).toEqual([]);
+      expect(argv.slice(standIn).filter((arg) => arg.startsWith("--agy-"))).toEqual([]);
 
       fresh?.say(initOf(freshIdOf(fresh) ?? "", GEMINI));
       host.send(`${SET_FABLE}\n`);
@@ -90,9 +90,9 @@ test("the program a failed clear rolls back to resumes its conversation and is t
       await answerDrain(first);
       await until(() => host.started.length === THIRD, "rolled back");
       const [, failed, rolledBack] = host.started;
-      expect(saidTo(failed).flags).toEqual([LAUNCHER_FLAG, `--acp-succeeds=${OLD_ID}`]);
+      expect(saidTo(failed).flags).toEqual([LAUNCHER_FLAG, `--agy-succeeds=${OLD_ID}`]);
       expect(rolledBack?.argv).toContain(`--resume=${OLD_ID}`);
-      expect(saidTo(rolledBack)).toEqual({ flags: [LAUNCHER_FLAG], after: "--acp" });
+      expect(saidTo(rolledBack)).toEqual({ flags: [LAUNCHER_FLAG], after: "--agy" });
       rolledBack?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     },

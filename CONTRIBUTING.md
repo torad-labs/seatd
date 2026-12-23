@@ -22,7 +22,7 @@ Layout at a glance:
 apps/
   feature-daemon/    the daemon: the socket, every verb and every feature
   cli/               seat, seatd, seatd-attach and seatd-send
-  pipe/              seatd-pipe: the Claude Desktop launcher and its ACP and Codex translators
+  pipe/              seatd-pipe: the Claude Desktop launcher and its agy and Codex translators
   terminal-holder/   keeps seats' terminals alive across daemon restarts
   web/               the optional browser gateway and frontend
 packages/
@@ -218,7 +218,7 @@ renames, global types, configuration, tooling or no identifiable unit
 tests keep the whole pre-review gate, including the CI shard check.
 No native build, browser or system services are needed.
 
-Selected ACP models use 50 orderings per generated property at a fixed
+Selected session models use 50 orderings per generated property at a fixed
 seed alongside their pinned cases. Linux CI still runs the entire quick
 unit pass and both platforms run the full checks, including the normal
 generated draws. Any required deep sweep runs separately.
@@ -492,7 +492,7 @@ name both: a pass with one named says nothing of the other, and a
 
 ### The session model
 
-`seatd-pipe`'s ACP translator has three generated checks in `apps/pipe/src/acp`.
+`seatd-pipe`'s `agy` translator has three generated checks in `apps/pipe/src/acp`.
 
 - `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
   steering on as in production, through random orderings of what Desktop and
@@ -557,9 +557,9 @@ name both: a pass with one named says nothing of the other, and a
 - `acp-session-model-checks.service.test.ts` tests the checker alone: for each
   invariant, a hand-built trace that breaks it and nothing else, and for the
   exceptions, that each excuses only the request or message it concerns.
-- `acp-agent-surface.service.test.ts` sends each message an ACP agent can send
-  once. Its table (`_acp-agent-surface-table.ts`) says what must happen to that
-  message: forwarded, answered, refused, or dropped with a verdict.
+- `acp-agent-surface.service.test.ts` sends the translator each kind of news its `agy` driver can give
+  once. Its table (`_acp-agent-surface-table.ts`) says what must happen to it:
+  forwarded, answered, refused, or dropped with a verdict.
 
 **Replaying a failure.** fast-check shrinks a failing run to its shortest
 sequence, and the failure ends with the command that replays it:
@@ -761,7 +761,7 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
 - Fill in the pull request template and link the issue it closes.
 - Aim for under ten minutes from code written to merge. Count from the
   first candidate, including corrections, not just the last push. Start
-  pre-review and any required ACP sweep as separate jobs while pushing
+  pre-review and any required session model sweep as separate jobs while pushing
   the clean commit and opening the PR. Don't join those jobs: start the
   independent review on the passing pre-review SHA immediately. Request
   blockers together and review corrections as a delta on a checked SHA.

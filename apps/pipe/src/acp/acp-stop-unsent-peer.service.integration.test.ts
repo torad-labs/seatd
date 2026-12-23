@@ -3,7 +3,7 @@ import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -26,7 +26,7 @@ function deliveredReceiptOf(id: string): JsonRecord {
 }
 
 test("a message a Stop reached while a peer's message waited is not steered into the peer's turn, and is stopped", async () => {
-  const peerTurn = Promise.withResolvers<AcpAnswer>();
+  const peerTurn = Promise.withResolvers<AgentAnswer>();
   const busy = Promise.withResolvers<void>();
   const written = Promise.withResolvers<void>();
   const world = await startPeerSession(process.pid, {
@@ -43,7 +43,7 @@ test("a message a Stop reached while a peer's message waited is not steered into
   const sender = await receivePeerReceipt(world.root);
   const prompts = (): readonly string[] =>
     world.agy.calls
-      .filter((call) => call.method === "session/prompt")
+      .filter((call) => call.method === "prompt")
       .map((call) => JSON.stringify(call.params.prompt));
   const resultOf = (uuid: string): string | undefined =>
     world.harness.emitted

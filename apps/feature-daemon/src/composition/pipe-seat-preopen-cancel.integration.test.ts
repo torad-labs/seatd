@@ -2,18 +2,17 @@ import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
   parsedRecord,
-  ROSTER_RESULT,
 } from "../../../pipe/src/acp/_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "../../../pipe/src/acp/_acp-fake-connection.ts";
 import { promptCalls } from "../../../pipe/src/acp/_acp-steer-scene.ts";
 import { waitUntil } from "../../../pipe/src/acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, TranscriptStore } from "../../../pipe/src/acp/acp.types.ts";
+import type { AgentAnswer, JsonRecord, TranscriptStore } from "../../../pipe/src/acp/acp.types.ts";
 import { recordField, stringField } from "../../../pipe/src/acp/acp-json.policy.ts";
-import { runAcpSession } from "../../../pipe/src/acp/acp-session.service.ts";
+import { runAgyDesktop } from "../../../pipe/src/stream-v2/pipe-agy-desktop.service.ts";
 import {
   launcherAsks,
   launcherWrote,
@@ -41,7 +40,7 @@ function recordOf(line: string): JsonRecord {
 interface OpeningBridge {
   readonly agy: ReturnType<typeof createFakeAgy>;
   readonly stdin: ReturnType<typeof createLineStream>;
-  readonly opening: PromiseWithResolvers<AcpAnswer>;
+  readonly opening: PromiseWithResolvers<AgentAnswer>;
   readonly allowAppend: PromiseWithResolvers<void>;
   readonly harness: ReturnType<typeof createSessionHarness>;
   readonly running: Promise<void>;
@@ -62,9 +61,9 @@ interface Withdrawal {
 
 function openBridge(rig: Rig, isInitializedFirst: boolean): OpeningBridge {
   const allowAppend = Promise.withResolvers<void>();
-  const opening = Promise.withResolvers<AcpAnswer>();
+  const opening = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return opening.promise;
     }
     return { kind: "result", result: { stopReason: "end_turn" } };
@@ -86,7 +85,7 @@ function openBridge(rig: Rig, isInitializedFirst: boolean): OpeningBridge {
       };
     },
   };
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAgyDesktop(deps, stdin.iterable);
   if (isInitializedFirst) {
     stdin.push(controlLine(INIT, { subtype: "initialize" }));
   }
@@ -118,13 +117,13 @@ async function withdrawBeforeOpen(rig: Rig, intent: "cancel" | "now"): Promise<W
   rig.again.next.clock.advance(TICK_MS);
   const first = launcherAsks(rig, TARGET);
   if (isInitializedFirst) {
-    await waitUntil(() => bridge.agy.calls.some((call) => call.method === "session/new"));
+    await waitUntil(() => bridge.agy.calls.some((call) => call.method === "open"));
   }
   inbox.queue.receive(message(MESSAGE_ID, WORDS, "app"), caller);
   const written = await launcherWrote(rig, first, TARGET);
   const original = recordOf(written.line);
   bridge.stdin.push(original);
-  await waitUntil(() => bridge.agy.calls.some((call) => call.method === "session/new"));
+  await waitUntil(() => bridge.agy.calls.some((call) => call.method === "open"));
   await inbox.settle();
   inbox.queue.receive({ kind: intent, id: MESSAGE_ID }, actor);
   const cancel = await launcherWrote(rig, written.next, TARGET);

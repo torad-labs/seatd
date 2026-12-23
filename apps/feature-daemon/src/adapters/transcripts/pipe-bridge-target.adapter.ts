@@ -13,7 +13,7 @@ import { isStampedStart, isStreamJsonRecord } from "./process-reads.policy.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
 /*
- * Joins one verified `seatd-pipe` bridge process (`--acp` or `--codex`) from `<recordsDir>/<pid>.json` so
+ * Joins one verified `seatd-pipe` bridge process (`--agy` or `--codex`) from `<recordsDir>/<pid>.json` so
  * peer messages can ride `pipeTurn` with verified peer-origin receipts. Requires a record whose route is the pipe
  * input (`peerRouteOf`): the bridge's own, whether or not it names the peer socket it serves for other senders, or
  * a socketless one a program drives over stream-json (Claude Desktop's or the SDK's), so booting or incompatible

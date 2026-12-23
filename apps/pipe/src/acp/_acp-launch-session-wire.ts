@@ -1,13 +1,8 @@
-import {
-  controlLine,
-  type createLineStream,
-  type FakeAgy,
-  findControlReply,
-  type SessionHarness,
-} from "./_acp-fake.ts";
+import { controlLine, type createLineStream, findControlReply, type SessionHarness } from "./_acp-fake.ts";
+import type { FakeAgy } from "./_acp-fake-connection.ts";
 import type { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -16,7 +11,7 @@ import { wireObject } from "./acp-json.policy.ts";
  */
 
 /** The turns `agy` holds open, oldest first: each prompt it is sent begins one. */
-type Turns = PromiseWithResolvers<AcpAnswer>[];
+type Turns = PromiseWithResolvers<AgentAnswer>[];
 
 /** One session's wire: Desktop's side of it, and the turns and transcript `agy` answers it with. */
 interface Wire {
@@ -63,7 +58,7 @@ function interruptOver(wire: Wire): () => Promise<void> {
   return async (): Promise<void> => {
     const ended = resultsIn(wire.harness.emitted);
     wire.stdin.push(controlLine(`interrupt-${ended}`, { subtype: "interrupt" }));
-    await waitUntil(() => wire.agy.calls.some((call) => call.method === "session/cancel"), "the cancel");
+    await waitUntil(() => wire.agy.calls.some((call) => call.method === "stop"), "the cancel");
     wire.turns.at(-1)?.resolve({ kind: "result", result: { stopReason: "cancelled" } });
     await waitUntil(() => resultsIn(wire.harness.emitted) > ended, "the interrupted turn's end");
   };

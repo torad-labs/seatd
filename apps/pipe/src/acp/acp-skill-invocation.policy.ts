@@ -61,22 +61,16 @@ function promptOf(command: AgyCommand, args: string, body: string): string {
 }
 
 /**
- * The prompt text a typed `/name args` becomes, or `undefined` when it names no discovered skill or command
- * that `agy` lacks (one whose name is in `nativeNames`), or its body could not be read at discovery.
+ * The prompt text a typed `/name args` becomes, or `undefined` when it names no discovered skill or command, or its
+ * body could not be read at discovery.
  */
-function skillPromptOf(
-  text: string,
-  options: {
-    readonly commands: readonly AgyCommand[];
-    readonly nativeNames: ReadonlySet<string>;
-  },
-): string | undefined {
+function skillPromptOf(text: string, commands: readonly AgyCommand[]): string | undefined {
   const match = INVOCATION.exec(text.trim());
   const name = match?.groups?.name;
-  if (name === undefined || options.nativeNames.has(name) || RESERVED_NAMES.has(name)) {
+  if (name === undefined || RESERVED_NAMES.has(name)) {
     return undefined;
   }
-  const command = options.commands.find((entry) => entry.name === name);
+  const command = commands.find((entry) => entry.name === name);
   if (command === undefined) {
     return undefined;
   }
@@ -97,13 +91,10 @@ function skillPromptOf(
  */
 function expandedContentOf(
   content: JsonValue | undefined,
-  options: {
-    readonly commands: readonly AgyCommand[];
-    readonly nativeNames: ReadonlySet<string>;
-  },
+  commands: readonly AgyCommand[],
 ): JsonValue | undefined {
   if (typeof content === "string") {
-    return skillPromptOf(content, options) ?? content;
+    return skillPromptOf(content, commands) ?? content;
   }
   if (!Array.isArray(content)) {
     return content;
@@ -113,7 +104,7 @@ function expandedContentOf(
   if (!isJsonRecord(block)) {
     return content;
   }
-  const expanded = skillPromptOf(stringField(block, "text") ?? "", options);
+  const expanded = skillPromptOf(stringField(block, "text") ?? "", commands);
   if (expanded === undefined) {
     return content;
   }
@@ -122,15 +113,4 @@ function expandedContentOf(
   return blocks;
 }
 
-/** Whether `content` contains a typed `/name` matching a discovered local skill or command (ignoring native names). */
-function hasExpandableSkillInvocation(
-  content: JsonValue | undefined,
-  commands: readonly AgyCommand[],
-): boolean {
-  if (commands.length === 0) {
-    return false;
-  }
-  return expandedContentOf(content, { commands, nativeNames: new Set() }) !== content;
-}
-
-export { expandedContentOf, hasExpandableSkillInvocation, skillPromptOf };
+export { expandedContentOf, skillPromptOf };

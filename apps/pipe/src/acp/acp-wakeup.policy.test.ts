@@ -9,7 +9,7 @@ import {
 
 /*
  * Behavior tests for pure reactive wakeup parsing (`agy` `transcript.jsonl`), JSON-encoded transcript arg
- * normalization, and ACP `usage_update` parsing.
+ * normalization, and `usage_update` parsing.
  */
 
 const SAMPLE_INPUT_TOKENS = 5151;
@@ -86,7 +86,7 @@ test("parses reactive [Message] wakeups, PLANNER_RESPONSE steps, and GENERIC res
       sender: "sess/task-1235",
       taskId: "sess/task-1235",
       status: "completed",
-      summary: 'Task id "sess/task-1235" finished with result: Command exited with code 0. </SYSTEM_MESSAGE>',
+      summary: 'Task id "sess/task-1235" finished with result: Command exited with code 0.',
     },
     {
       kind: "planner",

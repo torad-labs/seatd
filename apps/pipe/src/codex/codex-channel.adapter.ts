@@ -1,4 +1,4 @@
-import type { AcpAnswer, AcpConnection, JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import {
   type CodexChannel,
   type CodexChannelEdges,
@@ -7,10 +7,11 @@ import {
   startDrains,
   writeChannelJson,
 } from "./codex-channel-io.adapter.ts";
+import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 
 /*
  * Stdio JSON-RPC subprocess channel for `seatd-pipe --codex`: bounds every request and adapts requests,
- * notifications and responses to `AcpConnection`.
+ * notifications and responses to `CodexRpc`.
  */
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
@@ -18,13 +19,13 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 function requestChannel(
   channel: CodexChannel,
   request: { readonly method: string; readonly params: JsonRecord },
-): Promise<AcpAnswer> {
+): Promise<CodexAnswer> {
   if (channel.isEnded) {
     return Promise.resolve({ kind: "ended" });
   }
   const id = channel.nextId;
   channel.nextId += 1;
-  const deferred = Promise.withResolvers<AcpAnswer>();
+  const deferred = Promise.withResolvers<CodexAnswer>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (channel.requestTimeoutMs > 0) {
     timer = setTimeout(() => {
@@ -53,9 +54,9 @@ function requestChannel(
   return deferred.promise;
 }
 
-function connectionOfChannel(channel: CodexChannel): AcpConnection {
+function connectionOfChannel(channel: CodexChannel): CodexRpc {
   return {
-    request: (method: string, params: JsonRecord): Promise<AcpAnswer> =>
+    request: (method: string, params: JsonRecord): Promise<CodexAnswer> =>
       requestChannel(channel, { method, params }),
     post: (method: string, params: JsonRecord): number | undefined => {
       const id = channel.nextId;
@@ -96,7 +97,7 @@ function connectionOfChannel(channel: CodexChannel): AcpConnection {
   };
 }
 
-function createCodexChannel(edges: CodexChannelEdges): AcpConnection {
+function createCodexChannel(edges: CodexChannelEdges): CodexRpc {
   const channel: CodexChannel = {
     edges,
     encoder: new TextEncoder(),

@@ -11,10 +11,10 @@ import {
   controlLine,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import type { FakeAgy } from "./_acp-fake-connection.ts";
 import type { FakeContextOptions } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -27,9 +27,10 @@ import {
   wireObject,
 } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { DiscoveredSkills } from "./acp-skills.types.ts";
 
 /*
- * Behavior tests for `get_context_usage` on `seatd-pipe --acp`: the total is the context size `agy` reports, never a
+ * Behavior tests for `get_context_usage` on `seatd-pipe --agy`: the total is the context size `agy` reports, never a
  * turn's summed spend; the rows are Claude Code's, split from the conversation's measured baseline, and always add up
  * to that total and, with the buffer and free space, to the window.
  */
@@ -40,11 +41,14 @@ const TRUNCATED_INPUT_CHARS = 4118;
 const PROMPT = "Reply with exactly: OK";
 const PROMPT_TOKENS = 5;
 const TOOL_BYTES = 1900;
-const EMPTY_TOOL_BYTES = 39;
 const TOOL_TOKENS = 1000;
 const STALE_BYTES = 5000;
-/** The one tool the loopback serves agy for `ccd_turn`: 1,900 bytes as served, so 1,000 tokens at 1.9 a token. */
-const SERVED_TOOL = { name: "update_plan", description: "x".repeat(TOOL_BYTES - EMPTY_TOOL_BYTES) };
+/** The one tool of `ccd_turn`, which the brief writes out: 1,900 bytes as served, so 1,000 tokens at 1.9 a token. */
+const BARE_TOOL = { name: "update_plan", description: "", _meta: { "anthropic/alwaysLoad": true } };
+const SERVED_TOOL: JsonRecord = {
+  ...BARE_TOOL,
+  description: "x".repeat(TOOL_BYTES - JSON.stringify(BARE_TOOL).length),
+};
 const RULE_TEXT = "Use Bun. ".repeat(60);
 const KEPT_BASELINE = 895;
 /** The fake clock starts at 1,700,000,000,000 ms and steps 100 ms a read: a catalog folder written after the open. */
@@ -67,19 +71,25 @@ const FULL_CONTEXT: FakeContextOptions = {
   agyRuleFiles: [{ path: "/workspace/project/AGENTS.md", type: "Project", text: RULE_TEXT }],
 };
 
+/** One skill the person can type. */
+function discoverSkills(): Promise<DiscoveredSkills> {
+  const commands = [{ name: "review", description: "Review the change in front of you", hint: "" }];
+  return Promise.resolve({ commands, skillNames: ["review"] });
+}
+
 async function contextAfterOneTurn(
   context: FakeContextOptions,
   request: JsonRecord = { subtype: "get_context_usage" },
-  agy = turnAgy(),
 ): Promise<{
   readonly harness: SessionHarness;
   readonly agy: FakeAgy;
   readonly answer: JsonRecord | undefined;
   readonly baselineBeforeQuery: number | undefined;
 }> {
+  const agy = turnAgy();
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy, ...context });
   const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
+  const running = runAcpSession({ ...harness.deps, discoverSkills }, stdin.iterable);
   stdin.push(
     controlLine("init-1", {
       subtype: "initialize",
@@ -174,34 +184,6 @@ test("the rows split the measured baseline by estimate and add up to the total a
   expect(answer?.autoCompactThreshold).toBe(COMPACT_AT);
 });
 
-const SPLIT: JsonRecord = { inputTokens: SUMMED_INPUT, outputTokens: SUMMED_OUTPUT };
-const TOTAL: number = SUMMED_INPUT + SUMMED_OUTPUT;
-
-test.each([
-  ["no breakdown", { totalTokens: TOTAL }],
-  ["overlapping counters", { ...SPLIT, totalTokens: TOTAL, cachedReadTokens: SUMMED_CACHE_READ }],
-] as const)("the provider's prompt total is preserved with %s", async (_what, usage) => {
-  const { harness } = await contextAfterOneTurn({}, undefined, turnAgy(usage));
-  const result = harness.emitted.find((line) => line.type === "result");
-  expect(stringField(result, "seatd_usage_source")).toBe("acp-prompt");
-  expect(numberField(result, "seatd_usage_tokens")).toBe(TOTAL);
-  expect(numberField(result, "seatd_context_tokens")).toBe(CONTEXT_USED);
-});
-
-test.each([
-  ["missing output", { inputTokens: SUMMED_INPUT }],
-  ["malformed cache writes", { ...SPLIT, cachedWriteTokens: "missing" }],
-  ["negative cache reads", { ...SPLIT, cachedReadTokens: -1 }],
-  ["a zero total", { ...SPLIT, totalTokens: 0 }],
-  ["an unsafe total", { ...SPLIT, totalTokens: Number.MAX_SAFE_INTEGER + 1 }],
-] as const)("a prompt with %s does not prove spend", async (_what, usage) => {
-  const { harness } = await contextAfterOneTurn({}, undefined, turnAgy(usage));
-  const result = harness.emitted.find((line) => line.type === "result");
-  expect(result).not.toHaveProperty("seatd_usage_source");
-  expect(result).not.toHaveProperty("seatd_usage_tokens");
-  expect(numberField(result, "seatd_context_tokens")).toBe(CONTEXT_USED);
-});
-
 test("without a compaction point there is no buffer row and free space runs to the window", async () => {
   const summary = await contextAfterOneTurn({}, { subtype: "get_context_usage", detail: "summary" });
   expect(summary.answer?.isAutoCompactEnabled).toBe(false);
@@ -236,17 +218,12 @@ test("a saved baseline caps usage even with added memory; its files stay listed 
   ).toBe(KEPT_BASELINE);
   expect(baselines.get("agy-sess-1")).toBe(KEPT_BASELINE);
   expect(rowTokens(answer, "messages")).toBe(CONTEXT_USED - KEPT_BASELINE);
-  // A new session is briefed on the resume that follows it (`acp-open-handshake.service.ts`).
-  const opened = agy.calls.find((call) => call.method === "session/resume");
-  const append = stringField(
-    recordField(recordField(recordField(opened?.params, "_meta"), "antigravity"), "systemPrompt"),
-    "append",
-  );
-  expect(append).toContain(
+  const brief = agy.briefs.at(-1);
+  expect(brief).toContain(
     "Contents of /home/u/.claude/CLAUDE.md (user's private global instructions for all projects)",
   );
-  expect(append).toContain(law);
-  expect(append).toContain(
+  expect(brief).toContain(law);
+  expect(brief).toContain(
     `Contents of ${rulePath} (project instructions, checked into the codebase):\n\n${rule}`,
   );
   expect(JSON.stringify(harness.transcriptLines)).not.toContain(law);

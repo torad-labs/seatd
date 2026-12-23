@@ -2,7 +2,6 @@ import type { JsonRecord } from "./acp.types.ts";
 import {
   bodyOfPrompt,
   bodyOfRead,
-  hasCompetingLostPrefix,
   isPlanPrefixCut,
   matchesCutBody,
   matchesReadBody,
@@ -23,8 +22,7 @@ import {
  *
  * A read whose text is exactly one outstanding prompt's text is that prompt's read, and a sender is told so, so it may
  * not be a guess; it is also the read of each message given in that one prompt with the first. Part of a text proves
- * nothing: the message "1" is inside most longer ones. A read two prompts' text both match is neither's: either may
- * have been turned away. A read `agy` cut short is the first prompt's whose text starts so, or none's when that is not
+ * nothing: the message "1" is inside most longer ones. A read two prompts' text both match is neither's. A read `agy` cut short is the first prompt's whose text starts so, or none's when that is not
  * plain. Any other read is taken by order, as `agy` reads its prompts in the order given: the oldest the turn waits on
  * (`withUnnamedRead`).
  *
@@ -80,8 +78,8 @@ function sentPromptOf(
 }
 
 /**
- * `agy` is being given this prompt again, in place of the last attempt, which it turned away. A copy given before that
- * one and not read `agy` still holds.
+ * `agy` is being given this prompt. A copy of any of its messages it was given before and has not read it holds no
+ * more: a turn that ends without reading a message lets go of it.
  */
 function withPromptSent(
   reads: PromptReads,
@@ -89,32 +87,12 @@ function withPromptSent(
   prompt: readonly JsonRecord[],
   meta?: PromptMetadata,
 ): PromptReads {
-  const last = reads.sent.findLast((sent) => sent.uuid === uuid);
-  const others = reads.sent.filter((sent) => sent !== last);
-  return { sent: [...others, sentPromptOf(uuid, prompt, meta)].slice(-MAX_SENT) };
-}
-
-/**
- * `agy` is being given this prompt. A copy of the message it was given before and has not read stays: `agy` holds
- * both and reads both, and each read of the text is this message's.
- */
-function withPromptCopy(
-  reads: PromptReads,
-  uuid: string,
-  prompt: readonly JsonRecord[],
-  meta?: PromptMetadata,
-): PromptReads {
-  return { sent: [...reads.sent, sentPromptOf(uuid, prompt, meta)].slice(-MAX_SENT) };
-}
-
-/** `agy` turned away the prompt `uuid` was last given in: the messages given with it there are not in its queue. */
-function withJoinedTurnedAway(reads: PromptReads, uuid: string): PromptReads {
-  const at = reads.sent.findLastIndex((sent) => sent.uuid === uuid);
-  const last = reads.sent[at];
-  if (last === undefined || last.joined.length === 0) {
-    return reads;
-  }
-  return { sent: reads.sent.with(at, { ...last, joined: [] }) };
+  const given = sentPromptOf(uuid, prompt, meta);
+  const uuids = new Set([uuid, ...given.joined]);
+  const others = reads.sent.filter(
+    (sent) => !(uuids.has(sent.uuid) || sent.joined.some((other) => uuids.has(other))),
+  );
+  return { sent: [...others, given].slice(-MAX_SENT) };
 }
 
 /** What a read says: the message whose prompt it is the read of, and the messages given with it in that prompt. */
@@ -142,11 +120,7 @@ function withRead(
     matchesReadBody(sent.body, body, isPlan || sent.isPlanMode === true),
   );
   const [match] = matches;
-  if (
-    match === undefined ||
-    matches.some((other) => other.uuid !== match.uuid) ||
-    hasCompetingLostPrefix(match, body, options)
-  ) {
+  if (match === undefined || matches.some((other) => other.uuid !== match.uuid)) {
     return { reads, read: undefined, joined: [] };
   }
   return {
@@ -190,22 +164,11 @@ function withCutRead(
 interface UnnamedRead {
   /** The start of the text of a read `agy` cut short (`cutBodyOfRead`). */
   readonly cut: string | undefined;
-  /** The whole text of a read `agy` did not cut short (`bodyOfRead`). */
-  readonly body: string | undefined;
   readonly oldest: string | undefined;
   /** The texts of the prompts given to this `agy`, in the order given (`ownBodies`). */
   readonly own?: readonly (string | OwnPrompt)[] | undefined;
   /** Whether `plan` mode is active when this read is matched. */
   readonly isPlanMode?: boolean | undefined;
-}
-
-/** Whether `copy`, the text of a prompt a lost `agy` held unread, is what `read` holds. */
-function isReadOf(copy: SentPrompt, read: UnnamedRead): boolean {
-  const isPlan = read.isPlanMode === true || copy.isPlanMode === true;
-  if (read.body !== undefined) {
-    return matchesReadBody(copy.body, read.body, isPlan);
-  }
-  return read.cut !== undefined && matchesCutBody(copy.body, read.cut, isPlan);
 }
 
 /** Whether a cut read's start fits a prompt given to this `agy`, read or not: a prompt of its own explains the read. */
@@ -224,40 +187,17 @@ function isOwnCut(read: UnnamedRead): boolean {
 }
 
 /**
- * A read whose whole text names no prompt. First, a read of a copy a lost `agy` kept unread (`lost`, by their texts),
- * which is no prompt of this `agy`'s: `agy` reads such a copy first, with the next prompt it takes, as it reads one it
- * kept through a Stop (agy 1.5.32). It is the read of the messages the copy carried that this `agy` was given again
- * and waits to read. Else a cut read is the read of the prompt `withCutRead` says, or of none when the start it holds
- * fits a prompt given to this `agy` (`own`) that `withCutRead` declines. Only a read no prompt of this `agy`'s
- * explains is taken by the order `agy` reads its prompts in: the read of the first prompt carrying `oldest`.
+ * A read whose whole text names no prompt. A cut read is the read of the prompt `withCutRead` says, or of none when the
+ * start it holds fits a prompt given to this `agy` (`own`) that `withCutRead` declines. Only a read no prompt of this
+ * `agy`'s explains is taken by the order `agy` reads its prompts in: the read of the first prompt carrying `oldest`.
  */
 function withUnnamedRead(
   reads: PromptReads,
-  lost: readonly SentPrompt[],
   read: UnnamedRead,
-): PromptRead & { readonly lost: readonly SentPrompt[]; readonly isByOrder: boolean } {
-  const cutOptions = { isPlanMode: read.isPlanMode };
-  const copy = lost.find((kept) => isReadOf(kept, read));
-  if (copy !== undefined) {
-    const cut = withCutRead(reads, read.cut, read.own, cutOptions);
-    const carried = [copy.uuid, ...copy.joined];
-    // A re-given opener may carry more messages now. A different prompt that happens to start with the
-    // same text is not the copy's read: leave it waiting for its own step.
-    if (cut.read === copy.uuid) {
-      carried.push(...cut.joined);
-    }
-    const given = carried.filter((uuid, at) => isAwaitingRead(reads, uuid) && carried.indexOf(uuid) === at);
-    return {
-      reads,
-      read: undefined,
-      joined: given,
-      lost: lost.filter((kept) => kept !== copy),
-      isByOrder: false,
-    };
-  }
-  const cut = withCutRead(reads, read.cut, read.own, cutOptions);
+): PromptRead & { readonly isByOrder: boolean } {
+  const cut = withCutRead(reads, read.cut, read.own, { isPlanMode: read.isPlanMode });
   if (cut.read !== undefined || isOwnCut(read)) {
-    return { ...cut, lost, isByOrder: false };
+    return { ...cut, isByOrder: false };
   }
   const { oldest } = read;
   const first = reads.sent.find(
@@ -267,7 +207,6 @@ function withUnnamedRead(
     reads: { sent: reads.sent.filter((sent) => sent !== first) },
     read: first?.uuid ?? oldest,
     joined: first?.joined ?? [],
-    lost,
     isByOrder: true,
   };
 }
@@ -297,8 +236,6 @@ export {
   isAwaitingRead,
   isJoinedPromptAwaitingRead,
   withCutRead,
-  withJoinedTurnedAway,
-  withPromptCopy,
   withPromptSent,
   withRead,
   withUnnamedRead,

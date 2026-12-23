@@ -1,10 +1,11 @@
 import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import { createFakeCodex, type FakeCodex, NO_ACTIVE_TURN } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexAnswer } from "./codex-connection.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
@@ -49,7 +50,7 @@ function completion(turnId: string, status: string, error?: string): JsonRecord 
   };
 }
 
-function interruptAnswer(codex: FakeCodex, turnId: string, onInterrupt: OnInterrupt): AcpAnswer {
+function interruptAnswer(codex: FakeCodex, turnId: string, onInterrupt: OnInterrupt): CodexAnswer {
   if (onInterrupt === "ended") {
     return { kind: "refused", ...NO_ACTIVE_TURN };
   }
@@ -67,7 +68,7 @@ function startWorldCodex(
 ): FakeCodex {
   let turns = 0;
   return createFakeCodex(
-    async (method, params, codex): Promise<AcpAnswer> => {
+    async (method, params, codex): Promise<CodexAnswer> => {
       if (method === "thread/start" || method === "thread/resume") {
         return { kind: "result", result: { thread: { id: "thread-1" } } };
       }

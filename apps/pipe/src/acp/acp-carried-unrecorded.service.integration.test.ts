@@ -86,8 +86,8 @@ test(
       const started: End[] = [];
       try {
         // A turn with no command opens the connection, so that its folder is there before any row is shown.
-        scene.say("zero");
-        await waitUntil(() => scene.emitted.some((line) => line.type === "result"), "the first turn's end");
+        await scene.begin("zero");
+        await scene.endTurn();
         const [witness] = scene.witnesses;
         if (witness === undefined) {
           throw new Error("the connection has no witness");

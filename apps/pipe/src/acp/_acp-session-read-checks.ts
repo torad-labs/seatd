@@ -1,11 +1,4 @@
-import {
-  echoedOf,
-  isOwnRead,
-  type PromptEnding,
-  resultOf,
-  type Trace,
-  type TraceEvent,
-} from "./_acp-model-trace.ts";
+import { echoedOf, type PromptEnding, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
@@ -15,10 +8,7 @@ import type { JsonRecord } from "./acp.types.ts";
  * keeps the message in its waiting band ("reads this message at its next step") until the echo, so an echo before the
  * read tells the person `agy` has what it has not read, and a result with the message unshown has Desktop hold the
  * session running for it and then let it go unread. `agy`'s read is its transcript's step for a prompt carrying the
- * message, or its finishing a turn (`done` on the newest prompt of the turn), which it does only once it has read
- * every prompt it took, on this launch or, kept unread, on one before it on the conversation. A read of a copy an `agy`
- * before it was lost holding is the read of a message it carried only when this `agy` was given that message again:
- * `agy` reads such a copy first with the next prompt it takes, as one it kept through a Stop. A turn `agy`
+ * message, or its finishing a turn (`done`), which it does only once it has read every prompt of it. A turn `agy`
  * stopped or was lost in before reading the message, or one whose prompt carrying it `agy` was lost holding (the turn's
  * opening message then given to the next `agy`), ends without showing it; it is then given again, which the outcome
  * rules hold. The echo of a message no prompt `agy` took carried yet, the one that
@@ -67,7 +57,7 @@ function carriedBy(walk: ReadWalk, prompt: number): readonly string[] {
   return [walk.messageOf.get(prompt) ?? "", ...(walk.joinedOf.get(prompt) ?? [])];
 }
 
-/** Whether `agy` took a prompt carrying `message`, first or joined: one it did not turn away at the door. */
+/** Whether `agy` took a prompt carrying `message`, first or joined. */
 function isTaken(walk: ReadWalk, message: string, prompts: readonly number[]): boolean {
   return prompts.some(
     (prompt) => carriedBy(walk, prompt).includes(message) && walk.endings.get(prompt) !== "refused",
@@ -75,9 +65,8 @@ function isTaken(walk: ReadWalk, message: string, prompts: readonly number[]): b
 }
 
 /**
- * `agy` finished the newest prompt of the turn: every prompt it took is read, those an `agy` before it on the
- * conversation kept unread among them, and with each every message it carried, those joined to it included: the
- * prompt's text holds them, however an earlier prompt carrying one ended.
+ * `agy` finished the turn: every prompt it took is read, and with each every message it carried, those joined to it
+ * included.
  */
 function onDone(walk: ReadWalk, prompt: number): void {
   const taken = walk.open?.prompts.filter((given) => walk.endings.get(given) !== "refused") ?? [];
@@ -175,23 +164,10 @@ function onFrame(walk: ReadWalk, line: JsonRecord): void {
   }
 }
 
-/**
- * `agy` read a prompt: the messages it carried. Of a copy an `agy` before it was lost holding, only those this `agy`
- * was given again, which it reads with it; any other it was not given, so does not act on.
- */
+/** `agy` read a prompt: the messages it carried. */
 function onRead(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
-  // Only a read of one of its own prompts shows that this `agy`'s reads can be seen (`isAgyWatched`).
-  if (isOwnRead(event, walk.launchOf, (prompt) => carriedBy(walk, prompt))) {
-    walk.watched.add(event.launch);
-  }
-  let read = carriedBy(walk, event.prompt);
-  if (walk.launchOf.get(event.prompt) !== event.launch) {
-    const given = [...walk.launchOf]
-      .filter(([, launch]) => launch === event.launch)
-      .flatMap(([prompt]) => carriedBy(walk, prompt));
-    read = read.filter((message) => given.includes(message));
-  }
-  for (const message of read) {
+  walk.watched.add(event.launch);
+  for (const message of carriedBy(walk, event.prompt)) {
     walk.read.add(message);
   }
 }

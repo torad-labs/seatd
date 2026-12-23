@@ -95,10 +95,7 @@ for (const { how, isOutputFirst } of LOSSES) {
         const [agy] = route.scene.agys;
         await started(route, "Go");
         await route.say(controlLine("stop-1", { subtype: "interrupt" }));
-        await waitUntil(
-          () => agy?.calls.some((call) => call.method === "session/cancel") === true,
-          "the stop",
-        );
+        await waitUntil(() => agy?.calls.some((call) => call.method === "stop") === true, "the stop");
         await lose(route, isOutputFirst);
         await ended(route);
       },

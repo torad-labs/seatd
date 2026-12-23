@@ -1,6 +1,4 @@
-import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import { BRAIN_VARIABLE, CONTROL_VARIABLE, FAKE_AGY_PROGRAM } from "./_acp-fake-agy.adapter.ts";
-import type { FakeAgyCue } from "./_acp-fake-agy-wire.adapter.ts";
+import { agysIn, agysStartedIn, type FakeAgy, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
 import { isPidAlive, ownGroup } from "./_acp-job-probe.adapter.ts";
 import { type End, own, ownFolder } from "./_acp-owned-processes.ts";
 import { type LaunchOptions, launchOf } from "./_acp-product-argv.ts";
@@ -18,7 +16,6 @@ import {
   wake,
 } from "./_acp-product-reading.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * One product test's world: the packaged `seatd-pipe` started the way Claude Desktop starts it for a Gemini session,
@@ -34,14 +31,7 @@ import { isJsonRecord } from "./acp-json.policy.ts";
 
 /** System tools only: the stand-in `agy` and `claude` come first, and nothing of the person's own PATH follows. */
 const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-const ANNOUNCED = new Bun.Glob("agy-*.json");
 const TICK_MS = 25;
-
-/** One `agy` process the translator started, by the control port it announced. */
-interface FakeAgy {
-  readonly pid: number;
-  cue(cue: FakeAgyCue): Promise<JsonRecord>;
-}
 
 interface ProductWorld {
   readonly root: string;
@@ -78,18 +68,13 @@ interface WorldOptions extends LaunchOptions {
   readonly root?: string;
 }
 
-function fakeAgyScript(root: string): string {
-  const given = `${CONTROL_VARIABLE}='${root}/agy-control' ${BRAIN_VARIABLE}='${fixtureBrainOf(`${root}/home`)}'`;
-  return ["#!/bin/sh", `${given} exec '${process.execPath}' '${FAKE_AGY_PROGRAM}' "$@"`, ""].join("\n");
-}
-
 /** A `claude` that must never run: the launcher stands in for it, and a run of it is a failure the test can see. */
 function standInScript(root: string): string {
   return ["#!/bin/sh", `echo run >> '${root}/claude-was-run'`, "exit 97", ""].join("\n");
 }
 
 async function layTree(root: string): Promise<void> {
-  const folders = ["home", "run", "config", "tmp", "bin", "project", "jobs", "agy-control/sessions"];
+  const folders = ["home", "run", "config", "tmp", "bin", "project", "jobs"];
   const made = Bun.spawnSync([
     "/bin/mkdir",
     "-p",
@@ -100,10 +85,10 @@ async function layTree(root: string): Promise<void> {
   if (made.exitCode !== 0) {
     throw new Error(`could not lay the world under ${root}`);
   }
-  await Bun.write(`${root}/bin/agy`, fakeAgyScript(root));
+  await layFakeAgy(root, {});
   await Bun.write(`${root}/bin/claude`, standInScript(root));
   await Bun.write(`${root}/lease`, "");
-  Bun.spawnSync(["/bin/chmod", "700", `${root}/bin/agy`, `${root}/bin/claude`]);
+  Bun.spawnSync(["/bin/chmod", "700", `${root}/bin/claude`]);
 }
 
 function envOf(root: string): Record<string, string> {
@@ -122,46 +107,6 @@ function envOf(root: string): Record<string, string> {
   ]);
 }
 
-async function cueOf(port: number, cue: FakeAgyCue): Promise<JsonRecord> {
-  const response = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: JSON.stringify(cue) });
-  const answer: unknown = await response.json();
-  if (!isJsonRecord(answer)) {
-    throw new Error(`fake agy answered ${cue.cue} with no object`);
-  }
-  if (typeof answer.error === "string") {
-    throw new Error(`fake agy refused ${cue.cue}: ${answer.error}`);
-  }
-  return answer;
-}
-
-/** Whether the process is still there to be asked: only "no such process" says it is not. */
-function isThere(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-      return false;
-    }
-    throw error;
-  }
-}
-
-/** The `agy` processes announced in the control folder that still run, oldest first. */
-async function announcedAgys(root: string): Promise<readonly FakeAgy[]> {
-  const agys: FakeAgy[] = [];
-  for (const name of [...ANNOUNCED.scanSync({ cwd: `${root}/agy-control` })].toSorted()) {
-    const announced: unknown = await Bun.file(`${root}/agy-control/${name}`).json();
-    if (isJsonRecord(announced) && typeof announced.port === "number" && typeof announced.pid === "number") {
-      const { port, pid } = announced;
-      if (isThere(pid)) {
-        agys.push({ pid, cue: (cue: FakeAgyCue): Promise<JsonRecord> => cueOf(port, cue) });
-      }
-    }
-  }
-  return agys;
-}
-
 /**
  * The last `agy` announced, once it is one that runs. An `agy` that has exited and that its translator has not yet
  * reaped still answers to its pid and has no port to be asked on: it is no `agy` to ask, and the one that takes its
@@ -172,7 +117,7 @@ async function agyOf(root: string, reading: Reading): Promise<FakeAgy> {
   await until(reading, {
     what: "an agy to be started",
     settled: async (): Promise<boolean> => {
-      const candidate = (await announcedAgys(root)).at(-1);
+      const candidate = (await agysIn(root)).at(-1);
       last = undefined;
       if (candidate !== undefined && isPidAlive(candidate.pid)) {
         last = candidate;
@@ -242,7 +187,7 @@ async function openWorld(ends: End[], options: WorldOptions = {}): Promise<Produ
       reading.observers.push(observer);
     },
     agy: (): Promise<FakeAgy> => agyOf(root, reading),
-    agyCount: (): number => [...ANNOUNCED.scanSync({ cwd: `${root}/agy-control` })].length,
+    agyCount: (): number => agysStartedIn(root),
     close: async (): Promise<number> => {
       await child.stdin.end();
       const code = await child.exited;
@@ -255,5 +200,5 @@ async function openWorld(ends: End[], options: WorldOptions = {}): Promise<Produ
   };
 }
 
-export type { FakeAgy, ProductWorld, WorldOptions };
+export type { ProductWorld, WorldOptions };
 export { openWorld };

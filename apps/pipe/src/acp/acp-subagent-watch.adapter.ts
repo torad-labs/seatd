@@ -187,7 +187,7 @@ function watchStateOf(
   };
 }
 
-/** Follow the named conversation, or rediscover when ACP assigned the tentative transcript to a sibling. */
+/** Follow the named conversation, or rediscover when the driver assigned the tentative transcript to a sibling. */
 function bindConversation(state: WatchState, conversationId: string | undefined): void {
   if (
     state.isStopped ||

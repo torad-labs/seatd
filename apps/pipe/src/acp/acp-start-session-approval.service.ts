@@ -48,7 +48,7 @@ function requestPlaceApproval(
   });
 }
 
-/** The MCP path asks if ACP didn't already deliver this exact request's one-time approval. */
+/** The MCP path asks if the driver didn't already deliver this exact request's one-time approval. */
 function approveStartPlace(
   state: AcpSessionState,
   request: { readonly serverName: string; readonly message: JsonRecord; readonly signal: AbortSignal },

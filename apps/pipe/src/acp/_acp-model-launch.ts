@@ -1,109 +1,54 @@
-import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
-import {
-  ENDED,
-  START_FAILURE,
-  STEER_ANSWER,
-  STOPPING_REFUSAL,
-  WAITING_REFUSAL,
-} from "./_acp-model-answers.ts";
-import { answerConfig, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
-import type { ConfigEvent } from "./_acp-model-config-event.ts";
-import type { Launch, LaunchWorld, OpenPrompt } from "./_acp-model-launch.types.ts";
-import { isAsking, noteReply, readQuestions, readQuestionsAtClose } from "./_acp-model-questions.ts";
-import { forgetPrompts, loseUnread, noteTaken, settleReads } from "./_acp-model-reads.ts";
-import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
-import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { createFakeAgy, type FakeAgy } from "./_acp-fake-connection.ts";
+import { ENDED, START_FAILURE } from "./_acp-model-answers.ts";
+import { answerChange, answerOpen, dropUnofferedEffort, startingHeld } from "./_acp-model-config.ts";
+import type { HeldOpen, Launch, LaunchWorld, OpenPrompt } from "./_acp-model-launch.types.ts";
+import { noteReply, readUnread, readUnreadAtClose } from "./_acp-model-questions.ts";
+import { forgetUnread, noteTaken } from "./_acp-model-reads.ts";
+import { endingOf, promptMessagesOf } from "./_acp-model-trace.ts";
+import type { AcpSessionDeps, AgentAnswer, AgyConnection, JsonRecord } from "./acp.types.ts";
 
 /*
- * Each launch of `agy` in the session model: prompts are taken or refused at the door, and steered prompts follow
- * `agentVariant` (`steer_done`, `steer_cancelled`, or `queue`). Answers and unread questions share one ordered channel.
+ * Each launch of `agy` in the session model. A prompt given while it runs one joins that turn, and all the prompts of a
+ * turn end together, with one answer.
  */
 
-function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
-  const isAtDoor = answer === WAITING_REFUSAL || answer === STOPPING_REFUSAL;
-  world.trace.push({
-    kind: "prompt_end",
-    prompt: open.prompt,
-    ending: endingOf(answer),
-    ...(isAtDoor && { isAtDoor }),
-  });
-  open.answer.resolve(answer);
+/** `agy`'s turn is over: every prompt of it gets `answer`. */
+function endTurn(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AgentAnswer): void {
+  forgetUnread(world.reads, launch.index);
+  for (const open of launch.running.splice(0)) {
+    world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer) });
+    open.answer.resolve(answer);
+  }
 }
 
-/** An `agy` that ends never answers an open or a change it held: the session sees its connection end. */
+/** An `agy` that ends never answers an open it held: the session sees its connection end. */
 function endOpens(launch: Launch): void {
   for (const open of launch.opening.splice(0)) {
-    open.resolve(ENDED);
-  }
-  for (const { done } of launch.changing.splice(0)) {
-    done.resolve(ENDED);
+    open.done.resolve(ENDED);
   }
 }
 
-/** The translator reads every answer `agy` has written, in order, its opens' first. */
+/** The translator reads all `agy` told it, its opens' answers first. */
 function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
   for (const open of launch.opening.splice(0)) {
     world.trace.push({ kind: "open_released", launch: launch.index });
-    world.trace.push({ kind: "opened", launch: launch.index });
-    open.resolve({ kind: "result", result: MODEL_ROSTER });
+    open.done.resolve(open.answer());
   }
-  for (const { done, answer, asked } of launch.changing.splice(0)) {
-    if (asked !== undefined) {
-      asked.isHeld = false;
-    }
-    done.resolve(answer);
-  }
-  readQuestions(launch);
-  for (const { open, answer } of launch.written.splice(0)) {
-    endPrompt(world, open, answer);
-  }
+  readUnread(launch);
 }
 
-/** `agy` ends the oldest running prompt with `answer`, and the translator reads it and all written before it. */
-function finishRunning(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AcpAnswer): void {
-  const next = launch.running.shift();
-  if (next !== undefined) {
-    if (launch.running.length === 0) {
-      settleReads(world.reads, launch.index, { ending: endingOf(answer), running: [next] });
-    } else {
-      forgetPrompts(world.reads, [next]);
-    }
-    launch.written.push({ open: next, answer });
-  }
+function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Promise<AgentAnswer> {
   if (launch.running.length === 0) {
-    launch.isStopping = false;
+    dropUnofferedEffort(world.trace, launch);
   }
-  deliver(world, launch);
-}
-
-function doorRefusalOf(world: LaunchWorld, launch: Launch): AcpAnswer | undefined {
-  if (launch.isStopping) {
-    return STOPPING_REFUSAL;
-  }
-  if (isAsking(world.trace, launch.index)) {
-    return WAITING_REFUSAL;
-  }
-  return undefined;
-}
-
-function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Promise<AcpAnswer> {
   world.promptCount += 1;
-  const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AcpAnswer>() };
-  const messages = promptMessagesOf(params);
-  world.trace.push({ kind: "prompt", launch: launch.index, prompt: open.prompt, ...messages });
-  launch.hasTakenPrompt = true;
-  const refusal = doorRefusalOf(world, launch);
-  if (refusal !== undefined) {
-    launch.written.push({ open, answer: refusal });
-    return open.answer.promise;
-  }
-  const onSteer = STEER_ANSWER.get(world.agentVariant);
-  if (onSteer !== undefined) {
-    for (const steeredInto of launch.running.splice(0)) {
-      launch.written.push({ open: steeredInto, answer: onSteer });
-    }
-  }
+  const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AgentAnswer>() };
+  world.trace.push({
+    kind: "prompt",
+    launch: launch.index,
+    prompt: open.prompt,
+    ...promptMessagesOf(params),
+  });
   noteTaken(world.reads, launch.index, { prompt: open.prompt, params });
   launch.running.push(open);
   return open.answer.promise;
@@ -116,130 +61,84 @@ function losePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): voi
   world.trace.push({ kind: "prompt_end", prompt, ending: "ended" });
 }
 
-function openAnswer(world: LaunchWorld, launch: Launch): Promise<AcpAnswer> | AcpAnswer {
+function opened(world: LaunchWorld, launch: Launch, params: JsonRecord): Promise<AgentAnswer> | AgentAnswer {
+  const open: HeldOpen = {
+    done: Promise.withResolvers<AgentAnswer>(),
+    answer: (): AgentAnswer => answerOpen(world.trace, launch, params),
+  };
   if (!world.isOpenSlow) {
-    world.trace.push({ kind: "opened", launch: launch.index });
-    return { kind: "result", result: MODEL_ROSTER };
+    return open.answer();
   }
-  const open = Promise.withResolvers<AcpAnswer>();
   launch.opening.push(open);
   world.trace.push({ kind: "open_held", launch: launch.index });
-  return open.promise;
-}
-
-/** `answer`, held while `agy`'s open is slow; `asked` notes whether it is held (`isHeld`). */
-function slowly(
-  world: LaunchWorld,
-  launch: Launch,
-  answer: AcpAnswer,
-  asked?: ConfigEvent,
-): Promise<AcpAnswer> | AcpAnswer {
-  if (!(world.isOpenSlow && launch.hasTakenPrompt)) {
-    return answer;
-  }
-  const done = Promise.withResolvers<AcpAnswer>();
-  if (asked !== undefined) {
-    asked.isHeld = true;
-  }
-  launch.changing.push({ done, answer, asked });
-  return done.promise;
+  return open.done.promise;
 }
 
 function respondTo(
   world: LaunchWorld,
-  launch: () => Launch,
+  self: Launch,
   request: { readonly method: string; readonly params: JsonRecord },
-): Promise<AcpAnswer> | AcpAnswer {
-  const self = launch();
+): Promise<AgentAnswer> | AgentAnswer {
   if (self.isClosed || self.hasExited) {
-    if (request.method === "session/prompt") {
+    if (request.method === "prompt") {
       losePrompt(world, self, request.params);
     }
     return ENDED;
   }
-  if (request.method === "session/new" || request.method === "session/resume") {
-    return openAnswer(world, self);
+  if (request.method === "configure") {
+    return answerChange(world, self, request.params);
   }
-  if (request.method === "session/set_config_option") {
-    const before = world.trace.length;
-    const answer = answerConfig(world.trace, self, request.params);
-    const asked = world.trace
-      .slice(before)
-      .find((event: TraceEvent): event is ConfigEvent => event.kind === "config");
-    return slowly(world, self, answer, asked);
+  if (request.method === "prompt") {
+    return takePrompt(world, self, request.params);
   }
-  if (request.method === "session/set_mode") {
-    world.trace.push({
-      kind: "mode_set",
-      launch: self.index,
-      mode: stringField(request.params, "modeId") ?? "",
-    });
-    return slowly(world, self, { kind: "result", result: {} });
-  }
-  if (request.method !== "session/prompt") {
-    return { kind: "result", result: {} };
-  }
-  return takePrompt(world, self, request.params);
+  return opened(world, self, request.params);
 }
 
-/**
- * A `session/cancel` reaching `launch`. While it runs a prompt, it is stopping until the prompt ends; while it runs
- * none, nothing is stopped.
- */
-function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
-  if (method !== "session/cancel" || launch.isClosed || launch.hasExited) {
-    return;
+/** A stop reaching `launch`: with no turn running it stops nothing. */
+function stopped(world: LaunchWorld, launch: Launch): void {
+  if (!(launch.isClosed || launch.hasExited) && launch.running.length > 0) {
+    world.trace.push({ kind: "cancel", launch: launch.index });
   }
-  if (launch.running.length === 0) {
-    world.trace.push({ kind: "cancel_idle", launch: launch.index });
-    return;
-  }
-  launch.isStopping = true;
-  world.trace.push({ kind: "cancel", launch: launch.index });
 }
 
 function closeLaunch(world: LaunchWorld, launch: Launch): void {
-  const unread = readQuestionsAtClose(launch);
+  const unread = readUnreadAtClose(launch);
   launch.isClosed = true;
-  loseUnread(world.reads, launch.index);
   world.trace.push({ kind: "closed", launch: launch.index, unread });
-  for (const open of [
-    ...launch.written.splice(0).map((written) => written.open),
-    ...launch.running.splice(0),
-  ]) {
-    endPrompt(world, open, ENDED);
-  }
+  endTurn(world, launch, ENDED);
   endOpens(launch);
 }
 
-/** One launch of `agy`. Closing it ends what it holds, as a real channel ends the requests it still holds. */
+/** One launch of `agy`. Closing it ends what it holds, as a real `agy` that ends does. */
 function launchAgy(world: LaunchWorld): FakeAgy {
   const index = world.launches.length;
-  const base = createFakeAgy((method: string, params: JsonRecord): Promise<AcpAnswer> | AcpAnswer =>
-    respondTo(world, () => launch, { method, params }),
+  const base = createFakeAgy((method: string, params: JsonRecord): Promise<AgentAnswer> | AgentAnswer =>
+    respondTo(world, launch, { method, params }),
   );
+  const { connection } = base;
   const agent: FakeAgy = {
     ...base,
     connection: {
-      ...base.connection,
-      notify: (method: string, params: JsonRecord): boolean => {
-        cancelled(world, launch, method);
-        return base.connection.notify(method, params);
+      ...connection,
+      stop: (): void => {
+        stopped(world, launch);
+        connection.stop();
       },
-      notifyFlushed: (method: string, params: JsonRecord): Promise<boolean> => {
-        cancelled(world, launch, method);
-        return (
-          base.connection.notifyFlushed?.(method, params) ??
-          Promise.resolve(base.connection.notify(method, params))
-        );
+      allow: (id: string): void => {
+        noteReply(world.trace, launch, { id, decision: "allow" });
+        connection.allow(id);
       },
-      respond: (id: JsonValue, result: JsonRecord): boolean =>
-        noteReply(world.trace, launch, { id, result }) && base.connection.respond(id, result),
-      refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean =>
-        noteReply(world.trace, launch, { id, result: undefined }) && base.connection.refuse(id, failure),
+      refuse: (id: string, reason: string): void => {
+        noteReply(world.trace, launch, { id, decision: "refuse" });
+        connection.refuse(id, reason);
+      },
+      reply: (id: string, text: string): void => {
+        noteReply(world.trace, launch, { id, decision: "reply" });
+        connection.reply(id, text);
+      },
       close: (): void => {
         closeLaunch(world, launch);
-        base.connection.close();
+        connection.close();
       },
     },
   };
@@ -247,13 +146,9 @@ function launchAgy(world: LaunchWorld): FakeAgy {
     index,
     agent,
     running: [],
-    written: [],
     unread: [],
     held: startingHeld(),
     opening: [],
-    changing: [],
-    hasTakenPrompt: false,
-    isStopping: false,
     isClosed: false,
     hasExited: false,
   };
@@ -262,13 +157,13 @@ function launchAgy(world: LaunchWorld): FakeAgy {
 }
 
 function startAgyIn(world: LaunchWorld): AcpSessionDeps["startAgy"] {
-  return (): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }> => {
+  return (): { readonly connection: AgyConnection | undefined; readonly reason: string } => {
     if (!world.canStart) {
       world.trace.push({ kind: "start_failed" });
-      return Promise.resolve({ connection: undefined, reason: START_FAILURE });
+      return { connection: undefined, reason: START_FAILURE };
     }
-    return Promise.resolve({ connection: launchAgy(world).connection, reason: "" });
+    return { connection: launchAgy(world).connection, reason: "" };
   };
 }
 
-export { deliver, endOpens, endPrompt, finishRunning, startAgyIn };
+export { deliver, endOpens, endTurn, startAgyIn };

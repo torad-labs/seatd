@@ -2,9 +2,9 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { accountCarried, falseEnds, runningRowFaults, toldOf, unaskedFaults } from "./_acp-stop-claims.ts";
-import { beatsAgain, gone, startJob } from "./_acp-stop-commands.ts";
+import { gone, startJob } from "./_acp-stop-commands.ts";
 import { isSuccess, unmadeIn } from "./_acp-stop-frames.ts";
-import { notingCommand, plainCommand } from "./_acp-stop-jobs.ts";
+import { notingCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
   closeSession,
@@ -76,8 +76,7 @@ test("after the launcher is closed and the session resumed, a command still runn
 
     const second = await openSession(ends, { root: first.world.root, sessionArgs: ["--resume", sessionId] });
     second.jobs.push(left.job);
-    // The resumed conversation goes on numbering its steps, and runs the same command under the same call id.
-    second.nextCallStep = first.nextCallStep;
+    // The resumed conversation runs the same command under the same call id.
     const replacement = await startJob(second, { name: "replacement", callId: "call-a", command });
     await answer(second, "I am back, and it is running.");
 
@@ -122,25 +121,29 @@ test("after a clear, the old conversation's command is accounted for, and the ne
   });
 });
 
-test("after another Gemini model is picked, the command started before it is still stopped as itself", async () => {
+test("another Gemini model is refused while a command runs in the background, and taken once the person has stopped it", async () => {
   await inSession(async (session) => {
-    const command = plainCommand(session.world);
-    const before = await startJob(session, { name: "before", command });
+    const command = notingCommand(session.world);
+    const left = await startJob(session, { name: "left", command });
     await answer(session, "It is running.");
 
-    expect(isSuccess(await control(session, { subtype: "set_model", model: OTHER_MODEL }))).toBe(true);
+    // `agy` takes another model only by starting again, which would end the command.
+    const picked = { subtype: "set_model", model: OTHER_MODEL };
+    expect(isSuccess(await control(session, picked))).toBe(false);
+    await turn(session, "Is it still running?");
+    expect(await unaskedFaults(session, left.job)).toEqual([]);
+    expect(runningRowFaults(session, left)).toEqual([]);
+
+    expect(unmadeIn(await stop(session, left.row))).toBe("");
+    await gone(session, left.job);
+    await turn(session, "And now?");
+    expect(isSuccess(await control(session, picked))).toBe(true);
     await say(session, "Run it once more.");
     const after = await startJob(session, { name: "after", command });
-    await answer(session, "Both are running.");
-    expect(runningRowFaults(session, before)).toEqual([]);
-
-    expect(unmadeIn(await stop(session, before.row))).toBe("");
-    await gone(session, before.job);
-    await beatsAgain(session, after.job);
-    await turn(session, "What is still running?");
-    expect(toldOf(session, after.row)).toEqual([]);
+    await answer(session, "It is running.");
+    expect(await unaskedFaults(session, after.job)).toEqual([]);
     expect(await closeSession(session)).toBe(0);
-    expect(toldOf(session, before.row)).toEqual(["stopped"]);
+    expect(toldOf(session, left.row)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });
 });

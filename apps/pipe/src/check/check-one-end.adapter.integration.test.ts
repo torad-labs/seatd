@@ -41,7 +41,7 @@ const RUN_FOLDER = /^seatd-check-/u;
 /** The run's processes the test knows by pid: the agent, its recorder and the translator. */
 const RUN_PROCESSES = 3;
 /**
- * An agent whose ACP side ignores every stop signal and the end of its input, and whose delete never ends by itself:
+ * An agent whose pipe ignores every stop signal and the end of its input, and whose delete never ends by itself:
  * only a kill ends either, so whatever the run did when the second signal came, only the forced end ends it.
  */
 const STUBBORN: DeleteWay = { ...QUICK, isStubborn: true, isHeld: true };

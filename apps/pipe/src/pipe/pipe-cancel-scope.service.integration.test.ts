@@ -6,7 +6,7 @@ import { runPipe } from "./pipe-run.service.ts";
 
 const ARGS = ["--input-format", "stream-json", "--resume=cfb182dd-0000-4000-8000-000000000001"];
 const INIT = '{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}';
-const TO_ACP =
+const TO_AGY =
   '{"type":"control_request","request_id":"to-acp","request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"}}';
 const TO_NATIVE =
   '{"type":"control_request","request_id":"to-native","request":{"subtype":"set_model","model":"claude-sonnet-4-6"}}';
@@ -14,8 +14,8 @@ const TO_NATIVE =
 const PINNED_LINE = '{"type":"user","message":{"role":"user","content":"stale pinned"}}';
 const FOLLOW_LINE = '{"type":"user","message":{"role":"user","content":"follow-up"}}';
 
-test("only the actual ACP child gets a cancel scope, and rejecting its stale input preserves the next turn", async () => {
-  const args = ["--acp", ...ARGS]; // The native program also accepts its own --acp flag.
+test("only the actual agy child gets a cancel scope, and rejecting its stale input preserves the next turn", async () => {
+  const args = ["--agy", ...ARGS]; // The native program also accepts its own --agy flag.
   await inScene({ pipeSpawn: switchPlan(PROGRAM, args), pipeInput: [] }, async ({ daemon, host, deps }) => {
     wireHost(host);
     host.send(`${INIT}\n`);
@@ -24,13 +24,13 @@ test("only the actual ACP child gets a cancel scope, and rejecting its stale inp
 
     await until(() => daemon.sent("pipeInput").length === 1, "first child asks for input");
     expect(currentScope()).toBeUndefined();
-    host.send(`${TO_ACP}\n`);
+    host.send(`${TO_AGY}\n`);
     await until(
-      () => host.started.at(-1)?.read?.includes(`${TO_ACP}\n`) === true,
-      "ACP child receives input",
+      () => host.started.at(-1)?.read?.includes(`${TO_AGY}\n`) === true,
+      "agy child receives input",
     );
     daemon.offer({ ok: true, result: {} });
-    await until(() => typeof currentScope() === "string", "ACP scope advertised");
+    await until(() => typeof currentScope() === "string", "agy scope advertised");
 
     host.send(`${TO_NATIVE}\n`);
     await until(
@@ -54,30 +54,30 @@ test("only the actual ACP child gets a cancel scope, and rejecting its stale inp
   });
 });
 
-const ACP_SWITCH: JsonObject = {
+const AGY_SWITCH: JsonObject = {
   prefix: "claude-antigravity--",
   translator: TRANSLATOR,
-  translatorArgs: ["--acp"],
+  translatorArgs: ["--agy"],
   standInFlag: "--stands-in-for",
 };
 const CODEX_SWITCH: JsonObject = {
-  ...ACP_SWITCH,
+  ...AGY_SWITCH,
   prefix: "claude-codex--",
   translatorArgs: ["--codex"],
 };
 
 for (const variant of [
   {
-    name: "Codex with ACP first in the plan",
-    modeArgs: ["--codex", "--acp"],
-    modelSwitches: [ACP_SWITCH, CODEX_SWITCH],
+    name: "Codex with agy first in the plan",
+    modeArgs: ["--codex", "--agy"],
+    modelSwitches: [AGY_SWITCH, CODEX_SWITCH],
     isScoped: false,
   },
-  { name: "ACP without a switch plan", modeArgs: ["--acp"], modelSwitches: [], isScoped: true },
+  { name: "agy without a switch plan", modeArgs: ["--agy"], modelSwitches: [], isScoped: true },
   {
-    name: "ACP from source",
+    name: "agy from source",
     executable: "/test/bin/bun",
-    modeArgs: ["/test/seatd-pipe.ts", "--acp"],
+    modeArgs: ["/test/seatd-pipe.ts", "--agy"],
     modelSwitches: [],
     isScoped: true,
   },
@@ -99,15 +99,15 @@ for (const variant of [
   });
 }
 
-test("direct ACP advertises a cancel scope despite Codex listed first and drops it and translator flags on return", async () => {
-  const args = ["--acp", "--agy-reads=off", `--stands-in-for=${PROGRAM}`, ...ARGS];
+test("direct agy advertises a cancel scope despite Codex listed first and drops it and translator flags on return", async () => {
+  const args = ["--agy", "--agy-reads=off", `--stands-in-for=${PROGRAM}`, ...ARGS];
   await inScene(
-    { pipeSpawn: switchPlan(TRANSLATOR, args, { modelSwitches: [CODEX_SWITCH, ACP_SWITCH] }), pipeInput: [] },
+    { pipeSpawn: switchPlan(TRANSLATOR, args, { modelSwitches: [CODEX_SWITCH, AGY_SWITCH] }), pipeInput: [] },
     async ({ daemon, host, deps }) => {
       wireHost(host);
       host.send(`${INIT}\n`);
       const running = runPipe(cliArgv(daemon.root, TRANSLATOR, args), deps);
-      await until(() => daemon.sent("pipeInput").length === 1, "ACP launcher asks for input");
+      await until(() => daemon.sent("pipeInput").length === 1, "agy launcher asks for input");
       expect(typeof daemon.sent("pipeInput")[0]?.cancelScope).toBe("string");
 
       host.send(`${TO_NATIVE}\n`);

@@ -4,18 +4,19 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
 
 /*
  * What the quiet model (`_acp-session-quiet-model.ts`) draws from: the session model's operations that bear on where
- * a turn ends and what Desktop is told (messages, every kind of ACP update, cards and their answers, `agy` ending its
- * prompt, done or stopped, Desktop saying a message waits or no longer does, a Stop, `agy` exiting, a change of permission mode, the
- * launcher's drain, Desktop closing its input mid-run, `agy` withdrawing a question), a start-session approval `agy`
- * asks through Desktop's `ccd_session` server, hangs up or leaves to time out, and `agy`'s transcript: it reads its prompts, works a step with a command and its result, or
- * replies with what ACP streamed of the reply; message chunks of a few words, so a reply often begins as the one before
- * it began and two turns may say the same; ACP's lagging copy of a person's reply the transcript wrote first; and time
+ * a turn ends and what Desktop is told (messages, every kind of driver update, cards and their answers, `agy` ending
+ * its prompt, done or stopped, Desktop saying a message waits or no longer does, a Stop, `agy` exiting, a change of
+ * permission mode, the launcher's drain, Desktop closing its input mid-run, `agy` withdrawing a question), a
+ * start-session approval `agy` asks through Desktop's `ccd_session` server, hangs up or leaves to time out, and
+ * `agy`'s transcript: it reads its prompts, works a step with a command and its result, or replies with what the
+ * driver streamed of the reply; message chunks of a few words, so a reply often begins as the one before it began and
+ * two turns may say the same; the driver's lagging copy of a person's reply the transcript wrote first; and time
  * passing with nothing said.
  */
 
 /** Every mode Desktop can set (`_acp-session-model-ops.ts` draws the same). */
 const MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"] as const;
-const CARD_METHODS = ["session/request_permission", "elicitation/create"] as const;
+const ASKS = ["leave", "question"] as const;
 /** How `agy` ends its prompt here: done, or stopped as a Stop asks. */
 const PROMPT_ENDS = ["end_turn", "cancelled"] as const;
 /** What a session's middle is mostly made of. */
@@ -34,8 +35,8 @@ type QuietOp =
   /** `agy`'s transcript records its reply: a step with no call. */
   | { readonly kind: "reply" }
   /**
-   * ACP streams, late, the reply of a person's turn that `agy`'s transcript wrote in its own words before ACP said any
-   * of it, once that turn ended at it and nothing else came since.
+   * The driver streams, late, the reply of a person's turn that `agy`'s transcript wrote in its own words before the
+   * driver said any of it, once that turn ended at it and nothing else came since.
    */
   | { readonly kind: "echo" }
   /** `agy` streams a message chunk of one of a few words (`QUIET_WORDS`), which other chunks share. */
@@ -69,8 +70,7 @@ const quietOpArb: fc.Arbitrary<QuietOp> = fc.oneof(
     weight: NOW_AND_THEN,
     arbitrary: fc.record({
       kind: fc.constant("ask" as const),
-      method: fc.constantFrom(...CARD_METHODS),
-      isIdReused: fc.constant(false),
+      ask: fc.constantFrom(...ASKS),
     }),
   },
   {
@@ -93,10 +93,7 @@ const quietOpArb: fc.Arbitrary<QuietOp> = fc.oneof(
   },
   { weight: OFTEN, arbitrary: plain("quiet") },
   { weight: RARELY, arbitrary: plain("interrupt") },
-  {
-    weight: RARELY,
-    arbitrary: fc.record({ kind: fc.constant("exit" as const), isPromptFirst: fc.boolean() }),
-  },
+  { weight: RARELY, arbitrary: plain("exit") },
   {
     weight: RARELY,
     arbitrary: fc.record({ kind: fc.constant("mode" as const), mode: fc.constantFrom(...MODES) }),

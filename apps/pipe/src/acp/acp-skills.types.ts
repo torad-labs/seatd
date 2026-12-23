@@ -1,5 +1,5 @@
 /*
- * Shapes for the Claude skills and slash commands `seatd-pipe --acp` finds on disk: the entry Desktop offers in
+ * Shapes for the Claude skills and slash commands `seatd-pipe --agy` finds on disk: the entry Desktop offers in
  * autocomplete, what one discovery pass hands a session, and the fuller record a discovered skill or command
  * carries while the catalog decides who may invoke it (`user-invocable` / `disable-model-invocation`) and whether
  * `agy` already serves it.

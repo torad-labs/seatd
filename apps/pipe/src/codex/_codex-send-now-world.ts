@@ -1,14 +1,9 @@
-import {
-  controlLine,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-  type LineStream,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -58,7 +53,7 @@ function gate(): Gate {
 interface Edges {
   readonly argv: readonly string[];
   readonly existingTranscript: string | undefined;
-  startCodex(call: number, codex: FakeAgy): Promise<FakeAgy | undefined>;
+  startCodex(call: number, codex: FakeRpc): Promise<FakeRpc | undefined>;
   writeRecord(isBusy: boolean): Promise<void>;
   rename(): Promise<void>;
   /** Codex answers its `turn`-th `turn/start` (from 1) once this settles. */
@@ -66,7 +61,7 @@ interface Edges {
 }
 
 interface World {
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly emitted: JsonRecord[];
   readonly stdin: LineStream;
   readonly running: Promise<void>;
@@ -77,7 +72,7 @@ interface World {
 const DEFAULT_EDGES: Edges = {
   argv: ["--model=claude-oai--6.2-sol", "--session-id=desktop-send-now"],
   existingTranscript: undefined,
-  startCodex: (_call: number, codex: FakeAgy): Promise<FakeAgy | undefined> => Promise.resolve(codex),
+  startCodex: (_call: number, codex: FakeRpc): Promise<FakeRpc | undefined> => Promise.resolve(codex),
   writeRecord: (): Promise<void> => Promise.resolve(),
   rename: (): Promise<void> => Promise.resolve(),
   answerTurnStart: (): Promise<void> => Promise.resolve(),
@@ -94,7 +89,7 @@ function completion(turnId: string, status: string): JsonRecord {
 }
 
 /** Codex's app-server: each turn runs until `turn/interrupt` stops it or the test ends it. */
-function fakeCodex(given: string[], ended: Set<string>, edges: Edges): FakeAgy {
+function fakeCodex(given: string[], ended: Set<string>, edges: Edges): FakeRpc {
   let turns = 0;
   return createFakeCodex(async (method, params, self) => {
     if (method === "initialize") {

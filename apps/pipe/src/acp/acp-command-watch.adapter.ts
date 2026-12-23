@@ -247,4 +247,12 @@ async function uncertainAnswer(stops: Stops, group: LaunchGroup): Promise<Comman
 }
 
 export type { LaunchGroup, StopPlace, Stops };
-export { joinedAnswer, processReadsOf, uncertainAnswer, unsignalledAnswer, watch };
+export {
+  FIRST_LOOK_MS,
+  joinedAnswer,
+  LONGEST_LOOK_MS,
+  processReadsOf,
+  uncertainAnswer,
+  unsignalledAnswer,
+  watch,
+};

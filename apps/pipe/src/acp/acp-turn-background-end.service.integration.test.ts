@@ -16,16 +16,8 @@ import {
   written,
 } from "./_acp-background-turn-scene.ts";
 import { STILL_RUNNING } from "./_acp-background-turn-world.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import {
   createSteerableAgy,
   promptCalls,
@@ -36,7 +28,7 @@ import {
   startTurn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
@@ -47,7 +39,7 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
  * The turn on `agy` that ends at its reply while commands it sent to the background still run, through the real edges
  * that tie it together: the connection's launch witness as a real folder, written as the hook writes it, and `agy`'s
  * transcript as a real file the session's own watcher reads (`acp-wakeup-watch.adapter.ts`). In each, `agy`'s
- * transcript says a command went to the background before its ACP `tool_call` announces it, the order seen with
+ * transcript says a command went to the background before its `tool_call` announces it, the order seen with
  * agy 1.5.32. What is checked is what Desktop is shown and what `agy` is given. With the witness the backgrounded
  * call is answered as such and nothing is open at the reply, so the reply ends the turn at once; without it, read
  * from the file, the call stays open and the turn ends once the reply's short settle wait passes.
@@ -82,7 +74,7 @@ async function witnessedTurn(root: string): Promise<WitnessedTurn> {
   await Bun.$`mkdir -p ${root}`.quiet();
   const dir = createLaunchWitnessDirSync(root, "witness", { hooksJson: "{}", shims: [] });
   const bindings = launchBindingsOf({ dir }, (): void => undefined);
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
   const world = await startTurn(
     { ...agy, connection: { ...agy.connection, bindings } },
@@ -155,13 +147,13 @@ test("(d) with the witness, a backgrounded command read while only its step's fo
 });
 
 /** An `agy` that answers the first prompt at once, and holds every later one open until `held` is answered. */
-function agyHoldingLaterPrompts(held: PromiseWithResolvers<AcpAnswer>): FakeAgy {
+function agyHoldingLaterPrompts(held: PromiseWithResolvers<AgentAnswer>): FakeAgy {
   let prompts = 0;
   return createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
     prompts += 1;
@@ -192,9 +184,7 @@ async function runBothCommands(world: FileWorld, lines: TranscriptLines): Promis
   world.agy.emit(announcement("call-bg", SLEEP));
   world.agy.emit(answer("call-fg", CLEAN));
   await world.write(lines.finish(CLEAN));
-  world.agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: REPLY } }),
-  );
+  world.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: REPLY } }));
   await waitUntil(() => world.drawn(REPLY), "the reply drawn");
   await world.write(lines.reply(REPLY));
 }
@@ -204,7 +194,7 @@ test("read from agy's transcript file: two commands of one step, one sent to the
   const conversation = stringField(ROSTER_RESULT, "sessionId") ?? "";
   const transcriptPath = `${fixtureBrainOf(root)}/${conversation}/.system_generated/logs/transcript.jsonl`;
   const fileLines: string[] = [];
-  const held = Promise.withResolvers<AcpAnswer>();
+  const held = Promise.withResolvers<AgentAnswer>();
   const agy = agyHoldingLaterPrompts(held);
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],

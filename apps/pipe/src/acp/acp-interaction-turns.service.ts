@@ -25,8 +25,8 @@ function replyOf(
   if (outcome !== "succeeded") {
     return { outcome, reply: undefined };
   }
-  // ACP can prefix the next message with a separator the transcript omits. Only remove a late
-  // intermediate tail when the next recorded reply proves it is not part of the new answer.
+  // The driver can prefix the next message with a separator the transcript omits. Only remove a late intermediate
+  // tail when the next recorded reply proves it is not part of the new answer.
   let text = turn.reply;
   const step = turn.replyStep?.trimStart();
   if (step !== undefined && step !== text.trimStart()) {

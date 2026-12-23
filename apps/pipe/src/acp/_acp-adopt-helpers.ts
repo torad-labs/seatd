@@ -1,93 +1,88 @@
 import { expect } from "bun:test";
-import { createFakeAgy, type createSessionHarness, ROSTER_RESULT, updateEnvelope } from "./_acp-fake.ts";
+import type { createSessionHarness } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpSessionDeps, JsonRecord, WakeupWatcher } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
+import type { CarriedLaunches } from "./acp-session-deps.types.ts";
 
 /*
- * Shared scene helpers for the adoption-failure regression tests (rollback and unsolicited self-turn cursor
- * tests): a held-then-failing or held-then-succeeding `agy`, the frames an adoption failure produces, and the
- * loss of `agy` mid-session.
+ * Shared scene helpers for the adoption-failure regression tests (rollback and unsolicited self-turn cursor tests):
+ * an adoption that waits, then fails or succeeds, the frames an adoption failure produces, and the loss of `agy`
+ * mid-session.
  */
 
 const NEON = "claude-antigravity--gem-4-neon";
 const ARGON = "claude-antigravity--gem-4-argon";
-const RESYNC_BOOM = "mode resync transport failed";
+const ADOPTION_BOOM = "agy's transcript could not be read";
 
 function refusedWith(words: string): JsonRecord {
   return { response: { subtype: "error", error: expect.stringContaining(words) } };
 }
 
-/** An `agy` that holds its open and throws `RESYNC_BOOM` on `session/set_mode` (`plan`). */
-function throwingOnPlanAgy(
-  openHeld: Promise<void>,
-  options?: {
-    readonly closeError?: Error;
-    readonly resyncHeld?: Promise<void>;
-    /** Emits an unsolicited agent message chunk while the mode resync is held. */
-    readonly unsolicited?: string;
-  },
-): ReturnType<typeof createFakeAgy> {
-  const raw = createFakeAgy(async (method, params, self): Promise<AcpAnswer> => {
-    if (method === "session/new" || method === "session/resume") {
-      await openHeld;
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/set_mode" && params.modeId === "plan") {
-      if (options?.unsolicited !== undefined) {
-        self.emit(
-          updateEnvelope({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: options.unsolicited },
-          }),
-        );
-      }
-      await options?.resyncHeld;
-      throw new Error(RESYNC_BOOM);
-    }
-    return { kind: "result", result: {} };
-  });
-  if (options?.closeError === undefined) {
-    return raw;
-  }
-  const { closeError } = options;
+/** No command outlived an earlier connection, which is known once `settled` is. */
+function noCarriedLaunches(settled: () => Promise<void>): CarriedLaunches {
   return {
-    ...raw,
-    connection: {
-      ...raw.connection,
-      close: (): void => {
-        raw.connection.close();
-        throw closeError;
-      },
+    settled,
+    rows: () => [],
+    rowOf: () => undefined,
+    stateOf: () => Promise.resolve(undefined),
+    async *statesOf(): AsyncGenerator<never> {
+      // Nothing is held, so nothing is read.
     },
+    stop: () => Promise.resolve(undefined),
+    watch: () => undefined,
+    list: (): void => undefined,
+    listed: () => [],
+    forget: () => true,
+    whereIs: () => Promise.resolve("absent"),
+    isCarriedName: () => false,
+    wasCarriedName: () => false,
   };
 }
 
-/** An `agy` whose held `set_mode plan` completes successfully after emitting `unsolicited`. */
-function succeedingOnPlanAgy(
-  openHeld: Promise<void>,
-  unsolicited: string | undefined,
-  resyncHeld: Promise<void>,
-): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy(async (method, params, self): Promise<AcpAnswer> => {
-    if (method === "session/new" || method === "session/resume") {
-      await openHeld;
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/set_mode" && params.modeId === "plan") {
-      if (unsolicited !== undefined) {
-        self.emit(
-          updateEnvelope({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: unsolicited },
-          }),
-        );
+/**
+ * The session's deps, for one whose adoption number `nth` (from 1) of an opened `agy` waits for `held` and then fails,
+ * as `agy`'s transcript cannot be read, unless `isTaken`. Every other one succeeds at once.
+ */
+function adoptingDeps(
+  deps: AcpSessionDeps,
+  options: {
+    readonly nth?: number;
+    readonly held?: Promise<void>;
+    readonly isTaken?: boolean;
+    /** The adoption has reached the point where it waits. */
+    onReached?(): void;
+  } = {},
+): AcpSessionDeps {
+  const nth = options.nth ?? 1;
+  let adoptions = 0;
+  let watches = 0;
+  return {
+    ...deps,
+    carriedLaunches: noCarriedLaunches(async (): Promise<void> => {
+      adoptions += 1;
+      if (adoptions === nth) {
+        options.onReached?.();
+        await options.held;
       }
-      await resyncHeld;
-      return { kind: "result", result: {} };
-    }
-    return { kind: "result", result: {} };
-  });
+    }),
+    wakeupWatch: {
+      watch: (): WakeupWatcher => {
+        watches += 1;
+        const isUnreadable = watches === nth && options.isTaken !== true;
+        return {
+          resumeFromEnd: (): Promise<void> => {
+            if (isUnreadable) {
+              return Promise.reject(new Error(ADOPTION_BOOM));
+            }
+            return Promise.resolve();
+          },
+          pollNow: (): Promise<void> => Promise.resolve(),
+          stop: (): void => undefined,
+        };
+      },
+    },
+  };
 }
 
 /** Ends `agy` and waits until the session tells Desktop it lost the connection. */
@@ -103,4 +98,4 @@ async function loseAgy(
   );
 }
 
-export { ARGON, loseAgy, NEON, RESYNC_BOOM, refusedWith, succeedingOnPlanAgy, throwingOnPlanAgy };
+export { ADOPTION_BOOM, ARGON, adoptingDeps, loseAgy, NEON, refusedWith };

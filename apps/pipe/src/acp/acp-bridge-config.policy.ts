@@ -4,13 +4,11 @@ import { LAUNCHER_FLAGS, type LauncherSaid, launcherSaidOf } from "./acp-launche
 import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 
 /*
- * Declarative bridge flags for `seatd-pipe --acp` and `seatd-pipe --codex`, passed via `pipeModelSwitches[].translatorArgs`
- * in `harness-profiles.json` so any ACP or Codex-compatible harness can be wired into Desktop without editing code.
+ * Declarative bridge flags for `seatd-pipe --agy` and `seatd-pipe --codex`, passed via `pipeModelSwitches[].translatorArgs`
+ * in `harness-profiles.json`, so how each harness is wired into Desktop changes without editing code.
  */
 
-const DEFAULT_ACP_BINARY = "agy";
-const DEFAULT_ACP_ARGS = ["acp"] as const;
-const DEFAULT_ACP_ADD_DIR_FLAG = "--add-dir";
+const DEFAULT_AGY_BINARY = "agy";
 const DEFAULT_CODEX_BINARY = "codex";
 const DEFAULT_CODEX_PREFIX = "claude-oai--";
 const HOME_PREFIX = "~/";
@@ -24,33 +22,27 @@ const DEFAULT_AGY_COMPACT_AT = 512_000;
 const WHOLE_TOKENS = /^\d+$/u;
 const AGY_READS = "--agy-reads";
 const EXTRA_SETTINGS = "--extra-settings";
-/** Where the default `agy` is, for a launcher that found it itself. Another agent is `--acp-bin`. */
+/** Where `agy` is, for a launcher that found it itself. */
 const AGY_BIN = "--agy-bin";
 const PEER_SOCKET = "--peer-socket";
 /** Who the session speaks to: Desktop, unless an adapter runs it (`acp-record-wire.service.ts`). */
-const WIRE = "--acp-wire";
+const WIRE = "--agy-wire";
 /**
  * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
  * flags are among them: one written bare was still given, and is read as said in no usable way, never as not said.
  */
 const WORD_FLAGS = new Set([AGY_READS, PEER_SOCKET, WIRE, ...LAUNCHER_FLAGS]);
 
-const ACP_FLAGS = new Set([
+const AGY_FLAGS = new Set([
   AGY_READS,
   PEER_SOCKET,
   WIRE,
-  "--acp-bin",
   AGY_BIN,
-  "--acp-arg",
-  "--acp-prefix",
-  "--acp-add-dir-flag",
-  "--acp-bypass-flag",
-  "--acp-mcp-share",
-  "--acp-compact-at",
-  "--acp-own-mcp-config",
-  "--acp-schedule-owner",
-  "--acp-launch-witness",
-  "--acp-mcp-folder",
+  "--agy-prefix",
+  "--agy-mcp-share",
+  "--agy-compact-at",
+  "--agy-own-mcp-config",
+  "--agy-schedule-owner",
   ...LAUNCHER_FLAGS,
   EXTRA_SETTINGS,
 ]);
@@ -60,33 +52,13 @@ const CODEX_FLAGS = new Set([AGY_READS, "--codex-bin", "--codex-prefix"]);
 interface AcpBridgeConfig extends Partial<LauncherSaid> {
   readonly prefix: string;
   readonly binary: string;
-  readonly binaryArgs: readonly string[];
-  readonly addDirFlag: string | undefined;
-  /**
-   * A flag the agent is started with in bypass mode (`--acp-bypass-flag`), for an agent that needs one. `agy` gets
-   * none: the bridge allows each request itself while the mode is bypass, so a mode set later still takes hold. An
-   * agent started with such a flag approves on its own for as long as it runs, whatever mode Desktop sets after.
-   */
-  readonly bypassFlag: string | undefined;
-  readonly isDefaultAgy: boolean;
   /** The session arms schedules itself and refuses the agent's own (`acp-owned-schedule-mcp.service.ts`). */
   readonly isScheduleOwner?: boolean | undefined;
-  /**
-   * Each command the default `agy` launches is tied to its call (`acp-launch-witness.policy.ts`);
-   * `--acp-launch-witness=off` leaves it out.
-   */
-  readonly hasLaunchWitness?: boolean | undefined;
-  /**
-   * The default `agy` reads the session's MCP servers from a folder of the translator's, where every tool stays
-   * callable (`acp-agy-registration.policy.ts`); `--acp-mcp-folder=off` sends them over ACP as any other agent gets
-   * them, which holds them to `agy`'s tool budget.
-   */
-  readonly hasMcpFolder?: boolean | undefined;
   /** The person's MCP share file: servers kept from the agent or routed through the bridge. */
   readonly mcpSharePath?: string | undefined;
-  /** The context size at which the agent compacts on its own (`--acp-compact-at`); `0` says it never does. */
+  /** The context size at which the agent compacts on its own (`--agy-compact-at`); `0` says it never does. */
   readonly compactAt: number | undefined;
-  /** The agent's own MCP config, which it loads itself (`--acp-own-mcp-config`); its servers are listed too. */
+  /** The agent's own MCP config, which it loads itself (`--agy-own-mcp-config`); its servers are listed too. */
   readonly ownMcpConfigPath: string | undefined;
   readonly agyReads: AgyReadMode;
   /**
@@ -187,7 +159,7 @@ function mcpSharePathOf(
   values: ReadonlyMap<string, string[]>,
   homeDir: string | undefined,
 ): string | undefined {
-  const raw = lastNonEmpty(values.get("--acp-mcp-share"));
+  const raw = lastNonEmpty(values.get("--agy-mcp-share"));
   if (raw === undefined) {
     return undefined;
   }
@@ -208,7 +180,7 @@ function peerSocketModeOf(values: ReadonlyMap<string, string[]>): PeerSocketMode
 function isRecordedBy(values: ReadonlyMap<string, readonly string[]>): boolean {
   const wires = values.get(WIRE) ?? [];
   if (wires.some((wire) => wire !== "record" && wire !== "desktop")) {
-    throw new Error("--acp-wire must be desktop or record");
+    throw new Error("--agy-wire must be desktop or record");
   }
   return wires.at(-1) === "record";
 }
@@ -224,13 +196,11 @@ function agyReadModeOf(values: ReadonlyMap<string, string[]>): AgyReadMode {
   return mode;
 }
 
-function compactAtOf(values: ReadonlyMap<string, string[]>, isDefaultAgy: boolean): number | undefined {
-  const raw = lastNonEmpty(values.get("--acp-compact-at"))?.trim();
-  let tokens: number | undefined;
+function compactAtOf(values: ReadonlyMap<string, string[]>): number | undefined {
+  const raw = lastNonEmpty(values.get("--agy-compact-at"))?.trim();
+  let tokens = DEFAULT_AGY_COMPACT_AT;
   if (raw !== undefined && WHOLE_TOKENS.test(raw)) {
     tokens = Number(raw);
-  } else if (isDefaultAgy) {
-    tokens = DEFAULT_AGY_COMPACT_AT;
   }
   if (tokens === 0) {
     return undefined;
@@ -239,51 +209,26 @@ function compactAtOf(values: ReadonlyMap<string, string[]>, isDefaultAgy: boolea
 }
 
 /**
- * Whether the session runs schedules itself (`--acp-schedule-owner=seatd`), as it does for the default `agy`, whose
- * own schedules nothing outside it can cancel, unless `--acp-schedule-owner=agy` leaves them to it.
+ * Whether the session runs schedules itself, since `agy`'s own are ones nothing outside it can cancel, unless
+ * `--agy-schedule-owner=agy` leaves them to it.
  */
-function scheduleOwnerOf(values: ReadonlyMap<string, readonly string[]>, isDefaultAgy: boolean): boolean {
-  const owner = lastNonEmpty(values.get("--acp-schedule-owner"));
-  if (owner === undefined) {
-    return isDefaultAgy;
-  }
-  return owner === "seatd";
+function isScheduleOwnerBy(values: ReadonlyMap<string, readonly string[]>): boolean {
+  return lastNonEmpty(values.get("--agy-schedule-owner")) !== "agy";
 }
 
 function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefined): AcpBridgeConfig {
-  const { values, restArgv, boundary } = extractBridgeFlags(argv, ACP_FLAGS);
-  const rawBin = lastNonEmpty(values.get("--acp-bin"));
-  const isDefaultAgy = rawBin === undefined;
-  const binary = expandHomePath(rawBin ?? lastNonEmpty(values.get(AGY_BIN)) ?? DEFAULT_ACP_BINARY, homeDir);
-  let binaryArgs: readonly string[] = values.get("--acp-arg") ?? [];
-  if (binaryArgs.length === 0 && isDefaultAgy) {
-    binaryArgs = DEFAULT_ACP_ARGS;
-  }
-  let addDirFlag = lastNonEmpty(values.get("--acp-add-dir-flag"));
-  if (addDirFlag === undefined && isDefaultAgy) {
-    addDirFlag = DEFAULT_ACP_ADD_DIR_FLAG;
-  }
-  const bypassFlag = lastNonEmpty(values.get("--acp-bypass-flag"));
-  const configPath = lastNonEmpty(values.get("--acp-own-mcp-config"));
+  const { values, restArgv, boundary } = extractBridgeFlags(argv, AGY_FLAGS);
+  const configPath = lastNonEmpty(values.get("--agy-own-mcp-config"));
   let ownMcpConfigPath: string | undefined;
   if (configPath !== undefined) {
     ownMcpConfigPath = expandHomePath(configPath, homeDir);
   }
   return {
-    prefix: lastNonEmpty(values.get("--acp-prefix")) ?? MODEL_PREFIX,
-    binary,
-    binaryArgs,
-    addDirFlag,
-    bypassFlag,
-    isDefaultAgy,
-    ...(scheduleOwnerOf(values, isDefaultAgy) && { isScheduleOwner: true }),
-    ...(isDefaultAgy &&
-      lastNonEmpty(values.get("--acp-launch-witness")) !== "off" && { hasLaunchWitness: true }),
-    ...(isDefaultAgy &&
-      addDirFlag !== undefined &&
-      lastNonEmpty(values.get("--acp-mcp-folder")) !== "off" && { hasMcpFolder: true }),
+    prefix: lastNonEmpty(values.get("--agy-prefix")) ?? MODEL_PREFIX,
+    binary: expandHomePath(lastNonEmpty(values.get(AGY_BIN)) ?? DEFAULT_AGY_BINARY, homeDir),
+    ...(isScheduleOwnerBy(values) && { isScheduleOwner: true }),
     mcpSharePath: mcpSharePathOf(values, homeDir),
-    compactAt: compactAtOf(values, isDefaultAgy),
+    compactAt: compactAtOf(values),
     ownMcpConfigPath,
     agyReads: agyReadModeOf(values),
     peerSocket: peerSocketModeOf(values),

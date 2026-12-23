@@ -3,7 +3,7 @@ import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe
 import { replayedControlSubtypeOf } from "./pipe-control-replay.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
 import { launchModes, type ModeWatch, modeWatchOf } from "./pipe-mode-watch.service.ts";
-import { usesAcpMode, wrapperOf } from "./pipe-model-launch.policy.ts";
+import { usesAgyMode, wrapperOf } from "./pipe-model-launch.policy.ts";
 import {
   CONTROL_PREFIXES,
   type InitialProgram,
@@ -69,7 +69,7 @@ function newCancelScope(
   state: Pick<SwitchState, "deps" | "switches" | "wrapper">,
   argv: readonly string[],
 ): string | undefined {
-  if (usesAcpMode(argv.slice(state.wrapper.length), { self: state.deps.self(), switches: state.switches })) {
+  if (usesAgyMode(argv.slice(state.wrapper.length), { self: state.deps.self(), switches: state.switches })) {
     return crypto.randomUUID();
   }
   return undefined;

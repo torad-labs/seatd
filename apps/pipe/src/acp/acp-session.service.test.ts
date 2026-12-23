@@ -1,26 +1,25 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   findMcpRequestId,
-  ROSTER_RESULT,
-  updateEnvelope,
+  type SessionHarness,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
- * End-to-end pure session tests for `seatd-pipe --acp`, covering Outcomes 1 & 2:
+ * End-to-end pure session tests for `seatd-pipe --agy`, covering Outcomes 1 & 2:
  * 1. Subagent panes & background tasks: `invoke_subagent` -> backgrounded `Task` + `task_started`, stays active
  *    after spawn `completed`, streams discovered `task_progress` steps, and completes on wakeup sender or post-turn update.
- * 2. Desktop MCP tools: external `mcpServers` + top-level `sdkMcpServers` passed to `session/new` and relayed live.
+ * 2. Desktop MCP tools: external `mcpServers` + top-level `sdkMcpServers` are registered for `agy` and relayed live.
  */
 
 const MCP_TOOL_CALL_ID = 7;
@@ -30,8 +29,8 @@ const SPAWN_NAMED = `Created the following subagent:\n{"conversationId":"${SUBAG
 function subagentCall(
   toolCallId: string,
   input: { readonly prompt: string; readonly role: string },
-): JsonRecord {
-  return updateEnvelope({
+): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId,
     name: "invoke_subagent",
@@ -45,28 +44,16 @@ function subagentCall(
   });
 }
 
-function subagentDone(toolCallId: string, text: string): JsonRecord {
-  const content: JsonRecord[] = [];
-  if (text.length > 0) {
-    content.push({ type: "content", content: { type: "text", text } });
-  }
-  return updateEnvelope({
-    sessionUpdate: "tool_call_update",
-    toolCallId,
-    status: "completed",
-    content,
-  });
+function subagentDone(toolCallId: string, text: string): AgyNews {
+  return updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput: text });
 }
 
 function createDelegationAgy(): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "initialize") {
-      return { kind: "result", result: { agentCapabilities: { promptCapabilities: { image: true } } } };
-    }
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       self.emit(subagentCall("sub-in-turn", { prompt: "Read pipe code", role: "Codebase Researcher" }));
       self.emit(subagentDone("sub-in-turn", SPAWN_NAMED));
       self.emit(subagentCall("sub-after-turn", { prompt: "Audit tests", role: "Test Auditor" }));
@@ -173,14 +160,11 @@ function createMcpAgy(
   onReply: (reply: JsonRecord | undefined) => void,
 ): FakeAgy {
   return createFakeAgy(async (method) => {
-    if (method === "initialize") {
-      return { kind: "result", result: {} };
-    }
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     const forward: SdkMessageForwarder | undefined = getForward();
-    if (method === "session/prompt" && forward !== undefined) {
+    if (method === "prompt" && forward !== undefined) {
       const pending: Promise<JsonRecord | undefined> = forward("ccd_session", {
         jsonrpc: "2.0",
         id: MCP_TOOL_CALL_ID,
@@ -195,7 +179,7 @@ function createMcpAgy(
 }
 
 async function runMcpScenario(): Promise<{
-  readonly agy: FakeAgy;
+  readonly registrations: SessionHarness["registrations"];
   readonly emitted: readonly JsonRecord[];
   readonly toolReply: JsonRecord | undefined;
   readonly mcpReply: JsonRecord;
@@ -248,14 +232,16 @@ async function runMcpScenario(): Promise<{
     ]),
   });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+  stdin.push(controlLine("status-2", { subtype: "mcp_status" }));
+  await waitUntil(() => findControlReply(harness.emitted, "status-2") !== undefined);
   stdin.end();
   await running;
-  return { agy, emitted: harness.emitted, toolReply, mcpReply };
+  return { registrations: harness.registrations, emitted: harness.emitted, toolReply, mcpReply };
 }
 
-test("Outcome 2: passes external + sdkMcpServers to session/new and relays sdk calls mid-turn", async () => {
-  const { agy, emitted, toolReply, mcpReply } = await runMcpScenario();
-  expect(agy.calls.find((call) => call.method === "session/new")?.params.mcpServers).toEqual([
+test("Outcome 2: registers external + sdkMcpServers for agy and relays sdk calls mid-turn", async () => {
+  const { registrations, emitted, toolReply, mcpReply } = await runMcpScenario();
+  expect(registrations.at(-1)).toEqual([
     { name: "localStdio", command: "/bin/mcp", args: [], env: [{ name: "FOO", value: "bar" }] },
     {
       name: "ccd_session",
@@ -288,17 +274,23 @@ test("Outcome 2: passes external + sdkMcpServers to session/new and relays sdk c
       ]),
     },
   });
-  expect(findControlReply(emitted, "status-1")).toMatchObject({
-    type: "control_response",
-    response: {
-      subtype: "success",
+  // agy connects a relayed server as its first turn starts.
+  for (const [requestId, relayed] of [
+    ["status-1", "pending"],
+    ["status-2", "connected"],
+  ] as const) {
+    expect(findControlReply(emitted, requestId)).toMatchObject({
+      type: "control_response",
       response: {
-        mcpServers: [
-          { name: "localStdio", status: "connected" },
-          { name: "ccd_session", status: "connected" },
-        ],
+        subtype: "success",
+        response: {
+          mcpServers: [
+            { name: "localStdio", status: "connected" },
+            { name: "ccd_session", status: relayed },
+          ],
+        },
       },
-    },
-  });
+    });
+  }
   expect(toolReply).toEqual(mcpReply);
 });

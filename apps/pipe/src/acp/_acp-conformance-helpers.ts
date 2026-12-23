@@ -1,19 +1,12 @@
-import {
-  createFakeAgy,
-  type LineStream,
-  ROSTER_RESULT,
-  type SessionHarness,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import type { LineStream, SessionHarness } from "./_acp-fake.ts";
+import { askOf, createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * Shared scripted `agy` responder and Desktop wire helpers for `acp-protocol-conformance.integration.test.ts`.
  */
-
-const PERM_RPC_ID = 77;
 
 function requestBodyForSubtype(
   subtype: string,
@@ -119,18 +112,15 @@ async function answerCliControl(
 function buildReplayAgy(options: {
   getHarness(): SessionHarness;
   getForward(): SdkMessageForwarder | undefined;
-  readonly secondTurnDone: PromiseWithResolvers<AcpAnswer>;
+  readonly secondTurnDone: PromiseWithResolvers<AgentAnswer>;
   onPrompt(count: number): void;
 }): ReturnType<typeof createFakeAgy> {
   let promptCount = 0;
-  return createFakeAgy(async (method: string, _params: JsonRecord, fake): Promise<AcpAnswer> => {
-    if (method === "initialize") {
-      return { kind: "result", result: { agentCapabilities: {} } };
-    }
-    if (method === "session/new") {
+  return createFakeAgy(async (method: string, _params: JsonRecord, fake): Promise<AgentAnswer> => {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
     promptCount += 1;
@@ -138,20 +128,14 @@ function buildReplayAgy(options: {
     if (promptCount > 1) {
       return await options.secondTurnDone.promise;
     }
-    fake.emit({
-      jsonrpc: "2.0",
-      id: PERM_RPC_ID,
-      method: "session/request_permission",
-      params: {
-        toolCall: {
-          toolCallId: "toolu-1",
-          title: "Run git status",
-          kind: "execute",
-          rawInput: { command: "git status -s" },
-        },
-        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
-      },
-    });
+    fake.emit(
+      askOf({
+        toolCallId: "toolu-1",
+        title: "Run git status",
+        kind: "execute",
+        rawInput: { command: "git status -s" },
+      }),
+    );
     await waitUntil(() => findCliControl(options.getHarness().emitted, "can_use_tool") !== undefined);
     const forward = options.getForward();
     if (forward !== undefined) {
@@ -165,7 +149,7 @@ function buildReplayAgy(options: {
       );
     }
     fake.emit(
-      updateEnvelope({
+      updateOf({
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: "Working tree is clean and the plan is updated." },
       }),

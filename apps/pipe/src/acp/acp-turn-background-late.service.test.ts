@@ -16,15 +16,15 @@ import {
   STILL_RUNNING,
   settled,
 } from "./_acp-background-turn-world.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * What can still move a person's turn on `agy` once `agy` replied (`acp-turn-reply.service.ts`). Only the transcript
- * decides where the turn ends: an ACP line after the reply, of whatever kind, puts the end off by the settle wait at
- * most, and what ACP says after the end is a turn of `agy`'s own, drawn at once, but for its copy of a reply the
+ * decides where the turn ends: a line of the stream after the reply, of whatever kind, puts the end off by the settle wait at
+ * most, and what the stream says after the end is a turn of `agy`'s own, drawn at once, but for its copy of a reply the
  * transcript drew in its place (`acp-wakeup-copies.service.ts`). When `agy` goes on by itself, its next step takes the
  * reply back inside the wait, or comes later as a turn of `agy`'s own. A person's
  * message Desktop holds is `acp-turn-message-waiting.service.test.ts`.
@@ -34,12 +34,12 @@ const SLEEP = "sleep 420";
 const STATUS = "git status --short";
 const CLEAN = "nothing to commit, working tree clean";
 const REPLY = "It is running; I will report when it finishes.";
-function thought(text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+function thought(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
 }
 
-function said(text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+function said(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 }
 
 /** How many of Desktop's assistant frames hold `text`. */
@@ -49,7 +49,7 @@ function timesDrawn(world: SteerWorld, text: string): number {
   ).length;
 }
 
-test("ACP announces a command after agy's reply, though the transcript said before it that the command still runs: the turn ends at the reply, the command's card answered in it", async () => {
+test("the stream announces a command after agy's reply, though the transcript said before it that the command still runs: the turn ends at the reply, the command's card answered in it", async () => {
   const { world, lines } = await openTurn();
   try {
     written(world, lines.plan([SLEEP]));
@@ -65,7 +65,7 @@ test("ACP announces a command after agy's reply, though the transcript said befo
   }
 });
 
-test("ACP streams the whole reply, the transcript records it, ACP sends one thought and agy writes nothing more: the turn ends within two settle waits", async () => {
+test("agy streams the whole reply, the transcript records it, one thought follows and agy writes nothing more: the turn ends within two settle waits", async () => {
   const { world, lines } = await openTurn();
   try {
     await replied(world, lines, "Woke the subagent; it reports later.");
@@ -79,7 +79,7 @@ test("ACP streams the whole reply, the transcript records it, ACP sends one thou
   }
 });
 
-test("a command's turn ended at the transcript's reply before ACP streamed agy's thinking and the reply: they are the ended turn's, drawn once at most, and agy begins no turn of its own", async () => {
+test("a command's turn ended at the transcript's reply before agy streamed its thinking and the reply: they are the ended turn's, drawn once at most, and agy begins no turn of its own", async () => {
   const { world, lines } = await openTurn();
   const thinking = "The command keeps running.";
   try {
@@ -102,7 +102,7 @@ test("a command's turn ended at the transcript's reply before ACP streamed agy's
   }
 });
 
-test("the transcript's reply is read before ACP streams the end of agy's thinking and the reply: the turn still ends at the reply, drawn once", async () => {
+test("the transcript's reply is read before agy streams the end of its thinking and the reply: the turn still ends at the reply, drawn once", async () => {
   const { world, lines } = await openTurn();
   const words = "Woke the subagent; it reports later.";
   try {

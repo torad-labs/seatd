@@ -61,7 +61,7 @@ function silentAgent(folder: string): string {
   makeFolderSync(bin);
   writeExecutableSync(
     `${bin}/agy`,
-    `#!/bin/sh\necho started >> "${folder}/agent-started"\n${MARKER_SLEEP} &\nsh -c '${ORPHAN_SLEEP} > /dev/null 2>&1 &'\nexec cat > /dev/null\n`,
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.6.3; exit; fi\necho started >> "${folder}/agent-started"\n${MARKER_SLEEP} &\nsh -c '${ORPHAN_SLEEP} > /dev/null 2>&1 &'\nexec cat > /dev/null\n`,
   );
   return bin;
 }
@@ -103,6 +103,7 @@ test(
     const records = readTextSync(`${root}/agent-checks/antigravity.jsonl`) ?? "";
     expect(JSON.parse(records.trim())).toMatchObject({
       harness: "antigravity",
+      agent: { name: "agy", version: "1.6.3" },
       outcome: "notRun",
       trigger: "command",
     });

@@ -129,8 +129,8 @@ test.each<{ readonly label: string; readonly started: Started; readonly says: st
   // A launcher that contradicts itself hands nothing on, though the resume beside it names this very session.
   {
     label: "resumes the session and is given two other sessions to succeed, as its own arguments are read",
-    started: startedBy(["--acp-succeeds=session-x", "--acp-succeeds=session-y"]),
-    says: "its launcher gave --acp-succeeds empty, more than one way, or in no words that can be read",
+    started: startedBy(["--agy-succeeds=session-x", "--agy-succeeds=session-y"]),
+    says: "its launcher gave --agy-succeeds empty, more than one way, or in no words that can be read",
   },
 ])(
   "a translator that $label takes no row and stops nothing: the folder stays as it was, for one that may take it",

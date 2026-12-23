@@ -1,15 +1,9 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { askedOf } from "./_acp-config-scene.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -49,21 +43,14 @@ function promptText(params: JsonRecord | undefined): string {
     .join("");
 }
 
-/** The model `agy` was told to use, at every `session/set_config_option` the session sent for it. */
-function modelsSet(agy: FakeAgy): (string | undefined)[] {
-  return callsOf(agy, "session/set_config_option")
-    .filter((params) => params.configId === "model")
-    .map((params) => stringField(params, "value"));
-}
-
 /** Runs the brief's turn on a fake `agy` and sends `set_model` at the given moment of it. */
 async function runWithSetModel(timing: Timing, model: string): Promise<SwitchRun> {
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       if (timing === "during the turn") {
         return turn.promise;
       }
@@ -93,7 +80,7 @@ async function runWithSetModel(timing: Timing, model: string): Promise<SwitchRun
     await turnEnded();
   } else if (timing === "during the turn") {
     brief();
-    await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"), "the brief's prompt");
+    await waitUntil(() => agy.calls.some((call) => call.method === "prompt"), "the brief's prompt");
     isTurnOverAtReply = await switchModel();
     turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await turnEnded();
@@ -123,15 +110,15 @@ function outcomeOf(run: SwitchRun): {
   readonly upstreamModels: number;
   readonly isTurnOverAtReply: boolean;
 } {
-  const prompts = callsOf(run.agy, "session/prompt");
+  const prompts = callsOf(run.agy, "prompt");
   return {
     isSwitchAnswered: stringField(recordField(run.reply, "response"), "subtype") === "success",
     promptsSent: prompts.length,
     isBriefInPrompt: prompts.length > 0 && promptText(prompts[0]).includes(BRIEF),
-    sessionsOpened: callsOf(run.agy, "session/new").length,
-    cancelsSent: callsOf(run.agy, "session/cancel").length,
+    sessionsOpened: callsOf(run.agy, "open").length,
+    cancelsSent: callsOf(run.agy, "stop").length,
     resultErrors: turnResults(run).map((line) => line.is_error),
-    upstreamModels: new Set(modelsSet(run.agy)).size,
+    upstreamModels: new Set(askedOf(run.agy, "model")).size,
     isTurnOverAtReply: run.isTurnOverAtReply,
   };
 }

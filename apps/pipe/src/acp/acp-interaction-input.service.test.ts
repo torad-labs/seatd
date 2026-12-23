@@ -32,7 +32,7 @@ test("stdin EOF waits for an inbox opener's verdict after a failed typed steer",
   await waitUntil(() => scene.prompts.length === 1, "inbox opener");
   send(scene, B);
   await waitUntil(() => scene.prompts.length === 2, "typed steer");
-  scene.prompts[1]?.resolve({ kind: "refused", code: -32_603, message: "Internal error" });
+  scene.prompts[1]?.resolve({ kind: "refused", message: "Internal error" });
   await waitUntil(() => scene.prompts.length === RESENT, "the failed steer given again");
   await closeScene(scene);
   expect(scene.harness.transcriptLines.map((line) => parsedRecord(line))).toContainEqual(
@@ -62,7 +62,7 @@ test("a joined retry read in the dying agent's transcript is not sent to its rep
   } finally {
     await closeScene(scene);
   }
-  expect(second?.calls.filter((call) => call.method === "session/prompt")).toEqual([]);
+  expect(second?.calls.filter((call) => call.method === "prompt")).toEqual([]);
   expect(endedTurns(scene).at(-1)).toMatchObject({
     opener: B,
     openerEvidence: "read",

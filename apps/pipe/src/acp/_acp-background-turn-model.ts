@@ -5,17 +5,18 @@ import fc from "fast-check";
  * step of calls, drawn, and the order its two channels tell it in, drawn among the orders `agy`'s own loop allows
  * (`agy-reply-law.policy.ts`). A turn may first have a step with one foreground command, done. Its transcript writes
  * the last step, then a result for every call (done for a foreground one, running for one it sent to the background,
- * in words the translator knows or not, or a schedule it set), and only then its reply. Its ACP stream announces each
- * call at any time, the reply's end included, answers a foreground call at any time after announcing it, and may
- * stream a thought at any point. A call `agy` asks leave for runs only once Desktop gave it. Desktop may say a
- * message waits at any point. `_acp-background-turn-run.ts` plays an order through the real translator; what ACP says
- * after the reply it plays before the settle wait could pass, as ACP lagging the transcript, its own text of the
- * reply coming after it, since ACP tells all in `agy`'s order; a reply with no text has nothing of its own to come
- * after, so ACP says all of its step first, as in every capture of a real `agy`. Then nothing further arrives on
- * either channel, and the turn must have ended within two settle waits, with no turn of `agy`'s own begun.
+ * in words the translator knows or not, or a schedule it set), and only then its reply. The driver
+ * announces each call at any time, the reply's end included, answers a foreground call at any time after announcing
+ * it, and may stream a thought at any point. A call `agy` asks leave for runs only once Desktop gave it. Desktop may
+ * say a message waits at any point. `_acp-background-turn-run.ts` plays an order through the real translator; what
+ * the driver says after the reply it plays before the settle wait could pass, as the driver lagging the transcript,
+ * its own text of the reply coming after it, since the driver tells all in `agy`'s order; a reply with no text has
+ * nothing of its own to come after, so the driver says all of its step first, as in every capture of a real `agy`.
+ * Then nothing further arrives on either channel, and the turn must have ended within two settle waits, with no turn
+ * of `agy`'s own begun.
  *
  * Outside the model: the launch witness (its tests are `acp-turn-background-end.service.integration.test.ts`), a
- * message steered into the turn, Stop, `agy` exiting, an ACP announcement later than the settle wait after the
+ * message steered into the turn, Stop, `agy` exiting, a driver announcement later than the settle wait after the
  * reply, which comes after the turn ended and is drawn as a turn `agy` began on its own, and `agy` going on past its
  * reply by itself (`acp-turn-background-late.service.test.ts`).
  */
@@ -38,7 +39,7 @@ interface TurnScript {
   readonly isAskingLeave: boolean;
   /** Desktop says a message waits, at a drawn point. */
   readonly hasWaiting: boolean;
-  /** ACP streams a thought of `agy`'s, at a drawn point. */
+  /** The driver streams a thought of `agy`'s, at a drawn point. */
   readonly hasThought: boolean;
   /** The turn first has a step of one foreground command, done before the drawn step. */
   readonly hasFirstStep: boolean;

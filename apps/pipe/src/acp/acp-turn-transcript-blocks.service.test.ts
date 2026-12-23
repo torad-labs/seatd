@@ -9,7 +9,7 @@ import {
   startTurn,
   transcriptRecords,
 } from "./_acp-compaction-world.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
@@ -37,7 +37,7 @@ function writtenLines(world: CompactionWorld): readonly string[] {
 }
 
 function think(world: CompactionWorld, text: string): void {
-  world.agy.emit(updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }));
+  world.agy.emit(updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }));
 }
 
 function chained(records: readonly JsonRecord[]): boolean {

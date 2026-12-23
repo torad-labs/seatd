@@ -114,37 +114,27 @@ test.each(ROWS)("the write %s is %s", async (text, decision) => {
   expect(answer).toMatchObject(EXPECTED_REPLY[decision]);
 });
 
-test("an effort write that is taken reaches agy as its thinking level", async () => {
+test("an effort write that is taken reaches agy as its effort", async () => {
   const answer = await answerTo({ effortLevel: "high" });
   expect(answer.subtype).toBe("success");
-  expect(answer.agyCalls).toContainEqual(
-    expect.objectContaining({
-      method: "session/set_config_option",
-      params: expect.objectContaining({ configId: "thought_level", value: "high" }),
-    }),
-  );
+  expect(answer.agyCalls).toContainEqual({ method: "configure", params: { effort: "high" } });
 });
 
-test("Desktop's effort push, with Ultracode beside it, reaches agy as its thinking level", async () => {
+test("Desktop's effort push, with Ultracode beside it, reaches agy as its effort", async () => {
   for (const ultracode of [false, true]) {
     const answer = await answerTo({ effortLevel: "high", ultracode });
     expect(answer.subtype).toBe("success");
-    expect(answer.agyCalls).toContainEqual(
-      expect.objectContaining({
-        method: "session/set_config_option",
-        params: expect.objectContaining({ configId: "thought_level", value: "high" }),
-      }),
-    );
+    expect(answer.agyCalls).toContainEqual({ method: "configure", params: { effort: "high" } });
   }
 });
 
 test("Ultracode alone asks agy for nothing", async () => {
   const answer = await answerTo({ ultracode: false });
   expect(answer.subtype).toBe("success");
-  expect(answer.agyCalls.filter((call) => call.method === "session/set_config_option")).toEqual([]);
+  expect(answer.agyCalls.filter((call) => call.method === "configure")).toEqual([]);
 });
 
 test("a refused write sends nothing to agy", async () => {
   const answer = await answerTo({ effortLevel: "high", other: 1 });
-  expect(answer.agyCalls.filter((call) => call.method === "session/set_config_option")).toEqual([]);
+  expect(answer.agyCalls.filter((call) => call.method === "configure")).toEqual([]);
 });

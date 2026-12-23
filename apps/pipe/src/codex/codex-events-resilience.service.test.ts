@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, AcpConnection, JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
+import type { JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -32,7 +34,7 @@ interface EventsWorld {
 function createEventsWorld(options: {
   readonly mcpTimeoutMs?: number | undefined;
   readonly readRolloutTail?: ((path: string) => Promise<string | undefined>) | undefined;
-  start(): AcpConnection | undefined;
+  start(): CodexRpc | undefined;
 }): EventsWorld {
   const emitted: JsonRecord[] = [];
   const logs: string[] = [];
@@ -79,7 +81,7 @@ function createEventsWorld(options: {
   };
 }
 
-function trackClose(codex: FakeAgy): { readonly connection: AcpConnection; closeCount(): number } {
+function trackClose(codex: FakeRpc): { readonly connection: CodexRpc; closeCount(): number } {
   const counts = { closed: 0 };
   return {
     connection: {
@@ -121,7 +123,7 @@ test("rollout I/O error during compaction detaches the dead session and always c
     }
     return { kind: "result", result: {} };
   });
-  const connections: AcpConnection[] = [trackedFirst.connection, secondCodex.connection];
+  const connections: CodexRpc[] = [trackedFirst.connection, secondCodex.connection];
   let starts = 0;
   const world = createEventsWorld({
     readRolloutTail: (): Promise<string | undefined> => Promise.reject(new Error("EIO rollout read")),
@@ -185,7 +187,7 @@ test("pendingMcp calls time out with a JSON-RPC error instead of hanging Codex f
 });
 
 test("a stale completion and a refused interrupt leave the current turn open until its own completion", async () => {
-  const codex = createFakeCodex((method): AcpAnswer => {
+  const codex = createFakeCodex((method): CodexAnswer => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }

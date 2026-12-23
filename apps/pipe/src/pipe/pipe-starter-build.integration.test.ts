@@ -40,7 +40,7 @@ function started(mode: string, agent: string): Bun.Subprocess<"pipe", "ignore", 
 }
 
 for (const { mode, agent } of [
-  { mode: "--acp", agent: "--acp-bin=/bin/sh" },
+  { mode: "--agy", agent: "--agy-bin=/bin/sh" },
   { mode: "--codex", agent: "--codex-bin=/bin/sh" },
 ]) {
   test(`the ${mode} translator of another build says so and starts`, async () => {

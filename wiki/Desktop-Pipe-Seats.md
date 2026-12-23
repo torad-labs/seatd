@@ -167,16 +167,16 @@ Use `seatd seatUsage nightly-export` for resource use.
 
 ### Advanced modes
 
-The first argument can select a bridge or a transcript mirror. `--acp` and `--codex` translate Desktop's stream-JSON
+The first argument can select a bridge or a transcript mirror. `--agy` and `--codex` translate Desktop's stream-JSON
 protocol for other agent CLIs; `--sync-agy` mirrors transcripts and can run without Desktop:
 
 | Mode | What it does |
 |---|---|
-| `seatd-pipe --acp …` | Translates Desktop's stream to an ACP (Agent Client Protocol) agent subprocess (default `agy acp`). Options: `--acp-bin`, `--acp-arg` (repeatable), `--acp-prefix`, `--acp-add-dir-flag`, `--acp-bypass-flag`, `--acp-mcp-share`, `--acp-compact-at`, `--acp-own-mcp-config`, `--acp-schedule-owner`, `--acp-launch-witness`, `--acp-mcp-folder`. |
+| `seatd-pipe --agy …` | Runs `agy` on its own pipe and hooks and translates between it and Desktop's stream. Options: `--agy-bin`, `--agy-prefix`, `--agy-reads`, `--agy-mcp-share`, `--agy-compact-at`, `--agy-own-mcp-config`, `--agy-schedule-owner`. |
 | `seatd-pipe --codex …` | Translates Desktop's stream to `codex app-server`. Options: `--codex-bin`, `--codex-prefix` (default model prefix `claude-oai--`). |
 | `seatd-pipe --sync-agy [--watch]` | Mirrors standalone `agy` CLI transcripts into `~/.claude/projects/` so they appear alongside Claude Code's. `--watch` rescans every 5 s. On Linux the optional `seatd-agy-mirror.service` runs it. |
 
-With the default `agy`, the translator gives `agy` a private folder: a hook file and shell shims that record which
+The translator gives `agy` a private folder: a hook file and shell shims that record which
 process each command's own call launched, so two tasks running the same command are told apart. The hook records
 each command call before `agy` runs it, and the shim has the translator's own program record the shell's pid and
 that pid's start. Where the file at that program's path was replaced by a build that cannot, the shim records the
@@ -194,26 +194,21 @@ record kept of it is not dropped: it stays listed as "State unknown", with its S
 connection" below). The
 session also runs schedules itself: `agy`'s native `schedule`, which nothing
 outside `agy` can cancel, is refused, and Gemini is given a `seatd_owned_schedules` connector to schedule, list and
-cancel wakeups instead. These schedules live as long as the session's translator does. `--acp-schedule-owner=agy`
-leaves schedules to `agy`. The launcher itself adds `--acp-launcher` and, at `/clear`, `--acp-succeeds` (see "When the launcher dies" and
-"After a lost connection" below); they are not for a profile's `translatorArgs`. `--acp-launch-witness=off` leaves the folder out: no command's launch is recorded, so
-Stop on a command is refused, and the hook that refuses `agy`'s native `schedule` goes with it. A command row still
-shown when its connection closes stays listed all the same, as "State unknown", and such a translator takes over
-nothing an earlier one left. What Stop does with
+cancel wakeups instead. These schedules live as long as the session's translator does. `--agy-schedule-owner=agy`
+leaves schedules to `agy`. The launcher itself adds `--agy-launcher` and, at `/clear`, `--agy-succeeds` (see "When the launcher dies" and
+"After a lost connection" below); they are not for a profile's `translatorArgs`. What Stop does with
 each kind of task is under [Background tasks and Stop with `agy`](#background-tasks-and-stop-with-agy).
 
 A session on `agy` is given what a Claude session is given: Desktop's whole system prompt, each MCP
 server's instructions, the model ids Desktop accepts, and every tool whole. What it is told goes in
-its appended system prompt, given again whenever it changes; its servers go in a second private
-folder that `agy` reads its MCP config from, where every tool stays callable through
-`call_mcp_tool` whatever else the person installed. `agy` connects those servers at its first prompt,
-so opening sends one short notice and ends it once they have connected. `--acp-mcp-folder=off` sends
-the servers over ACP instead, where `agy` holds them to its 20,000-token tool budget
+as system messages, given again only where it changes; its servers go in a second private folder that
+`agy` reads its MCP config from, where every tool stays callable through `call_mcp_tool` whatever else
+the person installed
 (`docs/architecture.md`, "What a Gemini session is given").
 
 ### Background tasks and Stop with `agy`
 
-With the default `agy`, a row in Desktop's background tasks is a command `agy` left running, a subagent or a
+A row in Desktop's background tasks is a command `agy` left running, a subagent or a
 schedule. (The launcher adds the rows of any child seats started from the session to the same list; this section
 is about `agy`'s own.) Desktop (19.9903.1) ends a row as soon as its Stop is answered with success and reads
 nothing else of the answer, so the translator answers success only for a task whose end it has seen or been told.
@@ -256,9 +251,9 @@ cannot be told from another's is refused.
 | Command whose launch an older build recorded, in a folder this build reads | Nothing is signalled: the record does not say which process it is. | Error with `unsupported_request`: "unknown, record from an older build". | Stays. Never said to be no longer running, after a reboot either. |
 | Command that had already ended: the system has no process group of its shell's number, at the Stop or, when no process of that group is seen running, within the Stop's 2 s | Nothing is signalled. | Error: "no longer running". | Ends once. A command `agy` left running is given a short wait for `agy` to report its own outcome, and ends with it; with no report by then it is told no outcome: its row says "No longer running; its outcome was not reported." and leaves the list. A command whose turn was interrupted is told that at once. |
 | Command with no recorded launch (its connection records none, the shell's arrival was not recorded, or the launch's record cannot be read), one that two launches claim, or a row that more than one kept folder records | Nothing is signalled. | Error: "could not identify this command's launch", or "more than one command could belong to this task". | Stays. A conflict once seen holds for as long as that translator runs, whichever row is asked first, and also when one of the conflicting records can no longer be read. |
-| Row that outlived its connection with no record kept of it, or of a kept folder whose records could not all be read, at its connection's close or since | Nothing is signalled, and nothing is looked up for it. | Error with `unsupported_request` where a record could not be kept or read. An ordinary error, "could not identify this command's launch", where its connection recorded no launches at all (no folder could be made for it, or `--acp-launch-witness=off`). | Stays, saying "State unknown: …", for as long as that translator runs. |
+| Row that outlived its connection with no record kept of it, or of a kept folder whose records could not all be read, at its connection's close or since | Nothing is signalled, and nothing is looked up for it. | Error with `unsupported_request` where a record could not be kept or read. An ordinary error, "could not identify this command's launch", where its connection recorded no launches at all (no folder could be made for it). | Stays, saying "State unknown: …", for as long as that translator runs. |
 | Row whose record, a folder that could hold it, or the root those folders are under, could not be read whole just now | Nothing is signalled. | Error: it "could not be looked up just now"; the same Stop works once they read. | Stays. Never said to be no longer running, or to be no task at all, on a reading that was not whole. |
-| Subagent | Asks `agy` to cancel that subagent's own conversation: the one `agy` named on that subagent's own call. When `agy` has not yet named it, Stop waits for the name and then cancels that one alone. A conversation known for the row any other way is never cancelled on. | Success only if the cancel is written to `agy` and `agy` then confirms that subagent's end over ACP, both within one 2 s. The 2 s start when the cancel is sent: a wait for the name comes before them. A cancel written is one `agy`'s pipe took, not one `agy` has read or obeyed; only `agy`'s confirmation is the end. Otherwise an error: "was requested and agy has not confirmed its end yet" when the cancel was written, "could not be delivered to agy in time" when the pipe had not taken it, "could not send" when it could not be written at all, "no longer running" when `agy` had itself ended the subagent meanwhile. An error with nothing sent when no conversation is proven its own (the name never came, the wait was given up, or the connection ended): "the subagent's conversation is not known, so it was not stopped". | On success, ends once as stopped. Otherwise stays, unless `agy` had ended it. From the moment a Stop starts to cancel a subagent, only `agy`'s own end of it over ACP ends the row (the end of its spawn's call, or `agy`'s own kill of it): a report the subagent writes from then on, while the cancel is still being written included, is shown as its progress and ends nothing. A Stop refused because no conversation is proven the subagent's own starts no cancel, and one whose cancel could not be written sent `agy` nothing: either row still ends on its report. |
+| Subagent | Tells `agy` to end that subagent in its own conversation: the one `agy` named on that subagent's own call. `agy` can end none from outside, so the subagent ends at its next step: its next tool call is refused and it goes no further. When `agy` has not yet named the conversation, Stop waits for the name and then stops that one alone. A conversation known for the row any other way is never stopped. | Success only if `agy` confirms that subagent's end within 2 s; a wait for the name comes before them. Otherwise an error: "was requested and agy has not confirmed its end yet" when the subagent has not reached its next step, "no longer running" when it had already ended, "agy runs no such subagent just now" when `agy` runs none in that conversation. An error with nothing asked when no conversation is proven its own (the name never came, the wait was given up, or the connection ended): "the subagent's conversation is not known, so it was not stopped". | On success, ends once as stopped. Otherwise stays, unless `agy` had ended it. From the moment a Stop is made of a subagent, only `agy`'s own end of it ends the row (the end of its spawn's call, or `agy`'s own kill of it): a report the subagent writes from then on is shown as its progress and ends nothing. A Stop refused because no conversation is proven the subagent's own, or because `agy` runs none there, leaves the row to end on its report. |
 | Schedule the session runs (`seatd_owned_schedules`) | Cancels it. | Success. | Ends once, as stopped. |
 | `agy`'s native timer or cron | Nothing: `agy` offers no cancel from outside. Ask Gemini to stop it. | Error with `unsupported_request`. | Stays. |
 
@@ -298,11 +293,11 @@ cannot be told from another's is refused.
   session's own parent conversation on this connection, at a numbered step, with exactly one acknowledgement and
   one subagent row that could own it. The rows that could own it are fixed when it is read: every subagent of the
   connection that `agy` had named no conversation for by then, whether its row still runs or has ended. One leaves
-  that set only when `agy` names its conversation over ACP, and an acknowledgement held for two binds to the one
+  that set only when `agy` names its conversation on its spawn's own call, and an acknowledgement held for two binds to the one
   that is left as soon as `agy` names the other. A row's ending never removes it: what could have been
   acknowledged for either of two is never passed to the one that remains. The cost is accepted: once a subagent of
   a connection has ended without `agy` naming its conversation, a later acknowledgement on that connection that
-  could be its own attributes nothing, and the rows it leaves unmatched end only when `agy` ends them over ACP, of
+  could be its own attributes nothing, and the rows it leaves unmatched end only when `agy` ends them, of
   itself or after a Stop. Several at once stay running until `agy` names them. Any other message ends nothing,
   whatever its wording, and nothing is tied to a row by its title, its prompt, its order or its age. One known
   limit: `agy` sends a subagent's report when it has finished or when it needs guidance, and nothing tells the two
@@ -312,15 +307,15 @@ cannot be told from another's is refused.
   the translator's private runtime folder, and is carried when `agy` is lost and opened again, across `/clear`,
   and when the session is closed and resumed under a new launcher. A new translator takes over only what a
   translator of the same session left, and only on proof of two things. First, its launcher is validated: the
-  launcher says which process it is on the translator's arguments (`--acp-launcher`, its pid and exact start), and
+  launcher says which process it is on the translator's arguments (`--agy-launcher`, its pid and exact start), and
   the system answers for that very life of that pid. A launcher that says nothing of itself, is no such process
   any more, or that the system does not answer for hands nothing on. Second, it was told exactly one way in which
   the session goes on. It resumes that session by its one id, with no fork; the launcher need not be the one that
   ran the session before. Or the launcher that ran that session began this one in its place at `/clear` and says
-  so (`--acp-succeeds`). Anything else rejects the handover as a whole, from the translator's arguments alone and
+  so (`--agy-succeeds`). Anything else rejects the handover as a whole, from the translator's arguments alone and
   before any folder is looked at: both things at once, two different sessions to resume, a fork that was also told
   it succeeds a session, and either launcher flag given in no one usable way (empty, with no value, twice with two
-  different values or, of `--acp-launcher`, in a word that is no pid and start). A flag given unusably is never
+  different values or, of `--agy-launcher`, in a word that is no pid and start). A flag given unusably is never
   read as a flag not given, so it cannot leave a valid one standing beside it: a resume that names its session
   takes nothing either when one of the launcher's flags is given that way. A fork takes nothing over in any case:
   that is what a fork asks for, and a plain fork, told of no session to succeed, says nothing of it in its log.
@@ -386,8 +381,8 @@ cannot be told from another's is refused.
   signalled or removed through it. Where its connection had a folder and the row was not kept in it (the folder was
   temporary, the row is known by no name a record takes, or its record could not be written), it says "State
   unknown: it could not be verified whether this command still runs." and its Stop is refused with
-  `unsupported_request`. Where its connection recorded no launches at all (no folder could be made for it, or
-  launches are not witnessed, `--acp-launch-witness=off`), it says "State unknown: its launch was not recorded, so
+  `unsupported_request`. Where its connection recorded no launches at all (no folder could be made for it),
+  it says "State unknown: its launch was not recorded, so
   it could not be verified." and its Stop is refused as an ordinary error, "could not identify this command's
   launch". Only the translator that showed it knows of it, so it stays for as long as that translator runs, and a
   translator that later resumes the session is told nothing of it: its command, if it still runs, runs on unlisted
@@ -483,7 +478,7 @@ the check by a label, and it proves only the forms it is named: see [Known limit
   before the translator next compared the two, nothing recorded shows the other claim any more: the waiting row
   is then read as that launch's, restored or said to be no longer running by it, and a Stop pressed on it acts on
   that launch. A refusal already written stays.
-- **A subagent with no conversation proven its own cannot be stopped.** A cancel is sent only on the conversation
+- **A subagent with no conversation proven its own cannot be stopped.** A Stop is made only in the conversation
   `agy` named on that subagent's own call. A Stop waits for that name, and is refused with nothing sent when it
   never comes. A conversation matched to the row some other way, such as one `agy` acknowledged in the parent's
   transcript, can end the row on its report but is never cancelled on. When two rows or two acknowledgements could
@@ -492,9 +487,9 @@ the check by a label, and it proves only the forms it is named: see [Known limit
   from Desktop: ask Gemini to stop it.
 - **A report after a Stop does not end a subagent's row.** `agy` writes the same kind of report when a subagent has
   finished and when it asks for guidance and works on. From the moment a Stop starts to cancel a subagent, the row
-  ends only when `agy` ends that subagent itself over ACP. If `agy` never does, the row stays listed until the
-  connection closes, also when the subagent had in fact finished. A Stop that was refused with nothing to cancel
-  leaves the row as it was, and so does one whose cancel could not be written: its report still ends it.
+  ends only when `agy` ends that subagent itself. If `agy` never does, the row stays listed until the
+  connection closes, also when the subagent had in fact finished. A Stop that was refused with nothing to stop
+  leaves the row as it was: its report still ends it.
 - **One instant in which a reused pid could be signalled.** A Stop reads the shell's pid, start and group in one
   read and signals the group in the same step, with nothing awaited between; the two are still separate system
   calls. If, between them, the shell exits and its pid is given to a new process that leads a group of its own,

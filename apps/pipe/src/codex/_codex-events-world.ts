@@ -1,7 +1,8 @@
-import { controlLine, createLineStream, type FakeAgy, type LineStream } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -18,7 +19,7 @@ interface CodexEventsWorld {
   readonly stdin: LineStream;
   readonly running: Promise<void>;
   /** The Codex app-servers started so far, in order. */
-  readonly started: FakeAgy[];
+  readonly started: FakeRpc[];
   /** Releases a rollout read the session is waiting on, with the tail it reads. */
   releaseRolloutRead(tail: string): void;
 }
@@ -26,8 +27,8 @@ interface CodexEventsWorld {
 function codexDeps(
   emitted: JsonRecord[],
   options: {
-    readonly servers: readonly FakeAgy[];
-    readonly started: FakeAgy[];
+    readonly servers: readonly FakeRpc[];
+    readonly started: FakeRpc[];
     readonly rollout: Promise<string>;
     readonly logs: string[];
   },
@@ -67,9 +68,9 @@ function codexDeps(
 }
 
 /** A Codex session that has answered `initialize`, with `servers` to start in order. */
-async function openCodexWorld(servers: readonly FakeAgy[]): Promise<CodexEventsWorld> {
+async function openCodexWorld(servers: readonly FakeRpc[]): Promise<CodexEventsWorld> {
   const emitted: JsonRecord[] = [];
-  const started: FakeAgy[] = [];
+  const started: FakeRpc[] = [];
   const logs: string[] = [];
   const rollout = Promise.withResolvers<string>();
   const stdin = createLineStream();
@@ -90,7 +91,7 @@ function resultsOf(world: CodexEventsWorld): readonly JsonRecord[] {
   return world.emitted.filter((line) => line.type === "result");
 }
 
-function notifyFrom(server: FakeAgy, method: string, params: JsonRecord): void {
+function notifyFrom(server: FakeRpc, method: string, params: JsonRecord): void {
   server.emit({ jsonrpc: "2.0", method, params });
 }
 

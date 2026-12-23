@@ -11,7 +11,7 @@ import type { PromptAdmission, PromptVerdict } from "./acp-hooks.types.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
@@ -134,7 +134,7 @@ function admitTypedLine(
     }
     const waiting = isTurnInProgress(state) && state.queuedActions.includes(stopMode.barrier);
     if (waiting && stopMode.canInterrupt() && isStillQueued(state, line)) {
-      interruptAcpTurn(state);
+      interruptAgyTurn(state);
     }
     return (await waitForMode(pendingMode)) ?? verdict;
   })();
@@ -183,7 +183,7 @@ async function answerBlockedPrompt(
     await presentUserEntry(state, live, blocked.entry);
   }
   // `agy` was never given it: the turn drawn here is the hook's answer, and nobody's reply.
-  const window = state.contextWindowOverride ?? live.roster.contextWindow;
+  const window = live.roster.contextWindow;
   state.interaction.settleInput(blocked.entry.uuid, {
     status: "dropped",
     reason: "blocked by hook",

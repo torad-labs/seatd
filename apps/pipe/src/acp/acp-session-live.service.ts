@@ -1,4 +1,4 @@
-import type { AcpConnection, AcpMcpServer, AgyCommand, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
+import type { AcpMcpServer, AgyCommand, AgyConnection, ParsedMcpServers } from "./acp.types.ts";
 import {
   ensureModelIds,
   mcpFolderNamesOf,
@@ -11,28 +11,25 @@ import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
-import type { EffortRefusal } from "./acp-open.types.ts";
-import { adoptOrRollback, type OpenedSnapshot } from "./acp-session-adopt.service.ts";
-import { resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
+import { adoptOrRollback, type OpenedSnapshot, takeEffortBack } from "./acp-session-adopt.service.ts";
+import { resetAgyMcp, resolveAgyServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
 import { waitForFinalization } from "./acp-session-detach.service.ts";
-import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
+import { drainIncoming } from "./acp-session-incoming.service.ts";
 import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
-import { takeOpeningCommands } from "./acp-session-notices.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { mergeSlashCommands } from "./acp-skills.policy.ts";
 
 /*
- * The live `agy acp` connection of one Desktop session: opens or reopens it single-flight on demand (a failed open
- * is reported for that turn and retried on the next), hands adoption and post-open resync to
- * `acp-session-adopt.service.ts`, and offers Desktop agy's commands plus the skills on disk. A model or effort change
- * waits for an open in flight rather than changing what it opens (`acp-session-configuration.service.ts`).
+ * The live `agy` connection of one Desktop session: opens or reopens it single-flight on demand (a failed open is
+ * reported for that turn and retried on the next), hands adoption and post-open resync to
+ * `acp-session-adopt.service.ts`, and offers Desktop the skills and commands on disk. A model or effort change waits
+ * for an open in flight rather than changing what it opens (`acp-session-configuration.service.ts`).
  */
 
-/** agy's own commands first, then the skills and commands discovered on disk. */
+/** The skills and commands discovered on disk. */
 function slashCommandsOf(state: AcpSessionState): readonly AgyCommand[] {
-  return mergeSlashCommands(state.commands, state.discovered?.commands ?? []);
+  return state.discovered?.commands ?? [];
 }
 
 async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
@@ -49,49 +46,32 @@ async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
 async function spawnLiveAcp(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
-  options: OpenedSnapshot & {
-    readonly opening: JsonRecord[];
-    /** Every server the session hands the agent. */
-    readonly servers: readonly AcpMcpServer[];
-    /** Those of them that go over ACP. */
-    readonly acpServers: readonly AcpMcpServer[];
-  },
+  options: OpenedSnapshot & { readonly servers: readonly AcpMcpServer[] },
 ): Promise<OpenedAcpResult> {
-  let openedConnection: AcpConnection | undefined;
+  let openedConnection: AgyConnection | undefined;
   try {
     return await openLiveAcpSession(state.deps, {
       sessionId: state.earlySessionId,
       hookEnv: state.hookEnv,
-      acpServers: options.acpServers,
       mcpFolderServers: mcpFolderNamesOf(state, options.servers),
       serverNames: options.servers.map((server) => server.name),
       mcp: mcpViewOf(state),
       currentModel: options.openedModel,
       currentEffort: options.openedEffort,
-      // Recorded the moment `agy` answers, so a close during the rest of the open does not lose its words.
-      onEffortRefused: (refusal: EffortRefusal): void => {
-        state.effortRefusal = refusal;
-        if (state.currentEffort === refusal.effort) {
-          state.currentEffort = undefined;
-        }
-      },
-      permissionMode: options.openedPermissionMode,
+      permissionMode: state.permissionMode,
       resumeSessionId: state.resumeSessionId,
       shouldSkipSystemInit: state.hasEmittedSystemInit,
       brief: () => sessionBriefTextOf(state, options.effectiveMcp),
       sessionRecord: state.sessionRecord,
-      commands: (sessionId: string) => {
-        takeOpeningCommands(state, wakeup, options.opening, sessionId);
-        return slashCommandsOf(state);
-      },
+      commands: () => slashCommandsOf(state),
       skills: () => state.discovered?.skillNames ?? [],
-      onTurnOutput: (connection: AcpConnection, output: TurnOutput): void =>
+      onTurnOutput: (connection: AgyConnection, output: TurnOutput): void =>
         state.interaction.turnOutput(connection, output),
-      onConnection: (connection: AcpConnection): void => {
+      onConnection: (connection: AgyConnection): void => {
         // Owned from the moment it is spawned, so an exit before it is live still ends its child.
         openedConnection = connection;
         state.openingConnections.add(connection);
-        drainIncomingAcp(state, wakeup, connection, options.opening);
+        drainIncoming(state, wakeup, connection);
       },
     });
   } catch (error: unknown) {
@@ -104,22 +84,6 @@ async function spawnLiveAcp(
   }
 }
 
-/**
- * An open that adopted no `agy` leaves the session as it found it, so the level it was holding is asked for again at
- * the next open: a refusal recorded during an open that then failed is no reason to stop asking, which is the rule
- * `rollbackFailedAdoption` keeps for an open that failed after adopting. A closed session keeps the refusal, which
- * is the answer its own change is given.
- */
-function takeEffortBack(state: AcpSessionState, snapshot: Pick<OpenedSnapshot, "openedEffort">): void {
-  if (state.isClosed || state.currentEffort !== undefined) {
-    return;
-  }
-  if (state.effortRefusal?.effort === snapshot.openedEffort) {
-    state.currentEffort = snapshot.openedEffort;
-    state.effortRefusal = undefined;
-  }
-}
-
 /** Put the level back whether a failed open returns no agent or throws. */
 async function openOrTakeEffortBack(
   state: AcpSessionState,
@@ -128,7 +92,6 @@ async function openOrTakeEffortBack(
 ): Promise<OpenedAcpResult> {
   try {
     const opened = await spawnLiveAcp(state, wakeup, options);
-    // A failed open omits the refusal from its result. Restore from the callback before clearing it.
     if (opened.live === undefined) {
       takeEffortBack(state, options);
     }
@@ -161,8 +124,8 @@ async function openAndAdoptLiveSession(
   }
   const effectiveMcp = withLaunchMcpConfigs(desktopMcp, state.deps.launch.mcpConfigs, state.ownMcpServers);
   await ensureModelIds(state);
-  const servers = await resolveAcpServers(state, effectiveMcp);
-  const acpServers = registerMcpServers(state, servers);
+  const servers = await resolveAgyServers(state, effectiveMcp);
+  registerMcpServers(state, servers);
   state.handedServers = servers;
   // Desktop's servers are the session's whether or not agy opens, so Connectors shows each, failed, if it does not.
   state.appliedMcp = appliedListOf(effectiveMcp, state.deps.mcpShare);
@@ -171,21 +134,16 @@ async function openAndAdoptLiveSession(
     effectiveMcp,
     openedModel: state.currentModel,
     openedEffort: state.currentEffort,
-    openedPermissionMode: state.permissionMode,
   };
-  const opening: JsonRecord[] = [];
-  const opened = await openOrTakeEffortBack(state, wakeup, { ...snapshot, servers, acpServers, opening });
+  // `agy` is asked for the level anew, and an open that it takes the level in leaves no refusal to report.
+  state.effortRefusal = undefined;
+  const opened = await openOrTakeEffortBack(state, wakeup, { ...snapshot, servers });
   if (state.isClosed) {
     opened.live?.connection.close();
     return undefined;
   }
   if (state.currentModel === snapshot.openedModel) {
     state.currentModel = opened.currentModel;
-  }
-  // `agy` kept its own effort: the session stopped holding the level, and telling Desktop about it, the moment
-  // `agy` refused it (`onEffortRefused`). An `agy` that took it leaves no refusal to report.
-  if (opened.effortRefusal === undefined) {
-    state.effortRefusal = undefined;
   }
   if (opened.pendingHandoff !== undefined) {
     state.pendingHandoff = opened.pendingHandoff;
@@ -196,11 +154,7 @@ async function openAndAdoptLiveSession(
     // Bound before adoption, so what `agy` says while it is adopted is this connection's; a rollback retires it.
     state.interaction.bind(opened.live.connection, opened.live.connection.generation);
     tellSettings(state);
-    await adoptOrRollback(state, wakeup, {
-      opened: { ...opened, live: opened.live },
-      snapshot,
-      opening,
-    });
+    await adoptOrRollback(state, wakeup, { opened: { ...opened, live: opened.live }, snapshot });
   }
   return state.live;
 }
@@ -238,7 +192,7 @@ async function ensureLiveSession(
     state.liveOpening = undefined;
     if (state.live === undefined) {
       try {
-        resetAcpMcp(state);
+        resetAgyMcp(state);
       } catch (error: unknown) {
         // A cleanup that throws must not replace an in-flight adoption error.
         state.deps.log(`seatd-pipe: reset MCP after a failed open failed: ${describeError(error)}`);

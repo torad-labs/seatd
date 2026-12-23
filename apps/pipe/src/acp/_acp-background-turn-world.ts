@@ -11,7 +11,7 @@ import {
   startTurn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 
 /*
  * A person's turn on a scripted `agy` with no launch witness, for the tests of where the turn ends while commands run
@@ -37,7 +37,7 @@ interface Turn {
 
 /** A person's turn, `agy` given its prompt and seen to read it; `replySettleMs` is how long the reply settles. */
 async function openTurn(replySettleMs: number = SHORT_SETTLE_MS): Promise<Turn> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer(MODEL_START_MS);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs, turnTimer });

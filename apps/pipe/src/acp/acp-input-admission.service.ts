@@ -96,7 +96,7 @@ function admitToTrace(
 }
 
 /** Read and dispatch each physical line before fetching the next. No second input queue can reorder Send Now. */
-async function readAcpInput(
+async function readAgyInput(
   state: { readonly isClosed: boolean },
   inputLines: AsyncIterable<string>,
   accept: (line: string) => void,
@@ -109,4 +109,4 @@ async function readAcpInput(
   }
 }
 
-export { admitToTrace, controlKeyOf, diagnosticIdOf, fromClient, readAcpInput, translatorInput };
+export { admitToTrace, controlKeyOf, diagnosticIdOf, fromClient, readAgyInput, translatorInput };

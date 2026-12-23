@@ -22,7 +22,7 @@ function peerQueued(
 }
 
 /*
- * A conversation `agy` took back by `session/resume` already holds its own turns, so it is handed only what it is
+ * A conversation `agy` goes on with already holds its own turns, so it is handed only what it is
  * missing: a peer message the bridge answered `delivered` and `agy` never showed it read. That holds with no session
  * map cursor at all, and with one written past the message, since the cursor moves whenever a reply is flushed.
  */
@@ -35,9 +35,9 @@ const DEQUEUED = [
   turn("a-1", "assistant", "Build is running."),
 ].join("\n");
 
-function resumed(jsonl: string, lastSyncedUuid: string | null | undefined, acpSessionId = "agy-1"): string {
+function resumed(jsonl: string, lastSyncedUuid: string | null | undefined, agySessionId = "agy-1"): string {
   return (
-    pendingHandoffOf(jsonl, { resumeId: "s-1", isResumed: true, lastSyncedUuid, acpSessionId })?.text ?? ""
+    pendingHandoffOf(jsonl, { resumeId: "s-1", isResumed: true, lastSyncedUuid, agySessionId })?.text ?? ""
   );
 }
 
@@ -65,7 +65,7 @@ function refused(jsonl: string): { readonly text: string; readonly peerUuids: re
     resumeId: "s-1",
     isResumed: false,
     lastSyncedUuid: undefined,
-    acpSessionId: "agy-replacement",
+    agySessionId: "agy-replacement",
   });
   return { text: handoff?.text ?? "", peerUuids: handoff?.peerUuids ?? [] };
 }
@@ -113,7 +113,7 @@ function budgetTranscriptOf(): string {
 }
 
 test("warm and cold handoffs carry the same complete peer payloads; the next resume takes the overflow", () => {
-  const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined, acpSessionId: "agy-1" };
+  const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined, agySessionId: "agy-1" };
   const transcript = budgetTranscriptOf();
   const first = pendingHandoffOf(transcript, options);
   expect(pendingHandoffOf(transcript, { ...options, isResumed: false })).toEqual(first);

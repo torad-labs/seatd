@@ -42,7 +42,7 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "heldAtStop",
   "exitHolding",
 ];
-const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "backgroundThought"];
+const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground"];
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Every agent check that reads whole, by harness id, and what made any other one unusable. */
@@ -244,7 +244,6 @@ function readAgentCheck(
     forget: textListOf(reader, "forget"),
     read: ruleOf(reader, "read"),
     notice: optionalRuleOf(reader, "notice"),
-    commandStarted: ruleOf(reader, "commandStarted"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
     backgroundMs: millisecondsOf(reader, "backgroundMs"),
     ...timesAndBoundsOf(reader),

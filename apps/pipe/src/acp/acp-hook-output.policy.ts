@@ -61,9 +61,9 @@ function hookDecisionOf(outcome: HookRunOutcome, isContextEvent: boolean): HookD
   return { isBlocking: false, reason: undefined, context: nonEmpty(outcome.stdout) };
 }
 
-/** What hooks gave the model, as the text block sent ahead of the prompt, as Claude Code wraps hook context. */
-function hookContextBlockOf(parts: readonly string[]): JsonRecord {
-  return { type: "text", text: `<system-reminder>\n${parts.join("\n\n")}\n</system-reminder>\n\n` };
+/** What hooks gave the model, wrapped as Claude Code wraps it. */
+function hookContextOf(parts: readonly string[]): string {
+  return `<system-reminder>\n${parts.join("\n\n")}\n</system-reminder>`;
 }
 
 /** The context several hooks gave, in the order they ran; none when none gave any. */
@@ -76,4 +76,4 @@ function joinedContextOf(decisions: readonly HookDecision[]): string | undefined
 }
 
 export type { HookDecision };
-export { hookContextBlockOf, hookDecisionOf, joinedContextOf, UNSAID_BLOCK };
+export { hookContextOf, hookDecisionOf, joinedContextOf, UNSAID_BLOCK };

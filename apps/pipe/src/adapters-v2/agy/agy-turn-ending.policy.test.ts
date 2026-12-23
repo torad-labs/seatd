@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { TurnEndedFact } from "../../acp/acp-interaction.types.ts";
 import { endingOf } from "./agy-turn-ending.policy.ts";
 
-const NOTICE = "\n⚠ Individual quota reached. Resets in 114h.\n";
+const NOTICE = "\n⚠ Individual quota reached. Resets in 114h.";
 const NOTHING = { error: undefined, said: "" };
 
 function ended(text: string): TurnEndedFact {
@@ -26,6 +26,7 @@ function ended(text: string): TurnEndedFact {
 test("what agy says when it cannot go on is no reply", () => {
   const { end, detail } = endingOf(ended(NOTICE), NOTHING);
   expect([end.outcome, end.reply, detail]).toEqual(["failed", undefined, NOTICE.trim()]);
+  expect(endingOf(ended(`${NOTICE}\n`), NOTHING).detail).toBe(NOTICE.trim());
   // As part of an answer it is what was said.
   const quoted = ended(`It says:${NOTICE}`);
   expect(endingOf(quoted, NOTHING).end).toEqual(quoted);

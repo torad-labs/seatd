@@ -6,7 +6,7 @@ import { describeError, errorCode } from "./acp-error.policy.ts";
 import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
 /*
- * The session record `seatd-pipe --acp` keeps at `<config>/sessions/<pid>.json` while it runs: what Claude Desktop,
+ * The session record `seatd-pipe --agy` keeps at `<config>/sessions/<pid>.json` while it runs: what Claude Desktop,
  * seatd's daemon and any peer read to find this session, written again at each change of its status and withdrawn
  * when it ends. Its path comes from `acp-files.adapter.ts`.
  */

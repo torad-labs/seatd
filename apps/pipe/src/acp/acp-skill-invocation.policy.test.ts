@@ -5,12 +5,12 @@ import type { AgyCommand } from "./acp-skills.types.ts";
 
 /*
  * A typed Claude skill reaches `agy` as Claude Code runs it: its name, its arguments, the skill's folder, then its
- * body with the arguments filled in. A command `agy` offers itself, `/login` and `/splice:login`, and ordinary text
- * are left as typed.
+ * body with the arguments filled in. `/login` and `/splice:login`, a name nobody discovered, and ordinary text are left
+ * as typed.
  */
 
 const COMMANDS: readonly AgyCommand[] = [
-  { name: "compact", description: "a local shadow with a body", hint: "", body: "Local compact." },
+  { name: "tidy", description: "No arguments", hint: "", body: "Tidy up." },
   {
     name: "deep-think",
     description: "Think",
@@ -24,14 +24,13 @@ const COMMANDS: readonly AgyCommand[] = [
   { name: "unread", description: "No body read", hint: "" },
 ];
 
-function expanded(text: string, nativeNames: readonly string[] = ["compact"]): string | undefined {
-  return skillPromptOf(text, { commands: COMMANDS, nativeNames: new Set(nativeNames) });
+function expanded(text: string): string | undefined {
+  return skillPromptOf(text, COMMANDS);
 }
 
-test("native and reserved names override local commands; unknown or unreadable commands stay raw", () => {
-  expect(expanded("/compact")).toBeUndefined();
-  expect(expanded("/compact", [])).toBe(
-    "<command-name>/compact</command-name>\n<command-args></command-args>\n\nLocal compact.",
+test("reserved names override local commands; unknown or unreadable commands stay raw", () => {
+  expect(expanded("/tidy")).toBe(
+    "<command-name>/tidy</command-name>\n<command-args></command-args>\n\nTidy up.",
   );
   expect(expanded("/nothing-here x")).toBeUndefined();
   expect(expanded("/unread x")).toBeUndefined();
@@ -47,7 +46,7 @@ test("native and reserved names override local commands; unknown or unreadable c
 });
 
 function expandedIn(content: JsonValue | undefined): JsonValue | undefined {
-  return expandedContentOf(content, { commands: COMMANDS, nativeNames: new Set(["compact"]) });
+  return expandedContentOf(content, COMMANDS);
 }
 
 test("only the first text block expands, preserving indentation and literal arguments as in a typed string", () => {
@@ -89,7 +88,7 @@ test("an unaccounted entry sends only the refusal line, never its body, base dir
       unaccountedFile: "/private/secret.md",
     },
   ];
-  const prompt = skillPromptOf("/deploy prod", { commands: outside, nativeNames: new Set() });
+  const prompt = skillPromptOf("/deploy prod", outside);
   expect(prompt).toBe(
     "<command-name>/deploy</command-name>\n<command-args>prod</command-args>\n\nThis skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.",
   );

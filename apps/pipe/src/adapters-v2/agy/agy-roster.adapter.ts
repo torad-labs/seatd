@@ -1,0 +1,54 @@
+import type { AgyRoster } from "../../acp/acp.types.ts";
+import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
+import { describeError } from "../../acp/acp-error.policy.ts";
+import { stripChildCredentials } from "../../child-credentials.policy.ts";
+import { agyRosterOf } from "./agy-roster.policy.ts";
+
+/* Asks `agy` which models it serves. */
+
+interface RosterOptions {
+  readonly binary: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly children: AgyChildren;
+  log(line: string): void;
+}
+
+async function readRoster(options: RosterOptions): Promise<AgyRoster> {
+  if (!options.children.mayStart()) {
+    throw new Error("agy was not asked for its models: the launcher is gone");
+  }
+  const proc = Bun.spawn({
+    cmd: [Bun.which(options.binary) ?? options.binary, "models"],
+    env: stripChildCredentials(options.env),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  options.children.own(proc);
+  const [listed, words] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const roster = agyRosterOf(listed);
+  if (roster.models.length === 0) {
+    throw new Error(`agy listed no models: ${words.trim() || listed.trim()}`);
+  }
+  return roster;
+}
+
+/** The models, asked for at once so a session need not wait for them; asked again after a failure. */
+function agyRosterReader(options: RosterOptions): () => Promise<AgyRoster> {
+  let reading: Promise<AgyRoster> | undefined;
+  const read = (): Promise<AgyRoster> => {
+    reading ??= readRoster(options).catch((error: unknown): never => {
+      reading = undefined;
+      throw error;
+    });
+    return reading;
+  };
+  read().catch((error: unknown): void => options.log(`seatd-pipe: ${describeError(error)}`));
+  return read;
+}
+
+export { agyRosterReader };

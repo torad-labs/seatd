@@ -162,11 +162,11 @@ function permissionServerOf(name: string, context: PermissionContext): CanUseToo
   return { name: found.name, source: "dynamic" };
 }
 
-/** Only a question the bridge raises solely for Desktop can be policy-only. ACP does not say why it asked. */
+/** Only a question the bridge raises solely for Desktop can be policy-only. The driver does not say why it asked. */
 function canUseToolMcpMetadataOf(
   serverName: string | undefined,
   context: PermissionContext,
-  origin: "acp" | "desktop" = "acp",
+  origin: "driver" | "desktop" = "driver",
 ): CanUseToolMcpMetadata {
   if (serverName === undefined) {
     return {};

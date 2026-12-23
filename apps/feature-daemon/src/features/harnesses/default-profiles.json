@@ -175,14 +175,14 @@
     "pipeModelSwitch": {
       "prefix": "claude-antigravity--",
       "translator": "~/.local/bin/seatd-pipe",
-      "translatorArgs": ["--acp"],
+      "translatorArgs": ["--agy"],
       "standInFlag": "--stands-in-for"
     },
     "pipeModelSwitches": [
       {
         "prefix": "claude-antigravity--",
         "translator": "~/.local/bin/seatd-pipe",
-        "translatorArgs": ["--acp"],
+        "translatorArgs": ["--agy"],
         "standInFlag": "--stands-in-for"
       }
     ],
@@ -194,7 +194,7 @@
         "antigravity": {
           "prefixes": ["claude-antigravity--"],
           "translator": "~/.local/bin/seatd-pipe",
-          "translatorArgs": ["--acp"],
+          "translatorArgs": ["--agy"],
           "standInFlag": "--stands-in-for"
         }
       },

@@ -8,8 +8,8 @@ import { scrubbedLine } from "./check-scrub.policy.ts";
  * with the same arguments, passes every byte between the translator and the agent through unchanged, and appends
  * each line, each way, with the time it passed and every credential in it scrubbed (`check-scrub.policy.ts`), to
  * the run's wire record. The translator runs exactly as it does for a person, and the record is what the check reads
- * the agent's side from, and what a kept run keeps. The record starts with this recorder's own pid, so the check can
- * end the agent as a person's kill would: a stop signal sent here is passed on to the agent (`endAgent`).
+ * the agent's side from, and what a kept run keeps. Each line holds this recorder's own pid, so the check can end the
+ * agent that wrote it as a person's kill would: a stop signal sent here is passed on to the agent (`endAgent`).
  */
 
 const RECORD_FILE_VARIABLE: string = SEATD_VARIABLE.checkRecordWire.current;
@@ -25,14 +25,13 @@ const RECORDER_VARIABLES: ReadonlySet<string> = new Set(
 );
 const USAGE_EXIT = 2;
 const FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
-/** The source of the wire record's line that names the recorder's own pid. */
-const RECORDER_SOURCE = "recorder";
 
 type WireSource = "toAgent" | "fromAgent";
 
 function recordLine(file: string, entry: { readonly source: WireSource; readonly line: string }): void {
   const line = scrubbedLine(entry.line);
-  appendFileTextSync(file, `${JSON.stringify({ at: Date.now(), source: entry.source, line })}\n`);
+  const { source } = entry;
+  appendFileTextSync(file, `${JSON.stringify({ at: Date.now(), source, pid: process.pid, line })}\n`);
 }
 
 /** Copies `source` to `write` as it arrives, recording each complete line, and the last one when it ends. */
@@ -84,10 +83,6 @@ async function runCheckRecorder(args: readonly string[]): Promise<number> {
   for (const name of FORWARDED_SIGNALS) {
     process.on(name, () => child.kill(name));
   }
-  appendFileTextSync(
-    file,
-    `${JSON.stringify({ at: Date.now(), source: RECORDER_SOURCE, pid: process.pid })}\n`,
-  );
   const toAgent = pump(Bun.stdin.stream(), {
     file,
     from: "toAgent",
@@ -115,4 +110,4 @@ async function runCheckRecorder(args: readonly string[]): Promise<number> {
   return code;
 }
 
-export { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE, RECORDER_SOURCE, runCheckRecorder };
+export { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE, runCheckRecorder };

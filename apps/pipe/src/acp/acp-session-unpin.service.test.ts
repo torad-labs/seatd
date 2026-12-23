@@ -1,21 +1,16 @@
 import { expect, test } from "bun:test";
 import type { AgyUnpinOutcome } from "../adapters/agy-state/agy-pinned-servers.sqlite.ts";
-import { callsOf, promptTextOf } from "./_acp-brief-scene.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
-import type { AcpAnswer, AcpMcpServer, AcpSessionDeps, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
+import { callsOf, contextOf, promptTextOf } from "./_acp-brief-scene.ts";
+import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import type { AcpSessionDeps, AcpSessionMapping, AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * A Gemini conversation created by a build that handed Desktop's servers over ACP keeps them, at its creating
+ * A Gemini conversation created by a seatd that handed it Desktop's servers keeps them, at its creating
  * launcher's dead bridge, in `agy`'s own store. Taken out of the store before the resume, they no longer stand in
- * for the MCP folder's servers, so the same conversation goes on with its own memory instead of a new one handed the
+ * for the MCP folder's servers, so the same conversation goes on with its own memory instead of a new one told the
  * transcript (proved with agy 1.5.23 on copies of real conversations, December 2026). This protects that such a
  * conversation is resumed once its store is clean, that every open that can read the store looks at it again rather
  * than at an earlier open's word, that one that may not read it (`--agy-reads=off`) resumes a conversation an earlier
@@ -56,19 +51,19 @@ function worldOf(options: {
   readonly agy: ReturnType<typeof createFakeAgy>;
 } {
   const store: AgyStore = new Map([[OLD_AGY, [DEAD_BRIDGE]]]);
-  const agy = createFakeAgy((method, params): AcpAnswer => {
+  const agy = createFakeAgy((method, params): AgentAnswer => {
     const sessionId = stringField(params, "sessionId");
-    if (method === "session/resume" && (sessionId === undefined || !store.has(sessionId))) {
-      return { kind: "refused", code: -32_004, message: "session not found" };
+    if (method === "reopen" && (sessionId === undefined || !store.has(sessionId))) {
+      return { kind: "refused", message: "conversation not found" };
     }
-    if (method === "session/resume") {
+    if (method === "reopen") {
       return { kind: "result", result: { ...ROSTER_RESULT, sessionId } };
     }
-    if (method === "session/new") {
+    if (method === "open") {
       store.set("agy-new-1", []);
       return { kind: "result", result: { ...ROSTER_RESULT, sessionId: "agy-new-1" } };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -82,8 +77,6 @@ function worldOf(options: {
   const { unpin } = options;
   const deps: AcpSessionDeps = {
     ...harness.deps,
-    agyRegistration: { write: (_servers: readonly AcpMcpServer[]): void => undefined },
-    mcpGateMs: 1,
     ...(unpin !== undefined && {
       unpinAgyConversation: (id: string): Promise<AgyUnpinOutcome> => Promise.resolve(unpin(store, id)),
     }),
@@ -115,12 +108,12 @@ test("a conversation that holds a dead launcher's servers is cleaned in agy's st
   await runTurn(world.deps, "Ship it");
 
   expect(world.store.get(OLD_AGY)).toEqual([]);
-  expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
-  expect(callsOf(world.agy, "session/new")).toEqual([]);
+  expect(callsOf(world.agy, "reopen").map((call) => call.sessionId)).toContain(OLD_AGY);
+  expect(callsOf(world.agy, "open")).toEqual([]);
   // Its own conversation remembers the earlier turns: only what came after them is sent.
-  const typed = callsOf(world.agy, "session/prompt").map(promptTextOf).at(-1) ?? "";
-  expect(typed).toContain("Ship it");
-  expect(typed).not.toContain("We are shipping seatd.");
+  const [given] = callsOf(world.agy, "prompt");
+  expect(promptTextOf(given)).toBe("Ship it");
+  expect(contextOf(given)).toBe("");
   expect(world.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
     agySessionId: OLD_AGY,
     lastSyncedUuid: "u-Ship it",
@@ -143,8 +136,8 @@ test("a conversation found holding the servers again at a later open is cleaned 
   await runTurn(next.deps, "And the notes");
 
   expect(next.store.get(OLD_AGY)).toEqual([]);
-  expect(callsOf(next.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
-  expect(callsOf(next.agy, "session/new")).toEqual([]);
+  expect(callsOf(next.agy, "reopen").map((call) => call.sessionId)).toContain(OLD_AGY);
+  expect(callsOf(next.agy, "open")).toEqual([]);
 });
 
 test("a conversation no record speaks for is cleaned and resumed the same way", async () => {
@@ -154,8 +147,8 @@ test("a conversation no record speaks for is cleaned and resumed the same way", 
   });
   await runTurn(world.deps, "Ship it");
 
-  expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
-  expect(callsOf(world.agy, "session/new")).toEqual([]);
+  expect(callsOf(world.agy, "reopen").map((call) => call.sessionId)).toContain(OLD_AGY);
+  expect(callsOf(world.agy, "open")).toEqual([]);
   expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.hasPinnedServers).toBe(false);
 });
 
@@ -175,8 +168,8 @@ test("a conversation an earlier open found clean is resumed by a launch that may
   });
   await runTurn(next.deps, "And the notes");
 
-  expect(callsOf(next.agy, "session/resume").map((call) => call.sessionId)).toContain(OLD_AGY);
-  expect(callsOf(next.agy, "session/new")).toEqual([]);
+  expect(callsOf(next.agy, "reopen").map((call) => call.sessionId)).toContain(OLD_AGY);
+  expect(callsOf(next.agy, "open")).toEqual([]);
 });
 
 test("a conversation whose store cannot be made clean is left as it was and goes on in a new one, as before", async () => {
@@ -187,7 +180,7 @@ test("a conversation whose store cannot be made clean is left as it was and goes
   await runTurn(world.deps, "Ship it");
 
   expect(world.store.get(OLD_AGY)).toEqual([DEAD_BRIDGE]);
-  expect(callsOf(world.agy, "session/resume").map((call) => call.sessionId)).not.toContain(OLD_AGY);
-  expect(callsOf(world.agy, "session/new")).toHaveLength(1);
-  expect(callsOf(world.agy, "session/prompt").map(promptTextOf).at(-1)).toContain("We are shipping seatd.");
+  expect(callsOf(world.agy, "reopen").map((call) => call.sessionId)).not.toContain(OLD_AGY);
+  expect(callsOf(world.agy, "open")).toHaveLength(1);
+  expect(contextOf(callsOf(world.agy, "prompt")[0])).toContain("We are shipping seatd.");
 });

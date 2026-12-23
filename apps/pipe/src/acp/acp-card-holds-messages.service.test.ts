@@ -20,8 +20,7 @@ const LATER: ModelOp = { kind: "user", priority: "later" };
 const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 const ASK: ModelOp = {
   kind: "ask",
-  method: "session/request_permission",
-  isIdReused: false,
+  ask: "leave",
   isUnread: false,
 };
 
@@ -108,14 +107,10 @@ test("a switch to dontAsk while a message waits for agy's card refuses the card 
   }).toEqual({ isModeAnswered: true, isCardClosed: true, isMessageGiven: true });
 });
 
-test("a switch to plan while a message waits for agy's card reaches agy at once", async () => {
+test("a switch to plan while a message waits for agy's card is made at once", async () => {
   const { trace } = await runModel(cardHoldingMessage("plan"));
-  const modeSet = indexOf(trace, (event) => event.kind === "mode_set");
 
-  expect({
-    isModeAnswered: isBeforeEnd(trace, answerOf(trace, "set_permission_mode")),
-    isModeSet: isBeforeEnd(trace, modeSet),
-  }).toEqual({ isModeAnswered: true, isModeSet: true });
+  expect(isBeforeEnd(trace, answerOf(trace, "set_permission_mode"))).toBe(true);
 });
 
 test("a model change sent after a message waiting for a card is made first, and the message runs on the answer", async () => {
@@ -173,28 +168,6 @@ test("Send now on a message waiting for agy's card sends it in place of an answe
   const { trace } = found;
 
   // Given once: a wake that ran inside the close, before Send now moved the message, gave it to agy twice.
-  expect(unexcused(found)).toEqual([]);
-  expect({
-    outcome: stringField(answerBodyOf(trace, "update_queued_message"), "outcome"),
-    isCardClosed: isCardClosedInRun(trace),
-    isMessageGiven: isBeforeEnd(trace, lastGivenOf(trace)),
-  }).toEqual({ outcome: "applied", isCardClosed: true, isMessageGiven: true });
-});
-
-test("Send now on a message the runner took while agy's card opened sends it in place of an answer too", async () => {
-  // agy is slow to take the plan mode, so the runner holds the message it took until the mode is in; the card opens.
-  const found = await runModel([
-    USER,
-    END_TURN,
-    { kind: "slow_open", isSlow: true },
-    { kind: "mode", mode: "plan" },
-    USER,
-    ASK,
-    { kind: "send_now", pick: 0 },
-    { kind: "deliver" },
-  ]);
-  const { trace } = found;
-
   expect(unexcused(found)).toEqual([]);
   expect({
     outcome: stringField(answerBodyOf(trace, "update_queued_message"), "outcome"),

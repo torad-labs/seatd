@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { settled } from "./_acp-background-turn-world.ts";
-import { controlLine, findControlReply, taskRowId, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply, taskRowId } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   createSteerableAgy,
   emitReply,
@@ -14,20 +15,21 @@ import {
   wasDrawn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
- * Behavior tests for `agy` holding `session/prompt` open after a no-tool-call reply when the drawer has no tracked
+ * Behavior tests for `agy` holding its turn open after a no-tool-call reply when the drawer has no tracked
  * background task (for example, `send_message` waking a subagent spawned in a prior process, a scheduled timer, or a
- * background task surviving `session/resume` — the llama-lead 985s inactivity kill sequence of November 24, 2026).
+ * background task surviving a resume — the llama-lead 985s inactivity kill sequence of November 24, 2026).
  */
 
 const FAST_REPLY_SETTLE_MS = 25;
 const LONG_REPLY_SETTLE_MS = 50;
 const PAST_SETTLE_MS = 75;
 const TWO_TURNS = 2;
+const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 function resultsOf(world: SteerWorld): readonly JsonRecord[] {
   return world.harness.emitted.filter((line) => line.type === "result");
@@ -39,28 +41,24 @@ function assistantFramesWith(world: SteerWorld, text: string): readonly JsonReco
   );
 }
 
-test("a held reply settles once despite a late ACP tail, freeing the next message to start a fresh turn", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => {
-    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    return secondPrompt.promise;
-  });
+test("a held reply settles once despite a late tail, freeing the next message to start a fresh turn", async () => {
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const world = await startTurn(agy, {
     firstPrompt,
     canSteerTurns: true,
     replySettleMs: FAST_REPLY_SETTLE_MS,
   });
 
-  // No invoke_subagent or backgrounded run_command in this process; agy replies and holds session/prompt open.
+  // No invoke_subagent or backgrounded run_command in this process; agy replies and holds its turn open.
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: " Woke subagent" },
     }),
   );
   await waitUntil(() => wasDrawn(world, " Woke subagent"));
-  // Transcript writes the complete reply step before ACP delivers the tail chunk.
+  // Transcript writes the complete reply step before the tail of its text arrives.
   world.wakeup.emit({
     kind: "planner",
     thinking: "",
@@ -70,14 +68,14 @@ test("a held reply settles once despite a late ACP tail, freeing the next messag
   });
   await Bun.sleep(SETTLE_MS);
   world.agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " cleanly." } }),
+    updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " cleanly." } }),
   );
   await waitUntil(() => resultsOf(world).length === 1);
 
   // Desktop received result + idle with no duplicate assistant message, and the next message starts a fresh turn.
   queueFollowUp(world);
   await waitUntil(() => promptCalls(agy).length === TWO_TURNS);
-  secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  firstPrompt.resolve(END_TURN);
   await waitUntil(() => resultsOf(world).length === TWO_TURNS);
   world.stdin.end();
   await world.running;
@@ -89,8 +87,8 @@ test("a held reply settles once despite a late ACP tail, freeing the next messag
 });
 
 test("a tool call and a thought agy streams after its reply put the turn's end off by the settle wait, once in all, and the turn then ends", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
@@ -103,16 +101,14 @@ test("a tool call and a thought agy streams after its reply put the turn's end o
   await settled(world);
   turnTimer.advance(LONG_REPLY_SETTLE_MS - 1);
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd-late",
       title: "git status",
       kind: "execute",
     }),
   );
-  world.agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm." } }),
-  );
+  world.agy.emit(updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm." } }));
   await settled(world);
   turnTimer.advance(LONG_REPLY_SETTLE_MS - 1);
   await settled(world);
@@ -120,7 +116,7 @@ test("a tool call and a thought agy streams after its reply put the turn's end o
   turnTimer.advance(1);
   await settled(world);
   const resultsAfterIt = resultsOf(world).length;
-  firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  firstPrompt.resolve(END_TURN);
   world.stdin.end();
   await world.running;
 
@@ -129,12 +125,8 @@ test("a tool call and a thought agy streams after its reply put the turn's end o
 });
 
 test("a timer agy sets before its reply does not hold the turn open: the reply ends it", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => {
-    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    return secondPrompt.promise;
-  });
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const world = await startTurn(agy, {
     firstPrompt,
     canSteerTurns: true,
@@ -144,7 +136,7 @@ test("a timer agy sets before its reply does not hold the turn open: the reply e
   // The steps are research-lead's of November 24, 2026: a schedule call, the transcript's running `Timer:` step, the
   // reply. The title and kind agy gives the call were not captured, so the kind here is on purpose not a command's.
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "sched-1",
       name: "schedule",
@@ -166,7 +158,7 @@ test("a timer agy sets before its reply does not hold the turn open: the reply e
 
   queueFollowUp(world);
   await waitUntil(() => promptCalls(agy).length === TWO_TURNS);
-  secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  firstPrompt.resolve(END_TURN);
   await waitUntil(() => resultsOf(world).length === TWO_TURNS);
   world.stdin.end();
   await world.running;
@@ -214,9 +206,8 @@ async function requestNativeScheduleStop(world: SteerWorld): Promise<void> {
 }
 
 test("Desktop gets its next turn while an agy cron is still scheduled", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const world = await startTurn(agy, {
     firstPrompt,
     canSteerTurns: true,
@@ -224,7 +215,7 @@ test("Desktop gets its next turn while an agy cron is still scheduled", async ()
   });
   try {
     world.agy.emit(
-      updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cron-1", name: "schedule", kind: "other" }),
+      updateOf({ sessionUpdate: "tool_call", toolCallId: "cron-1", name: "schedule", kind: "other" }),
     );
     await waitUntil(() => wasDrawn(world, "cron-1"));
     for (const step of parseWakeupStepsFromChunk(CRON_RESULT)) {
@@ -248,12 +239,11 @@ test("Desktop gets its next turn while an agy cron is still scheduled", async ()
 
     queueFollowUp(world);
     await waitUntil(() => promptCalls(agy).length === TWO_TURNS);
-    secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    firstPrompt.resolve(END_TURN);
     await waitUntil(() => resultsOf(world).length === TWO_TURNS);
     expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
   } finally {
-    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    firstPrompt.resolve(END_TURN);
     world.stdin.end();
     await world.running;
   }

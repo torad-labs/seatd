@@ -88,7 +88,7 @@ describe("pipeSpawn results", () => {
     const modelSwitch = {
       prefix: "claude-antigravity--",
       translator: "/home/user/.local/bin/seatd-pipe",
-      translatorArgs: ["--acp"],
+      translatorArgs: ["--agy"],
       standInFlag: "--stands-in-for",
     };
     const plan = {

@@ -1,18 +1,10 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
-import {
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  type LineStream,
-  ROSTER_RESULT,
-  type SessionHarness,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness, type LineStream, type SessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { inboxKeyPath, peerFolder, validPeerAuth } from "./_acp-peer-scene.ts";
 import type {
-  AcpAnswer,
   AcpSessionDeps,
+  AgentAnswer,
   DiscoveredSkills,
   SessionRecordStore,
   WakeupWatchPort,
@@ -27,9 +19,8 @@ import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
 
 interface SceneOptions {
-  readonly open?: Promise<AcpAnswer>;
-  readonly firstPrompt?: Promise<AcpAnswer>;
-  readonly planMode?: Promise<AcpAnswer>;
+  readonly open?: Promise<AgentAnswer>;
+  readonly firstPrompt?: Promise<AgentAnswer>;
   readonly canSteer?: boolean;
   readonly hasLocalSkills?: boolean;
   discovery?(): Promise<DiscoveredSkills>;
@@ -57,7 +48,7 @@ interface SessionScene {
   readonly stdin: LineStream;
 }
 
-const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore> {
   // A directory cannot be appended as a transcript.
@@ -70,17 +61,14 @@ function brokenTranscript(root: string): ReturnType<typeof createTranscriptStore
 
 function sceneAgent(options: SceneOptions): FakeAgy {
   let isFirstPrompt = true;
-  return createFakeAgy((method, params, agy) => {
-    if (method === "session/set_mode" && params.modeId === "plan") {
-      return options.planMode ?? TURN_END;
-    }
-    if (method === "session/new") {
+  return createFakeAgy((method, _params, agy) => {
+    if (method === "open") {
       if (options.hasLocalSkills === true) {
-        agy.emit(updateEnvelope({ sessionUpdate: "available_commands_update", availableCommands: [] }));
+        agy.emit(updateOf({ sessionUpdate: "available_commands_update", availableCommands: [] }));
       }
       return options.open ?? { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt" && isFirstPrompt) {
+    if (method === "prompt" && isFirstPrompt) {
       isFirstPrompt = false;
       return options.firstPrompt ?? TURN_END;
     }
@@ -128,7 +116,7 @@ function sceneDeps(
     ...harness.deps,
     ...(options.canSteer !== undefined && { canSteerTurns: options.canSteer }),
     ...(options.isUnusable === true && {
-      startAgy: () => Promise.resolve({ connection: undefined, reason: "agent did not start" }),
+      startAgy: () => ({ connection: undefined, reason: "agent did not start" }),
     }),
     ...(options.isTranscriptBroken === true && { openTranscript: () => brokenTranscript(root) }),
     ...(options.hasLocalSkills === true && {

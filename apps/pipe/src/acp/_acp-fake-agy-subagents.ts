@@ -1,80 +1,69 @@
-import { type Json, type JsonObject, textOf } from "./_acp-fake-agy-json.ts";
-import { type Subagent, send, type World } from "./_acp-fake-agy-wire.adapter.ts";
+import { askHooks } from "./_acp-fake-agy-hooks.ts";
+import { endCall } from "./_acp-fake-agy-jobs.ts";
+import type { Json, JsonObject } from "./_acp-fake-agy-json.ts";
+import { openTranscript, recordNext, recordSystem } from "./_acp-fake-agy-turns.ts";
+import { complain, type Subagent, type World } from "./_acp-fake-agy-wire.adapter.ts";
 
 /*
- * The subagents the stand-in `agy` runs (`_acp-fake-agy.adapter.ts`). A subagent is a conversation of its own that
- * `agy` names to the session over ACP, on the call that spawned it. The session cancels it with a `session/cancel`
- * that names that conversation, and only `agy` can tell that it ended. When and how often it tells is the test's
- * script: the moment it is cancelled, more than once, or never until the test cues it, which is also how an end is
- * told late or told again.
- *
- * It tells the end as the end of the spawning call, cancelled: the one ACP update every seatd-pipe reads as a
- * subagent's end. What Google's `agy` sends for a cancelled subagent has not been observed; this is the stand-in's
- * own choice, and a check that passes against it proves nothing of the live program.
+ * The subagents the stand-in `agy` runs (`_acp-fake-agy.adapter.ts`). A subagent is a conversation of its own, named in
+ * the result of the call that started it, and it runs the same hooks. Nobody can end one from outside: a hook tells it
+ * to go no further when it takes its next step, and its `Stop` hook then says that it ended; the conversation that
+ * started it is told nothing, since a subagent reports only by a message it sends. When it takes that step is the test's
+ * to say, unless it is busy, which goes on by itself.
  */
 
-function update(world: World, body: JsonObject): void {
-  send({ method: "session/update", params: { sessionId: world.sessionId ?? "", update: body } });
-}
+const BUSY_STEP_MS = 50;
 
-/** Tells the session, once, that the subagent has ended. */
-function confirm(world: World, subagent: Subagent): void {
-  subagent.confirmations += 1;
-  update(world, { sessionUpdate: "tool_call_update", toolCallId: subagent.callId, status: "cancelled" });
-}
-
-/** A `session/cancel` came: the subagent run in the conversation it names does what the test scripted for it. */
-function cancelSubagent(world: World, conversationId: string | undefined): void {
-  const subagent = world.subagents.get(conversationId ?? "");
-  if (subagent === undefined) {
-    return;
-  }
-  subagent.cancels += 1;
-  for (let told = 0; told < subagent.confirmsOnCancel; told += 1) {
-    confirm(world, subagent);
-  }
-}
-
-/** Runs a subagent from here on: names its conversation to the session, on the call that spawned it. */
-function nameSubagent(world: World, subagent: Subagent): void {
-  world.subagents.set(subagent.conversationId, subagent);
-  update(world, {
-    sessionUpdate: "tool_call_update",
-    toolCallId: subagent.callId,
-    status: "in_progress",
-    rawOutput: { conversationId: subagent.conversationId },
-  });
-}
-
-/** The cues that speak for a subagent: it begins to run under its name, and it tells its end now. */
-function runSubagentCue(world: World, cue: JsonObject): JsonObject | undefined {
-  const kind = textOf(cue, "cue");
-  const conversationId = textOf(cue, "conversationId") ?? "";
-  if (kind === "subagent" && typeof cue.confirmsOnCancel === "number") {
-    const callId = textOf(cue, "callId") ?? "";
-    const { confirmsOnCancel } = cue;
-    nameSubagent(world, { callId, conversationId, confirmsOnCancel, cancels: 0, confirmations: 0 });
-    return {};
-  }
-  if (kind === "confirm") {
-    const subagent = world.subagents.get(conversationId);
-    if (subagent === undefined) {
-      return { error: `no subagent runs in ${conversationId}` };
+/** Its next model call: told to go no further, it ends. One that ended says so once more. */
+async function takeSubagentStep(world: World, subagent: Subagent): Promise<void> {
+  const about = { conversationId: subagent.conversation };
+  if (subagent.timesEnded === 0) {
+    const reply = await askHooks(world, "PreInvocation", about);
+    if (reply.terminationBehavior !== "terminate") {
+      return;
     }
-    confirm(world, subagent);
-    return {};
+    subagent.timesStopped += 1;
   }
-  return undefined;
+  await askHooks(world, "Stop", { ...about, fullyIdle: true });
+  subagent.timesEnded += 1;
 }
 
-/** What each subagent was sent and told, for the `state` cue. */
+/** The subagent works until it is told to end, and says twice that it did. */
+async function workOn(world: World, subagent: Subagent): Promise<void> {
+  while (subagent.timesEnded === 0) {
+    await Bun.sleep(BUSY_STEP_MS);
+    await takeSubagentStep(world, subagent);
+  }
+  await takeSubagentStep(world, subagent);
+}
+
+/** The call at `step` started a subagent, whose first model call follows. */
+async function startSubagent(
+  world: World,
+  how: {
+    readonly step: number;
+    readonly conversation: string;
+    readonly prompt: string;
+    readonly isBusy: boolean;
+  },
+): Promise<void> {
+  const { step, conversation, prompt } = how;
+  openTranscript(world, conversation);
+  recordSystem(world, "SYSTEM", `[Message] sender=${world.conversation} content=${prompt}`, conversation);
+  recordNext(world, { source: "MODEL", type: "PLANNER_RESPONSE", content: "Working on it." }, conversation);
+  const named = JSON.stringify({ conversationId: conversation }, null, 2);
+  endCall(world, { step, status: "DONE", text: `Created the following subagent:\n${named}` });
+  const subagent: Subagent = { conversation, timesStopped: 0, timesEnded: 0 };
+  world.subagents.set(conversation, subagent);
+  await takeSubagentStep(world, subagent);
+  if (how.isBusy) {
+    workOn(world, subagent).catch((error: unknown) => complain(`lost a subagent: ${String(error)}`));
+  }
+}
+
+/** What became of each subagent, for the `state` cue. */
 function subagentsOf(world: World): Json {
-  return [...world.subagents.values()].map((subagent) => ({
-    callId: subagent.callId,
-    conversationId: subagent.conversationId,
-    cancels: subagent.cancels,
-    confirmations: subagent.confirmations,
-  }));
+  return [...world.subagents.values()].map((subagent): JsonObject => ({ ...subagent }));
 }
 
-export { cancelSubagent, runSubagentCue, subagentsOf };
+export { startSubagent, subagentsOf, takeSubagentStep };

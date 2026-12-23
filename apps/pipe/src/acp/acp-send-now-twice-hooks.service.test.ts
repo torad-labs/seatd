@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { commandHook, type HooksScene, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
+import { openingAfter } from "./_acp-start-hold.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -54,12 +55,7 @@ async function takenWithMovedDeciding(isMovedBlocked: boolean): Promise<Scene> {
     },
     wrapDeps: (deps: AcpSessionDeps): AcpSessionDeps => ({
       ...deps,
-      startAgy: async (
-        ...args: Parameters<AcpSessionDeps["startAgy"]>
-      ): ReturnType<AcpSessionDeps["startAgy"]> => {
-        await open.promise;
-        return await deps.startAgy(...args);
-      },
+      startAgy: openingAfter(deps.startAgy, () => open.promise),
     }),
   });
   // Without `initialize` first, `agy` is opened only for the message taken, once its hook admits it.
@@ -89,12 +85,12 @@ async function sendNow(scene: HooksScene, requestId: string, uuid: string): Prom
 
 function promptsOf(scene: HooksScene): readonly string[] {
   return scene.agy.calls
-    .filter((call) => call.method === "session/prompt")
+    .filter((call) => call.method === "prompt")
     .map((call) => JSON.stringify(call.params.prompt));
 }
 
 function stopsOf(scene: HooksScene): number {
-  return scene.agy.calls.filter((call) => call.method === "session/cancel").length;
+  return scene.agy.calls.filter((call) => call.method === "stop").length;
 }
 
 /** Presses Send now on the moved message, then on the taken one; then the moved one's hook answers, and `agy` opens. */

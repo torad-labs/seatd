@@ -23,7 +23,7 @@ test("with a reading that showed nothing else, it says so", () => {
 
 test("with processes the last reading showed, it names each as killed but not confirmed ended", () => {
   const left = [
-    { pid: 41, ppid: 1, args: "agy acp" },
+    { pid: 41, ppid: 1, args: "agy --print=" },
     { pid: 42, ppid: 41, args: "sleep 45" },
   ];
 

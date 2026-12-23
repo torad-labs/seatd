@@ -18,10 +18,10 @@ const TAKEN_TWICE: Trace = [
   { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
   { kind: "user", uuid: "user-3" },
   { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
-  { kind: "prompt_end", prompt: 1, ending: "done" },
-  { kind: "prompt_end", prompt: 2, ending: "done" },
   ...stop("d-4"),
   { kind: "cancel", launch: 0 },
+  { kind: "prompt_end", prompt: 1, ending: "cancelled" },
+  { kind: "prompt_end", prompt: 2, ending: "cancelled" },
   { kind: "prompt_end", prompt: 3, ending: "cancelled" },
   stoppedResult("user-1"),
   { kind: "prompt", launch: 0, prompt: 4, message: "user-2", joined: ["user-3"] },
@@ -39,9 +39,9 @@ const TAKEN_ONCE: Trace = [
   { kind: "read", launch: 0, prompt: 1, isCut: false },
   { kind: "user", uuid: "user-2" },
   { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-  { kind: "prompt_end", prompt: 1, ending: "done" },
   ...stop("d-3"),
   { kind: "cancel", launch: 0 },
+  { kind: "prompt_end", prompt: 1, ending: "cancelled" },
   { kind: "prompt_end", prompt: 2, ending: "cancelled" },
   stoppedResult("user-1"),
   stoppedResult("user-2"),
@@ -61,7 +61,7 @@ test("a message agy took once and let go of unread, answered as stopped in place
   expect(subjectsAbout(TAKEN_ONCE, "user-2")).toEqual(
     expect.arrayContaining([
       "a result naming a message that opened no turn",
-      "a message agy held only as the copy it kept, which it reads and does not act on",
+      "a message agy let go of unread, never given to it again",
     ]),
   );
 });

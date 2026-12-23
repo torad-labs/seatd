@@ -2,16 +2,12 @@ import type { AcpSessionMapping } from "./acp.types.ts";
 import { isJsonRecord, stringField } from "./acp-json.policy.ts";
 
 /*
- * Whether an opening `agy` resumes the conversation the session map names, or a new one is opened and handed the
- * transcript. `agy` keeps the MCP servers a conversation was handed at `session/new` for the conversation's whole
- * life, across processes: a `session/resume` that names a server stands in for it in that process, and one that names
- * none leaves the old entry standing (seen in agy 1.5.22's own conversation store, December 2026). A server handed
- * over ACP is the loopback bridge of the launcher that created the conversation, at a port and with a bearer that
- * die with it. With an MCP folder, a resume names no server, so a conversation created holding them would call
- * every such server at its creator's dead address; it, and one no record says was created without them, goes on in
- * a new conversation instead. The session map records which a conversation is (`hasPinnedServers`).
- *
- * This is the one place that decides; a way to keep such a conversation's own context would be tried before it.
+ * Whether an opening `agy` goes on with the conversation the session map names, or a new one is opened and told what
+ * the transcript holds. A seatd that spoke ACP to `agy` handed a new conversation its MCP servers, and `agy` keeps
+ * those for the conversation's whole life (seen in agy 1.5.22's own conversation store, December 2026): each is the
+ * loopback bridge of the launcher that created the conversation, at a port and with a bearer that died with it. Such
+ * a conversation, and one no record says was created without them, goes on in a new conversation, unless its store
+ * can be cleaned first (`agy-pinned-servers.sqlite.ts`). The session map records which it is (`hasPinnedServers`).
  */
 
 interface AgyResume {
@@ -29,19 +25,14 @@ function handedOver(why: string): AgyResume {
   return { agySessionId: undefined, lastSyncedUuid: undefined, why };
 }
 
-/** What an open of `resumeId` does with the conversation `mapped` names, given how the servers reach `agy`. */
-function agyResumeOf(
-  resumeId: string | undefined,
-  options: { readonly mapped: AcpSessionMapping | undefined; readonly hasMcpFolder: boolean },
-): AgyResume {
+/** What an open of `resumeId` does with the conversation `mapped` names. */
+function agyResumeOf(resumeId: string | undefined, mapped: AcpSessionMapping | undefined): AgyResume {
   if (resumeId === undefined) {
     return NO_RESUME;
   }
-  const { mapped } = options;
   const agySessionId = mapped?.agySessionId ?? resumeId;
-  // Without a folder every resume names the session's servers, which stand in for whatever the conversation holds.
-  if (!options.hasMcpFolder || mapped?.hasPinnedServers === false) {
-    return { agySessionId, lastSyncedUuid: mapped?.lastSyncedUuid, why: undefined };
+  if (mapped?.hasPinnedServers === false) {
+    return { agySessionId, lastSyncedUuid: mapped.lastSyncedUuid, why: undefined };
   }
   if (mapped?.hasPinnedServers === true) {
     return handedOver(

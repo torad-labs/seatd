@@ -12,9 +12,6 @@ import { ARRIVAL_ANSWERS } from "./acp-launch-identity.policy.ts";
 
 const RUN_COMMAND = "run_command";
 const NATIVE_SCHEDULE = "schedule";
-const HOOK_MATCHER = `^(${NATIVE_SCHEDULE}|${RUN_COMMAND})$`;
-/** `agy` fails a call whose hook outlives this. */
-const HOOK_TIMEOUT_SECONDS = 30;
 /** What may name a file here: a conversation's or a call's id as `agy` writes them. */
 const SAFE_NAME = /^[\w-]{1,128}$/u;
 /** The task `agy` makes of a command it leaves running: its conversation and the step of the call. */
@@ -137,14 +134,6 @@ function shellWord(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/** `<dir>/.agents/hooks.json`: `agy` runs `hookArgv` before each schedule and command of a session given `<dir>`. */
-function launchHooksFileOf(hookArgv: readonly string[]): JsonRecord {
-  const hook = { type: "command", command: hookArgv.map(shellWord).join(" "), timeout: HOOK_TIMEOUT_SECONDS };
-  return wireObject([
-    ["seatd-pipe", wireObject([["PreToolUse", [{ matcher: HOOK_MATCHER, hooks: [hook] }]]])],
-  ]);
-}
-
 /**
  * The shim only has the arrival of the binding its own hook attached recorded, strips the comment, and execs the
  * original argv. Where its helper answers it writes no record itself: a shell cannot look at what it has opened. It
@@ -220,10 +209,10 @@ export type { LaunchAnnouncement, LaunchHookVerdict };
 export {
   agyTaskOf,
   launchHookReplyOf,
-  launchHooksFileOf,
   launchHookVerdictOf,
   launchNameOfTask,
   launchShimOf,
   ownedTaskNameOf,
+  shellWord,
   WITNESSED_SHELLS,
 };

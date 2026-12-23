@@ -60,7 +60,7 @@ const QUIET_EXCEPTIONS: readonly QuietException[] = [
       "A Stop with no person's turn open cancels the prompt agy still holds after its reply; until agy answers the " +
       "cancel, what it says is not drawn, as on main: the person asked it to stop. A real agy answers at once; the " +
       "model's agy may never answer.",
-    cite: "handleUnsolicitedAcpUpdate (steer.cancellingPrompt), interruptAcpTurn",
+    cite: "handleUnsolicitedUpdate (steer.cancellingPrompt), interruptAgyTurn",
     holdsFor: isSaidWhileStopCancels,
     minimal: [
       { kind: "user" },

@@ -43,20 +43,18 @@ function isOfFirstUse(op: ModelOp): boolean {
 
 /**
  * Whether a run is the shape a turn's end makes: the turn ends over call `b`'s first use while nothing was said of
- * it, the hook is then asked early about the id's next use on the same connection with that use not drawn, and a
- * Stop of the first use's row comes after.
+ * it, the hook is then asked about the id's next use on the same connection, and a Stop of the first use's row comes
+ * after.
  */
 function isCutOffAsked(ops: readonly ModelOp[]): boolean {
   const cut = ops.findIndex((op) => op.kind === "turnEnd");
-  const unseen = ops.findIndex((op, at) => at > cut && isOfFirstUse(op));
-  const next = ops[unseen];
+  const next = ops.findIndex((op, at) => at > cut && isOfFirstUse(op));
   const isUntouched = cut >= 0 && !ops.slice(0, cut).some(isOfFirstUse);
-  const isNextUnseen = next?.kind === "witness" && next.isEarly;
-  const isAsked = ops.some((op, at) => at > unseen && op.kind === "stop" && op.row === 0);
-  return isUntouched && isNextUnseen && isAsked;
+  const isAsked = ops.some((op, at) => at > next && op.kind === "stop" && op.row === 0);
+  return isUntouched && ops[next]?.kind === "witness" && isAsked;
 }
 
-test("the lanes' own runs include a turn ended over an open call, its id's next use announced unseen, and a Stop of the first use's row", () => {
+test("the lanes' own runs include a turn ended over an open call, its id used again, and a Stop of the first use's row", () => {
   const runs = LANES.flatMap((lane) => fc.sample(modelOpsArb, { numRuns: RUNS, seed: SEED + lane }));
   const shaped = runs.filter(isCutOffAsked);
   const ends = new Set(shaped.flatMap((ops) => ops.filter((op) => op.kind === "turnEnd").map((op) => op.by)));
@@ -91,7 +89,7 @@ const TEST_MS = 900_000;
 /** A command that runs on through its stop signal, stopped with only `kept` of what that Stop wrote left, and again. */
 function stubbornUnwritten(kept: readonly Kept[]): readonly ModelOp[] {
   return [
-    { kind: "witness", call: "b", step: FIRST_STEP, isEarly: false, isStubborn: true },
+    { kind: "witness", call: "b", step: FIRST_STEP, isStubborn: true },
     { kind: "background", call: "b", step: FIRST_STEP },
     { kind: "unwritten", row: 1, kept },
     { kind: "stop", row: 1 },
@@ -161,7 +159,7 @@ test(
     // Nothing under test sends this signal: the test ends the command itself, after the second operation, with the
     // signal a Stop sends. The same run without it is clean.
     const ops: readonly ModelOp[] = [
-      { kind: "witness", call: "b", step: FIRST_STEP, isEarly: false },
+      { kind: "witness", call: "b", step: FIRST_STEP },
       { kind: "background", call: "b", step: FIRST_STEP },
       { kind: "lose" },
     ];

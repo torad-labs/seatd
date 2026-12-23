@@ -20,7 +20,7 @@ interface ChildStart {
   readonly argv: readonly string[];
   readonly label: string;
   readonly targetSwitch: PipeModelSwitch | undefined;
-  /** The conversation the program is begun in place of, at a clear: an ACP translator is told of it. */
+  /** The conversation the program is begun in place of, at a clear: an `agy` translator is told of it. */
   readonly succeeds?: string | undefined;
 }
 

@@ -23,13 +23,22 @@ interface AgyHookRun {
   readonly step: number | undefined;
   /** At a `Stop`: nothing the conversation started is still running. */
   readonly isIdle: boolean;
+  /** Settled once `agy` waits for this run no more, answered or not. */
+  readonly gone: Promise<void>;
   answer(reply: JsonRecord): void;
 }
 
 interface AgySettings {
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
-  readonly mode?: string | undefined;
+}
+
+interface AgyMessage {
+  readonly text: string;
+  /** What `agy` is told with it that the person did not say. */
+  readonly context?: readonly string[] | undefined;
+  /** `agy` is to plan and change nothing. */
+  readonly isPlan?: boolean | undefined;
 }
 
 /** One `agy` process. A conversation outlives it: the next one is started on the same conversation. */
@@ -42,17 +51,17 @@ interface AgyProgram {
 }
 
 type AgyAnswer =
-  | { readonly kind: "done"; readonly usage: TurnUsage | undefined }
+  | { readonly kind: "done"; readonly usage: TurnUsage }
   | { readonly kind: "stopped" }
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "lost" };
 
-type AgyDecision =
-  | { readonly kind: "allow"; readonly input?: JsonRecord | undefined }
-  | { readonly kind: "deny"; readonly reason: string };
+/** `answer` is the person's answer to a question `agy` asked: the call is over with it. */
+type AgyDecision = { readonly kind: "allow" } | { readonly kind: "deny" | "answer"; readonly text: string };
 
 type AgyEvent =
-  | { readonly kind: "text" | "thinking"; readonly text: string }
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "thinking"; readonly text: string }
   | { readonly kind: "call"; readonly call: AgyCall }
   | {
       readonly kind: "result";
@@ -61,22 +70,18 @@ type AgyEvent =
       readonly text: string;
     }
   /** `agy` waits for leave to run the call. A subagent's names its conversation. */
-  | {
-      readonly kind: "ask";
-      readonly call: AgyCall;
-      readonly subagent: string | undefined;
-      decide(decision: AgyDecision): void;
-    };
+  | { readonly kind: "ask"; readonly call: AgyCall; readonly subagent: string | undefined }
+  /** `agy` waits for no leave to run the call any more, and nobody gave it. */
+  | { readonly kind: "withdrawn"; readonly id: string }
+  /** What the newest model call held, which is how full the conversation is. */
+  | { readonly kind: "usage"; readonly usage: TurnUsage };
 
 /** What one line of the pipe says. */
 type AgyLine =
-  | { readonly kind: "ready"; readonly conversation: string }
+  | { readonly kind: "ready"; readonly conversation: string; readonly model: string | undefined }
   | { readonly kind: "text"; readonly step: number; readonly text: string }
   | { readonly kind: "ended"; readonly step: number }
   | { readonly kind: "result"; readonly error: string | undefined; readonly isInterrupted: boolean };
-
-/** `working` until `agy` says the turn is over; `held` while it waits only on what runs in the background. */
-type AgyPhase = "idle" | "working" | "held";
 
 /** What the driver needs of the machine. */
 interface AgyPipeDeps {
@@ -87,9 +92,13 @@ interface AgyPipeDeps {
   }): AgyProgram;
   /** Reads what the transcript holds by now, each step given to `step` before this resolves. */
   readTranscript(): Promise<void>;
-  /** Ends the commands the turn waits on, and none left in the background. */
-  stopForeground(): void;
+  /** Ends the commands of the calls the turn waits on, and none left in the background. */
+  stopCommands(calls: readonly string[]): void;
+  /** `true` once the command of the call was seen to end; `false` when that cannot be seen. */
+  commandEnds(call: string): Promise<boolean>;
   tell(event: AgyEvent): void;
+  /** The model does not take the effort asked for, in `agy`'s own words; it runs at its usual one. */
+  onEffortRefused(refusal: { readonly effort: string; readonly message: string }): void;
   /** The process ended and nothing here asked it to. */
   onLost(): void;
   log(line: string): void;
@@ -103,7 +112,7 @@ export type {
   AgyHookEvent,
   AgyHookRun,
   AgyLine,
-  AgyPhase,
+  AgyMessage,
   AgyPipeDeps,
   AgyProgram,
   AgySettings,

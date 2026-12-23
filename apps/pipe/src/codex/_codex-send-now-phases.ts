@@ -1,5 +1,6 @@
-import { controlLine, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import {
   DEFAULT_EDGES,
   EARLIER_CONVERSATION,
@@ -42,7 +43,7 @@ function holdNotInitialized(): PhaseHold {
   return {
     edges: {
       ...DEFAULT_EDGES,
-      startCodex: async (_call: number, codex: FakeAgy): Promise<FakeAgy> => {
+      startCodex: async (_call: number, codex: FakeRpc): Promise<FakeRpc> => {
         await start.wait();
         return codex;
       },
@@ -62,7 +63,7 @@ function holdCodexStarting(): PhaseHold {
     edges: {
       ...DEFAULT_EDGES,
       // Codex cannot start for initialize, so it is started again, and held, for the person's first message.
-      startCodex: async (call: number, codex: FakeAgy): Promise<FakeAgy | undefined> => {
+      startCodex: async (call: number, codex: FakeRpc): Promise<FakeRpc | undefined> => {
         if (call === 1) {
           return undefined;
         }

@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "../acp/_acp-fake.ts";
+import { createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connection.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
 import {
@@ -63,10 +58,10 @@ function backendFor(
   allowM: Promise<void>,
 ): ReturnType<typeof createFakeAgy> {
   return createFakeAgy(async (method, params) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       const text = JSON.stringify(params.prompt);
       calls.push(text);
       if (text.includes("human-A")) {
@@ -129,7 +124,7 @@ function geminiOn(scene: Scene): Gemini {
     stop,
     wake: (): void =>
       edge.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "scheduled update" },
         }),

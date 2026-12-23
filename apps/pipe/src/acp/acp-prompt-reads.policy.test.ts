@@ -7,8 +7,6 @@ import {
   isJoinedPromptAwaitingRead,
   type PromptReads,
   withCutRead,
-  withJoinedTurnedAway,
-  withPromptCopy,
   withPromptSent,
   withRead,
   withUnnamedRead,
@@ -119,31 +117,28 @@ test("a cut read an earlier prompt of this agy's also fits is not taken by order
   const reads = sent(createPromptReads(), "later", "message 10");
   const own = ["message 1", "message 10"];
 
-  const counted = withUnnamedRead(reads, [], { cut: "message 1", body: undefined, oldest: "later", own });
-  const named = withUnnamedRead(counted.reads, [], {
-    cut: "message 10",
-    body: undefined,
-    oldest: "later",
-    own,
-  });
+  const counted = withUnnamedRead(reads, { cut: "message 1", oldest: "later", own });
+  const named = withUnnamedRead(counted.reads, { cut: "message 10", oldest: "later", own });
 
   expect([counted.read, counted.joined, counted.isByOrder]).toEqual([undefined, [], false]);
   expect(isAwaitingRead(counted.reads, "later")).toBe(true);
   expect([named.read, named.isByOrder]).toEqual(["later", false]);
 });
 
-test("a prompt given again in place of one turned away replaces that one only: a copy kept from before stays", () => {
-  const kept = withPromptCopy(createPromptReads(), "a", [text("first words")]);
-  const refused = withPromptCopy(kept, "a", [text(REPORT)]);
+test("a message given again stands in place of every prompt that carried it, which agy let go of unread", () => {
+  const blocks = [text("first words"), text("\n\n"), text("An aside")];
+  const before = withPromptSent(createPromptReads(), "turn", blocks, ["aside"]);
 
-  const again = sent(refused, "a", REPORT);
+  const again = sent(before, "aside", REPORT);
 
-  expect(again.sent.map((copy) => copy.body)).toEqual(["first words", REPORT]);
+  expect(again.sent.map((copy) => copy.body)).toEqual([REPORT]);
+  expect(withRead(again, stepOf("first words\n\nAn aside")).read).toBeUndefined();
+  expect(withRead(again, stepOf(REPORT)).read).toBe("aside");
 });
 
 test("one prompt giving several messages is the read of each of them, the first named and the rest with it", () => {
   const blocks = [text("message one"), text("message two"), text("message three")];
-  const reads = withPromptCopy(createPromptReads(), "one", blocks, ["two", "three"]);
+  const reads = withPromptSent(createPromptReads(), "one", blocks, ["two", "three"]);
 
   const seen = withRead(reads, stepOf("message onemessage twomessage three"));
 
@@ -152,69 +147,24 @@ test("one prompt giving several messages is the read of each of them, the first 
   expect(isAwaitingRead(seen.reads, "three")).toBe(false);
 });
 
-test("a prompt giving several messages that agy turned away no longer holds the ones given after the first", () => {
-  const reads = withPromptCopy(
-    createPromptReads(),
-    "one",
-    [text("message one"), text("message two")],
-    ["two"],
-  );
-
-  const turnedAway = withJoinedTurnedAway(reads, "one");
-
-  expect(isAwaitingRead(turnedAway, "two")).toBe(false);
-  expect(isAwaitingRead(turnedAway, "one")).toBe(true);
-});
-
 test("a read whose text matches no prompt is, by order, the read of the prompt carrying the oldest message waited on", () => {
-  let reads = withPromptCopy(createPromptReads(), "turn", [text("Count tilings")], ["joined"]);
-  reads = withPromptCopy(reads, "steer", [text("An aside")]);
+  const given = withPromptSent(createPromptReads(), "turn", [text("Count tilings")], ["joined"]);
+  const reads = sent(given, "steer", "An aside");
 
-  const counted = withUnnamedRead(reads, [], { cut: undefined, body: "An aside ", oldest: "joined" });
+  const counted = withUnnamedRead(reads, { cut: undefined, oldest: "joined" });
 
   expect([counted.read, counted.joined]).toEqual(["turn", ["joined"]]);
   expect(isAwaitingRead(counted.reads, "joined")).toBe(false);
   expect(isAwaitingRead(counted.reads, "steer")).toBe(true);
 });
 
-test("a read of a copy a lost agy kept is no prompt's read, and is matched to that copy once", () => {
-  const reads = withPromptCopy(createPromptReads(), "again", [text("An aside\n\nthen push")]);
-  const copy = { uuid: "aside", body: "An aside", joined: [] };
+test("a prompt given with another message awaits its read as that prompt until agy shows it", () => {
+  const alone = sent(createPromptReads(), "one", "first");
+  const reads = withPromptSent(alone, "one", [text("first"), text("\n\n"), text("second")], ["two"]);
 
-  const counted = withUnnamedRead(reads, [copy], { cut: undefined, body: "An aside", oldest: "again" });
-  const later = withUnnamedRead(counted.reads, counted.lost, {
-    cut: undefined,
-    body: "An aside",
-    oldest: "again",
-  });
-
-  expect([counted.read, counted.joined, counted.lost]).toEqual([undefined, [], []]);
-  expect(isAwaitingRead(counted.reads, "again")).toBe(true);
-  expect(later.read).toBe("again");
-});
-
-test("a read of a copy a lost agy kept is the read of the message it carried that this agy was given again", () => {
-  const blocks = [text("Count tilings"), text("\n\n"), text("An aside")];
-  const reads = withPromptSent(createPromptReads(), "turn", blocks, ["aside"]);
-  const copy = { uuid: "aside", body: "An aside", joined: [] };
-
-  const counted = withUnnamedRead(reads, [copy], { cut: "An as", body: undefined, oldest: "turn" });
-
-  expect([counted.read, counted.joined, counted.lost]).toEqual([undefined, ["aside"], []]);
-  expect(isAwaitingRead(counted.reads, "turn")).toBe(true);
-});
-
-test("reading a joined prompt marks that joined prompt read even when an earlier unjoined copy remains", () => {
-  const withOldCopy = withPromptCopy(createPromptReads(), "one", [text("first")]);
-  const withJoined = withPromptCopy(
-    withOldCopy,
-    "one",
-    [text("first"), text("\n\n"), text("second")],
-    ["two"],
-  );
-
-  expect(isJoinedPromptAwaitingRead(withJoined, "one", [{ uuid: "two" }])).toBe(true);
-  const afterJoinedRead = withRead(withJoined, stepOf("first\n\nsecond"));
-  expect(isAwaitingRead(afterJoinedRead.reads, "one")).toBe(true);
-  expect(isJoinedPromptAwaitingRead(afterJoinedRead.reads, "one", [{ uuid: "two" }])).toBe(false);
+  expect(isJoinedPromptAwaitingRead(alone, "one", [{ uuid: "two" }])).toBe(false);
+  expect(isJoinedPromptAwaitingRead(reads, "one", [{ uuid: "two" }])).toBe(true);
+  const after = withRead(reads, stepOf("first\n\nsecond"));
+  expect(isJoinedPromptAwaitingRead(after.reads, "one", [{ uuid: "two" }])).toBe(false);
+  expect(isAwaitingRead(after.reads, "one")).toBe(false);
 });

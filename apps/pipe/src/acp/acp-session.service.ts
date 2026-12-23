@@ -6,7 +6,7 @@ import { tellStateAfterMessage } from "./acp-desktop-state.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
-import { fromClient, readAcpInput } from "./acp-input-admission.service.ts";
+import { fromClient, readAgyInput } from "./acp-input-admission.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
@@ -26,7 +26,7 @@ import {
   handleQueuedControl,
   serveReadyControl,
 } from "./acp-session-controls.service.ts";
-import { interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { interruptAgyTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
 import { type AcpSessionState, noteServing, type QueuedControlAction } from "./acp-session-mcp.service.ts";
@@ -74,7 +74,7 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
       if (queued !== undefined && delivery === undefined) {
         closeOpenCardsForHuman(state, queued.line);
         if (stopsRunningWork(state, queued)) {
-          interruptAcpTurn(state);
+          interruptAgyTurn(state);
         }
       }
       steerQueuedUser(state);
@@ -161,7 +161,6 @@ function createAcpSessionState(
     unusableReason: undefined,
     bridge: undefined,
     bridgeOpening: undefined,
-    commands: [],
     appliedMcp: [],
     ownMcpServers: deps.ownMcpServers ?? [],
     lastParsedMcp: { external: [], sdkNames: [], allNames: [], manifests: new Map() },
@@ -171,14 +170,10 @@ function createAcpSessionState(
     permissionMode: deps.launch.permissionMode,
     resumeSessionId: deps.launch.resume,
     hasEmittedSystemInit: false,
-    isRosterSettled: false,
-    rosterSettled: Promise.withResolvers<void>(),
     pendingHandoff: undefined,
-    pendingBridgeGuidance: undefined,
     pendingSkillsRefresh: undefined,
     lastUsage: EMPTY_USAGE,
     context: { contextUsed: undefined, baseline: undefined, firstPrompt: undefined, claudeMemory: undefined },
-    contextWindowOverride: undefined,
     wakeup: undefined,
     isTurnRunning: false,
     isFinalizingTurn: false,
@@ -276,7 +271,7 @@ async function runAcpSession(
         dispatchInputLine(state, fromClient(state, line, original), sealInbox);
       }
     };
-    await readAcpInput(state, inputLines, options.bindInput?.(dispatch) ?? dispatch);
+    await readAgyInput(state, inputLines, options.bindInput?.(dispatch) ?? dispatch);
     inbox?.beginShutdown();
     await drainBeforeClose(state, drain);
     await finishImmediateControls(state);

@@ -17,7 +17,7 @@ async function stopsOnSignal(
 ): Promise<{ readonly isPublished: boolean; readonly remaining: readonly string[]; readonly code: number }> {
   const root = await peerFolder();
   const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--acp", "--acp-bin", "/bin/cat"],
+    cmd: [process.execPath, PIPE, "--agy", "--agy-bin", "/bin/cat"],
     env: Object.fromEntries([
       ["HOME", root],
       ["XDG_RUNTIME_DIR", root],

@@ -1,6 +1,13 @@
 import { isJsonRecord, numberField, recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type { AgyCall, AgyHookEvent, AgyHookRun, AgyLine, AgySettings } from "./agy-pipe.types.ts";
+import type {
+  AgyCall,
+  AgyHookEvent,
+  AgyHookRun,
+  AgyLine,
+  AgyMessage,
+  AgySettings,
+} from "./agy-pipe.types.ts";
 
 /*
  * `agy`'s own pipe, one JSON object a line both ways (agy 1.6.2): the arguments that open it, what is written to it
@@ -8,6 +15,10 @@ import type { AgyCall, AgyHookEvent, AgyHookRun, AgyLine, AgySettings } from "./
  */
 
 const PIPE_ARGS = ["--print=", "--input-format", "stream-json", "--output-format", "stream-json"] as const;
+/** How `agy` starts an answer it is to plan. */
+const PLAN = "/plan ";
+const EFFORT_REFUSED = /has no "[^"]*" effort/u;
+const UNKNOWN_CONVERSATION = /conversation "[^"]*" not found/u;
 const HOOK_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PreInvocation", "PostInvocation", "Stop"]);
 
 function isHookEvent(name: string | undefined): name is AgyHookEvent {
@@ -20,7 +31,6 @@ function pipeArgsOf(settings: AgySettings, conversation: string | undefined): re
     ["--conversation", conversation],
     ["--model", settings.model],
     ["--effort", settings.effort],
-    ["--mode", settings.mode],
   ] as const) {
     if (value !== undefined) {
       args.push(flag, value);
@@ -29,7 +39,11 @@ function pipeArgsOf(settings: AgySettings, conversation: string | undefined): re
   return args;
 }
 
-function messageLineOf(text: string): string {
+function messageLineOf(given: AgyMessage): string {
+  let { text } = given;
+  if (given.isPlan === true) {
+    text = `${PLAN}${text}`;
+  }
   const message = { role: "user", content: [{ type: "text", text }] };
   return `${JSON.stringify({ event: "user", message })}\n`;
 }
@@ -46,14 +60,26 @@ function resultOf(result: JsonRecord | undefined): AgyLine {
   };
 }
 
+/** What the update adds to a reply. The pipe closes each reply with a line break that is not part of it. */
+function replyTextOf(update: JsonRecord | undefined): string {
+  if (stringField(update, "step_type") !== "agent_response") {
+    return "";
+  }
+  const text = stringField(update, "text_delta") ?? "";
+  if (stringField(update, "state") === "DONE" && text.endsWith("\n")) {
+    return text.slice(0, -1);
+  }
+  return text;
+}
+
 function stepLinesOf(update: JsonRecord | undefined): readonly AgyLine[] {
   const step = numberField(update, "step_index");
   if (step === undefined) {
     return [];
   }
   const lines: AgyLine[] = [];
-  const text = stringField(update, "text_delta");
-  if (text !== undefined && stringField(update, "step_type") === "agent_response") {
+  const text = replyTextOf(update);
+  if (text !== "") {
     lines.push({ kind: "text", step, text });
   }
   if (stringField(update, "state") !== "ACTIVE") {
@@ -76,7 +102,7 @@ function agyLinesOf(line: string): readonly AgyLine[] {
   }
   const conversation = stringField(record, "conversation_id");
   if (event === "init" && conversation !== undefined) {
-    return [{ kind: "ready", conversation }];
+    return [{ kind: "ready", conversation, model: stringField(recordField(record, "init"), "model") }];
   }
   return [];
 }
@@ -91,8 +117,21 @@ function callOf(payload: JsonRecord): AgyCall | undefined {
   return { id, name, input: recordField(call, "args") ?? {} };
 }
 
+/** Whether `agy` would not start because the model does not take the effort asked for. */
+function isEffortRefusal(message: string): boolean {
+  return EFFORT_REFUSED.test(message);
+}
+
+/** Whether `agy` would not start because it has no such conversation. */
+function isUnknownConversation(message: string): boolean {
+  return UNKNOWN_CONVERSATION.test(message);
+}
+
 /** What a hook was run for; nothing for an event the session has no part in. */
-function hookRunOf(payload: JsonRecord, answer: AgyHookRun["answer"]): AgyHookRun | undefined {
+function hookRunOf(
+  hook: Pick<AgyHookRun, "answer" | "gone"> & { readonly payload: JsonRecord },
+): AgyHookRun | undefined {
+  const { payload, answer, gone } = hook;
   const event = stringField(payload, "hookEventName");
   const conversation = stringField(payload, "conversationId");
   if (!isHookEvent(event) || conversation === undefined) {
@@ -105,8 +144,9 @@ function hookRunOf(payload: JsonRecord, answer: AgyHookRun["answer"]): AgyHookRu
     call: callOf(payload),
     step: numberField(payload, "stepIdx"),
     isIdle: payload.fullyIdle === true,
+    gone,
     answer,
   };
 }
 
-export { agyLinesOf, hookRunOf, messageLineOf, pipeArgsOf };
+export { agyLinesOf, hookRunOf, isEffortRefusal, isUnknownConversation, messageLineOf, pipeArgsOf };

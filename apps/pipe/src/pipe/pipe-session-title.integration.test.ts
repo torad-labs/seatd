@@ -1,19 +1,14 @@
 import { afterAll, expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "../acp/_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "../acp/_acp-fake-connection.ts";
 import { endOwned, own } from "../acp/_acp-owned-processes.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, TranscriptStore } from "../acp/acp.types.ts";
+import type { AgentAnswer, JsonRecord, TranscriptStore } from "../acp/acp.types.ts";
 import { createTranscriptStore } from "../acp/acp-files.adapter.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
+import { createFakeRpc, type FakeRpc } from "../codex/_codex-fake-rpc.ts";
 import { ownedRecord } from "../codex/codex-process-io.adapter.ts";
 import { runCodexSession } from "../codex/codex-session.service.ts";
 
@@ -31,28 +26,36 @@ interface Running {
   close(): Promise<void>;
 }
 
-function agentWithHeldTurn(finishTurn: Promise<void>): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy(async (method, _params, self): Promise<AcpAnswer> => {
-    if (method === "session/new" || method === "session/load" || method === "session/resume") {
+function agyWithHeldTurn(finishTurn: Promise<void>): FakeAgy {
+  return createFakeAgy(async (method): Promise<AgentAnswer> => {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "thread/start" || method === "thread/resume") {
-      return { kind: "result", result: { thread: { id: "record-thread" } } };
-    }
-    if (method === "session/prompt" || method === "turn/start") {
+    if (method === "prompt") {
       await finishTurn;
-      if (method === "turn/start") {
-        self.emit({
-          jsonrpc: "2.0",
-          method: "turn/completed",
-          params: { turn: { id: "turn-one", status: "completed" } },
-        });
-        return { kind: "result", result: { turn: { id: "turn-one" } } };
-      }
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
   });
+}
+
+function codexWithHeldTurn(finishTurn: Promise<void>): FakeRpc {
+  const fake = createFakeRpc(async (method) => {
+    if (method === "thread/start" || method === "thread/resume") {
+      return { kind: "result", result: { thread: { id: "record-thread" } } };
+    }
+    if (method !== "turn/start") {
+      return { kind: "result", result: {} };
+    }
+    await finishTurn;
+    fake.emit({
+      jsonrpc: "2.0",
+      method: "turn/completed",
+      params: { turn: { id: "turn-one", status: "completed" } },
+    });
+    return { kind: "result", result: { turn: { id: "turn-one" } } };
+  });
+  return fake;
 }
 
 function transcriptAt(root: string, id: string): TranscriptStore {
@@ -72,12 +75,11 @@ function transcriptAt(root: string, id: string): TranscriptStore {
 function started(harness: Harness, root: string, resume?: string): Running {
   const finishTurn = Promise.withResolvers<void>();
   const exited = Promise.withResolvers<string>();
-  const agent = agentWithHeldTurn(finishTurn.promise);
   const argv: string[] = [];
   if (resume !== undefined) {
     argv.push("--resume", resume);
   }
-  const world = createSessionHarness({ agy: agent, argv });
+  const world = createSessionHarness({ agy: agyWithHeldTurn(finishTurn.promise), argv });
   const path = `${root}/${harness}.json`;
   const record = createSessionRecordStore({
     path,
@@ -90,6 +92,7 @@ function started(harness: Harness, root: string, resume?: string): Running {
   const deps = { ...world.deps, openTranscript: (id: string): TranscriptStore => transcriptAt(root, id) };
   let running: Promise<void>;
   if (harness === "codex") {
+    const codex = codexWithHeldTurn(finishTurn.promise);
     running = runCodexSession(
       {
         ...deps,
@@ -97,9 +100,9 @@ function started(harness: Harness, root: string, resume?: string): Running {
         startCodex: () =>
           Promise.resolve({
             connection: {
-              ...agent.connection,
+              ...codex.connection,
               close: (): void => {
-                agent.connection.close();
+                codex.connection.close();
                 exited.resolve("exited");
               },
             },

@@ -1,27 +1,24 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Desktop's Connectors across a session's life on `seatd-pipe --acp`: with no `agy` live, because it never opened or
+ * Desktop's Connectors across a session's life on `seatd-pipe --agy`: with no `agy` live, because it never opened or
  * died, every server Desktop and `agy`'s own config name is listed, failed with why unless it is off; and what a
  * running `agy` holds of a relayed server survives `mcp_reconnect` and a removal followed by the server's return,
  * which `agy` 1.5.15 answers without initializing or listing it again (probed November 24, 2026).
  */
-
-const INTERNAL_ERROR = -32_603;
 
 const AFTER_OPEN_MS = 1_700_000_100_000;
 const DESKTOP_SERVERS = wireObject([
@@ -63,13 +60,13 @@ async function lifecycleScene(fate: AgyFate): Promise<{
   readonly rows: readonly JsonRecord[];
 }> {
   const agy = createFakeAgy((method) => {
-    if (method === "session/new" && fate === "refuses") {
-      return { kind: "refused", code: INTERNAL_ERROR, message: "quota exhausted" };
+    if (method === "open" && fate === "refuses") {
+      return { kind: "refused", message: "quota exhausted" };
     }
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    return { kind: "result", result: {} };
+    return { kind: "result", result: { stopReason: "end_turn" } };
   });
   const harness = createSessionHarness({
     argv: [],
@@ -94,6 +91,9 @@ async function lifecycleScene(fate: AgyFate): Promise<{
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   let live: readonly JsonRecord[] = [];
   if (fate === "dies") {
+    // `agy` connects what its folder names with its first message.
+    stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
+    await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
     stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect", serverName: "qdesk" }));
     await waitUntil(() => findControlReply(harness.emitted, "reconnect-1") !== undefined);
     live = await statusRows(harness, stdin, "online");
@@ -139,12 +139,12 @@ test("reconnecting retains the relay manifest, but child exit marks all active s
 });
 
 test("mcp_set_servers and mcp_reconnect apply immediately during an open agy turn without waiting for prompt end", async () => {
-  const promptGate = Promise.withResolvers<AcpAnswer>();
+  const promptGate = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return promptGate.promise;
     }
     return { kind: "result", result: {} };
@@ -157,7 +157,7 @@ test("mcp_set_servers and mcp_reconnect apply immediately during an open agy tur
   stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["qdesk"] }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "long running turn" } });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
   stdin.push(controlLine("set-mid", { subtype: "mcp_set_servers", sdkMcpServers: ["qdesk", "qmid"] }));
   await waitUntil(() => findControlReply(harness.emitted, "set-mid") !== undefined);
   currentOwn = [{ name: "qoff", transport: "http", isDisabled: true }];

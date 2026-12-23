@@ -1,9 +1,9 @@
 import type {
-  AcpAnswer,
-  AcpConnection,
+  AcpMcpServer,
   AcpSessionDeps,
   AcpSessionMapping,
-  JsonRecord,
+  AgentAnswer,
+  AgyConnection,
   SubagentStepEvent,
   SubagentWatcher,
   SubagentWatchPort,
@@ -12,15 +12,16 @@ import type {
   WakeupWatchPort,
 } from "./acp.types.ts";
 import type { AgyCatalogServer, AgyTranscriptHead, MemoryFileText } from "./acp-context.types.ts";
-import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
+
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { mappingAfterWrite } from "./acp-pinned-servers.policy.ts";
 import { subagentStepsFromChunk } from "./acp-subagent-transcript.policy.ts";
+import type { AgyPrompt } from "./agy-connection.types.ts";
 
 /*
  * In-memory transcript, session-record, session-map, subagent-watch, wakeup-watch, and `agy` context fakes (its
- * transcript head, MCP catalog, rule files and kept baselines) for ACP tests.
+ * transcript head, MCP catalog, rule files and kept baselines) for the session's tests.
  */
 
 interface FakeSubagentControl {
@@ -273,28 +274,27 @@ function createFakeContextEdges(options: FakeContextOptions): Partial<AcpSession
 
 const BRIDGE_URL_PREFIX = "http://127.0.0.1:41000/mcp";
 
-/**
- * `agy` connects every relayed server `session/new` hands it before answering, listing its tools on the loopback, and
- * no more on a `session/resume` in the same process, which answers before it connects what it adds.
- */
+/** `agy` connects the relayed servers of its folder with its first message, listing each one's tools on the loopback. */
 function connectingRelayed(
-  connection: AcpConnection,
-  options: { readonly isListed: boolean; listed(serverName: string): void },
-): AcpConnection {
-  if (!options.isListed) {
-    return connection;
-  }
+  connection: AgyConnection,
+  options: {
+    readonly isListed: boolean;
+    registered(): readonly AcpMcpServer[];
+    listed(serverName: string): void;
+  },
+): AgyConnection {
+  const connected = new Set<string>();
   return {
     ...connection,
-    request: (method: string, params: JsonRecord): Promise<AcpAnswer> => {
-      if (method === "session/new") {
-        for (const server of arrayField(params, "mcpServers").filter(isJsonRecord)) {
-          if (stringField(server, "url")?.startsWith(`${BRIDGE_URL_PREFIX}/`) === true) {
-            options.listed(stringField(server, "name") ?? "");
-          }
+    prompt: (prompt: AgyPrompt): Promise<AgentAnswer> => {
+      for (const server of options.registered()) {
+        const isRelayed = "url" in server && server.url.startsWith(`${BRIDGE_URL_PREFIX}/`);
+        if (options.isListed && isRelayed && !connected.has(server.name)) {
+          connected.add(server.name);
+          options.listed(server.name);
         }
       }
-      return connection.request(method, params);
+      return connection.prompt(prompt);
     },
   };
 }

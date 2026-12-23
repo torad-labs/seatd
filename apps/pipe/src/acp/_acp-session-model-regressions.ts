@@ -33,7 +33,7 @@ const MODE_ENDED: readonly ModelOp[] = [
   { kind: "finish", end: "end_turn" },
   { kind: "slow_open", isSlow: true },
   { kind: "mode", mode: "plan" },
-  { kind: "exit", isPromptFirst: false },
+  { kind: "exit" },
 ];
 
 /** `agy` holds its opens and changes of settings until delivered (`OPENS`), and the person presses Stop. */
@@ -83,7 +83,7 @@ const REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       { kind: "control", subtype: "mcp_set_servers" },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       STOP,
     ],
     flags: { model: NEON_NAME, effort: undefined },
@@ -112,7 +112,7 @@ const REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       { kind: "control", subtype: "mcp_reconnect" },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       STOP,
       OPENS,
     ],
@@ -158,7 +158,7 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "mode", mode: "default" },
       { kind: "slow_open", isSlow: false },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "user" },
     ],
   },
@@ -175,10 +175,10 @@ const REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: "low" },
   },
   {
-    name: "a steer agy refused once the turn's earlier prompt was answered, given again with the next message, opens the next turn: the ended turn's result never comes while agy holds them",
+    name: "a steer agy failed with its turn, given again with the next message, opens the next turn: the ended turn's result never comes while agy holds them",
     ops: [
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "mode", mode: "default" },
       SLOW_OPEN,
       { kind: "user" },
@@ -222,21 +222,6 @@ const REGRESSIONS: readonly Regression[] = [
     ],
   },
   {
-    name:
-      "a message refused at agy's door before any read was seen, given again once reads were seen, is not told " +
-      "stopped when agy exits holding it under a Stop (seed 1 at 20000 orderings, shrunk)",
-    ops: [
-      { kind: "user" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "finish", end: "end_turn" },
-      { kind: "interrupt" },
-      { kind: "exit", isPromptFirst: false },
-    ],
-  },
-  {
     name: "a message given back at a Stop, lost with an agy that cannot be reopened, leaves the session idle",
     ops: [
       { kind: "user" },
@@ -244,7 +229,7 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "user" },
       { kind: "finish", end: "cancelled" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
   },
 ];

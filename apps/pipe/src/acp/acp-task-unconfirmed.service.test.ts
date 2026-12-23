@@ -56,7 +56,7 @@ function interrupted(scene: Scene, callId: string): string {
 
 /** `agy` says, after the turn, how the call ended. */
 function reportedLate(scene: Scene, callId: string, status: "completed" | "failed" | "cancelled"): void {
-  scene.drawer.onAcpUpdateOutsideTurn({ sessionUpdate: "tool_call_update", toolCallId: callId, status });
+  scene.drawer.onUpdateOutsideTurn({ sessionUpdate: "tool_call_update", toolCallId: callId, status });
 }
 
 test.each([

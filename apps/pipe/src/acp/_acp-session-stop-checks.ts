@@ -4,7 +4,6 @@ import {
   createTurnStops,
   noteTurnStop,
   settleGivenBack,
-  turnStopEndViolations,
   turnStopPromptViolations,
 } from "./_acp-session-turn-stop-checks.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -121,7 +120,7 @@ function unansweredViolations(messages: readonly string[]): readonly Violation[]
 
 /**
  * The messages of `opener`'s turn, which just ended, that a stopped answer may be given in place of a third give: when
- * the translator stopped the turn (`isStopped`, its `session/cancel`) or the turn's last prompt `agy` took ended
+ * the translator stopped the turn (`isStopped`) or the turn's last prompt `agy` took ended
  * `cancelled`, each it had not read that the same `agy` took twice (`answerSpent`). A stopped answer is never a claim
  * that `agy` read it, and a message taken once is still owed to `agy` again.
  */
@@ -150,7 +149,7 @@ function letGoTwiceOf(
 }
 
 /**
- * Follows the turn `opener` opened: the translator's `session/cancel` while it runs, and at its end, its result
+ * Follows the turn `opener` opened: the translator's stop while it runs, and at its end, its result
  * (`event`) or its message handed over with none, notes `letGoTwiceOf`.
  */
 function noteLetGoTwice(
@@ -211,10 +210,7 @@ function createStopLedger(): StopLedger {
       }
     },
     isStoppedAnswer: (result: ResultSeen, isTold: boolean): boolean => {
-      const isReached =
-        reached.has(result.uuid) ||
-        turns.owedSteers.has(result.uuid) ||
-        seenTurns.letGoTwice.has(result.uuid);
+      const isReached = reached.has(result.uuid) || seenTurns.letGoTwice.has(result.uuid);
       if (!result.isStopped || isTold || !isReached) {
         return false;
       }
@@ -237,10 +233,8 @@ function createStopLedger(): StopLedger {
         },
       ];
     },
-    endViolations: (isSettled: (message: string) => boolean): readonly Violation[] => [
-      ...unansweredViolations([...owed].filter((message) => !(stopped.has(message) || isSettled(message)))),
-      ...turnStopEndViolations(turns),
-    ],
+    endViolations: (isSettled: (message: string) => boolean): readonly Violation[] =>
+      unansweredViolations([...owed].filter((message) => !(stopped.has(message) || isSettled(message)))),
     givenBack: (opener: string): void => {
       noteLetGoTwice(turns, seenTurns, { opener, event: undefined });
       settleGivenBack(turns, opener);

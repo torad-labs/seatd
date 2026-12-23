@@ -28,7 +28,8 @@ afterAll(endOwned);
 
 const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
-const FIRST_SHELL_WORD = /^'(?<exe>[^']+)'/u;
+/** The program the hook's shell runs, in the place where the shell takes its answer. */
+const HOOK_PROGRAM = /^said=\$\('(?<exe>[^']+)'/u;
 const PROC_EXE_PATH = /^\/proc\/\d+\/exe$/u;
 
 async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
@@ -63,7 +64,7 @@ test("an unmarked shell cannot take an announced call, even when the command is 
   await inScene(PLAIN, async ({ witness, launch }) => {
     const command = "printf unmarked";
     await runHook(witness, commandCall("call_pending", command));
-    // An older hook or an ACP implementation that ignores overwrite can only run unmarked input.
+    // An older hook or an agent that ignores overwrite can only run unmarked input.
     const child = launch(command);
     expect(await new Response(child.stdout).text()).toBe("unmarked");
     expect(await child.exited).toBe(0);
@@ -169,10 +170,10 @@ test("the hook invokes an executable outside the witness folder and never /proc/
     if (typeof command !== "string") {
       throw new Error("missing hook command in hooks.json");
     }
-    const firstWord = FIRST_SHELL_WORD.exec(command)?.groups?.exe;
-    expect(firstWord).toBeDefined();
-    expect(firstWord?.startsWith(`${witness.dir}/`)).toBe(false);
-    expect(firstWord).not.toMatch(PROC_EXE_PATH);
+    const program = HOOK_PROGRAM.exec(command)?.groups?.exe;
+    expect(program).toBeDefined();
+    expect(program?.startsWith(`${witness.dir}/`)).toBe(false);
+    expect(program).not.toMatch(PROC_EXE_PATH);
     expect(await Bun.file(`${witness.dir}/.agents/self`).exists()).toBe(false);
   });
 });

@@ -9,6 +9,9 @@ import type { WaitingAsk } from "./acp-session-state.types.ts";
  * read the cancel, is refused at once, as every card open at the Stop was.
  */
 
+/** What `agy` reads as the result of a call nobody will be asked about any more. */
+const UNANSWERED = "The turn ended before the user answered, so this was not run.";
+
 /** Whether the person stopped the turn that is open, or whose end is being written. */
 function isTurnStopped(state: AcpSessionState): boolean {
   return state.promptStop?.isStopped === true && (state.isTurnRunning || state.isFinalizingTurn);
@@ -52,4 +55,4 @@ function refuseHeld(state: AcpSessionState, isRefused: (ask: WaitingAsk) => bool
   return refused.length > 0;
 }
 
-export { askAllHeld, askHeld, holdAsk, refuseHeld };
+export { askAllHeld, askHeld, holdAsk, refuseHeld, UNANSWERED };

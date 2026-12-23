@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "./acp-json.policy.ts";
 import {
-  acpMcpServersOf,
+  agyMcpServersOf,
   offServerNamesOf,
   parseDesktopMcpServers,
   withLaunchMcpConfigs,
@@ -34,8 +34,8 @@ const SHARE: McpShare = parseMcpShare(
 const BRIDGE = { urlPrefix: "http://127.0.0.1:1/mcp", token: "t" };
 
 test("a server the share keeps off is not handed to agy and is reported disabled", () => {
-  expect(acpMcpServersOf(PARSED, BRIDGE, SHARE).map((server) => server.name)).toEqual(["exa", "ccd_turn"]);
-  expect(acpMcpServersOf(PARSED, BRIDGE).map((server) => server.name)).toEqual([
+  expect(agyMcpServersOf(PARSED, BRIDGE, SHARE).map((server) => server.name)).toEqual(["exa", "ccd_turn"]);
+  expect(agyMcpServersOf(PARSED, BRIDGE).map((server) => server.name)).toEqual([
     "ast-grep",
     "exa",
     "ccd_turn",
@@ -54,7 +54,7 @@ test("an explicitly bridged HTTP server keeps its name without exposing credenti
   const { share } = parseMcpShare('{"servers":{"exa":{"bridgeHttp":true},"ast-grep":{"bridgeHttp":true}}}');
   const targets = externalHttpTargetsOf(PARSED, share, []);
   const bound = bindExternalHttpTargets(targets, undefined, () => "exa-1");
-  const routed = acpMcpServersOf(PARSED, BRIDGE, share, bound);
+  const routed = agyMcpServersOf(PARSED, BRIDGE, share, bound);
   expect(routed).toContainEqual({
     name: "exa",
     type: "http",
@@ -66,7 +66,7 @@ test("an explicitly bridged HTTP server keeps its name without exposing credenti
     { name: "exa", transport: "http", isDisabled: true },
   ]);
   expect([...colliding.keys()]).toEqual([]);
-  expect(acpMcpServersOf(PARSED, BRIDGE, share).map(({ name }) => name)).not.toContain("exa");
+  expect(agyMcpServersOf(PARSED, BRIDGE, share).map(({ name }) => name)).not.toContain("exa");
   const launch =
     '{"mcpServers":{"exa":{"type":"http","url":"https://mcp.example.test/exa","headers":{"authorization":"Bearer synthetic"}}}}';
   const empty = parseDesktopMcpServers(undefined);

@@ -31,9 +31,10 @@ import {
   usedAgainAndLeftRunning,
   witnessOf,
 } from "./_acp-launch-reuse-scene.ts";
+import { commandRun } from "./_acp-launch-session-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
-import { inReconnectScene } from "./_acp-reconnect-scene.ts";
+import { COMMAND, inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -72,7 +73,7 @@ test.each(FIRST_LAUNCHES.flatMap((first) => ROW_STATES.map((state) => ({ ...firs
         const witness = witnessOf(scene);
         // No hook announces the second use. `agy` answers it as left running as the task of the step the first
         // use's launch was announced at: the one launch recorded under that name is the first use's.
-        await scene.agentSays(backgroundedCall());
+        scene.agySays(backgroundedCall());
         await waitUntil(() => rowsShownFor(scene, TASK).length === 1, "the second use's task");
         const disputed = taskRowId(scene.emitted, TASK);
         // The refusal is what the folder records of the row: no name is left that a launch could be looked up by.
@@ -115,7 +116,7 @@ test.each(["before", "after"])(
           await turnCancelled(scene);
         }
         expect(listedNow(scene).includes(original)).toBe(when === "after");
-        await scene.agentSays(backgroundedCall());
+        scene.agySays(backgroundedCall());
         await waitUntil(() => endsOf(scene, original).length === 1, "the call's answer");
         expect(rowsShownFor(scene, TASK)).toHaveLength(1);
         const row = taskRowId(scene.emitted, TASK);
@@ -142,11 +143,12 @@ test.each(ROW_STATES)(
         const witness = witnessOf(scene);
         const shell = await firstUseLaunched(witness, started);
         await turnCancelled(scene);
-        scene.say("second");
+        await scene.begin("second");
+        scene.agySays(commandRun(OPEN_CALL, COMMAND));
         await waitUntil(() => rowsShownFor(scene, SECOND_USE).length === 1, "the second use's row");
         const second = taskRowId(scene.emitted, SECOND_USE);
         const nextShell = await laterUseLaunched(scene, started);
-        await scene.agentSays(backgroundedCall());
+        scene.agySays(backgroundedCall());
         await waitUntil(
           () => endsOf(scene, original).length + endsOf(scene, second).length > 0,
           "the answer to step 7",
@@ -195,6 +197,7 @@ test.each(ROW_STATES)(
         // interrupted under that call, whose row stays shown.
         const other = { row: await otherCallShown(scene), shell };
         await turnCancelled(scene);
+        await scene.begin("go on");
 
         const desktop = await broughtTo(state, scene, { witness, rows: [named, other.row] });
         expect(errorOf(await desktop.stop(named, "named"))).toEqual(DISPUTED);
@@ -226,7 +229,7 @@ test.each(ROW_STATES)(
         const witness = witnessOf(scene);
         // The record reads again. `agy` answers the second use as left running as the task the first use's launch
         // was announced as: the name finds that launch, which no invocation holds.
-        await scene.agentSays(backgroundedCall());
+        scene.agySays(backgroundedCall());
         await waitUntil(() => rowsShownFor(scene, TASK).length === 1, "the second use's task");
         const refused = taskRowId(scene.emitted, TASK);
         expect(await recordedLaunchOf(witness, refused)).toBe("conflict");

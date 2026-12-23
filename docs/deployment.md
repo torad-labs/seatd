@@ -508,8 +508,8 @@ migrated. What changed is what a translator keeps in its private runtime folder:
 `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`, as the translator's own environment has them (each folder mode
 0700, each record 0600; the shell shims, which are run, 0700). Where a folder cannot be made there, or its lease
 cannot be taken, the connection's folder is temporary: its commands can be stopped while the connection lasts, it
-goes with the connection, and nothing of it is carried. Where no folder can be made at all, or launches are not
-witnessed (`--acp-launch-witness=off`), the connection records no launch and Stop on its commands is refused. In
+goes with the connection, and nothing of it is carried. Where no folder can be made at all, the
+connection records no launch and Stop on its commands is refused. In
 each of these cases a command row still shown when the connection closes is not dropped: it stays listed as "State
 unknown", with its Stop refused, for as long as that translator runs. In a folder that is kept:
 
@@ -603,8 +603,8 @@ So:
   build does not look: it stays, and a Stop that names one of its rows is answered as no such task, not as an
   older build's record. Under `seatd-pipe-recovery-<uid>`, a folder with no `owner.json` this build reads is not
   taken over and not removed by it.
-- A launcher of this build tells the translator it starts which process it is (`--acp-launcher=<pid>.<start>`) and,
-  at `/clear`, which conversation the new one succeeds (`--acp-succeeds=<session id>`). A launcher of the previous
+- A launcher of this build tells the translator it starts which process it is (`--agy-launcher=<pid>.<start>`) and,
+  at `/clear`, which conversation the new one succeeds (`--agy-succeeds=<session id>`). A launcher of the previous
   build says neither, and a translator takes over a session's commands only under a launcher it can validate.
   Under a previous build's launcher, then, a translator of this build takes nothing over, at `/clear` or on a
   resume: a command the earlier conversation left running keeps running, and a Stop of its row is refused as

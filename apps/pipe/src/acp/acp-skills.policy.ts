@@ -304,27 +304,4 @@ function winningSkillsOf(entries: readonly LocalSkillItem[]): LocalSkillItem[] {
   });
 }
 
-function uniqueByName(entries: readonly AgyCommand[]): AgyCommand[] {
-  const seen = new Set<string>();
-  return entries.filter((entry) => {
-    if (seen.has(entry.name)) {
-      return false;
-    }
-    seen.add(entry.name);
-    return true;
-  });
-}
-
-/** The agent's own commands first, then discovered skills and commands whose names it does not already use. */
-function mergeSlashCommands(agent: readonly AgyCommand[], discovered: readonly AgyCommand[]): AgyCommand[] {
-  return uniqueByName([...agent, ...discovered]);
-}
-
-export {
-  commandOfLocalSkill,
-  menuDescriptionOf,
-  mergeSlashCommands,
-  skillItemOf,
-  validSkillNameOf,
-  winningSkillsOf,
-};
+export { commandOfLocalSkill, menuDescriptionOf, skillItemOf, validSkillNameOf, winningSkillsOf };

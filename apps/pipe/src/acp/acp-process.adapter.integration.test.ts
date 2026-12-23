@@ -29,7 +29,7 @@ async function controlAnswerOf(options: {
     throw new Error("bun is not on PATH");
   }
   const child = Bun.spawn({
-    cmd: [bun, PIPE, "--acp", ...options.flags],
+    cmd: [bun, PIPE, "--agy", ...options.flags],
     cwd: options.cwd ?? process.cwd(),
     env: Object.fromEntries([
       ["HOME", options.home],
@@ -89,7 +89,7 @@ test("readback uses the default Gemini config only in session mode and still run
     await Bun.write(override, '{"mcpServers":{"explicit":{"command":"unused"}}}');
     expect(await connectorNamesOf(home, [])).toEqual(["implicit"]);
     expect(await connectorNamesOf(home, ["--agy-reads=off"])).toEqual([]);
-    expect(await connectorNamesOf(home, ["--agy-reads", "off", `--acp-own-mcp-config=${override}`])).toEqual([
+    expect(await connectorNamesOf(home, ["--agy-reads", "off", `--agy-own-mcp-config=${override}`])).toEqual([
       "explicit",
     ]);
   } finally {

@@ -90,10 +90,7 @@ function readAfterStep(
   judging: Judging,
   input: { readonly given: number; readonly read: number | undefined; readonly later: SentMessage },
 ): Measure {
-  const step = stepAt(judging.timeline, {
-    given: input.given,
-    sameMomentMs: judging.check.times.sameMomentMs,
-  });
+  const step = stepAt(judging.timeline, input.given);
   const measure = readTime(judging, { ...input, step });
   const wentOn = wentOnWithout(judging, { ...input, step });
   if (wentOn === undefined) {

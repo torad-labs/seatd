@@ -1,4 +1,4 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import {
   EMPTY_USAGE,
   hasNonZeroUsage,
@@ -12,7 +12,6 @@ import { errorResultFrame } from "./acp-frames.policy.ts";
 import {
   confirmInboxPrompt,
   finishInboxPrompt,
-  isPromptNotAdmitted,
   persistInboxDrop,
   readSettled,
   stillAdmitted,
@@ -39,19 +38,19 @@ async function resolveTurnUsage(
   live: LiveSession,
   result: JsonRecord,
 ): Promise<PromptUsage> {
-  const fromAcp = usageOfPromptResult(result);
-  if (fromAcp.promptTokens !== undefined || hasNonZeroUsage(fromAcp.usage)) {
-    state.lastUsage = fromAcp.usage;
-    return fromAcp;
+  const fromDriver = usageOfPromptResult(result);
+  if (fromDriver.promptTokens !== undefined || hasNonZeroUsage(fromDriver.usage)) {
+    state.lastUsage = fromDriver.usage;
+    return fromDriver;
   }
-  const fromTranscript = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
+  const fromTranscript = await state.deps.readAgyUsage?.(live.agySessionId).catch((error: unknown) => {
     state.deps.log(`seatd-pipe: could not read agy turn usage: ${describeError(error)}`);
   });
   if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
     noteStepUsage(state, fromTranscript);
     return { usage: fromTranscript };
   }
-  return fromAcp;
+  return fromDriver;
 }
 
 /**
@@ -59,12 +58,12 @@ async function resolveTurnUsage(
  * or the reply its transcript recorded ending the turn (`turnAnswer`), is a success; a stop is an interruption, and
  * any other stop reason leaves the turn's work incomplete.
  */
-function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopReason" | "isOpenerRefused"> {
+function turnOutcomeOf(answer: AgentAnswer): Pick<TurnEnding, "outcome" | "stopReason"> {
   if (answer.kind === "ended") {
     return { outcome: "lost", stopReason: undefined };
   }
   if (answer.kind === "refused") {
-    return { outcome: "failed", stopReason: undefined, isOpenerRefused: isPromptNotAdmitted(answer) };
+    return { outcome: "failed", stopReason: undefined };
   }
   const stopReason = stopReasonOf(answer.result);
   let outcome: TurnOutcome = "incomplete";
@@ -89,7 +88,7 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
   }
   const isGivenAgain = (uuid: string): boolean =>
     state.queuedActions.some(
-      (action) => action.kind === "user" && action.uuid === uuid && action.isHeldByAgy !== true,
+      (action) => action.kind === "user" && action.uuid === uuid && action.isGivenAgain !== true,
     );
   for (const uuid of state.steer.readAtFinish) {
     if (!isGivenAgain(uuid)) {
@@ -107,8 +106,8 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
 async function settledAnswer(
   state: AcpSessionState,
   live: LiveSession,
-  answer: AcpAnswer,
-): Promise<AcpAnswer> {
+  answer: AgentAnswer,
+): Promise<AgentAnswer> {
   const { steer } = state;
   if (steer.nativeFinish !== "bare") {
     return answer;
@@ -137,7 +136,7 @@ async function settledAnswer(
 async function settleInboxHandoffs(
   state: AcpSessionState,
   live: LiveSession,
-  answer: AcpAnswer,
+  answer: AgentAnswer,
   opener: string,
 ): Promise<void> {
   const { inboxAtEnd, inboxByRead, inboxPrompts, nativeFinish, readAtFinish } = state.steer;
@@ -163,7 +162,7 @@ async function settleInboxHandoffs(
   }
   await Promise.all(reads);
   for (const pending of uncertain) {
-    finishInboxPrompt(state, pending, { live, isRejected: false });
+    finishInboxPrompt(state, pending, live);
   }
 }
 
@@ -172,7 +171,7 @@ async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
   options: {
-    readonly answer: AcpAnswer;
+    readonly answer: AgentAnswer;
     readonly uuid: string;
     readonly durationMs: number;
   },
@@ -199,7 +198,7 @@ async function endPromptTurn(
     return false;
   }
   state.interaction.endTurn(live.connection, { opener: options.uuid, ...turnOutcomeOf(answer) });
-  const window = state.contextWindowOverride ?? live.roster.contextWindow;
+  const window = live.roster.contextWindow;
   if (answer.kind === "result") {
     live.drawer.endTurn({
       userMessageUuid: options.uuid,

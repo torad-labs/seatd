@@ -1,43 +1,25 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  ROSTER_SESSION_ID,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { askOf, createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Behavior tests for `can_use_tool` MCP provenance (`mcp_server`, `server_policy_ask_only`, `ask_only_false_cause`):
  * Desktop SDK servers carry `{ name, source: "sdk" }` with Desktop's canonical name (spaces intact) and
- * an independent ACP permission question is not a server-only ask, even outside plan mode. External
+ * `agy`'s own question for leave is not a server-only ask, even outside plan mode. External
  * dynamic and user servers carry their own `source` without `server_policy_ask_only`; built-in tools carry none.
  */
 
 const MODEL = "--model=claude-antigravity--gem-4-neon";
 
-function permissionAsk(toolCall: JsonRecord): JsonRecord {
-  return {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "session/request_permission",
-    params: {
-      sessionId: ROSTER_SESSION_ID,
-      toolCall,
-      options: [
-        { optionId: "allow", kind: "allow_once", name: "Allow" },
-        { optionId: "reject", kind: "reject_once", name: "Reject" },
-      ],
-    },
-  };
+function permissionAsk(toolCall: JsonRecord): AgyNews {
+  return askOf(toolCall);
 }
 
 async function captureCanUseTool(options: {
@@ -48,7 +30,7 @@ async function captureCanUseTool(options: {
   readonly ownMcpServers?: readonly OwnMcpServer[];
 }): Promise<JsonRecord> {
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     return { kind: "result", result: {} };
@@ -87,7 +69,7 @@ async function captureCanUseTool(options: {
   return request;
 }
 
-test("a normal ACP question names the SDK server without claiming only Desktop policy asked", async () => {
+test("agy's own question names the SDK server without claiming only Desktop policy asked", async () => {
   const direct = await captureCanUseTool({
     mode: "default",
     sdkMcpServers: ["Claude Browser"],

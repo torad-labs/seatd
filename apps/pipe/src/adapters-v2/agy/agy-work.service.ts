@@ -200,14 +200,12 @@ class AgyWork {
     }
   }
 
-  /** What the session says of itself: its plan, its settings and its compactions. */
+  /** What the session says of itself: its settings and its compactions. */
   note(fact: NoteFact): void {
     const { facts, active } = this.turns;
     const session = this.#session;
     const turn = active?.turn;
-    if (fact.kind === "plan") {
-      facts.push(...session.plan(fact.steps, turn));
-    } else if (fact.kind === "settings") {
+    if (fact.kind === "settings") {
       facts.push(...session.settings(fact.status, { ...fact.settings }));
     } else if (fact.status === "started") {
       facts.push(...session.compacts(turn));
@@ -235,7 +233,7 @@ class AgyWork {
         quantity: billed,
         measurement: "tokens",
         mode: "incremental",
-        provenance: "session/prompt",
+        provenance: "seatd_billed_tokens",
         parts,
       });
     }

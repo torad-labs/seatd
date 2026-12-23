@@ -11,7 +11,7 @@ import {
   startTurn,
   transcriptRecords,
 } from "./_acp-compaction-world.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
@@ -79,7 +79,7 @@ test("a tool call still running when agy compacts is one agy no longer holds: th
   await waitUntil(() => transcriptRecords(world).some((line) => line.isCompactSummary === true));
   const whenCompacted = transcriptRecords(world);
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "cmd-1",
       status: "completed",

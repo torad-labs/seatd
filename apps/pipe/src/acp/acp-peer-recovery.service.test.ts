@@ -1,13 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -17,7 +10,6 @@ import { runAcpSession } from "./acp-session.service.ts";
  * later is told again that it waits for an answer, however many resumes `agy` refuses.
  */
 
-const NOT_FOUND_CODE = -32_004;
 const PEER_WORDS = "the cache is stale";
 const UNANSWERED = "Unanswered messages";
 
@@ -41,16 +33,16 @@ const INTERRUPTED = [
 /** An `agy` that refuses every resume, so each open is a conversation that holds nothing, and answers each prompt. */
 function createForgetfulAgy(prompts: JsonRecord[]): FakeAgy {
   return createFakeAgy(async (method, params, self) => {
-    if (method === "session/resume") {
-      return { kind: "refused", code: NOT_FOUND_CODE, message: "session not found" };
+    if (method === "reopen") {
+      return { kind: "refused", message: "session not found" };
     }
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts.push(params);
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Cleared it." },
         }),

@@ -1,13 +1,15 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
-import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /** How long a busy-record write is held to show the shutdown waits for it. */
 const HELD_WRITE_MS = 100;
@@ -51,8 +53,8 @@ function transcriptRecords(lines: readonly string[]): readonly JsonRecord[] {
   return lines.map((line): unknown => JSON.parse(line)).filter(isJsonRecord);
 }
 
-function foregroundBuild(): JsonRecord {
-  return updateEnvelope({
+function foregroundBuild(): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId: TOOL_ID,
     title: "build",
@@ -77,7 +79,7 @@ interface PeerDuringTool {
  * `agy` reads the peer after the tool's result.
  */
 async function steerPeerDuringTool(isWatched: boolean): Promise<PeerDuringTool> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const transcript = createFakeWakeupWatch();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
@@ -89,7 +91,7 @@ async function steerPeerDuringTool(isWatched: boolean): Promise<PeerDuringTool> 
   let seen: Omit<PeerDuringTool, "onDisk">;
   try {
     world.stdin.push({ type: "user", message: { role: "user", content: "run a command" } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
     transcript.emit(readStepOf(world.agy, 1));
     world.agy.emit(foregroundBuild());
     await waitUntil(() => world.harness.emitted.some((line) => JSON.stringify(line).includes(TOOL_ID)));
@@ -99,14 +101,12 @@ async function steerPeerDuringTool(isWatched: boolean): Promise<PeerDuringTool> 
       "",
     ]);
     const receipt = await sender.receipt;
-    const prompts = world.agy.calls.filter((call) => call.method === "session/prompt").length;
+    const prompts = world.agy.calls.filter((call) => call.method === "prompt").length;
     const isShownWhileTool = [
       onDesktop(),
       toolAndPeerOrder(transcriptRecords(world.harness.transcriptLines)),
     ].map((order) => order.includes("peer"));
-    world.agy.emit(
-      updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: TOOL_ID, status: "completed" }),
-    );
+    world.agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: TOOL_ID, status: "completed" }));
     await waitUntil(() => onDesktop().includes("tool_result"));
     const atToolResult = onDesktop();
     transcript.emit(readStepOf(world.agy, 2));
@@ -144,7 +144,7 @@ test("with agy's reads watched, a peer steered during a foreground tool stays be
 });
 
 test("a peer steered during a foreground tool whose line cannot be saved is dropped and never reaches agy", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
     canSteer: true,
@@ -153,7 +153,7 @@ test("a peer steered during a foreground tool whose line cannot be saved is drop
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", message: { role: "user", content: "run a command" } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
     world.agy.emit(foregroundBuild());
     await waitUntil(() => world.harness.emitted.some((line) => JSON.stringify(line).includes(TOOL_ID)));
     await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "steer-lost", "lost?"), ""]);
@@ -163,7 +163,7 @@ test("a peer steered during a foreground tool whose line cannot be saved is drop
         ["orig_msg_id", "steer-lost"],
       ]),
     );
-    expect(world.agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+    expect(world.agy.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
   } finally {
     sender.close();
     firstPrompt.resolve(TURN_END);
@@ -175,12 +175,12 @@ test("a peer steered during a foreground tool whose line cannot be saved is drop
 test(
   "a peer message queued behind a running turn waits for it, then starts the next turn and is delivered once",
   async () => {
-    const firstPrompt = Promise.withResolvers<AcpAnswer>();
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const world = await startSession({ firstPrompt: firstPrompt.promise });
     const sender = await receivePeerReceipt(world.root);
     try {
       world.stdin.push({ type: "user", message: { role: "user", content: "hold" } });
-      await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+      await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
       await sendPeerLines(world.socketPath, [
         world.auth,
         peerMessage(world.root, "waits", "after the turn"),
@@ -197,7 +197,7 @@ test(
           ["orig_msg_id", "waits"],
         ]),
       );
-      const prompts = world.agy.calls.filter((call) => call.method === "session/prompt");
+      const prompts = world.agy.calls.filter((call) => call.method === "prompt");
       expect(prompts).toHaveLength(2);
       expect(JSON.stringify(prompts[1]?.params.prompt)).toContain("after the turn");
       const queued = transcriptRecords(world.harness.transcriptLines).filter(
@@ -241,11 +241,11 @@ test("signal shutdown removes the record after an in-flight busy write", async (
     await world.running;
   }
   expect(peerPathExists(world.recordPath)).toBe(false);
-  expect(world.agy.calls.some((call) => call.method === "session/prompt")).toBe(false);
+  expect(world.agy.calls.some((call) => call.method === "prompt")).toBe(false);
 });
 
 test("a human next message and a peer message arriving during a turn both steer immediately without queueing", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
     canSteer: true,
@@ -253,7 +253,7 @@ test("a human next message and a peer message arriving during a turn both steer 
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "turn-1", message: { role: "user", content: "run a command" } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
     world.stdin.push({
       type: "user",
       uuid: "human-steered",
@@ -287,7 +287,7 @@ test("a human next message and a peer message arriving during a turn both steer 
     );
     expect(reply?.cancelled).toBe(false);
     const expectedSteeredPrompts = 3;
-    const prompts = world.agy.calls.filter((call) => call.method === "session/prompt");
+    const prompts = world.agy.calls.filter((call) => call.method === "prompt");
     expect(prompts).toHaveLength(expectedSteeredPrompts);
     expect(JSON.stringify(prompts[1]?.params.prompt)).toContain("immediate human follow-up");
     expect(JSON.stringify(prompts[2]?.params.prompt)).toContain("status check?");

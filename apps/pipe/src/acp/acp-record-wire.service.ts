@@ -9,7 +9,7 @@ import { askedLineOf, recordActionOf } from "./acp-record-actions.policy.ts";
 import { displayOf } from "./acp-record-display.policy.ts";
 
 /*
- * The session as an adapter runs it (`--acp-wire=record`, `adapters-v2/agy`): each line it writes is a fact of the
+ * The session as an adapter runs it (`--agy-wire=record`, `adapters-v2/agy`): each line it writes is a fact of the
  * interaction trace, or the answer to an action by the action's id, and each line it reads is an action. The session
  * itself is the one Desktop gets, asked the same way. Turns and permissions come only from the interaction trace.
  * Display-only notices and the session's own SDK exchanges have a separate, narrow vocabulary.

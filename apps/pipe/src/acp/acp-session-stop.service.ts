@@ -41,16 +41,14 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  *
  * Either row of one invocation (its call's, and the task `agy` left of it) names the same launch and ends both.
  *
- * A subagent is cancelled by a notification to the conversation its spawn named, and only ACP can confirm that it
- * ended: the end of its spawn's own call. One deadline bounds the cancel's delivery to `agy` and that confirmation
- * together (`acp-subagent-cancel.service.ts`). Confirmed in time, the row has ended as stopped and the request
- * succeeds. Delivered and not confirmed, or not delivered because `agy` has stopped reading, the request fails
- * saying which, the row stays listed, and its one end is whatever ACP confirms later; a report read from the
- * parent's transcript confirms nothing. A second Stop of it within that wait joins the wait: one cancel is sent, not
- * two.
+ * A subagent is stopped in the conversation its spawn named: `agy` can end none from outside, so the subagent's own
+ * hooks end it at its next step, and only the driver can confirm that it ended: the end of its spawn's own call
+ * (`acp-subagent-cancel.service.ts`). Confirmed in time, the row has ended as stopped and the request succeeds. Not
+ * confirmed, the request fails saying so, the row stays listed, and its one end is whatever the driver confirms later;
+ * a report read from the parent's transcript confirms nothing. A second Stop of it within that wait joins the wait.
  *
- * A schedule seatd-pipe keeps is cancelled outright and succeeds. One `agy` keeps has no cancel to send, and neither
- * has a workflow run: ACP cancels only a whole prompt.
+ * A schedule seatd-pipe keeps is cancelled outright and succeeds. One `agy` keeps offers no way to stop it, and
+ * neither does a workflow run.
  *
  * A stop updates only the drawer of the session it was asked of, never that session's replacement.
  *
@@ -59,10 +57,7 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * (`acp-carried-launches.service.ts`).
  */
 
-/**
- * How long a subagent stop may take, its cancel's delivery to `agy` and `agy`'s confirmation of the end together: as
- * long as a command's exit is watched for.
- */
+/** How long `agy` may take to confirm a stopped subagent's end: as long as a command's exit is watched for. */
 const DEFAULT_STOP_CONFIRM_MS = 2000;
 
 /** One `stop_task`, as Desktop asked it. */
@@ -225,10 +220,9 @@ async function stopCommandTask(
 }
 
 /**
- * Sends the subagent's cancel and waits for ACP to confirm that subagent's end, the two within one deadline
- * (`acp-subagent-cancel.service.ts`): a cancel `agy` never reads is answered as not delivered, and is
- * not waited on. From the cancel on, only the end ACP confirms is this stop. A stop left waiting is one not seen to
- * take effect, and the row's one end is whatever ACP confirms of it afterwards.
+ * Has `agy` end the subagent at its next step and waits, up to a deadline, for the driver to confirm that it ended
+ * (`acp-subagent-cancel.service.ts`). From then on, only the end the driver confirms is this stop. A stop left waiting
+ * is one not seen to take effect, and the row's one end is whatever the driver confirms of it afterwards.
  */
 async function cancelAndConfirm(
   state: AcpSessionState,
@@ -237,8 +231,7 @@ async function cancelAndConfirm(
 ): Promise<Exclude<SubagentStop, "unnamed">> {
   const { live, taskId } = stop;
   const made = await live.drawer.cancelSubagent(taskId, {
-    send: (): Promise<boolean> | undefined =>
-      live.connection.notifyFlushed?.("session/cancel", { sessionId: conversationId }),
+    tell: (): boolean => live.connection.stopSubagent(conversationId),
     withinMs: state.deps.stopConfirmMs ?? DEFAULT_STOP_CONFIRM_MS,
   });
   if (made.lateEnd !== undefined) {

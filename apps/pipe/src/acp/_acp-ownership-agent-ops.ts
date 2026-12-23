@@ -1,8 +1,6 @@
-import { announcedCommand, commandCall, waitReady } from "./_acp-launch-witness-scene.ts";
 import type { Killer } from "./_acp-owned-processes.ts";
-import { countingCommand, drawnCall, SERVE, type StartKind } from "./_acp-ownership-agent.ts";
-import { namesIn } from "./_acp-ownership-evidence.ts";
-import type { Call, ModelOp } from "./_acp-ownership-model-ops.ts";
+import { drawnCall, type StartKind } from "./_acp-ownership-agent.ts";
+import type { Call } from "./_acp-ownership-model-ops.ts";
 import {
   CALL_IDS,
   type Connection,
@@ -14,25 +12,28 @@ import {
   newestUse,
   openConnection,
   type Run,
-  sessionIdOf,
   skipped,
   type Use,
 } from "./_acp-ownership-run.ts";
 import type { Stage } from "./_acp-ownership-stage.ts";
 import { awaited, turnsOver } from "./_acp-ownership-waits.ts";
-import { CONVERSATION, OPEN_CALL } from "./_acp-reconnect-scene.ts";
-import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import { OPEN_CALL } from "./_acp-reconnect-scene.ts";
+import type { AgyNews } from "./acp.types.ts";
 
 /*
  * What `agy`, Desktop and a launcher do in a run of the ownership model (`_acp-ownership-model.ts`): a call drawn,
- * a launch announced by the real hook and run by a real shell, a call answered, the agent lost, the conversation
- * gone on, and the translator started again. Each waits for what it needs of the session until it has come, however
- * long the machine takes, and goes on without it only when it can no longer come (`_acp-ownership-waits.ts`).
+ * the agent lost, the conversation gone on, and the translator started again. Each waits for what it needs of the
+ * session until it has come, however long the machine takes, and goes on without it only when it can no longer come
+ * (`_acp-ownership-waits.ts`).
  */
 
 /** How many of the last lines Desktop was told a failure to close quotes. */
 const TOLD_LAST = 4;
+const SESSION_DIGITS = 12;
+
+function sessionIdOf(n: number): string {
+  return `0b6a2f4e-5d1c-4e7a-9a3b-${String(n).padStart(SESSION_DIGITS, "0")}`;
+}
 
 /**
  * Desktop speaks to the newest session, and the connection that session opens for it is taken up, with the use of
@@ -43,6 +44,7 @@ async function spoken(run: Run, text: string): Promise<void> {
   const desk = deskOf(run);
   const known = desk.desk.witnesses.length;
   const turns = turnsOver(desk);
+  const given = await run.stage.messagesGiven();
   const cannot = (): boolean => desk.desk.isOver() || turnsOver(desk) > turns;
   desk.desk.say(text);
   const opened = { what: `the connection of the session Desktop said "${text}" to`, cannot };
@@ -54,9 +56,14 @@ async function spoken(run: Run, text: string): Promise<void> {
   if (witness === undefined) {
     throw new Error("the connection has no witness");
   }
-  const made = { witness, desk, isOpen: true, isTurnOpen: true };
+  const made = { witness, desk, isOpen: true, isTurnOpen: true, hasAgy: true };
   const connection: Connection = { n: run.connections.length, ...made };
   run.connections.push(connection);
+  const reached = { what: "the prompt to reach agy", cannot };
+  if (!(await awaited(run, { ...reached, has: async () => (await run.stage.messagesGiven()) > given }))) {
+    skipped(run, "the prompt never reached agy");
+    return;
+  }
   const use: Use = {
     n: run.uses.length,
     callId: OPEN_CALL,
@@ -67,6 +74,7 @@ async function spoken(run: Run, text: string): Promise<void> {
   };
   run.uses.push(use);
   run.attributing = use;
+  run.stage.agySays(drawnCall(OPEN_CALL));
   const shown = { what: "the row of the call the prompt is left open on", cannot };
   await awaited(run, { ...shown, has: () => isRowShown(run, desk, OPEN_CALL) });
   collect(run);
@@ -77,10 +85,10 @@ async function isClosed(connection: Connection): Promise<boolean> {
   return !(await Bun.file(`${connection.witness.dir}/.agents/hooks.json`).exists());
 }
 
-/** `agy` says `update` on the connection, and the translator has taken it in when this settles. */
-async function agentSaid(run: Run, connection: Connection, update: JsonRecord): Promise<void> {
-  const has = await run.stage.agentSays(update);
-  const what = "the translator to take in what the agent said";
+/** `agy` tells `news` on the connection, and the session has taken it in when this settles. */
+async function agySaid(run: Run, connection: Connection, news: AgyNews): Promise<void> {
+  const has = run.stage.agySays(news);
+  const what = "the session to take in what agy said";
   const cannot = async (): Promise<boolean> => connection.desk.desk.isOver() || (await isClosed(connection));
   await awaited(run, { what, has, cannot });
 }
@@ -107,41 +115,10 @@ async function openUse(run: Run, call: Call): Promise<void> {
   run.uses.push(use);
   adoptAwaited(run, use);
   run.attributing = use;
-  await agentSaid(run, connection, drawnCall(callId));
+  await agySaid(run, connection, drawnCall(callId));
 }
 
-/** The launch the witness recorded since `before`, when it recorded exactly one. */
-async function recordedSince(dir: string, before: readonly string[]): Promise<string | undefined> {
-  const named = await namesIn(`${dir}/launches`);
-  const made = named.filter((name) => !(before.includes(name) || name.includes(".")));
-  if (made.length === 1) {
-    return made[0];
-  }
-  return undefined;
-}
-
-/**
- * Whether the hook's word is of a use `agy` has not drawn yet. Within a session `agy` gives an id to one invocation,
- * so a launch under an id whose newest use it has answered is the next use's, whenever the hook was asked: only a
- * named sequence lays it to the answered use, as a launch that came late. One call is one command launch, so a use
- * that has its launch takes no other: a second one under its id is another invocation's. A use its turn ended over
- * may still be launched: asked early the hook speaks of the next, and never of the next while a use with no launch
- * is still open.
- */
-function isOfNextUse(run: Run, op: Extract<ModelOp, { kind: "witness" }>, newest: Use | undefined): boolean {
-  if (newest === undefined) {
-    return true;
-  }
-  if (newest.isAnswered) {
-    return op.isLate !== true;
-  }
-  if (run.shells.some((shell) => shell.use === newest)) {
-    return true;
-  }
-  return op.isEarly && newest.isCutOff;
-}
-
-/** A use `agy` draws takes the launch announced for it beforehand: the oldest one still awaited under its id. */
+/** A use `agy` draws takes the oldest launch under its id that has lost its own. */
 function adoptAwaited(run: Run, use: Use): void {
   const oldest = run.shells.find(
     (shell) => shell.isAwaited && shell.connection === use.connection && shell.callId === use.callId,
@@ -152,46 +129,16 @@ function adoptAwaited(run: Run, use: Use): void {
   }
 }
 
-async function witnessLaunch(run: Run, op: Extract<ModelOp, { kind: "witness" }>): Promise<void> {
-  const connection = openConnection(run);
-  if (connection === undefined) {
-    skipped(run, "no connection is open");
-    return;
-  }
-  const callId = CALL_IDS[op.call];
-  const { dir } = connection.witness;
-  const before = await namesIn(`${dir}/launches`);
-  let child: Launched;
-  let command = SERVE;
-  let counted: string | undefined;
-  if (op.isStubborn === true) {
-    counted = `${run.stage.root}/terms.${run.shells.length}`;
-    command = countingCommand(counted);
-  }
-  try {
-    const call = { ...commandCall(callId, command, CONVERSATION), stepIdx: op.step };
-    child = startedUnder(connection.witness, run.stage.started, {
-      command: await announcedCommand(connection.witness, call),
-    });
-    await waitReady(child);
-  } catch (error: unknown) {
-    skipped(run, `the hook or the shell failed (${String(error)})`);
-    return;
-  }
-  const newest = newestUse(run, connection, callId);
-  const isAwaited = isOfNextUse(run, op, newest);
-  let use: Use | undefined;
-  if (!isAwaited) {
-    use = newest;
-  }
-  const token = await recordedSince(dir, before);
-  let maybe: Use | undefined;
-  if (isAwaited && newest?.leftAt === op.step) {
-    maybe = newest;
-  }
-  const made = { child, connection, callId, step: op.step, token, use, maybe, isAwaited, counted };
-  const seen = { terms: 0, judged: 0, isEndedByRun: false, isAccounted: false };
-  run.shells.push({ n: run.shells.length, ...made, ...seen });
+/** Desktop says `text` on the open connection. Whether an `agy` was given it: not once the session or its `agy` is gone. */
+async function reachesAgy(run: Run, connection: Connection, text: string): Promise<boolean> {
+  const { desk } = connection.desk;
+  const given = await run.stage.messagesGiven();
+  desk.say(text);
+  return await awaited(run, {
+    what: "Desktop's next prompt to reach agy",
+    has: async () => (await run.stage.messagesGiven()) > given,
+    cannot: async () => desk.isOver() || (await isClosed(connection)),
+  });
 }
 
 async function loseAgent(run: Run): Promise<void> {
@@ -200,7 +147,10 @@ async function loseAgent(run: Run): Promise<void> {
     skipped(run, "no connection is open");
     return;
   }
-  run.stage.crashAgent();
+  if (!(connection.hasAgy || (await reachesAgy(run, connection, "next")))) {
+    throw new Error("the prompt that starts the agy to be lost never reached it");
+  }
+  run.stage.crashAgy();
   if (
     !(await awaited(run, { what: "the lost agent's connection to close", has: () => isClosed(connection) }))
   ) {
@@ -253,6 +203,7 @@ async function startRun(stage: Stage, host: Killer): Promise<Run> {
     connections: [],
     uses: [],
     shells: [],
+    announced: undefined,
     rows: [],
     contested: new Set<string>(),
     faults: [],
@@ -275,13 +226,13 @@ async function startRun(stage: Stage, host: Killer): Promise<Run> {
 
 export {
   adoptAwaited,
-  agentSaid,
+  agySaid,
   isClosed,
   isOverForAgent,
   loseAgent,
   openUse,
+  reachesAgy,
   reopenAgent,
   restartTranslator,
   startRun,
-  witnessLaunch,
 };

@@ -1,19 +1,20 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { isJsonRecord, recordField } from "./acp-json.policy.ts";
+import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
 
 interface Endpoint {
   readonly url: string;
   readonly authorization: string;
 }
 
-function endpointOf(frame: JsonRecord): Endpoint {
-  const server = arrayField(frame, "mcpServers").find(isJsonRecord);
-  const url = stringField(server, "url");
-  const authorization = stringField(arrayField(server, "headers").find(isJsonRecord), "value");
-  if (url === undefined || authorization === undefined) {
+/** Where `agy` finds the HTTP server registered in the folder it reads. */
+function endpointOf(registered: readonly AcpMcpServer[] | undefined): Endpoint {
+  const server = registered?.find((candidate) => "url" in candidate);
+  const authorization = server?.headers.at(0)?.value;
+  if (server === undefined || authorization === undefined) {
     throw new Error("agy did not get an authenticated MCP registration");
   }
-  return { url, authorization };
+  return { url: server.url, authorization };
 }
 
 function requestAt(endpoint: Endpoint, method: string, sessionId?: string): Promise<Response> {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { pipeOpened, stepStarted } from "./_check-agy-records.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
@@ -68,8 +69,7 @@ function read(at: number, message: SentMessage): Observation {
 }
 
 function command(at: number, message: SentMessage): Observation {
-  const update = { sessionUpdate: "tool_call", toolCallId: `t-${at}`, title: `echo ${message.marker}` };
-  return seen(at, "fromAgent", { method: "session/update", params: { update } });
+  return stepStarted(at, { index: at, command: `echo ${message.marker}` });
 }
 
 function echo(at: number, message: SentMessage): Observation {
@@ -161,7 +161,7 @@ test("two held messages each run once and shown once, with one result naming the
 
 test("a held message the agent read and never ran fails, as one it ran twice does", () => {
   const skipped = clean().filter(
-    (one) => !(one.source === "fromAgent" && JSON.stringify(one.record).includes("m-two")),
+    (one) => !(one.record.type === "PLANNER_RESPONSE" && JSON.stringify(one.record).includes("m-two")),
   );
   const doubled = [...clean(), command(AT.late, ONE)];
 
@@ -206,18 +206,13 @@ test("a Stop that came after the agent read a held message asks nothing", () => 
   ]);
 });
 
-/** The agent started again by the translator after the one holding the message ended. */
-function restarted(at: number): Observation {
-  return seen(at, "toAgent", { jsonrpc: "2.0", id: 0, method: "initialize", params: {} });
-}
-
 /** One held as the agent ends, given to the agent started again, read, run and shown once, and one result. */
 function cleanExit(): Observation[] {
   return [
     sent(0, FIRST),
     sent(AT.oneSent, HELD),
     result(AT.stopped, { uuid: FIRST.uuid, isError: true }),
-    restarted(AT.stopped + 1),
+    pipeOpened(AT.stopped + 1),
     read(AT.read, HELD),
     echo(AT.oneShown, HELD),
     command(AT.oneRan, HELD),
@@ -251,7 +246,7 @@ test("a message held as the agent ends that runs twice, or gets no result, fails
 test("an agent that read the held message before it ended, or was never started again, asks nothing", () => {
   const readFirst = answerOf([...cleanExit(), read(AT.readEarly, HELD)], true);
   const never = answerOf(
-    cleanExit().filter((one) => one.source !== "toAgent"),
+    cleanExit().filter((one) => one.source !== "fromAgent"),
     true,
   );
 

@@ -1,13 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import {
   commandHook,
@@ -29,22 +22,23 @@ import {
   UNSTEERED_WAIT_MS,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Regression tests for pre-turn yield ordering and unsolicited self-turn edges around Send now:
  * 1. A queued control sitting ahead of `priority: "now"` while a normal prompt opens never livelocks `yieldToWaitingNow`.
- * 2. A hook-held `priority: "now"` during an active `selfTurn` neither kills the `selfTurn` when blocked nor skips
- *    `session/cancel` when allowed.
- * 3. Trailing ACP chunks emitted while `waitForCancellingPrompt` awaits `session/cancel` never open a phantom
- *    `selfTurn` whose `acpIdleTimer` later ends the `priority: "now"` turn mid-turn.
+ * 2. A hook-held `priority: "now"` during an active `selfTurn` neither kills the `selfTurn` when blocked nor leaves it
+ *    running when allowed.
+ * 3. What `agy` still streams of a turn being stopped never opens a phantom `selfTurn` whose `idleTimer` later ends
+ *    the `priority: "now"` turn mid-turn.
  * 4. A standalone `interrupt` during a `selfTurn` clears `cancellingPrompt` on settlement so later wakeups render.
  */
 
-const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const GATE_HOOK = "/state/gate-hook.sh";
 const GATE_SETTINGS: JsonRecord = settingsOf([["UserPromptSubmit", [commandHook(GATE_HOOK)]]]);
 const SECOND = 2;
@@ -57,8 +51,8 @@ function inboxPrompt(uuid: string, priority: "next" | "now", content: string): J
   return { type: "user", uuid, priority, seatdInbox: true, message: { role: "user", content } };
 }
 
-function textChunk(text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+function textChunk(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 }
 
 function gateHookAnswer(payload: JsonRecord, allowGate: PromiseWithResolvers<void>): HookAnswer {
@@ -73,7 +67,7 @@ function gateHookAnswer(payload: JsonRecord, allowGate: PromiseWithResolvers<voi
 }
 
 async function openHookedSelfTurn(
-  firstPrompt: PromiseWithResolvers<AcpAnswer>,
+  firstPrompt: PromiseWithResolvers<AgentAnswer>,
   allowGate: PromiseWithResolvers<void>,
 ): Promise<HooksScene> {
   const wakeup = createFakeWakeupWatch();
@@ -104,16 +98,16 @@ async function openHookedSelfTurn(
   wakeup.emit({ kind: "planner", thinking: "", content: "Waiting.", toolCalls: [], usage: undefined });
   await waitUntil(() => countOf(scene.harness.emitted, (line) => line.type === "result") === 1);
   scene.agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "self-tool", title: "check", kind: "execute" }),
+    updateOf({ sessionUpdate: "tool_call", toolCallId: "self-tool", title: "check", kind: "execute" }),
   );
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("self-tool"));
   return scene;
 }
 
 test("priority now behind a queued control while a normal prompt opens runs cleanly without livelock", async () => {
-  const opening = Promise.withResolvers<AcpAnswer>();
+  const opening = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return opening.promise;
     }
     return END;
@@ -122,7 +116,7 @@ test("priority now behind a queued control while a normal prompt opens runs clea
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(inboxPrompt("u-first", "next", "Opened first"));
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/new"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "open"));
   // Queued before live exists, so this control sits ahead of the incoming priority: "now" prompt.
   stdin.push(controlLine("ctx-preopen", { subtype: "get_context_usage" }));
   stdin.push(inboxPrompt("u-now", "now", "Preempt behind control"));
@@ -144,17 +138,17 @@ test("priority now behind a queued control while a normal prompt opens runs clea
 });
 
 test("a hook-held priority now during a selfTurn keeps the selfTurn alive when blocked and cancels it when allowed", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const allowGate = Promise.withResolvers<void>();
   const scene = await openHookedSelfTurn(firstPrompt, allowGate);
   scene.stdin.push(userLine("u-block", "/login", { priority: "now" }));
   scene.stdin.push(userLine("u-allow", "Allow me now", { priority: "now" }));
   await waitUntil(() => scene.runs.some((run) => run.payload.prompt === "Allow me now"));
   await Bun.sleep(UNSTEERED_WAIT_MS);
-  const cancelsWhileHeld = scene.agy.calls.filter((call) => call.method === "session/cancel").length;
+  const cancelsWhileHeld = scene.agy.calls.filter((call) => call.method === "stop").length;
   const resultsWhileHeld = countOf(scene.harness.emitted, (line) => line.type === "result");
   allowGate.resolve();
-  await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/cancel"));
+  await waitUntil(() => scene.agy.calls.some((call) => call.method === "stop"));
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const promptsBeforeCancelSettled = promptCalls(scene.agy).length;
   firstPrompt.resolve(CANCELLED);
@@ -171,22 +165,20 @@ test("a hook-held priority now during a selfTurn keeps the selfTurn alive when b
   expect(given.join()).not.toContain("/login");
 });
 
-test("trailing ACP chunks while awaiting session/cancel never open a phantom selfTurn that cuts off priority now", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+test("what agy still streams of a turn being stopped never opens a phantom selfTurn that cuts off priority now", async () => {
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "self-work", title: "lint", kind: "execute" }),
-  );
+  agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "self-work", title: "lint", kind: "execute" }));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("self-work"));
   world.stdin.push(inboxPrompt("u-now", "now", "Interrupt cleanly"));
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "stop"));
   // Trailing chunks arrive from the dying self-turn before heldPrompt finishes cancelling.
   agy.emit(textChunk("Trailing"));
-  agy.emit(updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hmm" } }));
+  agy.emit(updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hmm" } }));
   await Bun.sleep(UNSTEERED_WAIT_MS);
   firstPrompt.resolve(CANCELLED);
   await waitUntil(() => promptCalls(agy).length === SECOND);
@@ -206,28 +198,20 @@ test("trailing ACP chunks while awaiting session/cancel never open a phantom sel
 });
 
 test("a standalone interrupt during a selfTurn clears cancellingPrompt once settled so later wakeups still render", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "self-stop", title: "lint", kind: "execute" }),
-  );
+  agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "self-stop", title: "lint", kind: "execute" }));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("self-stop"));
   world.stdin.push(controlLine("stop-only", { subtype: "interrupt" }));
   await waitUntil(() => findControlReply(world.harness.emitted, "stop-only") !== undefined);
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "stop"));
   firstPrompt.resolve(CANCELLED);
   await Bun.sleep(UNSTEERED_WAIT_MS);
   // A later unsolicited wakeup after cancellation settled must still reach Desktop.
-  world.wakeup.emit({
-    kind: "planner",
-    thinking: "",
-    content: "Later background update.",
-    toolCalls: [],
-    usage: undefined,
-  });
+  agy.emit(textChunk("Later background update."));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("Later background update."));
   world.stdin.end();
   await world.running;
@@ -236,7 +220,7 @@ test("a standalone interrupt during a selfTurn clears cancellingPrompt once sett
 });
 
 test("a queued mode during a self-turn cannot pass an earlier hook-held prompt", async () => {
-  const first = Promise.withResolvers<AcpAnswer>();
+  const first = Promise.withResolvers<AgentAnswer>();
   const hook = Promise.withResolvers<void>();
   const scene = await openHookedSelfTurn(first, hook);
   try {
@@ -245,15 +229,13 @@ test("a queued mode during a self-turn cannot pass an earlier hook-held prompt",
     scene.stdin.push(controlLine("mode", { subtype: "set_permission_mode", mode: "plan" }));
     scene.stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
     await waitUntil(() => findControlReply(scene.harness.emitted, "ping") !== undefined);
-    const overtook = scene.agy.calls.some((call) => call.params.modeId === "plan");
+    const overtook = findControlReply(scene.harness.emitted, "mode") !== undefined;
     hook.resolve();
     await waitUntil(() => promptCalls(scene.agy).length === SECOND);
     await waitUntil(() => findControlReply(scene.harness.emitted, "mode") !== undefined);
     expect(overtook).toBe(false);
-    const sent = scene.agy.calls.filter(
-      (call) => call.method === "session/prompt" || call.params.modeId === "plan",
-    );
-    expect(sent.map((call) => call.method)).toEqual(["session/prompt", "session/prompt", "session/set_mode"]);
+    // The prompt was written before the change, so it runs under the mode it was written for.
+    expect(promptCalls(scene.agy)[1]?.isPlan).toBe(false);
   } finally {
     hook.resolve();
     first.resolve(END);

@@ -38,7 +38,7 @@ function desktopScene(options?: {
   return { control, interceptor, toDesktop };
 }
 
-test("desktopSetModel calls set_session_model with pickerModelIdOf even when the seat runs --acp", async () => {
+test("desktopSetModel calls set_session_model with pickerModelIdOf even when the seat runs --agy", async () => {
   const bridge = pipeBindings.process.desktop.startSession;
   const { control, interceptor, toDesktop } = desktopScene({ id: "u-1" });
   const pending = control.execute({

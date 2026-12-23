@@ -12,7 +12,7 @@ import {
 } from "./acp-transcript-repair.adapter.ts";
 
 /*
- * Bun-native file adapters for `seatd-pipe --acp`: Claude-format JSONL transcripts under
+ * Bun-native file adapters for `seatd-pipe --agy`: Claude-format JSONL transcripts under
  * `<config>/projects/<slug>/<sessionId>.jsonl`, `<config>/sessions/<pid>.json`, and warm `agy` session-id mappings
  * under `<config>/sessions/acp-map-<sessionId>.json`. Nothing here reads `agy`'s own files (`agy-state.adapter.ts`).
  */

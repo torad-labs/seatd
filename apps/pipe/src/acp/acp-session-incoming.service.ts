@@ -1,106 +1,72 @@
-import type { AcpConnection, JsonRecord, JsonValue } from "./acp.types.ts";
-import { handleElicitationRequest } from "./acp-elicitation.service.ts";
+import type { AgyConnection } from "./acp.types.ts";
+import { askQuestions } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
-import { refuseLetGo, refuseUnknown } from "./acp-let-go-request.service.ts";
-import { handlePermissionRequest, ownsUpdate } from "./acp-permission-request.service.ts";
+import { notificationFrame } from "./acp-notifications.policy.ts";
+import { handlePermissionRequest } from "./acp-permission-request.service.ts";
 import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
+import { handleSessionUpdate } from "./acp-session-notices.service.ts";
+import { tellSettings } from "./acp-session-settings-told.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { holdAsk } from "./acp-waiting-asks.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
- * Drains incoming JSON-RPC notifications and requests from an `agy acp` connection: routes `session/update`
- * notifications to the roster, context tracker, turn drawer, wakeup coordinator and steering state, answers
- * `session/request_permission` and `elicitation/create`, and refuses any unknown request method with -32601.
+ * Reads what `agy` says over its connection: its updates go to the context tracker, the turn drawer, the wakeup
+ * coordinator and the steering state, and what it asks goes to the person.
  */
 
-/** `agy` withdrawing a request of its own that it no longer waits on (ACP's request cancellation). */
-const WITHDRAWAL = "$/cancel_request";
+const LET_GO = "The session no longer uses this agy, so nobody can answer.";
 
-/** A notification from `agy`: withdrawing a request of its own, or one the session's notices handle. */
-function handleAgentNotice(
+/** `agy` runs at the effort it has: the session stops holding the level it refused, and says why. */
+function takeEffortRefusal(
   state: AcpSessionState,
-  wakeup: WakeupCoordinator,
-  notice: {
-    readonly connection: AcpConnection;
-    readonly method: string;
-    readonly params: JsonRecord | undefined;
-  },
+  refusal: Extract<AgyNews, { readonly kind: "effort_refused" }>,
 ): void {
-  const { connection, method, params } = notice;
-  if (method === WITHDRAWAL && connection === state.live?.connection && params?.requestId !== undefined) {
-    withdrawAgentRequest(state, params.requestId);
-  } else if (params !== undefined && ownsUpdate(state, connection, params)) {
-    handleNotification(state, wakeup, method, params);
+  const { effort, message } = refusal;
+  state.effortRefusal = { effort, message };
+  if (state.currentEffort === effort) {
+    state.currentEffort = undefined;
+  }
+  if (state.live !== undefined) {
+    // An open says so itself; this one came with a later message, whose change Desktop was told is made.
+    tellSettings(state);
+    state.deps.writeLine(
+      notificationFrame(state.live.sessionId, state.deps.uuid(), {
+        subtype: "informational",
+        level: "warning",
+        content: `agy did not take effort ${effort}: ${message}`,
+      }),
+    );
   }
 }
 
-function askQuestions(
-  state: AcpSessionState,
-  connection: AcpConnection,
-  request: { readonly id: JsonValue; readonly params: JsonRecord },
-): void {
-  state.wakeup?.onAgentAsk();
-  const ask = (): void => handleElicitationRequest(state, connection, request);
-  const refuse = (): void => {
-    connection.respond(request.id, { action: "cancel" });
-  };
-  if (!holdAsk(state, { requestId: request.id, ask, refuse })) {
-    ask();
-  }
-}
-
-function handleIncomingAcp(
+function handleAgyNews(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
-  incoming: { readonly connection: AcpConnection; readonly message: JsonRecord },
+  incoming: { readonly connection: AgyConnection; readonly news: AgyNews },
 ): void {
-  const { connection, message } = incoming;
-  const isCurrentConnection =
-    connection === state.live?.connection || state.openingConnections.has(connection);
-  if (!isCurrentConnection) {
-    refuseLetGo(connection, message);
-    return;
-  }
-  const method = stringField(message, "method");
-  const params = recordField(message, "params");
-  if (method === undefined) {
-    return;
-  }
-  if (message.id === undefined) {
-    handleAgentNotice(state, wakeup, { connection, method, params });
-    return;
-  }
-  if (params === undefined) {
-    refuseUnknown(connection, message.id, method);
-    return;
-  }
-  if (method === "session/request_permission") {
-    handlePermissionRequest(state, connection, { id: message.id, params });
-    return;
-  }
-  if (method === "elicitation/create") {
-    if (!ownsUpdate(state, connection, params)) {
-      connection.respond(message.id, { action: "cancel" });
-      return;
+  const { connection, news } = incoming;
+  const { live } = state;
+  if (news.kind === "effort_refused") {
+    if (live?.connection === connection || state.openingConnections.has(connection)) {
+      takeEffortRefusal(state, news);
     }
-    if (state.isTurnRunning) {
-      state.hasTurnDrawnOutput = true;
+  } else if (live?.connection !== connection) {
+    if (news.kind === "ask" || news.kind === "question") {
+      connection.refuse(news.id, LET_GO);
     }
-    askQuestions(state, connection, { id: message.id, params });
-    return;
+  } else if (news.kind === "update") {
+    handleSessionUpdate(state, wakeup, live, news.update);
+  } else if (news.kind === "ask") {
+    handlePermissionRequest(state, live, news);
+  } else if (news.kind === "question") {
+    askQuestions(state, live, news);
+  } else {
+    withdrawAgentRequest(state, news.id);
   }
-  refuseUnknown(connection, message.id, method);
 }
 
-function drainIncomingAcp(
-  state: AcpSessionState,
-  wakeup: WakeupCoordinator,
-  connection: AcpConnection,
-  opening: JsonRecord[],
-): void {
+function drainIncoming(state: AcpSessionState, wakeup: WakeupCoordinator, connection: AgyConnection): void {
   const iterator = connection.incoming()[Symbol.asyncIterator]();
   const step = (): void => {
     void iterator.next().then(
@@ -109,24 +75,11 @@ function drainIncomingAcp(
           detachDeadAcpSession(state, connection);
           return;
         }
-        const message = next.value;
-        const params = recordField(message, "params");
-        const update = recordField(params, "update");
-        // session/load streams historical turn data. Never replay it as a new turn. Hold only session
-        // notifications until the handshake identifies their owner; requests must still be answered now.
-        if (
-          state.openingConnections.has(connection) &&
-          message.id === undefined &&
-          !isTurnUpdate(stringField(update, "sessionUpdate"))
-        ) {
-          opening.push(message);
-        } else {
-          handleIncomingAcp(state, wakeup, { connection, message });
-        }
+        handleAgyNews(state, wakeup, { connection, news: next.value });
         step();
       },
       (error: unknown) => {
-        state.deps.log(`seatd-pipe: incoming ACP stream failed: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe: could not follow agy: ${describeError(error)}`);
         detachDeadAcpSession(state, connection);
       },
     );
@@ -134,4 +87,4 @@ function drainIncomingAcp(
   step();
 }
 
-export { drainIncomingAcp, handleIncomingAcp };
+export { drainIncoming };

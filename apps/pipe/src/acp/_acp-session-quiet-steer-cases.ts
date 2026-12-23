@@ -71,8 +71,9 @@ const A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD: readonly QuietOp[] = [
 
 /**
  * The model's find (`ACP_QUIET_SEED=-642734768`, shrunk): the person's turn ends at a reply the transcript wrote that
- * ACP said none of, so the translator drew it whole and awaits its record; ACP's late copy of it passes, and `agy`'s own
- * reply of its first words is read as that record. The turn of `agy`'s own stays running until a person's message.
+ * the driver said none of, so the translator drew it whole and awaits its record; the driver's late copy of it
+ * passes, and `agy`'s own reply of its first words is read as that record. The turn of `agy`'s own stays running
+ * until a person's message.
  */
 const A_REPLY_THAT_REPEATS_A_DRAWN_REPLY: readonly QuietOp[] = [
   { kind: "user" },

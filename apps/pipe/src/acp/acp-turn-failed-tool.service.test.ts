@@ -1,16 +1,14 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
   parsedRecord,
-  ROSTER_RESULT,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -29,12 +27,12 @@ function toolResults(lines: readonly (JsonRecord | undefined)[]): readonly unkno
 }
 
 test("Desktop and the transcript fill only the silent failure when two commands fail in one turn", async () => {
-  const prompt = Promise.withResolvers<AcpAnswer>();
+  const prompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return prompt.promise;
     }
     return { kind: "result", result: {} };
@@ -45,9 +43,9 @@ test("Desktop and the transcript fill only the silent failure when two commands 
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd-1",
       title: "run_command",
@@ -55,16 +53,16 @@ test("Desktop and the transcript fill only the silent failure when two commands 
     }),
   );
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd-2",
       title: "run_command",
       kind: "execute",
     }),
   );
-  agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "failed" }));
+  agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "failed" }));
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "cmd-2",
       status: "failed",

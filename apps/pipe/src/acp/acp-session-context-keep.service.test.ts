@@ -1,54 +1,49 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  type FakeAgy,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { WakeupTranscriptStep, WakeupWatchPort } from "./acp.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * What `get_context_usage` keeps of a conversation across its life on `seatd-pipe --acp`: the baseline of a
+ * What `get_context_usage` keeps of a conversation across its life on `seatd-pipe --agy`: the baseline of a
  * conversation the bridge opened is kept when its first turn ends, whether or not Desktop asked; and a size `agy`
  * reported belongs to its conversation, so one that died never answers for the conversation that replaced it; and
  * what `agy` has written of its transcript is read before the size is answered.
  */
 
-const WINDOW = 1_048_576;
 const FIRST_CALL_TOKENS = 18_640;
 const PROMPT = "Reply with exactly: OK";
 const PROMPT_TOKENS = 5;
 const DEAD_CONVERSATION_SIZE = 400_000;
 const REPLACEMENT_SIZE = 18_000;
 const SPENT = 21_662;
-const SESSION_NOT_FOUND = -32_002;
 const STEP_SIZE = 52_000;
 const USAGE_TOKENS = 420;
 const USAGE_OUTPUT_TOKENS = 10;
 /** How long the transcript read takes to find the step, longer than the answer takes without waiting for it. */
 const READ_MS = 30;
 
-/** One `agy` process: `session/new` opens `agySessionId`; each prompt reports `contextUsed` when it is given. */
+/** One `agy` process, which starts the conversation `agySessionId`; each prompt reports `contextUsed` when it is given. */
 function conversationAgy(options: { readonly agySessionId: string; readonly contextUsed?: number }): FakeAgy {
   return createFakeAgy((method, _params, self) => {
-    if (method === "session/resume") {
-      return { kind: "refused", code: SESSION_NOT_FOUND, message: "session not found" };
+    if (method === "reopen") {
+      return { kind: "refused", message: "session not found" };
     }
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: { ...ROSTER_RESULT, sessionId: options.agySessionId } };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       if (options.contextUsed !== undefined) {
-        self.emit(updateEnvelope({ sessionUpdate: "usage_update", used: options.contextUsed, size: WINDOW }));
+        self.emit(updateOf({ sessionUpdate: "usage_update", inputTokens: options.contextUsed }));
       }
-      const usage = { inputTokens: SPENT, outputTokens: 1, cachedReadTokens: 0, cachedWriteTokens: 0 };
+      const usage = {
+        inputTokens: SPENT,
+        outputTokens: 1,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+      };
       return { kind: "result", result: { stopReason: "end_turn", usage } };
     }
     return { kind: "result", result: {} };
@@ -89,7 +84,7 @@ test("a replacement gets the whole brief again but never reports the dead sessio
   });
   const deps = {
     ...harness.deps,
-    startAgy: () => Promise.resolve({ connection: spawnOrder.shift() ?? second.connection, reason: "" }),
+    startAgy: () => ({ connection: spawnOrder.shift() ?? second.connection, reason: "" }),
   };
   const results = (): number => harness.emitted.filter((line) => line.type === "result").length;
   const stdin = createLineStream();
@@ -111,13 +106,10 @@ test("a replacement gets the whole brief again but never reports the dead sessio
   await waitUntil(() => findControlReply(harness.emitted, "ctx-1") !== undefined);
   stdin.end();
   await running;
-  const firstPrompt = first.calls.find((call) => call.method === "session/prompt");
-  const secondPrompt = second.calls.find((call) => call.method === "session/prompt");
-  expect(second.calls.some((call) => call.method === "session/new")).toBe(true);
-  for (const prompt of [firstPrompt, secondPrompt]) {
-    expect(JSON.stringify(prompt?.params.prompt)).toContain("<bridge_instructions>");
-    expect(JSON.stringify(prompt?.params.prompt)).toContain("Answer in haiku.");
-    expect(JSON.stringify(prompt?.params.prompt)).toContain("### Server `ccd_turn`");
+  expect(second.calls.some((call) => call.method === "open")).toBe(true);
+  for (const agy of [first, second]) {
+    expect(agy.briefs.at(-1)).toContain("Answer in haiku.");
+    expect(agy.briefs.at(-1)).toContain("### Server `ccd_turn`");
   }
   const answer = recordField(recordField(findControlReply(harness.emitted, "ctx-1"), "response"), "response");
   expect(answer?.totalTokens).toBe(REPLACEMENT_SIZE);

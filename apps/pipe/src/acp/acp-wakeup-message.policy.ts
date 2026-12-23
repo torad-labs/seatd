@@ -1,5 +1,6 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { resultTextOf } from "./acp-result-text.policy.ts";
 import forms from "./acp-wakeup-message-forms.json" with { type: "json" };
 
 /*
@@ -11,7 +12,9 @@ import forms from "./acp-wakeup-message-forms.json" with { type: "json" };
  * - whatever else a task sends (a still-running nudge, a schedule's prompt, wording this bridge has never seen) is
  *   not an end, so the task is still running as far as the message shows;
  * - a message from anything that is not a task is a conversation's report to its parent, which `agy` sends for a
- *   subagent that completed its task or needs guidance: that run is over, failed where `agy` marks it so.
+ *   subagent that completed its task or needs guidance: that run is over, failed where `agy` marks it so;
+ * - a subagent that ends with no word to its parent sends none: `agy` itself then says it has gone idle, naming it and
+ *   what it said last, which is that conversation's report.
  * Which task a message is about is read from the names in it (`wakeupReportOf`), never from what it says.
  *
  * One kind of task ends without a banner: a one-shot timer of `agy`'s own scheduler, which sends its prompt once,
@@ -22,10 +25,12 @@ import forms from "./acp-wakeup-message-forms.json" with { type: "json" };
 
 const SUMMARY_LIMIT = 140;
 const SENDER = new RegExp(forms.sender, "u");
+const CLOSING = new RegExp(forms.closing, "u");
 const TASK_NAME = new RegExp(forms.taskName, "u");
 const EXIT_CODE = new RegExp(forms.taskExitCode, "u");
 const FAILED_HEADER = new RegExp(forms.failureMarks.header, "iu");
 const FAILED_CONTENT = new RegExp(forms.failureMarks.content, "iu");
+const IDLE_SUBAGENT = new RegExp(forms.idleSubagent.content, "u");
 const ONE_SHOT_TIMER = new RegExp(forms.oneShotTimer, "u");
 // agy can truncate the nested status before its closing brace. The CLI writes the match first.
 const WAIT_RESULT =
@@ -107,18 +112,29 @@ function parseSystemMessage(record: JsonRecord): WakeupTranscriptStep | undefine
   }
   const sender = SENDER.exec(content)?.groups?.sender;
   const contentIdx = content.indexOf("content=");
-  let said = content;
+  let said = content.replace(CLOSING, "");
   if (contentIdx !== -1) {
-    said = content.slice(contentIdx + "content=".length);
+    said = said.slice(contentIdx + "content=".length);
   }
   const body = said.trim();
+  const idle = IDLE_SUBAGENT.exec(body);
+  if (sender === forms.idleSubagent.sender && idle !== null) {
+    const summary = clipText(body.slice(idle[0].length));
+    return {
+      kind: "wakeup_message",
+      sender: idle.groups?.subagent,
+      taskId: undefined,
+      status: "completed",
+      summary,
+    };
+  }
   const named = namedExitOf(body);
   if (named === undefined || (sender !== undefined && sender !== named.taskId)) {
     const status = noteStatusOf(sender, content, body);
     return { kind: "wakeup_message", sender, taskId: undefined, status, summary: clipText(said) };
   }
   const status = exitOutcomeOf(named.outcome, content, body);
-  let summary = said;
+  let summary = resultTextOf(said);
   const waited = WAIT_RESULT.exec(body)?.groups;
   if (status === "completed" && waited !== undefined) {
     summary = `${waited.seat} reached ${waited.state}`;

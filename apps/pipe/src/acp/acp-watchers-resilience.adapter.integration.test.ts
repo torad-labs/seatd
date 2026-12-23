@@ -21,7 +21,15 @@ function stubAgy(overrides: {
   readonly readTranscript?: AgyState["readTranscript"];
   readonly watchTranscript?: AgyState["watchTranscript"];
 }): AgyState {
+  const { statTranscript, readTranscript, watchTranscript } = overrides;
+  const transcript = {
+    statTranscript: statTranscript ?? ((): Promise<undefined> => Promise.resolve(undefined)),
+    readTranscript: readTranscript ?? ((): Promise<undefined> => Promise.resolve(undefined)),
+    watchTranscript: watchTranscript ?? ((): Promise<undefined> => Promise.resolve(undefined)),
+  };
   return {
+    ...transcript,
+    whole: transcript,
     canRead: true,
     resolveOutside: (): Promise<string | undefined> => Promise.resolve(undefined),
     ruleRealPath: () => Promise.resolve(undefined),
@@ -30,10 +38,7 @@ function stubAgy(overrides: {
     readCatalog: () => Promise.resolve(undefined),
     listCatalogServers: () => Promise.resolve([]),
     listTranscriptIds: overrides.listTranscriptIds ?? ((): Promise<readonly string[]> => Promise.resolve([])),
-    statTranscript: overrides.statTranscript ?? ((): Promise<undefined> => Promise.resolve(undefined)),
-    readTranscript: overrides.readTranscript ?? ((): Promise<undefined> => Promise.resolve(undefined)),
     readFullTranscriptTail: () => Promise.resolve(undefined),
-    watchTranscript: overrides.watchTranscript ?? ((): Promise<undefined> => Promise.resolve(undefined)),
   };
 }
 

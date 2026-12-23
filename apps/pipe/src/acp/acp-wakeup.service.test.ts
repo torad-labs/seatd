@@ -1,34 +1,26 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * End-to-end pure session tests for reactive between-turn support on `seatd-pipe --acp`:
- * - Path B: unsolicited between-turn ACP `session/update` notifications and `usage_update` context accounting;
+ * End-to-end pure session tests for reactive between-turn support on `seatd-pipe --agy`:
+ * - Path B: what `agy` says between turns, and the context size it tells;
  * - The backgrounded-`run_command` flows live in `acp-wakeup-background-labels.test.ts`.
  */
 
 const LIVE_USED = 45_000;
-const LIVE_WINDOW = 500_000;
 const FAST_IDLE_MS = 25;
 
-test("Path B: promotes unsolicited between-turn ACP updates into Desktop turns and applies usage_update", async () => {
+test("Path B: what agy says between turns is a turn of its own on Desktop, and the context size it tells is taken", async () => {
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -43,9 +35,9 @@ test("Path B: promotes unsolicited between-turn ACP updates into Desktop turns a
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
 
-  agy.emit(updateEnvelope({ sessionUpdate: "usage_update", used: LIVE_USED, size: LIVE_WINDOW }));
+  agy.emit(updateOf({ sessionUpdate: "usage_update", used: LIVE_USED }));
   agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "Scheduled timer fired." },
     }),
@@ -71,5 +63,4 @@ test("Path B: promotes unsolicited between-turn ACP updates into Desktop turns a
   expect(result?.seatd_context_tokens).toBe(LIVE_USED);
   expect(result).not.toHaveProperty("seatd_usage_source");
   expect(ctxBody?.totalTokens).toBe(LIVE_USED);
-  expect(ctxBody?.maxTokens).toBe(LIVE_WINDOW);
 });

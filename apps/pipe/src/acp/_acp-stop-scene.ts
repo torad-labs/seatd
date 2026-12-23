@@ -1,9 +1,10 @@
+import { messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { isGroupAlive } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
 import { openWorld, type ProductWorld, type WorldOptions } from "./_acp-product-world.adapter.ts";
 import { endsOf, replyTo, resultsIn, type StopReply, stopReplyOf } from "./_acp-stop-frames.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * One Desktop session on Gemini as a product test drives it (`acp-stop-product*.integration.test.ts`): Desktop's
@@ -20,17 +21,17 @@ import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.po
 interface Job {
   readonly name: string;
   readonly callId: string;
-  /** The step of the call, which numbers the task `agy` makes of it. */
-  readonly step: number;
   readonly command: string;
+  /** The step `agy` made the call at, which numbers the task it makes of it. */
+  step: number;
   /** The task `agy` makes of the call when it leaves it running: `<conversation>/task-<step>`. */
-  readonly taskId: string;
+  taskId: string;
   /** The shell `agy` started, and the group it leads. */
   pid: number;
   pgid: number;
 }
 
-/** A job to start: its call is `call-<name>` and its step the session's next, unless the test says otherwise. */
+/** A job to start: its call is `call-<name>` and its step the conversation's next, unless the test says otherwise. */
 interface JobSpec {
   readonly name: string;
   readonly command: string;
@@ -57,13 +58,10 @@ interface Session {
   readonly claims: Claim[];
   /** The `agy` conversation the session's calls are made in. */
   conversationId: string;
-  nextCallStep: number;
-  nextReportStep: number;
   nextRequest: number;
+  /** How many of the messages `agy` was given a test has waited for. */
+  heard: number;
 }
-
-const FIRST_CALL_STEP = 7;
-const FIRST_REPORT_STEP = 1000;
 
 function userLine(text: string): JsonRecord {
   return wireObject([
@@ -112,25 +110,24 @@ async function agyState(session: Session): Promise<JsonRecord> {
   return await agy.cue({ cue: "state" });
 }
 
-/** The prompts `agy` holds open now, but for the session's setup notice. */
+/** The person's messages whose turn is open in `agy` now. */
 async function heldPromptsOf(session: Session): Promise<readonly string[]> {
-  return arrayField(await agyState(session), "prompts")
+  return arrayField(await agyState(session), "messages")
     .filter(isJsonRecord)
-    .filter((prompt) => prompt.isOpen === true && prompt.isNotice !== true)
-    .flatMap((prompt) => stringField(prompt, "text") ?? []);
+    .filter((message) => message.isOpen === true)
+    .flatMap((message) => stringField(message, "text") ?? []);
 }
 
-/** `agy` tells the session of something over ACP. */
-async function emit(session: Session, update: JsonRecord): Promise<void> {
-  const agy = await session.world.agy();
-  await agy.cue({ cue: "emit", update });
-}
-
-/** Waits for `agy` to hold open a prompt that has `text` in it. */
+/** Waits for `agy` to be given a message with `text` in it, after the last one a test waited for. */
 async function held(session: Session, text: string): Promise<void> {
   await session.world.until({
-    what: `agy holding a prompt with "${text}"`,
-    settled: async () => (await heldPromptsOf(session)).some((prompt) => prompt.includes(text)),
+    what: `agy given a message with "${text}"`,
+    settled: async () => {
+      const given = await messagesGivenIn(session.world.root);
+      const at = given.findIndex((message, index) => index >= session.heard && message.text.includes(text));
+      session.heard = Math.max(session.heard, at + 1);
+      return at >= 0;
+    },
   });
 }
 
@@ -151,9 +148,9 @@ async function turnEnd(session: Session, before: number): Promise<void> {
 /** `agy` says `text` and ends the prompt it holds; Desktop is told the turn ended. */
 async function answer(session: Session, text: string): Promise<void> {
   const before = resultsIn(session.world.frames);
-  await emit(session, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
   const agy = await session.world.agy();
-  await agy.cue({ cue: "endPrompt", stopReason: "end_turn" });
+  await agy.cue({ cue: "say", text });
+  await agy.cue({ cue: "endTurn" });
   await turnEnd(session, before);
 }
 
@@ -174,23 +171,48 @@ function witness(session: Session, frame: JsonRecord): void {
 
 /** The conversation the session's `agy` has open now. */
 async function conversationOf(session: Session): Promise<string> {
-  return stringField(await agyState(session), "sessionId") ?? "";
+  return stringField(await agyState(session), "conversation") ?? "";
+}
+
+/** The person allows every call Desktop asks about, once. */
+function allow(session: Session, frame: JsonRecord): void {
+  const request = recordField(frame, "request");
+  if (frame.type !== "control_request" || request?.subtype !== "can_use_tool") {
+    return;
+  }
+  const allowed = { behavior: "allow", updatedInput: recordField(request, "input") ?? {} };
+  session.world.send(
+    wireObject([
+      ["type", "control_response"],
+      [
+        "response",
+        wireObject([
+          ["subtype", "success"],
+          ["request_id", stringField(frame, "request_id") ?? ""],
+          ["response", allowed],
+        ]),
+      ],
+    ]),
+  );
 }
 
 /** Opens the session as Desktop does and gives `agy` the person's first message, which it holds. */
 async function openSession(ends: End[], options: WorldOptions = {}): Promise<Session> {
   const world = await openWorld(ends, options);
+  const given = await messagesGivenIn(world.root);
   const session: Session = {
     world,
     ends,
     jobs: [],
     claims: [],
     conversationId: "",
-    nextCallStep: FIRST_CALL_STEP,
-    nextReportStep: FIRST_REPORT_STEP,
     nextRequest: 0,
+    heard: given.length,
   };
-  world.observe((frame: JsonRecord): void => witness(session, frame));
+  world.observe((frame: JsonRecord): void => {
+    witness(session, frame);
+    allow(session, frame);
+  });
   await control(session, { subtype: "initialize", sdkMcpServers: [], mcpServers: {} });
   await say(session, "Start the work.");
   session.conversationId = await conversationOf(session);
@@ -249,7 +271,6 @@ export {
   closeSession,
   control,
   conversationOf,
-  emit,
   held,
   heldPromptsOf,
   inSession,

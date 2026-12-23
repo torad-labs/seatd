@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, createSessionHarness } from "./_acp-fake.ts";
+import { createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { commandHook, settingsOf } from "./_acp-hooks-scene.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
 import { createOpenCards } from "./acp-card-close.service.ts";
@@ -40,9 +41,7 @@ const BASE_FIELDS = {
   bridge: undefined,
   bridgeOpening: undefined,
   hasEmittedSystemInit: false,
-  isRosterSettled: false,
   pendingHandoff: undefined,
-  pendingBridgeGuidance: undefined,
   pendingSkillsRefresh: undefined,
   desktopPrompt: undefined,
   modelIds: undefined,
@@ -74,7 +73,6 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     interaction: sessionInteractionTrace(deps, earlySessionId),
     steer: createTurnSteerState(),
     openingConnections: new Set(),
-    commands: [],
     appliedMcp: [],
     ownMcpServers: [],
     lastParsedMcp: EMPTY_PARSED_MCP,
@@ -83,7 +81,6 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     currentEffort: deps.launch.effort,
     permissionMode: deps.launch.permissionMode,
     resumeSessionId: deps.launch.resume,
-    rosterSettled: Promise.withResolvers<void>(),
     lastUsage: EMPTY_USAGE,
     context: { ...EMPTY_CONTEXT },
     pendingTranscriptFlush: Promise.resolve(),

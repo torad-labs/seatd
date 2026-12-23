@@ -14,22 +14,26 @@ import {
   witnessOf,
 } from "./_acp-launch-reuse-scene.ts";
 import {
-  announcedCommand,
+  commandAllowedBySession,
   commandCall,
   isProcessRunning,
   recorded,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned, waitFor } from "./_acp-owned-processes.ts";
-import { COMMAND, CONVERSATION, inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
+import {
+  COMMAND,
+  CONVERSATION,
+  inReconnectScene,
+  OPEN_CALL,
+  type ReconnectScene,
+} from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
-import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
  * A command whose turn ends over its open call before `agy` named its task, by an interrupt or by itself, takes by
  * its call's id only what the id held as the turn ended. `agy` may use the id again once the turn is over: its hook
- * then records the next use's launch under that id before the translator is told of the use, and nothing recorded
- * says which use a launch found there is of. So a launch first read under the id after the turn's end is never that
+ * then records the next use's launch under that id, and nothing recorded says which use a launch found there is of. So a launch first read under the id after the turn's end is never that
  * command's, on its connection, after its `agy` is lost or in the session that resumes it; and a command whose own
  * launch was recorded when its turn ended is still stopped as itself. Through the real sessions, drawers, hook,
  * shims, folders, leases and real shells: no command but the one a Stop is of is ever signalled.
@@ -55,13 +59,12 @@ const TURN_ENDS = [
 /** Each way the turn ends, with the row in each place Desktop may ask about it. */
 const CASES = TURN_ENDS.flatMap((turn) => ROW_STATES.map((state) => ({ ...turn, state })));
 
-/**
- * `agy` uses the call's id again: its hook is asked at the next use's own step and a real shell runs that use, while
- * the translator has been told nothing of it. Answers that shell.
- */
-async function nextUseLaunchedUnseen(witness: LaunchWitness, started: End[]): Promise<Launched> {
+/** `agy` uses the call's id again in the next turn: its hook is asked at that use's own step, and a real shell runs it. */
+async function nextUseLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
+  const witness = witnessOf(scene);
+  await scene.begin("go on");
   const call = { ...commandCall(OPEN_CALL, COMMAND, CONVERSATION), stepIdx: NEXT_STEP };
-  const shell = startedUnder(witness, started, { command: await announcedCommand(witness, call) });
+  const shell = startedUnder(witness, started, { command: await commandAllowedBySession(witness, call) });
   await waitReady(shell);
   await recorded(witness, NEXT_TASK);
   return shell;
@@ -77,7 +80,7 @@ test.each(CASES)(
         const witness = witnessOf(scene);
         // The turn ends over the call while no hook has announced it: its row stays shown.
         await turnEnded(scene, stopReason);
-        const next = await nextUseLaunchedUnseen(witness, started);
+        const next = await nextUseLaunched(scene, started);
         const recordedSince = await recordedOf(witness, open);
 
         const desktop = await broughtTo(state, scene, { witness, rows: [open] });
@@ -140,7 +143,7 @@ test.each(CASES)(
         // The hook announced the call and a real shell runs it; the turn then ends over it.
         const own = await firstUseLaunched(witness, started);
         await turnEnded(scene, stopReason);
-        const next = await nextUseLaunchedUnseen(witness, started);
+        const next = await nextUseLaunched(scene, started);
 
         const desktop = await broughtTo(state, scene, { witness, rows: [open] });
         expect(await stopOf(desktop, { row: open, shell: own, requestId: "own" })).toEqual(STOPPED);

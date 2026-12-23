@@ -8,15 +8,17 @@ import {
   type TurnEnd,
 } from "./_acp-ownership-model-ops.ts";
 import {
+  announced,
   backgrounded,
   CARRIED,
   DUPLICATED,
   ended,
+  LAUNCHED,
   LEFT,
   LOSE,
-  launchedLate,
   type Named,
   opened,
+  PROMPT,
   RESUMED,
   stopped,
   turnEnded,
@@ -33,8 +35,7 @@ import {
  */
 
 /** Command 0 runs on through the stop signal, for call `b`'s first use. */
-const STUBBORN: ModelOp = { kind: "witness", call: "b", step: FIRST_STEP, isEarly: false, isStubborn: true };
-const PROMPT: ModelOp = { kind: "prompt" };
+const STUBBORN: ModelOp = { kind: "witness", call: "b", step: FIRST_STEP, isStubborn: true };
 const FAILED: ModelOp = { kind: "fail", call: "b" };
 /** The stop mark of command 0, gone for good. */
 const EXITED: ModelOp = { kind: "exit", shell: 0 };
@@ -46,8 +47,9 @@ const MARK_LOST: ModelOp = { kind: "damage", target: { record: "mark", shell: 0 
  * use's launch was announced as (row 2), with no launch of its own.
  */
 const REUSED_AWAY: readonly ModelOp[] = [
+  announced("b", FIRST_STEP),
   ended("b"),
-  launchedLate("b", FIRST_STEP),
+  LAUNCHED,
   { kind: "damage", target: { record: "name", folder: 0, of: "b" }, how: "hidden" },
   opened("b"),
   { kind: "repair", fault: 0 },

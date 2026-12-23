@@ -192,7 +192,6 @@ class AgySession implements Protocol {
       case "task":
         this.work.task(fact);
         break;
-      case "plan":
       case "settings":
       case "compaction":
         this.work.note(fact);

@@ -1,15 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-  type LineStream,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
@@ -23,14 +18,14 @@ import { runCodexSession } from "./codex-session.service.ts";
  */
 
 interface CodexWorld {
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly emitted: JsonRecord[];
   readonly stdin: LineStream;
   readonly running: Promise<void>;
 }
 
 /** The session's edges; with no `codex`, Codex cannot be started, as when it is not installed. */
-function codexDeps(emitted: JsonRecord[], codex: FakeAgy | undefined): CodexSessionDeps {
+function codexDeps(emitted: JsonRecord[], codex: FakeRpc | undefined): CodexSessionDeps {
   let seq = 0;
   return {
     cwd: "/workspace/project",
@@ -57,7 +52,7 @@ function codexDeps(emitted: JsonRecord[], codex: FakeAgy | undefined): CodexSess
 }
 
 /** Codex's app-server: each turn runs until `turn/interrupt` stops it or the test ends it. */
-function fakeCodexWithOpenTurns(): FakeAgy {
+function fakeCodexWithOpenTurns(): FakeRpc {
   let turns = 0;
   return createFakeCodex((method, params, self) => {
     if (method === "initialize") {

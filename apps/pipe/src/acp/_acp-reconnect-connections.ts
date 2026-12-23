@@ -1,6 +1,9 @@
 import { LAUNCHER } from "./_acp-carried-fixtures.ts";
+import { layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
+import { createAsyncQueue } from "./_acp-fake-queue.ts";
 import { waitFor } from "./_acp-owned-processes.ts";
-import type { AcpConnection, AcpSessionDeps } from "./acp.types.ts";
+import type { AcpSessionDeps, AgyConnection, AgyNews } from "./acp.types.ts";
+import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
@@ -9,8 +12,9 @@ import { createGenerations, type LaunchWitness } from "./acp-launch-witness.adap
 
 /*
  * The connections of the connection-replacement scene (`_acp-reconnect-scene.ts`): the real hook edges over the
- * scripted agent, each connection's witness the real one, and the translator that resumes the scene's session after
- * the scene's own has let its folders go.
+ * stand-in `agy`, each connection's witness the real one, and the translator that resumes the scene's session after
+ * the scene's own has let its folders go. What a connection's `agy` tells reaches the session with what the test has
+ * it say, in the order it came.
  */
 
 /** The session the scene's translator runs, and the launcher that started it, as a later translator names them. */
@@ -19,21 +23,49 @@ const SCENE_SESSION: FolderSession = {
   launcher: LAUNCHER,
 };
 
-/** What the scene has started and must end: each agent's connection, owned from the tick that made it. */
-interface Ownership {
-  isOver(): boolean;
-  note(connection: AcpConnection): void;
+/** A connection of the scene's, and the way a test has its `agy` say something. */
+interface SceneConnection {
+  readonly connection: AgyConnection;
+  says(news: AgyNews): void;
+  /** Whether the session has taken in all that was told so far. */
+  isHeard(): boolean;
 }
 
-/** The real hook edges over the scripted agent, each connection's witness the real one and noted as it is made. */
+/** What the scene has started and must end: each `agy`'s connection, owned from the tick that made it. */
+interface Ownership {
+  isOver(): boolean;
+  note(connection: SceneConnection): void;
+}
+
+/** The connection, whose news are the ones its `agy` tells and those a test has it say. */
+function sayingConnection(real: AgyConnection): SceneConnection {
+  const news = createAsyncQueue<AgyNews>();
+  const connection: AgyConnection = {
+    ...real,
+    incoming: (): AsyncIterable<AgyNews> => {
+      (async (): Promise<void> => {
+        for await (const told of real.incoming()) {
+          news.push(told);
+        }
+        news.end();
+      })().catch((error: unknown) => {
+        reportError(error);
+      });
+      return news.iterable;
+    },
+  };
+  return { connection, says: news.push, isHeard: news.isRead };
+}
+
+/** The real hook edges over the stand-in `agy`, each connection's witness the real one and noted as it is made. */
 async function connectionsOver(
   place: {
     readonly root: string;
     readonly env: Readonly<Record<string, string>>;
+    /** The conversation its `agy` begins. */
+    readonly conversation: string;
     /** The translator holds its folders by no lease, as on a host that has none to give. */
     readonly isUnleased?: boolean | undefined;
-    /** The translator witnesses no launch (`--acp-launch-witness=off`): no connection of its has a witness. */
-    readonly isOff?: boolean | undefined;
     /** The translator's witnesses, when it has them already: those of one that took an earlier one's folders over. */
     readonly witnesses?: ConnectionWitnesses | undefined;
   },
@@ -53,9 +85,6 @@ async function connectionsOver(
   if (place.isUnleased === true) {
     options = { ...options, lease: undefined };
   }
-  if (place.isOff === true) {
-    options = { ...options, isOff: true };
-  }
   const real = place.witnesses ?? createConnectionWitnesses(options);
   const made: LaunchWitness[] = [];
   const witnesses: ConnectionWitnesses = {
@@ -68,12 +97,9 @@ async function connectionsOver(
       return witness;
     },
   };
-  const bridge = {
-    ...parseAcpBridgeConfig(["--acp-bin", `${root}/agent`, "--acp-add-dir-flag=--add-dir"], root),
-    hasLaunchWitness: true,
-  };
+  const agy = await layFakeAgy(root, { conversation: place.conversation });
   const edges = await hookEdgesOf({
-    bridge,
+    bridge: parseAcpBridgeConfig([`--agy-bin=${agy}`], root),
     cwd: `${root}/project`,
     env,
     configDir: undefined,
@@ -81,19 +107,20 @@ async function connectionsOver(
     log: (): void => undefined,
     resolve: (path: string): Promise<string | undefined> => Promise.resolve(path),
     witnesses,
+    agy: createTranslatorAgyState(root, "session"),
+    mcpFolder: `${root}/mcp`,
   });
-  const startAgy: AcpSessionDeps["startAgy"] = (...args: Parameters<AcpSessionDeps["startAgy"]>) => {
+  const startAgy: AcpSessionDeps["startAgy"] = (...args) => {
     if (ownership.isOver()) {
-      return Promise.resolve({ connection: undefined, reason: "the scene is over" });
+      return { connection: undefined, reason: "the scene is over" };
     }
-    // The agent is spawned inside this call, and `then` of a settled promise runs in the next microtask, before the
-    // runner can run a timer: no timeout falls between the process existing and the scene owning it.
-    return edges.startAgy(...args).then((result) => {
-      if (result.connection !== undefined) {
-        ownership.note(result.connection);
-      }
-      return result;
-    });
+    const { connection } = edges.startAgy(...args);
+    if (connection === undefined) {
+      throw new Error("a connection of the scene has no folder");
+    }
+    const saying = sayingConnection(connection);
+    ownership.note(saying);
+    return { connection: saying.connection, reason: "" };
   };
   return { startAgy, made, witnesses };
 }
@@ -130,4 +157,5 @@ async function resumedOver(
   return later;
 }
 
+export type { SceneConnection };
 export { connectionsOver, resumedOver, SCENE_SESSION };

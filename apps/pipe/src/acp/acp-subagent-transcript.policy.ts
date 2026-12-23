@@ -12,9 +12,10 @@ import {
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 
 /*
- * Pure parser for `agy` subagent transcripts (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`):
- * extracts subagent conversation ids from ACP tool updates and turns `PLANNER_RESPONSE` lines into live Desktop
- * `task_progress` summaries and `parent_tool_use_id`-scoped tool cards. Which transcript quotes a spawn's prompt is
+ * Pure parser for `agy` subagent transcripts
+ * (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`): extracts subagent conversation
+ * ids from tool updates and turns `PLANNER_RESPONSE` lines into live Desktop `task_progress` summaries and
+ * `parent_tool_use_id`-scoped tool cards. Which transcript quotes a spawn's prompt is
  * `acp-subagent-prompt-match.policy.ts`.
  */
 

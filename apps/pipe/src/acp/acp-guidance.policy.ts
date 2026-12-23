@@ -1,10 +1,9 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { recordField } from "./acp-json.policy.ts";
 
 /*
  * What `seatd-pipe --codex` gives Codex as `developerInstructions` (Desktop's `appendSystemPrompt`, the connected
- * Desktop MCP servers and the gateway's model ids), and how `agy acp` says it takes an appended system prompt and
- * is handed one. What a `seatd-pipe --acp` session appends is its brief (`acp-brief.policy.ts`).
+ * Desktop MCP servers and the gateway's model ids). What a `seatd-pipe --agy` session appends is its brief
+ * (`acp-brief.policy.ts`).
  */
 
 function textPartsOf(value: JsonValue | undefined): readonly string[] {
@@ -39,23 +38,6 @@ function desktopGuidanceOf(request: JsonRecord): string | undefined {
   return parts.join("\n\n");
 }
 
-/** Whether `agy acp` advertises `_meta.antigravity.systemPrompt.append: true` in its `initialize` result. */
-function supportsNativeSystemPromptAppend(helloResult: JsonRecord): boolean {
-  const caps = recordField(helloResult, "agentCapabilities");
-  const meta = recordField(caps, "_meta");
-  const antigravity = recordField(meta, "antigravity");
-  const systemPrompt = recordField(antigravity, "systemPrompt");
-  return systemPrompt?.append === true;
-}
-
-/** Wraps an additive system prompt string into `agy acp`'s `_meta.antigravity.systemPrompt.append` payload. */
-function antigravitySystemPromptMetaOf(append: string | undefined): JsonRecord | undefined {
-  if (append === undefined || append.trim().length === 0) {
-    return undefined;
-  }
-  return { antigravity: { systemPrompt: { append } } };
-}
-
 function sortedNamesOf(names: readonly string[]): readonly string[] {
   return [...new Set(names)].sort((left, right) => left.localeCompare(right));
 }
@@ -86,9 +68,4 @@ function codexDeveloperInstructionsOf(options: {
   return sections.join("\n\n");
 }
 
-export {
-  antigravitySystemPromptMetaOf,
-  codexDeveloperInstructionsOf,
-  desktopGuidanceOf,
-  supportsNativeSystemPromptAppend,
-};
+export { codexDeveloperInstructionsOf, desktopGuidanceOf };

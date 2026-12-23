@@ -24,7 +24,7 @@ import { createGenerations, type LaunchWitness, recordedLaunchOf } from "./acp-l
 
 /*
  * The world of the carried-launch tests: one runtime folder of the test's own, and in it as many translators as the
- * test makes, each with a random name of its own as two processes of `seatd-pipe --acp` have. Their witnesses, hooks,
+ * test makes, each with a random name of its own as two processes of `seatd-pipe --agy` have. Their witnesses, hooks,
  * shims, records, leases and the host's process reads are the real ones, and so are the commands: shells the test
  * starts as `agy` starts them, ended when the world closes or by the file's `afterAll` (`_acp-owned-processes.ts`).
  *
@@ -46,8 +46,6 @@ interface TranslatorOptions {
   readonly host?: { readonly pidDomain: string | undefined; readonly bootId: string | undefined };
   /** What the translator holds its folders by: the host's own lease unless given, and none when given as none. */
   readonly lease?: PathLease | undefined;
-  /** It witnesses no launch (`--acp-launch-witness=off`): none of its connections has a witness. */
-  readonly isOff?: boolean;
   /** What one start's sweep is bounded by: the build's own bounds unless given. */
   readonly sweep?: SweepBounds;
 }
@@ -94,7 +92,6 @@ function translatorIn(root: string, ends: End[], options: TranslatorOptions): Tr
     generations: createGenerations(),
     facts: hostProcesses,
     host: options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
-    isOff: options.isOff,
     sweep: options.sweep,
     ...lease,
     log: (line: string): void => {

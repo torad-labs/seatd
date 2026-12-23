@@ -6,16 +6,16 @@
  *   conversation counts its steps from the start again, and another connection has rows of its own, so an
  *   acknowledgement read for either is no row's here;
  * - the step of that transcript the acknowledgement is. One step acknowledges one spawn;
- * - the id `agy` gave the spawn's call, which is the row's own and never the face Desktop is shown for it.
- * The transcript names no call, so the two sides meet only by elimination: one acknowledgement held, one spawn that
- * could own it. Which spawns could is fixed when the acknowledgement is read: every spawn of the connection no
- * conversation was proven for by then, whether its row still runs or has ended. A spawn leaves that set only on
- * evidence that it is another conversation's: `agy` naming it over ACP. Its row ending proves nothing of whose the
- * acknowledgement was, so a spawn that ended unnamed stays a candidate, and an acknowledgement it could own is not
- * the last running row's for want of another. Any part of the key missing, or more than one of either side,
- * attributes nothing: the order rows or acknowledgements came in decides nothing. An attribution lets a report end
- * its row. It is never what a stop cancels on: that takes the conversation `agy` named over ACP, on the spawn's own
- * call.
+ * - the id `agy` gave the spawn's call, which is the row's own and never the face Desktop is shown for it. The
+ *   transcript names no call, so the two sides meet only by elimination: one acknowledgement held, one spawn that
+ *   could own it. Which spawns could is fixed when the acknowledgement is read: every spawn of the connection no
+ *   conversation was proven for by then, whether its row still runs or has ended. A spawn leaves that set only on
+ *   evidence that it is another conversation's: `agy` naming it through the driver. Its row ending proves nothing of
+ *   whose the acknowledgement was, so a spawn that ended unnamed stays a candidate, and an acknowledgement it could
+ *   own is not the last running row's for want of another. Any part of the key missing, or more than one of either
+ *   side, attributes nothing: the order rows or acknowledgements came in decides nothing. An attribution lets a
+ *   report end its row. It is never what a stop cancels on: that takes the conversation `agy` named through the
+ *   driver, on the spawn's own call.
  */
 
 /** Whose transcript a step was read from: the parent conversation, and the connection it was watched for. */
@@ -47,7 +47,7 @@ interface HeldAcknowledgement {
   readonly conversationId: string;
   /**
    * The spawns that could own it: those no conversation was proven for when it was read, running or ended, less any
-   * `agy` has since named over ACP as another conversation's.
+   * `agy` has since named through the driver as another conversation's.
    */
   readonly candidates: readonly SpawnCandidate[];
 }
@@ -76,11 +76,11 @@ type AcknowledgementReading =
 /**
  * What a group of held acknowledgements and the spawns that could own them come to:
  * - `bound`: one of each, the spawn still running, on a whole key;
- * - `waiting`: fewer acknowledgements than spawns that could own them. The rest may still come, or `agy` may name
- *   one of the spawns over ACP;
+ * - `waiting`: fewer acknowledgements than spawns that could own them. The rest may still come, or `agy` may name one
+ *   of the spawns through the driver;
  * - `unpaired`: as many acknowledgements as spawns, or more, and no one pairing. Each spawn has had its
  *   acknowledgement, so it takes no later one and the next spawn's is told from theirs; those still running stay as
- *   they are until `agy` names one over ACP. One acknowledgement whose one spawn has ended is this too;
+ *   they are until `agy` names one through the driver. One acknowledgement whose one spawn has ended is this too;
  * - `unowned`: nothing held has a spawn that could own it.
  */
 type JoinVerdict =

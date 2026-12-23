@@ -1,11 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  ROSTER_RESULT,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { EARLY, said } from "./_acp-transcript-lines.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
 import { createSessionMapStore } from "./acp-files.adapter.ts";
@@ -13,9 +8,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * The session map is what lets a bridge-named session resume `agy`'s own conversation, since `agy` knows only its own
- * id. On real files: a map that cannot be saved is said on the log, and a resume that finds no map, which `agy` then
- * refuses, says on the log why it went on in a new `agy` session, and whether a text handoff went with it, instead of
- * passing for a resume.
+ * id. On real files: a map that cannot be saved is said on the log, and a resume that finds no map says on the log why
+ * it went on in a new `agy` session, and whether a text handoff went with it, instead of passing for a resume.
  */
 
 const scratchDirs: string[] = [];
@@ -27,10 +21,10 @@ afterAll(async () => {
 /** An `agy` that knows only `agy-own-1`: a resume of any other id is refused, as `agy` refuses one it never saw. */
 function ownIdAgy(): ReturnType<typeof createFakeAgy> {
   return createFakeAgy((method, params) => {
-    if (method === "session/resume" && params.sessionId !== "agy-own-1") {
-      return { kind: "refused", code: -32_002, message: "Resource not found" };
+    if (method === "reopen" && params.sessionId !== "agy-own-1") {
+      return { kind: "refused", message: "Resource not found" };
     }
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: { ...ROSTER_RESULT, sessionId: "agy-own-1" } };
     }
     return { kind: "result", result: {} };
@@ -97,7 +91,7 @@ test("a failed map save explains the next cold open; losing the rebuilt map fall
   await Bun.file(sessionsDir).delete();
   const resume = ["--resume=s-named"];
   const reason =
-    "seatd-pipe: s-named was not resumed in agy (no session map names agy's conversation for it); ";
+    "seatd-pipe: s-named was not resumed in agy (no record says its conversation s-named was created without MCP servers, which this launcher could not replace); ";
   const empty = await openedLogs(resume, { sessionsDir });
   expect(empty).toContain(`${reason}it starts afresh, with no transcript to hand over`);
   expect(await map.json()).toMatchObject({ agySessionId: "agy-own-1" });

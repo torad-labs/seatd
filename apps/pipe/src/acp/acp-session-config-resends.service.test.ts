@@ -13,13 +13,12 @@ import { CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 const NEON_ID: string = OFFERED_MODELS[0]?.upstream ?? "";
 const XENON_ID = "gem-4-xenon";
 const REFUSED = 'Thinking level "low" is not offered for model "Gemini 4 Neon"';
-const HIDDEN = "an error leaving out agy's refusal of thought_level while running";
-const START_HIDDEN = "an error leaving out why agy could not start";
+const HIDDEN = "an error leaving out agy's refusal of effort while running";
 const START_FAILURE = "agy could not be started";
 const REFUSAL: TraceEvent = {
   kind: "config",
   launch: 0,
-  option: "thought_level",
+  option: "effort",
   value: "low",
   refusal: REFUSED,
 };
@@ -103,17 +102,6 @@ test("reusing an id after every earlier request under it was answered starts a s
   expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
 });
 
-test("an undelivered held refusal does not excuse a later start failure whose error hides why agy failed", () => {
-  const trace = afterNeonOpen([
-    effort("d-2", "low"),
-    { ...REFUSAL, isHeld: true },
-    { kind: "exited", launch: 0 },
-    { kind: "start_failed" },
-    refusal("d-2", `agy refused: ${REFUSED}`),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[START_HIDDEN, "d-2"]]);
-});
-
 test("overlapping model picks under one id are not faulted for an inherited effort refused when the model opened", () => {
   const trace = afterNeonOpen([
     { kind: "exited", launch: 0 },
@@ -153,7 +141,7 @@ test("overlapping high-effort resends are not faulted for an inherited low effor
     { kind: "opened", launch: 1 },
     { kind: "config", launch: 1, option: "model", value: NEON_ID, refusal: undefined },
     { ...REFUSAL, launch: 1 },
-    { kind: "config", launch: 1, option: "thought_level", value: "high", refusal: undefined },
+    { kind: "config", launch: 1, option: "effort", value: "high", refusal: undefined },
     effort("d-2", "high"),
     answer("d-2"),
     { kind: "input_closed" },

@@ -1,6 +1,5 @@
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
-import { bothWays } from "./_acp-session-read-regressions.ts";
 
 /*
  * The bound on giving a message `agy` let go of unread again: no third give to one `agy` with no read of its own seen
@@ -11,7 +10,7 @@ import { bothWays } from "./_acp-session-read-regressions.ts";
  * #87 gives an opener again, which a named exception excuses; nothing excuses a third give.
  */
 
-const GIVE_BACK_SEQUENCES: readonly Regression[] = [
+const GIVE_BACK_REGRESSIONS: readonly Regression[] = [
   {
     name:
       "a message an exited agy held unread, given after a Stop to the agy started in its place, which cancels it " +
@@ -22,7 +21,7 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "user" },
       { kind: "slow_open", isSlow: true },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "interrupt" },
       { kind: "finish", end: "end_turn" },
       { kind: "finish", end: "cancelled" },
@@ -41,7 +40,7 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "finish", end: "cancelled" },
       { kind: "finish", end: "cancelled" },
       { kind: "slow_open", isSlow: true },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "interrupt" },
       { kind: "finish", end: "end_turn" },
       { kind: "finish", end: "cancelled" },
@@ -58,7 +57,7 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "user" },
       { kind: "finish", end: "cancelled" },
       { kind: "interrupt" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
     flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
@@ -81,27 +80,12 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       "agy as the turn's own, ends its turn with its result (seed 495796636, shrunk)",
     ops: [
       { kind: "user" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "ask", ask: "leave", isUnread: true },
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "deliver" },
       { kind: "answer", pick: 0, isAllowed: false },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "finish", end: "cancelled" },
-    ],
-  },
-  {
-    name:
-      "a steered message given with the turn's own to the agy resuming it, shown at a cut read of the copy the lost " +
-      "one kept, is not given again when that turn is stopped (seed -18580076, shrunk)",
-    ops: [
-      { kind: "user" },
-      { kind: "read", isCut: true },
-      { kind: "user", priority: "later" },
-      { kind: "user" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "read", isCut: true },
+      { kind: "exit" },
       { kind: "finish", end: "cancelled" },
     ],
   },
@@ -144,7 +128,7 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "interrupt" },
       { kind: "finish", end: "cancelled" },
       { kind: "interrupt" },
@@ -170,31 +154,14 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
   },
   {
     name:
-      "a message given back as its own turn, whose prompt agy answers end_turn with a steer after it that agy refuses, " +
-      "is answered by its turn's result and not given again: only agy letting go of it, stopped or gone, gives it " +
-      "back (seed 404 with that clause of isGivenBack removed, shrunk)",
-    ops: [
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "user" },
-      { kind: "finish", end: "failed" },
-    ],
-    flags: { ...DEFAULT_FLAGS, effort: "low" },
-  },
-  {
-    name:
       "a message given to the agy started after an exit in a prompt agy answered with an internal error, then " +
-      "cancelled unread again, was held by that agy twice: an error on a prompt it took is not a refusal at the " +
-      "door, and it is spent, not given a third time (seed 5252 at 30000 runs, shrunk)",
+      "cancelled unread again, was held by that agy twice: it is spent, and not given a third time (seed 5252 at 30000 runs, shrunk)",
     ops: [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "finish", end: "failed" },
       { kind: "finish", end: "cancelled" },
     ],
@@ -202,8 +169,8 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
   },
   {
     name:
-      "a message given back and let go of unread again in a turn the person stopped, whose newest prompt agy turned " +
-      "away, is answered as stopped: the Stop, not the prompt's own ending, stopped it (seed 202 at 30000 runs, shrunk)",
+      "a message given back and let go of unread again in a turn the person stopped, which agy then failed, " +
+      "is answered as stopped: the Stop, not the prompt's own ending, stopped it (seed 202 at 30000 runs, shrunk)",
     ops: [
       { kind: "user" },
       { kind: "read", isCut: false },
@@ -216,23 +183,6 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
     ],
   },
   {
-    name:
-      "under steer_cancelled, an own read after a mid-turn cancelled prompt and before the turn ends is new evidence " +
-      "for giving the message back (seed 1963027039, shrunk)",
-    ops: [
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "finish", end: "failed" },
-      { kind: "deliver" },
-      { kind: "read", isCut: false },
-      { kind: "finish", end: "cancelled" },
-    ],
-    flags: { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled" },
-  },
-  {
     // Desktop was asked to allow a tool in the turn the message was first given in; it is the same turn when given again.
     name:
       "a message given again in a turn Desktop was shown work of is not resent when agy exits, though it drew " +
@@ -241,14 +191,14 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "exit" },
+      { kind: "ask", ask: "leave", isUnread: true },
       { kind: "finish", end: "cancelled" },
       { kind: "read", isCut: false },
       { kind: "read", isCut: false },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
+    flags: { ...DEFAULT_FLAGS, effort: undefined },
   },
   {
     // The same with the ask read before agy cancels, so its whole card is drawn before the message is given again.
@@ -259,14 +209,14 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "exit" },
+      { kind: "ask", ask: "leave", isUnread: false },
       { kind: "finish", end: "cancelled" },
       { kind: "read", isCut: false },
       { kind: "read", isCut: false },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
+    flags: { ...DEFAULT_FLAGS, effort: undefined },
   },
   {
     name:
@@ -276,16 +226,14 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
+      { kind: "ask", ask: "leave", isUnread: true },
+      { kind: "exit" },
       { kind: "read", isCut: false },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
+    flags: { ...DEFAULT_FLAGS, effort: undefined },
   },
 ];
-
-const GIVE_BACK_REGRESSIONS = bothWays(GIVE_BACK_SEQUENCES);
 
 export { GIVE_BACK_REGRESSIONS };

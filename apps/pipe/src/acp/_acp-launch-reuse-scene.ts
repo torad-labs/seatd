@@ -10,13 +10,13 @@ import {
 import { run } from "./_acp-carried-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
 import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
-import { announcedCommand, commandCall, recorded, waitReady } from "./_acp-launch-witness-scene.ts";
+import { commandAllowedBySession, commandCall, recorded, waitReady } from "./_acp-launch-witness-scene.ts";
 import type { End } from "./_acp-owned-processes.ts";
 import { COMMAND, CONVERSATION, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { numberField, parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -43,7 +43,7 @@ const LATER_TASK = `${CONVERSATION}/task-${LATER_STEP}`;
 /** Another call of the connection's, whose id `agy` uses for nothing else. */
 const OTHER_CALL = "call-other";
 
-/** Whether the first use's launch is witnessed before `agy` reports the first use's end, or only after it. */
+/** Whether the first use's shell is witnessed before `agy` reports the first use's end, or only after it. */
 type FirstLaunch = "witnessed_first" | "ended_first";
 
 function witnessOf(scene: ReconnectScene): LaunchWitness {
@@ -54,25 +54,30 @@ function witnessOf(scene: ReconnectScene): LaunchWitness {
   return witness;
 }
 
-/** `agy` ends the turn it holds open, over whatever call is still running: as cancelled, or by itself. */
+/** The open turn ends over whatever call is still running: the person interrupts it, or `agy` ends it by itself. */
 async function turnEnded(scene: ReconnectScene, stopReason: "cancelled" | "end_turn"): Promise<void> {
-  const asked = (await scene.wire()).split("\n").findLast((line) => line.includes('"session/prompt"'));
-  const id = numberField(parseJsonRecordLine(asked ?? ""), "id");
-  if (id === undefined) {
-    throw new Error("the agent was sent no prompt");
+  if (stopReason === "end_turn") {
+    await scene.endTurn();
+    return;
   }
-  await scene.agentSays({ jsonrpc: "2.0", id, result: { stopReason } });
+  await scene.control(`interrupt-${crypto.randomUUID()}`, { subtype: "interrupt" });
   await waitUntil(() => scene.emitted.some((line) => line.type === "result"), "the turn's end");
 }
 
-/** `agy` ends the turn it holds open as cancelled, as it does when the turn is interrupted under a running call. */
-async function turnCancelled(scene: ReconnectScene): Promise<void> {
-  await turnEnded(scene, "cancelled");
+const turnCancelled = (scene: ReconnectScene): Promise<void> => turnEnded(scene, "cancelled");
+
+/** The hook announces the first use at the scene's own step: the command line `agy` is to run. */
+async function firstUseAnnounced(witness: LaunchWitness): Promise<string> {
+  return await commandAllowedBySession(witness, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
 }
 
-/** The hook announces the first use at the scene's own step, and a real shell runs it. */
-async function firstUseLaunched(witness: LaunchWitness, started: End[]): Promise<Launched> {
-  const line = await announcedCommand(witness, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
+/** A real shell runs the first use, announced by then or announced here. */
+async function firstUseLaunched(
+  witness: LaunchWitness,
+  started: End[],
+  announced?: string,
+): Promise<Launched> {
+  const line = announced ?? (await firstUseAnnounced(witness));
   const shell = startedUnder(witness, started, { command: line });
   await waitReady(shell);
   await recorded(witness, OPEN_CALL);
@@ -96,23 +101,24 @@ async function reusedWithEarlierShellAlive(
   order: FirstLaunch = "witnessed_first",
   idRecord: "read" | "unread" = "read",
 ): Promise<{ readonly shell: Launched; readonly row: string }> {
-  await scene.leaveNextPromptOpen();
-  scene.say("first");
+  await scene.begin("first");
+  scene.agySays(commandRun(OPEN_CALL, COMMAND));
   await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 1, "the first use's row");
   const witness = witnessOf(scene);
   const earlier = taskRowId(scene.emitted, OPEN_CALL);
+  const line = await firstUseAnnounced(witness);
   let shell: Launched | undefined;
   if (order === "witnessed_first") {
-    shell = await firstUseLaunched(witness, started);
+    shell = await firstUseLaunched(witness, started, line);
   }
-  await scene.agentSays(commandEnd(OPEN_CALL, "done"));
+  scene.agySays(commandEnd(OPEN_CALL, "done"));
   await waitUntil(() => endsOf(scene, earlier).length === 1, "the first use's reported end");
-  shell ??= await firstUseLaunched(witness, started);
+  shell ??= await firstUseLaunched(witness, started, line);
   if (idRecord === "unread") {
     run("chmod", OPEN_TO_OTHERS, idRecordOf(witness, OPEN_CALL));
   }
   try {
-    await scene.agentSays(commandRun(OPEN_CALL, COMMAND));
+    scene.agySays(commandRun(OPEN_CALL, COMMAND));
     await waitUntil(() => rowsShownFor(scene, SECOND_USE).length === 1, "the second use's row");
   } finally {
     if (idRecord === "unread") {
@@ -126,7 +132,7 @@ async function reusedWithEarlierShellAlive(
 async function laterUseLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
   const witness = witnessOf(scene);
   const call = { ...commandCall(OPEN_CALL, COMMAND, CONVERSATION), stepIdx: LATER_STEP };
-  const shell = startedUnder(witness, started, { command: await announcedCommand(witness, call) });
+  const shell = startedUnder(witness, started, { command: await commandAllowedBySession(witness, call) });
   await waitReady(shell);
   await recorded(witness, LATER_TASK);
   return shell;
@@ -134,7 +140,7 @@ async function laterUseLaunched(scene: ReconnectScene, started: End[]): Promise<
 
 async function laterUseAnswered(scene: ReconnectScene): Promise<string> {
   const text = `Tool is running as a background task with task id: ${LATER_TASK}\nTask Description: ${COMMAND}`;
-  await scene.agentSays(commandEnd(OPEN_CALL, text));
+  scene.agySays(commandEnd(OPEN_CALL, text));
   await waitUntil(() => rowsShownFor(scene, LATER_TASK).length === 1, "the later use's task");
   return taskRowId(scene.emitted, LATER_TASK);
 }
@@ -156,7 +162,7 @@ async function usedAgainAndLeftRunning(
   started: End[],
 ): Promise<{ readonly shell: Launched; readonly row: string }> {
   const shown = scene.emitted.filter((line) => line.subtype === "task_started").length;
-  await scene.agentSays(commandRun(OPEN_CALL, COMMAND));
+  scene.agySays(commandRun(OPEN_CALL, COMMAND));
   await waitUntil(
     () => scene.emitted.filter((line) => line.subtype === "task_started").length === shown + 1,
     "the next use's row",
@@ -166,18 +172,18 @@ async function usedAgainAndLeftRunning(
 
 /** The connection's turn is left open on its call, whose row Desktop is shown: answers that row. */
 async function openCallShown(scene: ReconnectScene): Promise<string> {
-  await scene.leaveNextPromptOpen();
-  scene.say("first");
+  await scene.begin("first");
+  scene.agySays(commandRun(OPEN_CALL, COMMAND));
   await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 1, "the open call's row");
   return taskRowId(scene.emitted, OPEN_CALL);
 }
 
 /**
- * The connection's open call is answered as left running as the task of the scene's own step, while no launch is
+ * The connection's open call is answered as left running as the task of the scene's own step, while no shell is
  * recorded for it under any name: its task's row waits for its launch. Answers that row.
  */
 async function namedWithNoLaunch(scene: ReconnectScene): Promise<string> {
-  await scene.agentSays(backgroundedCall());
+  scene.agySays(backgroundedCall());
   await waitUntil(() => rowsShownFor(scene, TASK).length === 1, "the waiting call's task");
   return taskRowId(scene.emitted, TASK);
 }
@@ -188,7 +194,7 @@ async function namedWithNoLaunch(scene: ReconnectScene): Promise<string> {
  */
 async function otherCallLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
   const witness = witnessOf(scene);
-  const line = await announcedCommand(witness, commandCall(OTHER_CALL, COMMAND, CONVERSATION));
+  const line = await commandAllowedBySession(witness, commandCall(OTHER_CALL, COMMAND, CONVERSATION));
   const shell = startedUnder(witness, started, { command: line });
   await waitReady(shell);
   await recorded(witness, OTHER_CALL);
@@ -197,7 +203,7 @@ async function otherCallLaunched(scene: ReconnectScene, started: End[]): Promise
 
 /** `agy` announces the other call, and Desktop is shown its row: answers that row. */
 async function otherCallShown(scene: ReconnectScene): Promise<string> {
-  await scene.agentSays(commandRun(OTHER_CALL, COMMAND));
+  scene.agySays(commandRun(OTHER_CALL, COMMAND));
   await waitUntil(() => rowsShownFor(scene, OTHER_CALL).length === 1, "the other call's row");
   return taskRowId(scene.emitted, OTHER_CALL);
 }
@@ -209,7 +215,7 @@ async function otherCallShown(scene: ReconnectScene): Promise<string> {
 async function otherCallRunAndEnded(scene: ReconnectScene, started: End[]): Promise<Launched> {
   const shell = await otherCallLaunched(scene, started);
   const row = await otherCallShown(scene);
-  await scene.agentSays(commandEnd(OTHER_CALL, "done"));
+  scene.agySays(commandEnd(OTHER_CALL, "done"));
   await waitUntil(() => endsOf(scene, row).length === 1, "the other call's reported end");
   return shell;
 }
@@ -224,7 +230,6 @@ async function recordedOf(
   return { launchName: stringField(record, "launchName"), launch: stringField(record, "launch") };
 }
 
-/** What the folder's record of a row says of its launch. */
 async function recordedLaunchOf(witness: LaunchWitness, row: string): Promise<string | undefined> {
   return (await recordedOf(witness, row)).launch;
 }
@@ -295,6 +300,7 @@ export type { FirstLaunch, RowState };
 export {
   broughtTo,
   errorOf,
+  firstUseAnnounced,
   firstUseLaunched,
   laterUseAnswered,
   laterUseLaunched,

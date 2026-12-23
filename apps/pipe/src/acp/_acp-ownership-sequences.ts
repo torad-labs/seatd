@@ -26,18 +26,16 @@ function opened(call: Call): ModelOp {
 
 /** The hook is asked about the call's newest use, and a real shell runs it. */
 function witnessed(call: Call, step: Step): ModelOp {
-  return { kind: "witness", call, step, isEarly: false };
+  return { kind: "witness", call, step };
 }
 
-/** The hook is asked about the call's newest use after `agy` has answered it: that use's launch, come late. */
-function launchedLate(call: Call, step: Step): ModelOp {
-  return { kind: "witness", call, step, isEarly: false, isLate: true };
-}
-
-/** The hook is asked about a use of the call that `agy` has not drawn. */
+/** The hook is asked about the call's newest use, and the shell that runs it is yet to come (`LAUNCHED`). */
 function announced(call: Call, step: Step): ModelOp {
-  return { kind: "witness", call, step, isEarly: true };
+  return { kind: "announce", call, step };
 }
+
+/** A shell runs what the hook answered last. */
+const LAUNCHED: ModelOp = { kind: "launch" };
 
 function backgrounded(call: Call, step: Step): ModelOp {
   return { kind: "background", call, step };
@@ -65,6 +63,7 @@ function restarted(start: Extract<ModelOp, { kind: "restart" }>["start"]): Model
 
 const LOSE: ModelOp = { kind: "lose" };
 const REOPEN: ModelOp = { kind: "reopen" };
+const PROMPT: ModelOp = { kind: "prompt" };
 const REPAIR: ModelOp = { kind: "repair", fault: 0 };
 /** The owner record of the first connection's folder. */
 const OWNER: Target = { record: "owner", folder: 0 };
@@ -86,20 +85,18 @@ const LATE_BINDING: readonly ModelOp[] = [
   backgrounded("b", FIRST_STEP),
   witnessed("other", FIRST_STEP),
 ];
-/** The same with `other` never drawn: the task's row is row 1, and command 0 is of a use `agy` never showed. */
-const LATE_BINDING_UNDRAWN: readonly ModelOp[] = [
-  backgrounded("b", FIRST_STEP),
-  announced("other", FIRST_STEP),
-];
+/** The same with `other` drawn only as its hook is asked: the task's row is row 1. */
+const LATE_BINDING_NEW: readonly ModelOp[] = [backgrounded("b", FIRST_STEP), witnessed("other", FIRST_STEP)];
 
 /**
- * `b`'s first use is answered as done before any launch of it is announced; command 0 is then launched for it. The
+ * `b`'s first use is answered as done before the shell of its launch has come; command 0 is then launched for it. The
  * id's own name record is refused while `agy` draws the id's second use (row 1) and is put back after. That use is
  * answered as left running as the task the first use's launch was announced as (row 2), with no launch of its own.
  */
 const REUSE_UNREAD: readonly ModelOp[] = [
+  announced("b", FIRST_STEP),
   ended("b"),
-  launchedLate("b", FIRST_STEP),
+  LAUNCHED,
   damaged({ record: "name", folder: 0, of: "b" }, "refused"),
   opened("b"),
   REPAIR,
@@ -139,14 +136,21 @@ interface Named {
   readonly origin?: FolderOrigin;
 }
 
+/** `agy` uses call `b`'s id again after `by` ended its turn. One Desktop interrupted runs nothing until the next prompt. */
+function usedAgainAfter(by: TurnEnd): readonly ModelOp[] {
+  if (by === "cancel") {
+    return [PROMPT, witnessed("b", LAST_STEP)];
+  }
+  return [witnessed("b", LAST_STEP)];
+}
+
 /**
  * The turn ends over `b`'s first use (row 0) while no launch of it was announced and `agy` named no task for it. `agy`
- * then uses the id again: its hook is asked about that second use, at a step of its own, before `agy` draws it.
- * Command 0 is the second use's, recorded under the id the first use is still known by, and a Stop of row 0 has no
- * launch of its own to act on.
+ * then uses the id again: its hook is asked about that second use, at a step of its own. Command 0 is the second
+ * use's, recorded under the id the first use is still known by, and a Stop of row 0 has no launch of its own to act on.
  */
 function cutOffAndReused(by: TurnEnd): readonly ModelOp[] {
-  return [turnEnded(by), announced("b", LAST_STEP)];
+  return [turnEnded(by), ...usedAgainAfter(by)];
 }
 
 /** How a turn ends over an open call, in the words of a sequence's name. */
@@ -161,19 +165,19 @@ const TURN_ENDS: readonly { readonly by: TurnEnd; readonly said: string }[] = [
  */
 const CUT_OFF: readonly Named[] = TURN_ENDS.flatMap(({ by, said }) => [
   {
-    name: `an open call's turn ${said} and its id used again unseen, on the connection`,
+    name: `an open call's turn ${said} and its id used again, on the connection`,
     ops: [...cutOffAndReused(by), stopped(0)],
   },
   {
-    name: `an open call's turn ${said} and its id used again unseen, after the connection is lost`,
+    name: `an open call's turn ${said} and its id used again, after the connection is lost`,
     ops: [...cutOffAndReused(by), LOSE, stopped(0)],
   },
   {
-    name: `an open call's turn ${said} and its id used again unseen, in the session resumed`,
+    name: `an open call's turn ${said} and its id used again, in the session resumed`,
     ops: [...cutOffAndReused(by), LOSE, ...RESUMED, stopped(0)],
   },
   {
-    name: `an open call's turn ${said} and its id used again unseen, and the next use's command exits under the watch of the session resumed`,
+    name: `an open call's turn ${said} and its id used again, and the next use's command exits under the watch of the session resumed`,
     ops: [...cutOffAndReused(by), LOSE, ...RESUMED, { kind: "exit", shell: 0 }],
   },
 ]);
@@ -195,24 +199,23 @@ const NAMED: readonly Named[] = [
     ops: [...LATE_BINDING, LOSE, ...RESUMED, stopped(2)],
   },
   {
-    name: "a launch announced for a call never drawn under a waiting task's name, on the connection",
-    ops: [...LATE_BINDING_UNDRAWN, stopped(1)],
+    name: "a launch announced for a call first drawn with it under a waiting task's name, on the connection",
+    ops: [...LATE_BINDING_NEW, stopped(1)],
   },
   {
-    name: "a launch announced for a call never drawn under a waiting task's name, after the connection is lost",
-    ops: [...LATE_BINDING_UNDRAWN, LOSE, stopped(1)],
+    name: "a launch announced for a call first drawn with it under a waiting task's name, after the connection is lost",
+    ops: [...LATE_BINDING_NEW, LOSE, stopped(1)],
   },
   {
-    name: "a launch announced for a call never drawn under a waiting task's name, in the session resumed",
-    ops: [...LATE_BINDING_UNDRAWN, LOSE, ...RESUMED, stopped(1)],
+    name: "a launch announced for a call first drawn with it under a waiting task's name, in the session resumed",
+    ops: [...LATE_BINDING_NEW, LOSE, ...RESUMED, stopped(1)],
   },
   {
     // Found by the generated runs (seed 20261216), shrunk by hand. Call `b`'s first use is answered as left running
     // as the task of its step (row 1), and no launch of it is announced. The hook is then asked under the same id at
-    // a later step, before `agy` draws the id's next use: command 0 is that use's, and the id is all it shares with
-    // row 1.
+    // a later step: command 0 is that next use's, and the id is all it shares with row 1.
     name: "a launch announced under a waiting use's id for the id's next use, on the connection",
-    ops: [backgrounded("b", FIRST_STEP), announced("b", LATER_STEP), stopped(1)],
+    ops: [backgrounded("b", FIRST_STEP), witnessed("b", LATER_STEP), stopped(1)],
   },
   {
     name: "a call id used again while its name record cannot be read, on the connection",
@@ -304,16 +307,18 @@ export {
   DUPLICATED,
   DUPLICATED_OPEN,
   ended,
+  LAUNCHED,
   LEFT,
   LOSE,
-  launchedLate,
   NAMED,
   ON_A_NAMED_MACHINE,
   opened,
+  PROMPT,
   REOPEN,
   RESUMED,
   restarted,
   stopped,
   turnEnded,
+  usedAgainAfter,
   witnessed,
 };

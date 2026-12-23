@@ -3,15 +3,13 @@ import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
   taskRowId,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { here } from "./_acp-launch-stops-scene.ts";
 import {
   inScene,
@@ -21,9 +19,9 @@ import {
   type Scene,
 } from "./_acp-launch-witness-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
@@ -51,7 +49,8 @@ interface TierSweep {
   readonly transcriptLines: readonly string[];
   /** How the shell of the swept task's command ended, and whether a command alike beside it still runs. */
   readonly stopped: { readonly signal: Launched["signalCode"]; readonly isNeighbourRunning: boolean };
-  readonly agyMethods: readonly string[];
+  /** What the session asked of `agy`, in order. */
+  readonly agyCalls: FakeAgy["calls"];
   readonly invalidWaitingReply: JsonRecord | undefined;
   readonly sent: readonly SentControl[];
 }
@@ -65,11 +64,8 @@ interface SweepSession {
 
 /** The session of the sweep; its connection reads the witness's bindings, as one `agy` was started under does. */
 function createSweepSession(launches: ConnectionLaunches, witnessDir: string): SweepSession {
-  const served = createFakeAgy((method: string): AcpAnswer => {
-    if (method === "initialize") {
-      return { kind: "result", result: { agentCapabilities: {} } };
-    }
-    if (method === "session/new") {
+  const served = createFakeAgy((method: string): AgentAnswer => {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     return { kind: "result", result: {} };
@@ -95,7 +91,7 @@ async function answered(world: SweepSession, sent: SentControl): Promise<SentCon
 /** `agy` runs the live command as a call of its turn; the row Desktop then names to stop it. */
 async function liveTaskRow(world: SweepSession): Promise<string> {
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: LIVE_CALL,
       name: "run_command",
@@ -160,7 +156,7 @@ async function sweepIn(scene: Scene, subtypes: readonly string[]): Promise<TierS
     emitted,
     transcriptLines: world.harness.transcriptLines,
     stopped: { signal: shell.signalCode, isNeighbourRunning: isProcessRunning(neighbour.pid) },
-    agyMethods: world.agy.calls.map((call) => `${call.method}:${stringField(call.params, "configId") ?? ""}`),
+    agyCalls: world.agy.calls,
     invalidWaitingReply: findControlReply(emitted, "invalid-waiting"),
     sent,
   };

@@ -5,7 +5,7 @@ import { controlOk } from "./acp-control-frames.policy.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * Desktop's `get_context_usage` answer for `seatd-pipe --acp`, in Claude Code 2.1.331's shape: the context `agy`
+ * Desktop's `get_context_usage` answer for `seatd-pipe --agy`, in Claude Code 2.1.331's shape: the context `agy`
  * reports, split into Claude Code's rows. `agy` reports its context size and the first model call's tokens, never a
  * split of them, so the MCP tools, memory files and skills rows are estimates from what was really sent, and every row
  * still adds up to the size `agy` reports.
@@ -45,18 +45,16 @@ function contextSizeOf(usage: TurnUsage): number {
 }
 
 /**
- * The tools of a server's `tools/list` result that are in the agent's context, each sized as given. An agent sent
- * the server over ACP declares every tool; `agy` reading it from its MCP folder holds only the tools the session's
- * brief writes out, those Desktop marks as always loaded (`acp-brief.policy.ts`).
+ * The tools of a server's `tools/list` result that are in `agy`'s context, each sized as given: those the session's
+ * brief writes out, which Desktop marks as always loaded (`acp-brief.policy.ts`).
  */
 function briefedToolsOf(
   serverName: string,
   toolsListResult: JsonRecord | undefined,
-  options: { readonly isFolderRead: boolean },
 ): readonly ContextMcpTool[] {
   return arrayField(toolsListResult, "tools")
     .filter(isJsonRecord)
-    .filter((tool) => !options.isFolderRead || isAlwaysLoaded(tool))
+    .filter(isAlwaysLoaded)
     .map((tool) => ({
       serverName,
       name: stringField(tool, "name") ?? "",

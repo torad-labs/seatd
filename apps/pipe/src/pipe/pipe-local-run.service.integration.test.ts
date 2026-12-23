@@ -50,7 +50,7 @@ test("switches Claude to Gemini via an explicit map while keeping GPT on Claude 
   initialize(host);
   setModel(host, GEMINI);
   const gemini = await startedAt(host, SECOND_LAUNCH);
-  const sourceTranslator = ["/test/bin/bun", "/test/seatd-pipe.ts", "--acp"];
+  const sourceTranslator = ["/test/bin/bun", "/test/seatd-pipe.ts", "--agy"];
   expect(gemini.argv.slice(0, sourceTranslator.length)).toEqual(sourceTranslator);
   expect(gemini.argv).toContain(`--model=${GEMINI}`);
   setModel(host, CODEX);
@@ -87,7 +87,7 @@ test.each(["session", "off"])(
     const child = await startedAt(host, 1);
     expect(child.argv).toEqual([
       "/proc/4100/exe",
-      "--acp",
+      "--agy",
       "--extra-settings=/project/one.json",
       "--extra-settings=/project/with spaces.json",
       `--agy-reads=${mode}`,
@@ -109,7 +109,7 @@ test("a missing harness map is logged once and the built-in translator still rec
     deps,
   );
   const child = await startedAt(host, 1);
-  expect(child.argv).toContain("--acp");
+  expect(child.argv).toContain("--agy");
   expect(child.argv).toContain(`--model=${GEMINI}`);
 
   const input = '{"type":"user","message":"keep the caller’s first turn"}\n';
@@ -138,7 +138,7 @@ test("an old daemon gets neither a seat nor swap reports, even as Desktop switch
       initialize(host);
       setModel(host, GEMINI);
       const translator = await startedAt(host, SECOND_LAUNCH);
-      expect(translator.argv).toContain("--acp");
+      expect(translator.argv).toContain("--agy");
       host.close();
       translator.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
@@ -174,7 +174,7 @@ test("a capable daemon keeps its own plan, with launcher flags prepended before 
     const translatorStart = [
       ...WRAPPER,
       TRANSLATOR,
-      "--acp",
+      "--agy",
       "--extra-settings=/project/one.json",
       "--extra-settings=/project/with spaces.json",
       "--agy-reads=off",

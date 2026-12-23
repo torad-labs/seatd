@@ -19,9 +19,11 @@ import {
   STOOD,
   startOwnTurn,
   startWorld,
+  stepsOf,
   TRIES_AGAIN,
   toolStep,
 } from "./_acp-discard-scene.ts";
+import { agyAtWork } from "./_acp-driver-tells.ts";
 import { sessionStates } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
@@ -54,28 +56,29 @@ test.each([
   },
 );
 
-test("the reply that stood is drawn from its step where ACP streamed only the attempt thrown away", async () => {
+test("the reply that stood is drawn beside the attempt agy threw away, each once", async () => {
   const world = await startOwnTurn();
   await agyStreams(world, "agent_message_chunk", ATTEMPT);
 
-  agyWrites(world, [BLOCKED, TRIES_AGAIN, REPLY_THAT_STOOD]);
+  await agyAtWork(world, "session")(...stepsOf(BLOCKED, TRIES_AGAIN, REPLY_THAT_STOOD));
   await waitUntil(() => sessionStates(world).at(-1) === "idle");
   await endSession(world);
   expect(messagesOf(world).slice(1)).toEqual([ATTEMPT, STOOD]);
 });
 
-test("a new try that runs a tool is agy at work, however long the tool runs, where agy streams nothing", async () => {
+test("a new try that runs a tool is agy at work, however long the tool runs", async () => {
   const world = await startWorld(SHORT_RETRY_WAIT_MS);
   world.firstPrompt.resolve(END_TURN);
   await waitUntil(() => resultsOf(world).length === 1);
-  agyWrites(world, [toolStep(ATTEMPT_STEP - 1)]);
+  const works = agyAtWork(world, "session");
+  await works(...stepsOf(toolStep(ATTEMPT_STEP - 2)));
   await waitUntil(() => sessionStates(world).at(-1) === "running");
 
-  agyWrites(world, [BLOCKED, TRIES_AGAIN, toolStep(REPLY_STEP)]);
+  await works(...stepsOf(BLOCKED, TRIES_AGAIN, toolStep(REPLY_STEP)));
   await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
   expect(sessionStates(world)).toEqual(OWN_TURN);
 
-  agyWrites(world, [replyStep(REPLY_STEP + 1, "DONE", [["content", STOOD]])]);
+  await works(...stepsOf(replyStep(REPLY_STEP + 2, "DONE", [["content", STOOD]])));
   await waitUntil(() => sessionStates(world).at(-1) === "idle");
   await endSession(world);
   expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);

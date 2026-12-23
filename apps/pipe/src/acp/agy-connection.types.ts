@@ -1,0 +1,96 @@
+import type { JsonRecord } from "./acp-json.types.ts";
+import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
+import type { LaunchBindings } from "./acp-task-lifecycle.types.ts";
+
+/*
+ * What the session gives `agy` and takes from it: one conversation, and whichever process of `agy`'s runs it. How the
+ * two speak is the adapter's (`adapters-v2/agy/agy-connection.service.ts`).
+ */
+
+interface AgyOpening {
+  /** The conversation to go on with; a new one when there is none, or `agy` does not know it. */
+  readonly conversation: string | undefined;
+  readonly model: string | undefined;
+  readonly effort: string | undefined;
+}
+
+type AgyOpened =
+  | {
+      readonly kind: "opened";
+      readonly conversation: string;
+      readonly isResumed: boolean;
+      /** The model `agy` runs, by its own name for it. */
+      readonly model: string | undefined;
+    }
+  /** `reason` in `agy`'s own words; none when it ended without giving one. */
+  | { readonly kind: "failed"; readonly reason: string | undefined };
+
+interface AgyPrompt {
+  /** The person's message, its text blocks joined with nothing between them. */
+  readonly blocks: readonly JsonRecord[];
+  /** What `agy` is told with it that the person did not say. */
+  readonly context: readonly string[];
+  /** `agy` is to plan and change nothing. */
+  readonly isPlan: boolean;
+}
+
+/** `ended` when `agy` ended first. */
+type AgentAnswer =
+  | { readonly kind: "result"; readonly result: JsonRecord }
+  | { readonly kind: "refused"; readonly message: string }
+  | { readonly kind: "ended" };
+
+/** What `agy` says, in the order it says it. A call is a record as the turn's drawer reads one. */
+type AgyNews =
+  | { readonly kind: "update"; readonly update: JsonRecord }
+  /** The model does not take the effort asked for; it runs at its usual one. */
+  | { readonly kind: "effort_refused"; readonly effort: string; readonly message: string }
+  /** `agy` waits for leave to run the call (`allow`, `refuse`). A subagent's call is drawn in no turn. */
+  | { readonly kind: "ask"; readonly id: string; readonly call: JsonRecord; readonly isSubagents: boolean }
+  /** `agy` waits for the person's answer to the questions of the call (`reply`, `refuse`). */
+  | { readonly kind: "question"; readonly id: string; readonly call: JsonRecord }
+  /** `agy` waits for no answer to that `ask` or `question` any more. */
+  | { readonly kind: "withdrawn"; readonly id: string };
+
+interface AgyConnection {
+  open(opening: AgyOpening): Promise<AgyOpened>;
+  /** The folder of the images the person attached. */
+  readonly images: string;
+  /** Puts an image there for `agy` to read; answers with its path. */
+  saveImage(image: JsonRecord): string;
+  /** Settled with the end of the turn the message goes in: a new one, or the one `agy` is in. */
+  prompt(prompt: AgyPrompt): Promise<AgentAnswer>;
+  /** Ends the turn `agy` is in, and nothing it left running in the background. */
+  stop(): void;
+  /** Whether `agy` runs a subagent in that conversation, which then ends at its next step. */
+  stopSubagent(conversation: string): boolean;
+  /** Holds from the next message on. Refused while work in the background would be lost to it. */
+  configure(settings: { readonly model?: string; readonly effort?: string }): AgentAnswer;
+  /** The session's instructions as they are now; `agy` is given what of them it does not hold. */
+  instruct(brief: string | undefined): void;
+  allow(ask: string): void;
+  refuse(ask: string, reason: string): void;
+  reply(question: string, text: string): void;
+  /** Ends once `agy` is lost or the connection is closed. */
+  incoming(): AsyncIterable<AgyNews>;
+  lastWords(): string;
+  /** Stops the commands this connection's `agy` ran, through its own launch witness and no other's. */
+  readonly launches?: ConnectionLaunches | undefined;
+  /**
+   * Which `agy` connection this is: its translator's own random name and which of that translator's connections it
+   * is, counted from 1 (`generationOf`, `acp-carried-records.policy.ts`). It is a value, written with the records
+   * of the connection's commands, so it names the same connection to a later translator. A task's row belongs to
+   * one connection, so it tells two rows of one task id apart in the diagnostics.
+   */
+  readonly generation?: string | undefined;
+  /** What this connection's own launch witness recorded of each command its `agy` launched. */
+  readonly bindings?: LaunchBindings | undefined;
+  /**
+   * Ends the agent's process at once, through the handle this connection holds on the process it started: that one
+   * process, never a group, and nothing found by a pid. For a translator whose launcher is gone.
+   */
+  kill?(): void;
+  close(): void;
+}
+
+export type { AgentAnswer, AgyConnection, AgyNews, AgyOpened, AgyOpening, AgyPrompt };

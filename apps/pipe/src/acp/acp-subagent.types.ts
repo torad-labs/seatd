@@ -2,7 +2,7 @@ import type { JsonRecord } from "./acp-json.types.ts";
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
 
 /*
- * Shapes for ACP tool cards and subagent transcript watchers, shared between the session and watcher ports.
+ * Shapes for tool cards and subagent transcript watchers, shared between the session and watcher ports.
  */
 
 interface ToolCard {

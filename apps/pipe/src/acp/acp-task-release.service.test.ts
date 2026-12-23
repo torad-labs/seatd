@@ -122,7 +122,7 @@ test("an interrupt tells a running command no end: it stays listed, and agy's ow
   expect(stringField(said, "summary")).toContain("not seen to end");
 
   // `agy` then says the command was cancelled: that is its end, told once.
-  scene.drawer.onAcpUpdateOutsideTurn({
+  scene.drawer.onUpdateOutsideTurn({
     sessionUpdate: "tool_call_update",
     toolCallId: "call-a",
     status: "cancelled",
@@ -150,7 +150,7 @@ test("a turn that ends by itself over an open command tells it no end either: it
   expect(stringField(said, "summary")).toContain("not seen to end");
   expect(stringField(said, "summary")).not.toContain("interrupted");
 
-  scene.drawer.onAcpUpdateOutsideTurn({
+  scene.drawer.onUpdateOutsideTurn({
     sessionUpdate: "tool_call_update",
     toolCallId: "call-a",
     status: "completed",

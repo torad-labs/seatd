@@ -18,9 +18,9 @@ interface Play {
   readonly world: SteerWorld;
   readonly lines: TranscriptLines;
   readonly script: TurnScript;
-  /** ACP lags the transcript past the reply: its reply's text comes after what it still says of before it. */
-  readonly isAcpLagging: boolean;
-  /** The foreground calls `agy` answered over ACP before Desktop was told the turn ended. */
+  /** The driver lags the transcript past the reply: its reply's text comes after what it still says of before it. */
+  readonly isDriverLagging: boolean;
+  /** The foreground calls `agy` answered through the driver before Desktop was told the turn ended. */
   readonly answeredInTurn: Set<number>;
   readonly broken: string[];
 }
@@ -46,7 +46,7 @@ function checkQuiescence(play: Play): void {
     play.broken.push(`Desktop was left told the session is ${String(states.at(-1))}`);
   }
   if (firstRest >= 0 && states.slice(firstRest).includes("running")) {
-    play.broken.push("what ACP said after the turn ended began a turn of agy's own");
+    play.broken.push("what the driver said after the turn ended began a turn of agy's own");
   }
   for (const violation of endTurnFrameViolations(play.world.harness.emitted)) {
     play.broken.push(violation.subject);

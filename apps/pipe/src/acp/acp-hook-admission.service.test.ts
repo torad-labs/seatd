@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-
 import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -10,7 +9,7 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
  * UserPromptSubmit on an `agy` session, ported from Splice's DesktopAcpHooksTest and DoorLogin: Splice's `/login`
  * hook (laid in `<state>/desktop-hooks.json`) answers `/login` with its block reason and the prompt never reaches
  * `agy`; a `/login` sent while a turn runs never mixes into that turn's answer; a hook's added context goes to `agy`
- * with the prompt; prompts reach `agy` in the order Desktop sent them; a peer message never runs the hook.
+ * beside the prompt, never as the person's words; prompts reach `agy` in the order Desktop sent them; a peer message never runs the hook.
  */
 
 const LOGIN_HOOK = "/state/splice-login-hook.sh";
@@ -28,9 +27,16 @@ function assistantTexts(emitted: readonly JsonRecord[]): readonly string[] {
 function promptTexts(
   calls: readonly { readonly method: string; readonly params: JsonRecord }[],
 ): readonly string[] {
+  return calls.filter((call) => call.method === "prompt").map((call) => JSON.stringify(call.params.prompt));
+}
+
+/** What `agy` was told beside each prompt, which the person did not say. */
+function contextTexts(
+  calls: readonly { readonly method: string; readonly params: JsonRecord }[],
+): readonly string[] {
   return calls
-    .filter((call) => call.method === "session/prompt")
-    .map((call) => JSON.stringify(call.params.prompt));
+    .filter((call) => call.method === "prompt")
+    .map((call) => arrayField(call.params, "context").join("\n"));
 }
 
 /** Splice's login hook: it blocks `/login` with its answer and lets every other prompt through. */
@@ -121,10 +127,12 @@ test("a slow prompt hook keeps context with its prompt in submission order, drop
   const prompts = promptTexts(scene.agy.calls);
   expect(prompts).toHaveLength(2);
   expect(prompts[0]).toContain("first");
-  expect(prompts[0]).toContain("splice login: done");
+  expect(prompts.join()).not.toContain("splice login: done");
   expect(prompts[1]).toContain("second");
-  expect(prompts[1]).not.toContain("splice login: done");
   expect(prompts.join()).not.toContain("sk-ant-123");
+  const contexts = contextTexts(scene.agy.calls);
+  expect(contexts[0]).toContain("splice login: done");
+  expect(contexts[1]).not.toContain("splice login: done");
   expect(scene.runs.map((run) => run.payload.prompt)).toEqual(["first", "second", "sk-ant-123"]);
   expect(assistantTexts(scene.harness.emitted)).toContain("Prompts with keys are not sent.");
 });
@@ -202,5 +210,6 @@ test("an async UserPromptSubmit hook neither holds the prompt nor blocks it, and
   const prompts = promptTexts(scene.agy.calls);
   expect(prompts).toHaveLength(1);
   expect(prompts[0]).not.toContain("LOGGED");
+  expect(contextTexts(scene.agy.calls).join()).not.toContain("LOGGED");
   expect(assistantTexts(scene.harness.emitted)).not.toContain("an async hook cannot block");
 });

@@ -6,7 +6,7 @@ import {
   transcriptRecords,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 
 /*
@@ -17,7 +17,7 @@ import { stringField } from "./acp-json.policy.ts";
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 const B = "5eed0000-0000-4000-8000-0000000000b2";
 const WORDS = "Also write a report";
-const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const SECOND = 2;
 const THIRD = 3;
 const REPLY_SETTLE_MS = 5;
@@ -60,10 +60,10 @@ interface SceneOptions {
 /** An earlier turn has ended and the message starts a turn of its own, whose request `agy` holds open. */
 async function standaloneInbox(options: SceneOptions = {}): Promise<{
   readonly world: SteerWorld;
-  readonly submitted: PromiseWithResolvers<AcpAnswer>;
+  readonly submitted: PromiseWithResolvers<AgentAnswer>;
 }> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const submitted = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const submitted = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => submitted.promise);
   const world = await startTurn(agy, {
     firstPrompt,

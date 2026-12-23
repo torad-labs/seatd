@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { hasAgyDone, layFakeAgy, removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
 import { heard, heldTurnTranslator, stallTranscript } from "./_acp-hook-shutdown-scene.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import { inboxKeyPath } from "./_acp-peer-scene.ts";
@@ -8,7 +9,7 @@ import { endingOf, waitUntil } from "./_acp-wait.ts";
 import { isPidAliveOnError } from "./acp-error.policy.ts";
 
 /*
- * A real `seatd-pipe --acp` under termination while a SessionEnd hook is slow: the session record is withdrawn before
+ * A real `seatd-pipe --agy` under termination while a SessionEnd hook is slow: the session record is withdrawn before
  * any hook is waited for; the wait for SessionEnd and the hooks still running has one bound in all (Claude Code's:
  * SessionEnd's largest own `timeout`, at least 1.5 s), after which the hook is killed and the process exits cleanly;
  * and a second SIGTERM or SIGINT ends the process at once, killing the hooks still running. A second signal that
@@ -32,20 +33,6 @@ const REAP_POLL_MS = 10;
 /** Time for a line to reach the bridge and start its transcript write. */
 const SETTLE_MS = 300;
 
-/** An agent that answers every ACP request with a session, and marks `opened` when it is asked to open one. */
-function agentOf(opened: string): string {
-  return [
-    "#!/bin/sh",
-    "while IFS= read -r line; do",
-    `  case "$line" in *'"session/new"'*) touch '${opened}' ;; esac`,
-    `  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\\([0-9]*\\),.*/\\1/p')`,
-    '  [ -n "$id" ] || continue',
-    `  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"sessionId":"agy-1"}}\\n' "$id"`,
-    "done",
-    "",
-  ].join("\n");
-}
-
 /** A translator whose `agy` has opened, so SessionStart ran and SessionEnd will; by default its SessionEnd hook sleeps. */
 async function startedTranslator(
   root: string,
@@ -56,24 +43,17 @@ async function startedTranslator(
   readonly ended: string;
 }> {
   const ended = `${root}/session-end-started`;
-  const opened = `${root}/agy-opened`;
   const hook = {
     type: "command",
     command: `touch '${ended}'; sleep ${HOOK_SLEEP_S}`,
     timeout: options.sessionEndTimeoutS,
   };
   const settings = options.settings ?? `{"hooks": {"SessionEnd": [{"hooks": [${JSON.stringify(hook)}]}]}}`;
-  await Bun.write(`${root}/agent.sh`, agentOf(opened));
+  const agy = await layFakeAgy(root, {});
   await Bun.write(`${root}/hooks.json`, settings);
-  await Bun.$`mkdir -p ${root}/project && chmod 700 ${root}/agent.sh`.quiet();
+  await Bun.$`mkdir -p ${root}/project`.quiet();
   const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      PIPE,
-      "--acp",
-      `--acp-bin=${root}/agent.sh`,
-      `--extra-settings=${root}/hooks.json`,
-    ],
+    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${agy}`, `--extra-settings=${root}/hooks.json`],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],
@@ -88,9 +68,11 @@ async function startedTranslator(
   child.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
   const record = `${root}/.claude/sessions/${child.pid}.json`;
   try {
-    await waitUntil(() => peerPathExists(opened) && peerPathExists(record), "the agent open and the record", {
-      ending: endingOf(child),
-    });
+    await waitUntil(
+      async () => peerPathExists(record) && (await hasAgyDone(root, "opened")),
+      "agy open and the record",
+      { ending: endingOf(child) },
+    );
   } catch (error) {
     // The caller never gets the child to stop, so it is stopped here.
     await stopped(child, root);
@@ -107,7 +89,7 @@ async function stopped(
     child.kill("SIGKILL");
     await child.exited;
   }
-  await Bun.$`rm -rf ${root}`.quiet();
+  await removeAgyFolder(root);
 }
 
 test("shutdown withdraws the record first, then gives a slow SessionEnd hook with no timeout of its own 1.5 s", async () => {
@@ -202,17 +184,11 @@ test("a second signal during SessionStart removes its private CLAUDE_ENV_FILE an
   const started = `${root}/session-start-began`;
   const hook = { type: "command", command: `touch '${started}'; sleep ${HOOK_SLEEP_S}` };
   const settings = `{"hooks": {"SessionStart": [{"hooks": [${JSON.stringify(hook)}]}]}}`;
-  await Bun.write(`${root}/agent.sh`, agentOf(`${root}/agy-opened`));
+  const agy = await layFakeAgy(root, {});
   await Bun.write(`${root}/hooks.json`, settings);
-  await Bun.$`mkdir -p ${root}/project ${root}/runtime && chmod 700 ${root}/agent.sh`.quiet();
+  await Bun.$`mkdir -p ${root}/project ${root}/runtime`.quiet();
   const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      PIPE,
-      "--acp",
-      `--acp-bin=${root}/agent.sh`,
-      `--extra-settings=${root}/hooks.json`,
-    ],
+    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${agy}`, `--extra-settings=${root}/hooks.json`],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],
@@ -242,13 +218,9 @@ test("a second signal during SessionStart removes its private CLAUDE_ENV_FILE an
 test("a transcript in a FIFO's place holds no shutdown: the socket, key and record still go at once", async () => {
   const root = `/tmp/seatd-acp-stalled-${crypto.randomUUID()}`;
   const session = "stalled-1";
-  const agent = agentOf(`${root}/agy-opened`).replace(
-    '  [ -n "$id" ] || continue',
-    '  [ -n "$id" ] || continue\n  case "$line" in *\'"session/prompt"\'*) continue ;; esac',
-  );
-  await Bun.write(`${root}/agent.sh`, agent);
-  await Bun.$`mkdir -p ${root}/project && chmod 700 ${root}/agent.sh`.quiet();
-  const child = heldTurnTranslator(root, session);
+  const agy = await layFakeAgy(root, {});
+  await Bun.$`mkdir -p ${root}/project`.quiet();
+  const child = heldTurnTranslator(root, agy, session);
   const out = heard(child);
   const record = `${root}/.claude/sessions/${child.pid}.json`;
   const socket = `${root}/cc-socks/${child.pid}.sock`;

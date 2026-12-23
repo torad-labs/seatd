@@ -1,85 +1,44 @@
 import { expect, test } from "bun:test";
-import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
-import { arrayField, isJsonRecord, wireObject } from "../../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import { AgyWorld, ROOT } from "./_agy-pipe-world.ts";
-import type { AgyAnswer } from "./agy-pipe.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "../../acp/acp-json.policy.ts";
+import {
+  COMMAND,
+  COMPACTED,
+  DONE,
+  leftInBackground,
+  leftRunning,
+  planner,
+  replied,
+  settled,
+  text,
+} from "./_agy-pipe-records.ts";
+import { AgyWorld, ROOT, UNKNOWN_EFFORT } from "./_agy-pipe-world.ts";
+import { marksInForce } from "./agy-pipe-context.policy.ts";
 
 /* The driver of `agy`'s own pipe (`agy-pipe.service.ts`). */
 
-const CHILD = "conversation-2";
-const CHECKPOINT_STEP = 9;
-const REPLY_STEP = 3;
-const EDITED = wireObject([["CommandLine", "ls -a"]]);
-const COMMAND = {
-  id: "call-1",
-  name: "run_command",
-  input: wireObject([["CommandLine", "ls"]]),
-};
-const update = (fields: readonly (readonly [string, string | number])[]): JsonRecord =>
-  wireObject([
-    ["event", "step_update"],
-    ["step_update", wireObject(fields)],
-  ]);
-const text = (step: number, delta: string): JsonRecord =>
-  update([
-    ["step_index", step],
-    ["state", "ACTIVE"],
-    ["step_type", "agent_response"],
-    ["text_delta", delta],
-  ]);
-const over = (step: number): JsonRecord =>
-  update([
-    ["step_index", step],
-    ["state", "DONE"],
-    ["step_type", "tool"],
-  ]);
-const DONE = { event: "result", result: { status: "SUCCESS" } };
-const planner = (stepIndex: number, content: string, thinking = ""): WakeupTranscriptStep => ({
-  kind: "planner",
-  stepIndex,
-  content,
-  thinking,
-  toolCalls: [],
-  usage: undefined,
-});
-const leftInBackground = (stepIndex: number, task: string): WakeupTranscriptStep => ({
-  kind: "tool_result",
-  stepIndex,
-  status: "RUNNING",
-  content: "running",
-  backgroundTaskId: task,
-  backgroundDescription: undefined,
-});
+const LONG_CHARS = 50_000;
 
-/** A turn that left a command running in the background and is over but for it. */
-async function leftRunning(): Promise<{
-  readonly agy: AgyWorld;
-  readonly held: { reply: JsonRecord | undefined };
-  readonly answer: AgyAnswer;
-}> {
-  const agy = new AgyWorld();
-  await agy.pipe.open(undefined);
-  const turn = agy.pipe.send("start the server");
-  await agy.hook("PreInvocation");
-  await agy.hook("PreToolUse", { call: COMMAND, step: 2 });
-  agy.pipe.asks.decide("call-1", { kind: "allow" });
-  agy.unread.push(leftInBackground(2, "task-2"), planner(REPLY_STEP, "Started."));
-  const held = await agy.hook("Stop");
-  return { agy, held, answer: await turn };
+/** The system messages the next model call is given. */
+async function toldNext(agy: AgyWorld): Promise<string> {
+  const { reply } = await agy.hook("PreInvocation");
+  return arrayField(reply, "injectSteps")
+    .filter(isJsonRecord)
+    .map((step) => stringField(recordField(step, "systemMessage"), "systemMessage") ?? "NOT A SYSTEM MESSAGE")
+    .join("\n");
 }
 
-test("a reply is told as it is written, and once", async () => {
+test("a reply is told as it is written, once, and with none of the pipe's own line breaks", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
-  const turn = agy.pipe.send("hello");
+  const turn = agy.pipe.send({ text: "hello" });
   await agy.say(text(1, "Hi "));
-  await agy.say(text(1, "there."));
-  agy.unread.push(planner(1, "Hi there."));
+  await agy.say(text(1, "there.\n\nWhat now?"));
+  await agy.say(replied(1));
+  agy.unread.push(planner(1, "Hi there.\n\nWhat now?"));
   await agy.say(DONE);
   expect((await turn).kind).toBe("done");
   expect(agy.programs[0]?.said).toEqual(["hello"]);
-  expect(agy.words()).toBe("Hi there.");
+  expect(agy.words()).toBe("Hi there.\n\nWhat now?");
 });
 
 test("a call waits for leave, after the thinking that led to it", async () => {
@@ -90,8 +49,8 @@ test("a call waits for leave, after the thinking that led to it", async () => {
   const run = await agy.hook("PreToolUse", { call: COMMAND, step: 2 });
   expect(agy.events.map((event) => event.kind)).toEqual(["thinking", "call", "ask"]);
   expect(run.reply).toBeUndefined();
-  agy.pipe.asks.decide("call-1", { kind: "allow", input: EDITED });
-  expect(run.reply).toEqual({ decision: "allow", overwrite: EDITED });
+  agy.pipe.decide("call-1", { kind: "allow" });
+  expect(run.reply).toEqual({ decision: "allow" });
 });
 
 test("a message sent while agy works goes in before its next model call", async () => {
@@ -122,69 +81,83 @@ test("a turn ends while its background command runs, and the next message goes i
   expect((await agy.hook("PreInvocation")).reply).toEqual({ injectSteps: [{ userMessage: "what is 2+2?" }] });
 });
 
-test("agy goes on by itself once its background command ends", async () => {
-  const { agy, held } = await leftRunning();
-  await agy.say(over(2));
-  expect(held.reply).toEqual({ decision: "" });
-});
-
-test("agy goes on by itself once its subagent is done", async () => {
+test("the instructions are given once, and again after a compaction, never as the person's words", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
-  agy.give("ask a helper");
-  await agy.hook("PreInvocation", { conversation: CHILD });
-  const held = await agy.hook("Stop");
-  expect(held.reply).toBeUndefined();
-  await agy.hook("Stop", { conversation: CHILD, isIdle: true });
-  expect(held.reply).toEqual({ decision: "" });
+  agy.pipe.intake.instruct("# Session\n## Tools\nUse the tools.\n");
+  agy.give("hello", ["earlier talk"]);
+  const first = await toldNext(agy);
+  expect(first).toContain("Use the tools.");
+  expect(first).toContain("earlier talk");
+  expect(first).not.toContain("NOT A SYSTEM MESSAGE");
+  expect(await toldNext(agy)).toBe("");
+  agy.pipe.step(COMPACTED);
+  const again = await toldNext(agy);
+  expect(again).toContain("Use the tools.");
+  expect(again).not.toContain("earlier talk");
 });
 
-test("a stop ends the process, and the next message takes the conversation up again", async () => {
+test("changed instructions give only the passages that changed, and end the ones that are gone", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
-  const turn = agy.pipe.send("count to a million");
-  await agy.pipe.stop();
-  expect((await turn).kind).toBe("stopped");
-  expect(agy.programs[0]?.isInterrupted).toBe(true);
-  agy.give("go on");
-  await agy.pipe.ready?.promise;
-  await agy.pipe.chain;
-  expect(agy.programs[1]?.conversation).toBe(ROOT);
-  expect(agy.programs[1]?.said).toEqual(["go on"]);
+  agy.pipe.intake.instruct("## Kept\nkept words\n## Old\nold words\n");
+  const first = await toldNext(agy);
+  agy.pipe.intake.instruct("## Kept\nkept words\n## New\nnew words\n");
+  const second = await toldNext(agy);
+  expect(second).toContain("new words");
+  expect(second).not.toContain("kept words");
+  const [kept, old] = marksInForce(first) ?? [];
+  expect(marksInForce(second)).toContain(kept);
+  expect(marksInForce(second)).not.toContain(old);
 });
 
-test("a stop leaves a background command running", async () => {
-  const { agy } = await leftRunning();
-  const turn = agy.pipe.send("now run the tests");
-  await agy.hook("PreInvocation");
-  const waiting = await agy.hook("PreToolUse", { call: { ...COMMAND, id: "call-2" }, step: 6 });
-  await agy.pipe.stop();
-  expect((await turn).kind).toBe("stopped");
-  expect(agy.programs[0]?.isInterrupted).toBe(false);
-  expect(waiting.reply?.decision).toBe("deny");
-  expect(agy.foregroundStops).toBe(1);
-  expect((await agy.hook("PostInvocation")).reply).toEqual({ terminationBehavior: "terminate" });
+test("a conversation taken up again is not given the instructions it holds", async () => {
+  const before = new AgyWorld();
+  await before.pipe.open(undefined);
+  const brief = `## One\n${"é".repeat(LONG_CHARS)}\n## Two\nmore\n`;
+  before.pipe.intake.instruct(brief);
+  const held = marksInForce(await toldNext(before));
+  const after = new AgyWorld();
+  await after.pipe.open(ROOT);
+  after.pipe.intake.held = new Set(held);
+  after.pipe.intake.instruct(brief);
+  expect(await toldNext(after)).toBe("");
 });
 
-test("the instructions are given again after a compaction, and never as the person's words", async () => {
+test("a question is answered with the person's words, as the call's result", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
-  agy.pipe.intake.instruct("Use the tools.");
-  agy.give("hello", "earlier talk");
-  const first = arrayField((await agy.hook("PreInvocation")).reply, "injectSteps").filter(isJsonRecord);
-  expect(first.map((step) => Object.keys(step))).toEqual([["systemMessage"], ["systemMessage"]]);
-  expect((await agy.hook("PreInvocation")).reply).toEqual({});
+  agy.give("ask me");
+  const run = await agy.hook("PreToolUse", { call: { ...COMMAND, name: "ask_question" }, step: 2 });
+  agy.pipe.decide("call-1", { kind: "answer", text: "Blue." });
+  expect(run.reply).toEqual({ decision: "deny", reason: "Blue." });
+  // What `agy` records of it later is the refusal its hook had to give.
   agy.pipe.step({
-    kind: "checkpoint",
-    summary: "s",
-    isTruncated: false,
-    preTokens: 1,
-    createdAtMs: undefined,
-    stepIndex: CHECKPOINT_STEP,
+    ...leftInBackground(2, "t"),
+    kind: "tool_result",
+    status: "ERROR",
+    backgroundTaskId: undefined,
   });
-  const again = (await agy.hook("PreInvocation")).reply?.injectSteps;
-  expect(JSON.stringify(again)).toContain("Use the tools.");
-  expect(JSON.stringify(again)).not.toContain("earlier talk");
+  expect(agy.events.filter((event) => event.kind === "result")).toEqual([
+    { kind: "result", id: "call-1", status: "completed", text: "Blue." },
+  ]);
+});
+
+test("a model that does not take the effort runs at its usual one, and that is said", async () => {
+  const agy = new AgyWorld({ effort: UNKNOWN_EFFORT });
+  await agy.pipe.open(undefined);
+  expect(agy.programs.map((program) => program.settings.effort)).toEqual([UNKNOWN_EFFORT, undefined]);
+  expect(agy.effortsRefused).toEqual([UNKNOWN_EFFORT]);
+  expect(agy.losses).toBe(0);
+});
+
+test("a planned turn asks agy to plan", async () => {
+  const agy = new AgyWorld();
+  await agy.pipe.open(undefined);
+  const turn = agy.pipe.send({ text: "add a page", isPlan: true });
+  await agy.say(DONE);
+  await turn;
+  expect(agy.programs[0]?.said).toEqual(["/plan add a page"]);
 });
 
 test("a new model starts on the same conversation, but not while background work would be lost", async () => {
@@ -193,34 +166,40 @@ test("a new model starts on the same conversation, but not while background work
   expect(idle.pipe.configure({ model: "gemini-4-carbon" })).toBe(true);
   idle.give("hello");
   await Bun.sleep(0);
-  await idle.pipe.chain;
   expect(idle.programs[1]).toMatchObject({ conversation: ROOT, settings: { model: "gemini-4-carbon" } });
   const { agy } = await leftRunning();
   expect(agy.pipe.configure({ model: "gemini-4-carbon" })).toBe(false);
 });
 
+test("settings agy already has are taken at any time, and restart nothing", async () => {
+  const idle = new AgyWorld({ model: "gemini-4-neon", effort: "low" });
+  await idle.pipe.open(undefined);
+  expect(idle.pipe.configure({ model: "gemini-4-neon" })).toBe(true);
+  idle.give("go on");
+  await Bun.sleep(0);
+  expect(idle.programs).toHaveLength(1);
+  const { agy } = await leftRunning();
+  expect(agy.pipe.configure({})).toBe(true);
+});
+
 test("an agy that ends by itself loses the turn, and says so", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
-  const turn = agy.pipe.send("hello");
+  const turn = agy.pipe.send({ text: "hello" });
   agy.programs[0]?.close();
   expect((await turn).kind).toBe("lost");
   expect(agy.losses).toBe(1);
 });
 
-test("one subagent is stopped at its next step, and the conversation goes on", async () => {
+test("a call agy waits for no more is withdrawn, and an answer that comes later runs nothing", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
-  agy.give("ask a helper");
-  await agy.hook("PreInvocation", { conversation: CHILD });
-  const held = await agy.hook("Stop");
-  expect(agy.pipe.subagents.stop(CHILD)).toBe(true);
-  const call = await agy.hook("PreToolUse", { conversation: CHILD, call: COMMAND, step: 1 });
-  expect(call.reply?.decision).toBe("deny");
-  expect((await agy.hook("PreInvocation", { conversation: CHILD })).reply).toEqual({
-    terminationBehavior: "terminate",
-  });
-  await agy.hook("Stop", { conversation: CHILD, isIdle: true });
-  expect(held.reply).toEqual({ decision: "" });
-  expect(agy.pipe.subagents.stop(CHILD)).toBe(false);
+  agy.give("list them");
+  const gone = Promise.withResolvers<void>();
+  const run = await agy.hook("PreToolUse", { call: COMMAND, step: 2, gone: gone.promise });
+  gone.resolve();
+  await settled();
+  expect(agy.events.at(-1)).toEqual({ kind: "withdrawn", id: "call-1" });
+  agy.pipe.decide("call-1", { kind: "allow" });
+  expect(run.reply).toBeUndefined();
 });

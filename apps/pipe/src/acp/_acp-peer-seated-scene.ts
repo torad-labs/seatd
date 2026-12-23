@@ -1,14 +1,15 @@
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { layFakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
+import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
 import { ownChild } from "./_acp-owned-processes.ts";
-import { agentOf } from "./_acp-peer-crash-agent.ts";
 import { peerFolder } from "./_acp-peer-scene.ts";
 import { type Ending, endingOf, waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, numberField, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 
 /*
- * A real `seatd-pipe --acp` on a scripted `agy`, with whatever its environment says of a seat, and what a peer can
+ * A real `seatd-pipe --agy` on a stand-in `agy`, with whatever its environment says of a seat, and what a peer can
  * learn of it from the session record it wrote and nothing else.
  */
 
@@ -24,63 +25,10 @@ const SEAT_IDENTITY: readonly (readonly [string, string])[] = [
   ["TORAD_SEAT_TOKEN", "a".repeat(TOKEN_DIGITS)],
 ];
 const SESSION = "seated-1";
-const AGY_SESSION = "agy-1";
-/** The tool the open-turn agent yields on, so the turn can be steered while it runs. */
-const OPEN_TOOL = "foreground-build";
-
-/**
- * An `agy` whose first turn stays open on a foreground tool, so both doors' messages arrive while one turn runs. It
- * writes every `session/prompt` it is given to `prompts` and answers each steer.
- */
-const OPEN_TURN_AGENT: string = [
-  "#!/bin/sh",
-  "prompts=0",
-  "while IFS= read -r line; do",
-  `  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\\([0-9]*\\),.*/\\1/p')`,
-  '  [ -n "$id" ] || continue',
-  '  case "$line" in',
-  "    *'\"session/prompt\"'*)",
-  "      prompts=$((prompts + 1))",
-  `      printf '%s\\n' "$line" >> '{{ROOT}}/prompts'`,
-  `      if [ "$prompts" = 1 ]; then printf '%s\\n' '{{UPDATE}}'; continue; fi ;;`,
-  "  esac",
-  `  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"sessionId":"${AGY_SESSION}","stopReason":"end_turn"}}\\n' "$id"`,
-  "done",
-  "",
-].join("\n");
-
-/** `OPEN_TURN_AGENT` for one scene's folder: it writes there, and yields the tool card that opens the turn. */
-function openTurnAgent(root: string): string {
-  const update = JSON.stringify({
-    jsonrpc: "2.0",
-    method: "session/update",
-    params: {
-      sessionId: AGY_SESSION,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: OPEN_TOOL,
-        title: "build",
-        kind: "execute",
-        status: "in_progress",
-      },
-    },
-  });
-  return OPEN_TURN_AGENT.replaceAll("{{ROOT}}", root).replaceAll("{{UPDATE}}", update);
-}
-
-/** An `agy` that is signed out: it answers `initialize`, and refuses to open or resume any conversation. */
-const SIGNED_OUT_AGENT: string = [
-  "#!/bin/sh",
-  "while IFS= read -r line; do",
-  `  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\\([0-9]*\\),.*/\\1/p')`,
-  '  [ -n "$id" ] || continue',
-  '  case "$line" in',
-  `    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\\n' "$id" ;;`,
-  `    *) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\\n' "$id" ;;`,
-  "  esac",
-  "done",
-  "",
-].join("\n");
+/** An `agy` that answers whatever it is given. */
+const ANSWERS: FakeAgyPlan = { reply: "Understood." };
+/** An `agy` that is signed out: it opens no conversation. */
+const SIGNED_OUT: FakeAgyPlan = { refusal: "Authentication required" };
 
 interface Bridge {
   readonly root: string;
@@ -90,7 +38,7 @@ interface Bridge {
   readonly ending: Ending;
   /** Everything the bridge wrote to Desktop so far. */
   said(): string;
-  /** Every `session/prompt` the scripted agent was given so far. */
+  /** Every message `agy` was given so far, with what it was told beside each. */
   prompts(): Promise<string>;
 }
 
@@ -102,42 +50,25 @@ interface PeerView {
   readonly auth: string;
 }
 
-/** The scripted agent reads no MCP folder, so its servers stay on ACP and no notice is sent to connect them. */
-const BRIDGE_COMMAND: readonly string[] = [
-  RUNTIME,
-  PIPE,
-  "--acp",
-  "--acp-mcp-folder=off",
-  `--session-id=${SESSION}`,
-  "--agy-reads=off",
-];
-
-/**
- * Starts the bridge on a scripted `agy`, the only one its PATH can reach, and waits for its session record. With
- * `agent` left out, the agent opens a conversation, writes every prompt it is given to `prompts` and answers it.
- */
+/** Starts the bridge on a stand-in `agy`, the only one its PATH can reach, and waits for its session record. */
 async function startBridge(options: {
   readonly identity: readonly (readonly [string, string])[];
-  /** The agent body, or `"open-turn"` for the one whose first turn stays open (`openTurnAgent`). */
-  readonly agent?: string;
+  /** What `agy` does by itself; it answers whatever it is given when left out. */
+  readonly plan?: FakeAgyPlan;
   /** What a launcher says of the daemon holding the seat, left out when no launcher says anything. */
   readonly peerSocket?: "on" | "off" | undefined;
   trackRoot(root: string): void;
 }): Promise<Bridge> {
   const root = await peerFolder();
   options.trackRoot(root);
-  await Bun.write(`${root}/bin/agy`, agentBody(root, options.agent));
-  // `agentOf` answers every prompt once this file is there.
-  if (options.agent !== "open-turn") {
-    await Bun.write(`${root}/resumed`, "");
-  }
-  await Bun.$`mkdir -p ${root}/project && chmod 700 ${root}/bin/agy`.quiet();
+  await layFakeAgy(root, options.plan ?? ANSWERS);
+  await Bun.$`mkdir -p ${root}/project`.quiet();
   const launcherFlags: string[] = [];
   if (options.peerSocket !== undefined) {
     launcherFlags.push(`--peer-socket=${options.peerSocket}`);
   }
   const child = Bun.spawn({
-    cmd: [...BRIDGE_COMMAND, ...launcherFlags],
+    cmd: [RUNTIME, PIPE, "--agy", `--session-id=${SESSION}`, ...launcherFlags],
     cwd: `${root}/project`,
     env: Object.fromEntries([
       ["HOME", root],
@@ -167,11 +98,8 @@ async function startBridge(options: {
     ending: endingOf(child, { readers: [reading] }),
     said: (): string => chunks.join(""),
     prompts: async (): Promise<string> => {
-      const file = Bun.file(`${root}/prompts`);
-      if (await file.exists()) {
-        return await file.text();
-      }
-      return "";
+      const given = await messagesGivenIn(root);
+      return given.flatMap((message) => [...message.told, message.text]).join("\n");
     },
   };
   try {
@@ -184,14 +112,6 @@ async function startBridge(options: {
     await ended(bridge);
     throw error;
   }
-}
-
-/** The scripted agent to run: the one a case named, the open-turn one, or the answering default. */
-function agentBody(root: string, agent: string | undefined): string {
-  if (agent === "open-turn") {
-    return openTurnAgent(root);
-  }
-  return agent ?? agentOf(root, { agy: AGY_SESSION, toolId: "unused" });
 }
 
 async function ended(bridge: Bridge): Promise<void> {
@@ -256,15 +176,13 @@ async function transcriptRecords(bridge: Bridge): Promise<JsonRecord[]> {
 export type { Bridge };
 export {
   ended,
-  OPEN_TOOL,
   occurrences,
-  openTurnAgent,
   peerViewOf,
   recordOf,
   replayedTo,
   SEAT_IDENTITY,
   SESSION,
-  SIGNED_OUT_AGENT,
+  SIGNED_OUT,
   startBridge,
   TOKEN_DIGITS,
   transcriptRecords,

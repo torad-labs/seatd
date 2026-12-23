@@ -1,17 +1,14 @@
 import { expect, test } from "bun:test";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   type LineStream,
-  ROSTER_RESULT,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
+import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import type {
   PeerDelivery,
   PeerEnv,
@@ -24,19 +21,16 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const NOTE: PeerWireMessage = { kind: "message", text: "review ready" };
 
-function agent(plan?: Promise<AcpAnswer>): FakeAgy {
-  return createFakeAgy((method, params) => {
-    if (method === "session/new" || method === "session/resume") {
+function agent(): FakeAgy {
+  return createFakeAgy((method) => {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (params.modeId === "plan" && plan !== undefined) {
-      return plan;
     }
     return { kind: "result", result: { stopReason: "end_turn" } };
   });
 }
 
-async function startPeer(plan: Promise<AcpAnswer>): Promise<{
+async function startPeer(): Promise<{
   readonly original: FakeAgy;
   readonly revived: FakeAgy;
   readonly emitted: readonly JsonRecord[];
@@ -44,7 +38,7 @@ async function startPeer(plan: Promise<AcpAnswer>): Promise<{
   readonly running: Promise<void>;
   send(): Promise<PeerOutcome>;
 }> {
-  const original = agent(plan);
+  const original = agent();
   const revived = agent();
   const agents = [original, revived];
   const { deps, emitted } = createSessionHarness({ argv: [], agy: original });
@@ -53,7 +47,7 @@ async function startPeer(plan: Promise<AcpAnswer>): Promise<{
   const stdin = createLineStream();
   const edges: AcpSessionDeps = {
     ...deps,
-    startAgy: () => Promise.resolve({ connection: agents.shift()?.connection, reason: "" }),
+    startAgy: () => ({ connection: agents.shift()?.connection, reason: "" }),
     openPeerInbox: (_env: PeerEnv, options: PeerInboxOptions) => {
       inbox.resolve(options);
       return Promise.resolve(undefined);
@@ -65,17 +59,16 @@ async function startPeer(plan: Promise<AcpAnswer>): Promise<{
     deliveries.accept(NOTE, (delivery: PeerDelivery): void => enqueue(NOTE, delivery));
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(emitted, "init") !== undefined);
-  stdin.push(controlLine("plan", { subtype: "set_permission_mode", mode: "plan" }));
-  await waitUntil(() => original.calls.some((call) => call.params.modeId === "plan"));
   return { original, revived, emitted, stdin, running, send };
 }
 
 test("a dropped peer leaves a recovery mode free to run during a self-turn", async () => {
-  const world = await startPeer(Promise.resolve({ kind: "refused", code: -32_602, message: "unavailable" }));
+  const world = await startPeer();
   try {
-    await waitUntil(() => findControlReply(world.emitted, "plan") !== undefined);
+    world.stdin.push(controlLine("unset", { subtype: "set_permission_mode", mode: "" }));
+    await waitUntil(() => findControlReply(world.emitted, "unset") !== undefined);
     world.original.emit(
-      updateEnvelope({
+      updateOf({
         sessionUpdate: "tool_call",
         toolCallId: "self-tool",
         title: "check",
@@ -87,7 +80,7 @@ test("a dropped peer leaves a recovery mode free to run during a self-turn", asy
     world.stdin.push(controlLine("restore", { subtype: "set_permission_mode", mode: "default" }));
     await waitUntil(() => findControlReply(world.emitted, "restore") !== undefined);
     expect(findControlReply(world.emitted, "restore")).toMatchObject({ response: { subtype: "success" } });
-    expect(world.original.calls.some((call) => call.method === "session/prompt")).toBe(false);
+    expect(world.original.calls.some((call) => call.method === "prompt")).toBe(false);
   } finally {
     world.stdin.push(controlLine("stop", { subtype: "interrupt" }));
     world.stdin.end();
@@ -95,20 +88,15 @@ test("a dropped peer leaves a recovery mode free to run during a self-turn", asy
   }
 });
 
-test("a peer admitted after a mode revives agy goes to the replacement connection", async () => {
-  const mode = Promise.withResolvers<AcpAnswer>();
-  const world = await startPeer(mode.promise);
+test("a peer message sent as agy ends goes to the agy opened in its place", async () => {
+  const world = await startPeer();
   try {
-    const receipt = world.send();
-    world.stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
-    await waitUntil(() => findControlReply(world.emitted, "ping") !== undefined);
-    mode.resolve({ kind: "ended" });
-    expect(await receipt).toMatchObject({ status: "delivered" });
-    expect(world.original.calls.some((call) => call.method === "session/prompt")).toBe(false);
-    const prompt = world.revived.calls.find((call) => call.method === "session/prompt");
+    world.original.closeIncoming();
+    expect(await world.send()).toMatchObject({ status: "delivered" });
+    expect(world.original.calls.some((call) => call.method === "prompt")).toBe(false);
+    const prompt = world.revived.calls.find((call) => call.method === "prompt");
     expect(JSON.stringify(prompt?.params.prompt)).toContain(NOTE.text);
   } finally {
-    mode.resolve({ kind: "ended" });
     world.stdin.end();
     await world.running;
   }

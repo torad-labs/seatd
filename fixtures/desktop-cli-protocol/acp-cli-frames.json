@@ -1,5 +1,5 @@
 {
-  "about": "Each frame Claude Code sends Desktop (protocol-contract.json, cli_to_app_frames) that seatd-pipe --acp does not send in the recorded-corpus replay of apps/pipe/src/acp/acp-protocol-conformance.integration.test.ts, with when the translator does send it ('sent', and the test that holds it) or why it never does ('withheld'). A frame the replay shows is not listed here; one the contract adds fails that test until it is sent or listed. command_lifecycle_withheld names the states of command_lifecycle the translators never send, and why.",
+  "about": "Each frame Claude Code sends Desktop (protocol-contract.json, cli_to_app_frames) that seatd-pipe --agy does not send in the recorded-corpus replay of apps/pipe/src/acp/acp-protocol-conformance.integration.test.ts, with when the translator does send it ('sent', and the test that holds it) or why it never does ('withheld'). A frame the replay shows is not listed here; one the contract adds fails that test until it is sent or listed. command_lifecycle_withheld names the states of command_lifecycle the translators never send, and why.",
   "frames": {
     "system/status": {
       "sent": "while agy compacts the conversation before it answers ('compacting'); held by acp-turn-compacting-status.service.test.ts"

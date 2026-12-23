@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import recorded from "../../../../fixtures/desktop-cli-protocol/desktop-requests.json" with { type: "json" };
 import { SESSION_UPDATES } from "./_acp-agent-surface-rows.ts";
+import { PROMPT_ENDS, type PromptEnd } from "./_acp-model-answers.ts";
 import {
   type LaunchFlags,
   LEVELS,
@@ -10,6 +11,7 @@ import {
   OFFERED_MODELS,
   UNOFFERED_MODEL,
 } from "./_acp-model-config.ts";
+import type { AgentAskKind } from "./_acp-model-trace.ts";
 
 /*
  * The operations the session model draws from, each something Desktop or `agy` can do at any moment of a session:
@@ -18,10 +20,10 @@ import {
  * request sent again under an id it already used, the launcher's drain with and without leave to interrupt, messages,
  * one sent "later", which waits unsteered for the running turn's end, withdrawing one and Send now on one, answers to question cards, junk lines, interrupts and closing its input; the
  * model picker's requests (a model the roster offers or one it does not, a thinking level, which the model then holding
- * may not offer, and a read of the settings); `agy`'s updates of every kind, its requests (some under an id it already
- * used), withdrawing a question it asked, ending the prompt it runs, the translator reading what `agy` wrote, `agy`
- * reading a prompt it took (its transcript's step, whole or cut short), exiting on its own, failing to start when
- * the session next starts it, and being slow to answer an open or a change of settings. Each run also draws what
+ * may not offer, and a read of the settings); `agy`'s updates of every kind, what it asks, waiting on an ask no more, ending
+ * the turn it is in, the translator reading what `agy` told, `agy` reading a prompt it took (its transcript's step,
+ * whole or cut short), exiting on its own, failing to start when the session next starts it, being slow to answer an
+ * open, and having work in the background, which keeps it from taking a change of settings. Each run also draws what
  * Desktop launched the session with: a model the roster offers or not, and no effort or one the model may not offer.
  */
 
@@ -31,15 +33,7 @@ const DESKTOP_SUBTYPES: readonly string[] = [...recorded.requests, ...recorded.n
 const INVENTED_SUBTYPE = "future_desktop_control";
 /** Every mode Desktop can set; each changes what the translator asks Desktop and what it drops when switched. */
 const MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"] as const;
-/**
- * How `agy` can end the prompt it runs: done, done with no word of what it used (as when it is told to shut down),
- * stopped after a cancel, or failed with no word either way. Its refusals at the door come from its state when a
- * prompt arrives (`_acp-model-launch.ts`), not from an operation.
- */
-const PROMPT_ENDS = ["end_turn", "bare_end_turn", "cancelled", "failed"] as const;
-type PromptEnd = (typeof PROMPT_ENDS)[number];
-const AGENT_REQUESTS = ["session/request_permission", "elicitation/create", "fs/read_text_file"] as const;
-type AgentRequestMethod = (typeof AGENT_REQUESTS)[number];
+const AGENT_ASKS: readonly AgentAskKind[] = ["leave", "question"];
 
 type ModelOp =
   | { readonly kind: "initialize" }
@@ -72,31 +66,28 @@ type ModelOp =
   /** Time passes: a tick too short for any wait to be due, or the model's wait. */
   | { readonly kind: "advance"; readonly milliseconds: number }
   | { readonly kind: "update"; readonly update: string }
-  /** `agy` asks, under a new id or the one its previous request used. */
   | {
       readonly kind: "ask";
-      readonly method: AgentRequestMethod;
-      readonly isIdReused: boolean;
-      /** Written but not read yet: `agy` waits on it now, and the translator reads it with the next answers read. */
+      readonly ask: AgentAskKind;
+      /** Told but not read yet: `agy` waits on it now, and the translator reads it with the next it reads. */
       readonly isUnread?: boolean;
     }
-  /** `agy` withdraws a question it asked that no one answered yet (`$/cancel_request`), `pick` choosing which. */
+  /** `agy` waits no more on something it asked that no one answered yet, `pick` choosing which. */
   | { readonly kind: "withdraw"; readonly pick: number }
-  /** `agy` ends the prompt it is running, and the translator reads every answer written before it. */
+  /** `agy` ends the turn it is in, and the translator reads all it told before. */
   | { readonly kind: "finish"; readonly end: PromptEnd }
-  /** The translator reads the answers `agy` wrote and it has not read yet: refusals at the door and steered-into prompts. */
+  /** The translator reads what `agy` told and it has not read yet, the answer to a slow open among it. */
   | { readonly kind: "deliver" }
   /** `agy` reads the next prompt it took, its transcript showing the read whole or cut short (`_acp-model-reads.ts`). */
   | { readonly kind: "read"; readonly isCut: boolean }
-  /**
-   * `agy` exits on its own. A real exit ends every request it held at once, in no order the translator can rely on:
-   * `isPromptFirst` ends the running prompt before a change of settings in flight, so either can revive `agy` first.
-   */
-  | { readonly kind: "exit"; readonly isPromptFirst?: boolean }
+  /** `agy` exits on its own. */
+  | { readonly kind: "exit" }
   /** From now on, each time the session starts `agy` it starts, or fails to, as with a binary gone missing. */
   | { readonly kind: "start"; readonly canStart: boolean }
-  /** From now on, `agy` answers an open or a change of settings at once, or only once the model delivers it. */
-  | { readonly kind: "slow_open"; readonly isSlow: boolean };
+  /** From now on, `agy` answers an open at once, or only once the model delivers it. */
+  | { readonly kind: "slow_open"; readonly isSlow: boolean }
+  /** From now on, `agy` has work running in the background, or none. */
+  | { readonly kind: "background"; readonly isRunning: boolean };
 
 /** Messages, answers and agent work make a session's middle, so they come up most. */
 const OFTEN = 4;
@@ -177,11 +168,7 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
     weight: OFTEN,
     arbitrary: fc.record({
       kind: fc.constant("ask" as const),
-      method: fc.constantFrom(...AGENT_REQUESTS),
-      isIdReused: fc.oneof(
-        { weight: OFTEN, arbitrary: fc.constant(false) },
-        { weight: 1, arbitrary: fc.constant(true) },
-      ),
+      ask: fc.constantFrom(...AGENT_ASKS),
       isUnread: fc.oneof(
         { weight: OFTEN, arbitrary: fc.constant(false) },
         { weight: 1, arbitrary: fc.constant(true) },
@@ -204,17 +191,13 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
       ),
     }),
   },
-  {
-    weight: 1,
-    arbitrary: fc.record({ kind: fc.constant("exit" as const), isPromptFirst: fc.boolean() }),
-  },
+  { weight: 1, arbitrary: plain("exit") },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("start" as const), canStart: fc.boolean() }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("slow_open" as const), isSlow: fc.boolean() }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("background" as const), isRunning: fc.boolean() }) },
 );
 
 /** A model the roster does not offer is rare at launch, as one withdrawn since Desktop listed it. */
-const MEASURED_VARIANT_WEIGHT = 8;
-
 const launchFlagsArb: fc.Arbitrary<LaunchFlags> = fc.record({
   model: fc.oneof(
     { weight: OFTEN, arbitrary: fc.constantFrom(...OFFERED_MODELS.map((model) => model.desktop)) },
@@ -224,13 +207,7 @@ const launchFlagsArb: fc.Arbitrary<LaunchFlags> = fc.record({
     { weight: SOMETIMES, arbitrary: fc.constant(undefined) },
     { weight: SOMETIMES, arbitrary: fc.constantFrom(...LEVELS) },
   ),
-  isLostCopyRead: fc.boolean(),
-  agentVariant: fc.oneof(
-    { weight: MEASURED_VARIANT_WEIGHT, arbitrary: fc.constant("steer_done" as const) },
-    { weight: 1, arbitrary: fc.constant("queue" as const) },
-    { weight: 1, arbitrary: fc.constant("steer_cancelled" as const) },
-  ),
 });
 
-export type { AgentRequestMethod, ModelOp, PromptEnd };
+export type { ModelOp };
 export { launchFlagsArb, modelOpArb };

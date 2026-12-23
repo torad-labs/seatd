@@ -1,3 +1,4 @@
+import { listenForHooks } from "../adapters/host-files/agy-hook-socket.adapter.ts";
 import { endGroup, type Leader, startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -75,7 +76,7 @@ async function hookCommandOf(witness: LaunchWitness): Promise<string> {
 }
 
 /** Runs the hook as `agy` does, through a shell, with `input` on stdin; what it answered. */
-async function runHookOn(witness: LaunchWitness, input: string): Promise<JsonRecord> {
+async function answerOfHook(witness: LaunchWitness, input: string): Promise<JsonRecord> {
   const hook = Bun.spawn(["sh", "-c", await hookCommandOf(witness)], {
     stdin: new Blob([input]),
     stdout: "pipe",
@@ -93,12 +94,23 @@ async function runHookOn(witness: LaunchWitness, input: string): Promise<JsonRec
   }
 }
 
+/** The hook's answer on a witness no connection listens on: a session that lets every call run stands in for it. */
+async function runHookOn(witness: LaunchWitness, input: string): Promise<JsonRecord> {
+  const session = listenForHooks(witness.dir, (hook) => hook.answer({ decision: "allow" }));
+  try {
+    return await answerOfHook(witness, input);
+  } finally {
+    session.close();
+  }
+}
+
 function runHook(witness: LaunchWitness, call: JsonRecord): Promise<JsonRecord> {
   return runHookOn(witness, JSON.stringify(call));
 }
 
 function commandCall(callId: string, command: string, conversationId = CONVERSATION): JsonRecord {
   return {
+    hookEventName: "PreToolUse",
     conversationId,
     stepIdx: STEP,
     toolCall: { id: callId, name: "run_command", args: wireObject([["CommandLine", command]]) },
@@ -119,13 +131,21 @@ async function recorded(witness: LaunchWitness, callId: string): Promise<void> {
 }
 
 /** The arguments a backend honoring PreToolUse.overwrite actually executes. */
-async function announcedCommand(witness: LaunchWitness, call: JsonRecord): Promise<string> {
-  const reply = await runHook(witness, call);
+function boundCommandOf(reply: JsonRecord): string {
   const command = stringField(recordField(reply, "overwrite"), "CommandLine");
   if (reply.decision !== "allow" || command === undefined) {
-    throw new Error("the hook did not return a bound command");
+    throw new Error(`the hook did not return a bound command: ${JSON.stringify(reply)}`);
   }
   return command;
+}
+
+async function announcedCommand(witness: LaunchWitness, call: JsonRecord): Promise<string> {
+  return boundCommandOf(await runHook(witness, call));
+}
+
+/** The same, asked of the session whose connection listens on the witness. */
+async function commandAllowedBySession(witness: LaunchWitness, call: JsonRecord): Promise<string> {
+  return boundCommandOf(await answerOfHook(witness, JSON.stringify(call)));
 }
 
 /** One call as `agy` makes it: the hook first, then the launch, which the shim records. */
@@ -241,6 +261,7 @@ export type { Heard, Launched, Scene, SceneOptions };
 export {
   announcedCommand,
   CONVERSATION,
+  commandAllowedBySession,
   commandCall,
   heard,
   inScene,

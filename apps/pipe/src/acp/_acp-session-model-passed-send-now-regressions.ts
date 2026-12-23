@@ -38,7 +38,7 @@ const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
       SEND_NOW,
       { kind: "update", update: "agent_message_chunk" },
     ],
-    flags: { model: NEON_NAME, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
+    flags: { model: NEON_NAME, effort: "low" },
   },
   {
     name: "Send now behind a message whose withdrawal came too late, and a change sent after it, is answered too_late, rightly",
@@ -54,7 +54,7 @@ const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
       END_TURN,
       SEND_NOW,
     ],
-    flags: { model: NEON_NAME, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
+    flags: { model: NEON_NAME, effort: "low" },
   },
 ];
 

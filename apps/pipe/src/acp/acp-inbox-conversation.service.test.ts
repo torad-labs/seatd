@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateEnvelope } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { B, close, desktopResults, END, removals, SECOND, submit, THIRD } from "./_acp-inbox-scene.ts";
 import { promptCalls, readStepOf, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /*
  * A seatd message's read is looked for in the `agy` conversation the message was given to. When `agy` loses a
@@ -11,30 +11,29 @@ import type { AcpAnswer } from "./acp.types.ts";
  * prompts given to the old one, so neither the old one's step numbers nor its unread prompts may hide a read here.
  */
 
-const NOT_FOUND_CODE = -32_004;
 const FOURTH = 4;
 const OLD_CONVERSATION_STEP = 900;
-const LOST: AcpAnswer = { kind: "ended" };
+const LOST: AgentAnswer = { kind: "ended" };
 
 /** An `agy` that lost its conversation: it refuses to take it back and opens another, each with its own name. */
-function createReplacingAgy(answers: (index: number) => Promise<AcpAnswer> | AcpAnswer): FakeAgy {
+function createReplacingAgy(answers: (index: number) => Promise<AgentAnswer> | AgentAnswer): FakeAgy {
   let opened = 0;
   let prompts = 0;
   return createFakeAgy((method, _params, self) => {
-    if (method === "session/resume") {
-      return { kind: "refused", code: NOT_FOUND_CODE, message: "session not found" };
+    if (method === "reopen") {
+      return { kind: "refused", message: "session not found" };
     }
-    if (method === "session/new") {
+    if (method === "open") {
       opened += 1;
       return { kind: "result", result: { ...ROSTER_RESULT, sessionId: `agy-sess-${opened}` } };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
     prompts += 1;
     if (prompts === 1) {
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Suite started." },
         }),
@@ -45,10 +44,10 @@ function createReplacingAgy(answers: (index: number) => Promise<AcpAnswer> | Acp
 }
 
 test("a replacement conversation starts its own step count and can confirm words left unread in the old one", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const lostWithIt = Promise.withResolvers<AcpAnswer>();
-  const typedTurn = Promise.withResolvers<AcpAnswer>();
-  const inboxTurn = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const lostWithIt = Promise.withResolvers<AgentAnswer>();
+  const typedTurn = Promise.withResolvers<AgentAnswer>();
+  const inboxTurn = Promise.withResolvers<AgentAnswer>();
   const asked = [firstPrompt, lostWithIt, typedTurn, inboxTurn] as const;
   const agy = createReplacingAgy((index) => asked[index - 1]?.promise ?? END);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, canSeeReads: false });

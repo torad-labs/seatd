@@ -19,8 +19,8 @@ import {
   createSessionHarness,
   findControlReply,
   parsedRecord,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { END_TURN } from "./_acp-model-answers.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
 import { promptsOf, promptTextOf, startReadScene } from "./_acp-steer-read-scene.ts";
@@ -35,7 +35,7 @@ import {
   wasDrawn,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -44,7 +44,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * compacted-tool + steer ordering, and default-mode lost-copy protection against false plan-prefix receipts.
  */
 
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const SETTLE_WAIT_MS = 50;
 const POST_TURN_IDLE_MS = 15;
 const CHECKPOINT_STEP = 9;
@@ -57,7 +57,7 @@ interface HeldPollOutcome {
 }
 
 async function startHeldPollSession(): Promise<{
-  readonly firstPrompt: PromiseWithResolvers<AcpAnswer>;
+  readonly firstPrompt: PromiseWithResolvers<AgentAnswer>;
   readonly agy: ReturnType<typeof createSteerableAgy>;
   readonly wakeup: HeldPollWakeup;
   readonly turnTimer: ReturnType<typeof manualPipeTimer>;
@@ -65,7 +65,7 @@ async function startHeldPollSession(): Promise<{
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly running: Promise<void>;
 }> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const wakeup = createHeldPollWakeup();
   const turnTimer = manualPipeTimer();
@@ -137,7 +137,7 @@ test("holding the final transcript poll never emits end_turn before result on se
 });
 
 test("two planner replies separated by a wakeup with steering enabled stay separate and persist to JSONL", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
@@ -179,14 +179,12 @@ test("two planner replies separated by a wakeup with steering enabled stay separ
 });
 
 test("an outstanding compacted tool and a read steer never emit end_turn before the steered user echo", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
+  const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
 
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cmd-1", title: "sleep 10", kind: "execute" }),
-  );
+  agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "cmd-1", title: "sleep 10", kind: "execute" }));
   await waitUntil(() => wasDrawn(world, "cmd-1"), "tool drawn");
   emitCheckpointStep(world.wakeup, CHECKPOINT_STEP, "Compacted while tool open.");
   await waitUntil(

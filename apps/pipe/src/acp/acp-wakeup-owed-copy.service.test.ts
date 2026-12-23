@@ -1,52 +1,47 @@
 import { expect, test } from "bun:test";
 import { replied, resultsOf, type TranscriptLines, written } from "./_acp-background-turn-scene.ts";
 import { closeTurn, openTurn, quiet, settled } from "./_acp-background-turn-world.ts";
-import { controlLine, updateEnvelope } from "./_acp-fake.ts";
+import { agyAtWork } from "./_acp-driver-tells.ts";
+import { controlLine } from "./_acp-fake.ts";
+import { askOf, updateOf } from "./_acp-fake-connection.ts";
 import { promptCalls, queueFollowUp, type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField } from "./acp-json.policy.ts";
+import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
- * What ACP says after a person's turn ended at a reply the transcript drew before ACP's copy of its end was read
- * (`acp-wakeup-copies.service.ts`): ACP owes that end. A line that may be its start is withheld; it is drawn when
- * something shows it is new (text that is not the owed end, a question `agy` asks, which ACP sends after all `agy` said
- * before it, a person's turn), and discarded when the whole owed end came or `agy` answers the prompt it held, which closes that prompt's lines. And the record of what a turn drew past
- * its recorded reply is what a later step is read against (`acp-wakeup.service.ts`).
+ * What `agy` streams after a person's turn ended at a reply the transcript drew before the stream's copy of its end was
+ * read (`acp-wakeup-copies.service.ts`): the stream owes that end. A line that may be its start is withheld; it is
+ * drawn when something shows it is new (text that is not the owed end, a question `agy` asks, which comes after all it
+ * said before it, a person's turn), and discarded when the whole owed end came or `agy` answers the prompt it held,
+ * which closes that prompt's lines. And the record of what a turn drew past its recorded reply is what a later step is
+ * read against (`acp-wakeup.service.ts`).
  */
 
-/** What ACP streamed of the turn before its reply: the first prompt's own chunk. */
+/** What `agy` streamed of the turn before its reply: the first prompt's own chunk. */
 const STREAMED = "Suite started.";
-/** The reply the transcript records, of which ACP had streamed only its start when the turn ended. */
+/** The reply the transcript records, of which `agy` had streamed only the start when the turn ended. */
 const RECORDED = `${STREAMED} Report is ready.`;
-/** The end of the reply ACP owes, in the chunks it sends it in. */
+/** The end of the reply the stream owes, in the chunks it comes in. */
 const OWED_CHUNKS = [" Report ", "is ", "ready."] as const;
 
-function said(text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+function said(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 }
 
-function thought(text: string): JsonRecord {
-  return updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+function thought(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
 }
 
 /** `agy` asks the person's leave to run a command, with no turn open. */
-const ASK_ID = 41;
-const ASK: JsonRecord = {
-  jsonrpc: "2.0",
-  id: ASK_ID,
-  method: "session/request_permission",
-  params: {
-    toolCall: { toolCallId: "ask-1", title: "run_command", kind: "execute", rawInput: { command: "ls" } },
-    options: [
-      { optionId: "allow", kind: "allow_once", name: "Allow" },
-      { optionId: "reject", kind: "reject_once", name: "Reject" },
-    ],
-  },
-};
+const CALL = { toolCallId: "ask-1", title: "run_command", kind: "execute", rawInput: { command: "ls" } };
+const ASK = askOf(CALL);
+/** A subagent asks for the same. */
+const SUBAGENTS_ASK: AgyNews = { kind: "ask", id: "ask-1", call: CALL, isSubagents: true };
 
-async function askedAtRest(world: SteerWorld): Promise<void> {
-  world.agy.emit(ASK);
+async function askedAtRest(world: SteerWorld, ask: AgyNews = ASK): Promise<void> {
+  world.agy.emit(ask);
   await waitUntil(
     () => world.harness.emitted.some((line) => line.type === "control_request"),
     "the question on Desktop",
@@ -75,7 +70,7 @@ interface AtTheEnd {
   readonly states: number;
 }
 
-/** The transcript records the reply ACP streamed only the start of; the turn ends at it, and ACP owes the rest. */
+/** The transcript records the reply `agy` streamed only the start of; the turn ends at it, and the stream owes the rest. */
 async function endedOwing(world: SteerWorld, lines: TranscriptLines): Promise<AtTheEnd> {
   written(world, lines.reply(RECORDED));
   await quiet(world);
@@ -102,7 +97,7 @@ function shownSince(
 
 const NOTHING_SHOWN = { frames: 0, states: [] };
 
-test("while ACP owes a reply's end, it sends a thought and agy answers the prompt it held: the thought was the drawn turn's, never drawn, and Desktop stays idle", async () => {
+test("while agy owes a reply's end, it streams a thought and agy answers the prompt it held: the thought was the drawn turn's, never drawn, and Desktop stays idle", async () => {
   const { world, lines } = await openTurn();
   try {
     const end = await endedOwing(world, lines);
@@ -115,7 +110,7 @@ test("while ACP owes a reply's end, it sends a thought and agy answers the promp
   }
 });
 
-test("while ACP owes a reply's end, it sends that end's first words and agy answers the prompt it held: they are not drawn again", async () => {
+test("while agy owes a reply's end, it streams that end's first words and agy answers the prompt it held: they are not drawn again", async () => {
   const { world, lines } = await openTurn();
   try {
     const end = await endedOwing(world, lines);
@@ -128,7 +123,7 @@ test("while ACP owes a reply's end, it sends that end's first words and agy answ
   }
 });
 
-test("while ACP owes a reply's end, it sends that end's first words, then a Stop, which agy answers as cancelled: they are not drawn again", async () => {
+test("while agy owes a reply's end, it streams that end's first words, then a Stop, which agy answers as cancelled: they are not drawn again", async () => {
   const { world, lines } = await openTurn();
   try {
     const end = await endedOwing(world, lines);
@@ -143,7 +138,7 @@ test("while ACP owes a reply's end, it sends that end's first words, then a Stop
   }
 });
 
-test("after a reply ACP streamed whole, a thought opens a turn of agy's own, which agy's answer to the prompt it held ends", async () => {
+test("after a reply agy streamed whole, a thought opens a turn of agy's own, which agy's answer to the prompt it held ends", async () => {
   const { world, lines } = await openTurn();
   try {
     await replied(world, lines, "Woke the subagent; it reports later.");
@@ -161,7 +156,7 @@ test("after a reply ACP streamed whole, a thought opens a turn of agy's own, whi
   }
 });
 
-test("ACP sends the whole owed end in chunks: none is drawn again, and what it says next is drawn once", async () => {
+test("agy streams the whole owed end in chunks: none is drawn again, and what it says next is drawn once", async () => {
   const { world, lines } = await openTurn();
   try {
     const end = await endedOwing(world, lines);
@@ -178,7 +173,7 @@ test("ACP sends the whole owed end in chunks: none is drawn again, and what it s
   }
 });
 
-test("while ACP owes a reply's end, it sends that end's first words and the person sends a message: those words may be new, and are drawn once before the person's turn", async () => {
+test("while agy owes a reply's end, it streams that end's first words and the person sends a message: those words may be new, and are drawn once before the person's turn", async () => {
   const { world, lines } = await openTurn();
   try {
     await endedOwing(world, lines);
@@ -193,7 +188,7 @@ test("while ACP owes a reply's end, it sends that end's first words and the pers
   }
 });
 
-test("while ACP owes a reply's end, agy asks the person something, then says that end's first words and answers the prompt it held: those words are new, and are drawn once", async () => {
+test("while agy owes a reply's end, agy asks the person something, then says that end's first words and answers the prompt it held: those words are new, and are drawn once", async () => {
   const { world, lines } = await openTurn();
   try {
     await endedOwing(world, lines);
@@ -207,7 +202,7 @@ test("while ACP owes a reply's end, agy asks the person something, then says tha
   }
 });
 
-test("while ACP owes a reply's end, it sends that end's first words and agy asks the person something: those words are new, and are drawn once", async () => {
+test("while agy owes a reply's end, it streams that end's first words and agy asks the person something: those words are new, and are drawn once", async () => {
   const { world, lines } = await openTurn();
   try {
     await endedOwing(world, lines);
@@ -221,23 +216,23 @@ test("while ACP owes a reply's end, it sends that end's first words and agy asks
   }
 });
 
-test("while ACP owes a reply's end, a question asked for another session, which is refused, does not end the wait: the owed end is not drawn again", async () => {
+test("while agy owes a reply's end, a subagent asks leave for a call of its own: that says nothing of what agy said, so the owed end is not drawn again", async () => {
   const { world, lines } = await openTurn();
   try {
-    const end = await endedOwing(world, lines);
-    world.agy.emit({ ...ASK, params: { ...recordField(ASK, "params"), sessionId: "another-session" } });
-    await waitUntil(() => world.agy.replies.some((reply) => reply.id === ASK_ID), "the question refused");
+    await endedOwing(world, lines);
+    await askedAtRest(world, SUBAGENTS_ASK);
     for (const chunk of OWED_CHUNKS) {
       world.agy.emit(said(chunk));
     }
     await quiet(world);
-    expect(shownSince(world, end)).toEqual(NOTHING_SHOWN);
+    await answerHeld(world, "end_turn");
+    expect(timesDrawn(world, OWED_CHUNKS.join("").trim())).toBe(1);
   } finally {
     await closeTurn(world);
   }
 });
 
-test("ACP streams more than the reply the transcript then records: only what it streamed past the reply is what a later step is read against, so the reply's words recorded again in a step of agy's own are drawn again", async () => {
+test("agy streams more than the reply the transcript then records: only what it streamed past the reply is what a later step is read against, so the same words said again in a turn of agy's own are drawn again", async () => {
   const { world, lines } = await openTurn();
   try {
     world.agy.emit(said(" Also checked."));
@@ -247,9 +242,10 @@ test("ACP streams more than the reply the transcript then records: only what it 
     await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
     await answerHeld(world, "end_turn");
     const before = timesDrawn(world, STREAMED);
-    written(world, lines.reply(STREAMED));
+    await agyAtWork(world, "session")(...parseWakeupStepsFromChunk(lines.reply(STREAMED)));
     await quiet(world);
     expect(timesDrawn(world, STREAMED)).toBe(before + 1);
+    expect(sessionStates(world).at(-1)).toBe("idle");
   } finally {
     await closeTurn(world);
   }

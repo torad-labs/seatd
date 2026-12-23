@@ -5,6 +5,7 @@ import {
   runTranscriptWakeupScenario,
   taskEventsOf,
 } from "./_acp-backgrounding-scene.ts";
+import { agyAtWork } from "./_acp-driver-tells.ts";
 import {
   controlLine,
   createLineStream,
@@ -15,11 +16,14 @@ import {
   taskRowId,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
-test("Path A: streams agy transcript reactive wakeup turns into Desktop and tracks backgrounded commands", async () => {
+/** The step in which `agy` calls its command: the command's result, and so its task, is the next. */
+const CALL_STEP = 1235;
+
+test("a turn agy begins when its background command ends is drawn and kept, and the command's row follows it to its end", async () => {
   const { harness, resultsAfterStray } = await runTranscriptWakeupScenario();
   expect(resultsAfterStray).toBe(1);
   const rowId = taskRowId(harness.emitted, "agy-sess-1/task-1235");
@@ -80,12 +84,20 @@ test("a backgrounded command without a toolSummary keeps the card's own label", 
   ]);
 });
 
-/** A between-turn transcript whose fused planner projects one `run_command` card, then reports its task RUNNING. */
-async function transcriptPairingWorld(): Promise<SessionHarness> {
+interface MergingWorld {
+  readonly harness: SessionHarness;
+  readonly stdin: ReturnType<typeof createLineStream>;
+  readonly running: Promise<void>;
+  readonly works: ReturnType<typeof agyAtWork>;
+}
+
+/** `agy`, on its own once its turn ended, runs a command it words as `toolSummary`. */
+async function startMerging(toolSummary: string): Promise<MergingWorld> {
   const wakeup = createFakeWakeupPort();
+  const agy = createBackgroundingAgy();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy: createBackgroundingAgy(),
+    agy,
     wakeupWatch: wakeup.port,
   });
   const stdin = createLineStream();
@@ -93,8 +105,10 @@ async function transcriptPairingWorld(): Promise<SessionHarness> {
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Push and merge" } });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result") && !wakeup.isPaused());
-  wakeup.emit({
+  const works = agyAtWork({ agy, wakeup }, "session");
+  await works({
     kind: "planner",
+    stepIndex: CALL_STEP,
     thinking: "",
     content: "Merging now.",
     toolCalls: [
@@ -102,33 +116,36 @@ async function transcriptPairingWorld(): Promise<SessionHarness> {
         name: "run_command",
         input: wireObject([
           ["CommandLine", "gh pr merge 75 --merge"],
-          ["toolSummary", "Merging PR 75"],
+          ["toolSummary", toolSummary],
         ]),
       },
     ],
     usage: undefined,
   });
-  wakeup.emit({
-    kind: "tool_result",
-    status: "RUNNING",
-    content: "",
-    backgroundTaskId: "agy-sess-1/task-1236",
-    backgroundDescription: "gh pr merge 75 --merge",
-  });
-  wakeup.emit({
-    kind: "tool_result",
-    status: "RUNNING",
-    content: "",
-    backgroundTaskId: "agy-sess-1/task-1237",
-    backgroundDescription: undefined,
-  });
-  stdin.end();
-  await running;
-  return harness;
+  return { harness, stdin, running, works };
 }
 
-test("a transcript-backgrounded command inherits its paired card, or falls back to Background command", async () => {
-  const harness = await transcriptPairingWorld();
+/** The result `agy` writes at `stepIndex` for a call it sent to the background. */
+function backgroundedAt(stepIndex: number, words: string | undefined): WakeupTranscriptStep {
+  const taskId = `agy-sess-1/task-${stepIndex}`;
+  return {
+    kind: "tool_result",
+    stepIndex,
+    status: "RUNNING",
+    content: `Tool is running as a background task with task id: ${taskId}`,
+    backgroundTaskId: taskId,
+    backgroundDescription: words,
+  };
+}
+
+test("a command agy sends to the background on its own is named as its card is, or Background command with no card", async () => {
+  const { harness, stdin, running, works } = await startMerging("Merging PR 75");
+  await works(
+    backgroundedAt(CALL_STEP + 1, "gh pr merge 75 --merge"),
+    backgroundedAt(CALL_STEP + 2, undefined),
+  );
+  stdin.end();
+  await running;
   const byTask = (taskId: string): readonly JsonRecord[] =>
     taskEventsOf(harness.emitted, taskRowId(harness.emitted, taskId));
   expect(byTask("agy-sess-1/task-1236")).toEqual([
@@ -149,52 +166,17 @@ test("a transcript-backgrounded command inherits its paired card, or falls back 
   ]);
 });
 
-/** A between-turn transcript whose planner projects a schedule-worded card, before a RUNNING report. */
-async function schedulePairingWorld(options: {
-  readonly toolSummary: string;
-  readonly backgroundDescription: string;
-}): Promise<SessionHarness> {
-  const wakeup = createFakeWakeupPort();
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy: createBackgroundingAgy(),
-    wakeupWatch: wakeup.port,
-  });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Push and merge" } });
-  await waitUntil(() => harness.emitted.some((line) => line.type === "result") && !wakeup.isPaused());
-  wakeup.emit({
-    kind: "planner",
-    thinking: "",
-    content: "Merging now.",
-    toolCalls: [
-      {
-        name: "run_command",
-        input: wireObject([
-          ["CommandLine", "gh pr merge 75 --merge"],
-          ["toolSummary", options.toolSummary],
-        ]),
-      },
-    ],
-    usage: undefined,
-  });
-  wakeup.emit({
-    kind: "tool_result",
-    status: "RUNNING",
-    content: "",
-    backgroundTaskId: "agy-sess-1/task-1236",
-    backgroundDescription: options.backgroundDescription,
-  });
+/** `agy` sends its command to the background in `words`, and Desktop stops it. */
+async function stopInBackground(toolSummary: string, words: string): Promise<SessionHarness> {
+  const { harness, stdin, running, works } = await startMerging(toolSummary);
+  await works(backgroundedAt(CALL_STEP + 1, words));
   await waitUntil(() => harness.emitted.some((line) => line.subtype === "task_started"));
-  const rowId = taskRowId(harness.emitted, "agy-sess-1/task-1236");
   stdin.push(
     controlLine(
       "stop-1",
       wireObject([
         ["subtype", "stop_task"],
-        ["task_id", rowId],
+        ["task_id", taskRowId(harness.emitted, "agy-sess-1/task-1236")],
       ]),
     ),
   );
@@ -205,20 +187,14 @@ async function schedulePairingWorld(options: {
 }
 
 test("a backgrounding whose raw text is a schedule is asked to ask Gemini, never stopped", async () => {
-  const harness = await schedulePairingWorld({
-    toolSummary: "Unrelated words",
-    backgroundDescription: "Timer: check the staging build",
-  });
+  const harness = await stopInBackground("Unrelated words", "Timer: check the staging build");
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
     response: { subtype: "error", error: expect.stringContaining("Ask Gemini to stop schedule") },
   });
 });
 
 test("a schedule-worded card summary never reclassifies a witnessed local_bash task", async () => {
-  const harness = await schedulePairingWorld({
-    toolSummary: "Timer: nightly sweep",
-    backgroundDescription: "gh pr merge 75 --merge",
-  });
+  const harness = await stopInBackground("Timer: nightly sweep", "gh pr merge 75 --merge");
   expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
     response: {
       subtype: "error",

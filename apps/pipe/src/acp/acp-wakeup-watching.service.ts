@@ -3,9 +3,9 @@ import { observePromptRead } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteJoinedRead, noteSteerRead } from "./acp-steer-read.service.ts";
 import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
-import { releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
+import { releaseOwedReply } from "./acp-wakeup-lines.service.ts";
 import {
-  clearAcpIdleTimer,
+  clearIdleTimer,
   clearRecentTurnDedup,
   clearReplySettleTimer,
   closeSelfTurn,
@@ -21,7 +21,7 @@ import {
  * rows is told with the conversation and connection it was read for (`observeStepRead`).
  */
 
-/** The connection each coordinator's transcript is watched for, by its own name (`AcpConnection.generation`). */
+/** The connection each coordinator's transcript is watched for, by its own name (`AgyConnection.generation`). */
 const watchedGenerations = new WeakMap<WakeupState, string | undefined>();
 
 /** The `agy` connection each coordinator's transcript is watched for. */
@@ -41,14 +41,14 @@ function watchConversation(
     state.session.steer.isAgyWatched = false;
   }
   watchedConnections.set(state, live.connection);
-  if (state.watchedConversation !== live.acpSessionId) {
+  if (state.watchedConversation !== live.agySessionId) {
     // Counted against the old conversation's steps, every early step of this one would look already seen.
     state.lastSeenStepIndex = undefined;
-    state.watchedConversation = live.acpSessionId;
+    state.watchedConversation = live.agySessionId;
     state.session.steer.isAgyWatched = false;
   }
   watchedGenerations.set(state, live.connection.generation);
-  state.watcher = state.session.deps.wakeupWatch?.watch({ agySessionId: live.acpSessionId, onStep });
+  state.watcher = state.session.deps.wakeupWatch?.watch({ agySessionId: live.agySessionId, onStep });
 }
 
 /** True for a step the watcher has delivered before, which a replaced or rewritten transcript makes it read again. */
@@ -76,10 +76,11 @@ async function resumeWatcher(state: WakeupState): Promise<void> {
 /** Closes any active unsolicited self-turn and stops the wakeup watcher and timers when `agy` dies. */
 function detachLiveWakeup(state: WakeupState): void {
   clearReplySettleTimer(state);
-  clearAcpIdleTimer(state);
+  clearIdleTimer(state);
   clearRecentTurnDedup(state);
   state.pendingPostTurnEvents.length = 0;
-  // What was withheld as the start of a reply ACP owed is the last `agy` said: it is shown, in a turn that ends here.
+  // What was withheld as the start of a reply the driver owed is the last `agy` said: it is shown, in a turn that
+  // ends here.
   releaseOwedReply(state);
   closeSelfTurn(state, "end_turn", { shouldKick: false });
   state.watcher?.stop();
@@ -119,9 +120,9 @@ function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string
   noteJoinedRead(state.session, seen?.joined ?? []);
   if (
     readPrompt !== undefined &&
-    state.selfTurnSource === "acp" &&
-    state.openAcpTools.size > 0 &&
-    state.acpTurnText.length === 0
+    state.selfTurnSource === "driver" &&
+    state.openOwnTools.size > 0 &&
+    state.ownTurnText.length === 0
   ) {
     state.hasReadBeforeOwnText = true;
   }

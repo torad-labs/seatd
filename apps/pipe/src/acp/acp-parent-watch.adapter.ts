@@ -3,7 +3,7 @@ import type { JsonRecord } from "./acp.types.ts";
 import { type LauncherIdentity, launcherLifeOf } from "./acp-launcher-identity.policy.ts";
 
 /*
- * Notices that the launcher that started a `seatd-pipe --acp` translator is gone (`acp-process.adapter.ts`). A
+ * Notices that the launcher that started a `seatd-pipe --agy` translator is gone (`acp-process.adapter.ts`). A
  * translator behind the launcher has nobody to write to once the launcher dies: Desktop reads the launcher, not the
  * translator. Its input ending is not that news, since input also ends when a session is simply over and its turns
  * are left to finish.

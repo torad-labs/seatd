@@ -19,7 +19,6 @@ import {
   onRead,
 } from "./_acp-session-flow-delivery.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import { isLateSteerFinishOf } from "./_acp-session-model-late-conditions.ts";
 import { outcomeViolations, type Turn, turnAtDesktop } from "./_acp-session-outcome-checks.ts";
 import { createStopLedger } from "./_acp-session-stop-checks.ts";
 import { textViolations, utteranceOf } from "./_acp-session-text-checks.ts";
@@ -49,17 +48,15 @@ import type { JsonRecord } from "./acp.types.ts";
  * - each turn's result says whether its messages were done (`_acp-session-outcome-checks.ts`);
  * - each text chunk `agy` streams reaches Desktop once, in the order `agy` said them (`_acp-session-text-checks.ts`).
  * Two restate the translator because Desktop's contract and the recorded session say nothing either way:
- * - a message reaches `agy` again only after `agy` refused or lost its prompt (`retireSteer`,
- *   `reviveAndResendPrompt`), or was stopped before its transcript showed it read the message, which `agy` then keeps
- *   unread and which is the next turn (`settleSteersAtTurnEnd`), or exited holding it unread: any other resend has
- *   `agy` run it twice;
+ * - a message reaches `agy` again only after `agy` failed or lost its prompt (`retireSteer`,
+ *   `reviveAndResendPrompt`), or was stopped before its transcript showed it read the message, which is then the next
+ *   turn (`settleSteersAtTurnEnd`), or exited holding it unread: any other resend has `agy` run it twice;
  * - a Desktop turn is closed by one `result` naming the message that opened it (`user_message_uuid`), however many
  *   messages were steered into and consumed by it. Installed Desktop treats each `result` as its turn boundary (it
  *   clears pending steer state there) and reads `user_message_uuid` as the message the result answers; its result
  *   reader also recognizes an optional `user_message_uuids` list, which this translator never emits and no repository
- *   fixture exercises. The recorded session never sends a message mid-turn. A refused steer can be requeued and run
- *   after the turn; one covered by a Stop before `agy` consumed it gets its own stopped/error result outside the turn
- *   (`stopRefusedSteer`), which `isStoppedAnswer` allows; a steered message consumed by the turn is shown inside it
+ *   fixture exercises. The recorded session never sends a message mid-turn. One a failed turn left unread can be
+ *   requeued and run after the turn; a steered message consumed by the turn is shown inside it
  *   (`showSteered`) and has no result of its own. Results naming no message (a turn `agy` began itself) return from
  *   `onResult` unchecked.
  */
@@ -150,14 +147,13 @@ function onReported(state: FlowState, uuid: string): void {
 function onResult(
   state: FlowState,
   result: { readonly uuid: string | null; readonly isError: boolean; readonly isStopped: boolean },
-  isLateFinish: boolean,
 ): void {
   const { uuid, isError, isStopped } = result;
   if (uuid === null) {
     return;
   }
   const { open } = state;
-  if (open !== undefined && (open.opener === uuid || isLateFinish)) {
+  if (open !== undefined && open.opener === uuid) {
     checkAnswered(state, open);
     const endings = new Map(open.prompts.map(({ prompt }) => [prompt, state.endings.get(prompt)]));
     open.closed = { isError, endings };
@@ -184,14 +180,14 @@ function onResult(
   });
 }
 
-function onFrame(state: FlowState, line: JsonRecord, trace: Trace, at: number): void {
+function onFrame(state: FlowState, line: JsonRecord): void {
   const utterance = utteranceOf(line);
   // agy's answer can give a turn back before the translator draws what agy asked ahead of it: that is the turn's too.
   const turn = turnAtDesktop(state.turns);
   if (utterance === true) {
     state.utteranceTurn = turn;
   }
-  if (isAgentWorkFrame(line, state.lastUpdateKind)) {
+  if (isAgentWorkFrame(line)) {
     if ((line.type === "assistant" || line.type === "stream_event") && state.utteranceTurn !== undefined) {
       state.utteranceTurn.hasShownWork = true;
     } else if (turn !== undefined) {
@@ -201,7 +197,6 @@ function onFrame(state: FlowState, line: JsonRecord, trace: Trace, at: number): 
   if (line.type === "assistant") {
     state.utteranceTurn = undefined;
   }
-  state.lastUpdateKind = undefined;
   const echoed = echoedOf(line);
   if (echoed !== undefined) {
     state.presented.add(echoed);
@@ -212,14 +207,11 @@ function onFrame(state: FlowState, line: JsonRecord, trace: Trace, at: number): 
   }
   const result = resultOf(line);
   if (result !== undefined) {
-    // The checker split the retry from the preceding Desktop turn. Only that turn's opener can
-    // finish it; an intervening result with no message UUID never opened or closed a Desktop turn.
-    const isLate = state.turns.at(-2)?.opener === result.uuid && isLateSteerFinishOf(trace, at, state.open);
-    onResult(state, result, isLate);
+    onResult(state, result);
   }
 }
 
-function onEvent(state: FlowState, event: TraceEvent, trace: Trace, at: number): void {
+function onEvent(state: FlowState, event: TraceEvent): void {
   state.startFailures = state.countStartFailures(event);
   state.stops.note(event, {
     opener: state.open?.opener,
@@ -228,11 +220,6 @@ function onEvent(state: FlowState, event: TraceEvent, trace: Trace, at: number):
       state.sent.filter((sent) => state.prompts.has(sent) && isResendable(state, sent)),
     presented: (): ReadonlySet<string> => state.presented,
   });
-  if (event.kind === "update") {
-    state.lastUpdateKind = event.update;
-  } else if (event.kind !== "frame") {
-    state.lastUpdateKind = undefined;
-  }
   if (event.kind === "user") {
     state.sent.push(event.uuid);
     state.failuresAtSend.set(event.uuid, state.startFailures);
@@ -250,7 +237,7 @@ function onEvent(state: FlowState, event: TraceEvent, trace: Trace, at: number):
   } else if (event.kind === "prompt_end") {
     onPromptEnd(state, event);
   } else if (event.kind === "frame") {
-    onFrame(state, event.line, trace, at);
+    onFrame(state, event.line);
   }
   noteLetGo(state);
 }
@@ -262,7 +249,6 @@ function endViolations(state: FlowState): readonly Violation[] {
       turns: state.turns,
       told,
       read: state.read,
-      readLater: state.readLater,
       unwatched: state.unwatched,
     }),
   ];
@@ -277,7 +263,7 @@ function endViolations(state: FlowState): readonly Violation[] {
   for (const message of [...state.letGo].filter((held) => !told.has(held))) {
     found.push({
       invariant: "a message agy let go of unread is given to agy again",
-      subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+      subject: "a message agy let go of unread, never given to it again",
       about: message,
     });
   }
@@ -298,7 +284,6 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     withdrawn: new Set(),
     prompts: new Map(),
     endings: new Map(),
-    atDoor: new Set(),
     reported: new Set(),
     failuresAtSend: new Map(),
     startFailures: 0,
@@ -309,7 +294,6 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     letGo: new Set(),
     read: new Set(),
     readPrompts: new Set(),
-    readLater: new Set(),
     presented: new Set(),
     watched: new Set(),
     unwatched: new Set(),
@@ -318,14 +302,13 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     gone: new Set(),
     lost: new Set(),
     stoppedUpTo: new Map(),
-    lastUpdateKind: undefined,
     open: undefined,
     utteranceTurn: undefined,
     stops: createStopLedger(),
     found: [],
   };
-  for (const [at, event] of trace.entries()) {
-    onEvent(state, event, trace, at);
+  for (const event of trace) {
+    onEvent(state, event);
   }
   const found = [...state.found, ...state.stops.found, ...textViolations(trace), ...endTurnViolations(trace)];
   if (options.isEnd) {

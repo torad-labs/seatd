@@ -10,7 +10,7 @@ import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
  * its task's row is named by the call and stopped through it. The turn's end does not depend on any of this: `agy`
  * ends it with its reply (`acp-turn-end.service.ts`).
  *
- * `agy`'s transcript names the task, never the call, and can say a command went to the background before the ACP
+ * `agy`'s transcript names the task, never the call, and can say a command went to the background before the
  * `tool_call` announces it, while another command of its step is the one open. So a result settles a call only when
  * its task is known to be of it: the call the launch witness names, settled as that call is announced, or the one
  * command open once every call the transcript says the turn made is announced. Any other task is tied to no call.

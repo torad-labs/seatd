@@ -214,7 +214,7 @@ test("a place whose banked approval Desktop no longer honours gets a fresh card 
     started.stdin.push(
       reply(requests(started.emitted, "can_use_tool")[0], { behavior: "allow", updatedInput: INPUT }),
     );
-    await waitUntil(() => started.acpAnswer() !== undefined);
+    await waitUntil(() => started.driverAnswer() !== undefined);
     const calling = started.call();
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
     expect(callMetaOf(requests(started.emitted, "mcp_message")[0])).toEqual({

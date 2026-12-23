@@ -1,4 +1,4 @@
-/** Pure error formatting and errno classification helpers for the ACP bridge. */
+/** Pure error formatting and errno classification helpers for the bridge. */
 
 const EXPECTED_FS_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM", "ELOOP"]);
 

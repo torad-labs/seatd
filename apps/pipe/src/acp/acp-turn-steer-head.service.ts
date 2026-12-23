@@ -26,24 +26,24 @@ function holdsLaterMessages(action: Extract<QueuedAction, { readonly kind: "cont
 }
 
 /**
- * The first queued message that may join the running turn now, if any: none past one that may not, keeping the
+ * The first queued message that may join the running turn now, if any: none once `agy` answered the turn's prompts,
+ * which it answers together, so one it failed unread opens the next turn; none past one that may not, keeping the
  * order Desktop sent them in, nor past one a Stop reached (`acp-stop-unsent.service.ts`), whose result comes first,
  * nor past a request that keeps its order with the messages after it.
  */
-function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserAction | undefined {
+function steerableHead(state: AcpSessionState): QueuedUserAction | undefined {
   const canSteer =
     state.deps.canSteerTurns === true &&
     state.isTurnRunning &&
     !state.isClosed &&
     state.pendingPermissions.size === 0 &&
-    !state.steer.isOpenerRefused &&
-    state.steer.activePrompt !== undefined &&
+    state.steer.activePrompt?.isAnswered === false &&
     state.steer.replied !== undefined;
   if (!canSteer) {
     return undefined;
   }
   for (const action of state.queuedActions) {
-    const verdict = steerVerdictOf(state, action, isFreshOnly);
+    const verdict = steerVerdictOf(state, action);
     if (verdict === "steer" && action.kind === "user") {
       return action;
     }
@@ -55,42 +55,22 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
 }
 
 /**
- * Whether `action` is a steer `agy` refused in the running turn, which is tried again only once a step of that turn
- * ends or a question in it is answered. One refused in an earlier turn is a message like any other in this one, so it
- * joins it in its place, and never holds a message sent after it out of a turn that message can join.
- */
-function isRefusedInThisTurn(
-  state: AcpSessionState,
-  action: Extract<QueuedAction, { readonly kind: "user" }>,
-): boolean {
-  return action.steerOrder !== undefined && action.steerOrder > (state.promptStop?.steersFrom ?? 0);
-}
-
-/**
  * What a queued action means for steering the messages from it on: `steer` it now, `hold` it and everything after
- * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, one `agy` already
- * holds, or one whose hooks have not admitted it yet).
+ * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, one waiting to be given
+ * again, or one whose hooks have not admitted it yet).
  */
-function steerVerdictOf(
-  state: AcpSessionState,
-  action: QueuedAction,
-  isFreshOnly: boolean,
-): "steer" | "hold" | "pass" {
+function steerVerdictOf(state: AcpSessionState, action: QueuedAction): "steer" | "hold" | "pass" {
   if (action.kind === "control") {
     if (holdsLaterMessages(action)) {
       return "hold";
     }
     return "pass";
   }
-  // One `agy` kept unread at a Stop reaches it with the turn's prompt; it waits for that read, or its own turn.
-  if (state.cancellingMessageUuids.has(action.uuid) || action.isHeldByAgy === true) {
+  // One `agy` was given before and had not read opens or joins the next turn (`takeHeldBehind`).
+  if (state.cancellingMessageUuids.has(action.uuid) || action.isGivenAgain === true) {
     return "pass";
   }
-  const isIneligible =
-    !isSteerablePriority(action.line) ||
-    (isFreshOnly && isRefusedInThisTurn(state, action)) ||
-    state.stoppedMessages?.has(action.uuid) === true;
-  if (isIneligible) {
+  if (!isSteerablePriority(action.line) || state.stoppedMessages?.has(action.uuid) === true) {
     return "hold";
   }
   if (isHeldByHooks(state.hookState, action.line)) {

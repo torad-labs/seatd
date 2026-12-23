@@ -1,22 +1,14 @@
 import { hostFolderLease } from "../composition/platform.ts";
 import type { createLineStream } from "./_acp-fake.ts";
+import { agyLogIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { type End, endEach, own, ownFolder } from "./_acp-owned-processes.ts";
-import {
-  ACK_ID,
-  ACK_METHOD,
-  argvOf,
-  CRASH_METHOD,
-  realLauncher,
-  SAY_METHOD,
-  type StartKind,
-  TURN_OVER_METHOD,
-  writeAgent,
-} from "./_acp-ownership-agent.ts";
+import { argvOf, realLauncher, type StartKind } from "./_acp-ownership-agent.ts";
 import { type Desk, deskOver, type StageTranslator } from "./_acp-ownership-desk.ts";
 import type { LauncherHost } from "./_acp-ownership-launcher.ts";
 import { type WatchedLease, watchedLease } from "./_acp-ownership-leases.ts";
-import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
-import type { AcpConnection, JsonRecord } from "./acp.types.ts";
+import type { SceneConnection } from "./_acp-reconnect-connections.ts";
+import { newestAgyIn, runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import type { AgyNews } from "./acp.types.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { provenanceOf } from "./acp-carried-launches.policy.ts";
@@ -66,21 +58,16 @@ interface Stage {
    * no take has come to; nothing comes back where the host has no lease.
    */
   gate(dir: string, at: { readonly nth: number; change(): void }): (() => void) | undefined;
-  /**
-   * The agent most recently started says `update`, a line of its own with no request to answer. What comes back
-   * tells whether the translator has taken the line in: it has answered what the agent asked right after it.
-   */
-  agentSays(update: JsonRecord): Promise<() => Promise<boolean>>;
-  /** The agent most recently started ends the turn it holds open by itself, over whatever call is still open. */
-  endTurn(): void;
-  /** How many prompts the stage's agents have taken. */
-  prompts(): Promise<number>;
-  /** The processes the stage's agents said they are, in the order they started. */
-  agentPids(): Promise<readonly number[]>;
-  /** The agent most recently started dies, as `agy` does when it crashes. */
-  crashAgent(): void;
-  /** How many agents the stage's sessions have started. */
-  agents(): number;
+  /** The `agy` most recently started tells `news`. What comes back says whether the session has taken it in. */
+  agySays(news: AgyNews): () => boolean;
+  /** The `agy` most recently started ends the turn it holds open by itself, over whatever call is still open. */
+  endTurn(): Promise<void>;
+  /** How many messages the stage's `agy`s were given. */
+  messagesGiven(): Promise<number>;
+  /** The processes the stage's `agy`s were, in the order they started. */
+  agyPids(): Promise<readonly number[]>;
+  /** The `agy` most recently started dies, as it does when it crashes. */
+  crashAgy(): void;
   /** What the host answers for the launcher, on a stage whose sessions watch it; none on one whose do not. */
   launcherHost(): LauncherHost | undefined;
 }
@@ -91,7 +78,7 @@ interface Made {
   readonly env: Readonly<Record<string, string>>;
   readonly inputs: ReturnType<typeof createLineStream>[];
   readonly sessions: Promise<unknown>[];
-  readonly connections: AcpConnection[];
+  readonly connections: SceneConnection[];
   readonly translators: StageTranslator[];
   /** The pid space and the boot the stage's translators read; the host's own unless a test says. */
   readonly origin: FolderOrigin | undefined;
@@ -101,7 +88,6 @@ interface Made {
   host: LauncherHost | undefined;
   readonly watches: (() => void)[];
   ids: number;
-  said: number;
   isOver: boolean;
 }
 
@@ -132,51 +118,16 @@ function translatorFrom(made: Made, argv: readonly string[]): StageTranslator {
   return { witnesses, session, asked, lines };
 }
 
-/** How many prompts the agents of the stage at `root` have noted. */
-async function promptsTaken(root: string): Promise<number> {
-  const taken = Bun.file(`${root}/prompts`);
-  if (await taken.exists()) {
-    return taken.size;
-  }
-  return 0;
-}
-
-/** The processes the agents of the stage at `root` said they are. */
-async function agentsSaid(root: string): Promise<readonly number[]> {
-  const said = Bun.file(`${root}/agents`);
-  if (!(await said.exists())) {
-    return [];
-  }
-  return (await said.text())
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map(Number);
-}
-
-/** The agent of `connection` says `update` and then asks what the translator refuses; whether that was refused yet. */
-async function saidBy(
-  made: Made,
-  connection: AcpConnection,
-  update: JsonRecord,
-): Promise<() => Promise<boolean>> {
-  made.said += 1;
-  const { said } = made;
-  const asked = JSON.stringify({ jsonrpc: "2.0", id: `${ACK_ID}${said}`, method: ACK_METHOD });
-  await Bun.write(`${made.root}/say.${said}`, `${JSON.stringify(update)}\n${asked}\n`);
-  connection.notify(SAY_METHOD, { say: said });
-  return (): Promise<boolean> => Bun.file(`${made.root}/ack.${said}`).exists();
-}
-
 function stageOver(made: Made, launcher: LauncherIdentity, started: End[]): Stage {
   const letGo = (): void => {
     for (const translator of made.translators) {
       translator.witnesses.closeAll();
     }
   };
-  const newest = (): AcpConnection => {
+  const newest = (): SceneConnection => {
     const connection = made.connections.at(-1);
     if (connection === undefined) {
-      throw new Error("no agent was started");
+      throw new Error("no agy was started");
     }
     return connection;
   };
@@ -191,7 +142,6 @@ function stageOver(made: Made, launcher: LauncherIdentity, started: End[]): Stag
     },
     gate: (dir: string, at: { readonly nth: number; change(): void }): (() => void) | undefined =>
       made.leases?.gate(dir, at),
-    agents: (): number => made.connections.length,
     launcherHost: (): LauncherHost | undefined => made.host,
     argvOf: (kind: StartKind, ids: { readonly session: string; readonly earlier: string }) =>
       argvOf(launcher, { kind, ...ids }),
@@ -214,15 +164,20 @@ function stageOver(made: Made, launcher: LauncherIdentity, started: End[]): Stag
       }
     },
     deskOn: (translator: StageTranslator): Promise<Desk> => deskOver(made, translator),
-    agentSays: (update: JsonRecord): Promise<() => Promise<boolean>> => saidBy(made, newest(), update),
-    endTurn: (): void => {
-      newest().notify(TURN_OVER_METHOD, {});
+    agySays: (news: AgyNews): (() => boolean) => {
+      const { says, isHeard } = newest();
+      says(news);
+      return isHeard;
     },
-    prompts: (): Promise<number> => promptsTaken(made.root),
-    agentPids: (): Promise<readonly number[]> => agentsSaid(made.root),
-    crashAgent: (): void => {
-      newest().post(CRASH_METHOD, {});
+    endTurn: async (): Promise<void> => {
+      await (await newestAgyIn(made.root)).cue({ cue: "endTurn" });
     },
+    messagesGiven: async (): Promise<number> => (await messagesGivenIn(made.root)).length,
+    agyPids: async (): Promise<readonly number[]> =>
+      (await agyLogIn(made.root))
+        .filter((entry) => entry.event === "started")
+        .map((entry) => Number(entry.pid)),
+    crashAgy: (): void => newest().connection.kill?.(),
   };
 }
 
@@ -256,7 +211,6 @@ async function onStage(
     host: undefined,
     watches: [],
     ids: 0,
-    said: 0,
     isOver: false,
   };
   const endFolder = ownFolder(root);
@@ -272,8 +226,8 @@ async function onStage(
     for (const stop of made.watches) {
       stop();
     }
-    // A turn left open ends with its agent, which ends the session's wait on it.
-    for (const connection of made.connections) {
+    // A turn left open ends with its `agy`, which ends the session's wait on it.
+    for (const { connection } of made.connections) {
       connection.close();
     }
     for (const input of made.inputs) {
@@ -281,7 +235,7 @@ async function onStage(
     }
   });
   try {
-    await writeAgent(root);
+    await Bun.$`mkdir -p ${root}/project`.quiet();
     const launcher = realLauncher(started);
     if (isLauncherWatched) {
       made.host = { launcher, unanswered: 0, isReplaced: false, reads: 0 };

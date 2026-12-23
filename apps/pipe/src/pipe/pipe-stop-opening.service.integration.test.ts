@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, createLineStream, createSessionHarness, ROSTER_RESULT } from "../acp/_acp-fake.ts";
+import { createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "../acp/_acp-fake-connection.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseJsonRecordLine, stringField } from "../acp/acp-json.policy.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
@@ -9,15 +10,15 @@ import { childInput } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
 
 /*
- * Stop pressed while `agy` is still opening (#119), through the launcher with the real ACP translator and an `agy`
- * whose open is held: what the person sent before the Stop is never given to `agy` and has one result saying it was
- * stopped, as a stopped turn says it (stop reason `cancelled`); what they send after it runs once `agy` has opened, its
- * result after the stopped ones'; and a change of settings sent before the Stop is still made of the `agy` that opens.
- * Two cases hold it: the Stop alone, with nothing sent after it, where `agy` is never given anything and nothing more
- * is said once the stopped result is; and one journey of two messages and an effort, the Stop, then a message, in the
- * order a person does them. The single behaviours in between (two messages, a message after the Stop, an effort) are
- * regressions of the generated session model (`_acp-session-model-regressions.ts`), which the launcher adds nothing to
- * while no switch or clear is held.
+ * Stop pressed while `agy` is still opening (#119), through the launcher with the real `agy` translator and an
+ * `agy` whose open is held: what the person sent before the Stop is never given to `agy` and has one result saying it
+ * was stopped, as a stopped turn says it (stop reason `cancelled`); what they send after it runs once `agy` has
+ * opened, its result after the stopped ones'; and a change of settings sent before the Stop is still made of the
+ * `agy` that opens. Two cases hold it: the Stop alone, with nothing sent after it, where `agy` is never given
+ * anything and nothing more is said once the stopped result is; and one journey of two messages and an effort, the
+ * Stop, then a message, in the order a person does them. The single behaviours in between (two messages, a message
+ * after the Stop, an effort) are regressions of the generated session model (`_acp-session-model-regressions.ts`),
+ * which the launcher adds nothing to while no switch or clear is held.
  */
 
 const EFFORT =
@@ -47,16 +48,16 @@ function translatorOn(scene: Scene): Opening {
   const prompts: string[] = [];
   const settings: JsonRecord[] = [];
   const agy = createFakeAgy(async (method, params) => {
-    if (method === "session/new") {
+    if (method === "open") {
       asked.resolve();
       await allowed.promise;
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts.push(JSON.stringify(params.prompt));
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
-    if (method === "session/set_config_option") {
+    if (method === "configure") {
       settings.push(params);
     }
     return { kind: "result", result: {} };
@@ -193,9 +194,7 @@ test("a person's journey while agy opens: two messages and an effort, a Stop, a 
         { uuid: "second", isError: false, stopReason: "end_turn" },
       ]);
       // The effort sent before the Stop is made of the agy that opens, and answered once as done.
-      expect(agy.settings).toContainEqual(
-        expect.objectContaining({ configId: "thought_level", value: "medium" }),
-      );
+      expect(agy.settings).toEqual([{ effort: "medium" }]);
       const answers = scene.seen().filter((line) => line.includes('"request_id":"effort"'));
       expect(answers.map((line) => parseJsonRecordLine(line))).toEqual([
         expect.objectContaining({ response: expect.objectContaining({ subtype: "success" }) }),

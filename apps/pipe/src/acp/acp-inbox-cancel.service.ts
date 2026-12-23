@@ -1,9 +1,9 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { type PromptRead, withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
+import { type PromptRead, withRead } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
@@ -11,27 +11,7 @@ import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import { isNativeEndTurn } from "./acp-turn-end.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
-// JSON-RPC method dispatch/parameter rejection attests the prompt never ran.
-const METHOD_NOT_FOUND = -32_601;
-const INVALID_PARAMS = -32_602;
-/**
- * How `agy` ends its refusal of a prompt it turns away at the door, because the running prompt waits for a permission
- * or question answer or is being stopped: its own word that it does not have the prompt. Seen live from agy 1.5.17
- * for a prompt it was stopping, behind "Can't add this prompt to session …:", and held in its binary for an open
- * permission. The code sent with it is -32603, that of any internal error, so only the words tell.
- */
-const SEND_AGAIN = "then send this prompt again";
 const DEFAULT_READ_SETTLE_MS = 1000;
-
-/** True when `agy`'s answer says it never took the prompt, which is the only thing that lets it be given again. */
-function isPromptNotAdmitted(answer: AcpAnswer): boolean {
-  return (
-    answer.kind === "refused" &&
-    (answer.code === METHOD_NOT_FOUND ||
-      answer.code === INVALID_PARAMS ||
-      answer.message.includes(SEND_AGAIN))
-  );
-}
 
 function isInboxEntry(entry: QueuedUserAction): boolean {
   return entry.line.seatdInbox === true && entry.peerDelivery === undefined;
@@ -164,19 +144,6 @@ function confirmInboxPrompt(state: AcpSessionState, uuid: string): void {
   }
 }
 
-/** `agy` is being given this prompt: the text its read will hold is kept until that read is seen. */
-function notePromptSent(
-  state: AcpSessionState,
-  uuid: string,
-  prompt: readonly JsonRecord[],
-  joined: readonly string[] = [],
-): void {
-  state.steer.reads = withPromptSent(state.steer.reads, uuid, prompt, {
-    joined,
-    isPlanMode: state.permissionMode === "plan",
-  });
-}
-
 /**
  * `agy`'s transcript shows a read: the uuid of the prompt it is the read of, when it is exactly one prompt's, and the
  * messages given with it in that prompt. A seatd message read is taken from here on, whatever its request does later:
@@ -188,7 +155,6 @@ function observePromptRead(
 ): Omit<PromptRead, "reads"> {
   const seen = withRead(state.steer.reads, step, {
     isPlanMode: state.permissionMode === "plan",
-    lost: state.steer.lostCopies,
   });
   state.steer.reads = seen.reads;
   if (seen.read !== undefined) {
@@ -204,7 +170,11 @@ function observePromptRead(
  * about a tenth of a second after its prompt is sent), so the transcript is looked at only once that time has
  * passed. An `agy` that is gone writes no more, and is looked at as it is.
  */
-async function readSettled(state: AcpSessionState, answer: AcpAnswer, until?: Promise<void>): Promise<void> {
+async function readSettled(
+  state: AcpSessionState,
+  answer: AgentAnswer,
+  until?: Promise<void>,
+): Promise<void> {
   if (answer.kind !== "ended" && !state.isClosed && state.pendingDeadConnection === undefined) {
     const wait = waitOnTimer(timerOf(state.deps), state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
     try {
@@ -221,52 +191,29 @@ async function readSettled(state: AcpSessionState, answer: AcpAnswer, until?: Pr
 }
 
 /** The request's answer decides a message no read has settled, or already had. */
-function finishInboxPrompt(
-  state: AcpSessionState,
-  pending: InboxPrompt,
-  outcome: { readonly live: LiveSession; readonly isRejected: boolean },
-): void {
+function finishInboxPrompt(state: AcpSessionState, pending: InboxPrompt, live: LiveSession): void {
   if (!stillAdmitted(state, pending)) {
     return;
   }
   state.steer.inboxPrompts.delete(pending.uuid);
-  if (outcome.isRejected) {
-    if (pending.cancels.length > 0) {
-      trackImmediate(
-        state,
-        replyInboxWithdrawal(state, { live: outcome.live, uuid: pending.uuid, requests: pending.cancels }),
-      );
-      return;
-    }
-    state.interaction.settleInput(pending.uuid, { status: "dropped", reason: "refused by agy" });
-    recordInboxOutcome(outcome.live, pending.uuid, "inbox_rejected");
-    return;
-  }
-  recordInboxOutcome(outcome.live, pending.uuid, "inbox_unconfirmed");
+  recordInboxOutcome(live, pending.uuid, "inbox_unconfirmed");
   for (const requestId of pending.cancels) {
     state.deps.writeLine(controlOk(requestId, { cancelled: false }));
   }
 }
 
-/**
- * A refusal settles the opener immediately, even if another prompt keeps the turn open.
- * Native finishes are handoffs: notePromptAnswer and the final poll decide them together with steers.
- */
+/** Native finishes are handoffs: notePromptAnswer and the final poll decide them together with steers. */
 function watchInboxResult(
   state: AcpSessionState,
   pending: InboxPrompt,
-  request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
+  request: { readonly live: LiveSession; readonly answered: Promise<AgentAnswer> },
 ): void {
-  const settle = (answer: AcpAnswer): void => {
+  const settle = (answer: AgentAnswer): void => {
     if (!stillAdmitted(state, pending) || isNativeEndTurn(answer)) {
       return;
     }
-    if (isPromptNotAdmitted(answer)) {
-      finishInboxPrompt(state, pending, { live: request.live, isRejected: true });
-      return;
-    }
     const reading = readSettled(state, answer).then(() => {
-      finishInboxPrompt(state, pending, { live: request.live, isRejected: false });
+      finishInboxPrompt(state, pending, request.live);
     });
     // A stopped opener may still be read after Desktop gets its result.
     pending.settling = reading;
@@ -283,8 +230,6 @@ export {
   confirmInboxPrompt,
   finishInboxPrompt,
   isInboxEntry,
-  isPromptNotAdmitted,
-  notePromptSent,
   observePromptRead,
   persistInboxDrop,
   readSettled,

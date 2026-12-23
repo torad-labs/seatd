@@ -8,17 +8,23 @@ import { runQuietModel } from "./_acp-session-quiet-model.ts";
  * any order, keeps every invariant that model checks.
  */
 
-/** The shortest time, across every capture, from ACP's last chunk of a reply to its step read from the transcript. */
+/**
+ * The shortest time, across every capture, from the driver's last chunk of a reply to its step read from the
+ * transcript.
+ */
 const LEAST_LAG_MS = 83;
 
 function isReplyStep(line: CaptureLine): boolean {
   return line.channel === "transcript" && line.kind === "PLANNER_RESPONSE" && line.text !== undefined;
 }
 
-/** How long after ACP streamed the whole of `step`'s text the step was read; not a number if ACP never did. */
+/**
+ * How long after the driver streamed the whole of `step`'s text the step was read; not a number if the driver never
+ * did.
+ */
 function lagOf(capture: readonly CaptureLine[], step: CaptureLine): number {
   const chunks = capture.filter(
-    (line) => line.channel === "acp" && line.kind === "agent_message_chunk" && line.at <= step.at,
+    (line) => line.channel === "driver" && line.kind === "agent_message_chunk" && line.at <= step.at,
   );
   let streamed = "";
   let lag = Number.NaN;
@@ -35,9 +41,11 @@ function lagsOf(capture: readonly CaptureLine[]): readonly number[] {
   return capture.filter(isReplyStep).map((step) => lagOf(capture, step));
 }
 
-test("in the capture, ACP streamed each reply whole before its step was read, never sooner than the shortest lag seen, and streamed no text twice", () => {
+test("in the capture, the driver streamed each reply whole before its step was read, never sooner than the shortest lag seen, and streamed no text twice", () => {
   const lags = lagsOf(AGY_CAPTURE);
-  const chunks = AGY_CAPTURE.filter((line) => line.channel === "acp" && line.kind === "agent_message_chunk");
+  const chunks = AGY_CAPTURE.filter(
+    (line) => line.channel === "driver" && line.kind === "agent_message_chunk",
+  );
   const steps = AGY_CAPTURE.filter(isReplyStep);
 
   expect(lags).toEqual([LEAST_LAG_MS, expect.any(Number)]);

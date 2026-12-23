@@ -31,15 +31,13 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * The tenth (seeds 2048233306, 875441550, -2110606834 and -1943763133): Send now on a message behind a mode change,
  * while the message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it
  * stops the turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and
- * 1639332840): `agy` refused a turn's opening message after a steer was sent, which the session then dropped (#89),
- * and the checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was
- * called wrong; the message now waits for the card that made `agy` refuse it. The twelfth (seed 2076434425): that
+ * 1639332840): a message waits for the open card, and Send now on it tells what happened. The twelfth (seed 2076434425): that
  * stop was made as the taken message's turn started, `agy` was then lost
  * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
  * turn was open; on main that stop was not made at all (seed 1737689556, the same with no effort chosen). The thirteenth (seed 638058072): `too_late` on a turn's opening message `agy` refused, pressed while
  * `agy` was opened again to be given it as that turn, was right, and the checker took the message as waiting. The
- * fourteenth (seed 1859081042): the message on its way as Send now was pressed, given while `agy` asked, was refused at
- * the door and answered as failed, which the checker took for work that went ahead of the moved message. The
+ * fourteenth (seed 1859081042): the message on its way as Send now was pressed, given while `agy` asked, was
+ * answered as failed, which the checker took for work that went ahead of the moved message. The
  * fifteenth: Send now moved a message past an effort change sent before it that `agy` had not been sent yet. The
  * sixteenth is the eighth with an effort chosen at launch, kept so each answer stays true to what happened. The
  * seventeenth: a steer `agy` refused while it waited on a question the translator had not read yet waits in the turn
@@ -73,7 +71,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 0 },
       { kind: "finish", end: "end_turn" },
       { kind: "send_now", pick: 2 },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
@@ -99,8 +97,8 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "mode", mode: "default" },
       { kind: "user" },
       { kind: "send_now", pick: 0 },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
+      { kind: "exit" },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
@@ -141,7 +139,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       { kind: "mode", mode: "default" },
       { kind: "user" },
-      { kind: "exit", isPromptFirst: true },
+      { kind: "exit" },
       { kind: "send_now", pick: 0 },
       DELIVER,
       DELIVER,
@@ -177,7 +175,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
     name: "Send now on a message sent later, which opened its turn once a message typed after it closed the card, is too late",
     ops: [
       { kind: "control", subtype: "mcp_reconnect" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      { kind: "ask", ask: "leave" },
       LATER,
       USER,
       DELIVER,
@@ -194,7 +192,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       USER,
       { kind: "send_now", pick: 0 },
       END_TURN,
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
@@ -208,7 +206,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "slow_open", isSlow: false },
       { kind: "send_now", pick: 0 },
       END_TURN,
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
@@ -218,10 +216,10 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       { kind: "initialize" },
       END_TURN,
-      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      { kind: "ask", ask: "leave" },
       LATER,
       USER,
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "send_now", pick: 2_147_483_647 },
     ],
     flags: { model: NEON_NAME, effort: "low" },
@@ -238,7 +236,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "mode", mode: "default" },
       LATER,
       { kind: "send_now", pick: 0 },
-      { kind: "ask", method: "session/request_permission", isIdReused: true },
+      { kind: "ask", ask: "leave" },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
@@ -254,13 +252,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   },
   {
     name: "Send now on a steer agy refused while it waited on a question, held in the turn, moves it next",
-    ops: [
-      LATER,
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
-      USER,
-      DELIVER,
-      { kind: "send_now", pick: 0 },
-    ],
+    ops: [LATER, { kind: "ask", ask: "leave", isUnread: true }, USER, DELIVER, { kind: "send_now", pick: 0 }],
     flags: { model: NEON_NAME, effort: "low" },
   },
   {
@@ -274,7 +266,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       USER,
       { kind: "send_now", pick: 0 },
       END_TURN,
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
@@ -288,7 +280,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       USER,
       USER,
       { kind: "send_now", pick: 0 },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
@@ -298,7 +290,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
     ops: [
       { kind: "initialize" },
       { kind: "update", update: "tool_call" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "ask", ask: "leave", isUnread: false },
       LATER,
       LATER,
       STOP,
@@ -320,11 +312,11 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       USER,
       { kind: "finish", end: "cancelled" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       USER,
       { kind: "send_now", pick: 0 },
     ],
-    flags: { ...DEFAULT_FLAGS, agentVariant: "steer_done" },
+    flags: { ...DEFAULT_FLAGS },
   },
 ];
 

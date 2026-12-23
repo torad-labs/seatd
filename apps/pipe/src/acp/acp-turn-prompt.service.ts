@@ -1,17 +1,16 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { userReplayFrame } from "./acp-frames.policy.ts";
-import { takeHookContextBlocks } from "./acp-hook-admission.policy.ts";
-import { isInboxEntry, notePromptSent } from "./acp-inbox-cancel.service.ts";
+import { takeHookContext } from "./acp-hook-admission.policy.ts";
+import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { bridgeGuidanceBlockOf, promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
-import { withPromptCopy } from "./acp-prompt-reads.policy.ts";
+import { promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
+import { withPromptSent } from "./acp-prompt-reads.policy.ts";
 import { noteOwnPrompt, startReadsOf } from "./acp-read-table.service.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { expandedContentOf, hasExpandableSkillInvocation } from "./acp-skill-invocation.policy.ts";
-import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
+import { expandedContentOf } from "./acp-skill-invocation.policy.ts";
 import { messageTextOf, recordedOriginOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
@@ -20,14 +19,13 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
 /*
  * Turns one queued Desktop user message into what `agy` and Desktop see: the queue `dequeue` record, the user
  * replay frame and transcript line (once per message, even when a refused steer re-queues it; for a message steered
- * into a running turn, once `agy` has read it, `acp-steer-read.service.ts`), and the
- * `session/prompt` blocks with the bridge's one-shot guidance and cross-model handoff context prepended, and a
- * typed Claude skill given as its body (`acp-skill-invocation.policy.ts`): what was typed expands, decided on
- * Desktop's content as sent and only when the user typed it (`acp-typed-turn.policy.ts`), before the content is
- * rewritten into prompt blocks.
+ * into a running turn, once `agy` has read it, `acp-steer-read.service.ts`), and the prompt `agy` is given. That holds
+ * the person's words and nothing else as the person's message: what another model said before, the refreshed skills and
+ * what the hooks add are told beside it (`AgyPrompt.context`), so `agy` never takes them for the person's. A typed
+ * Claude skill is given as its body (`acp-skill-invocation.policy.ts`), decided on Desktop's content as sent and only
+ * when the user typed it (`acp-typed-turn.policy.ts`).
  */
 
-const DEFAULT_ROSTER_SETTLE_MS = 80;
 /**
  * What stands between two messages given in one prompt: a block of its own, no words, which `agy`'s read holds as it
  * holds every text block, so the read still matches the prompt (`acp-prompt-reads.policy.ts`).
@@ -36,81 +34,34 @@ const JOIN_BLOCK: JsonRecord = { type: "text", text: "\n\n" };
 /** Tracks user entries already persisted/replayed so concurrent steer/turn handoff never replays twice. */
 const replayedUserEntries = new WeakSet<QueuedUserAction>();
 
-/**
- * Waits a brief bounded grace for `available_commands_update` before expanding turn 1's typed local skill, waking
- * early if the roster arrives. On a resumed session (`!isFreshAgySession`), settling after the grace lets local
- * Claude skills expand reliably on turn 1 even when `agy` omits a resume roster announcement.
- */
-async function waitForRosterSettle(
-  state: AcpSessionState,
-  live: LiveSession,
-  entry: QueuedUserAction,
-): Promise<void> {
-  if (state.isRosterSettled || state.isClosed || !isTypedTurn(entry)) {
-    return;
-  }
-  const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
-  if (!hasExpandableSkillInvocation(message.content, state.discovered?.commands ?? [])) {
-    return;
-  }
-  const graceMs = state.deps.rosterSettleMs ?? DEFAULT_ROSTER_SETTLE_MS;
-  if (graceMs > 0) {
-    const wait = waitOnTimer(timerOf(state.deps), graceMs);
-    await Promise.race([state.rosterSettled.promise, wait.done]);
-    wait.cancel();
-  }
-  if (!(state.isRosterSettled || state.isClosed || live.isFreshAgySession || state.live !== live)) {
-    state.isRosterSettled = true;
-    state.rosterSettled.resolve();
-  }
-}
-
-/** The blocks of a message's own content, with nothing of the bridge's: a typed Claude skill is given as its body. */
+/** The blocks of a message's own content: a typed Claude skill is given as its body, an image as where it is kept. */
 function messageBlocksOf(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): JsonRecord[] {
-  const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
-  let { content } = message;
-  // Until `agy` announces its roster or answers a prompt it may still own the typed name, so nothing expands yet.
-  if (isTypedTurn(entry) && state.isRosterSettled) {
-    content = expandedContentOf(content, {
-      commands: state.discovered?.commands ?? [],
-      nativeNames: new Set(state.commands.map((command) => command.name)),
-    });
+  let content = recordField(entry.line, "message")?.content;
+  if (isTypedTurn(entry)) {
+    content = expandedContentOf(content, state.discovered?.commands ?? []);
   }
-  return promptBlocksOf(content, { canTakeImages: live.canTakeImages });
+  return promptBlocksOf(content, (image: JsonRecord): string => live.connection.saveImage(image));
 }
 
-/** Builds the prompt blocks, consuming any pending guidance, handoff and skill refresh so each is sent once. */
-function promptForUserMessage(
-  state: AcpSessionState,
-  live: LiveSession,
-  entry: QueuedUserAction,
-): JsonRecord[] {
-  const blocks = messageBlocksOf(state, live, entry);
-  const guidance = state.pendingBridgeGuidance;
-  state.pendingBridgeGuidance = undefined;
-  const handoff = state.pendingHandoff;
+/** What `agy` is told with the person's message that the person did not say, each thing once. */
+function takeContext(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): string[] {
+  const { pendingHandoff: handoff, pendingSkillsRefresh: skillsRefresh } = state;
   state.pendingHandoff = undefined;
-  const skillsRefresh = state.pendingSkillsRefresh;
   state.pendingSkillsRefresh = undefined;
-  const prefix: JsonRecord[] = [];
-  if (guidance !== undefined && !live.hasNativeSystemPromptAppend) {
-    prefix.push(bridgeGuidanceBlockOf(guidance));
-  }
+  const context: string[] = [];
   if (handoff !== undefined) {
     if (!live.isFreshAgySession && handoff.peerUuids.length > 0) {
       state.deps.log(
         `seatd-pipe: replaying ${handoff.peerUuids.length} peer message(s); no read recorded for this agy conversation`,
       );
     }
-    prefix.push({ type: "text", text: handoff.text });
+    context.push(handoff.text);
   }
   if (skillsRefresh !== undefined) {
-    prefix.push({ type: "text", text: skillsRefresh });
+    context.push(skillsRefresh);
   }
-  prefix.push(...takeHookContextBlocks(state.hookState, entry.line));
-  const prompt = [...prefix, ...blocks];
-  noteFirstPrompt(state, live, prompt);
-  return prompt;
+  context.push(...takeHookContext(state.hookState, entry.line));
+  return context;
 }
 
 /** Whether Desktop was shown `entry` and the transcript holds it, which happens once however often it is queued. */
@@ -140,7 +91,7 @@ async function presentUserEntry(
   let origin = recordedOriginOf(entry.line);
   if (isInboxEntry(entry)) {
     // A new conversation needs the history; the native conversation that took it already has these words.
-    origin = { ...origin, seatdInbox: true, agySessionId: live.acpSessionId };
+    origin = { ...origin, seatdInbox: true, agySessionId: live.agySessionId };
     if (entry.isProvisional === true) {
       origin = { ...origin, inboxIntake: "pending" };
     }
@@ -154,19 +105,6 @@ async function presentUserEntry(
 }
 
 /**
- * Ends the wait for `agy`'s roster at its first answer to a prompt. `agy` announces a roster after `session/new`,
- * and whether it does after `session/resume` is not known; it writes a prompt's updates before the prompt's answer,
- * so a roster not heard by then is none, and a resumed session expands local skills from its second message on. A
- * roster heard later still takes its names for `agy`. An `agy` that ended answered nothing.
- */
-function settleRosterAt(state: AcpSessionState, answer: AcpAnswer): void {
-  if (answer.kind !== "ended") {
-    state.isRosterSettled = true;
-    state.rosterSettled.resolve();
-  }
-}
-
-/**
  * Gives `agy` `entry`'s prompt, the blocks of each message `joined` to it after, in order (`takeHeldBehind`), each
  * after a blank line of its own (`JOIN_BLOCK`), so one message's last words do not run into the next one's first.
  */
@@ -175,41 +113,27 @@ function sendUserPrompt(
   live: LiveSession,
   entry: QueuedUserAction,
   joined: readonly QueuedUserAction[] = [],
-): Promise<AcpAnswer> {
-  const prompt = [
-    ...promptForUserMessage(state, live, entry),
+): Promise<AgentAnswer> {
+  const blocks = [
+    ...messageBlocksOf(state, live, entry),
     ...joined.flatMap((held) => [JOIN_BLOCK, ...messageBlocksOf(state, live, held)]),
   ];
+  const context = takeContext(state, live, entry);
+  noteFirstPrompt(state, live, [...context.map((text) => ({ type: "text", text })), ...blocks]);
   if (state.dispatching?.entry === entry) {
     state.dispatching.phase = "given";
   }
-  // Before it goes: `agy` may write that it read the prompt at any moment after. A message given again whose earlier
-  // copy the same `agy` has not read is read twice: `agy` keeps a prompt it took until it reads it, through a Stop
-  // (agy 1.5.32). Only one it refused, saying it never took it, is not in its queue. A new `agy` holds none of them.
+  // Before it goes: `agy` may write that it read the prompt at any moment after.
   const others = joined.map((held) => held.uuid);
-  const isPlanMode = state.permissionMode === "plan";
+  const isPlan = state.permissionMode === "plan";
   startReadsOf(state, live);
-  noteOwnPrompt(state.steer, prompt, { isPlanMode });
-  for (const uuid of [entry.uuid, ...others]) {
-    state.steer.turnedAwayGive.delete(uuid);
-  }
-  if (state.steer.turnedAway.delete(entry.uuid)) {
-    notePromptSent(state, entry.uuid, prompt, others);
-  } else {
-    state.steer.reads = withPromptCopy(state.steer.reads, entry.uuid, prompt, {
-      joined: others,
-      isPlanMode,
-    });
-  }
+  noteOwnPrompt(state.steer, blocks, { isPlanMode: isPlan });
+  state.steer.reads = withPromptSent(state.steer.reads, entry.uuid, blocks, {
+    joined: others,
+    isPlanMode: isPlan,
+  });
   state.interaction.dispatch(live.connection, [entry.uuid, ...others]);
-  const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
-  void answered.then(
-    (answer: AcpAnswer): void => settleRosterAt(state, answer),
-    (error: unknown): void => {
-      state.deps.log(`seatd-pipe: prompt roster settle failed: ${describeError(error)}`);
-    },
-  );
-  return answered;
+  return live.connection.prompt({ blocks, context, isPlan });
 }
 
 /** A peer is given its prompt only after its user line is written; the returned answer may still be pending. */
@@ -218,8 +142,8 @@ async function submitPeerPrompt(
   live: LiveSession,
   entry: QueuedUserAction,
   delivery: NonNullable<QueuedUserAction["peerDelivery"]>,
-): Promise<{ readonly answer: Promise<AcpAnswer> } | undefined> {
-  let submitted: { readonly answer: Promise<AcpAnswer> } | undefined;
+): Promise<{ readonly answer: Promise<AgentAnswer> } | undefined> {
+  let submitted: { readonly answer: Promise<AgentAnswer> } | undefined;
   await delivery.deliver(
     (): Promise<void> => presentUserEntry(state, live, entry),
     (): boolean => {
@@ -314,6 +238,5 @@ export {
   showSteered,
   submitPeerPrompt,
   takeUnshownSteer,
-  waitForRosterSettle,
   wasPresented,
 };

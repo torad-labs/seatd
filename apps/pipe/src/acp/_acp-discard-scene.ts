@@ -1,16 +1,9 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { createSteerableAgy, type SteerWorld, startTurn, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, DiscoveredSkills, JsonRecord } from "./acp.types.ts";
+import type { AcpSessionDeps, AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
@@ -27,12 +20,10 @@ const QUIET_MS = 40;
 const PAST_A_REPLYS_WAITS_MS = 140;
 /** A wait for `agy` to try again short enough to run out in a test. */
 const SHORT_RETRY_WAIT_MS = 60;
-/** How long the scene's bridge holds a message back for `agy`'s list of skills. */
-const SKILL_LIST_WAIT_MS = 30;
-/** A wait for `agy` to try again that outlasts that hold, and a pause that outlasts the wait. */
+/** A wait for `agy` to try again long enough for a message to be sent in it, and a pause that outlasts the wait. */
 const LONG_RETRY_WAIT_MS = 100;
 const PAST_THE_LONG_WAIT_MS = 180;
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const ATTEMPT_STEP = 6;
 const RETRY_NOTE_STEP = 7;
 const REPLY_STEP = 8;
@@ -113,10 +104,14 @@ const WAKE = wireObject([
 
 /** `agy` writes the records to its transcript, and the bridge reads them. */
 function agyWrites(world: SteerWorld, records: readonly JsonRecord[]): void {
-  const chunk = records.map((record) => JSON.stringify(record)).join("\n");
-  for (const step of parseWakeupStepsFromChunk(chunk)) {
+  for (const step of stepsOf(...records)) {
     world.wakeup.emit(step);
   }
+}
+
+/** The steps of the records `agy` writes. */
+function stepsOf(...records: readonly JsonRecord[]): readonly WakeupTranscriptStep[] {
+  return parseWakeupStepsFromChunk(records.map((record) => JSON.stringify(record)).join("\n"));
 }
 
 /** The text as it stands in a frame sent to Desktop: line ends and all. */
@@ -125,7 +120,7 @@ function framed(text: string): string {
 }
 
 async function agyStreams(world: SteerWorld, kind: string, text: string): Promise<void> {
-  world.agy.emit(updateEnvelope({ sessionUpdate: kind, content: { type: "text", text } }));
+  world.agy.emit(updateOf({ sessionUpdate: kind, content: { type: "text", text } }));
   await waitUntil(() => wasDrawn(world, framed(text)));
 }
 
@@ -148,7 +143,7 @@ function messagesOf(world: SteerWorld): readonly string[] {
 
 /** A session whose first turn `agy` holds open, as it does while work of its own runs. */
 async function startWorld(retryWaitMs?: number): Promise<SteerWorld> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   return await startTurn(agy, {
     firstPrompt,
@@ -164,53 +159,59 @@ async function startOwnTurn(retryWaitMs?: number): Promise<SteerWorld> {
   const world = await startWorld(retryWaitMs);
   world.firstPrompt.resolve(END_TURN);
   await waitUntil(() => resultsOf(world).length === 1);
-  // A task of `agy`'s reports back, and `agy` begins on it: the wake opens the turn, as ACP alone does not.
+  // A task of `agy`'s reports back, and `agy` begins on it: the wake opens the turn, as its news alone does not.
   agyWrites(world, [WAKE]);
   await agyStreams(world, "agent_thought_chunk", "The build reported; reading it.");
   return world;
 }
 
+interface WaitingToSend extends SteerWorld {
+  /** The message's line is saved, so the bridge gives it to `agy`. */
+  saveMessage(): void;
+}
+
 /**
- * A resumed session whose first message names a skill: the bridge holds the message back a moment for `agy`'s list
- * of skills, so the person's turn has not begun though their message is in. `agy` then holds the prompt open.
+ * A session whose first message is in but not yet given to `agy`: its line is still being saved, and the person's turn
+ * begins once it is. `agy` then holds the prompt open.
  */
-async function startWaitingToSend(retryWaitMs: number): Promise<SteerWorld> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+async function startWaitingToSend(retryWaitMs: number): Promise<WaitingToSend> {
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/resume") {
-      return { kind: "result", result: { ...ROSTER_RESULT, sessionId: "resumed-1" } };
+    if (method === "open") {
+      return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
-      return firstPrompt.promise;
-    }
-    return { kind: "result", result: {} };
+    return firstPrompt.promise;
   });
   const wakeup = createFakeWakeupWatch();
   const harness = createSessionHarness({
-    argv: ["--resume=resumed-1", "--model=claude-antigravity--gem-4-neon"],
+    argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
     wakeupWatch: wakeup.port,
   });
-  const discoverSkills = (): Promise<DiscoveredSkills> =>
-    Promise.resolve({
-      commands: [{ name: "audit", description: "Audit", hint: "", body: "Run audit on $ARGUMENTS." }],
-      skillNames: ["audit"],
-    });
+  const saved = Promise.withResolvers<void>();
   const stdin = createLineStream();
-  const deps = {
+  const deps: AcpSessionDeps = {
     ...harness.deps,
-    discoverSkills,
+    openTranscript: (sessionId: string) => {
+      const transcript = harness.deps.openTranscript(sessionId);
+      return {
+        ...transcript,
+        appendLine: async (line: string): Promise<void> => {
+          await transcript.appendLine(line);
+          await saved.promise;
+        },
+      };
+    },
     canSteerTurns: true,
-    rosterSettleMs: SKILL_LIST_WAIT_MS,
     replySettleMs: REPLY_SETTLE_MS,
     retryWaitMs,
   };
   const running = runAcpSession(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "/audit src/a.ts" } });
-  await waitUntil(() => harness.transcriptLines.some((line) => line.includes("/audit src/a.ts")));
-  return { agy, harness, wakeup, stdin, running, firstPrompt };
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Audit src/a.ts" } });
+  await waitUntil(() => harness.transcriptLines.some((line) => line.includes("Audit src/a.ts")));
+  return { agy, harness, wakeup, stdin, running, firstPrompt, saveMessage: saved.resolve };
 }
 
 async function endSession(world: SteerWorld): Promise<void> {
@@ -247,6 +248,7 @@ export {
   startOwnTurn,
   startWaitingToSend,
   startWorld,
+  stepsOf,
   TOO_LONG,
   TRIES_AGAIN,
   toolStep,

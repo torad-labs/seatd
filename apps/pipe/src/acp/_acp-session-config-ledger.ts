@@ -1,14 +1,14 @@
-import { desktopOf, type Held, startingHeld } from "./_acp-model-config.ts";
+import { startingHeld } from "./_acp-model-config.ts";
 import type { ConfigEvent } from "./_acp-model-config-event.ts";
+import type { Held } from "./_acp-model-launch.types.ts";
 import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { isCutOffOpening, isTeardownClose, openConfigTracker } from "./_acp-session-config-opens.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * The model picker's requests in a session-model run, each paired with its reply and with what `agy` did between the
- * two: the refusals it gave, whether it failed to start, and the model and level the running `agy` held when the
- * reply was written. Read from the trace alone, for the configuration checks, their exceptions and their coverage.
+ * The model picker's requests in a session-model run, each with its reply and with what `agy` did between the two.
+ * Read from the trace alone, for the configuration checks, their exceptions and their coverage.
  */
 
 type PickerSubtype = "set_model" | "effort" | "get_settings";
@@ -22,7 +22,7 @@ type AgentStand =
   | "open failed"
   | "agy running";
 
-/** A request `agy` refused (`isHeld` when it ended without giving the refusal), in its `words`. */
+/** A change `agy` refused, in its `words`. */
 type Refusal = ConfigEvent & {
   readonly words: string;
   /** An open's own request (`_acp-session-config-opens.ts`), which one made of a running `agy` is not. */
@@ -290,21 +290,5 @@ function pickerRepliesOf(trace: Trace): readonly PickerReply[] {
   return walk.replies;
 }
 
-/** `agy` refused the value a change asked for the next time it was asked for it, from the request on. */
-function isRefusedWhenAsked(trace: Trace, reply: PickerReply): boolean {
-  let option = "thought_level";
-  if (reply.subtype === "set_model") {
-    option = "model";
-  }
-  const asked = trace.find(
-    (event, at) =>
-      at > reply.sentAt &&
-      event.kind === "config" &&
-      event.option === option &&
-      (reply.value === event.value || reply.value === desktopOf(event.value)),
-  );
-  return asked?.kind === "config" && asked.refusal !== undefined;
-}
-
 export type { AgentStand, PickerReply, PickerSubtype, Refusal };
-export { isRefusedWhenAsked, pickerRepliesOf };
+export { pickerRepliesOf };

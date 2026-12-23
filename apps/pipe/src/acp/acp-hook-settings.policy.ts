@@ -4,7 +4,7 @@ import { isSafeMatcherPattern } from "./acp-hook-matcher.policy.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * Claude Code's settings hooks as `seatd-pipe --acp` runs them for an `agy` session. A settings file's `hooks` maps an
+ * Claude Code's settings hooks as `seatd-pipe --agy` runs them for an `agy` session. A settings file's `hooks` maps an
  * event to matcher groups, each `{matcher?, hooks: [{type: "command", command, timeout?, async?}]}`; only `command` hooks run
  * (a `prompt` or `agent` hook asks a Claude model, which an `agy` session has none of). Sources are read in Claude
  * Code's order (managed, user, project, local, then Desktop's `--settings` and each `--extra-settings` file) and their

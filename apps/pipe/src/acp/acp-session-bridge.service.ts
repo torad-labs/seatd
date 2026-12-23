@@ -2,7 +2,7 @@ import type { AcpMcpServer, JsonRecord, ParsedMcpServers, SdkBridgeHandle } from
 import { approveRefusedCall } from "./acp-change-approval.service.ts";
 import { controlCancelRequest, mcpMessageRequest } from "./acp-control-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { acpMcpServersOf } from "./acp-mcp.policy.ts";
+import { agyMcpServersOf } from "./acp-mcp.policy.ts";
 import {
   bindExternalHttpTargets,
   externalHttpTargetAt,
@@ -19,7 +19,7 @@ import { approveStartPlace } from "./acp-start-session-approval.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 
 /*
- * Loopback SDK MCP bridge lifecycle and request forwarding for `seatd-pipe --acp`: starts the single-flight
+ * Loopback SDK MCP bridge lifecycle and request forwarding for `seatd-pipe --agy`: starts the single-flight
  * loopback HTTP server, fetches gateway model IDs with retry on transient misses, forwards `mcp_message` calls
  * to Desktop with bounded timeouts, and settles pending calls on response, expiry or teardown.
  */
@@ -83,7 +83,7 @@ function settlePendingMcpCalls(state: AcpSessionState): void {
 }
 
 /** Listings and proxy sessions belong to one agy process, even if it never opened. */
-function resetAcpMcp(state: AcpSessionState): void {
+function resetAgyMcp(state: AcpSessionState): void {
   settlePendingMcpCalls(state);
   state.relayedListings.clear();
   state.relayedInitializes.clear();
@@ -186,7 +186,7 @@ function settleMcpResponse(state: AcpSessionState, requestId: string, response: 
 }
 
 /** Every server the session hands the agent for `parsed`, whichever road each then takes. */
-async function resolveAcpServers(
+async function resolveAgyServers(
   state: AcpSessionState,
   parsed: ParsedMcpServers,
 ): Promise<readonly AcpMcpServer[]> {
@@ -201,7 +201,7 @@ async function resolveAcpServers(
   if (parsed.sdkNames.length > 0 || targets.size > 0 || state.ownedSchedules !== undefined) {
     await ensureSdkBridge(state);
   }
-  const servers = acpMcpServersOf(parsed, state.bridge, state.deps.mcpShare, state.externalHttpTargets);
+  const servers = agyMcpServersOf(parsed, state.bridge, state.deps.mcpShare, state.externalHttpTargets);
   const owned = ownedScheduleServerOf(state);
   if (owned !== undefined) {
     return [...servers.filter((server) => server.name !== OWNED_SCHEDULE_SERVER), owned];
@@ -209,4 +209,4 @@ async function resolveAcpServers(
   return servers;
 }
 
-export { closeSdkBridge, resetAcpMcp, resolveAcpServers, settleMcpResponse, settlePendingMcpCalls };
+export { closeSdkBridge, resetAgyMcp, resolveAgyServers, settleMcpResponse, settlePendingMcpCalls };

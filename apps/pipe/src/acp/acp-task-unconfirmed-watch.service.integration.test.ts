@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { taskRowId, updateEnvelope } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import {
   commandRun,
   endedInForeground,
@@ -85,9 +86,7 @@ test("agy's own report of an interrupted command is its one end, and its process
     try {
       const row = taskRowId(world.emitted, "call-a");
       await world.interrupt();
-      world.agy.emit(
-        updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "call-a", status: "failed" }),
-      );
+      world.agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: "call-a", status: "failed" }));
       await waitUntil(() => world.endsOf("call-a").length === 1, "the reported end");
       expect(world.endsOf("call-a")).toEqual(["failed"]);
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ELICITATION_PARAMS } from "./_acp-agent-surface-rows.ts";
+import { choiceQuestion, commandAsk } from "./_acp-agent-surface-rows.ts";
 import {
   emitPlannerReply,
   emitText,
@@ -7,13 +7,14 @@ import {
   startHeldPollReply,
   waitQuiet,
 } from "./_acp-end-turn-helpers.ts";
-import { controlLine, createFakeAgy, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { controlLine, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { minimalSessionState } from "./_acp-wakeup-detach-harness.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
-import { holdAsk } from "./acp-waiting-asks.service.ts";
+import { holdAsk, UNANSWERED } from "./acp-waiting-asks.service.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
 /*
@@ -23,27 +24,14 @@ import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
 const REPLY = "Suite started.";
 const WORDS = "Now I need your word.";
-const ASK_ID = 41;
-const OPTIONS = [{ optionId: "allow", kind: "allow_once", name: "Allow" }];
-const CANCELLED_ASK = { outcome: { outcome: "cancelled" } };
+const ASK_ID = "ask-1";
 
 function askLeave(world: HeldPollWorld): void {
-  const toolCall = { toolCallId: "ask-1", title: "run_command", kind: "execute" };
-  world.agy.emit({
-    jsonrpc: "2.0",
-    id: ASK_ID,
-    method: "session/request_permission",
-    params: { toolCall, options: OPTIONS },
-  });
+  world.agy.emit(commandAsk(ASK_ID));
 }
 
 function askQuestion(world: HeldPollWorld): void {
-  world.agy.emit({
-    jsonrpc: "2.0",
-    id: ASK_ID,
-    method: "elicitation/create",
-    params: { ...ELICITATION_PARAMS, toolCallId: "ask-1" },
-  });
+  world.agy.emit(choiceQuestion(ASK_ID));
 }
 
 /** What Desktop was shown of `agy`'s words and cards, and the turns' ends, in order. */
@@ -63,10 +51,11 @@ function shown(world: HeldPollWorld): readonly string[] {
   });
 }
 
-function answersOf(world: HeldPollWorld): readonly unknown[] {
+/** Whether `agy` was told of what it asked that nobody will answer it, each time it was told anything. */
+function answersOf(world: HeldPollWorld): readonly boolean[] {
   return world.agy.replies
     .filter(({ id }) => id === ASK_ID)
-    .map((reply) => "result" in reply && reply.result);
+    .map((reply) => reply.decision !== "allow" && reply.text === UNANSWERED);
 }
 
 /** A turn whose end is held open, in which `agy` says it goes on and then asks. */
@@ -88,7 +77,7 @@ const ASKS: readonly { readonly what: string; ask(world: HeldPollWorld): void }[
 for (const { what, ask } of ASKS) {
   test(`${what} asked as a turn ends is shown after the words before it`, async () => {
     const world = await askedAsTurnEnds(ask);
-    expect(shown(world)).not.toContain(expect.stringContaining("card"));
+    expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
     world.wakeup.releasePoll();
     await waitUntil(() => shown(world).some((line) => line.startsWith("card")), "the card");
     expect(shown(world)).toEqual([REPLY, "result", WORDS, expect.stringContaining("card ")]);
@@ -96,20 +85,19 @@ for (const { what, ask } of ASKS) {
     world.stdin.end();
     world.firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await world.running;
-    expect(answersOf(world)).toHaveLength(1);
+    expect(answersOf(world)).toEqual([true]);
   });
 
-  test(`${what} agy withdraws before it was shown is never shown, and agy is answered`, async () => {
+  test(`${what} agy withdraws before it was shown is never shown`, async () => {
     const world = await askedAsTurnEnds(ask);
-    world.agy.emit({ jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: ASK_ID } });
-    await waitUntil(() => answersOf(world).length === 1, "agy answered");
+    world.agy.emit({ kind: "withdrawn", id: ASK_ID });
+    await waitUntil(() => world.agy.isHeard(), "the question withdrawn");
     world.wakeup.releasePoll();
     await waitUntil(() => shown(world).includes(WORDS), "the words shown");
     world.stdin.end();
     world.firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
     await world.running;
-    expect(shown(world)).not.toContain(expect.stringContaining("card"));
-    expect(answersOf(world)).toHaveLength(1);
+    expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
   });
 }
 
@@ -128,7 +116,7 @@ for (const { what, ask } of ASKS) {
     world.stdin.end();
     await world.running;
     expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
-    expect(answersOf(world)).toHaveLength(1);
+    expect(answersOf(world)).toEqual([true]);
   });
 }
 
@@ -136,13 +124,13 @@ test("a Stop refuses what agy asked and was not shown yet, as it does an open ca
   const world = await askedAsTurnEnds(askLeave);
   world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
   await waitUntil(() => findControlReply(world.harness.emitted, "stop-1") !== undefined, "the Stop answered");
-  expect(answersOf(world)).toEqual([CANCELLED_ASK]);
+  expect(answersOf(world)).toEqual([true]);
   world.wakeup.releasePoll();
   world.stdin.end();
   world.firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
   await world.running;
   expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
-  expect(answersOf(world)).toHaveLength(1);
+  expect(answersOf(world)).toEqual([true]);
 });
 
 test("what a lost agy asked and was not shown yet is never shown", async () => {
@@ -172,7 +160,7 @@ for (const { what, ask } of ASKS) {
     world.firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
     await world.running;
     expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
-    expect(answersOf(world)).toHaveLength(1);
+    expect(answersOf(world)).toEqual([true]);
   });
 }
 
@@ -197,7 +185,7 @@ test("what agy asked as a turn ended with no result, its message given back, is 
   state.wakeup = createWakeupCoordinator(state);
   const heard: string[] = [];
   const ask = {
-    requestId: ASK_ID,
+    callId: ASK_ID,
     ask: (): void => {
       heard.push("asked");
     },

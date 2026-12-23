@@ -15,8 +15,8 @@ import { waitUntil } from "./_acp-wait.ts";
 /*
  * What a report the subagent's conversation writes to the parent's transcript is to a Desktop stop of that subagent.
  * `agy` writes one when the subagent has finished, and when it asks for guidance and works on, and nothing tells the
- * two apart. So once a stop is made, a report confirms nothing and ends no row: the stop succeeds only when ACP
- * confirms the subagent's end. With no stop made, a report ends the row as it always did.
+ * two apart. So once a stop is made, a report confirms nothing and ends no row: the stop succeeds only when the spawn's
+ * own call ends. With no stop made, a report ends the row as it always did.
  */
 
 test.each(["completed", "failed"] as const)(
@@ -42,7 +42,7 @@ test.each(["completed", "failed"] as const)(
         `seatd-pipe: an agy message changed no task (request=unnumbered generation=unknown kind=report:${marked} result=unconfirmed)`,
       );
 
-      scene.confirm("cancelled");
+      scene.confirm();
       expect(await replyTo(scene, "stop-1")).toEqual({
         subtype: "success",
         response: {},

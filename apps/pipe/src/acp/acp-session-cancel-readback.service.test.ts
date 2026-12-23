@@ -1,51 +1,42 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { readOwnMcpServers } from "./acp-own-mcp.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Resilience tests for hung-cancel timeout detachment, own-MCP invalid JSON parsing, and failed catalog readback
- * in `seatd-pipe --acp`.
+ * in `seatd-pipe --agy`.
  */
 
 const SHORT_CANCEL_TIMEOUT_MS = 30;
 
 function createHungAndRevivedAgents(
-  hungPrompt: PromiseWithResolvers<AcpAnswer>,
+  hungPrompt: PromiseWithResolvers<AgentAnswer>,
   onFirstPrompt: () => void,
 ): {
   readonly firstAgy: ReturnType<typeof createFakeAgy>;
   readonly secondAgy: ReturnType<typeof createFakeAgy>;
 } {
   const firstAgy = createFakeAgy((method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       onFirstPrompt();
-      self.emit(
-        updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } }),
-      );
+      self.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } }));
       return hungPrompt.promise;
     }
     return { kind: "result", result: {} };
   });
   const secondAgy = createFakeAgy((method) => {
-    if (method === "session/resume" || method === "session/new") {
+    if (method === "reopen" || method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: {} };
@@ -54,7 +45,7 @@ function createHungAndRevivedAgents(
 }
 
 test("detaches hung agy when cancelling held prompt times out and auto-revives for next turn", async () => {
-  const hungPrompt = Promise.withResolvers<AcpAnswer>();
+  const hungPrompt = Promise.withResolvers<AgentAnswer>();
   let firstPrompts = 0;
   const { firstAgy, secondAgy } = createHungAndRevivedAgents(hungPrompt, (): void => {
     firstPrompts += 1;
@@ -85,7 +76,7 @@ test("detaches hung agy when cancelling held prompt times out and auto-revives f
       if (spawns === 1) {
         target = firstAgy;
       }
-      return Promise.resolve({ connection: target.connection, reason: "" });
+      return { connection: target.connection, reason: "" };
     },
   };
   const stdin = createLineStream();
@@ -102,7 +93,7 @@ test("detaches hung agy when cancelling held prompt times out and auto-revives f
   await running;
 
   expect(spawns).toBe(2);
-  expect(secondAgy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+  expect(secondAgy.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
 });
 
 test("readOwnMcpServers returns undefined without logging contents and readMcpStatus never reports connected on catalog error", async () => {
@@ -122,7 +113,7 @@ test("readOwnMcpServers returns undefined without logging contents and readMcpSt
   expect(logged[0]).not.toContain(secretToken);
 
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     return { kind: "result", result: {} };

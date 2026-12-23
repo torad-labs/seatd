@@ -39,7 +39,7 @@ interface TranscriptRepairRoots {
 
 interface TranscriptMendPlaces {
   readonly roots: TranscriptRepairRoots;
-  /** `<config>/sessions`, where the acp bridge maps a Claude session to its `agy` conversation. */
+  /** `<config>/sessions`, where the `agy` bridge maps a Claude session to its `agy` conversation. */
   readonly sessionsDir: string | undefined;
   log(line: string): void;
 }
@@ -188,7 +188,7 @@ interface SessionMapFile {
   readonly record: JsonRecord;
 }
 
-/** The acp bridge's map of the session to its `agy` conversation, when there is one that can be read. */
+/** The `agy` bridge's map of the session to its `agy` conversation, when there is one that can be read. */
 async function sessionMapOf(
   sessionsDir: string | undefined,
   sessionId: string,
@@ -238,7 +238,7 @@ function moveSyncedPastCompaction(
 
 /**
  * Mends the transcript at `transcriptPath` before a bridge first reads it, from the `agy` conversation the session
- * map names, else the session's own id, which is the conversation's when the acp bridge started it (a Codex thread
+ * map names, else the session's own id, which is the conversation's when the `agy` bridge started it (a Codex thread
  * has neither, so only its results mend), and logs what it did. Never throws.
  */
 async function mendTranscriptBeforeRead(transcriptPath: string, places: TranscriptMendPlaces): Promise<void> {

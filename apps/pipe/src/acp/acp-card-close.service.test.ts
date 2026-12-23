@@ -9,8 +9,8 @@ import type { PendingPermission } from "./acp-session-state.types.ts";
 
 const CARD: PendingPermission = {
   kind: "permission",
-  agyRequestId: 1,
-  options: [],
+  callId: "call-1",
+  isSubagents: false,
   inputKey: "key",
   toolUseId: "tool-1",
   placeKey: undefined,

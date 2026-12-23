@@ -1,11 +1,13 @@
 import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
+import type { AgentReply } from "./_acp-fake-connection.ts";
 import type { ConfigEvent } from "./_acp-model-config-event.ts";
-import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
-import { isWorkNoticeUpdate } from "./acp-notifications.policy.ts";
 import type { PressQueue } from "./acp-send-now.types.ts";
 import { isStoppedResult } from "./acp-stop-reason.policy.ts";
-import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
+
+/** What `agy` waits on: leave to run a call, or the person's answer to a question. */
+type AgentAskKind = "leave" | "question";
 
 /** Invariants read only this ordered edge trace, so synthetic traces can challenge the checker. */
 /** How `agy` ended a prompt: done, stopped as cancelled, refused, or by its connection ending. */
@@ -40,59 +42,41 @@ type TraceEvent =
       readonly message: string | undefined;
       readonly joined?: readonly string[] | undefined;
     }
-  /**
-   * Prompt `prompt` ended as `ending`. `isAtDoor` when `agy` turned it away at the door, saying it never took it: a
-   * refusal with that message, not a prompt it took and failed with another error.
-   */
-  | {
-      readonly kind: "prompt_end";
-      readonly prompt: number;
-      readonly ending: PromptEnding;
-      readonly isAtDoor?: true | undefined;
-    }
+  /** Prompt `prompt` ended as `ending`, with every other prompt of its turn. */
+  | { readonly kind: "prompt_end"; readonly prompt: number; readonly ending: PromptEnding }
   /** `agy`'s transcript shows it read prompt number `prompt`, in a step it cut short (`isCut`) or whole. */
   | { readonly kind: "read"; readonly launch: number; readonly prompt: number; readonly isCut: boolean }
-  /** `agy` sent a request. */
-  | { readonly kind: "ask"; readonly launch: number; readonly id: number; readonly method: string }
-  /**
-   * The translator answered a request of `agy`, on that launch's connection: `answers` is the method whose response
-   * type the answer's body is, none for a refusal or a body no request type names (`_acp-model-questions.ts`).
-   */
-  | {
-      readonly kind: "reply";
-      readonly launch: number;
-      readonly id: JsonValue;
-      readonly answers: string | undefined;
-    }
-  /** `agy` sent a `session/update` of this kind. */
+  /** `agy` asked for leave to run a call, or asked the person the questions of one. */
+  | { readonly kind: "ask"; readonly launch: number; readonly id: string; readonly ask: AgentAskKind }
+  /** The translator answered something `agy` asked, on that launch's connection. */
+  | ({ readonly kind: "reply"; readonly launch: number } & Pick<AgentReply, "id" | "decision">)
+  /** `agy` waits no more on something it asked and no one answered. */
+  | { readonly kind: "withdrawn"; readonly launch: number; readonly id: string }
+  /** `agy` told an update of this kind. */
   | { readonly kind: "update"; readonly launch: number; readonly update: string }
   /** `agy` streamed this text, as an agent message or thought chunk. */
   | { readonly kind: "said"; readonly launch: number; readonly text: string }
-  /** `agy` was asked to set `option` to `value` (`_acp-model-config-event.ts`). */
+  /** `agy` was asked for a model or an effort (`_acp-model-config-event.ts`). */
   | ConfigEvent
-  /** `agy` was asked to set its mode to `mode`. */
-  | { readonly kind: "mode_set"; readonly launch: number; readonly mode: string }
   /** `agy` exited on its own. */
   | { readonly kind: "exited"; readonly launch: number }
   /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */
   | { readonly kind: "open_held"; readonly launch: number }
   | { readonly kind: "open_released"; readonly launch: number }
-  /** `agy` answered the session's open (`session/new` or `session/resume`): what the open asks next is the open's. */
+  /** `agy` answered the session's open : the model and effort it was asked for come next. */
   | { readonly kind: "opened"; readonly launch: number }
   /**
-   * The session closed this launch's connection. `unread` are the requests `agy` wrote that the session had not read
-   * yet, each by its id and method: it reads them only once the connection is closed, so no answer reaches `agy`.
+   * The session closed this launch's connection. `unread` are the ids of what `agy` asked that the session had not
+   * read yet: it reads them only once the connection is closed, so no answer reaches `agy`.
    */
-  | { readonly kind: "closed"; readonly launch: number; readonly unread?: readonly [JsonValue, string][] }
+  | { readonly kind: "closed"; readonly launch: number; readonly unread?: readonly string[] }
   /**
    * A message's UserPromptSubmit hooks began deciding whether it may run, or finished. The generated model runs no
    * hooks and records none; a hand-built trace states them for the Send now check.
    */
   | { readonly kind: "hooks"; readonly uuid: string; readonly isDeciding: boolean }
-  /** The translator sent launch `launch` of `agy` a `session/cancel` while it ran a prompt. */
+  /** The translator stopped launch `launch` of `agy` while it ran a turn. */
   | { readonly kind: "cancel"; readonly launch: number }
-  /** The translator sent it one while it ran no prompt, its last answer perhaps not read yet: it stops nothing. */
-  | { readonly kind: "cancel_idle"; readonly launch: number }
   /** The session tried to start `agy`, and it could not start. */
   | { readonly kind: "start_failed" }
   /** The session's promise settled; `failure` when it rejected. */
@@ -100,7 +84,7 @@ type TraceEvent =
 
 type Trace = readonly TraceEvent[];
 
-function endingOf(answer: AcpAnswer): PromptEnding {
+function endingOf(answer: AgentAnswer): PromptEnding {
   if (answer.kind === "result") {
     if (answer.result.stopReason === "cancelled") {
       return "cancelled";
@@ -118,7 +102,7 @@ function messageText(uuid: string): string {
 const MESSAGE_TEXT = /^message (?<uuid>user-\d+)$/v;
 
 /**
- * The Desktop messages a `session/prompt` carries, in order: each is a block of the message's own text, after any the
+ * The Desktop messages a prompt carries, in order: each is a block of the message's own text, after any the
  * translator puts first.
  */
 function messagesOfPrompt(params: JsonRecord): readonly string[] {
@@ -221,12 +205,11 @@ const AGENT_WORK_CONTROLS: ReadonlySet<string> = new Set([
 
 /**
  * Whether Desktop shows this frame as `agy`'s work: what `agy` wrote or drew, a tool's card, progress, summary or
- * result, a question or MCP call for the person, an agent-originated plan or notice (`system/informational` at level
- * `notice`, excluding the translator's own `UNREAD_NOTICE`), or a task it started. The translator's own frames (the
- * turn's state, the echo of a message, answers to Desktop's requests, translator warnings or control requests such as
- * token refreshes, the result) are not.
+ * result, a question or MCP call for the person, or a task it started. The translator's own frames (the turn's state,
+ * the echo of a message, answers to Desktop's requests, translator notices, warnings or control requests such as token
+ * refreshes, the result) are not.
  */
-function isAgentWorkFrame(line: JsonRecord, noticeOrigin?: string): boolean {
+function isAgentWorkFrame(line: JsonRecord): boolean {
   const type = typeOf(line) ?? "";
   if (WORK_TYPES.has(type)) {
     return true;
@@ -235,17 +218,7 @@ function isAgentWorkFrame(line: JsonRecord, noticeOrigin?: string): boolean {
     return AGENT_WORK_CONTROLS.has(stringField(recordField(line, "request"), "subtype") ?? "");
   }
   if (type === "system") {
-    const subtype = stringField(line, "subtype");
-    if (subtype?.startsWith("task_") === true) {
-      return true;
-    }
-    const isAgentNotice = noticeOrigin === undefined || isWorkNoticeUpdate(noticeOrigin);
-    return (
-      subtype === "informational" &&
-      stringField(line, "level") === "notice" &&
-      stringField(line, "content") !== UNREAD_NOTICE &&
-      isAgentNotice
-    );
+    return stringField(line, "subtype")?.startsWith("task_") === true;
   }
   const content = arrayField(recordField(line, "message"), "content").filter(isJsonRecord);
   return type === "user" && content.some((block) => block.type === "tool_result");
@@ -279,32 +252,7 @@ function cancelledCardOf(line: JsonRecord): string | undefined {
   return stringField(line, "request_id");
 }
 
-/**
- * Whether `agy` on `read.launch` had been given a prompt whose text is the read's (`carriedOf`): the same messages for
- * a whole read, the same first one for a cut read of its own prompt. The translator tells an `agy`'s own read only by
- * the text of a prompt it gave that `agy` (`isAgyWatched`), so a read of a lost `agy`'s copy is one too when this one
- * was given that very text again, even cut short; a cut read that only opens like it fits the copy as well, and the
- * translator does not take it as this `agy`'s own (`isCompetingLostStep`).
- */
-function isOwnRead(
-  read: { readonly launch: number; readonly prompt: number; readonly isCut: boolean },
-  launchOf: ReadonlyMap<number, number>,
-  carriedOf: (prompt: number) => readonly (string | undefined)[],
-): boolean {
-  const text = carriedOf(read.prompt);
-  const isSameText = (given: readonly (string | undefined)[]): boolean => {
-    if (read.isCut && launchOf.get(read.prompt) === read.launch) {
-      return given[0] === text[0];
-    }
-    return given.length === text.length && given.every((message, at) => message === text[at]);
-  };
-  return (
-    text[0] !== undefined &&
-    [...launchOf].some(([prompt, launch]) => launch === read.launch && isSameText(carriedOf(prompt)))
-  );
-}
-
-export type { PromptEnding, Trace, TraceEvent };
+export type { AgentAskKind, PromptEnding, Trace, TraceEvent };
 export {
   answeredIdOf,
   cancelledCardOf,
@@ -315,7 +263,6 @@ export {
   frameKeyOf,
   framesOf,
   isAgentWorkFrame,
-  isOwnRead,
   messageText,
   promptMessagesOf,
   resultOf,

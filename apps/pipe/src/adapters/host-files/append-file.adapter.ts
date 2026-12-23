@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 
 /*
- * Confined `node:fs` O_APPEND file writer for multi-process JSONL transcripts (`seatd-pipe --acp`, `--codex`,
+ * Confined `node:fs` O_APPEND file writer for multi-process JSONL transcripts (`seatd-pipe --agy`, `--codex`,
  * and `--sync-agy`), and the opener of a log a detached agent check appends its output to. Bun's file API has no
  * O_APPEND flag and no creation mode; read-and-rewrite would race across processes and
  * scale O(file size) per line. Allowed by `.dependency-cruiser.mjs` (`node-only-in-host-files`).

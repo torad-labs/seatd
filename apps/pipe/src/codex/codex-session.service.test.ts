@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import manifest from "../../package.json" with { type: "json" };
-import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpMcpServer, AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
@@ -28,7 +29,7 @@ const CLOCK_STEP = 50;
 
 function createCodexHarness(options: {
   readonly argv: readonly string[];
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly startedMcp: AcpMcpServer[];
 }): {
   readonly deps: CodexSessionDeps;
@@ -81,7 +82,7 @@ function createCodexHarness(options: {
   return { deps, emitted, mappings };
 }
 
-function createFakeCodexServer(): FakeAgy {
+function createFakeCodexServer(): FakeRpc {
   return createFakeCodex((method, _params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
@@ -189,7 +190,7 @@ test("encodes external + bridged SDK MCP servers into -c TOML overrides without 
 });
 
 async function desktopTurn(): Promise<{
-  readonly codex: FakeAgy;
+  readonly codex: FakeRpc;
   readonly harness: ReturnType<typeof createCodexHarness>;
   readonly startedMcp: readonly AcpMcpServer[];
   readonly preflight: readonly JsonRecord[];

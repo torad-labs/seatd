@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
 import { openingAgy, resultsOf, sessionOver } from "./_acp-stop-connection-scene.ts";
 import { POLL_MS, subagentFixture, waitFor, writeReview } from "./_acp-subagent-watch-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Whether a subagent's transcript may be drawn from a prompt match depends on how the session came to be, which the
@@ -25,8 +26,8 @@ const CALL = "sub-1";
 const SETTLE_POLLS = 8;
 const MTIME_GAP_MS = 25;
 
-function spawn(): JsonRecord {
-  return updateEnvelope({
+function spawn(): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call",
     toolCallId: CALL,
     name: "invoke_subagent",
@@ -40,15 +41,15 @@ function spawn(): JsonRecord {
   });
 }
 
-function working(): JsonRecord {
-  return updateEnvelope({
+function working(): AgyNews {
+  return updateOf({
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "Working" },
   });
 }
 
-function named(conversationId: string): JsonRecord {
-  return updateEnvelope({
+function named(conversationId: string): AgyNews {
+  return updateOf({
     sessionUpdate: "tool_call_update",
     toolCallId: CALL,
     status: "in_progress",
@@ -67,7 +68,7 @@ function portOver(home: string): ReturnType<typeof createSubagentWatchPort> {
 test("a conversation begun here draws the transcript its spawn's prompt matches, with no name given", async () => {
   await using fixture = subagentFixture();
   await writeReview(fixture.brain, STALE, STALE_STEP);
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<AgentAnswer>();
   const agy = openingAgy({ updates: [spawn()], end: turn.promise });
   const session = sessionOver([agy], portOver(fixture.home));
   const { emitted } = session.harness;
@@ -85,7 +86,7 @@ test("a conversation Desktop resumes draws nothing from a prompt match, and the 
   await writeReview(fixture.brain, STALE, STALE_STEP);
   await Bun.sleep(MTIME_GAP_MS);
   await writeReview(fixture.brain, NAMED, NAMED_STEP);
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<AgentAnswer>();
   const agy = openingAgy({ updates: [spawn()], end: turn.promise });
   const session = sessionOver([agy], portOver(fixture.home), { argv: ["--resume=claude-session-1"] });
   const { emitted } = session.harness;
@@ -106,15 +107,15 @@ test("a conversation Desktop resumes draws nothing from a prompt match, and the 
 
 test("an agy replaced under a conversation draws nothing from a prompt match in its new connection, and what the new one names", async () => {
   await using fixture = subagentFixture();
-  const oldTurn = Promise.withResolvers<AcpAnswer>();
-  const nextTurn = Promise.withResolvers<AcpAnswer>();
+  const oldTurn = Promise.withResolvers<AgentAnswer>();
+  const nextTurn = Promise.withResolvers<AgentAnswer>();
   const old = openingAgy({ updates: [working()], end: oldTurn.promise });
   const next = openingAgy({ updates: [spawn()], end: nextTurn.promise });
   const session = sessionOver([old, next], portOver(fixture.home));
   const { emitted } = session.harness;
 
   session.say("Start");
-  await waitUntil(() => old.calls.some((call) => call.method === "session/prompt"), "the first prompt");
+  await waitUntil(() => old.calls.some((call) => call.method === "prompt"), "the first prompt");
   // The old connection's child finishes while `agy` is being replaced, before anything here scans for it.
   await writeReview(fixture.brain, STALE, STALE_STEP);
   old.closeIncoming();
@@ -144,7 +145,7 @@ const FRESH_STEP = "Fresh spawn step";
 test("a conversation Desktop resumes draws no same-prompt transcript, old or written after its spawn, and follows only the name agy gives", async () => {
   await using fixture = subagentFixture();
   await writeReview(fixture.brain, STALE, STALE_STEP);
-  const turn = Promise.withResolvers<AcpAnswer>();
+  const turn = Promise.withResolvers<AgentAnswer>();
   const agy = openingAgy({ updates: [spawn()], end: turn.promise });
   const session = sessionOver([agy], portOver(fixture.home), { argv: ["--resume=claude-session-1"] });
   const { emitted } = session.harness;

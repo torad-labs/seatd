@@ -78,8 +78,8 @@ function makeLocalRegistration(): { readonly plan: PipeSpawnResult; readonly reg
     argv: ["/usr/bin/claude", "--resume", "sess-1"],
     env: {},
     scope: undefined,
-    modelSwitch: { prefix: "claude-antigravity--", translator: "acp", standInFlag: "--acp" },
-    modelSwitches: [{ prefix: "claude-antigravity--", translator: "acp", standInFlag: "--acp" }],
+    modelSwitch: { prefix: "claude-antigravity--", translator: "acp", standInFlag: "--agy" },
+    modelSwitches: [{ prefix: "claude-antigravity--", translator: "acp", standInFlag: "--agy" }],
   };
   const registration: Registration = {
     plan,

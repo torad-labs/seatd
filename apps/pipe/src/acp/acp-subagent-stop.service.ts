@@ -8,8 +8,9 @@ import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts
  * told a subagent was stopped that was not, and no stop is left unanswered.
  *
  * A stop that was made (its cancel handed to `agy`) waits here too, for the one thing that lets it be called done:
- * the end of its task's row (`whenTaskEnds`). Nothing here guesses that end, and from the stop on only ACP brings
- * it: a report read from the parent's transcript ends no row a stop was made of (`acp-subagent-cancel.service.ts`).
+ * the end of its task's row (`whenTaskEnds`). Nothing here guesses that end, and from the stop on only the driver
+ * brings it: a report read from the parent's transcript ends no row a stop was made of
+ * (`acp-subagent-cancel.service.ts`).
  */
 
 /** A stop that was made, waiting to learn that the row it was asked of has ended. */
@@ -85,7 +86,7 @@ function closeEndWatches(state: DrawerState): void {
 function awaitSubagentStop(state: DrawerState, taskId: string, waiter: SubagentStopWaiter): void {
   if (
     !(
-      state.trackedTasks.get(taskId)?.isAcpSpawn === true &&
+      state.trackedTasks.get(taskId)?.isNamedSpawn === true &&
       state.subagentWatchers.has(taskId) &&
       !state.unfoundSubagents.has(taskId)
     )

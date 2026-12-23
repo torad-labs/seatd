@@ -10,7 +10,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /*
- * Verified `pipeTurn` delivery for `seatd-pipe --acp` / `--codex` Desktop pipe seats, and the only way the daemon
+ * Verified `pipeTurn` delivery for `seatd-pipe --agy` / `--codex` Desktop pipe seats, and the only way the daemon
  * reaches them: the bridge serves a peer socket for other senders, where it cannot read who connected, so the
  * daemon's own message never goes there (`peerRouteOf`). Verifies the seat's exact `bridge: "seatd-pipe"` process
  * record, enforces peer content/frame validation, stamps verified peer `origin` for native transcript receipt

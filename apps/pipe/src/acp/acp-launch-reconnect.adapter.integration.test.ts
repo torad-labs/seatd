@@ -1,9 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
+import { createAgyConnection } from "../adapters-v2/agy/agy-connection.adapter.ts";
+import { backgroundedCall, TASK } from "./_acp-carried-rows-scene.ts";
 import { foldersUnder } from "./_acp-carried-scene.ts";
-import { taskRowId, updateEnvelope } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
+import { agyLogIn } from "./_acp-fake-agy-control.adapter.ts";
 import { attributedPid } from "./_acp-launch-attribution.ts";
+import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
 import {
-  announcedCommand,
+  commandAllowedBySession,
   commandCall,
   launchesIn,
   recorded,
@@ -21,11 +25,12 @@ import {
 } from "./_acp-reconnect-scene.ts";
 import { startedUnder } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { parseClaudeArgs } from "./acp-args.policy.ts";
-import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import { createBunAcpConnection } from "./acp-channel.adapter.ts";
+import type { AgyNews, JsonRecord } from "./acp.types.ts";
+import { processAgyChildren } from "./acp-agy-children.adapter.ts";
+import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
+import { arrayField } from "./acp-json.policy.ts";
+import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -37,8 +42,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 const OLD_CALL = "call-a";
 const LATER_CALL = "call-c";
-/** The task `agy` makes of the resumed call, which the hook announces at `STEP`. */
-const TASK = `${CONVERSATION}/task-${STEP}`;
 const REPLACED_TEST_MS = 30_000;
 
 // A test Bun timed out never reached its `finally`: the file's own scope ends what it left.
@@ -50,15 +53,14 @@ async function folderExists(witness: LaunchWitness): Promise<boolean> {
 
 /** The first connection's call is announced and its `agy` killed before any shell read it: no end of the call comes. */
 async function firstConnectionLost(scene: ReconnectScene): Promise<{ old: LaunchWitness; shim: string }> {
-  scene.say("first");
-  await waitUntil(() => scene.emitted.some((line) => line.type === "result"), "the first turn's end");
+  await scene.begin("first");
   const [old] = scene.witnesses;
-  if (old === undefined || scene.agentsStarted() === 0) {
+  if (old === undefined) {
     throw new Error("the first connection never started");
   }
-  await announcedCommand(old, commandCall(OLD_CALL, COMMAND, CONVERSATION));
+  await commandAllowedBySession(old, commandCall(OLD_CALL, COMMAND, CONVERSATION));
   const shim = await Bun.file(`${old.binDir}/bash`).text();
-  scene.crashAgent(0);
+  scene.crashAgy(0);
   await waitFor(
     async () => !(await folderExists(old)),
     "the dead connection's folder go",
@@ -72,9 +74,8 @@ async function resumedConnection(
   scene: ReconnectScene,
 ): Promise<{ old: LaunchWitness; shim: string; next: LaunchWitness }> {
   const { old, shim } = await firstConnectionLost(scene);
-  await scene.leaveNextPromptOpen();
-  scene.say("second");
-  await waitUntil(() => scene.witnesses.length === 2, "the second connection");
+  await scene.begin("second");
+  scene.agySays(commandRun(OPEN_CALL, COMMAND));
   const [, next] = scene.witnesses;
   if (next === undefined) {
     throw new Error("no witness for the second connection");
@@ -82,44 +83,15 @@ async function resumedConnection(
   if (next.dir === old.dir) {
     throw new Error("the second connection was given the dead one's folder");
   }
-  await waitFor(
-    async () => (await scene.wire()).includes("session/resume"),
-    "the conversation resumed",
-    () => scene.isOver(),
-  );
+  const opened = (await agyLogIn(scene.root)).findLast((entry) => entry.event === "started");
+  if (!arrayField(opened, "args").includes("--conversation")) {
+    throw new Error("the conversation was not resumed");
+  }
   await waitUntil(
     () => scene.emitted.some((line) => line.subtype === "task_started" && line.tool_use_id === OPEN_CALL),
     "the resumed turn's call",
   );
   return { old, shim, next };
-}
-
-/** What `agy` says of the resumed call once it has left the command running as the task it names. */
-function backgroundedCall(): JsonRecord {
-  return updateEnvelope({
-    sessionUpdate: "tool_call_update",
-    toolCallId: OPEN_CALL,
-    status: "completed",
-    content: [
-      {
-        type: "content",
-        content: {
-          type: "text",
-          text: `Tool is running as a background task with task id: ${TASK}\nTask Description: ${COMMAND}`,
-        },
-      },
-    ],
-  });
-}
-
-/** What `agy` says of the resumed call once it has ended in the foreground. */
-function endedCall(): JsonRecord {
-  return updateEnvelope({
-    sessionUpdate: "tool_call_update",
-    toolCallId: OPEN_CALL,
-    status: "completed",
-    content: [{ type: "content", content: { type: "text", text: "done" } }],
-  });
 }
 
 test(
@@ -129,7 +101,7 @@ test(
       const started: End[] = [];
       try {
         const { old, shim, next } = await resumedConnection(scene);
-        const line = await announcedCommand(next, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
+        const line = await commandAllowedBySession(next, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
         // A shell of the dead `agy`, started after the new call was announced, finds nothing of the new connection's.
         const late = startedUnder(old, started, { command: line, loadedShim: shim });
         await waitReady(late);
@@ -162,7 +134,7 @@ interface Bound {
  * does a later call's.
  */
 async function answeredBeforeItsShellReads(
-  answer: JsonRecord,
+  answer: AgyNews,
   isHeard: (line: JsonRecord) => boolean,
 ): Promise<{ readonly call: Bound; readonly later: Bound; readonly names: readonly string[] }> {
   let result: Awaited<ReturnType<typeof answeredBeforeItsShellReads>> | undefined;
@@ -170,13 +142,13 @@ async function answeredBeforeItsShellReads(
     const started: End[] = [];
     try {
       const { next } = await resumedConnection(scene);
-      const line = await announcedCommand(next, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
-      await scene.agentSays(answer);
+      const line = await commandAllowedBySession(next, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
+      scene.agySays(answer);
       await waitUntil(() => scene.emitted.some(isHeard), "the session to hear the answer");
       const resumed = startedUnder(next, started, { command: line });
       await waitReady(resumed);
       await recorded(next, OPEN_CALL);
-      const later = await announcedCommand(next, {
+      const later = await commandAllowedBySession(next, {
         ...commandCall(LATER_CALL, COMMAND, CONVERSATION),
         stepIdx: STEP + 1,
       });
@@ -216,7 +188,7 @@ test(
   "a resumed call that ended before its shell reads is still bound to that shell, and a later call is too",
   async () => {
     const bound = await answeredBeforeItsShellReads(
-      endedCall(),
+      commandEnd(OPEN_CALL, "done"),
       (line) => line.subtype === "task_notification" && line.tool_use_id === OPEN_CALL,
     );
     expect(bound.call.attributed).toBe(bound.call.shell);
@@ -235,7 +207,7 @@ async function foldersLeftIn(root: string): Promise<readonly string[]> {
   return names.filter((name) => !name.endsWith(".lock"));
 }
 
-test("an agent that cannot be started leaves no folder of its connection", async () => {
+test("an agy that cannot be started leaves no folder of its connection", async () => {
   const root = `/tmp/acpr.${crypto.randomUUID()}`;
   const endFolder = ownFolder(root);
   try {
@@ -246,9 +218,21 @@ test("an agent that cannot be started leaves no folder of its connection", async
       throw new Error("no witness could be made");
     }
     expect(await foldersLeftIn(root)).toHaveLength(1);
-    const bridge = parseAcpBridgeConfig(["--acp-bin", `${root}/no-such-agent`], root);
-    const { connection } = createBunAcpConnection(parseClaudeArgs([]), { bridge, cwd: root, env, witness });
-    expect(connection).toBeUndefined();
+    const agy = createTranslatorAgyState(root, "session");
+    const connection = createAgyConnection({
+      binary: `${root}/no-such-agy`,
+      cwd: root,
+      env,
+      folders: [],
+      witness,
+      bindings: launchBindingsOf(witness, (): void => undefined),
+      children: processAgyChildren,
+      agy,
+      log: (): void => undefined,
+    });
+    const opening = { conversation: undefined, model: undefined, effort: undefined };
+    expect((await connection.open(opening)).kind).toBe("failed");
+    connection.close();
     // It showed Desktop no command, so nothing of it is kept: the whole folder is gone, not its hook alone.
     expect(await foldersLeftIn(root)).toEqual([]);
   } finally {

@@ -10,6 +10,7 @@ import {
 import {
   broughtTo,
   errorOf,
+  firstUseAnnounced,
   firstUseLaunched,
   namedWithNoLaunch,
   openCallShown,
@@ -108,11 +109,13 @@ test.each(LOST_STATES)(
       try {
         await openCallShown(scene);
         const witness = witnessOf(scene);
+        // The hook is asked about the call, and `agy` leaves it running before its shell has read anything.
+        const line = await firstUseAnnounced(witness);
         const waiting = await namedWithNoLaunch(scene);
         const other = await otherCallRunAndEnded(scene, started);
-        // The hook is then asked about the waiting call itself, and a real shell runs it: a launch recorded with
-        // this call's id, at the step both calls were announced at. `agy` says nothing more of the call.
-        const own = await firstUseLaunched(witness, started);
+        // A real shell then runs it: a launch recorded with this call's id, at the step both calls were announced
+        // at. `agy` says nothing more of the call.
+        const own = await firstUseLaunched(witness, started, line);
 
         const desktop = await broughtTo(state, scene, { witness, rows: [waiting] });
         expect(await stopOf(desktop, { row: waiting, shell: own, requestId: "own" })).toEqual(STOPPED);
@@ -137,7 +140,7 @@ test(
         // The other call's launch is recorded first, under the task's name; the open call is then answered as left
         // running as that task. The name is the other call's by the witness's own word.
         const other = await otherCallRunAndEnded(scene, started);
-        await scene.agentSays(backgroundedCall());
+        scene.agySays(backgroundedCall());
         await waitUntil(() => endsOf(scene, callRow).length === 1, "the later call's reported end");
         expect(rowsShownFor(scene, TASK)).toEqual([]);
         await waitUntil(() => !listedNow(scene).includes(callRow), "the ended call leave the list");

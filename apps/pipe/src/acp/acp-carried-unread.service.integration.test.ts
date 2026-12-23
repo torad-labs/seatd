@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { CARRIED_TEST_MS } from "./_acp-carried-rows-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
-import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 
@@ -28,8 +27,7 @@ test(
   "a Stop asked while the recovery root cannot be listed says the row could not be looked up, and says it is not running only once the root was read",
   async () => {
     await inReconnectScene(async (scene) => {
-      scene.say("zero");
-      await waitUntil(() => scene.emitted.some((line) => line.type === "result"), "the first turn's end");
+      await scene.begin("zero");
       const [witness] = scene.witnesses;
       if (witness === undefined) {
         throw new Error("the connection has no witness");
@@ -58,8 +56,7 @@ test(
   "a Stop asked while a folder under the recovery root cannot be looked at says the row could not be looked up, and says it is not running only once that folder was read",
   async () => {
     await inReconnectScene(async (scene) => {
-      scene.say("zero");
-      await waitUntil(() => scene.emitted.some((line) => line.type === "result"), "the first turn's end");
+      await scene.begin("zero");
       const [witness] = scene.witnesses;
       if (witness === undefined) {
         throw new Error("the connection has no witness");

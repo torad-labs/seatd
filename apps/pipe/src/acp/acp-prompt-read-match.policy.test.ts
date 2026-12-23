@@ -10,7 +10,7 @@ import {
   withUnnamedRead,
 } from "./acp-prompt-reads.policy.ts";
 
-/* Mode-aware `/plan ` matching, bare-prefix guards, and competing lost-copy protection (`acp-prompt-read-match.policy.ts`). */
+/* Mode-aware `/plan ` matching and bare-prefix guards (`acp-prompt-read-match.policy.ts`). */
 
 const OPEN = "<USER_REQUEST>";
 const CLOSE = "</USER_REQUEST>";
@@ -61,20 +61,8 @@ test("a bare truncated /plan prefix in plan mode never credits a literal /plan p
   expect(withCutRead(literal, "/plan ", [], { isPlanMode: false }).read).toBe("lit");
 
   const own = [{ body: "/plan backup", isPlanMode: true }];
-  const barePlan = withUnnamedRead(literal, [], {
-    cut: "/plan ",
-    body: undefined,
-    oldest: "lit",
-    own,
-    isPlanMode: true,
-  });
-  const barePl = withUnnamedRead(literal, [], {
-    cut: "/pl",
-    body: undefined,
-    oldest: "lit",
-    own,
-    isPlanMode: true,
-  });
+  const barePlan = withUnnamedRead(literal, { cut: "/plan ", oldest: "lit", own, isPlanMode: true });
+  const barePl = withUnnamedRead(literal, { cut: "/pl", oldest: "lit", own, isPlanMode: true });
   expect([barePlan.read, barePlan.isByOrder]).toEqual([undefined, false]);
   expect([barePl.read, barePl.isByOrder]).toEqual([undefined, false]);
   expect(isAwaitingRead(barePl.reads, "lit")).toBe(true);
@@ -89,23 +77,4 @@ test("a literal /plan prompt still matches itself, and clashes with an unprefixe
   expect(ambiguous.read).toBeUndefined();
   expect(isAwaitingRead(ambiguous.reads, "plain")).toBe(true);
   expect(isAwaitingRead(ambiguous.reads, "lit")).toBe(true);
-});
-
-test("a competing lost copy declines a plan-prefixed match and is consumed without crediting the new prompt", () => {
-  const lostCopy = { uuid: "old", body: "/plan backup", joined: [] };
-  const reads = sent(createPromptReads(), "new", "backup", true);
-
-  const named = withRead(reads, stepOf("/plan backup"), { isPlanMode: true, lost: [lostCopy] });
-  expect(named.read).toBeUndefined();
-  expect(isAwaitingRead(named.reads, "new")).toBe(true);
-
-  const unnamed = withUnnamedRead(named.reads, [lostCopy], {
-    cut: undefined,
-    body: "/plan backup",
-    oldest: "new",
-    own: [{ body: "backup", isPlanMode: true }],
-    isPlanMode: true,
-  });
-  expect([unnamed.read, unnamed.joined, unnamed.lost]).toEqual([undefined, [], []]);
-  expect(isAwaitingRead(unnamed.reads, "new")).toBe(true);
 });

@@ -19,13 +19,10 @@ const A_HELD_MESSAGE_LET_GO_TWICE: readonly QuietOp[] = [
   { kind: "finish", end: "cancelled" },
 ];
 
-/**
- * `agy` exits before reading the turn's message, and the next, resuming the conversation, is given it again: whether
- * that one also reads the copy the lost one kept is not known, so it is run both ways.
- */
+/** `agy` exits before reading the turn's message, and the next, resuming the conversation, is given it again. */
 const AN_EXIT_BEFORE_THE_READ: readonly QuietOp[] = [
   { kind: "user" },
-  { kind: "exit", isPromptFirst: false },
+  { kind: "exit" },
   { kind: "read" },
   { kind: "reply" },
   { kind: "quiet" },
@@ -42,13 +39,7 @@ test.each([
   },
 );
 
-test.each([
-  ["the next agy reads the copy the lost one kept", true],
-  ["the next agy reads only the message given to it again", false],
-])(
-  "agy exits before reading the turn's message (seed -633424922, shrunk), and %s: every invariant holds",
-  async (_name, isLostCopyRead) => {
-    const found = await runQuietModel(AN_EXIT_BEFORE_THE_READ, true, isLostCopyRead);
-    expect(found.broken).toEqual([]);
-  },
-);
+test("agy exits before reading the turn's message (seed -633424922, shrunk): every invariant holds", async () => {
+  const found = await runQuietModel(AN_EXIT_BEFORE_THE_READ);
+  expect(found.broken).toEqual([]);
+});

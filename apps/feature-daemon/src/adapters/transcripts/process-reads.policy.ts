@@ -111,7 +111,7 @@ export function isStampedStart(
   );
 }
 
-/** Whether a session record is the seatd-pipe bridge's own, which `--acp` and `--codex` mark `bridge: "seatd-pipe"`. */
+/** Whether a session record is the seatd-pipe bridge's own, which `--agy` and `--codex` mark `bridge: "seatd-pipe"`. */
 export function isPipeBridgeRecord(record: Readonly<Record<string, unknown>>): boolean {
   return record.bridge === "seatd-pipe";
 }

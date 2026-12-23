@@ -53,7 +53,7 @@ function pendingHandoffOf(
     readonly resumeId: string | undefined;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
-    readonly acpSessionId: string;
+    readonly agySessionId: string;
   },
 ): Handoff | undefined {
   if (!options.isResumed && options.resumeId === undefined) {
@@ -63,12 +63,12 @@ function pendingHandoffOf(
   let messages: readonly OwedPeerMessage[];
   let delta: string | undefined;
   if (options.isResumed) {
-    messages = unreadPeerMessagesOf(records, options.acpSessionId);
+    messages = unreadPeerMessagesOf(records, options.agySessionId);
     if (options.lastSyncedUuid !== undefined) {
       delta = handoffPromptOf(existingTranscript, {
         afterUuid: options.lastSyncedUuid,
         isResumed: true,
-        resumedAgySessionId: options.acpSessionId,
+        resumedAgySessionId: options.agySessionId,
       });
     }
   } else {
@@ -100,7 +100,7 @@ function unresumedNoteOf(resume: {
   if (resume.id === undefined || resume.isResumed) {
     return undefined;
   }
-  let why = resume.why ?? "agy refused it";
+  let why = resume.why ?? "agy has no such conversation";
   if (!resume.isMapped && resume.why === undefined) {
     why = "no session map names agy's conversation for it";
   }

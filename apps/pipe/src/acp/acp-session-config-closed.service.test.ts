@@ -14,7 +14,7 @@ import { CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 
 const NEON_ID: string = OFFERED_MODELS[0]?.upstream ?? "";
 const REFUSED = 'Thinking level "low" is not offered for model "Gemini 4 Neon"';
-const HIDDEN = "an error leaving out agy's refusal of thought_level while running";
+const HIDDEN = "an error leaving out agy's refusal of effort while running";
 
 function effort(id: string, effortLevel: string): TraceEvent {
   return { kind: "control", id, request: { subtype: "apply_flag_settings", settings: { effortLevel } } };
@@ -43,7 +43,7 @@ function hiddenOf(trace: Trace): readonly (readonly [string, string | undefined]
 const REFUSAL: TraceEvent = {
   kind: "config",
   launch: 0,
-  option: "thought_level",
+  option: "effort",
   value: "low",
   refusal: REFUSED,
 };
@@ -214,7 +214,7 @@ test("an effort whose open was refused on its model is not excused by a later re
 /*
  * The review of #444, round four: a read of the settings carries no change's reason, even when it repeats one; a
  * request sent again under the id of one still waiting owes its own answer, so what either waited through counts for
- * both; and a refusal `agy` held and ended without giving never reached the translator, so it is no reason owed.
+ * both.
  */
 
 function getSettings(id: string): TraceEvent {
@@ -236,14 +236,4 @@ test("an effort sent again under its id leaves the first one's refused open owed
     refusal("d-2", CLOSED_UNANSWERED),
   ]);
   expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
-});
-
-test("a refusal agy held and ended without giving never reached the translator: the close's answer hides nothing", () => {
-  const trace = closedAfter([
-    effortLow("d-2"),
-    { ...REFUSAL, isHeld: true },
-    ...CLOSE,
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([]);
 });

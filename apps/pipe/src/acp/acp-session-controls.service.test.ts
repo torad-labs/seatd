@@ -1,26 +1,24 @@
 import { expect, test } from "bun:test";
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { loseAgy } from "./_acp-adopt-helpers.ts";
 import { scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   type LineStream,
   parsedRecord,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Behavior tests for Desktop control-plane parity on `seatd-pipe --acp`: `priority: "now"` interrupt and
+ * Behavior tests for Desktop control-plane parity on `seatd-pipe --agy`: `priority: "now"` interrupt and
  * `cancel_async_message` queue operations, `background_tasks`, and `get_context_usage` with `thinking_tokens`.
  */
 
@@ -34,13 +32,13 @@ async function runPriorityAndCancelScenario(): Promise<{
   readonly promptTexts: readonly string[];
   readonly harness: SessionHarness;
 }> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const promptTexts: string[] = [];
   const agy = createFakeAgy(async (method, params) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       promptTexts.push(JSON.stringify(params.prompt));
       if (promptTexts.length === 1) {
         return await firstPrompt.promise;
@@ -62,16 +60,9 @@ async function runPriorityAndCancelScenario(): Promise<{
     priority: "now",
     message: { role: "user", content: "Urgent stop!" },
   });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
-  stdin.push(
-    controlLine(
-      "cancel-1",
-      wireObject([
-        ["subtype", "cancel_async_message"],
-        ["message_uuid", "u-cancel"],
-      ]),
-    ),
-  );
+  await waitUntil(() => agy.calls.some((call) => call.method === "stop"));
+  const cancel = { subtype: "cancel_async_message", ...wireObject([["message_uuid", "u-cancel"]]) };
+  stdin.push(controlLine("cancel-1", cancel));
   await waitUntil(() => findControlReply(harness.emitted, "cancel-1") !== undefined);
   firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
   stdin.end();
@@ -106,17 +97,21 @@ const REOPEN = controlLine("reopen", { subtype: "initialize" });
 const APPLIED = { outcome: "applied", order: ["b", "a"] };
 const TOO_LATE = { outcome: "too_late", order: ["a", "b"] };
 
-/** While the replacement open is held, Desktop sends A, repeats the effort, sends B and presses Send now on B. */
+/**
+ * While the replacement open is held, Desktop sends A, repeats the effort, sends B and presses Send now on B. An `agy`
+ * in `between` is started before the replacement, and answers as it does.
+ */
 async function sendBehindChange(
   first: FakeAgy,
   run: typeof runAcpSession,
   prepare: (stdin: LineStream, harness: SessionHarness, second: FakeAgy) => Promise<void>,
+  between: readonly FakeAgy[] = [],
 ): Promise<{ outcome: string | undefined; order: (string | undefined)[]; replies: (string | undefined)[] }> {
   const opened = Promise.withResolvers<void>();
   const second = scriptedAgy({ openHeld: opened.promise });
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy: first });
   const stdin = createLineStream();
-  const running = run(startingInTurn(harness, [first, second]), stdin.iterable);
+  const running = run(startingInTurn(harness, [first, ...between, second]), stdin.iterable);
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
   await prepare(stdin, harness, second);
@@ -154,63 +149,66 @@ test.each([
   const seen = await sendBehindChange(first, runAgyDesktop, async (stdin, harness, second) => {
     stdin.push(CHANGE);
     await waitUntil(() => findControlReply(harness.emitted, "effort") !== undefined);
-    first.closeIncoming();
-    await waitUntil(() =>
-      harness.emitted.some((line) => stringField(line, "content")?.includes("closed unexpectedly") === true),
-    );
+    await loseAgy(harness, first);
     for (const line of opening) {
       stdin.push(line);
     }
-    await waitUntil(() => second.calls.some((call) => call.method === "session/resume"));
+    await waitUntil(() => second.calls.some((call) => call.method === "reopen"));
   });
   const requests = [CHANGE, ...opening, CHANGE].filter((line) => line.request_id === "effort");
   expect(seen).toEqual({ ...expected, replies: requests.map(() => "success") });
 });
 
+/** `agy` is lost in the middle of a turn, so both changes wait for that turn; the next `agy` refuses to start. */
 test.each([
   ["alone", runAcpSession, [CHANGE, CHANGE]],
   ["sharing its id with a different write", runAgyDesktop, [CHANGE, CHANGE, HIGH]],
 ] as const)("one reply leaves a still-pending repeat %s", async (_name, run, changes) => {
-  const held = Promise.withResolvers<AcpAnswer>();
-  let answer: AcpAnswer | Promise<AcpAnswer> = held.promise;
-  const first = createFakeAgy((method, params) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
+  const turn = Promise.withResolvers<AgentAnswer>();
+  const first = createFakeAgy((method) => {
+    if (method === "prompt") {
+      return turn.promise;
     }
-    if (method === "session/set_config_option" && params.configId === "thought_level") {
-      return answer;
-    }
-    return { kind: "result", result: {} };
+    return { kind: "result", result: ROSTER_RESULT };
   });
-  const seen = await sendBehindChange(first, run, async (stdin, harness, second) => {
+  const refusing = scriptedAgy({ refuse: () => "first effort refused" });
+  const prepare = async (stdin: LineStream, harness: SessionHarness, second: FakeAgy): Promise<void> => {
+    stdin.push(userLine("lost"));
+    await waitUntil(() => first.calls.some((call) => call.method === "prompt"));
+    await loseAgy(harness, first);
     for (const change of changes) {
       stdin.push(change);
     }
     stdin.push(controlLine("fence", { subtype: "get_binary_version" }));
     await waitUntil(() => findControlReply(harness.emitted, "fence") !== undefined);
-    answer = { kind: "ended" };
-    held.resolve({ kind: "refused", code: -32_602, message: "first effort refused" });
-    await waitUntil(() => second.calls.some((call) => call.method === "session/resume"));
+    turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    await waitUntil(() => second.calls.some((call) => call.method === "reopen"));
     // The second effort is still being served. Keep A waiting behind the same open.
     stdin.push(REOPEN);
+  };
+  const seen = await sendBehindChange(first, run, prepare, [refusing]);
+  const { outcome, order } = APPLIED;
+  expect(seen).toEqual({
+    outcome,
+    order: ["lost", ...order],
+    replies: ["error", ...changes.map(() => "success")],
   });
-  expect(seen).toEqual({ ...APPLIED, replies: ["error", ...changes.map(() => "success")] });
 });
 
-function createTaskAndThinkingAgy(promptGate: PromiseWithResolvers<AcpAnswer>): FakeAgy {
+function createTaskAndThinkingAgy(promptGate: PromiseWithResolvers<AgentAnswer>): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "agent_thought_chunk",
           content: { type: "text", text: "Thinking through the plan" },
         }),
       );
       self.emit(
-        updateEnvelope({
+        updateOf({
           sessionUpdate: "tool_call",
           toolCallId: "bash-1",
           name: "run_command",
@@ -226,7 +224,7 @@ function createTaskAndThinkingAgy(promptGate: PromiseWithResolvers<AcpAnswer>): 
 }
 
 async function runTasksAndUsageScenario(): Promise<SessionHarness> {
-  const promptGate = Promise.withResolvers<AcpAnswer>();
+  const promptGate = Promise.withResolvers<AgentAnswer>();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy: createTaskAndThinkingAgy(promptGate),

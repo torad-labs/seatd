@@ -1,13 +1,9 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { createFakeAgy } from "./_acp-fake-connection.ts";
 import { type LauncherHost, watchedBy } from "./_acp-ownership-launcher.ts";
-import { connectionsOver } from "./_acp-reconnect-connections.ts";
-import type { AcpConnection, JsonRecord, WakeupWatcher } from "./acp.types.ts";
+import { connectionsOver, type SceneConnection } from "./_acp-reconnect-connections.ts";
+import { CONVERSATION } from "./_acp-reconnect-scene.ts";
+import type { JsonRecord, WakeupWatcher } from "./acp.types.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
@@ -18,7 +14,7 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Desktop's side of one translator's session on the stage of the ownership model (`_acp-ownership-stage.ts`): a real
- * session over the translator's real witnesses, with the stage's scripted `agy` behind it. What Desktop asks is
+ * session over the translator's real witnesses, with the stand-in `agy` behind it. What Desktop asks is
  * answered when the session answers it, however long that takes; a wait here ends without its answer only when the
  * session itself has ended.
  */
@@ -56,7 +52,7 @@ interface DeskWorld {
   readonly env: Readonly<Record<string, string>>;
   readonly inputs: ReturnType<typeof createLineStream>[];
   readonly sessions: Promise<unknown>[];
-  readonly connections: AcpConnection[];
+  readonly connections: SceneConnection[];
   /** What the host answers for the launcher, where the stage's sessions watch it (`_acp-ownership-launcher.ts`). */
   host: LauncherHost | undefined;
   /** The ends of the watches the stage's sessions keep on the launcher. */
@@ -119,20 +115,31 @@ function sessionOf(
   return runAcpSession(edgesBehind(deps, watch), input, { shutdown: watch.closing });
 }
 
+/** The translator's connections to the stand-in `agy`, each the stage's to end and its launcher's watch's. */
+function connectionsOf(
+  made: DeskWorld,
+  translator: StageTranslator,
+  watched: Watched | undefined,
+): ReturnType<typeof connectionsOver> {
+  const { root, env } = made;
+  return connectionsOver(
+    { root, env, conversation: CONVERSATION, witnesses: translator.witnesses },
+    {
+      isOver: (): boolean => made.isOver || watched?.mayStart() === false,
+      note: (opened: SceneConnection): void => {
+        made.connections.push(opened);
+        watched?.own(opened.connection);
+      },
+    },
+  );
+}
+
 /** The translator's session on the stage `made` is of, and Desktop's side of it. */
 async function deskOver(made: DeskWorld, translator: StageTranslator): Promise<Desk> {
   const watched = watchOn(made, translator);
-  const ownership = {
-    isOver: (): boolean => made.isOver || watched?.mayStart() === false,
-    note: (connection: AcpConnection): void => {
-      made.connections.push(connection);
-      watched?.own(connection);
-    },
-  };
-  const place = { root: made.root, env: made.env, witnesses: translator.witnesses };
-  const over = await connectionsOver(place, ownership);
+  const over = await connectionsOf(made, translator, watched);
   const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
+    argv: ["--model=claude-antigravity--gem-4-neon", "--permission-mode=bypassPermissions"],
     agy: createFakeAgy(() => ({ kind: "result", result: {} })),
     wakeupWatch: {
       watch: (): WakeupWatcher => ({ resumeFromEnd: () => Promise.resolve(), stop: nothing }),

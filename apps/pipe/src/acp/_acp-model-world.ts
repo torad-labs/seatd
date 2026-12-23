@@ -1,29 +1,28 @@
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import {
-  type AgentReply,
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   type LineStream,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { type AgentReply, createFakeAgy, type FakeAgy } from "./_acp-fake-connection.ts";
 import { ENDED } from "./_acp-model-answers.ts";
 import {
   argvOf,
   DEFAULT_FLAGS,
   type LaunchFlags,
+  MODEL_ROSTER,
   MODEL_START_MS,
   MODEL_WAIT_MS,
 } from "./_acp-model-config.ts";
-import { deliver, endOpens, endPrompt, finishRunning, startAgyIn } from "./_acp-model-launch.ts";
+import { deliver, endOpens, endTurn, startAgyIn } from "./_acp-model-launch.ts";
 import type { Launch, LaunchWorld } from "./_acp-model-launch.types.ts";
-import { readQuestions } from "./_acp-model-questions.ts";
-import { createModelReads, loseUnread } from "./_acp-model-reads.ts";
+import { readUnread } from "./_acp-model-questions.ts";
+import { createModelReads } from "./_acp-model-reads.ts";
 import { noteServed } from "./_acp-model-served.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
+import type { AcpSessionDeps, AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { PressQueue } from "./acp-send-now.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -44,7 +43,7 @@ const MAX_SETTLE_TURNS = 5000;
 
 /**
  * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
- * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, Desktop's SDK bridge, the Send now
+ * reply settles, how long quiet takes to end a turn `agy` began itself, Desktop's SDK bridge, the Send now
  * table, and who the session's record is told to, as its own test gives it.
  */
 type SessionExtras = Partial<
@@ -54,10 +53,8 @@ type SessionExtras = Partial<
     | "now"
     | "replySettleMs"
     | "unsolicitedIdleMs"
-    | "rosterSettleMs"
     | "stopSettleMs"
     | "stopConfirmMs"
-    | "mcpGateMs"
     | "startSdkBridge"
     | "sendNowRows"
     | "observeInteraction"
@@ -113,15 +110,16 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     promptCount: 0,
     canStart: true,
     isOpenSlow: false,
-    agentVariant: flags.agentVariant ?? "steer_done",
-    reads: createModelReads(flags.isLostCopyRead === true),
+    isBusy: false,
+    reads: createModelReads(),
   };
   const logs: string[] = [];
   const timer = extras.turnTimer ?? manualPipeTimer(MODEL_START_MS);
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
     argv: argvOf(flags),
-    agy: createFakeAgy((): AcpAnswer => ENDED),
+    agy: createFakeAgy((): AgentAnswer => ENDED),
+    roster: MODEL_ROSTER,
     unsolicitedIdleMs: MODEL_WAIT_MS,
     readSettleMs: MODEL_WAIT_MS,
     wakeupWatch: core.reads.port,
@@ -144,10 +142,8 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       replySettleMs: MODEL_WAIT_MS,
       retryWaitMs: MODEL_WAIT_MS,
       cancelTimeoutMs: MODEL_WAIT_MS,
-      rosterSettleMs: MODEL_WAIT_MS,
       stopSettleMs: MODEL_WAIT_MS,
       stopConfirmMs: MODEL_WAIT_MS,
-      mcpGateMs: MODEL_WAIT_MS,
       mcpCallTimeoutMs: OWN_CARD_WAIT_MS,
       ...extras,
       turnTimer: timer,
@@ -188,33 +184,17 @@ function liveAgent(world: ModelWorld): FakeAgy | undefined {
   return liveLaunch(world)?.agent;
 }
 
-/**
- * `agy` exits on its own: an open or a change it had not answered never is, what it wrote is read, and the prompt it
- * was running ends, before or after the change (`isPromptFirst`); then its channel closes.
- */
-function exitAgent(world: ModelWorld, isPromptFirst = false): void {
+/** `agy` exits on its own: an open it had not answered never is, what it told is read, and its turn ends unanswered. */
+function exitAgent(world: ModelWorld): void {
   const launch = liveLaunch(world);
   if (launch === undefined) {
     return;
   }
   launch.hasExited = true;
   world.trace.push({ kind: "exited", launch: launch.index });
-  loseUnread(world.reads, launch.index);
-  const changes = launch.changing.splice(0);
   endOpens(launch);
-  const endHeldChanges = (): void => {
-    for (const { done } of changes.splice(0)) {
-      done.resolve(ENDED);
-    }
-  };
-  if (!isPromptFirst) {
-    endHeldChanges();
-  }
   deliver(world, launch);
-  for (const open of launch.running.splice(0)) {
-    endPrompt(world, open, ENDED);
-  }
-  endHeldChanges();
+  endTurn(world, launch, ENDED);
   launch.agent.closeIncoming();
 }
 
@@ -251,15 +231,16 @@ async function settle(world: ModelWorld): Promise<void> {
   throw new Error(`the session never went quiet within ${MAX_SETTLE_TURNS} turns of the event loop`);
 }
 
-/** The live `agy` ends the prompt it is running with `answer`, and the translator reads all it wrote. */
-function finishPrompt(world: ModelWorld, answer: AcpAnswer): void {
+/** The live `agy` ends the turn it is in with `answer`, once the translator has read all it told. */
+function finishPrompt(world: ModelWorld, answer: AgentAnswer): void {
   const launch = liveLaunch(world);
   if (launch !== undefined) {
-    finishRunning(world, launch, answer);
+    deliver(world, launch);
+    endTurn(world, launch, answer);
   }
 }
 
-/** The translator reads the answers the live `agy` has written so far. */
+/** The translator reads what the live `agy` has told so far. */
 function deliverAnswers(world: ModelWorld): void {
   const launch = liveLaunch(world);
   if (launch !== undefined) {
@@ -272,15 +253,14 @@ function isHolding(world: ModelWorld): boolean {
   if (launch === undefined) {
     return false;
   }
-  const { running, written, unread, opening, changing } = launch;
-  return running.length + written.length + unread.length + opening.length + changing.length > 0;
+  return launch.running.length + launch.unread.length + launch.opening.length > 0;
 }
 
 /** Desktop closes its input; the translator has read what the live `agy` asked before then. */
 function closeInput(world: ModelWorld): void {
   const launch = liveLaunch(world);
   if (launch !== undefined) {
-    readQuestions(launch);
+    readUnread(launch);
   }
   if (!world.isInputClosed) {
     world.isInputClosed = true;

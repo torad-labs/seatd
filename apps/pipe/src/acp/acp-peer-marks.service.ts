@@ -1,4 +1,4 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -73,7 +73,7 @@ function persistPeerRead(
   live: LiveSession,
   mark: { readonly uuid: string; readonly isAnswered: boolean },
 ): Promise<void> {
-  let origin: JsonRecord = { kind: "peer", agySessionId: live.acpSessionId };
+  let origin: JsonRecord = { kind: "peer", agySessionId: live.agySessionId };
   if (mark.isAnswered) {
     origin = { ...origin, answered: true };
   }
@@ -91,7 +91,7 @@ function persistPeerRead(
 }
 
 /** True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. */
-function hasReplied(answer: AcpAnswer): boolean {
+function hasReplied(answer: AgentAnswer): boolean {
   return answer.kind === "result" && answer.result.stopReason === "end_turn";
 }
 
@@ -105,8 +105,8 @@ async function settlePeerHandoff(
   state: AcpSessionState,
   live: LiveSession,
   sent: {
-    readonly answer: AcpAnswer;
-    readonly original: Promise<AcpAnswer>;
+    readonly answer: AgentAnswer;
+    readonly original: Promise<AgentAnswer>;
     readonly uuid: string;
     readonly handoff: Handoff | undefined;
   },
@@ -116,9 +116,8 @@ async function settlePeerHandoff(
     return;
   }
   // A turn whose `agy` was lost tracks no prompt any more (`endSteerableTurn`): nothing says the prompt was read.
-  // An opener refused at the door leaves `unreadPrompts` (`markOpenerRefused`) without `agy` having read it.
   const isTracked = state.steer.activePrompt !== undefined;
-  const hasRead = isTracked && !state.steer.isOpenerRefused && !state.steer.unreadPrompts.includes(sent.uuid);
+  const hasRead = isTracked && !state.steer.unreadPrompts.includes(sent.uuid);
   const hasCompleted = state.steer.activePrompt?.answer === sent.original && isNativeEndTurn(sent.answer);
   if (hasRead || hasCompleted) {
     const isAnswered = hasCompleted || hasReplied(sent.answer);

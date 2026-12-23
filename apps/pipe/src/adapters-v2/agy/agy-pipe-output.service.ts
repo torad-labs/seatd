@@ -10,6 +10,12 @@ import type { AgyCall, AgyEvent, AgyLine } from "./agy-pipe.types.ts";
 
 type Step = WakeupTranscriptStep;
 type ResultStep = Extract<Step, { readonly kind: "tool_result" }>;
+const NOTHING_SPENT: TurnUsage = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheCreationInputTokens: 0,
+  cacheReadInputTokens: 0,
+};
 const FAILURES: ReadonlyMap<string, "failed" | "cancelled"> = new Map([
   ["ERROR", "failed"],
   ["CANCELLED", "cancelled"],
@@ -20,28 +26,51 @@ class AgyOutput {
   readonly told = new Map<number, number>();
   readonly calls = new Map<number, string>();
   readonly answered = new Set<number>();
-  /** Steps whose work goes on after the turn that began it. */
-  readonly background = new Set<number>();
-  /** What the newest model call used, which is how full the conversation is. */
-  usage: TurnUsage | undefined;
+  /** The call that started each subagent, by the subagent's conversation. */
+  readonly spawns = new Map<string, string>();
+  /** What the turn's model calls used so far. */
+  spent: TurnUsage = NOTHING_SPENT;
   tell: (event: AgyEvent) => void;
 
   constructor(tell: (event: AgyEvent) => void) {
     this.tell = tell;
   }
 
-  /** Whether work left running in the background is over with this line. */
-  line(line: Extract<AgyLine, { readonly kind: "text" | "ended" }>): boolean {
-    if (line.kind === "ended") {
-      return this.background.delete(line.step);
+  /** What the turn that ends used. */
+  takeSpent(): TurnUsage {
+    const { spent } = this;
+    this.spent = NOTHING_SPENT;
+    return spent;
+  }
+
+  /** The calls with no result yet that hold the turn. */
+  openCalls(): readonly string[] {
+    return [...this.calls].filter(([step]) => !this.answered.has(step)).map(([, id]) => id);
+  }
+
+  /** The call is over with `text`, whatever is recorded of it later. */
+  settle(call: string, step: number | undefined, text: string): void {
+    if (step !== undefined) {
+      this.answered.add(step);
     }
+    this.tell({ kind: "result", id: call, status: "completed", text });
+  }
+
+  /** The subagent of that conversation was stopped: the call that started it is over with `text`. */
+  stopped(conversation: string, text: string): void {
+    const id = this.spawns.get(conversation);
+    if (id !== undefined) {
+      this.tell({ kind: "result", id, status: "cancelled", text });
+    }
+  }
+
+  line(line: Extract<AgyLine, { readonly kind: "text" }>): void {
     const told = this.told.get(line.step);
     // The transcript told this reply whole already: these are its words again.
     if (told !== Number.POSITIVE_INFINITY) {
       this.told.set(line.step, (told ?? 0) + line.text.length);
       this.tell({ kind: "text", text: line.text });
     }
-    return false;
   }
 
   call(call: AgyCall, step: number): void {
@@ -64,7 +93,9 @@ class AgyOutput {
   reply(step: Extract<Step, { readonly kind: "planner" }>, index: number): void {
     const told = this.told.get(index) ?? 0;
     this.told.set(index, Number.POSITIVE_INFINITY);
-    this.usage = step.usage ?? this.usage;
+    if (step.usage !== undefined) {
+      this.spend(step.usage);
+    }
     if (step.isDiscarded === true) {
       return;
     }
@@ -77,18 +108,29 @@ class AgyOutput {
     }
   }
 
+  spend(usage: TurnUsage): void {
+    const { spent } = this;
+    this.spent = {
+      inputTokens: spent.inputTokens + usage.inputTokens,
+      outputTokens: spent.outputTokens + usage.outputTokens,
+      cacheCreationInputTokens: spent.cacheCreationInputTokens + usage.cacheCreationInputTokens,
+      cacheReadInputTokens: spent.cacheReadInputTokens + usage.cacheReadInputTokens,
+    };
+    this.tell({ kind: "usage", usage });
+  }
+
   result(step: ResultStep, index: number): void {
-    if (step.status === "RUNNING") {
-      if (step.backgroundTaskId === undefined) {
-        return;
-      }
-      this.background.add(index);
+    if (step.status === "RUNNING" && step.backgroundTaskId === undefined) {
+      return;
     }
     const id = this.calls.get(index);
     if (id === undefined || this.answered.has(index)) {
       return;
     }
     this.answered.add(index);
+    if (step.subagentConversationId !== undefined) {
+      this.spawns.set(step.subagentConversationId, id);
+    }
     this.tell({ kind: "result", id, status: FAILURES.get(step.status) ?? "completed", text: step.content });
   }
 }

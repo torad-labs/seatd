@@ -16,7 +16,7 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
  * write, a `UserPromptSubmit` hook, a change of mode, the MCP chain, the roster. Each is answered in its place in the
  * queue with one result saying it was stopped, and `agy` is never given it: each step before the prompt asks
  * `isAnsweredAsStopped`, the last in the same tick as the prompt, and none is steered into a running turn. A message
- * sent after the Stop is not reached and runs. A Stop while a turn runs is the turn's alone (`interruptAcpTurn`) and
+ * sent after the Stop is not reached and runs. A Stop while a turn runs is the turn's alone (`interruptAgyTurn`) and
  * what waits behind it runs after it, as before: a Desktop turn from the moment `agy` is given its message until
  * Desktop has its result, through giving it again to an `agy` opened in place of one lost holding it; a turn `agy`
  * began itself; a prompt it still holds. A change of settings is not a message: one waiting for the open is made of
@@ -26,17 +26,6 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
 /** A message the person typed: not a peer's, not a `seatd` inbox delivery, not one Desktop sends on its own. */
 function isPersonsMessage(entry: QueuedUserAction): boolean {
   return entry.peerDelivery === undefined && !isInboxEntry(entry) && isTypedTurn(entry);
-}
-
-/**
- * True for a message a Stop can reach before `agy` has it: the person's, unless `agy` already holds it unread
- * (`isHeldByAgy`), which no Stop takes back from `agy`. Send now names a message only through this, waiting
- * (`waitingMessageOf`) or taken by the runner, so one `agy` holds is `too_late` before any position is decided. Nor
- * could it reach the mode positions (`isModeHeldPastWork`) without this: those are only for a message whose hooks still
- * wait for a mode change, and a held message's hooks admitted it before `agy` was first given it.
- */
-function isStoppable(entry: QueuedUserAction): boolean {
-  return isPersonsMessage(entry) && entry.isHeldByAgy !== true;
 }
 
 /** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
@@ -53,7 +42,7 @@ function stopUnsentMessages(state: AcpSessionState): void {
       waiting.push(action);
     }
   }
-  for (const entry of waiting.filter(isStoppable)) {
+  for (const entry of waiting.filter(isPersonsMessage)) {
     state.stoppedMessages ??= new Set();
     state.stoppedMessages.add(entry.uuid);
   }
@@ -173,7 +162,6 @@ export {
   isAnsweredAsStopped,
   isMessageAhead,
   isPersonsMessage,
-  isStoppable,
   priorityNowPlaceOf,
   recordUnshownGone,
   sendNowBarrierOf,

@@ -25,13 +25,7 @@ import { refuseOpenLaunch } from "./acp-carried-refusals.adapter.ts";
 import { retireFolder } from "./acp-carried-retire.adapter.ts";
 import { statesOf, watch } from "./acp-carried-states.adapter.ts";
 import { releaseFolders, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
-import {
-  hasLostIn,
-  noteRow,
-  noteRowEnded,
-  type UnwitnessedRows,
-  unwitnessedRowsOf,
-} from "./acp-carried-unkept.adapter.ts";
+import { hasLostIn, noteRow, noteRowEnded } from "./acp-carried-unkept.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type {
   CarriedFound,
@@ -72,8 +66,6 @@ interface RuntimeFolders {
    * one record of it, before the rows that were bound to it are recorded again.
    */
   refuseLaunch(dir: string, token: string): void;
-  /** The rows of the connection `generation`, which has no witness: held while it is open, and lost with it. */
-  unwitnessed(generation: string): UnwitnessedRows;
   /** A connection closed, or its folder could not be made: the folder is kept while it records a row. */
   retire(dir: string): void;
   /**
@@ -208,7 +200,6 @@ function createRuntimeFolders(options: RuntimeFoldersOptions): RuntimeFolders {
       noteRow(runtime, dir, row),
     noteRowEnded: (dir: string, rowId: string): void => noteRowEnded(runtime, dir, rowId),
     refuseLaunch: (dir: string, token: string): void => refuseOpenLaunch(runtime, dir, token),
-    unwitnessed: (generation: string): UnwitnessedRows => unwitnessedRowsOf(runtime, generation),
     retire: (dir: string): void => retireFolder(runtime, dir),
     takeOver: (asked: AskedSession): { readonly taken: Promise<void>; readonly swept: Promise<void> } =>
       takeOverFolders(runtime, asked),

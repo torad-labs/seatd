@@ -1,6 +1,6 @@
-import type { AcpAnswer, AcpMcpServer, JsonRecord, ParsedMcpServers, SdkMcpManifest } from "./acp.types.ts";
+import type { AcpMcpServer, JsonRecord, ParsedMcpServers, SdkMcpManifest } from "./acp.types.ts";
 import { agyServerNameOf } from "./acp-agy-registration.policy.ts";
-import { type BriefCallStyle, type BriefServer, sessionBriefOf, toolRecordsOf } from "./acp-brief.policy.ts";
+import { type BriefServer, sessionBriefOf, toolRecordsOf } from "./acp-brief.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { offServerNamesOf } from "./acp-mcp.policy.ts";
@@ -8,20 +8,18 @@ import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import { claudeMemorySectionOf } from "./acp-memory.policy.ts";
 import { briefModelIdsOf } from "./acp-model-ids.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { resumeWithBrief } from "./acp-open-handshake.service.ts";
 import { OWNED_SCHEDULE_SERVER, ownedScheduleManifest } from "./acp-owned-schedule-mcp.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 /*
- * How what Claude Desktop gives a session reaches the agent of `seatd-pipe --acp`, in one place. A Claude session is
- * given Desktop's system prompt, every tool with its whole description and schema, and each MCP server's
- * instructions; this gives the agent the same, by two roads that hold all of it and cut none:
+ * How what Claude Desktop gives a session reaches `agy`, in one place. A Claude session is given Desktop's system
+ * prompt, every tool with its whole description and schema, and each MCP server's instructions; this gives `agy` the
+ * same, by two roads that hold all of it and cut none:
  *
- * - what the agent is told, the session brief (`acp-brief.policy.ts`), is its appended system prompt, which `agy`
- *   takes at any size, given on `session/resume` so it can be given again whenever it changes
- *   (`acp-open-handshake.service.ts`); an agent that takes no appended system prompt gets it with its first prompt;
- * - how the agent calls tools: `agy` reads the session's servers from its MCP folder
- *   (`acp-agy-registration.policy.ts`), where every tool stays callable, and any other agent is sent them over ACP.
+ * - what `agy` is told, the session brief (`acp-brief.policy.ts`), is given as system messages, and again wherever
+ *   it changed or `agy` compacted it away (`AgyConnection.instruct`);
+ * - how `agy` calls tools: it reads the session's servers from its MCP folder (`acp-agy-registration.policy.ts`),
+ *   where every tool stays callable.
  *
  * The bridge answers for each server with what Desktop said of it, unchanged (`acp-mcp-bridge-manifest.policy.ts`).
  */
@@ -30,9 +28,6 @@ const NO_GATEWAY = { kind: "none", reason: "no gateway on this machine is config
 
 /** Whether `agy`'s own config has an enabled server under the name `serverName` is registered by. */
 function isAgentsOwn(state: AcpSessionState, serverName: string): boolean {
-  if (state.deps.agyRegistration === undefined) {
-    return false;
-  }
   const registered = agyServerNameOf(serverName);
   return state.ownMcpServers.some(
     (own) => !own.isDisabled && (own.name === serverName || own.name === registered),
@@ -45,40 +40,21 @@ function isAgentsOwn(state: AcpSessionState, serverName: string): boolean {
  * four such names two were never asked for on the loopback (agy 1.5.22, December 2026).
  */
 function folderServersOf(state: AcpSessionState, servers: readonly AcpMcpServer[]): readonly AcpMcpServer[] {
-  if (state.deps.agyRegistration === undefined) {
-    return [];
-  }
   return servers.filter((server) => !isAgentsOwn(state, server.name));
 }
 
 /**
- * Registers `servers` with the agent's MCP folder when it has one; what is left to go over ACP. A folder that cannot
- * be written throws, so the open or the server change it was for fails with that reason in front of the person: a
- * session that went on would tell its agent of tools it cannot call.
+ * Registers `servers` in the MCP folder `agy` reads. A folder that cannot be written throws, so the open or the
+ * server change it was for fails with that reason in front of the person: a session that went on would tell its agent
+ * of tools it cannot call.
  */
-function registerMcpServers(
-  state: AcpSessionState,
-  servers: readonly AcpMcpServer[],
-): readonly AcpMcpServer[] {
-  const { agyRegistration } = state.deps;
-  if (agyRegistration === undefined) {
-    return servers;
-  }
-  agyRegistration.write(folderServersOf(state, servers));
-  return [];
+function registerMcpServers(state: AcpSessionState, servers: readonly AcpMcpServer[]): void {
+  state.deps.agyRegistration.write(folderServersOf(state, servers));
 }
 
-/** The names registered in the agent's MCP folder among `servers`; none without a folder. */
+/** The names registered in the agent's MCP folder among `servers`. */
 function mcpFolderNamesOf(state: AcpSessionState, servers: readonly AcpMcpServer[]): readonly string[] {
   return folderServersOf(state, servers).map((server) => server.name);
-}
-
-/** The servers handed to the agent over ACP, which every resume names again: none of them with an MCP folder. */
-function overAcpOf(state: AcpSessionState): readonly AcpMcpServer[] {
-  if (state.deps.agyRegistration === undefined) {
-    return state.handedServers;
-  }
-  return [];
 }
 
 /** The model ids for the brief: Desktop's own, else the gateway's, asked again at each open while it gives none. */
@@ -117,23 +93,12 @@ function briefServerOf(state: AcpSessionState, name: string): BriefServer {
     initialized = state.bridge?.initializedExternalOf?.(route.target);
     listed = state.bridge?.listedExternalToolsOf?.(route.target);
   }
-  let calledAs = name;
-  if (state.deps.agyRegistration !== undefined) {
-    calledAs = agyServerNameOf(name);
-  }
   return {
-    name: calledAs,
+    name: agyServerNameOf(name),
     instructions: stringField(initialized, "instructions"),
     tools: toolRecordsOf(listed),
     isAgentsOwn: isAgentsOwn(state, name),
   };
-}
-
-function callStyleOf(state: AcpSessionState): BriefCallStyle {
-  if (state.deps.agyRegistration === undefined) {
-    return "declared";
-  }
-  return "call_mcp_tool";
 }
 
 /** The session's brief as it is now, for the servers `parsed` names. */
@@ -145,7 +110,6 @@ function sessionBriefTextOf(state: AcpSessionState, parsed: ParsedMcpServers): s
     names.push(OWNED_SCHEDULE_SERVER);
   }
   return sessionBriefOf({
-    callStyle: callStyleOf(state),
     desktopPrompt: state.desktopPrompt,
     servers: names.map((name) => briefServerOf(state, name)),
     offServerNames,
@@ -156,51 +120,17 @@ function sessionBriefTextOf(state: AcpSessionState, parsed: ParsedMcpServers): s
 }
 
 /**
- * Gives a live `agy` the brief again when it is no longer the one it holds: a server, a tool, a model id, a memory
- * file or the skill index changed. An agent that takes no appended system prompt keeps what its first prompt gave.
- */
-async function syncBrief(state: AcpSessionState, live: LiveSession): Promise<AcpAnswer["kind"]> {
-  if (!live.hasNativeSystemPromptAppend) {
-    return "result";
-  }
-  const brief = sessionBriefTextOf(state, state.lastParsedMcp);
-  if (brief === live.brief.sent) {
-    return "result";
-  }
-  const resumed = await resumeWithBrief(live.connection, {
-    sessionId: live.acpSessionId,
-    cwd: state.deps.cwd,
-    mcpServers: overAcpOf(state),
-    brief,
-  });
-  if (resumed.kind === "result") {
-    live.brief.sent = brief;
-  }
-  return resumed.kind;
-}
-
-/**
- * Before a turn's prompt goes: the brief is brought up to date, and the servers `agy` was waiting for a turn to
+ * Before a turn's prompt goes: `agy` is given the brief as it is now, and the servers it was waiting for a turn to
  * connect (those added to its MCP folder since its last one) have the usual grace from now.
  */
-async function prepareTurnDelivery(state: AcpSessionState, live: LiveSession): Promise<void> {
-  const at = state.deps.now();
+function prepareTurnDelivery(state: AcpSessionState, live: LiveSession): void {
+  const { settledAt } = unwaitedWatchOf(state.deps.now());
   for (const [name, watch] of live.mcpWatches) {
     if (watch.settledAt === Number.POSITIVE_INFINITY) {
-      live.mcpWatches.set(name, { since: watch.since, settledAt: unwaitedWatchOf(at).settledAt });
+      live.mcpWatches.set(name, { since: watch.since, settledAt });
     }
   }
-  const outcome = await syncBrief(state, live);
-  if (outcome === "refused") {
-    state.deps.log("seatd-pipe: agy refused the session's updated brief; it keeps the one it holds");
-  }
+  live.connection.instruct(sessionBriefTextOf(state, state.lastParsedMcp));
 }
 
-export {
-  ensureModelIds,
-  mcpFolderNamesOf,
-  prepareTurnDelivery,
-  registerMcpServers,
-  sessionBriefTextOf,
-  syncBrief,
-};
+export { ensureModelIds, mcpFolderNamesOf, prepareTurnDelivery, registerMcpServers, sessionBriefTextOf };

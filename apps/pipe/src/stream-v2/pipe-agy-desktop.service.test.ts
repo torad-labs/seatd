@@ -24,7 +24,8 @@ import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import { runAgyDesktop } from "./pipe-agy-desktop.service.ts";
 
 const MESSAGE = "5eed0000-0000-4000-8000-0000000000a1";
-const ASK = 7;
+/** The call `agy` asks about, by its own id. */
+const ASK = "call-1";
 
 test("a message named like a Stop cannot consume the interrupt for its turn", async () => {
   const scene = await interactionScene({ protocol: runAgyDesktop });
@@ -34,7 +35,7 @@ test("a message named like a Stop cannot consume the interrupt for its turn", as
     await waitUntil(() => scene.prompts.length === 1, "the named input reached the agent");
     await control(scene, "stop-1", { subtype: "interrupt" });
     await control(scene, "after", { subtype: "get_settings" });
-    expect(agy?.calls.some((call) => call.method === "session/cancel")).toBe(true);
+    expect(agy?.calls.some((call) => call.method === "stop")).toBe(true);
     expect(findControlReply(frames(scene), "stop-1")?.response).toMatchObject({ subtype: "success" });
   } finally {
     await closeScene(scene);
@@ -104,7 +105,7 @@ test("the live adapter settles the displayed permission once, including across a
   try {
     send(scene, MESSAGE);
     await waitUntil(() => scene.prompts.length === 1, "the agent started");
-    askPermission(agy, ASK, "call-1");
+    askPermission(agy, ASK);
     await waitUntil(() => question() !== undefined, "the permission was displayed");
     const card = question();
     const request = recordField(card, "request");
@@ -133,9 +134,7 @@ test("the live adapter settles the displayed permission once, including across a
   } finally {
     await closeScene(scene);
   }
-  expect(agy?.replies.filter((reply) => reply.id === ASK)).toMatchObject([
-    { result: { outcome: { outcome: "selected" } } },
-  ]);
+  expect(agy?.replies.filter((reply) => reply.id === ASK)).toEqual([{ id: ASK, decision: "allow" }]);
   expect(results(scene)).toHaveLength(1);
 });
 

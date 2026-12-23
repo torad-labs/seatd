@@ -1,33 +1,29 @@
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   type LineStream,
-  ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { fakeHooks, type HookResponder } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionDeps, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
+import type { AcpSessionDeps, AcpSessionMapping, AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * The scene the Stop-during-a-reopen tests share: a session on the real translator whose each start of `agy` gives the
- * next `agy` of a list, or fails, with only the edges faked, and what Desktop and each `agy` were told.
+ * next `agy` of a list, with only the edges faked, and what Desktop and each `agy` were told.
  */
 
-type StartAgy = AcpSessionDeps["startAgy"];
-
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
-const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-/** What a prompt gets when the `agy` holding it is lost: its connection ends before it answers. */
-const LOST: AcpAnswer = { kind: "ended" };
+const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+/** What a prompt gets when the `agy` holding it is lost before the turn ends. */
+const LOST: AgentAnswer = { kind: "ended" };
 
 interface Outcome {
   readonly uuid: string | undefined;
@@ -56,7 +52,7 @@ function done(uuid: string): Outcome {
 /** The words of each prompt `agy` was given. */
 function promptsOf(agy: FakeAgy): readonly string[] {
   return agy.calls
-    .filter((call) => call.method === "session/prompt")
+    .filter((call) => call.method === "prompt")
     .map((call) => JSON.stringify(call.params.prompt));
 }
 
@@ -69,16 +65,16 @@ function methodsOf(agy: FakeAgy): readonly string[] {
  * `answer` gives for it, by its number from 1.
  */
 function scriptedAgy(
-  answer: (prompt: number) => Promise<AcpAnswer> | AcpAnswer,
+  answer: (prompt: number) => Promise<AgentAnswer> | AgentAnswer,
   options: { readonly opens?: Promise<void>; readonly opened?: JsonRecord } = {},
 ): FakeAgy {
   let prompts = 0;
   return createFakeAgy(async (method) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       await options.opens;
       return { kind: "result", result: options.opened ?? ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       prompts += 1;
       return await answer(prompts);
     }
@@ -86,8 +82,12 @@ function scriptedAgy(
   });
 }
 
-/** One start of `agy`: the `agy` it gives, or a start that fails once `fails` lets it. */
-type Start = FakeAgy | { readonly fails: Promise<void> };
+const NOT_STARTED: AgentAnswer = { kind: "refused", message: "agy could not be started" };
+
+/** An `agy` that cannot start, which shows once `fails` settles. */
+function failingAgy(fails: Promise<void>): FakeAgy {
+  return createFakeAgy(() => fails.then(() => NOT_STARTED));
+}
 
 interface ReopenScene {
   readonly harness: SessionHarness;
@@ -106,7 +106,7 @@ interface ReopenScene {
  * so its `agy` connects the session's relayed servers as any does.
  */
 function startReopenScene(
-  starts: readonly [FakeAgy, ...Start[]],
+  starts: readonly [FakeAgy, ...FakeAgy[]],
   options: {
     readonly first: JsonRecord;
     readonly argv?: readonly string[];
@@ -140,16 +140,15 @@ function startReopenScene(
         answers: options.hooks.answers,
       }),
     }),
-    startAgy: async (...args: Parameters<StartAgy>): ReturnType<StartAgy> => {
+    startAgy: (...args) => {
       const start = starts[count];
       count += 1;
       if (count === 1) {
-        return await harness.deps.startAgy(...args);
+        return harness.deps.startAgy(...args);
       }
       reopening.resolve();
-      if (start === undefined || !("connection" in start)) {
-        await start?.fails;
-        throw new Error("agy could not be started");
+      if (start === undefined) {
+        throw new Error("the scene has no more agys to start");
       }
       return { connection: start.connection, reason: "" };
     },
@@ -174,6 +173,7 @@ function startReopenScene(
 export {
   CANCELLED,
   done,
+  failingAgy,
   LOST,
   MODEL_ARG,
   methodsOf,

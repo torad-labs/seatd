@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { foldersUnder } from "./_acp-carried-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpConnection } from "./acp.types.ts";
+import type { AgyConnection } from "./acp.types.ts";
+import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
@@ -11,16 +12,18 @@ import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
  * The shells a connection's launch witness stands in front of are the ones the `agy` it watches finds. SessionStart's
  * hooks may export a different `PATH`, so the witness is made for the environment `agy` is started with, not the
  * translator's: a shell only that `PATH` holds is witnessed, one it lacks is not, and a witnessed shell runs the
- * program that `PATH` names. The agent here is a script that asks its own shell for `bash` as `agy` does.
+ * program that `PATH` names. The `agy` here is a script that asks its own shell for `bash` as `agy` does.
  */
 
 const roots: string[] = [];
-const open: AcpConnection[] = [];
+const open: AgyConnection[] = [];
+const openings: Promise<unknown>[] = [];
 
-afterAll((): void => {
+afterAll(async (): Promise<void> => {
   for (const connection of open) {
     connection.close();
   }
+  await Promise.all(openings);
   for (const root of roots) {
     Bun.spawnSync(["rm", "-rf", root]);
   }
@@ -90,10 +93,7 @@ async function startedWith(scene: Scene, hookPath: string | undefined): Promise<
     ["PATH", scene.translatorBin],
   ]);
   const edges = await hookEdgesOf({
-    bridge: {
-      ...parseAcpBridgeConfig(["--acp-bin", await agentIn(root), "--acp-add-dir-flag=--add-dir"], root),
-      hasLaunchWitness: true,
-    },
+    bridge: parseAcpBridgeConfig([`--agy-bin=${await agentIn(root)}`], root),
     cwd: root,
     env,
     configDir: undefined,
@@ -101,16 +101,20 @@ async function startedWith(scene: Scene, hookPath: string | undefined): Promise<
     log: (): void => undefined,
     resolve: (path: string): Promise<string | undefined> => Promise.resolve(path),
     witnesses: createConnectionWitnesses({ env, isScheduleDenied: false, log: (): void => undefined }),
+    agy: createTranslatorAgyState(root, "session"),
+    mcpFolder: folderIn(root, "mcp"),
   });
   const hookEnv: Record<string, string> = {};
   if (hookPath !== undefined) {
     hookEnv.PATH = hookPath;
   }
-  const { connection } = await edges.startAgy(parseClaudeArgs([]), { hookEnv });
+  const { connection } = edges.startAgy(parseClaudeArgs([]), { hookEnv });
   if (connection === undefined) {
     throw new Error("the agent was not started");
   }
   open.push(connection);
+  // It opens no conversation: the opening is over once the connection is closed.
+  openings.push(connection.open({ conversation: undefined, model: undefined, effort: undefined }));
   await waitUntil(() => exists(`${root}/ready`), "the agent having asked for bash");
   const under = foldersUnder(runtime);
   const [witnessFolder] = [

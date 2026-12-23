@@ -7,7 +7,7 @@ const MAX_DETAIL = 2000;
  * How `agy` says that it could not go on, as when its quota is spent: as text of the turn, which it then ends like
  * any other. No reply of a model begins with an empty line and this sign, and is that one line.
  */
-const AGY_NOTICE = /^\n⚠ [^\n]+\n$/u;
+const AGY_NOTICE = /^\n⚠ [^\n]+\n?$/u;
 
 /** A turn that used no more than its end: its message goes to another, or its connection was let go of. */
 const ENDS_ALONE: ReadonlySet<TurnEndedFact["outcome"]> = new Set(["requeued", "replaced"]);

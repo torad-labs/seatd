@@ -166,11 +166,11 @@ test("a transcript claimed by a sibling no longer draws progress under its tenta
   try {
     await writeReview(brain, sibling, "Tentative");
     drawer.beginTurn({ model: "test", isSilent: false });
-    drawer.onUpdate(spawnForReview("a"), "acp");
+    drawer.onUpdate(spawnForReview("a"), "driver");
     await waitFor(() => rowsFor("Tentative").length > 0);
     const [first] = rowsFor("Tentative");
     expect(first).toBeString();
-    drawer.onUpdate(spawnForReview("b"), "acp");
+    drawer.onUpdate(spawnForReview("b"), "driver");
     drawer.onUpdate(
       {
         sessionUpdate: "tool_call_update",
@@ -178,7 +178,7 @@ test("a transcript claimed by a sibling no longer draws progress under its tenta
         status: "in_progress",
         rawOutput: { conversationId: sibling },
       },
-      "acp",
+      "driver",
     );
     await waitFor(() => rowsFor("Tentative").length === 2);
     const [, second] = rowsFor("Tentative");

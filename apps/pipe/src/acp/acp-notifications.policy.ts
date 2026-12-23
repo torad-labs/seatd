@@ -1,15 +1,6 @@
 import { parsedSeatLine } from "../pipe/pipe-open-turn.policy.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import type { Noted } from "./acp-interaction-work.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
-
-/** Session updates that mirror settings state rather than agent work on the prompt. */
-const SETTINGS_NOTICE_UPDATES: ReadonlySet<string> = new Set(["current_mode_update", "config_option_update"]);
-
-/** Whether a `session/update` kind that renders as `system/informational` represents agent work (e.g. `plan`). */
-function isWorkNoticeUpdate(kind: string | undefined): boolean {
-  return kind !== undefined && !SETTINGS_NOTICE_UPDATES.has(kind);
-}
 
 /** Program settings a config option holds, by the option's id. */
 const SETTING_OPTIONS: ReadonlyMap<string, string> = new Map([
@@ -124,23 +115,6 @@ function configOf(update: JsonRecord): JsonRecord | undefined {
   return settingsField(settings);
 }
 
-/** What an update says of the session itself, for the trace: its plan, or the settings `agy` runs with. */
-function notedIn(update: JsonRecord): Noted | undefined {
-  if (update.sessionUpdate === "plan" && Array.isArray(update.entries)) {
-    return { kind: "plan", status: "set", steps: planStepsOf(update) };
-  }
-  let settings: JsonRecord = {};
-  if (update.sessionUpdate === "current_mode_update") {
-    settings = wireObject([["mode", stringField(update, "currentModeId")]]);
-  } else if (update.sessionUpdate === "config_option_update") {
-    settings = configSettingsOf(update);
-  }
-  if (Object.keys(settings).length === 0) {
-    return undefined;
-  }
-  return { kind: "settings", status: "program", settings };
-}
-
 /** Only display fields cross protocols. A notification cannot grant privileges or introduce a control frame. */
 function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
   switch (update.sessionUpdate) {
@@ -168,25 +142,8 @@ function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
   }
 }
 
-function processNoticeOf(method: string, params: JsonRecord): JsonRecord | undefined {
-  if (method === "notifications/message") {
-    return notice(stringField(params, "data") ?? stringField(params, "message"));
-  }
-  return notice(stringField(params, "message") ?? stringField(params, "text"));
-}
-
 function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): JsonRecord {
   return { type: "system", ...event, uuid, ...wireObject([["session_id", sessionId]]) };
 }
 
-export {
-  isToldLine,
-  isWorkNoticeUpdate,
-  notedIn,
-  notificationFrame,
-  planField,
-  processNoticeOf,
-  sessionNoticeOf,
-  settingsField,
-  toldFrame,
-};
+export { isToldLine, notificationFrame, planField, sessionNoticeOf, settingsField, toldFrame };

@@ -45,7 +45,7 @@ after `--` is the protocol program.
 
 `codex` reads its bridge's output as Claude Code's stream, as `claude-stream` does. `agy` reads its
 bridge's own record of the session, the [interaction trace](pipe-interaction-identity.md): the bridge is
-started with `--acp-wire=record`, writes each fact of the trace as a JSON line, and reads each action as one
+started with `--agy-wire=record`, writes each fact of the trace as a JSON line, and reads each action as one
 (`{"action":"id","name":"set_model","payload":{"value":"…"}}`), answering a setting or a stop with
 `{"kind":"answer","action":"id","status":"done"}` or `"refused"` and a `detail`. A local Desktop launch runs the same
 `agy` adapter, record decoder and `desktop` translator together in the agent process. The launcher keeps its private drain

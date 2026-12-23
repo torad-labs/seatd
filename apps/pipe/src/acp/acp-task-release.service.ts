@@ -48,9 +48,9 @@ interface BackgroundingRequest {
 }
 
 /**
- * Answers Desktop's `background_tasks` by what is so, and changes nothing: no ACP request releases a call `agy` holds
- * in the foreground, so a row is said to be in the background only when `agy` released its work. With no row named,
- * that is asked of every row.
+ * Answers Desktop's `background_tasks` by what is so, and changes nothing: no driver request releases a call `agy`
+ * holds in the foreground, so a row is said to be in the background only when `agy` released its work. With no row
+ * named, that is asked of every row.
  */
 function backgroundingOf(state: DrawerState, request: BackgroundingRequest): BackgroundingAnswer {
   const { toolUseId } = request;

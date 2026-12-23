@@ -3,6 +3,7 @@ import { userLine } from "./_acp-hooks-scene.ts";
 import {
   CANCELLED,
   done,
+  failingAgy,
   LOST,
   methodsOf,
   promptsOf,
@@ -13,7 +14,7 @@ import {
   TURN_END,
 } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /*
  * A Stop for a turn whose `agy` was lost holding its prompt, on the real translator with only its edges faked
@@ -46,7 +47,7 @@ test("a Stop once the reopened agy has the prompt again is that turn's: agy is t
   const first = scriptedAgy(() => LOST);
   const given = Promise.withResolvers<void>();
   const cancelled = Promise.withResolvers<void>();
-  const next = scriptedAgy(async (): Promise<AcpAnswer> => {
+  const next = scriptedAgy(async (): Promise<AgentAnswer> => {
     given.resolve();
     await cancelled.promise;
     return CANCELLED;
@@ -54,7 +55,7 @@ test("a Stop once the reopened agy has the prompt again is that turn's: agy is t
   const scene = startReopenScene([first, next], { first: FIRST });
   await given.promise;
   await scene.pressStop();
-  await waitUntil(() => methodsOf(next).includes("session/cancel"), "agy told to cancel the prompt");
+  await waitUntil(() => methodsOf(next).includes("stop"), "agy told to cancel the prompt");
   cancelled.resolve();
   await waitUntil(() => resultsOf(scene.harness.emitted).length > 0, "the turn's result");
   scene.stdin.end();
@@ -65,7 +66,7 @@ test("a Stop once the reopened agy has the prompt again is that turn's: agy is t
 
 test("a Stop, then agy lost before it answers the cancel: the turn ends stopped, no agy opens for it, the next message runs", async () => {
   const dies = Promise.withResolvers<void>();
-  const first = scriptedAgy(async (): Promise<AcpAnswer> => {
+  const first = scriptedAgy(async (): Promise<AgentAnswer> => {
     await dies.promise;
     return LOST;
   });
@@ -73,7 +74,7 @@ test("a Stop, then agy lost before it answers the cancel: the turn ends stopped,
   const scene = startReopenScene([first, next], { first: FIRST });
   await waitUntil(() => promptsOf(first).length > 0, "agy given the first message");
   await scene.pressStop();
-  await waitUntil(() => methodsOf(first).includes("session/cancel"), "agy told to cancel the prompt");
+  await waitUntil(() => methodsOf(first).includes("stop"), "agy told to cancel the prompt");
   dies.resolve();
   await waitUntil(() => resultsOf(scene.harness.emitted).length > 0, "the stopped turn's result");
   const hadReopened = scene.hasStartedAgain();
@@ -91,7 +92,7 @@ test("a reopen of agy that fails after the Stop ends the turn as stopped, and th
   const first = scriptedAgy(() => LOST);
   const fails = Promise.withResolvers<void>();
   const third = scriptedAgy(() => TURN_END);
-  const scene = startReopenScene([first, { fails: fails.promise }, third], { first: FIRST });
+  const scene = startReopenScene([first, failingAgy(fails.promise), third], { first: FIRST });
   await scene.reopening;
   await scene.pressStop();
   fails.resolve();

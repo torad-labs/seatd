@@ -1,6 +1,6 @@
 import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import { parseProcessStart } from "@seatd/host/process-start";
-import type { AcpConnection } from "./acp.types.ts";
+import type { AgyConnection } from "./acp.types.ts";
 import { createAgyChildren } from "./acp-agy-children.adapter.ts";
 import type { LauncherIdentity } from "./acp-launcher-identity.policy.ts";
 import { type LauncherWatch, launcherWatchOf, watchParent } from "./acp-parent-watch.adapter.ts";
@@ -55,7 +55,7 @@ interface Watched {
   /** Whether an agent may still be started: not once the watch ended them. */
   mayStart(): boolean;
   /** Holds an agent the session started, by the handle its connection has on it. */
-  own(connection: Pick<AcpConnection, "kill">): void;
+  own(connection: Pick<AgyConnection, "kill">): void;
   /** Stops reading the host, for a stage that is over. */
   stop(): void;
 }
@@ -75,7 +75,7 @@ function watchedBy(host: LauncherHost, log: (line: string) => void): Watched {
   return {
     watch,
     mayStart: (): boolean => children.mayStart(),
-    own: (connection: Pick<AcpConnection, "kill">): void => {
+    own: (connection: Pick<AgyConnection, "kill">): void => {
       children.own({ exited: never, kill: (): void => connection.kill?.() });
     },
     stop: (): void => parent.stop(),

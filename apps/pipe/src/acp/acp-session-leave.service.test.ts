@@ -1,21 +1,18 @@
 import { expect, test } from "bun:test";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import {
   type AgentReply,
-  controlLine,
+  askOf,
   createFakeAgy,
-  createLineStream,
-  createSessionHarness,
   type FakeAgy,
-  findControlReply,
   ROSTER_RESULT,
-  ROSTER_SESSION_ID,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+  updateOf,
+} from "./_acp-fake-connection.ts";
 import { framesOf } from "./_acp-model-trace.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -23,7 +20,7 @@ import { runAcpSession } from "./acp-session.service.ts";
 /*
  * What Desktop is told of a command when `agy` ends its turn while the command's call is open, as cancelled or by its
  * own word, by what became of the leave `agy` asked for it. Through the real `runAcpSession`, in the session model's
- * world (`_acp-session-model.ts`): Desktop's message, `agy`'s `session/request_permission` for a command, Desktop's
+ * world (`_acp-session-model.ts`): Desktop's message, `agy` asking leave for a command, Desktop's
  * answer to that card or none, and `agy` ending the prompt. A command never given leave was never run. Cancellation
  * tells Desktop the row stopped; otherwise Desktop infers that from the result, without a task notification. A
  * command given leave may be running, so its row is told no end and is listed, and the list is sent before the
@@ -36,10 +33,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  */
 
 /** Desktop sends a message, and `agy` asks leave to run a command of that turn. */
-const ASKED: readonly ModelOp[] = [
-  { kind: "user" },
-  { kind: "ask", method: "session/request_permission", isIdReused: false },
-];
+const ASKED: readonly ModelOp[] = [{ kind: "user" }, { kind: "ask", ask: "leave" }];
 /** `agy` ends the prompt it runs as cancelled. */
 const INTERRUPTED: ModelOp = { kind: "finish", end: "cancelled" };
 /** `agy` ends the prompt it runs by its own word. */
@@ -151,7 +145,6 @@ test.each([
 );
 
 const MODEL = "--model=claude-antigravity--gem-4-neon";
-const ASK_ID = 1;
 const COMMAND: JsonRecord = {
   toolCallId: "bash-1",
   name: "run_command",
@@ -171,36 +164,19 @@ const PLACE: JsonRecord = {
   ]),
 };
 
-/** What `agy` is answered when one of the options it offered is picked for it. */
-function selected(optionId: string): JsonRecord {
-  return { outcome: { outcome: "selected", optionId } };
-}
-
 /**
  * An `agy` that, once `asking` settles, announces `call` as pending and asks leave to run it, and ends the prompt
  * with what `prompt` settles to.
  */
-function agyThatAsks(call: JsonRecord, asking: Promise<void>, prompt: Promise<AcpAnswer>): FakeAgy {
+function agyThatAsks(call: JsonRecord, asking: Promise<void>, prompt: Promise<AgentAnswer>): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       await asking;
-      self.emit(updateEnvelope({ sessionUpdate: "tool_call", status: "pending", ...call }));
-      self.emit({
-        jsonrpc: "2.0",
-        id: ASK_ID,
-        method: "session/request_permission",
-        params: {
-          sessionId: ROSTER_SESSION_ID,
-          toolCall: call,
-          options: [
-            { optionId: "allow", kind: "allow_once", name: "Allow" },
-            { optionId: "reject", kind: "reject_once", name: "Reject" },
-          ],
-        },
-      });
+      self.emit(updateOf({ sessionUpdate: "tool_call", status: "pending", ...call }));
+      self.emit(askOf(call));
       return await prompt;
     }
     return { kind: "result", result: {} };
@@ -227,14 +203,14 @@ async function endedOnceAnswered(run: {
   readonly permissions?: JsonRecord;
 }): Promise<Answered> {
   const asking = Promise.withResolvers<void>();
-  const prompt = Promise.withResolvers<AcpAnswer>();
+  const prompt = Promise.withResolvers<AgentAnswer>();
   const agy = agyThatAsks(run.call, asking.promise, prompt.promise);
   const harness = createSessionHarness({ argv: [MODEL, `--permission-mode=${run.mode}`], agy });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "prompt"));
   if (run.permissions !== undefined) {
     const settings = { permissions: run.permissions };
     stdin.push(controlLine("rules-1", { subtype: "apply_flag_settings", settings }));
@@ -270,7 +246,7 @@ test.each(STOP_REASONS)(
     const run = await endedOnceAnswered({ mode: "dontAsk", call: COMMAND, stopReason });
     const told = toldOf(run.frames);
 
-    expect(run.answers).toEqual([{ id: ASK_ID, result: selected("reject") }]);
+    expect(run.answers).toEqual([expect.objectContaining({ id: "bash-1", decision: "refuse" })]);
     expect(cardsAsked(run.frames)).toBe(0);
     expect(told.row).toBeDefined();
     expect(told.ends).toEqual(refusedEnds);
@@ -285,7 +261,7 @@ test.each(STOP_REASONS)(
     const frames = untilResult(run.frames);
     const told = toldOf(frames);
 
-    expect(run.answers).toEqual([{ id: ASK_ID, result: selected("allow") }]);
+    expect(run.answers).toEqual([expect.objectContaining({ id: "bash-1", decision: "allow" })]);
     expect(cardsAsked(run.frames)).toBe(0);
     expect(told.row).toBeDefined();
     expect(told.ends).toEqual([]);
@@ -306,7 +282,7 @@ test.each(STOP_REASONS)(
     const told = toldOf(run.frames);
 
     expect(run.rules).toBe("success");
-    expect(run.answers).toEqual([{ id: ASK_ID, result: selected("reject") }]);
+    expect(run.answers).toEqual([expect.objectContaining({ id: "place-1", decision: "refuse" })]);
     expect(cardsAsked(run.frames)).toBe(0);
     // A place is a tool's call, never a command: Desktop is shown no row for it, so there is none to end or to list.
     expect(told.row).toBeUndefined();

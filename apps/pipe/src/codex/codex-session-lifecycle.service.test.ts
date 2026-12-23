@@ -1,16 +1,12 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, type FakeAgy, parsedRecord } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, parsedRecord } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type {
-  AcpAnswer,
-  AcpConnection,
-  AcpSessionMapping,
-  JsonRecord,
-  SdkBridgeOptions,
-} from "../acp/acp.types.ts";
+import type { AcpSessionMapping, JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
+import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
@@ -41,7 +37,7 @@ interface CodexWorld {
 function createCodexWorld(options: {
   readonly argv: readonly string[];
   readonly existingTranscript?: string;
-  start(): AcpConnection | undefined;
+  start(): CodexRpc | undefined;
 }): CodexWorld {
   const emitted: JsonRecord[] = [];
   const transcriptLines: string[] = [];
@@ -108,7 +104,7 @@ function createCodexWorld(options: {
   };
 }
 
-function codexServer(onTurn: (input: string, self: FakeAgy) => AcpAnswer | Promise<AcpAnswer>): FakeAgy {
+function codexServer(onTurn: (input: string, self: FakeRpc) => CodexAnswer | Promise<CodexAnswer>): FakeRpc {
   return createFakeCodex((method, params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
@@ -120,7 +116,7 @@ function codexServer(onTurn: (input: string, self: FakeAgy) => AcpAnswer | Promi
   });
 }
 
-function completeTurn(self: FakeAgy, id: string): AcpAnswer {
+function completeTurn(self: FakeRpc, id: string): CodexAnswer {
   self.emit({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { id, status: "completed" } } });
   return { kind: "result", result: { turn: { id } } };
 }
@@ -152,7 +148,7 @@ test("a failed start closes the child it started, and the next turn starts codex
     return { kind: "result", result: {} };
   });
   let isBrokenClosed = false;
-  const brokenConnection: AcpConnection = {
+  const brokenConnection: CodexRpc = {
     ...broken.connection,
     close: (): void => {
       isBrokenClosed = true;

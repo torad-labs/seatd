@@ -17,17 +17,16 @@ import { withdrawFromQueue } from "./acp-scheduler.service.ts";
 import { handleSendNowControl } from "./acp-send-now.service.ts";
 import { answerRewindFiles, reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
-import { interruptAcpTurn, waitForFinalization } from "./acp-session-detach.service.ts";
+import { interruptAgyTurn, waitForFinalization } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
-import { stopRefusedSteers } from "./acp-stop-steers.service.ts";
 import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
- * Immediate (non-queued) control-plane handlers for `seatd-pipe --acp`: the requests the decision table serves
+ * Immediate (non-queued) control-plane handlers for `seatd-pipe --agy`: the requests the decision table serves
  * `at-once` (`acp-request-decisions.policy.ts`), answered even before `initialize` finishes or mid-turn.
  */
 
@@ -86,12 +85,6 @@ async function cancelQueuedMessage(
   const matchIndex = state.queuedActions.findIndex(
     (entry) => entry.kind === "user" && entry.uuid === messageUuid,
   );
-  const held = state.queuedActions[matchIndex];
-  // `agy` already holds it, unread, and nothing takes it back: Desktop withdrawing it would send it again.
-  if (held?.kind === "user" && held.isHeldByAgy === true) {
-    state.deps.writeLine(controlOk(requestId, { cancelled: false }));
-    return;
-  }
   if (matchIndex === -1) {
     if (!((await cancelInboxPrompt(state, messageUuid, requestId)) || state.isClosed)) {
       state.deps.writeLine(controlOk(requestId, { cancelled: false }));
@@ -121,12 +114,12 @@ async function cancelQueuedMessage(
 }
 
 /**
- * Answers Desktop's request to move running work to the background. No ACP request makes `agy` let go of a call it
- * holds in the foreground, so nothing is moved here and no row is changed: the answer is `backgrounded: true` only
- * for work `agy` has itself released, and otherwise an explicit `backgrounded: false` with the reason, in the terms
- * of a request this session does not serve. Desktop reads a missing `backgrounded` as true, so it is never left out.
- * Whether the turn can end, and a prompt `agy` still holds, are decided by what `agy` does (`acp-turn-end.service.ts`),
- * never by this request.
+ * Answers Desktop's request to move running work to the background. Nothing makes `agy` let go of a
+ * call it holds in the foreground, so nothing is moved here and no row is changed: the answer is `backgrounded: true`
+ * only for work `agy` has itself released, and otherwise an explicit `backgrounded: false` with the reason, in the
+ * terms of a request this session does not serve. Desktop reads a missing `backgrounded` as true, so it is never left
+ * out. Whether the turn can end, and a prompt `agy` still holds, are decided by what `agy` does
+ * (`acp-turn-end.service.ts`), never by this request.
  */
 function handleBackgroundTasksControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
   const toolUseId = stringField(request, "tool_use_id");
@@ -177,8 +170,7 @@ async function writeSessionUsage(state: AcpSessionState, requestId: string): Pro
 /** Desktop's Stop: what has not reached `agy` is stopped here, and `agy` is told to cancel what it runs. */
 function interruptNow(state: AcpSessionState, requestId: string): void {
   stopUnsentMessages(state);
-  stopRefusedSteers(state);
-  interruptAcpTurn(state);
+  interruptAgyTurn(state);
   state.deps.writeLine(controlOk(requestId));
 }
 

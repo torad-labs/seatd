@@ -18,8 +18,6 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
     flags: {
       model: "claude-antigravity--gem-4-xenon",
       effort: "low",
-      isLostCopyRead: false,
-      agentVariant: "steer_done",
     },
   },
   {
@@ -38,8 +36,6 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
     flags: {
       model: "claude-antigravity--gem-4-xenon",
       effort: undefined,
-      isLostCopyRead: false,
-      agentVariant: "steer_done",
     },
   },
   {
@@ -52,7 +48,7 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
       { kind: "user" },
       { kind: "set_model", isOffered: false, pick: 0 },
       { kind: "finish", end: "cancelled" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "control_again", pick: 0 },
       { kind: "finish", end: "end_turn" },
       { kind: "mode", mode: "default" },
@@ -62,8 +58,6 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
     flags: {
       model: "claude-antigravity--gem-4-neon",
       effort: undefined,
-      isLostCopyRead: false,
-      agentVariant: "steer_done",
     },
   },
   {
@@ -74,7 +68,7 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
       { kind: "slow_open", isSlow: true },
       { kind: "set_model", isOffered: true, pick: 0 },
       { kind: "set_model", isOffered: true, pick: 0 },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "set_model", isOffered: true, pick: 0 },
       { kind: "effort", level: "high" },
       { kind: "close_input" },
@@ -83,8 +77,6 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
     flags: {
       model: "claude-antigravity--gem-4-argon",
       effort: "low",
-      isLostCopyRead: false,
-      agentVariant: "steer_done",
     },
   },
   {
@@ -97,15 +89,13 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
       { kind: "interrupt" },
       { kind: "user" },
       { kind: "control", subtype: "set_permission_mode" },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "exit" },
       { kind: "finish", end: "failed" },
       { kind: "interrupt" },
     ],
     flags: {
       model: "claude-antigravity--gem-4-neon",
       effort: "low",
-      isLostCopyRead: false,
-      agentVariant: "steer_cancelled",
     },
   },
 ];

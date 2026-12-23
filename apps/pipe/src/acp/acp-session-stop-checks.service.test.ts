@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, echo, frame, result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
+import { echo, frame, result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
-import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * The session model's checker on what a Stop owes the messages sent before it (`_acp-session-stop-checks.ts`), on
@@ -138,9 +137,9 @@ function steeredThenLost(read: readonly TraceEvent[], isWatched = true): TraceEv
     { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
     ...watched,
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
     ...read,
     ...stop("d-3"),
+    { kind: "prompt_end", prompt: 1, ending: "ended" },
     { kind: "prompt_end", prompt: 2, ending: "ended" },
     stoppedResult("user-1"),
   ];
@@ -174,77 +173,4 @@ test("a turn a Stop reached while agy still held its prompt ends as agy answered
     SETTLED,
   ];
   expect(brokenBy(trace)).toEqual([]);
-});
-
-test("a steer agy refused in a turn a Stop ended, before the Stop or after it, is owed one stopped answer of its own", () => {
-  const steeredThenStopped = (isRefusedAfterStop: boolean): Trace => {
-    const refused: TraceEvent = { kind: "prompt_end", prompt: 2, ending: "refused" };
-    const stopping = stop("d-3");
-    let middle: readonly TraceEvent[] = [refused, ...stopping];
-    if (isRefusedAfterStop) {
-      middle = [...stopping, refused];
-    }
-    return [
-      USER_1,
-      USER_2,
-      { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
-      { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-      ...middle,
-      { kind: "prompt_end", prompt: 1, ending: "done" },
-      result("user-1"),
-    ];
-  };
-  const answered = [false, true].map((isAfter) =>
-    brokenBy([...steeredThenStopped(isAfter), stoppedResult("user-2"), SETTLED]),
-  );
-  const unanswered = brokenBy([...steeredThenStopped(false), SETTLED]);
-  expect(answered).toEqual([[], []]);
-  expect(unanswered).toEqual([
-    LOST_AS_SUCCESS,
-    "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
-  ]);
-});
-
-test("a turn a Stop ended, its last prompt a steer agy refused, says stopped when agy was lost holding its first", () => {
-  const refusedThenLost = (end: TraceEvent): Trace => [
-    USER_1,
-    USER_2,
-    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    ...stop("d-3"),
-    { kind: "prompt_end", prompt: 2, ending: "refused" },
-    { kind: "prompt_end", prompt: 1, ending: "ended" },
-    end,
-    stoppedResult("user-2"),
-    SETTLED,
-  ];
-  expect(
-    [stoppedResult("user-1"), result("user-1", true), result("user-1")].map(refusedThenLost).map(brokenBy),
-  ).toEqual([[], [TURN_STOP], [TURN_STOP, LOST_AS_SUCCESS]]);
-});
-
-/** The wire key naming `user-2`, for a withdrawal of it and its answer. */
-const UUID_2: readonly [string, string] = ["message_uuid", "user-2"];
-
-test("a steer agy refused in a turn a Stop ended, withdrawn and told so, owes no stopped answer; one not told still does", () => {
-  const withdrawnThenStopped = (isTold: boolean): Trace => [
-    USER_1,
-    USER_2,
-    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    { kind: "prompt_end", prompt: 2, ending: "refused" },
-    { kind: "control", id: "d-3", request: wireObject([["subtype", "cancel_async_message"], UUID_2]) },
-    answer("d-3", wireObject([["cancelled", isTold], UUID_2])),
-    ...stop("d-4"),
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    result("user-1"),
-    SETTLED,
-  ];
-  expect([true, false].map(withdrawnThenStopped).map(brokenBy)).toEqual([
-    [],
-    [
-      LOST_AS_SUCCESS,
-      "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
-    ],
-  ]);
 });

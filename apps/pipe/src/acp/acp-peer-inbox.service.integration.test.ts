@@ -4,7 +4,7 @@ import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
 import { peerEnvelope } from "./acp-peer-wire.policy.ts";
 
@@ -57,7 +57,7 @@ test("a daemonless inbox advertises before opening and replays slash commands li
       isReplay: true,
     });
     world.stdin.push({ type: "user", uuid: "local-skill", message: { role: "user", content: invocation } });
-    await waitUntil(() => world.agy.calls.filter((call) => call.method === "session/prompt").length === 2);
+    await waitUntil(() => world.agy.calls.filter((call) => call.method === "prompt").length === 2);
     await sendPeerLines(world.socketPath, [
       world.auth,
       peerMessage(world.root, "peer-skill", invocation),
@@ -68,7 +68,7 @@ test("a daemonless inbox advertises before opening and replays slash commands li
       status: "delivered",
       ...wireObject([["orig_msg_id", "peer-skill"]]),
     });
-    const [login, typed, peer] = world.agy.calls.filter((call) => call.method === "session/prompt");
+    const [login, typed, peer] = world.agy.calls.filter((call) => call.method === "prompt");
     expect(login?.params.prompt).toContainEqual({
       type: "text",
       text: expect.stringContaining(">\n/login\n</cross-session-message>"),
@@ -87,7 +87,7 @@ test("a daemonless inbox advertises before opening and replays slash commands li
   expect(await Bun.file(world.keyPath).exists()).toBe(false);
 });
 
-test("an unusable ACP agent returns dropped rather than acknowledging a queued turn", async () => {
+test("an unusable agent returns dropped rather than acknowledging a queued turn", async () => {
   const world = await startSession({ isUnusable: true });
   const sender = await receivePeerReceipt(world.root);
   try {
@@ -132,7 +132,7 @@ test("a failed transcript append drops the peer message before submitting it to 
       status: "dropped",
       ...wireObject([["status_detail", "delivery failed"]]),
     });
-    expect(world.agy.calls.some((call) => call.method === "session/prompt")).toBe(false);
+    expect(world.agy.calls.some((call) => call.method === "prompt")).toBe(false);
   } finally {
     sender.close();
     world.stdin.end();
@@ -156,12 +156,12 @@ test("an input failure cleans up both the key and the Unix socket", async () => 
 });
 
 test("a busy transcript queues a peer entry that Desktop can cancel before it reaches agy", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startSession({ firstPrompt: firstPrompt.promise });
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "local", message: { role: "user", content: "hold" } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
     await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "cancel-me", "unwanted"), ""]);
     await waitUntil(() => world.harness.transcriptLines.some((line) => line.includes("cancel-me")));
     const queued = world.harness.transcriptLines
@@ -193,16 +193,16 @@ test("a busy transcript queues a peer entry that Desktop can cancel before it re
     world.stdin.end();
     await world.running;
   }
-  expect(world.agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+  expect(world.agy.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
 });
 
 test("an idle step on a running turn can steer an authenticated peer message, shown once agy has it, without a second replay", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startSession({ firstPrompt: firstPrompt.promise, canSteer: true });
   const sender = await receivePeerReceipt(world.root);
   try {
     world.stdin.push({ type: "user", uuid: "local", message: { role: "user", content: "hold" } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.some((call) => call.method === "prompt"));
     await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "steered", "follow-up"), ""]);
     expect(await sender.receipt).toMatchObject(
       wireObject([
@@ -210,7 +210,7 @@ test("an idle step on a running turn can steer an authenticated peer message, sh
         ["orig_msg_id", "steered"],
       ]),
     );
-    expect(world.agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(2);
+    expect(world.agy.calls.filter((call) => call.method === "prompt")).toHaveLength(2);
     // `agy` answers the prompt the message was steered into, and finishes the turn it was given in, its word that it
     // read it: it is shown then, once.
     firstPrompt.resolve(TURN_END);

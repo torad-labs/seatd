@@ -174,7 +174,7 @@ function settleUnfinishedCall(
   }
 }
 
-/** How many uses of an ACP call id still have a row shown to Desktop, by the call's id or by its task's name. */
+/** How many uses of a call id still have a row shown to Desktop, by the call's id or by its task's name. */
 function usesShownOf(state: DrawerState, callId: string): number {
   return [...state.lifecycle.byFace.values()].filter(
     (use) =>

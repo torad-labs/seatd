@@ -1,16 +1,15 @@
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
-  ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import type { AcpAnswer, AcpConnection, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import type { AgentAnswer, AgyConnection, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
+import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * The scene of the stop cases where a connection is replaced (`acp-session-stop-connection.service.test.ts`,
@@ -48,17 +47,17 @@ function endsOf(emitted: readonly JsonRecord[], taskId: string): readonly unknow
 
 interface Turn {
   /** What the agent does when asked a prompt: say what the turn did, then hold it open until `end`. */
-  readonly updates: readonly JsonRecord[];
-  readonly end: Promise<AcpAnswer>;
+  readonly updates: readonly AgyNews[];
+  readonly end: Promise<AgentAnswer>;
 }
 
 /** An `agy` that opens each prompt with its updates and leaves the turn to `end`. It witnesses no launch. */
 function openingAgy(turn: Turn): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
+    if (method === "prompt") {
       for (const update of turn.updates) {
         self.emit(update);
       }
@@ -109,10 +108,10 @@ function sessionOver(
   const deps = {
     ...harness.deps,
     stopConfirmMs: options.stopConfirmMs ?? UNCONFIRMED_AT_ONCE_MS,
-    startAgy: (): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }> => {
+    startAgy: (): { readonly connection: AgyConnection | undefined; readonly reason: string } => {
       const agent = agents[Math.min(started, agents.length - 1)];
       started += 1;
-      return Promise.resolve({ connection: agent?.connection, reason: "" });
+      return { connection: agent?.connection, reason: "" };
     },
   };
   const stdin = createLineStream();
@@ -138,7 +137,7 @@ function resultsOf(emitted: readonly JsonRecord[]): number {
 }
 
 function cancelsOf(agent: FakeAgy): readonly unknown[] {
-  return agent.calls.filter((call) => call.method === "session/cancel").map((call) => call.params.sessionId);
+  return agent.calls.filter((call) => call.method === "stopSubagent").map((call) => call.params.sessionId);
 }
 
 export type { Replaced, Turn };

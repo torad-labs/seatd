@@ -270,7 +270,7 @@ function closeSubagentWatchers(state: DrawerState): void {
   state.pendingSubagentKills.clear();
 }
 
-/** The task outcome an ACP tool status ends a task with. */
+/** The task outcome a tool status ends a task with. */
 function taskStatusOf(status: string): TaskOutcome {
   if (status === "completed") {
     return "completed";

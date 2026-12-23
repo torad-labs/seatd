@@ -122,9 +122,7 @@ finished turn a program shows again, an echo the launch has seen before and then
 it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
 
-The ACP translator routes agent notifications by connection and session, not by the most recent prompt.
-An opening connection can announce a title or commands before its session ID is known. The translator
-holds those announcements until it can match the ID, without replaying historical turns from a load.
+The `agy` translator takes news from the driver of one connection, never by the most recent prompt.
 Titles and command lists use Desktop's own frames. Plans and display messages use informational frames;
 an agent notification is never a Desktop control request. Model and effort readback reports the session's
 applied values, not host configuration files.
@@ -160,33 +158,28 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   each server's `instructions` whole, each tool Desktop marks always-loaded with its whole description
   and schema, every other tool by name with where its whole definition is read, the model ids from
   Desktop's `--managed-settings` (or the reason there are none), the person's Claude memory and the
-  skill index. `agy` takes it as an appended system prompt on `session/resume`, at any size, and is
-  given it again whenever it changes; a resume without it clears it, so every resume carries it. An
-  agent that takes no appended system prompt gets it with its first prompt.
-- **The MCP folder** is how `agy` calls tools. `agy` holds servers registered over ACP, with the
-  person's skills and subagents, to one 20,000-token budget and drops whole tools past it (27 of
-  Desktop's 160 stayed callable with agy 1.5.22). A server read from the `.agents/mcp_config.json` of
-  a folder `agy` is given with `--add-dir` is outside that budget: every tool stays callable through
-  `call_mcp_tool`, its whole definition in `agy`'s own schema file. The pipe keeps such a folder,
-  private to the person, for the life of the translator. `agy` connects those servers only as the
-  first prompt of its process starts, so opening sends one short notice as that prompt and ends it once
-  every server has connected; nothing of it is drawn in Desktop. A server is registered under its
-  name as Desktop writes it in a tool's name (`Claude Browser` is `Claude_Browser`): `agy` refuses
-  every call to a server whose name has a space. A server `agy`'s own config already names stays
-  `agy`'s own and is left out of the folder, and the brief says so. A folder that cannot be made stops
-  the session from starting, and one that cannot be written fails the open or the server change, each
-  with its reason; `--acp-mcp-folder=off` sends the servers over ACP instead, as any other agent gets
-  them, where `agy`'s budget applies.
-- **A conversation keeps the servers it was created with.** `agy` holds the servers handed over ACP
-  at `session/new` for the conversation's whole life, across processes; a resume that names a server
-  stands in for it in that process, and one that names none leaves the old one standing. A server
-  handed over ACP is the loopback bridge of the launcher that created the conversation, whose port and
-  bearer die with it. With the MCP folder a resume names no server, so a conversation created holding
-  servers (by a build before the folder, or with `--acp-mcp-folder=off`) would call them at that dead
-  address. The session map records whether a conversation was created with servers
-  (`hasPinnedServers`). With the folder, every resume first reads the conversation's row in `agy`'s
-  own store (`agy-pinned-servers.sqlite.ts`): `agy` keeps the servers there, in
-  `trajectory_metadata_blob`, and declares their tools up front, where its budget drops most of them.
+  skill index. It goes in as system messages that `agy`'s `PreInvocation` hook adds, never as the
+  person's words, in passages each known by a mark (`agy-pipe-context.policy.ts`). A conversation is
+  given only the passages it does not hold, so a resume repeats none, a change gives what changed, and
+  `agy`'s own compaction has them all given again. What a conversation held before a model switch, what
+  hooks add and a refreshed skill index go in the same way.
+- **The MCP folder** is how `agy` calls tools. `agy` reads a server from the `.agents/mcp_config.json`
+  of a folder it is given with `--add-dir`: every tool stays callable through `call_mcp_tool`, its
+  whole definition in `agy`'s own schema file. The pipe keeps such a folder, private to the person, for
+  the life of the translator, and rewrites it when the session's servers change; `agy` connects what is
+  new as its next turn starts. A server is registered under its name as Desktop writes it in a tool's
+  name (`Claude Browser` is `Claude_Browser`): `agy` refuses every call to a server whose name has a
+  space. A server `agy`'s own config already names stays `agy`'s own and is left out of the folder, and
+  the brief says so. A folder that cannot be made stops the session from starting, and one that cannot
+  be written fails the open or the server change, each with its reason.
+- **An older conversation may still hold servers it was created with.** Builds before this one spoke
+  the Agent Client Protocol to `agy` and could hand it servers that way. `agy` keeps those for the
+  conversation's whole life, across processes, and each is the loopback bridge of the launcher that
+  created the conversation, whose port and bearer died with it. The session map records whether a
+  conversation was created with servers (`hasPinnedServers`). Every resume first reads the
+  conversation's row in `agy`'s own store (`agy-pinned-servers.sqlite.ts`): `agy` keeps the servers
+  there, in `trajectory_metadata_blob`, and declares their tools up front, where its budget drops most
+  of them.
   The row is read without a lock and without write access, so a conversation already clean resumes
   even while another `agy` writes to the store, and its database and WAL are not written: no
   checkpoint, and no WAL created where there was none. A store with a WAL is read through it, which
@@ -220,7 +213,7 @@ schema, and the model ids Desktop accepts. Two channels carry it.
   Claude transcript as text, and the map names it from then on (`acp-pinned-servers.policy.ts`).
 
 The loopback bridge answers for each Desktop server with what Desktop said of it, unchanged. The
-file passed to `--acp-mcp-share` only keeps a server from the agent (`off`) or routes an external
+file passed to `--agy-mcp-share` only keeps a server from the agent (`off`) or routes an external
 Streamable HTTP server with static authentication headers through the bridge (`bridgeHttp`):
 
 ```json
@@ -232,7 +225,7 @@ the configured upstream headers only to that upstream. Leave the opt-in off for 
 interactive OAuth, raw stdio or legacy SSE. The keys that once rationed tools (`dispatcher`,
 `toolBytes`, `eager`, `guide`) do nothing now, and a file that still has one is told so.
 
-An ACP launcher can supply its own server registrations with `--mcp-config /absolute/plan.json`.
+A launcher of `seatd-pipe --agy` can supply its own server registrations with `--mcp-config /absolute/plan.json`.
 The file contains a standard `{"mcpServers": {...}}` map, must be owner-only and cannot be a symbolic
 link. The pipe reads it once per launch, preserving the existing inline form; credentials do not
 belong on argv. Desktop and native registrations retain precedence. A rotated credential takes
@@ -240,7 +233,7 @@ effect on relaunch.
 
 ### Desktop permissions
 
-`seatd-pipe --acp` applies Desktop mode changes in order. A message, including a peer message,
+`seatd-pipe --agy` applies Desktop mode changes in order. A message, including a peer message,
 waits for its preceding change. If `agy` refuses the mode, the bridge reports the failure instead
 of running that message under the previous mode. A later accepted mode admits new messages.
 Approval replies and interrupts are still read while a change is pending.
@@ -371,7 +364,7 @@ does not run the original call. A cancellation, timeout or failed approval is no
 Desktop's answer to an approval card is read once, by `cardOutcomeOf` in
 `acp-card-decision.policy.ts`, into a typed outcome: approved, denied, unavailable (Desktop could
 not ask), invalid, mismatched (another call or changed input), prohibited, cancelled (and by what)
-or expired. Both translators settle from that outcome. In ACP, `acp-card-settle.service.ts` is
+or expired. Both translators settle from that outcome. For `agy`, `acp-card-settle.service.ts` is
 the one settlement: Desktop's answer (`answerCard`) or the translator's own closure (`withdrawCard`)
 takes the card out through `closeCard` before anything is written, so a late or repeated answer
 settles nothing. The translator's own place and change cards are asked by one helper,
@@ -407,15 +400,14 @@ that is not a permission write is refused whole. A refusal names what it did not
 the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
-it. The bridge does not turn a suggestion into a saved rule or choose a standing ACP grant for a
-single approval.
+it. The bridge does not turn a suggestion into a saved rule or a standing grant for a single approval.
 
 ## Workspace layout
 
 | Path | Role |
 | --- | --- |
 | `apps/cli/` | Builds `seat` (launch), `seatd` (control), `seatd-attach` and `seatd-send`. |
-| `apps/pipe/` | Builds `seatd-pipe`: the pipe-seat launcher and its ACP and Codex translators. |
+| `apps/pipe/` | Builds `seatd-pipe`: the pipe-seat launcher and its `agy` and Codex translators. |
 | `apps/feature-daemon/` | Builds `seatd-daemon`: the Unix socket endpoint, verb dispatch, and seat features. |
 | `apps/terminal-holder/` | Builds `seatd-holder`: PTY ownership, child lifetimes, and output replay. |
 | `apps/web/` | Builds `seatd-web`: browser gateway and static xterm frontend. |

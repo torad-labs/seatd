@@ -1149,7 +1149,7 @@ seatd fleet assign integration worker "integration" "build" --depends-on parser
   together without separate turn boundaries, usage stays on the seat and is not split between tasks.
   An already-open turn first observed on reconnection is not billed to a new assignment just because
   it currently owns the worker.
-  ACP prompt totals count only when explicitly reported for that prompt. Codex thread usage describes
+  An ACP agent's prompt totals count only when explicitly reported for that prompt. Codex thread usage describes
   context, not per-turn spend. The final meter update is best effort on the original or adopted
   connection and does not reconnect a finished launcher. Dollar amounts are not bills.
   Observed dollars per checked result divides spend across **all visible tasks**, including failed
@@ -1848,7 +1848,7 @@ still runs.
 | 2 | Bad invocation |
 | 127 | Program not found, or could not be spawned unseated |
 
-A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
+A leading `--agy` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
 
 ### set-model, set-effort and answer
@@ -1958,8 +1958,8 @@ ended`), against `afterStepMs`, and it must also come before the agent went on w
 after that one ended, before the turn's reply, and before the turn's end. A read that comes only after one of these
 fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
 never judged, so a long command of the agent's own never fails a question. A background command can end while the agent is still
-choosing a status call. When the planner step was already underway at handover and matches the next ACP call by
-name, arguments and time, the read is measured from that call's end, not from the background exit. A message given while the agent was in
+choosing a status call. The agent's steps are read from its own transcript, never from its output: `agy` holds its output back while a
+background command runs. A message given while the agent was in
 no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
 read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment. No such allowance
 holds against the reply and the turn's end: an idle agent reads a message handed to it at the turn's end a fraction
@@ -1970,7 +1970,7 @@ result, that is, within the turn.
 `mid-turn-thinking` sends its message 4 s into the thought the agent starts after its background command, and holds
 the order, never the thought's length: the message is given within `givenMs`; the agent's transcript shows it read
 as the step after the one it was in, with no step it started after the handover before it; the read comes within
-`readAfterUpdateMs` of the last thought, text or command the agent streamed before it; and Desktop is shown the
+`readAfterUpdateMs` of the end of the step it waited behind; and Desktop is shown the
 message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
 send to the read is printed as information, with the step it waited behind. What the agent is only told, such as
 that a background command ended, is no step of its own: agy writes all that waited for its step to end together, in
@@ -1991,8 +1991,8 @@ agent started again also reads the copy the one before it kept is not judged. On
 `end_turn` without usage even though it cancelled its planner step and exited before reading the message. The bridge
 checks that evidence before counting the message as read.
 
-One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages and 23 ACP
-prompt requests including the restart. Counts and durations vary with the agent. The agent
+One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages. Counts and durations vary
+with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
@@ -2010,7 +2010,7 @@ translator and the agent pass unchanged.
 **Each run leaves one conversation in agy's own history** until agy deletes it. The check never writes agy's files or
 its index of conversations; only agy knows which of them a conversation is. A run that is not kept asks agy itself,
 with the command the check data's `forget` names (for agy, `agy conversations clean --yes <id>`, with the id agy gave
-the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
+the run's conversation as it started), and agy removes the conversation's file, its annotations and its index rows together; agy
 itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
 many stop signals arrive, and has an end the check controls: it is ended after `times.forgetMs`, and a process it
 leaves holding its output never holds the run. The delete is started with the translator's environment: seatd's

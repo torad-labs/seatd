@@ -27,7 +27,7 @@ function sendNow(outcome: "applied" | "too_late", uuid = "user-2"): readonly Tra
   return [{ kind: "control", id: "d-1", request }, answer("d-1", { outcome })];
 }
 
-/** `agy` begins a turn of its own over ACP, with no Desktop turn open. */
+/** `agy` begins a turn of its own through the driver, with no Desktop turn open. */
 const OWN_TURN: TraceEvent = { kind: "update", launch: 0, update: "tool_call" };
 /** Desktop's Stop, and its answer. */
 const STOP: readonly TraceEvent[] = [
@@ -65,36 +65,6 @@ function subjectsOf(trace: Trace): readonly string[] {
 test("an applied Send now whose turn ends unstopped is reported, unless the moved message's hooks still decide", () => {
   expect(subjectsOf(unstopped([], []))).toEqual(["the work it was pressed in was not stopped"]);
   expect(subjectsOf(unstopped([hooks(true)], [hooks(false)]))).toEqual([]);
-});
-
-test("a turn whose prompt agy refused at the door owes no stop: no work ran", () => {
-  const refused = unstopped([], []).map((event): TraceEvent => {
-    if (event.kind === "prompt_end" && event.prompt === 1) {
-      return { ...event, ending: "refused" };
-    }
-    return event;
-  });
-  expect(subjectsOf(refused)).toEqual([]);
-});
-
-test("a turn that ran a steered message owes the stop, though agy refused its opener at the door", () => {
-  const steered: Trace = [
-    OPENED,
-    USER_1,
-    PROMPT_1,
-    { kind: "prompt_end", prompt: 1, ending: "refused" },
-    { kind: "user", uuid: "user-3" },
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-3" },
-    LATER_2,
-    ...sendNow("applied"),
-    { kind: "prompt_end", prompt: 2, ending: "done" },
-    result("user-1", true),
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-    { kind: "prompt_end", prompt: 3, ending: "done" },
-    result("user-2"),
-    SETTLED,
-  ];
-  expect(subjectsOf(steered)).toEqual(["the work it was pressed in was not stopped"]);
 });
 
 test("the stop is owed to the turn, even while agy is opened again to be given that turn's prompt", () => {
@@ -169,55 +139,31 @@ test("a Stop during a turn agy began itself leaves the messages waiting to run, 
   ]);
 });
 
-test("a message given again after agy refused it is followed: moved by Send now, it may be given next", () => {
-  const regiven: Trace = [
-    OPENED,
-    USER_1,
-    PROMPT_1,
-    LATER_2,
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    { kind: "prompt_end", prompt: 2, ending: "refused" },
-    ...sendNow("applied"),
-    CANCEL,
-    { kind: "prompt_end", prompt: 1, ending: "cancelled" },
-    result("user-1"),
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-    { kind: "prompt_end", prompt: 3, ending: "done" },
-    result("user-2"),
-    SETTLED,
-  ];
-  expect(subjectsOf(regiven)).toEqual([]);
-});
-
-test("pressed with no turn open, a message on its way may go first only if its turn is stopped or took nothing", () => {
-  const first = (isStopped: boolean, ending: "done" | "refused"): Trace => [
+test("pressed with no turn open, a message on its way may go first only if its turn is stopped", () => {
+  const first = (isStopped: boolean): Trace => [
     OPENED,
     USER_1,
     LATER_2,
     ...sendNow("applied"),
     PROMPT_1,
     ...[CANCEL].filter(() => isStopped),
-    { kind: "prompt_end", prompt: 1, ending },
-    result("user-1", ending === "refused"),
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    result("user-1"),
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
     { kind: "prompt_end", prompt: 2, ending: "done" },
     result("user-2"),
     SETTLED,
   ];
-  expect([first(true, "done"), first(false, "done"), first(false, "refused")].map(subjectsOf)).toEqual([
-    [],
-    ["a waiting message went ahead of it"],
-    [],
-  ]);
+  expect([first(true), first(false)].map(subjectsOf)).toEqual([[], ["a waiting message went ahead of it"]]);
 });
 
-test("a turn's opening message agy refused is taken while its turn gives it again; a refused steer waits again", () => {
+test("an opening message lost with agy is taken while its turn gives it again; a steer of a turn agy failed waits again", () => {
   const givenInItsTurn: Trace = [
     OPENED,
     LATER_2,
     { kind: "prompt", launch: 0, prompt: 1, message: "user-2" },
-    { kind: "prompt_end", prompt: 1, ending: "refused" },
     { kind: "exited", launch: 0 },
+    { kind: "prompt_end", prompt: 1, ending: "ended" },
     { kind: "opened", launch: 1 },
     ...sendNow("too_late"),
     { kind: "prompt", launch: 1, prompt: 2, message: "user-2" },
@@ -225,22 +171,22 @@ test("a turn's opening message agy refused is taken while its turn gives it agai
     result("user-2"),
     SETTLED,
   ];
-  const refusedSteerNext: Trace = [
+  const failedSteerNext: Trace = [
     OPENED,
     USER_1,
     PROMPT_1,
     LATER_2,
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 1, ending: "refused" },
     { kind: "prompt_end", prompt: 2, ending: "refused" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    result("user-1"),
+    result("user-1", true),
     ...sendNow("too_late"),
     { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
     { kind: "prompt_end", prompt: 3, ending: "done" },
     result("user-2"),
     SETTLED,
   ];
-  expect([subjectsOf(givenInItsTurn), subjectsOf(refusedSteerNext)]).toEqual([
+  expect([subjectsOf(givenInItsTurn), subjectsOf(failedSteerNext)]).toEqual([
     [],
     ["it was answered too late while it was the next message to run"],
   ]);
@@ -259,16 +205,16 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     result("user-1"),
     SETTLED,
   ];
-  const lostGiveBack = (firstEnding: "cancelled" | "refused", isAtDoor?: true): Trace => [
+  const lostGiveBack: Trace = [
     OPENED,
     USER_1,
     PROMPT_1,
     { kind: "read", launch: 0, prompt: 1, isCut: false },
     { kind: "user", uuid: "user-2" },
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: firstEnding, ...(isAtDoor && { isAtDoor }) },
-    result("user-1"),
+    { kind: "prompt_end", prompt: 1, ending: "cancelled" },
+    { kind: "prompt_end", prompt: 2, ending: "cancelled" },
+    result("user-1", true),
     { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
     { kind: "exited", launch: 0 },
     { kind: "prompt_end", prompt: 3, ending: "ended" },
@@ -280,13 +226,5 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     result("user-3"),
     SETTLED,
   ];
-  expect([
-    subjectsOf(live),
-    subjectsOf(lostGiveBack("cancelled")),
-    subjectsOf(lostGiveBack("refused", true)),
-  ]).toEqual([
-    ["the work it was pressed in was not stopped"],
-    [],
-    ["the work it was pressed in was not stopped"],
-  ]);
+  expect([live, lostGiveBack].map(subjectsOf)).toEqual([["the work it was pressed in was not stopped"], []]);
 });

@@ -6,9 +6,7 @@ const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
 const USER: ModelOp = { kind: "user" };
 /** A message sent "later", which waits unsteered for the running turn's end. */
 const LATER: ModelOp = { kind: "user", priority: "later" };
-const DELIVER: ModelOp = { kind: "deliver" };
-const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
-const EXIT: ModelOp = { kind: "exit", isPromptFirst: false };
+const EXIT: ModelOp = { kind: "exit" };
 /** The sequence whose lost steer Desktop was shown as it was given. */
 const SHOWN_STEER_LOST: Regression = {
   name: "Send now goes ahead of a message given back twice, a steer shown as it was given lost with it and not joined",
@@ -23,62 +21,32 @@ const SHOWN_STEER_LOST: Regression = {
     LATER,
     { kind: "send_now", pick: 0 },
   ],
-  flags: { model: NEON_NAME, effort: undefined, isLostCopyRead: false, agentVariant: "steer_done" },
+  flags: { model: NEON_NAME, effort: undefined },
 };
 
 /**
- * Send now answered `too_late` on a message behind a steer `agy` had been shown, then refused at the door, which waited
- * again and ran first: the answer was right. The checker took any message once shown as taken, and, checking before the
- * steer was given again, could not yet know it would be, so it said the pressed message was the next to run (hosted
- * seeds -1417281614 and 828408210). The last: Send now rightly `applied` on a message sent while `agy` was opened again
- * for one given back unread, lost once more with a steer over it. The checker asked for that steer to be joined behind
- * the moved message too, though Desktop was shown it as it was given, so it is not given again (seed -696674460). And
- * Send now rightly `applied` in a turn whose prompts `agy` had finished, failed and turned away: the stop it sent found
- * nothing running, and the checker took that for no stop at all (seed 1762143472). Each holds every invariant.
+ * Send now on a message behind others given back. The first: rightly `applied` on a message sent while `agy` was opened
+ * again for one given back unread, lost once more with a steer over it, which Desktop was shown as it was given and so
+ * is not given again (seed -696674460). The second: `agy` failed a turn holding two messages with a card still open, and
+ * the second message was steered back into that failed turn, which then ended as a success; it opens the next turn, and
+ * the failed one ends as failed. Each holds every invariant.
  */
 const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
-  {
-    name: "Send now behind a shown steer refused at the door and given again is answered too_late, rightly",
-    ops: [
-      USER,
-      USER,
-      END_TURN,
-      USER,
-      { kind: "finish", end: "failed" },
-      { kind: "mode", mode: "default" },
-      USER,
-      { kind: "send_now", pick: 0 },
-    ],
-    flags: { model: NEON_NAME, effort: "low", isLostCopyRead: false, agentVariant: "queue" },
-  },
-  {
-    name: "the same with the steer refused while a card is unread, and the pressed message sent later",
-    ops: [
-      USER,
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
-      USER,
-      DELIVER,
-      { kind: "mode", mode: "default" },
-      LATER,
-      { kind: "send_now", pick: 0 },
-    ],
-    flags: { model: NEON_NAME, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
-  },
   SHOWN_STEER_LOST,
   {
-    name: "Send now stops a turn agy runs nothing of any more, its refusal of the steer given again not read yet",
+    name: "a message of a turn agy failed, given again once its card closes, opens the next turn, which Send now stops",
     ops: [
       USER,
       USER,
       LATER,
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "ask", ask: "leave", isUnread: true },
       { kind: "withdraw", pick: 0 },
-      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "ask", ask: "leave", isUnread: false },
       { kind: "finish", end: "failed" },
       { kind: "send_now", pick: 0 },
     ],
-    flags: { model: NEON_NAME, effort: undefined, isLostCopyRead: false, agentVariant: "steer_done" },
+    flags: { model: NEON_NAME, effort: undefined },
   },
 ];
 
-export { RETURNED_SEND_NOW_REGRESSIONS, SHOWN_STEER_LOST };
+export { RETURNED_SEND_NOW_REGRESSIONS };

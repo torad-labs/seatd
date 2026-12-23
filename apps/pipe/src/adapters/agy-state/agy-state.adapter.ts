@@ -32,6 +32,7 @@ import type {
   ResolvePath,
   RuleFile,
   StateOptions,
+  TranscriptSource,
   TranscriptWatch,
   WatchTranscriptOptions,
 } from "./agy-state.types.ts";
@@ -200,43 +201,54 @@ function sessionFilesOf(live: Files, canRead: boolean): Files {
 
 async function watchTranscript(
   id: string,
-  deps: { readonly callbacks: WatchTranscriptOptions; readonly files: Files; readonly options: StateOptions },
+  deps: {
+    readonly fileName: string;
+    readonly callbacks: WatchTranscriptOptions;
+    readonly files: Files;
+    readonly options: StateOptions;
+  },
 ): Promise<TranscriptWatch | undefined> {
-  const { callbacks, files, options } = deps;
+  const { fileName, callbacks, files, options } = deps;
   const dirPath = await files.path(logsDirOf(id));
   if (dirPath === undefined) {
     return undefined;
   }
-  const expected = `${dirPath}/${TRANSCRIPT_NAME}`;
+  const expected = `${dirPath}/${fileName}`;
   const resolved = await options.resolvePath(expected);
   if (resolved !== undefined && resolved !== expected) {
     return undefined;
   }
-  return options.watchFile({ ...callbacks, dirPath, fileName: TRANSCRIPT_NAME });
+  return options.watchFile({ ...callbacks, dirPath, fileName });
+}
+
+/** One of the two transcripts `agy` keeps of a conversation. */
+function transcriptOf(fileName: string, files: Files, options: StateOptions): TranscriptSource {
+  const pathOf = (id: string): Promise<string | undefined> => files.path(transcriptRelative(id, fileName));
+  return {
+    readTranscript: async (id: string, range: TranscriptRange): Promise<TranscriptSlice | undefined> =>
+      sliceOf(await pathOf(id), range),
+    async statTranscript(id: string): Promise<TranscriptStat | undefined> {
+      const path = await pathOf(id);
+      if (path !== undefined) {
+        return options.statFile(path);
+      }
+    },
+    watchTranscript: (id: string, callbacks: WatchTranscriptOptions): Promise<TranscriptWatch | undefined> =>
+      watchTranscript(id, { fileName, callbacks, files, options }),
+  };
 }
 
 function createAgyState(options: StateOptions): AgyState {
   const live = filesOf(options.home, options.resolvePath);
   const canRead = options.mode === "session" && Boolean(options.home);
   const files = sessionFilesOf(live, canRead);
-  const transcriptPath = (id: string): Promise<string | undefined> =>
-    files.path(transcriptRelative(id, TRANSCRIPT_NAME));
   return {
     canRead,
-    async readTranscript(id: string, range: TranscriptRange): Promise<TranscriptSlice | undefined> {
-      return sliceOf(await transcriptPath(id), range);
-    },
+    ...transcriptOf(TRANSCRIPT_NAME, files, options),
+    whole: transcriptOf(FULL_TRANSCRIPT_NAME, files, options),
     async readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined> {
       return sliceOf(await files.path(transcriptRelative(id, FULL_TRANSCRIPT_NAME)), { tail: length });
     },
-    async statTranscript(id: string): Promise<TranscriptStat | undefined> {
-      const path = await transcriptPath(id);
-      if (path !== undefined) {
-        return options.statFile(path);
-      }
-    },
-    watchTranscript: (id: string, callbacks: WatchTranscriptOptions): Promise<TranscriptWatch | undefined> =>
-      watchTranscript(id, { callbacks, files, options }),
     async listTranscriptIds(): Promise<readonly string[]> {
       return (await entriesOf(await files.path(BRAIN_DIR), "*")).filter(isSessionId);
     },
@@ -261,5 +273,5 @@ function agySummariesPath(home: string | undefined, resolvePath: ResolvePath): P
   return filesOf(home, resolvePath).path(SUMMARIES_DB);
 }
 
-export type { AgyState, CatalogToolFile, TranscriptWatch } from "./agy-state.types.ts";
+export type { AgyState, CatalogToolFile, TranscriptSource, TranscriptWatch } from "./agy-state.types.ts";
 export { agySummariesPath, createAgyState };

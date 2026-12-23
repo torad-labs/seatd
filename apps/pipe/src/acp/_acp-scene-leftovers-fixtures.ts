@@ -13,10 +13,10 @@
 const GIVEN_UP_AFTER_MS = 200;
 
 /**
- * What the scene started: a shell that waits for the job it left, one that ended and left it, one held unreaped by a
- * parent that never looks, or an agent behind a real connection (`_acp-owned-connection.ts`) that ignores its signal.
+ * What the scene started: a shell that waits for the job it left, one that ended and left it, or one held unreaped by a
+ * parent that never looks.
  */
-type Shape = "waits" | "exited" | "unreaped" | "agent";
+type Shape = "waits" | "exited" | "unreaped";
 /** How the scene ends before it can end the job itself. */
 type Ending = "fails" | "times out";
 
@@ -33,9 +33,6 @@ function loopOf(folder: string, runner: number): string {
 
 /** The shell's command: it leaves the loop in its group, and waits for it, or ends and leaves it. */
 function commandOf(shape: Shape, folder: string, runner: number): string {
-  if (shape === "agent") {
-    return `trap '' TERM; echo $$ > ${folder}/pid.tmp; mv ${folder}/pid.tmp ${folder}/pid; ${roundsOf(folder, runner)}`;
-  }
   if (shape === "waits") {
     return `${loopOf(folder, runner)} & wait`;
   }
@@ -44,14 +41,6 @@ function commandOf(shape: Shape, folder: string, runner: number): string {
 
 /** What starts the shell: the scene's own `bash`, or a program that never reaps the shell it starts. */
 function launchOf(shape: Shape): string {
-  if (shape === "agent") {
-    return `
-  openOwnedConnection(parseClaudeArgs([]), {
-    bridge: parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", \`--acp-arg=\${COMMAND}\`]),
-    cwd: "/tmp",
-    env: { PATH: Bun.env.PATH ?? "/usr/bin:/bin" },
-  });`;
-  }
   if (shape === "unreaped") {
     return `
   const shell = await neverReapingShell();
@@ -86,10 +75,7 @@ function sceneThat(options: {
 import { afterAll, test } from "bun:test";
 import { neverReapingShell, ownedShellGroup } from "${here}/_acp-earlier-arrival-scene.ts";
 import { heard, inScene } from "${here}/_acp-launch-witness-scene.ts";
-import { openOwnedConnection } from "${here}/_acp-owned-connection.ts";
 import { endOwned, waitFor } from "${here}/_acp-owned-processes.ts";
-import { parseClaudeArgs } from "${here}/acp-args.policy.ts";
-import { parseAcpBridgeConfig } from "${here}/acp-bridge-config.policy.ts";
 
 afterAll(endOwned);
 

@@ -1,3 +1,4 @@
+import { type FakeAgy, ROSTER } from "./_acp-fake-connection.ts";
 import { createAsyncQueue } from "./_acp-fake-queue.ts";
 import type { ExistingTranscriptRef } from "./_acp-fake-stores.ts";
 import {
@@ -8,12 +9,11 @@ import {
   type FakeContextOptions,
 } from "./_acp-fake-stores.ts";
 import type {
-  AcpAnswer,
-  AcpConnection,
+  AcpMcpServer,
   AcpSessionDeps,
   AcpSessionMapping,
+  AgyRoster,
   JsonRecord,
-  JsonValue,
   SdkBridgeOptions,
   SdkMessageForwarder,
   SubagentWatchPort,
@@ -22,28 +22,13 @@ import type {
 } from "./acp.types.ts";
 import { MODEL_PREFIX, parseClaudeArgs } from "./acp-args.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
-// In-memory edge harness: fakes `agy acp`, the Desktop line stream, transcript storage, session records, and the clock.
+// In-memory edge harness: fakes `agy`, the Desktop line stream, transcript storage, session records, and the clock.
 
 const CLOCK_START_MS = 1_700_000_000_000;
 const CLOCK_STEP_MS = 100;
 /** Long enough for a look at the fake transcript, and short enough that no test waits on it. */
 const FAKE_READ_SETTLE_MS = 5;
-
-/** What the translator told `agy` in answer to one of its requests: a result, or a refusal with its code. */
-type AgentReply =
-  | { readonly id: JsonValue; readonly result: JsonRecord }
-  | { readonly id: JsonValue; readonly code: number; readonly message: string };
-
-interface FakeAgy {
-  readonly connection: AcpConnection;
-  readonly calls: { readonly method: string; readonly params: JsonRecord }[];
-  /** Every answer the translator gave to a request `agy` made, in the order given. */
-  readonly replies: AgentReply[];
-  emit(message: JsonRecord): void;
-  closeIncoming(): void;
-}
 
 interface LineStream {
   readonly iterable: AsyncIterable<string>;
@@ -60,73 +45,11 @@ interface SessionHarness {
   readonly records: { readonly isBusy: boolean; readonly sessionId: string }[];
   readonly sessionMappings: Map<string, AcpSessionMapping>;
   readonly sessionMapWrites: Array<{ sessionId: string; mapping: AcpSessionMapping }>;
+  /** The servers registered in the folder `agy` reads, each time they were written. */
+  readonly registrations: readonly (readonly AcpMcpServer[])[];
   wasRemoved(): boolean;
   /** `agy` lists a relayed server's tools on the loopback, as it does while it connects the server. */
   agyListsTools(serverName: string): void;
-}
-
-const ROSTER_SESSION_ID = "agy-sess-1";
-const ROSTER_RESULT: JsonRecord = {
-  sessionId: ROSTER_SESSION_ID,
-  configOptions: [
-    {
-      id: "model",
-      currentValue: "gemini-4-neon",
-      options: [
-        { value: "gemini-4-neon", name: "Gemini 4 Neon" },
-        { value: "gemini-4-argon", name: "Gemini 4 Argon" },
-      ],
-    },
-    { id: "thought_level", currentValue: "medium", options: [{ value: "medium", name: "Medium" }] },
-  ],
-  models: { availableModels: [{ modelId: "gemini-4-neon-medium" }] },
-};
-
-function createFakeAgy(
-  responder: (method: string, params: JsonRecord, agy: FakeAgy) => Promise<AcpAnswer> | AcpAnswer,
-  launches?: ConnectionLaunches,
-): FakeAgy {
-  const calls: { readonly method: string; readonly params: JsonRecord }[] = [];
-  const replies: AgentReply[] = [];
-  const channel = createAsyncQueue<JsonRecord>();
-  let nextId = 1;
-  const fake: FakeAgy = {
-    calls,
-    replies,
-    emit: channel.push,
-    closeIncoming: channel.end,
-    connection: {
-      request: async (method: string, params: JsonRecord): Promise<AcpAnswer> => {
-        calls.push({ method, params });
-        return await responder(method, params, fake);
-      },
-      post: (method: string, params: JsonRecord): number => {
-        calls.push({ method, params });
-        const id = nextId;
-        nextId += 1;
-        return id;
-      },
-      notify: (method: string, params: JsonRecord): boolean => {
-        calls.push({ method, params });
-        return true;
-      },
-      notifyFlushed: (method: string, params: JsonRecord): Promise<boolean> =>
-        Promise.resolve(fake.connection.notify(method, params)),
-      respond: (id: JsonValue, result: JsonRecord): boolean => {
-        replies.push({ id, result });
-        return true;
-      },
-      refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
-        replies.push({ id, code: failure.code, message: failure.message });
-        return true;
-      },
-      incoming: () => channel.iterable,
-      lastWords: (): string => "",
-      launches,
-      close: channel.end,
-    },
-  };
-  return fake;
 }
 
 function createLineStream(): LineStream {
@@ -147,6 +70,8 @@ interface HarnessOptions extends FakeContextOptions {
   readonly existingTranscriptRef?: ExistingTranscriptRef;
   readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
   readonly agyUsage?: TurnUsage;
+  /** The models `agy` serves. */
+  readonly roster?: AgyRoster;
   readonly subagentWatch?: SubagentWatchPort;
   readonly wakeupWatch?: WakeupWatchPort;
   readonly unsolicitedIdleMs?: number;
@@ -162,36 +87,50 @@ function listedByAgy(bridged: SdkBridgeOptions | undefined, serverName: string):
   bridged?.onToolsListed?.(serverName, bridged.manifestOf?.(serverName)?.toolsListResult ?? { tools: [] });
 }
 
-function createSessionHarness(options: HarnessOptions): SessionHarness {
-  const emitted: JsonRecord[] = [];
-  const stores = createFakeStores(options);
-  let idCounter = 1;
+/** A clock that moves with each look at it, and ids in the order they are asked for. */
+function countingEdges(): Pick<AcpSessionDeps, "now" | "uuid"> {
+  let ids = 0;
   let clock: number = CLOCK_START_MS;
-  let bridged: SdkBridgeOptions | undefined;
-  const deps: AcpSessionDeps = {
-    cwd: "/workspace/project",
-    prefix: MODEL_PREFIX,
-    launch: parseClaudeArgs(options.argv),
-    now: () => {
+  return {
+    now: (): number => {
       clock += CLOCK_STEP_MS;
       return clock;
     },
     uuid: (): string => {
-      idCounter += 1;
-      return `uuid-${idCounter - 1}`;
+      ids += 1;
+      return `uuid-${ids}`;
     },
+  };
+}
+
+function createSessionHarness(options: HarnessOptions): SessionHarness {
+  const emitted: JsonRecord[] = [];
+  const stores = createFakeStores(options);
+  let bridged: SdkBridgeOptions | undefined;
+  const registrations: (readonly AcpMcpServer[])[] = [];
+  const deps: AcpSessionDeps = {
+    cwd: "/workspace/project",
+    prefix: MODEL_PREFIX,
+    launch: parseClaudeArgs(options.argv),
+    ...countingEdges(),
     writeLine: (line: JsonRecord): void => {
       emitted.push(line);
     },
     log: (): void => undefined,
-    startAgy: () =>
-      Promise.resolve({
-        connection: connectingRelayed(options.agy.connection, {
-          isListed: options.isRelayedListedOnOpen !== false,
-          listed: (serverName: string) => listedByAgy(bridged, serverName),
-        }),
-        reason: "",
+    startAgy: () => ({
+      connection: connectingRelayed(options.agy.connection, {
+        isListed: options.isRelayedListedOnOpen !== false,
+        registered: () => registrations.at(-1) ?? [],
+        listed: (serverName: string) => listedByAgy(bridged, serverName),
       }),
+      reason: "",
+    }),
+    agyRegistration: {
+      write: (servers: readonly AcpMcpServer[]): void => {
+        registrations.push(servers);
+      },
+    },
+    readAgyRoster: () => Promise.resolve(options.roster ?? ROSTER),
     startSdkBridge: (bridgeOptions: SdkBridgeOptions) => {
       bridged = bridgeOptions;
       options.onBridgeForward?.((serverName, message) => bridgeOptions.forward(serverName, message));
@@ -218,6 +157,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
     records: stores.records,
     sessionMappings: stores.sessionMappings,
     sessionMapWrites: stores.sessionMapWrites,
+    registrations,
     wasRemoved: stores.wasRemoved,
     agyListsTools: (serverName: string): void => listedByAgy(bridged, serverName),
   };
@@ -270,21 +210,13 @@ function controlLine(requestId: string, request: JsonRecord): JsonRecord {
   ]);
 }
 
-function updateEnvelope(update: JsonRecord): JsonRecord {
-  return { jsonrpc: "2.0", method: "session/update", params: { update } };
-}
-
-export type { AgentReply, FakeAgy, LineStream, SessionHarness };
+export type { LineStream, SessionHarness };
 export {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   findControlReply,
   findMcpRequestId,
   parsedRecord,
-  ROSTER_RESULT,
-  ROSTER_SESSION_ID,
   taskRowId,
-  updateEnvelope,
 };

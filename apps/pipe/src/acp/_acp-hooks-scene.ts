@@ -1,18 +1,15 @@
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   type LineStream,
-  ROSTER_RESULT,
   type SessionHarness,
-  updateEnvelope,
 } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import type {
-  AcpAnswer,
   AcpSessionDeps,
+  AgentAnswer,
   ClaudeLaunchArgs,
   JsonRecord,
   WakeupWatchPort,
@@ -70,17 +67,17 @@ interface SceneOptions {
   readonly settings: JsonRecord;
   readonly answers?: Readonly<Record<string, HookResponder>>;
   readonly argv?: readonly string[];
-  /** Updates `agy` streams before it answers each `session/prompt`, by prompt index. */
+  /** Updates `agy` streams before it answers each prompt, by prompt index. */
   readonly turnUpdates?: readonly (readonly JsonRecord[])[];
-  prompt?(index: number): Promise<AcpAnswer> | AcpAnswer;
-  /** `agy` takes a second `session/prompt` into a running turn. */
+  prompt?(index: number): Promise<AgentAnswer> | AgentAnswer;
+  /** `agy` takes a second message into a running turn. */
   readonly canSteer?: boolean;
   readonly wakeupWatch?: WakeupWatchPort;
   /** The session's edges as the test changes them, such as one that holds a write. */
   wrapDeps?(deps: AcpSessionDeps): AcpSessionDeps;
 }
 
-const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 function eventOf(run: HookRun): string {
   return stringField(run.payload, "hook_event_name") ?? "";
@@ -89,16 +86,16 @@ function eventOf(run: HookRun): string {
 function sceneAgy(options: SceneOptions): FakeAgy {
   let prompts = 0;
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/new" || method === "session/resume") {
+    if (method === "open" || method === "reopen") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
     const index = prompts;
     prompts += 1;
     for (const update of options.turnUpdates?.[index] ?? []) {
-      self.emit(updateEnvelope(update));
+      self.emit(updateOf(update));
     }
     await Promise.resolve();
     return (await options.prompt?.(index)) ?? TURN_END;
@@ -169,11 +166,8 @@ function startHooksScene(options: SceneOptions): HooksScene {
     ...harness.deps,
     canSteerTurns: options.canSteer,
     hooks: fakeHooks(hookTableOf(options.settings), { runs, removed, answers: options.answers }),
-    startAgy: (
-      launch: ClaudeLaunchArgs,
-      started?: { readonly hookEnv: Readonly<Record<string, string>> },
-    ) => {
-      agyEnvs.push(started?.hookEnv ?? {});
+    startAgy: (launch: ClaudeLaunchArgs, started: { readonly hookEnv: Readonly<Record<string, string>> }) => {
+      agyEnvs.push(started.hookEnv);
       return harness.deps.startAgy(launch, started);
     },
   };

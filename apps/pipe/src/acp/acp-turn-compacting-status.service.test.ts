@@ -12,7 +12,8 @@ import {
   startTurn,
   transcriptRecords,
 } from "./_acp-compaction-world.ts";
-import { controlLine, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine } from "./_acp-fake.ts";
+import { askOf, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -33,7 +34,6 @@ const BELOW_COMPACT_AT = 511_768;
 const LAST_CALL_INPUT = 3034;
 const LAST_CALL_CACHE_READ = 508_151;
 const LAST_CALL_OUTPUT = 1109;
-const PERMISSION_REQUEST_ID = 7;
 
 const COMPACTING: JsonRecord = { status: "compacting" };
 const COMPACTED: JsonRecord = wireObject([
@@ -100,7 +100,7 @@ test("an agent that never compacts on its own says nothing of compacting, whatev
 test("an interrupt while agy compacts ends the status before the turn's result, and the next turn says agy is compacting again", async () => {
   const world = await startTurn(PAST_COMPACT_AT);
   world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
-  await waitUntil(() => world.agy.calls.some((call) => call.method === "session/cancel"));
+  await waitUntil(() => world.agy.calls.some((call) => call.method === "stop"));
   await answerTurn(world, "cancelled");
   const { emitted } = world.harness;
   const afterInterrupt = compactingStatusesOf(world);
@@ -119,7 +119,7 @@ test("a command ending doesn't dismiss compacting; the next model answer dismiss
   const world = await startTurn(PAST_COMPACT_AT);
   // The bridge shows the result of a call it never saw begin, which is the moment this test looks at.
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call_update",
       toolCallId: "cmd-0",
       status: "completed",
@@ -138,16 +138,7 @@ test("a command ending doesn't dismiss compacting; the next model answer dismiss
 
 test("agy asking permission for a call it has not drawn ends the compacting status", async () => {
   const world = await startTurn(PAST_COMPACT_AT);
-  world.agy.emit({
-    jsonrpc: "2.0",
-    id: PERMISSION_REQUEST_ID,
-    method: "session/request_permission",
-    params: {
-      sessionId: "agy-sess-1",
-      toolCall: { toolCallId: "cmd-9", kind: "execute", title: "run_command", rawInput: {} },
-      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-    },
-  });
+  world.agy.emit(askOf({ toolCallId: "cmd-9", kind: "execute", title: "run_command", rawInput: {} }));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("cmd-9"));
   const { emitted } = world.harness;
   const whenAsked = compactingStatusesOf(world);

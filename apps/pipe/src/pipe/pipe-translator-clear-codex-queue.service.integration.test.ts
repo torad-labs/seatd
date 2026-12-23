@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy } from "../acp/_acp-fake.ts";
+import { createFakeRpc } from "../codex/_codex-fake-rpc.ts";
 import { BRIEF, CODEX, INITIALIZE, inputOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
 import { attachCodex } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
@@ -52,7 +52,7 @@ function backendOn(scene: Scene): {
 } {
   const started: string[] = [];
   const resume = Promise.withResolvers<void>();
-  const backend = createFakeAgy((method, params) => {
+  const backend = createFakeRpc((method, params) => {
     if (method === "thread/start" || method === "thread/resume") {
       return { kind: "result", result: { thread: { id: "test-thread" } } };
     }

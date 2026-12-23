@@ -13,7 +13,7 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 import type { RowStop } from "./acp-task-lifecycle.types.ts";
 
 /*
- * The edges of a `seatd-pipe --acp` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: what the
+ * The edges of a `seatd-pipe --agy` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: what the
  * session holds `agy`'s tool budget to, the cancellation edge for a command `agy`
  * runs, and what `get_context_usage` reads of `agy`'s context.
  */
@@ -186,9 +186,9 @@ interface AcpSessionEdges extends PeerEdges {
   isLauncherGone?(): boolean;
   /** The Claude Code settings hooks the session runs (`acp-hooks.service.ts`); none runs none. */
   readonly hooks?: SettingsHooks | undefined;
-  /** The servers the person keeps from the agent or routes through the bridge, read once at start (`--acp-mcp-share`). */
+  /** The servers the person keeps from the agent or routes through the bridge, read once at start (`--agy-mcp-share`). */
   readonly mcpShare?: McpShare | undefined;
-  /** The context size at which the agent compacts on its own (`--acp-compact-at`); none when it is not known to. */
+  /** The context size at which the agent compacts on its own (`--agy-compact-at`); none when it is not known to. */
   readonly compactAt?: number | undefined;
   /** Each conversation's measured baseline, so a resumed bridge has it. */
   readonly contextBaselines?: ContextBaselineStore | undefined;
@@ -206,7 +206,7 @@ interface AcpSessionEdges extends PeerEdges {
   ): Promise<readonly AgyCatalogServer[]>;
   /** The rule files `agy` loads itself for this session's folder. */
   readAgyRuleFiles?(): Promise<readonly MemoryFileText[]>;
-  /** The servers in `agy`'s own MCP config (`--acp-own-mcp-config`), read once at start, names and transports only. */
+  /** The servers in `agy`'s own MCP config (`--agy-own-mcp-config`), read once at start, names and transports only. */
   readonly ownMcpServers?: readonly OwnMcpServer[] | undefined;
   /** Re-reads `agy`'s own MCP config when Desktop refreshes or reconnects servers, names and transports only. */
   readOwnMcpServers?(): Promise<readonly OwnMcpServer[] | undefined>;
@@ -214,7 +214,7 @@ interface AcpSessionEdges extends PeerEdges {
   readClaudeMemory?(): Promise<readonly MemoryFileText[]>;
   /**
    * Grace window (ms) after a no-tool-call reply step with no tracked drawer tasks before treating an unanswered
-   * `session/prompt` as held open by hidden background work (e.g. `send_message` to an existing subagent or timer).
+   * prompt as held open by hidden background work (e.g. `send_message` to an existing subagent or timer).
    */
   readonly replySettleMs?: number | undefined;
   /**
@@ -226,8 +226,6 @@ interface AcpSessionEdges extends PeerEdges {
   readonly mcpCallTimeoutMs?: number | undefined;
   /** Maximum wait (ms) for a cancelling background prompt before detaching a hung `agy` process. */
   readonly cancelTimeoutMs?: number | undefined;
-  /** Bounded grace (ms) after open/resume to wait for `available_commands_update` before settling local skill roster. */
-  readonly rosterSettleMs?: number | undefined;
   /**
    * How long (ms) a command stop that saw its command gone only after it had answered leaves `agy` to report that
    * command's own outcome, before the task ends as stopped (`acp-session-stop.service.ts`).

@@ -37,7 +37,7 @@ import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
 import { promptsOf, type ReadScene, type SeenAgy, startReadScene } from "./_acp-steer-read-scene.ts";
 import { createSteerableAgy, emitReply, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -123,7 +123,7 @@ test("plan-mode /plan reads activate watching from scratch, gate steers, and nev
 });
 
 test("a pending reply waiting on replySettleMs never emits stop_reason end_turn before the turn actually ends", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {

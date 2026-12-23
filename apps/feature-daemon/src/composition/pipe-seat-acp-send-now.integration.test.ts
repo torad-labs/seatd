@@ -2,34 +2,36 @@ import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   parsedRecord,
-  ROSTER_RESULT,
-  updateEnvelope,
 } from "../../../pipe/src/acp/_acp-fake.ts";
+import {
+  askOf,
+  createFakeAgy,
+  type FakeAgy,
+  ROSTER_RESULT,
+  updateOf,
+} from "../../../pipe/src/acp/_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "../../../pipe/src/acp/_acp-fake-stores.ts";
 import { promptCalls, readStepOf } from "../../../pipe/src/acp/_acp-steer-scene.ts";
 import { waitUntil } from "../../../pipe/src/acp/_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, TranscriptStore } from "../../../pipe/src/acp/acp.types.ts";
+import type { AgentAnswer, JsonRecord, TranscriptStore } from "../../../pipe/src/acp/acp.types.ts";
 import { stringField, wireObject } from "../../../pipe/src/acp/acp-json.policy.ts";
-import { runAcpSession } from "../../../pipe/src/acp/acp-session.service.ts";
+import { runAgyDesktop } from "../../../pipe/src/stream-v2/pipe-agy-desktop.service.ts";
 import { launcherAsks, pipeInboxOf, type Rig, sessionWrites, TICK_MS, withRig } from "./_pipe-inbox-rig.ts";
 
 /*
- * End-to-end tests wiring the real `seatd-pipe --acp` bridge (`runAcpSession`) to the real daemon pipe turn inbox
+ * End-to-end tests wiring the real `seatd-pipe --agy` bridge (`runAgyDesktop`) to the real daemon pipe turn inbox
  * (`createPipeQueue` + `createPipeSessionBridge` + `default-profiles.json`): pressing Send now or Cancel on a queued
  * message always works while `agy` runs a foreground tool, thinks with no open tools, or awaits a permission dialog.
  */
 
 const TARGET = { childId: "acp-send-now", cancelScope: "acp-send-now-scope" };
-const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const TURN_REPLY = "Working on turn 1.";
-const PERMISSION_REQUEST_ID = 99;
 const SECOND = 2;
 const THIRD = 3;
 
@@ -43,7 +45,7 @@ function recordOf(line: string): JsonRecord {
 
 async function openSleepTool(scene: LiveBridgeScene): Promise<void> {
   scene.agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "cmd-1", title: "sleep 12", kind: "execute" }),
+    updateOf({ sessionUpdate: "tool_call", toolCallId: "cmd-1", title: "sleep 12", kind: "execute" }),
   );
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("cmd-1"));
 }
@@ -55,24 +57,24 @@ interface LiveBridgeScene {
   readonly wakeup: ReturnType<typeof createFakeWakeupWatch>;
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly harness: ReturnType<typeof createSessionHarness>;
-  readonly firstPrompt: PromiseWithResolvers<AcpAnswer>;
+  readonly firstPrompt: PromiseWithResolvers<AgentAnswer>;
   readonly running: Promise<void>;
   stopRelay(): void;
 }
 
-function createBusyAgy(firstPrompt: PromiseWithResolvers<AcpAnswer>): FakeAgy {
+function createBusyAgy(firstPrompt: PromiseWithResolvers<AgentAnswer>): FakeAgy {
   let prompts = 0;
   return createFakeAgy((method, _params, self) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method !== "session/prompt") {
+    if (method !== "prompt") {
       return { kind: "result", result: {} };
     }
     prompts += 1;
     if (prompts === 1) {
       self.emit(
-        updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: TURN_REPLY } }),
+        updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: TURN_REPLY } }),
       );
       return firstPrompt.promise;
     }
@@ -102,7 +104,7 @@ function startRelayPump(rig: Rig, stdin: ReturnType<typeof createLineStream>): (
 }
 
 async function startBusyAcpScene(rig: Rig): Promise<LiveBridgeScene> {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createBusyAgy(firstPrompt);
   const wakeup = createFakeWakeupWatch();
   const stdin = createLineStream();
@@ -122,7 +124,7 @@ async function startBusyAcpScene(rig: Rig): Promise<LiveBridgeScene> {
       },
     }),
   };
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAgyDesktop(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-turn-1", message: { role: "user", content: "Run the long job" } });
@@ -171,7 +173,7 @@ async function sendNowAndCancelTurn(
   scene.inbox.queue.receive({ kind: "now", id }, actor);
   await scene.inbox.settle();
   await scene.inbox.tick();
-  await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/cancel"), "session/cancel");
+  await waitUntil(() => scene.agy.calls.some((call) => call.method === "stop"), "stop");
   scene.firstPrompt.resolve(CANCELLED);
   return actor;
 }
@@ -183,7 +185,7 @@ for (const mode of ["foreground-tool", "thinking"] as const) {
         await openSleepTool(scene);
       } else {
         scene.agy.emit(
-          updateEnvelope({
+          updateOf({
             sessionUpdate: "agent_thought_chunk",
             content: { type: "text", text: "Planning..." },
           }),
@@ -197,7 +199,7 @@ for (const mode of ["foreground-tool", "thinking"] as const) {
       await scene.inbox.tick();
 
       expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "entered", "settled"]);
-      expect(scene.agy.calls.some((call) => call.method === "session/cancel")).toBe(false);
+      expect(scene.agy.calls.some((call) => call.method === "stop")).toBe(false);
       expect(promptCalls(scene.agy)).toHaveLength(SECOND);
       expect(JSON.stringify(promptCalls(scene.agy)[1]?.prompt)).toContain("Steer and check prod");
     });
@@ -205,16 +207,7 @@ for (const mode of ["foreground-tool", "thinking"] as const) {
 }
 
 function openPermissionDialog(scene: LiveBridgeScene): void {
-  scene.agy.emit({
-    jsonrpc: "2.0",
-    id: PERMISSION_REQUEST_ID,
-    method: "session/request_permission",
-    params: {
-      sessionId: "agy-sess-1",
-      toolCall: { toolCallId: "perm-1", title: "rm", kind: "execute" },
-      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-    },
-  });
+  scene.agy.emit(askOf({ toolCallId: "perm-1", title: "rm", kind: "execute" }));
 }
 
 test("Send now forces a held message through and drops an open permission dialog", async () => {
@@ -274,7 +267,7 @@ test("Cancel while a permission dialog holds input withdraws cleanly without int
     expect(actor.heard).toEqual([{ cancel: "m1", receipt: "done" }]);
     expect(caller.heard.at(-1)).toMatchObject({ id: "m1", receipt: "cancelled", left: "dropped" });
     expect(promptCalls(scene.agy)).toHaveLength(1);
-    expect(scene.agy.calls.some((call) => call.method === "session/cancel")).toBe(false);
+    expect(scene.agy.calls.some((call) => call.method === "stop")).toBe(false);
   });
 });
 
@@ -299,6 +292,6 @@ test("without Send now, a permission-held message starts immediately once the pe
     await scene.inbox.tick();
 
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "held", "entered", "settled"]);
-    expect(scene.agy.calls.some((call) => call.method === "session/cancel")).toBe(false);
+    expect(scene.agy.calls.some((call) => call.method === "stop")).toBe(false);
   });
 });

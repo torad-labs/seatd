@@ -8,7 +8,7 @@ import type { QuietOp } from "./_acp-session-quiet-ops.ts";
  * running until `agy`'s next reply, a person's message, a Stop or an exit, as it does with no card.
  */
 
-const ASK: QuietOp = { kind: "ask", method: "session/request_permission", isIdReused: false };
+const ASK: QuietOp = { kind: "ask", ask: "leave" };
 const DENY: QuietOp = { kind: "answer", pick: 0, isAllowed: false };
 const ALLOW: QuietOp = { kind: "answer", pick: 0, isAllowed: true };
 const THOUGHT: QuietOp = { kind: "update", update: "agent_thought_chunk" };

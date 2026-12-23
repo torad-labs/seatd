@@ -1,15 +1,8 @@
 import { expect, test } from "bun:test";
 import records from "../../../../fixtures/acp-steer-records/records.json" with { type: "json" };
 import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { askOf, createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import {
   agyReads,
   countOf,
@@ -21,11 +14,10 @@ import {
   UNSTEERED_WAIT_MS,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
-// The bridge keeps human mid-turn messages queued so Cancel and Send now always withdraw and interrupt cleanly.
 const CANCEL = "seatd-cancel-1";
 const SEND_NOW_UUID = "5eed0000-0000-4000-8000-000000000099";
 
@@ -67,7 +59,7 @@ function userLines(world: SteerWorld, uuid = records.uuid): number {
 
 async function openTool(world: SteerWorld): Promise<void> {
   world.agy.emit(
-    updateEnvelope({
+    updateOf({
       sessionUpdate: "tool_call",
       toolCallId: "cmd-1",
       title: "run_command",
@@ -86,26 +78,17 @@ async function cancelThenBarrier(world: SteerWorld): Promise<void> {
 }
 
 test("two identical inbox messages read across a foreground tool boundary are each absorbed once", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
-  const thirdPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const third = 3;
   const nextUuid = "5eed0000-0000-4000-8000-000000000002";
-  const end: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-  const agy = createSteerableAgy(firstPrompt, (index) => {
-    if (index === 2) {
-      firstPrompt.resolve(end);
-      return secondPrompt.promise;
-    }
-    secondPrompt.resolve(end);
-    return thirdPrompt.promise;
-  });
+  const end: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+  const agy = createSteerableAgy(firstPrompt, () => end);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
   await openTool(world);
   world.stdin.push(inboxLine());
   await waitUntil(() => promptCalls(agy).length === 2);
   agyReads(world, 2);
-  agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed" }));
+  agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed" }));
   await waitUntil(() => userLines(world) === 1);
   expect(queueRecords(world)).toEqual(records.steeredDuringTool);
 
@@ -113,7 +96,7 @@ test("two identical inbox messages read across a foreground tool boundary are ea
   await waitUntil(() => promptCalls(agy).length === third);
   agyReads(world, third);
   await waitUntil(() => userLines(world, nextUuid) === 1);
-  thirdPrompt.resolve(end);
+  firstPrompt.resolve(end);
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
   world.stdin.end();
   await world.running;
@@ -132,22 +115,13 @@ test("two identical inbox messages read across a foreground tool boundary are ea
 });
 
 test("an inbox message held behind an open permission withdraws immediately on cancel and Send now forces it through once", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({
     kind: "result",
     result: { stopReason: "end_turn" },
   }));
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  agy.emit({
-    jsonrpc: "2.0",
-    id: 55,
-    method: "session/request_permission",
-    params: {
-      sessionId: "agy-sess-1",
-      toolCall: { toolCallId: "perm-1", title: "rm", kind: "execute" },
-      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-    },
-  });
+  agy.emit(askOf({ toolCallId: "perm-1", title: "rm", kind: "execute" }));
   await waitUntil(() => world.harness.emitted.some((line) => line.type === "control_request"));
   world.stdin.push(inboxLine());
   await Bun.sleep(UNSTEERED_WAIT_MS);
@@ -157,7 +131,7 @@ test("an inbox message held behind an open permission withdraws immediately on c
   const recordsAfterCancel = queueRecords(world);
 
   world.stdin.push(inboxLine({ uuid: SEND_NOW_UUID, priority: "now" }));
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "stop"));
   firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
   await waitUntil(() => promptCalls(agy).length === 2);
   agyReads(world, 2);
@@ -182,19 +156,15 @@ for (const scenario of [
   {
     name: "a delayed read from the prior turn cannot confirm this prompt",
     hasLateRead: true,
-    isCancelled: true,
-    reasons: ["cleared_on_cancel"],
   },
   {
     name: "an error after a tool ran does not prove the prompt was withdrawn",
     hasLateRead: false,
-    isCancelled: false,
-    reasons: ["inbox_unconfirmed"],
   },
 ]) {
   test(`an inbox verdict is not inferred: ${scenario.name}`, async () => {
-    const prior = Promise.withResolvers<AcpAnswer>();
-    const submitted = Promise.withResolvers<AcpAnswer>();
+    const prior = Promise.withResolvers<AgentAnswer>();
+    const submitted = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(prior, () => submitted.promise);
     const world = await startTurn(agy, { firstPrompt: prior, canSteerTurns: true });
     prior.resolve({ kind: "result", result: { stopReason: "end_turn" } });
@@ -207,13 +177,11 @@ for (const scenario of [
       for (const step of parseWakeupStepsFromChunk(raw)) {
         world.wakeup.emit(step);
       }
-      submitted.resolve({ kind: "refused", code: -32_602, message: "Invalid params" });
+      submitted.resolve({ kind: "refused", message: "Internal error" });
     } else {
       await openTool(world);
-      agy.emit(
-        updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed" }),
-      );
-      submitted.resolve({ kind: "refused", code: -32_603, message: "Internal error after the tool ran" });
+      agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed" }));
+      submitted.resolve({ kind: "refused", message: "Internal error after the tool ran" });
     }
     await waitUntil(() => cancelAnswer(world) !== undefined);
     world.stdin.end();
@@ -223,15 +191,15 @@ for (const scenario of [
       transcriptRecords(world).find((line) => line.type === "user" && line.uuid === records.uuid)?.origin,
     ).toMatchObject({ inboxIntake: "pending" });
     expect(promptCalls(agy)).toHaveLength(2);
-    expect(cancelAnswer(world)?.cancelled).toBe(scenario.isCancelled);
-    expect(queueRecords(world).map((record) => record.reason)).toEqual(scenario.reasons);
+    expect(cancelAnswer(world)?.cancelled).toBe(false);
+    expect(queueRecords(world).map((record) => record.reason)).toEqual(["inbox_unconfirmed"]);
   });
 }
 
 test("priority now queued while initialize is still opening jumps ahead of earlier queued user messages", async () => {
-  const opening = Promise.withResolvers<AcpAnswer>();
+  const opening = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
+    if (method === "open") {
       return opening.promise;
     }
     return { kind: "result", result: { stopReason: "end_turn" } };
@@ -240,7 +208,7 @@ test("priority now queued while initialize is still opening jumps ahead of earli
   const stdin = createLineStream();
   const running = runAgyDesktop(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/new"));
+  await waitUntil(() => agy.calls.some((call) => call.method === "open"));
   stdin.push({
     type: "user",
     uuid: "u-normal",

@@ -7,9 +7,8 @@ import { wireObject } from "./acp-json.policy.ts";
 import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
 
 /*
- * Focused classification tests for `isAgentWorkFrame`: agent-originated work frames (including plan/notice
- * `system/informational`, `tool_progress`, `tool_use_summary`, and agent-work `control_request` subtypes) count as
- * work; translator-originated frames (token refreshes, hook/UI control requests, disconnect warnings, unread notices,
+ * Focused classification tests for `isAgentWorkFrame`: agent-originated work frames (`tool_progress`, `tool_use_summary` and
+ * agent-work `control_request` subtypes among them) count as work; translator-originated frames (token refreshes, hook/UI control requests, disconnect warnings, unread notices,
  * session state, echoes, results) do not.
  */
 
@@ -21,12 +20,7 @@ function controlRequest(id: string, subtype: string): JsonRecord {
   ]);
 }
 
-const WORK_FRAME_CASES: readonly (readonly [
-  label: string,
-  line: JsonRecord,
-  isWork: boolean,
-  origin?: string,
-])[] = [
+const WORK_FRAME_CASES: readonly (readonly [label: string, line: JsonRecord, isWork: boolean])[] = [
   ["assistant message", { type: "assistant", message: { role: "assistant", content: [] } }, true],
   ["stream_event", { type: "stream_event", event: { type: "content_block_delta" } }, true],
   [
@@ -47,30 +41,6 @@ const WORK_FRAME_CASES: readonly (readonly [
       ["task_id", "t-1"],
     ]),
     true,
-  ],
-  [
-    "agent plan system/informational notice",
-    { type: "system", subtype: "informational", level: "notice", content: "[in_progress] Check tests" },
-    true,
-    "plan",
-  ],
-  [
-    "agent general system/informational notice",
-    { type: "system", subtype: "informational", level: "notice", content: "The agent has a notice." },
-    true,
-    "notice",
-  ],
-  [
-    "settings current_mode_update system/informational notice",
-    { type: "system", subtype: "informational", level: "notice", content: "Agent mode: plan" },
-    false,
-    "current_mode_update",
-  ],
-  [
-    "settings config_option_update system/informational notice",
-    { type: "system", subtype: "informational", level: "notice", content: "model: gemini-4-argon" },
-    false,
-    "config_option_update",
   ],
   ["control_request can_use_tool", controlRequest("c-1", "can_use_tool"), true],
   ["control_request elicitation", controlRequest("c-2", "elicitation"), true],
@@ -113,12 +83,9 @@ const WORK_FRAME_CASES: readonly (readonly [
   ["keep_alive", { type: "keep_alive" }, false],
 ];
 
-test.each(WORK_FRAME_CASES.map(([label, line, isWork, origin]) => [label, line, isWork, origin] as const))(
-  "classifies %s as agent work or not",
-  (_label, line, isWork, origin) => {
-    expect(isAgentWorkFrame(line, origin)).toBe(isWork);
-  },
-);
+test.each(WORK_FRAME_CASES)("classifies %s as agent work or not", (_label, line, isWork) => {
+  expect(isAgentWorkFrame(line)).toBe(isWork);
+});
 
 test("a post-settlement own read in an unrelated turn does not excuse a third give of a spent message", () => {
   const trace: Trace = [

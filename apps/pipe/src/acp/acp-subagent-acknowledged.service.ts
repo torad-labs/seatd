@@ -17,14 +17,14 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
  * An acknowledgement says a spawn made a conversation and not which spawn. Which spawns could have is fixed when it
  * is read: every spawn of the connection no conversation was proven for by then, whether its row still runs or has
  * ended, because `agy` writes an acknowledgement and tells a row's end on two channels that are read apart. A spawn
- * leaves an acknowledgement's set only when `agy` names it over ACP, which is the one thing that tells two spawns
- * apart. Its row ending never does: a spawn that failed unnamed stays in the sets it was in and is held with what is
- * read after, so an acknowledgement it could own is not the last running row's for want of another, and the failed
- * spawn's report never ends that row.
+ * leaves an acknowledgement's set only when `agy` names it through the driver, which is the one thing that tells two
+ * spawns apart. Its row ending never does: a spawn that failed unnamed stays in the sets it was in and is held with
+ * what is read after, so an acknowledgement it could own is not the last running row's for want of another, and the
+ * failed spawn's report never ends that row.
  *
  * The cost is taken knowingly. A spawn that ended unnamed and was never acknowledged stays a possible owner of what
  * is read later on its connection, so the acknowledgements it makes ambiguous attribute nothing: those rows end only
- * on ACP's word or a stop, and never falsely.
+ * on the driver's word or a stop, and never falsely.
  */
 
 /** An acknowledgement whose row is not settled, and the spawns that could own it, by their tasks. */
@@ -38,7 +38,10 @@ interface Acknowledged {
   readonly read: Map<number, string>;
   /** Of those, the ones whose row is not settled yet. */
   readonly held: Map<number, Held>;
-  /** Rows whose acknowledgements could not be told apart: nothing but `agy` naming one over ACP binds it now. */
+  /**
+   * Rows whose acknowledgements could not be told apart: nothing but `agy` naming one through the driver binds it
+   * now.
+   */
   readonly covered: Set<string>;
   /** Conversations bound to a row as the only one it could be, by the key each was joined on: a report ends that row. */
   readonly attributed: Map<string, SubagentJoin>;
@@ -138,7 +141,8 @@ function heldOf(state: DrawerState, ledger: Acknowledged): readonly HeldAcknowle
  * Settles one group of held acknowledgements against the spawns that could own them (`joinOf`). One of each, on a
  * whole key, is a binding. As many acknowledgements as spawns and no one pairing means each spawn has had its
  * acknowledgement: none takes a later one, so the next subagent's is told from theirs, and the running ones are left
- * to be named over ACP. Fewer acknowledgements than spawns waits for the rest, whichever of those spawns have ended.
+ * to be named through the driver. Fewer acknowledgements than spawns waits for the rest, whichever of those spawns
+ * have ended.
  */
 function settleGroup(state: DrawerState, group: readonly HeldAcknowledgement[]): void {
   const ledger = acknowledgedOf(state);
@@ -181,10 +185,10 @@ function holdAcknowledgement(
 }
 
 /**
- * `agy` named the spawn's conversation over ACP. An acknowledgement of that conversation is settled by it, and the
- * spawn is no other acknowledgement's: this is what tells it from the spawns it was held with.
+ * `agy` named the spawn's conversation through the driver. An acknowledgement of that conversation is settled by it,
+ * and the spawn is no other acknowledgement's: this is what tells it from the spawns it was held with.
  */
-function noteNamedOverAcp(
+function noteNamedByDriver(
   state: DrawerState,
   named: { readonly taskId: string; readonly conversationId: string },
 ): void {
@@ -243,7 +247,7 @@ export {
   disputeStep,
   holdAcknowledgement,
   isAttributedTo,
-  noteNamedOverAcp,
+  noteNamedByDriver,
   noteSpawnEnded,
   scopeOf,
   settleAcknowledged,

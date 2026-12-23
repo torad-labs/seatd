@@ -1,230 +1,105 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, createSessionHarness, ROSTER_RESULT } from "./_acp-fake.ts";
-import type { AcpAnswer, AcpConnection, JsonRecord } from "./acp.types.ts";
+import { createSessionHarness } from "./_acp-fake.ts";
+import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import type { AcpSessionDeps, AgentAnswer, AgyConnection, JsonRecord } from "./acp.types.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 
 /*
- * Behavioral tests for `openLiveAcpSession` + `applyInitialConfig`:
- * - The open asks `agy` for the effort the session holds (`currentEffort`), so runtime effort changes survive `agy`
- *   reopens, and for none when the session holds none, not the launch's.
- * - If `agy` exits (`{ kind: "ended" }`) during any initial config RPC (`model`, `thought_level`, `session/set_mode`),
- *   the open fails cleanly, closes the dead connection, skips remaining config calls, and never emits `system init`.
- * - A refused initial model or permission mode fails the open: the session would run something other than what was
- *   chosen. A refused initial effort does not: `agy` opens at the level it has, and the open says the effort was not
- *   taken.
+ * What an open of `agy` asks of it, and what is left when `agy` does not open:
+ * - It asks for the effort the session holds (`currentEffort`), so runtime effort changes survive `agy` reopens, and
+ *   for none when the session holds none, not the launch's.
+ * - An `agy` that exits or refuses what it is started with fails the open: its dead connection is closed and Desktop
+ *   is never shown a session, which would run something other than what was chosen. The person is told why, and asked
+ *   to sign in only when `agy` said nothing itself.
  */
-
-const REFUSED_CODE = -32_602;
 
 interface OpenAttemptOptions {
   readonly argv: readonly string[];
-  readonly currentModel: string;
   readonly currentEffort?: string | undefined;
-  readonly permissionMode: string;
-  responder(method: string, params: JsonRecord): AcpAnswer;
+  /** What `agy` wrote last before it ended. */
+  readonly lastWords?: string;
+  /** What `agy` says to being opened; it opens unless given. */
+  readonly answer?: AgentAnswer;
 }
 
 interface OpenAttempt {
   readonly result: Awaited<ReturnType<typeof openLiveAcpSession>>;
   readonly calls: readonly { readonly method: string; readonly params: JsonRecord }[];
   readonly emitted: readonly JsonRecord[];
-  readonly logs: readonly string[];
   isClosed(): boolean;
 }
 
-interface ConfigDeathPoint {
-  readonly label: string;
-  matches(method: string, params: JsonRecord): boolean;
-  mustNotFollow(method: string, params: JsonRecord): boolean;
-}
-
-function openWithFake(options: OpenAttemptOptions): Promise<OpenAttempt> {
-  const agy = createFakeAgy(
-    (method: string, params: JsonRecord): AcpAnswer => options.responder(method, params),
-  );
+async function openWithFake(options: OpenAttemptOptions): Promise<OpenAttempt> {
+  const agy = createFakeAgy(() => options.answer ?? { kind: "result", result: ROSTER_RESULT });
   let isClosed = false;
-  const wrapped: AcpConnection = {
+  const connection: AgyConnection = {
     ...agy.connection,
-    lastWords: (): string => "child exited during config",
+    lastWords: (): string => options.lastWords ?? "",
     close: (): void => {
       isClosed = true;
       agy.connection.close();
     },
   };
-  const logs: string[] = [];
   const harness = createSessionHarness({ argv: options.argv, agy });
-  const deps = {
-    ...harness.deps,
-    log: (line: string): void => {
-      logs.push(line);
-    },
-    startAgy: (): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }> =>
-      Promise.resolve({ connection: wrapped, reason: "" }),
-  };
-  const sessionRecord = sessionRecordLifetime(deps.openSessionRecord("desktop-open-1"), "desktop-open-1");
-  return openLiveAcpSession(deps, {
+  const deps: AcpSessionDeps = { ...harness.deps, startAgy: () => ({ connection, reason: "" }) };
+  const result = await openLiveAcpSession(deps, {
     sessionId: "desktop-open-1",
     hookEnv: {},
-    acpServers: [],
     mcpFolderServers: [],
     serverNames: [],
     brief: () => undefined,
     mcp: { applied: [], toolsListedAt: () => undefined },
-    currentModel: options.currentModel,
+    currentModel: "claude-antigravity--gem-4-neon",
     currentEffort: options.currentEffort,
-    permissionMode: options.permissionMode,
-    sessionRecord,
+    permissionMode: "default",
+    sessionRecord: sessionRecordLifetime(deps.openSessionRecord("desktop-open-1"), "desktop-open-1"),
     commands: () => [],
     onConnection: () => undefined,
-  }).then((result) => ({
-    result,
-    calls: agy.calls,
-    emitted: harness.emitted,
-    logs,
-    isClosed: (): boolean => isClosed,
-  }));
-}
-
-function okResponder(method: string): AcpAnswer {
-  if (method === "session/new" || method === "session/resume") {
-    return { kind: "result", result: ROSTER_RESULT };
-  }
-  return { kind: "result", result: {} };
-}
-
-test("an open asks agy for the effort the session holds, over the launch's, and for none when it holds none", async () => {
-  const overridden = await openWithFake({
-    argv: ["--effort=low"],
-    currentModel: "claude-antigravity--gem-4-neon",
-    currentEffort: "high",
-    permissionMode: "default",
-    responder: okResponder,
   });
+  return { result, calls: agy.calls, emitted: harness.emitted, isClosed: (): boolean => isClosed };
+}
+
+test("an open asks agy for the model and effort the session holds, over the launch's, and for no effort when it holds none", async () => {
+  const overridden = await openWithFake({ argv: ["--effort=low"], currentEffort: "high" });
   expect(overridden.result.live).toBeDefined();
-  expect(
-    overridden.calls.find(
-      (call) => call.method === "session/set_config_option" && call.params.configId === "thought_level",
-    )?.params,
-  ).toMatchObject({ configId: "thought_level", value: "high" });
+  expect(overridden.calls).toEqual([{ method: "open", params: { model: "gemini-4-neon", effort: "high" } }]);
 
   // A session that holds no effort (agy refused the one it had) is not asked for the launch's again at a reopen.
-  const holdingNone = await openWithFake({
-    argv: ["--effort=low"],
-    currentModel: "claude-antigravity--gem-4-neon",
-    permissionMode: "default",
-    responder: okResponder,
-  });
+  const holdingNone = await openWithFake({ argv: ["--effort=low"] });
   expect(holdingNone.result.live).toBeDefined();
-  expect(
-    holdingNone.calls.filter(
-      (call) => call.method === "session/set_config_option" && call.params.configId === "thought_level",
-    ),
-  ).toEqual([]);
+  expect(holdingNone.calls).toEqual([{ method: "open", params: { model: "gemini-4-neon" } }]);
 });
 
-test("fails open cleanly without emitting system init when agy dies during model, effort, or mode config", async () => {
-  const deathPoints: readonly ConfigDeathPoint[] = [
-    {
-      label: "model",
-      matches: (method: string, params: JsonRecord): boolean =>
-        method === "session/set_config_option" && params.configId === "model",
-      mustNotFollow: (method: string, params: JsonRecord): boolean =>
-        method === "session/set_mode" ||
-        (method === "session/set_config_option" && params.configId === "thought_level"),
-    },
-    {
-      label: "thought_level",
-      matches: (method: string, params: JsonRecord): boolean =>
-        method === "session/set_config_option" && params.configId === "thought_level",
-      mustNotFollow: (method: string): boolean => method === "session/set_mode",
-    },
-    {
-      label: "permissionMode",
-      matches: (method: string): boolean => method === "session/set_mode",
-      mustNotFollow: (): boolean => false,
-    },
-  ];
-
-  for (const point of deathPoints) {
-    const attempt = await openWithFake({
-      argv: ["--effort=medium"],
-      currentModel: "claude-antigravity--gem-4-neon",
-      currentEffort: "high",
-      permissionMode: "bypassPermissions",
-      responder: (method: string, params: JsonRecord): AcpAnswer => {
-        if (point.matches(method, params)) {
-          return { kind: "ended" };
-        }
-        return okResponder(method);
-      },
-    });
-    expect(attempt.result.live).toBeUndefined();
-    expect(attempt.result.unusableReason).toContain("child exited during config");
-    expect(attempt.isClosed()).toBe(true);
-    expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
-    expect(attempt.calls.some((call) => point.mustNotFollow(call.method, call.params))).toBe(false);
-  }
-});
-
-test("a refused initial effort leaves agy open at the level it has, and the open says the effort was not taken", async () => {
-  const attempt = await openWithFake({
-    argv: [],
-    currentModel: "claude-antigravity--gem-4-neon",
-    currentEffort: "max",
-    permissionMode: "plan",
-    responder: (method: string, params: JsonRecord): AcpAnswer => {
-      if (method === "session/set_config_option" && params.configId === "thought_level") {
-        return { kind: "refused", code: REFUSED_CODE, message: "effort max unsupported" };
-      }
-      return okResponder(method);
-    },
-  });
-  expect(attempt.result.live).toBeDefined();
-  expect(attempt.result.unusableReason).toBeUndefined();
-  expect(attempt.result.effortRefusal).toEqual({ effort: "max", message: "effort max unsupported" });
-  expect(attempt.isClosed()).toBe(false);
-  expect(attempt.logs.some((line) => line.includes("effort max unsupported"))).toBe(true);
-  expect(attempt.calls.some((call) => call.method === "session/set_mode")).toBe(true);
-  expect(attempt.emitted.some((line) => line.type === "system" && line.subtype === "init")).toBe(true);
-});
+const SIGN_IN = "signed in";
 
 test.each([
-  ["model", "initial model"],
-  ["mode", "permission mode plan"],
-])("a refused initial %s cannot appear to Desktop as an applied configuration", async (option, reason) => {
-  const attempt = await openWithFake({
-    argv: [],
-    currentModel: "claude-antigravity--gem-4-neon",
-    currentEffort: "max",
-    permissionMode: "plan",
-    responder: (method: string, params: JsonRecord): AcpAnswer => {
-      if (
-        (method === "session/set_config_option" && params.configId === option) ||
-        (method === "session/set_mode" && option === "mode")
-      ) {
-        return { kind: "refused", code: REFUSED_CODE, message: "unsupported" };
-      }
-      return okResponder(method);
-    },
-  });
-  expect(attempt.result.live).toBeUndefined();
-  expect(attempt.result.unusableReason).toContain(reason);
-  expect(attempt.isClosed()).toBe(true);
-  expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
-});
-
-// The channel reads a `result: null` reply as a success with an empty result, so this is what a null reply opens with.
-test("an agy whose session/new reply names no session fails the open saying so, not asking for a sign-in", async () => {
-  const attempt = await openWithFake({
-    argv: [],
-    currentModel: "claude-antigravity--gem-4-neon",
-    permissionMode: "default",
-    responder: (): AcpAnswer => ({ kind: "result", result: {} }),
-  });
-  expect(attempt.result.live).toBeUndefined();
-  expect(attempt.result.unusableReason).toContain("without a session id");
-  expect(attempt.result.unusableReason).not.toContain("signed in");
-  expect(attempt.isClosed()).toBe(true);
-  expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
-});
+  {
+    fate: "refuses the model",
+    opened: { answer: { kind: "refused", message: "unsupported model" }, lastWords: "" },
+    reason: "unsupported model",
+    isAskedToSignIn: false,
+  },
+  {
+    fate: "dies as it opens, saying nothing",
+    opened: { answer: { kind: "ended" }, lastWords: "" },
+    reason: "agy could not start",
+    isAskedToSignIn: true,
+  },
+  {
+    fate: "dies as it opens, saying why",
+    opened: { answer: { kind: "ended" }, lastWords: "disk full" },
+    reason: "disk full",
+    isAskedToSignIn: false,
+  },
+] as const)(
+  "an agy that $fate fails the open, is closed, and Desktop is shown no session",
+  async ({ opened, reason, isAskedToSignIn }) => {
+    const attempt = await openWithFake({ argv: [], currentEffort: "high", ...opened });
+    expect(attempt.result.live).toBeUndefined();
+    expect(attempt.result.unusableReason).toContain(reason);
+    expect(attempt.isClosed()).toBe(true);
+    expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
+    expect(attempt.result.unusableReason?.includes(SIGN_IN)).toBe(isAskedToSignIn);
+  },
+);

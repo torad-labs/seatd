@@ -33,9 +33,8 @@ interface OwnMcpServer {
 }
 
 /**
- * When a server was handed to the running `agy` process (`since`), and when `agy` is done connecting it (`settledAt`):
- * the answer of the `session/new` or new process's `session/resume` that waited for it, or a grace after a request
- * that does not wait.
+ * When a server was handed to the running `agy` process (`since`), and when `agy` is done connecting it (`settledAt`): a
+ * grace after the turn whose start connects it began.
  */
 interface McpWatch {
   readonly since: number;

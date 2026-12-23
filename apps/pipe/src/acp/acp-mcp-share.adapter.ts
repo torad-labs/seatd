@@ -3,8 +3,8 @@ import { EMPTY_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 
 /*
- * Reads the person's MCP share for a `seatd-pipe --acp` launch (`acp-mcp-share.policy.ts`) from the file
- * `--acp-mcp-share` names. Read once per launch, so an edit takes effect in the next session Desktop starts. A
+ * Reads the person's MCP share for a `seatd-pipe --agy` launch (`acp-mcp-share.policy.ts`) from the file
+ * `--agy-mcp-share` names. Read once per launch, so an edit takes effect in the next session Desktop starts. A
  * missing or broken file is logged and changes nothing, and so is one its resolver refuses (with `--agy-reads=off`,
  * a file in `agy`'s tree, or one a link leads into it).
  */
@@ -24,7 +24,7 @@ async function textOf(path: string | undefined): Promise<ShareRead> {
   }
 }
 
-/** The share for this launch: what the file `--acp-mcp-share` names says, or nothing off and nothing routed. */
+/** The share for this launch: what the file `--agy-mcp-share` names says, or nothing off and nothing routed. */
 async function readMcpShare(options: {
   readonly path: string | undefined;
   log(line: string): void;

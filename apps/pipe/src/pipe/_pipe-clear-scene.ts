@@ -64,7 +64,7 @@ function planFor(args: readonly string[]): JsonValue {
       ]),
       scope: SCOPE,
       modelSwitches: [
-        translatorSwitch("claude-antigravity--", "--acp"),
+        translatorSwitch("claude-antigravity--", "--agy"),
         translatorSwitch("claude-oai--", "--codex"),
       ],
     },
