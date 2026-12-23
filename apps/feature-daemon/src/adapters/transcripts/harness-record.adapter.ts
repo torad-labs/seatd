@@ -97,8 +97,10 @@ export function recordedTranscriptOf(
     return undefined;
   }
   const isNew = found.sessionId !== lookup.sessionId;
+  // Answered but not kept: the caller asks once more before it uses the path, and a later look records the session. No
+  // answer here would send the caller on to the stored session, which this process's record has already overridden.
   if (isNew && !query.isCurrent()) {
-    return undefined;
+    return found.path;
   }
   const recorded: RecordedSession = {
     process: { pid: process.pid, startedAtMs: process.startedAtMs },

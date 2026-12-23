@@ -42,9 +42,13 @@ interface AlteredFacts extends ProcessFacts {
   restart(pid: number, options?: { readonly afterReads?: number }): void;
   /**
    * Once `pid`'s environment has been read once more, it reads as `environment`, as a process that then became another
-   * program would: its start stays.
+   * program would: its start stays. With `forReads`, it reads as its own again after that many.
    */
-  becomeAfterRead(pid: number, environment: Readonly<Record<string, string>>): void;
+  becomeAfterRead(
+    pid: number,
+    environment: Readonly<Record<string, string>>,
+    options?: { readonly forReads?: number },
+  ): void;
   /** How many times `pid`'s fact or identity has been read. */
   readsOf(pid: number): number;
   /** From now on this read of `pid` is unreadable, as a hidden or racing entry is; `fact` refuses its identity too. */
@@ -71,8 +75,10 @@ function anotherStart<Life extends ProcessIdentity>(fact: Life): Life {
 
 interface NextProgram {
   readonly environment: Readonly<Record<string, string>>;
-  /** Whether the environment before it has been read, so the process reads as this one now. */
-  isNow: boolean;
+  /** How many reads answer it, once the process's own environment has been read. */
+  readonly forReads: number;
+  /** The reads made since the process was to become this program. */
+  reads: number;
 }
 
 /** The host's environment reads, but for a process a test makes another program once its own has been read. */
@@ -83,16 +89,21 @@ function changingEnvironments(facts: ProcessFacts): Pick<AlteredFacts, "becomeAf
   return {
     read: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> => {
       const next = becoming.get(pid);
-      if (next?.isNow === true) {
-        return { kind: "known", value: new Map(names.map((name) => [name, next.environment[name]])) };
+      if (next === undefined) {
+        return facts.environment(pid, names);
       }
-      if (next !== undefined) {
-        next.isNow = true;
+      next.reads += 1;
+      if (next.reads === 1 || next.reads > next.forReads + 1) {
+        return facts.environment(pid, names);
       }
-      return facts.environment(pid, names);
+      return { kind: "known", value: new Map(names.map((name) => [name, next.environment[name]])) };
     },
-    becomeAfterRead: (pid: number, environment: Readonly<Record<string, string>>): void => {
-      becoming.set(pid, { environment, isNow: false });
+    becomeAfterRead: (
+      pid: number,
+      environment: Readonly<Record<string, string>>,
+      options: { readonly forReads?: number } = {},
+    ): void => {
+      becoming.set(pid, { environment, forReads: options.forReads ?? Number.POSITIVE_INFINITY, reads: 0 });
     },
   };
 }
