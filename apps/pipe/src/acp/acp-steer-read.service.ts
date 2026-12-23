@@ -202,7 +202,7 @@ function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[
   const isStoppedAnswer = (action: QueuedAction): boolean =>
     action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true;
   const ahead = queuedActions
-    .slice(0, queuedActions.findLastIndex(isStoppedAnswer))
+    .slice(0, queuedActions.findLastIndex(isStoppedAnswer) + 1)
     .filter((action) => action.kind === "user" && action.isHeldByAgy === true);
   if (ahead.length === 0) {
     return;
