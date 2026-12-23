@@ -28,7 +28,7 @@ import { seatReaderLaunch } from "./own-build.ts";
  * lookup finds each seat's transcript where the daemon's would.
  */
 
-/** The seats the table has a row for: each one asked about, and each running one. */
+/** The seats the table has a row for: each one asked about, and each one the process log knows is running. */
 type SeatsOfTable = () => Iterable<SeatName>;
 
 function rowOf(deps: TranscriptAdapterDeps, seat: SeatName): SeatTableRow {

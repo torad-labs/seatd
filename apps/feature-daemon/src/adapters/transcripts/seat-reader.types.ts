@@ -25,10 +25,11 @@ interface SeatTableRow {
 
 /**
  * The daemon's seats as its transcript lookup sees them at one moment: the declaration, launch environment, process
- * and session binding of each seat asked about and each running one, every seat process it knows, and the transcript
- * layout of every provider any of them names. The reader's own lookup reads them from here, so it finds each seat's
- * transcript as the daemon's would: it reads the asked seat's row, and the binding of each running seat that may hold
- * the same session. A seat that has exited and is not asked about has no row, only its processes.
+ * and session binding of each seat asked about and each one known running (`KnownSeatProcess.isRunning`), every seat
+ * process it knows, and the transcript layout of every provider any of them names. The reader's own lookup reads them
+ * from here, so it finds each seat's transcript as the daemon's would: it reads the asked seat's row, and the binding of
+ * each seat known running that may hold the same session. Any other seat has no row, only its processes: one that has
+ * exited, or one whose own launcher started its program, as a pipe seat's does.
  */
 interface SeatTable {
   readonly seats: Readonly<Record<string, SeatTableRow>>;

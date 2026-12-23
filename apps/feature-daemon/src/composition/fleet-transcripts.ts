@@ -207,7 +207,7 @@ function readerContainmentOf(canLeave: boolean): SeatReaderContainment {
  * The deps, the daemon's own lookup over them, the seat reader, and the seat table it is sent, read from the deps with
  * one read of the stores each table (seat-table-reads.ts). The log keeps an exited process while a running one started
  * near it, thousands of them on a host that runs many short jobs, so a table has no row for a seat that is neither
- * asked about nor running: nothing reads it. The exited processes themselves are all listed.
+ * asked about nor known running: nothing reads it. The exited processes themselves are all listed.
  */
 function fleetTranscriptsOf(
   sources: TranscriptSources,
