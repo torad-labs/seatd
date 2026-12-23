@@ -21,7 +21,13 @@ import { createTurnCounter } from "./transcript-counter.adapter.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
 import type { RolloutState, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
-import { locateSource, lookupOf, runningSessionOf, sessionQueryOf } from "./transcript-sources.adapter.ts";
+import {
+  locateSource,
+  lookupOf,
+  runningSessionOf,
+  type SeatLookup,
+  sessionQueryOf,
+} from "./transcript-sources.adapter.ts";
 import { readLatestAssistant } from "./transcript-tail.adapter.ts";
 
 // Only a provider known to keep no transcript the daemon reads keeps nothing to read. A seat with no
@@ -51,9 +57,9 @@ function readLatestReply(path: string): string | undefined {
 function readProcessActivity(
   state: RolloutState,
   seat: SeatName,
-  rules: ActivityRecordRules,
+  options: { query: SeatLookup | undefined; rules: ActivityRecordRules },
 ): ActivityRecord | undefined {
-  const query = lookupOf(state.deps, seat);
+  const { query, rules } = options;
   const process = processOf(state.deps, seat);
   if (query?.layout?.format !== "processRecords" || process === undefined) {
     return undefined;
@@ -68,8 +74,39 @@ function readProcessActivity(
   return readActivityRecord(record.text, rules);
 }
 
+interface ActivitySources {
+  readonly path: string | undefined;
+  readonly program: ActivityRecord | undefined;
+}
+
+interface NamingSources {
+  readonly path: string | undefined;
+  readonly sessionId: string | undefined;
+}
+
+interface ActivityRequest {
+  readonly record: ActivityRecordRules | undefined;
+  readonly shouldLocate: boolean;
+}
+
+// Resolve ownership once per synchronous read, never across orders. Each result
+// still rechecks that the process and its profile roots are current before use.
+function readForActivity(state: RolloutState, seat: SeatName, options: ActivityRequest): ActivitySources {
+  const seatLookup = lookupOf(state.deps, seat);
+  let program: ActivityRecord | undefined;
+  if (options.record !== undefined) {
+    program = readProcessActivity(state, seat, { query: seatLookup, rules: options.record });
+  }
+  let path: string | undefined;
+  if (options.shouldLocate) {
+    path = locateSource(state, seat, { seatLookup })?.path;
+  }
+  return { path, program };
+}
+
 function createTranscriptAdapter(deps: TranscriptAdapterDeps): TranscriptPort & {
-  readProcessActivity(seat: SeatName, rules: ActivityRecordRules): ActivityRecord | undefined;
+  readForActivity(seat: SeatName, ask: ActivityRequest): ActivitySources;
+  readForNaming(seat: SeatName, shouldLocate: boolean): NamingSources;
   inspectSession(seat: SeatName): SessionInspection;
   sessionTarget(seat: SeatName): SessionTarget;
   bindSession(
@@ -94,7 +131,7 @@ function createTranscriptAdapter(deps: TranscriptAdapterDeps): TranscriptPort & 
     normalize: (text: string): string => normalizeTranscriptText(text),
     keepsTranscript: (seat: SeatName): boolean => keepsTranscript(deps, seat),
     locate: (seat: SeatName, sessionId?: string): TranscriptSource | undefined =>
-      locateSource(state, seat, sessionId),
+      locateSource(state, seat, { seatLookup: lookupOf(deps, seat), nativeSessionId: sessionId }),
     size: (path: string): number | undefined => byteSize(path),
     countMatches: (
       path: string,
@@ -113,8 +150,17 @@ function createTranscriptAdapter(deps: TranscriptAdapterDeps): TranscriptPort & 
       }),
   };
   return Object.assign(Object.create(null), port, {
-    readProcessActivity: (seat: SeatName, rules: ActivityRecordRules): ActivityRecord | undefined =>
-      readProcessActivity(state, seat, rules),
+    readForActivity: (seat: SeatName, ask: ActivityRequest): ActivitySources =>
+      readForActivity(state, seat, ask),
+    readForNaming: (seat: SeatName, shouldLocate: boolean): NamingSources => {
+      const seatLookup = lookupOf(deps, seat);
+      const sessionId = runningSessionOf(state, seat, { seatLookup })?.sessionId;
+      let path: string | undefined;
+      if (shouldLocate) {
+        path = locateSource(state, seat, { seatLookup })?.path;
+      }
+      return { path, sessionId };
+    },
     inspectSession: (seat: SeatName): SessionInspection =>
       inspectSession(state, seat, { query: sessionQueryOf(deps, seat) }).result,
     sessionTarget: (seat: SeatName): SessionTarget =>
@@ -132,7 +178,7 @@ function createTranscriptAdapter(deps: TranscriptAdapterDeps): TranscriptPort & 
     runningSession: (
       seat: SeatName,
     ): { readonly sessionId: string; readonly process: SeatProcess | undefined } | undefined =>
-      runningSessionOf(state, seat),
+      runningSessionOf(state, seat, { seatLookup: lookupOf(deps, seat) }),
     readLatestAssistantText: (path: string): string | undefined => readLatestReply(path),
   });
 }

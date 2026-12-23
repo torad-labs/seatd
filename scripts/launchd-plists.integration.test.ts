@@ -49,9 +49,22 @@ function lineOf(plist: string): string {
 
 /** Each job: its label, the program its line starts, the folder it starts it in under `home`, and its log. */
 const JOBS = [
-  { label: "ai.torad.seatd-holder", program: "seatd-holder", startsInHome: false, log: "holder.log" },
-  { label: "ai.torad.seatd", program: "seatd-daemon", startsInHome: true, log: "daemon.log" },
-  { label: "ai.torad.seatd-web", program: "seatd-web", startsInHome: true, log: "web.log" },
+  {
+    label: "ai.torad.seatd-holder",
+    program: "seatd-holder",
+    startsInHome: false,
+    log: "holder.log",
+    stop: 45,
+  },
+  { label: "ai.torad.seatd", program: "seatd-daemon", startsInHome: true, log: "daemon.log", stop: 30 },
+  { label: "ai.torad.seatd-web", program: "seatd-web", startsInHome: true, log: "web.log", stop: undefined },
+  {
+    label: "ai.torad.seatd-workflows",
+    program: "seatd-workflows",
+    startsInHome: true,
+    log: "workflows.log",
+    stop: undefined,
+  },
 ] as const;
 
 /** A program in place of the release's, which says its pid, folder and words, and writes a line to standard error. */
@@ -85,93 +98,60 @@ function folderOf(job: (typeof JOBS)[number], home: string): string {
   return "/";
 }
 
-describe("each launchd agent's keys", () => {
+describe("each launchd agent's startup policy and launch", () => {
   for (const job of JOBS) {
-    test(`${job.label} is named for its file, starts at load, and starts again only after a failure, 2 s apart`, async () => {
+    test(`${job.label} restarts on failure, rotating ${job.log} when a missing install is fixed`, async () => {
       const plist = await plistOf(job.label);
       expect(keyValue(plist, "Label")).toBe(`<string>${job.label}</string>`);
       expect(keyValue(plist, "RunAtLoad")).toBe("<true/>");
       expect(keyValue(plist, "SuccessfulExit")).toBe("<false/>");
       expect(keyValue(plist, "ThrottleInterval")).toBe("<integer>2</integer>");
-      expect(lineOf(plist)).toContain(`program="$HOME/.local/lib/seatd/${job.program}"`);
-    });
-  }
-
-  test("the daemon's job hands it the 60 s watchdog of seatd.service, and the holder's none, as its unit has none", async () => {
-    expect(keyValue(await plistOf("ai.torad.seatd"), "WATCHDOG_USEC")).toBe("<string>60000000</string>");
-    expect(await plistOf("ai.torad.seatd-holder")).not.toContain("WATCHDOG_USEC");
-  });
-
-  test("launchd waits out the holder's 14 s stop and the daemon's 15 s drain before its own kill", async () => {
-    expect(keyValue(await plistOf("ai.torad.seatd-holder"), "ExitTimeOut")).toBe("<integer>45</integer>");
-    expect(keyValue(await plistOf("ai.torad.seatd"), "ExitTimeOut")).toBe("<integer>30</integer>");
-  });
-});
-
-describe("each launchd agent's line, run", () => {
-  for (const job of JOBS) {
-    test(`${job.label}'s line becomes its program, in its folder, writing both streams to ${job.log}`, async () => {
+      // launchd must wait out the holder's 14 s stop and the daemon's 15 s drain.
+      let watchdog: string | undefined;
+      if (job.program === "seatd-daemon") {
+        watchdog = "<string>60000000</string>";
+      }
+      expect(plist.includes("WATCHDOG_USEC")).toBe(watchdog !== undefined);
+      expect(keyValue(plist, "WATCHDOG_USEC")).toBe(watchdog);
+      expect(keyValue(plist, "ExitTimeOut")).toBe(job.stop && `<integer>${job.stop}</integer>`);
       await withTree({ "home-of-the-test": "" }, async (home) => {
+        const line = lineOf(plist);
+        const path = `${home}/.local/state/seatd/${job.log}`;
+        expect((await runLine(line, home)).exit).toBe(NOT_INSTALLED);
+        const missing = await Bun.file(path).text();
+        expect(missing).toContain(`launchd found no program at ${home}/.local/lib/seatd/${job.program}`);
+        expect(missing).toContain(`copy the release's files into ${home}/.local/lib/seatd`);
+
         await install(home, job.program);
-
-        const run = await runLine(lineOf(await plistOf(job.label)), home);
-
+        const run = await runLine(line, home);
         expect(run.exit).toBe(0);
-        const log = await Bun.file(`${home}/.local/state/seatd/${job.log}`).text();
+        expect(await Bun.file(`${path}.1`).text()).toBe(missing);
+        const log = await Bun.file(path).text();
         // exec: the program's pid is the one launchd started, so its signals and its exit status are the program's.
-        expect(log).toContain(`pid=${run.pid} cwd=${folderOf(job, home)} args=`);
-        expect(log).toContain("to-standard-error");
-      });
-    });
-
-    test(`${job.label} with no program installed exits 78 and says in ${job.log} which folder to install into`, async () => {
-      await withTree({ "home-of-the-test": "" }, async (home) => {
-        const run = await runLine(lineOf(await plistOf(job.label)), home);
-
-        expect(run.exit).toBe(NOT_INSTALLED);
-        const log = await Bun.file(`${home}/.local/state/seatd/${job.log}`).text();
-        expect(log).toContain(`launchd found no program at ${home}/.local/lib/seatd/${job.program}`);
-        expect(log).toContain(`copy the release's files into ${home}/.local/lib/seatd`);
+        let args = "";
+        if (job.program === "seatd-web") {
+          args = "serve --public-origin http://127.0.0.1:8789";
+        }
+        expect(log).toBe(`pid=${run.pid} cwd=${folderOf(job, home)} args=${args}\nto-standard-error\n`);
       });
     });
   }
-
-  test("the browser gateway's line serves on the origin its job's variable names", async () => {
-    await withTree({ "home-of-the-test": "" }, async (home) => {
-      await install(home, "seatd-web");
-
-      await runLine(lineOf(await plistOf("ai.torad.seatd-web")), home);
-
-      const log = await Bun.file(`${home}/.local/state/seatd/web.log`).text();
-      expect(log).toContain("args=serve --public-origin http://127.0.0.1:8789");
-    });
-  });
 });
 
 describe("the daemon's log", () => {
-  test("each start moves the last log aside, so two generations are kept and a restart bounds the file", async () => {
+  test("with SEATD_ROOT set, a restart rotates the log in that root only", async () => {
     await withTree({ "home-of-the-test": "" }, async (home) => {
       await install(home, "seatd-daemon");
-      const line = lineOf(await plistOf("ai.torad.seatd"));
-
+      const line = `SEATD_ROOT="$HOME/elsewhere"; ${lineOf(await plistOf("ai.torad.seatd"))}`;
       const first = await runLine(line, home);
       const second = await runLine(line, home);
 
-      const state = `${home}/.local/state/seatd`;
-      expect(await Bun.file(`${state}/daemon.log.1`).text()).toContain(`pid=${first.pid} `);
-      const last = await Bun.file(`${state}/daemon.log`).text();
+      const path = `${home}/elsewhere/daemon.log`;
+      expect(await Bun.file(`${path}.1`).text()).toContain(`pid=${first.pid} `);
+      const last = await Bun.file(path).text();
       expect(last).toContain(`pid=${second.pid} `);
+      expect(last).toContain("to-standard-error");
       expect(last).not.toContain(`pid=${first.pid} `);
-    });
-  });
-
-  test("with SEATD_ROOT set, the log is in that root, where the daemon keeps its state", async () => {
-    await withTree({ "home-of-the-test": "" }, async (home) => {
-      await install(home, "seatd-daemon");
-
-      await runLine(`SEATD_ROOT="$HOME/elsewhere"; ${lineOf(await plistOf("ai.torad.seatd"))}`, home);
-
-      expect(await Bun.file(`${home}/elsewhere/daemon.log`).text()).toContain("to-standard-error");
       expect(await Bun.file(`${home}/.local/state/seatd/daemon.log`).exists()).toBe(false);
     });
   });

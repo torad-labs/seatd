@@ -1,8 +1,11 @@
+import type { JsonRecord } from "./acp-json.types.ts";
+
 /*
  * The interaction trace of one `seatd-pipe --acp` session (docs/pipe-interaction-identity.md): which input the session
- * took in, which turn of which `agy` connection it entered or joined, which permission prompts each turn opened and
- * how each closed, and how each turn ended, with the reply assembled from that turn's own output. The bridge records
- * what it did and saw (`acp-interaction.service.ts`); nothing here is inferred from which input was sent last.
+ * took in, which turn of which `agy` connection it entered or joined, what each turn asked the person and how that
+ * closed, and how each turn ended, with the reply assembled from that turn's own output. The bridge records what it
+ * did and saw (`acp-interaction.service.ts`); nothing here is inferred from which input was sent last. The work a
+ * turn does is in `acp-interaction-work.types.ts`.
  */
 
 /**
@@ -22,7 +25,7 @@ type InputOrigin = "desktop" | "inbox" | "peer";
  * - `dispatched`: given to `agy` in a prompt, and not yet known to have entered a turn;
  * - `entered`: it opened its turn, on evidence;
  * - `absorbed`: it joined a turn another input or `agy` itself opened, on evidence;
- * - `requeued`: `agy` let go of it unread, and it waits to be given again;
+ * - `requeued`: `agy` let go of it unread, or was lost before it did anything with it, and it waits to be given again;
  * - `withdrawn`: its sender took it back before `agy` took it;
  * - `dropped`: refused, by `agy` at the door, by a hook, or with no `agy` to give it to;
  * - `uncertain`: given to `agy` and neither confirmed nor refused before its turn or its connection ended.
@@ -39,13 +42,17 @@ type InputStatus =
 
 /**
  * How a turn ended. Only `succeeded` carries a reply. `incomplete` is a turn `agy` ended normally whose reply the
- * evidence does not agree on; `requeued` a turn whose opening input `agy` let go of unread, given again as a later
- * turn; `lost` and `replaced` a turn whose connection was lost or replaced before it ended.
+ * evidence does not agree on; `requeued` a turn whose opening input is given again as a later turn, as `agy` let go of
+ * it unread or was lost before it did anything with it; `lost` and `replaced` a turn whose connection was lost or
+ * replaced before it ended.
  */
 type TurnOutcome = "succeeded" | "failed" | "interrupted" | "incomplete" | "requeued" | "lost" | "replaced";
 
-/** How a permission prompt closed: the person allowed or refused it, it was withdrawn, or its connection was lost. */
-type PromptOutcome = "allowed" | "denied" | "withdrawn" | "lost";
+/**
+ * How a prompt closed: the person allowed or refused a call, or answered a question or declined to; it was withdrawn;
+ * or its connection was lost.
+ */
+type PromptOutcome = "allowed" | "denied" | "answered" | "withdrawn" | "lost";
 
 /**
  * What every fact carries: the session it is of, its place in the session's one order, and its connection. The trace
@@ -91,6 +98,15 @@ interface InputFact extends FactHead {
   readonly isAnonymous?: boolean | undefined;
   /** Why it was withdrawn, dropped or requeued. */
   readonly reason?: string | undefined;
+  /** The local hook answered this input; the agent was not given it. */
+  readonly hookReply?: {
+    readonly text: string;
+    readonly error?: string;
+    readonly model: string;
+    readonly window: number;
+  };
+  /** The original turn ran but its replacement never opened. */
+  readonly failedAttempt?: { readonly durationMs: number; readonly model: string; readonly window: number };
 }
 
 interface TurnOpenedFact extends FactHead {
@@ -117,13 +133,24 @@ interface TurnEndedFact extends FactHead {
   readonly reply: TurnReply | undefined;
 }
 
-interface PromptOpenedFact extends FactHead {
-  readonly kind: "prompt";
-  readonly status: "opened";
+/** What the person is asked. */
+interface PromptAsked {
   /** The id Desktop is asked by: unique in the session. */
   readonly prompt: string;
-  /** `agy`'s own request id, which a later connection may use again. */
+  /** `agy`'s own request id, which a later connection may use again; the prompt's own for one the bridge asks. */
   readonly native: string;
+  readonly ask: "permission" | "question";
+  /** The call it is about, as the call's own fact names it. */
+  readonly call: string;
+  readonly tool: string;
+  readonly title: string | undefined;
+  /** What the call would run, or the questions: what an approval covers, exactly. */
+  readonly input: JsonRecord;
+}
+
+interface PromptOpenedFact extends FactHead, PromptAsked {
+  readonly kind: "prompt";
+  readonly status: "opened";
   /** The turn open on the connection when `agy` asked; none between turns. */
   readonly turn: string | undefined;
 }
@@ -145,15 +172,6 @@ type InteractionFact =
   | PromptOpenedFact
   | PromptSettledFact;
 
-/** Where the trace's facts go: the edge that keeps or shows them. The trace itself writes nowhere. */
-type InteractionObserver = (fact: InteractionFact) => void;
-
-/**
- * What the drawer drew in a turn: assistant text, a thought, which is never the reply, or a tool call, before which
- * the turn's text was progress and not its reply.
- */
-type TurnOutput = { readonly kind: "text" | "thinking"; readonly text: string } | { readonly kind: "call" };
-
 export type {
   Contributor,
   FactHead,
@@ -163,13 +181,12 @@ export type {
   InputStatus,
   InteractionEvidence,
   InteractionFact,
-  InteractionObserver,
+  PromptAsked,
   PromptOpenedFact,
   PromptOutcome,
   PromptSettledFact,
   TurnEndedFact,
   TurnOpenedFact,
   TurnOutcome,
-  TurnOutput,
   TurnReply,
 };

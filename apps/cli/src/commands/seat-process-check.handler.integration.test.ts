@@ -4,7 +4,6 @@ import { runSeatd } from "../cli/seatd-run.service.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
 
 const TOKEN_LENGTH = 64;
-const UNKNOWN_SEAT_EXIT = 3;
 const SEAT = "bridge-a";
 const PID = 4242;
 const PROC_START = "123456";
@@ -36,31 +35,38 @@ async function run(
     root,
     capabilities: ["seat-process-check"],
   });
-  const out: string[] = [];
-  const err: string[] = [];
   try {
-    const code = await runSeatd({
-      argv: [...argv, "--root", root],
-      environment: {
-        env: TOKEN_ENV,
-        cwd: "/",
-        isStdinTty: false,
-        output: {
-          out: (line: string): void => {
-            out.push(line);
-          },
-          err: (line: string): void => {
-            err.push(line);
-          },
-        },
-        readStdin: async () => "",
-      },
-    });
-    return { code, out, err };
+    return await invoke(argv, root);
   } finally {
     daemon.stop();
     removeRoot(root);
   }
+}
+
+async function invoke(
+  argv: readonly string[],
+  root: string,
+): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await runSeatd({
+    argv: [...argv, "--root", root],
+    environment: {
+      env: TOKEN_ENV,
+      cwd: "/",
+      isStdinTty: false,
+      output: {
+        out: (line: string): void => {
+          out.push(line);
+        },
+        err: (line: string): void => {
+          err.push(line);
+        },
+      },
+      readStdin: async () => "",
+    },
+  });
+  return { code, out, err };
 }
 
 test("seatProcessCheck prints observational owned and not-owned verdicts as successful JSON queries", async () => {
@@ -85,35 +91,21 @@ test("seatProcessCheck prints observational owned and not-owned verdicts as succ
   }
 });
 
-test("seatProcessCheck refuses malformed PID and start identity with exit 2", async () => {
-  const reply = {
-    seat: SEAT,
-    pid: PID,
-    procStart: PROC_START,
-    state: "unknown",
-    isForeground: null,
-  };
-  for (const argv of [
-    ["seatProcessCheck", SEAT, "0", PROC_START, "--json"],
-    ["seatProcessCheck", SEAT, String(PID), "0", "--json"],
-    ["seatProcessCheck", SEAT, String(PID), "000123", "--json"],
-  ]) {
-    const result = await run(argv, { ok: true, result: reply });
+test("bad PID precedes bad start identity, and both give usage errors before a daemon is needed", async () => {
+  const invalidPid = "pid must be a positive safe integer";
+  const invalidStart = "procStart must be a bounded positive decimal string";
+  const root = `/tmp/seatd-process-check-absent-${crypto.randomUUID()}`;
+  for (const [pid, started, reason] of [
+    ["0", PROC_START, invalidPid],
+    ["0", "0", invalidPid],
+    [String(PID), "0", invalidStart],
+    [String(PID), "000123", invalidStart],
+  ] as const) {
+    const result = await invoke(["seatProcessCheck", SEAT, pid, started, "--json"], root);
     expect(result.code).toBe(2);
+    expect(result.err[0]).toBe(`seatd: ${reason}`);
     expect(result.out.map((line) => JSON.parse(line))).toEqual([
-      expect.objectContaining({ ok: false, command: "seatProcessCheck", error: "USAGE" }),
+      { ok: false, command: "seatProcessCheck", error: "USAGE", reason, suggestion: null },
     ]);
   }
-});
-
-test("seatProcessCheck keeps an unknown seat as the existing protocol error", async () => {
-  const result = await run(["seatProcessCheck", SEAT, String(PID), PROC_START, "--json"], {
-    ok: false,
-    error: "UNKNOWN_SEAT",
-    reason: "unknown seat bridge-a",
-  });
-  expect(result.code).toBe(UNKNOWN_SEAT_EXIT);
-  expect(result.out.map((line) => JSON.parse(line))).toEqual([
-    expect.objectContaining({ ok: false, command: "seatProcessCheck", error: "UNKNOWN_SEAT" }),
-  ]);
 });

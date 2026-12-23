@@ -1,11 +1,6 @@
 ---
 name: seatd
-description: >-
-  Start, watch, message and stop agent sessions and long-running programs on this machine with seatd, the daemon
-  that runs every seat (it replaces tmux). Use whenever you need to start a Claude Code, Splice head (claudex,
-  claude-grok...) or Codex session, a server or any long job in a terminal of its own; see what another seat is
-  doing; send a seat a message; check whether a seat is working or idle; or are asked to "start a seat", "open a
-  session", "message the seat", "what is that seat doing", "attach", "is it done". Never start tmux for these.
+description: "Manage terminal seats, session lifecycles, activity, events and resource limits."
 ---
 
 # seatd

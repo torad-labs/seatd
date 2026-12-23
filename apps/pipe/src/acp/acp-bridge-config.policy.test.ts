@@ -5,8 +5,17 @@ const CUSTOM_COMPACT_AT = 200_000;
 const GOOSE_COMPACT_AT = 90_000;
 const AGY_COMPACT_AT = 512_000;
 
-test("parseAcpBridgeConfig keeps default agy settings when no --acp-* flags are passed", () => {
-  const parsed = parseAcpBridgeConfig(["--model=claude-antigravity--gem-4-neon", "--resume=sess-1"]);
+test("a literal -- leaves all following operands untouched, including fake launch and bridge flags", () => {
+  const args = [
+    "--model=claude-antigravity--gem-4-neon",
+    "--resume=sess-1",
+    "--",
+    "-p",
+    "--stands-in-for=/x",
+    "--acp-mcp-share=/tmp/x.json",
+    "--peer-socket=on",
+  ];
+  const parsed = parseAcpBridgeConfig(args);
   expect(parsed).toEqual({
     prefix: "claude-antigravity--",
     binary: "agy",
@@ -24,20 +33,36 @@ test("parseAcpBridgeConfig keeps default agy settings when no --acp-* flags are 
     extraSettingsPaths: [],
     isLaunched: false,
     unsettled: [],
-    restArgv: ["--model=claude-antigravity--gem-4-neon", "--resume=sess-1"],
+    restArgv: args,
   });
 });
 
-test("parseAcpBridgeConfig configures any external ACP binary and prefix from translatorArgs", () => {
+test("only translator arguments before the stand-in may configure the external ACP agent", () => {
+  const operands = [
+    "--stands-in-for=/usr/bin/claude",
+    "--model=claude-goose--2.5",
+    "--extra-settings=/tmp/after-boundary.json",
+    "--peer-socket=on",
+    "--acp-bin=/tmp/evil",
+    "--acp-arg",
+    "pwn",
+  ];
   const parsed = parseAcpBridgeConfig(
     [
+      "--extra-settings",
+      "~/.splice/state/desktop-hooks.json",
+      "--model=x",
       "--acp-prefix=claude-goose--",
       "--acp-bin=~/bin/goose",
       "--acp-arg=acp",
       "--acp-arg=--stdio",
       "--acp-bypass-flag=--yolo",
-      "--stands-in-for=/usr/bin/claude",
-      "--model=claude-goose--2.5",
+      "--acp-own-mcp-config=~/g.json",
+      "--extra-settings=/etc/more-hooks.json",
+      "--extra-settings=",
+      "--acp-mcp-share",
+      "~/.config/seatd/agy-mcp-share.json",
+      ...operands,
     ],
     "/home/operator",
   );
@@ -49,22 +74,26 @@ test("parseAcpBridgeConfig configures any external ACP binary and prefix from tr
     bypassFlag: "--yolo",
     isDefaultAgy: false,
     compactAt: undefined,
-    ownMcpConfigPath: undefined,
+    ownMcpConfigPath: "/home/operator/g.json",
+    mcpSharePath: "/home/operator/.config/seatd/agy-mcp-share.json",
     agyReads: "session",
     peerSocket: undefined,
-    extraSettingsPaths: [],
+    extraSettingsPaths: ["/home/operator/.splice/state/desktop-hooks.json", "/etc/more-hooks.json"],
     isLaunched: true,
     unsettled: [],
-    restArgv: ["--stands-in-for=/usr/bin/claude", "--model=claude-goose--2.5"],
+    restArgv: ["--model=x", ...operands],
   });
 });
 
-test("parseCodexBridgeConfig supports custom binary and model prefix overrides", () => {
+test("Codex accepts custom binary and prefix overrides only before the operand boundary", () => {
   const parsed = parseCodexBridgeConfig(
     [
       "--codex-prefix=claude-custom-oai--",
       "--codex-bin=~/bin/codex-wrapper",
       "--model=claude-custom-oai--o4",
+      "--extra-settings=/x.json",
+      "--",
+      "--codex-bin=/tmp/evil",
     ],
     "/home/operator",
   );
@@ -72,102 +101,27 @@ test("parseCodexBridgeConfig supports custom binary and model prefix overrides",
     prefix: "claude-custom-oai--",
     binary: "/home/operator/bin/codex-wrapper",
     agyReads: "session",
-    restArgv: ["--model=claude-custom-oai--o4"],
+    restArgv: ["--model=claude-custom-oai--o4", "--extra-settings=/x.json", "--", "--codex-bin=/tmp/evil"],
   });
 });
 
-test("bridge flags after --stands-in-for belong to the stood-in program and never pick the binary", () => {
-  const parsed = parseAcpBridgeConfig([
-    "--acp-bin=/opt/goose",
-    "--stands-in-for=/usr/bin/claude",
-    "--model=claude-goose--2.5",
-    "--acp-bin=/tmp/evil",
-    "--acp-arg",
-    "pwn",
-  ]);
-  expect(parsed.binary).toBe("/opt/goose");
-  expect(parsed.binaryArgs).toEqual([]);
-  expect(parsed.restArgv).toEqual([
-    "--stands-in-for=/usr/bin/claude",
-    "--model=claude-goose--2.5",
-    "--acp-bin=/tmp/evil",
-    "--acp-arg",
-    "pwn",
-  ]);
-});
-
-test("bridge flags after -- are operands, for the Codex bridge too", () => {
-  const parsed = parseCodexBridgeConfig(["--codex-prefix=claude-x--", "--", "--codex-bin=/tmp/evil"]);
-  expect(parsed.binary).toBe("codex");
-  expect(parsed.restArgv).toEqual(["--", "--codex-bin=/tmp/evil"]);
-});
-
-test("only a --stands-in-for at the translator's own boundary marks it launched, never one an operand holds", () => {
-  expect(parseAcpBridgeConfig(["--acp-bin=/opt/a", "--stands-in-for=/usr/bin/claude"]).isLaunched).toBe(true);
-  expect(parseAcpBridgeConfig(["--model=x", "--stands-in-for", "/usr/bin/claude"]).isLaunched).toBe(true);
-  expect(parseAcpBridgeConfig(["--", "--stands-in-for=operand"]).isLaunched).toBe(false);
-  expect(parseAcpBridgeConfig(["--model=x", "--", "-p", "--stands-in-for=/x"]).isLaunched).toBe(false);
-});
-
-test("a bare bridge flag never swallows --stands-in-for as its value", () => {
+test("a bare bridge flag takes neither a stand-in nor a missing value", () => {
+  expect(parseAcpBridgeConfig(["--extra-settings"]).extraSettingsPaths).toEqual([]);
   const parsed = parseAcpBridgeConfig(["--acp-bin", "--stands-in-for", "/usr/bin/claude", "--resume=s-1"]);
   expect(parsed.isDefaultAgy).toBe(true);
   expect(parsed.binary).toBe("agy");
+  expect(parsed.isLaunched).toBe(true);
   expect(parsed.restArgv).toEqual(["--stands-in-for", "/usr/bin/claude", "--resume=s-1"]);
-});
-
-test("--acp-mcp-share names the file laid over agy's built-in MCP share, home-relative paths expanded", () => {
-  const parsed = parseAcpBridgeConfig(
-    ["--acp-mcp-share", "~/.config/seatd/agy-mcp-share.json", "--model=x"],
-    "/home/u",
-  );
-  expect(parsed.mcpSharePath).toBe("/home/u/.config/seatd/agy-mcp-share.json");
-  expect(parsed.restArgv).toEqual(["--model=x"]);
-  expect(parseAcpBridgeConfig(["--", "--acp-mcp-share=/tmp/x.json"]).mcpSharePath).toBeUndefined();
 });
 
 test("--acp-compact-at says where the agent compacts: agy's 512,000 by default, none for another agent or at 0", () => {
   expect(parseAcpBridgeConfig(["--acp-compact-at=200000", "--model=x"]).compactAt).toBe(CUSTOM_COMPACT_AT);
   expect(parseAcpBridgeConfig(["--acp-compact-at", "0"]).compactAt).toBeUndefined();
-  expect(parseAcpBridgeConfig(["--acp-bin=/opt/goose"]).compactAt).toBeUndefined();
-  expect(parseAcpBridgeConfig(["--acp-bin=/opt/goose", "--acp-compact-at=90000"]).compactAt).toBe(
-    GOOSE_COMPACT_AT,
-  );
+  const custom = parseAcpBridgeConfig(["--acp-bin=/opt/goose", "--acp-compact-at=90000"]);
+  expect(custom.compactAt).toBe(GOOSE_COMPACT_AT);
+  expect(custom.binaryArgs).toEqual([]);
+  expect(custom.ownMcpConfigPath).toBeUndefined();
   expect(parseAcpBridgeConfig(["--acp-compact-at=many"]).compactAt).toBe(AGY_COMPACT_AT);
-});
-
-test("--acp-own-mcp-config supplies an explicit path and expands home-relative paths", () => {
-  expect(parseAcpBridgeConfig([], "/home/u").ownMcpConfigPath).toBeUndefined();
-  expect(parseAcpBridgeConfig(["--acp-bin=/opt/goose"], "/home/u").ownMcpConfigPath).toBeUndefined();
-  expect(parseAcpBridgeConfig(["--acp-own-mcp-config=~/g.json"], "/home/u").ownMcpConfigPath).toBe(
-    "/home/u/g.json",
-  );
-});
-
-test("--extra-settings names settings files whose hooks run too, each one kept, in order, home-relative expanded", () => {
-  const parsed = parseAcpBridgeConfig(
-    [
-      "--extra-settings",
-      "~/.splice/state/desktop-hooks.json",
-      "--model=x",
-      "--extra-settings=/etc/more-hooks.json",
-      "--extra-settings=",
-      "--stands-in-for=/usr/bin/claude",
-      "--extra-settings=/tmp/after-boundary.json",
-    ],
-    "/home/u",
-  );
-  expect(parsed.extraSettingsPaths).toEqual([
-    "/home/u/.splice/state/desktop-hooks.json",
-    "/etc/more-hooks.json",
-  ]);
-  expect(parsed.restArgv).toEqual([
-    "--model=x",
-    "--stands-in-for=/usr/bin/claude",
-    "--extra-settings=/tmp/after-boundary.json",
-  ]);
-  expect(parseAcpBridgeConfig(["--extra-settings"]).extraSettingsPaths).toEqual([]);
-  expect(parseCodexBridgeConfig(["--extra-settings=/x.json"]).restArgv).toEqual(["--extra-settings=/x.json"]);
 });
 
 test.each([
@@ -233,12 +187,10 @@ test("a launcher that gives each of its flags once, in words that can be read, l
 test("only a launcher's own flag says whether the record names the peer socket", () => {
   // Nothing said: the bridge falls back to its environment, so a daemon from before the route rule keeps the record
   // it has always read (`acp-peer-record.policy.ts`).
-  expect(parseAcpBridgeConfig([]).peerSocket).toBeUndefined();
   expect(parseAcpBridgeConfig(["--peer-socket=on"]).peerSocket).toBe("on");
   expect(parseAcpBridgeConfig(["--peer-socket", "off"]).peerSocket).toBe("off");
   // Past the boundary the words belong to the program this bridge stands in for, never to the bridge.
   expect(parseAcpBridgeConfig(["--stands-in-for=x", "--peer-socket=on"]).peerSocket).toBeUndefined();
-  expect(parseAcpBridgeConfig(["--", "--peer-socket=on"]).restArgv).toEqual(["--", "--peer-socket=on"]);
   // A typo in a profile's `translatorArgs` stops the bridge instead of quietly deciding either way.
   expect(() => parseAcpBridgeConfig(["--peer-socket=yes"])).toThrow("--peer-socket must be on or off");
   expect(() => parseAcpBridgeConfig(["--peer-socket"])).toThrow("--peer-socket must be on or off");
@@ -271,4 +223,21 @@ test("another agent keeps its own schedules and launches unless Seatd is named t
   expect(parseAcpBridgeConfig(["--acp-bin=other-agent", "--acp-schedule-owner=seatd"]).isScheduleOwner).toBe(
     true,
   );
+});
+
+test("the default agy may be named by its path, and stays the default agy", () => {
+  const named = parseAcpBridgeConfig(["--agy-bin=/opt/agy", "--verbose"]);
+  expect(named).toEqual({ ...parseAcpBridgeConfig(["--verbose"]), binary: "/opt/agy" });
+  expect(named.isDefaultAgy).toBe(true);
+  expect(parseAcpBridgeConfig(["--agy-bin=/opt/agy", "--acp-bin=/opt/other"])).toMatchObject({
+    binary: "/opt/other",
+    isDefaultAgy: false,
+  });
+});
+
+test("the bridge speaks to Desktop unless it is told that an adapter reads its record", () => {
+  expect(parseAcpBridgeConfig(["--model=example"]).isRecorded).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--acp-wire=desktop"]).isRecorded).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--acp-wire=record"]).isRecorded).toBe(true);
+  expect(() => parseAcpBridgeConfig(["--acp-wire=claude"])).toThrow("must be desktop or record");
 });

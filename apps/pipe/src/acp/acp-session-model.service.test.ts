@@ -11,6 +11,7 @@ import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-c
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { OPENER_REGRESSIONS } from "./_acp-session-model-opener-regressions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
+import { PASSED_SEND_NOW_REGRESSIONS } from "./_acp-session-model-passed-send-now-regressions.ts";
 import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
@@ -163,6 +164,7 @@ test.each(
     ...SEND_NOW_REGRESSIONS,
     ...SWEEP_EXCUSED_REGRESSIONS,
     ...TWICE_REGRESSIONS,
+    ...PASSED_SEND_NOW_REGRESSIONS,
     ...EXCUSED_RESENT_REGRESSIONS,
     ...OPENER_REGRESSIONS,
     ...HELD_REGRESSIONS,

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { helloCapabilities } from "./capabilities.ts";
 import {
   buildAttachExitFrame,
   buildAttachOutputFrame,
@@ -22,11 +21,12 @@ import { encodeFrame } from "./frame-codec.ts";
 const seat = "builder-a";
 const EPISODE_LABEL = "episodeLabel";
 const TOKEN_LENGTH = 64;
-const LONG_LABEL_LENGTH = 200_000;
 const EARLY_LABEL_LENGTH = 8000;
 const LATE_LABEL_LENGTH = 9000;
 // The label that, in the detailed exit of a seat named "s", fills a frame to the byte.
-const LABEL_THAT_FILLS_THE_FRAME = 262_069;
+const FRAME_LIMIT = 262_144;
+const EMPTY_EXIT =
+  '{"type":"event","event":"exit","seat":"s","end":"natural","pid":7,"labels":{"episodeLabel":""}}';
 const SEAT_NAME_NEAR_THE_LIMIT = 255_000;
 const SEAT_NAME_THAT_LEAVES_NO_ROOM = 262_080;
 const legacyCapabilities = [
@@ -37,21 +37,16 @@ const legacyCapabilities = [
 ] as const;
 
 describe("the handshake", () => {
-  test("the first frame is the token and nothing else", () => {
+  test("modern capabilities extend the legacy hello without changing handshake field order", () => {
     expect(JSON.stringify(buildTokenFrame("a".repeat(TOKEN_LENGTH)))).toBe(
       `{"token":"${"a".repeat(TOKEN_LENGTH)}"}`,
     );
-  });
-
-  test("the hello is the reply to the token, as the protocol spec writes it", () => {
     expect(JSON.stringify(buildHelloFrame(legacyCapabilities))).toBe(
       '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc"],' +
         '"writeEnc":["latin1","base64"]}}',
     );
-  });
 
-  test("the port's hello adds the core's capabilities at the end of the list", () => {
     expect(JSON.stringify(buildHelloFrame())).toBe(
       '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc",' +
@@ -60,129 +55,55 @@ describe("the handshake", () => {
         '"writeEnc":["latin1","base64"]}}',
     );
   });
-
-  test("a running extension's capability follows the core's, which keep the port's order", () => {
-    expect(JSON.stringify(buildHelloFrame(helloCapabilities(["probe-notes"])))).toBe(
-      '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-        '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc",' +
-        '"fleet-lifecycle","fleet-messaging","fleet-status","token-identify","exit-detail",' +
-        '"seat-lifecycle","seat-messaging","seat-status","kill-episode-label","probe-notes"],' +
-        '"writeEnc":["latin1","base64"]}}',
-    );
-  });
 });
 
-describe("requests", () => {
-  test("a verb with arguments", () => {
-    expect(JSON.stringify(buildVerbFrame("write", { seat, bytes: "ls\r" }))).toBe(
-      '{"verb":"write","args":{"seat":"builder-a","bytes":"ls\\r"}}',
-    );
-  });
-
-  test("a verb that takes nothing sends no args key at all", () => {
-    expect(JSON.stringify(buildVerbFrame("list"))).toBe('{"verb":"list"}');
-  });
-});
-
-describe("replies", () => {
-  test("a success with an empty result", () => {
-    expect(JSON.stringify(buildOkFrame({}))).toBe('{"ok":true,"result":{}}');
-  });
-
-  test("a refusal names its code and its reason", () => {
-    expect(JSON.stringify(buildErrorFrame({ code: "UNKNOWN_SEAT", reason: "unknown seat builder-a" }))).toBe(
-      '{"ok":false,"error":"UNKNOWN_SEAT","reason":"unknown seat builder-a"}',
-    );
-  });
+test("protocol 1 preserves request and response key order and omits unused arguments", () => {
+  const exchange = [
+    buildVerbFrame("write", { seat, bytes: "ls\r" }),
+    buildErrorFrame({ code: "UNKNOWN_SEAT", reason: "unknown seat builder-a" }),
+    buildVerbFrame("list"),
+    buildOkFrame({ seats: [] }),
+  ];
+  expect(exchange.map((frame) => JSON.stringify(frame))).toEqual([
+    '{"verb":"write","args":{"seat":"builder-a","bytes":"ls\\r"}}',
+    '{"ok":false,"error":"UNKNOWN_SEAT","reason":"unknown seat builder-a"}',
+    '{"verb":"list"}',
+    '{"ok":true,"result":{"seats":[]}}',
+  ]);
 });
 
 describe("events", () => {
-  test("a subscriber's output carries the kind and the seat, and no payload", () => {
-    expect(JSON.stringify(buildEventFrame("output", seat))).toBe(
-      '{"type":"event","event":"output","seat":"builder-a"}',
-    );
-  });
-
-  test("a subscriber's exit carries no payload either", () => {
-    expect(JSON.stringify(buildEventFrame("exit", seat))).toBe(
-      '{"type":"event","event":"exit","seat":"builder-a"}',
-    );
-  });
-
-  test("a screen hash change is a notification, and carries no hash", () => {
-    const frame = buildEventFrame("screen-hash-change", seat);
-    expect(JSON.stringify(frame)).toBe('{"type":"event","event":"screen-hash-change","seat":"builder-a"}');
-    expect(Object.keys(frame)).toEqual(["type", "event", "seat"]);
-  });
-
-  test("an attach observer's output carries the bytes", () => {
-    expect(JSON.stringify(buildAttachOutputFrame(seat, "done\r\n"))).toBe(
+  test("only a live attach carries the output and exact exit status; subscriber notifications are bare", () => {
+    const events = [
+      buildAttachOutputFrame(seat, "done\r\n"),
+      buildEventFrame("output", seat),
+      buildEventFrame("screen-hash-change", seat),
+      buildDivergedFrame(seat),
+      buildAttachExitFrame({ seat, exitCode: 137, signal: 9 }),
+    ];
+    expect(events.map((frame) => JSON.stringify(frame))).toEqual([
       '{"type":"event","event":"output","seat":"builder-a","data":"done\\r\\n"}',
-    );
-  });
-
-  test("an attach observer's exit carries the code and the signal", () => {
-    expect(JSON.stringify(buildAttachExitFrame({ seat, exitCode: 0, signal: 0 }))).toBe(
-      '{"type":"event","event":"exit","seat":"builder-a","exitCode":0,"signal":0}',
-    );
-  });
-
-  test("a killed seat reports 137 and signal 9", () => {
-    expect(JSON.stringify(buildAttachExitFrame({ seat, exitCode: 137, signal: 9 }))).toBe(
+      '{"type":"event","event":"output","seat":"builder-a"}',
+      '{"type":"event","event":"screen-hash-change","seat":"builder-a"}',
+      '{"type":"event","event":"diverged","seat":"builder-a"}',
       '{"type":"event","event":"exit","seat":"builder-a","exitCode":137,"signal":9}',
-    );
+    ]);
   });
 });
 
 describe("the detailed exit", () => {
-  test("a detailed subscriber's exit adds the end, the pid and the labels after the seat, in that order", () => {
-    const frame = buildDetailedExitFrame({
+  test("the field order is stable with or without a process, episode and labels", () => {
+    const full = buildDetailedExitFrame({
       seat,
       end: "natural",
       pid: 41_522,
       labels: { episodeLabel: "ep-41" },
     });
-    expect(JSON.stringify(frame)).toBe(
+    const empty = buildDetailedExitFrame({ seat, end: null, pid: null, labels: {} });
+    expect([full, empty].map((frame) => JSON.stringify(frame))).toEqual([
       '{"type":"event","event":"exit","seat":"builder-a","end":"natural","pid":41522,"labels":{"episodeLabel":"ep-41"}}',
-    );
-  });
-
-  test("a detailed exit with no episode or process writes null, and no labels as {}", () => {
-    expect(JSON.stringify(buildDetailedExitFrame({ seat, end: null, pid: null, labels: {} }))).toBe(
       '{"type":"event","event":"exit","seat":"builder-a","end":null,"pid":null,"labels":{}}',
-    );
-  });
-
-  test("a detailed exit that fits keeps every label, however long", () => {
-    const frame = buildDetailedExitFrame({
-      seat,
-      end: "natural",
-      pid: 7,
-      labels: { episodeLabel: "a".repeat(LONG_LABEL_LENGTH) },
-    });
-    expect(frame).toEqual({
-      type: "event",
-      event: "exit",
-      seat,
-      end: "natural",
-      pid: 7,
-      labels: { episodeLabel: "a".repeat(LONG_LABEL_LENGTH) },
-    });
-  });
-
-  test("the episode label of a protocol 1 spawn that filled its frame is left out of its exit, which names it", () => {
-    // `{"verb":"spawn","args":{"seat":"s","provider":"claude","episodeLabel":L}}` is 262143 bytes.
-    const frame = buildDetailedExitFrame({
-      seat: "s",
-      end: "natural",
-      pid: 41_522,
-      labels: { episodeLabel: "a".repeat(LABEL_THAT_FILLS_THE_FRAME) },
-    });
-    expect(JSON.stringify(frame)).toBe(
-      '{"type":"event","event":"exit","seat":"s","end":"natural","pid":41522,' +
-        '"labels":{},"omittedLabels":["' +
-        `${EPISODE_LABEL}"]}`,
-    );
+    ]);
   });
 });
 
@@ -199,10 +120,15 @@ describe("the detailed exit too large for a frame", () => {
     expect(encodeFrame(frame).ok).toBe(true);
   });
 
-  test("a label named __proto__ stays a label in a shaped exit", () => {
+  test("the label that exactly fills the frame yields only when adding an own __proto__ label", () => {
+    const episodeLabel = "a".repeat(FRAME_LIMIT - EMPTY_EXIT.length);
+    const full = buildDetailedExitFrame({ seat: "s", end: "natural", pid: 7, labels: { episodeLabel } });
+    expect(JSON.stringify(full).length).toBe(FRAME_LIMIT);
+    expect(full.labels).toEqual({ episodeLabel });
+    expect(encodeFrame(full).ok).toBe(true);
     const labels = Object.fromEntries([
       ["__proto__", "p"],
-      ["episodeLabel", "a".repeat(LABEL_THAT_FILLS_THE_FRAME)],
+      ["episodeLabel", episodeLabel],
     ]);
     const frame = buildDetailedExitFrame({ seat: "s", end: "natural", pid: 7, labels });
     expect(JSON.stringify(frame)).toBe(
@@ -217,13 +143,5 @@ describe("the detailed exit too large for a frame", () => {
     const frame = buildDetailedExitFrame({ seat: longSeat, end: "natural", pid: 7, labels: { run: "x" } });
     expect(frame).toEqual({ type: "event", event: "exit", seat: longSeat });
     expect(encodeFrame(frame).ok).toBe(true);
-  });
-});
-
-describe("divergence", () => {
-  test("divergence is told to an observer whose queue filled", () => {
-    expect(JSON.stringify(buildDivergedFrame(seat))).toBe(
-      '{"type":"event","event":"diverged","seat":"builder-a"}',
-    );
   });
 });

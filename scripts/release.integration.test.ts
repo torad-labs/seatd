@@ -108,48 +108,45 @@ test("dry-run exports the requested commit once, returns four full and slim arch
   });
 });
 
-for (const { mode, args, status } of [
-  { mode: "strict preparation", args: [], status: "1" },
-  { mode: "the dry-run", args: ["--dry-run"], status: "2" },
-]) {
-  test(`an export exit ${status} stops ${mode} before any lane runs`, async () => {
-    await withReleaseTree(async (tree, commit, options) => {
-      options.env.EXPORT_STATUS = status;
-      const run = await runToEnd(["bash", "scripts/release.sh", ...args, commit], options);
-      expect(run.exit).toBe(Number(status));
-      expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
-      expect(await Bun.file(`${tree}/scratch/gh`).exists()).toBe(false);
-    });
-  });
-}
-
-test("a release whose export has no pipe version refuses before any lane runs", async () => {
+test("a dry run still refuses credentials and export errors on the same commit blocked in strict mode", async () => {
   await withReleaseTree(async (tree, commit, options) => {
-    options.env.EXPORT_WITHOUT_VERSION = "1";
-    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
-    expect(run.exit, run.stderr).toBe(1);
-    expect(run.stderr).toContain("no single version");
+    const release = ["bash", "scripts/release.sh"];
+    const dryRun = [...release, "--dry-run", commit];
+    options.env.EXPORT_STATUS = "1";
+    const strict = await runToEnd([...release, commit], options);
+    expect(strict.exit).toBe(1);
+    expect(strict.stderr).toContain("export has hits");
+    options.env.EXPORT_HIT_CLASS = "gitleaks:fixture-rule";
+    const unsafe = await runToEnd(dryRun, options);
+    expect(unsafe.exit, unsafe.stderr).toBe(1);
+    expect(unsafe.stderr).toContain("possible credentials");
+    options.env.EXPORT_STATUS = "2";
+    const failed = await runToEnd(dryRun, options);
+    expect(failed.exit).toBe(2);
+    expect(failed.stderr).toContain("export failed (exit 2)");
     expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
+    expect(await Bun.file(`${tree}/scratch/gh`).exists()).toBe(false);
   });
 });
 
-// A name is the only thing the version becomes, so a version that cannot be one stops the release rather than
-// reaching a lane, where a build host's own shell would decide what to do with it.
-const UNUSABLE_VERSIONS: ReadonlyArray<readonly [string, string]> = [
-  ["a version that cannot begin a file name", '{\n  "version": ".1.0",\n  "name": "@seatd/pipe"\n}'],
-  ["two versions", '{\n  "version": "1.2.3",\n  "name": "@seatd/pipe",\n  "version": "4.5.6"\n}'],
-];
-for (const [what, manifest] of UNUSABLE_VERSIONS) {
-  test(`a release whose export names ${what} refuses before any lane runs`, async () => {
-    await withReleaseTree(async (tree, commit, options) => {
-      options.env.EXPORT_MANIFEST_TEXT = manifest;
+test("release requires a single filename-safe version in the exported manifest before any lane starts", async () => {
+  await withReleaseTree(async (tree, commit, options) => {
+    const refused = async (): Promise<void> => {
       const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
       expect(run.exit, run.stderr).toBe(1);
       expect(run.stderr).toContain("no single version");
       expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
-    });
+    };
+    options.env.EXPORT_WITHOUT_VERSION = "1";
+    await refused();
+    options.env.EXPORT_WITHOUT_VERSION = "";
+    options.env.EXPORT_MANIFEST_TEXT = '{\n  "version": ".1.0",\n  "name": "@seatd/pipe"\n}';
+    await refused();
+    options.env.EXPORT_MANIFEST_TEXT =
+      '{\n  "version": "1.2.3",\n  "name": "@seatd/pipe",\n  "version": "4.5.6"\n}';
+    await refused();
   });
-}
+});
 
 test("a missing runner setting refuses before export or any lane starts", async () => {
   await withReleaseTree(async (tree, commit, options) => {
@@ -163,14 +160,12 @@ test("a missing runner setting refuses before export or any lane starts", async 
   });
 });
 
-test("dry-run does not send an export with a possible credential to a runner", async () => {
-  await withReleaseTree(async (tree, commit, options) => {
-    options.env.EXPORT_STATUS = "1";
-    options.env.EXPORT_HIT_CLASS = "gitleaks:fixture-rule";
+test("a full release missing the workflow applet is rejected before finalizing", async () => {
+  await withReleaseTree(async (_tree, commit, options) => {
+    options.env.OMIT_WORKFLOWS_LANE = "linux-x86_64";
     const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
     expect(run.exit, run.stderr).toBe(1);
-    expect(run.stderr).toContain("possible credentials");
-    expect(await Bun.file(`${tree}/scratch/lanes`).exists()).toBe(false);
+    expect(run.stderr).toContain("seatd-workflows must be a relative symlink to seatd");
   });
 });
 

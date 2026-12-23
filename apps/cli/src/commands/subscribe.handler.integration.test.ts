@@ -105,43 +105,46 @@ async function runSubscribe(input: {
   }
 }
 
+const STREAM_ENDED = /^the events of builder-a stopped: /u;
+
 describe("seatd subscribe, events", () => {
+  const unusual = "odd\u009dname";
   test("prints the acknowledgement, then one JSON line for each event in the order they came", async () => {
     const run = await runSubscribe({
-      scenario: { events: ["output", "screen-hash-change", "exit", "diverged"], isHangingUp: true },
+      scenario: {
+        events: ["output", "transcript-change", unusual, "screen-hash-change", "exit", "diverged"],
+        isHangingUp: true,
+      },
       isJson: true,
     });
-    const events = run.out.slice(0, -1).map((line) => JSON.parse(line));
+    expect(run.code).toBe(CONNECTION_ENDED_EXIT);
+    expect(run.out.join("")).not.toContain("\u009d");
+    const events = run.out.map((line) => JSON.parse(line));
     expect(events).toEqual([
       { ok: true, command: "subscribe", result: { seat: "builder-a", subscribed: true } },
       { event: "output", seat: "builder-a" },
+      { event: "transcript-change", seat: "builder-a" }, // An event from a newer daemon.
+      { event: unusual, seat: "builder-a" },
       { event: "screen-hash-change", seat: "builder-a" },
       { event: "exit", seat: "builder-a" },
       { event: "diverged", seat: "builder-a" },
+      expect.objectContaining({
+        ok: false,
+        command: "subscribe",
+        error: "UNREACHABLE",
+        reason: expect.stringMatching(STREAM_ENDED),
+      }),
     ]);
   });
 
-  test("prints an event a newer daemon added under the name the daemon gave it", async () => {
-    const run = await runSubscribe({
-      scenario: { events: ["transcript-change"], isHangingUp: true },
-      isJson: true,
-    });
-    expect(run.out.map((line) => JSON.parse(line))[1]).toEqual({
-      event: "transcript-change",
-      seat: "builder-a",
-    });
-  });
-
   test("prints each event as it comes, while the command is still running", async () => {
-    // The daemon sends the second event only once the first has been printed, and hangs up only once the
-    // second has, so a command that printed nothing until its stream ended would never end here.
-    const sent: string[] = [];
+    // The next events and disconnect each depend on a line reaching the subscriber.
     const run = await runSubscribe({
       scenario: { events: ["output"], isHangingUp: false },
       isJson: false,
       onLine: (line: string, daemon: SubscribeDaemon): void => {
         if (line === "output builder-a") {
-          sent.push("screen-hash-change");
+          daemon.sendEvent(unusual);
           daemon.sendEvent("screen-hash-change");
         }
         if (line === "screen-hash-change builder-a") {
@@ -149,8 +152,17 @@ describe("seatd subscribe, events", () => {
         }
       },
     });
-    expect(sent).toEqual(["screen-hash-change"]);
-    expect(run.out).toEqual(["subscribed to builder-a", "output builder-a", "screen-hash-change builder-a"]);
+    expect(run.out).toEqual([
+      "subscribed to builder-a",
+      "output builder-a",
+      "odd\\u009dname builder-a",
+      "screen-hash-change builder-a",
+    ]);
+    expect(run.code).toBe(CONNECTION_ENDED_EXIT);
+    expect(run.err[0]).toStartWith(
+      "x seatd subscribe builder-a: cannot reach the daemon: the events of builder-a stopped: ",
+    );
+    expect(run.err.slice(1)).toEqual([`  UNREACHABLE - exit ${CONNECTION_ENDED_EXIT}`]);
   });
 });
 
@@ -165,22 +177,6 @@ describe("seatd subscribe, ending", () => {
     expect(run.err).toEqual([]);
     // The acknowledgement, and the one event whose write found the reader gone. The daemon never hung up.
     expect(run.out).toHaveLength(2);
-  });
-
-  test("reports the connection ending as an unreachable daemon, exit 4, and names the seat", async () => {
-    const structured = await runSubscribe({ scenario: { events: [], isHangingUp: true }, isJson: true });
-    expect(structured.code).toBe(CONNECTION_ENDED_EXIT);
-    const last = JSON.parse(structured.out.at(-1) ?? "null");
-    expect(last).toMatchObject({ ok: false, command: "subscribe", error: "UNREACHABLE" });
-    expect(last.reason).toStartWith("the events of builder-a stopped: ");
-
-    const plain = await runSubscribe({ scenario: { events: [], isHangingUp: true }, isJson: false });
-    expect(plain.code).toBe(CONNECTION_ENDED_EXIT);
-    expect(plain.out).toEqual(["subscribed to builder-a"]);
-    expect(plain.err[0]).toStartWith(
-      "x seatd subscribe builder-a: cannot reach the daemon: the events of builder-a stopped: ",
-    );
-    expect(plain.err.slice(1)).toEqual([`  UNREACHABLE - exit ${CONNECTION_ENDED_EXIT}`]);
   });
 });
 
@@ -246,19 +242,6 @@ describe("seatd subscribe --until-stdin-closes", () => {
       daemon.stop();
       removeRoot(root);
     }
-  });
-});
-
-describe("seatd subscribe, text a terminal would act on", () => {
-  test("prints an event name's control characters as escapes, as every line seatd prints does", async () => {
-    // U+009D opens an OSC string in a terminal that honors the C1 controls, and JSON leaves it as it is.
-    const named = "odd\u009dname";
-    const plain = await runSubscribe({ scenario: { events: [named], isHangingUp: true }, isJson: false });
-    expect(plain.out[1]).toBe("odd\\u009dname builder-a");
-
-    const structured = await runSubscribe({ scenario: { events: [named], isHangingUp: true }, isJson: true });
-    expect(structured.out[1]).not.toContain("\u009d");
-    expect(JSON.parse(structured.out[1] ?? "null")).toEqual({ event: named, seat: "builder-a" });
   });
 });
 

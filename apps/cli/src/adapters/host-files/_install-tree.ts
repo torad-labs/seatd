@@ -30,6 +30,7 @@ const APPLETS: readonly string[] = [
   "seatd-attach",
   "seatd-send",
   "seatd-web",
+  "seatd-workflows",
 ];
 
 /** What a build says of itself beyond its version: absent from a build that predates saying it, as 0.1.0. */
@@ -37,11 +38,13 @@ interface BuildSays {
   readonly schema?: number | undefined;
   /** Whether its screen library loads: true, false, or unsaid. */
   readonly loads?: boolean | undefined;
+  /** The host it was built for, as the runtime names it. */
+  readonly host?: { readonly platform: string; readonly arch: string } | undefined;
 }
 
 /** A shell script that answers `seatd --json version` as a build of `version` does. */
 function buildScript(version: string, says: BuildSays = {}): string {
-  const result: Record<string, unknown> = { version };
+  const result: Record<string, unknown> = { version, ...says.host };
   if (says.schema !== undefined) {
     result.schema = says.schema;
   }

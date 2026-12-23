@@ -19,11 +19,15 @@ const TERMINAL = 0x10_00_00_03;
 const STOPPED = 4;
 const ZOMBIE = 5;
 const RUNNING_STATUS = 2;
+/** `PROC_FLAG_SLEADER` and `PROC_FLAG_CONTROLT` (sys/proc_info.h). */
+const SESSION_LEADER = 0x20;
+const ON_CONTROLLING_TERMINAL = 0x80;
 /** A structure one field shorter than the offsets assume. */
 const SHORTER = 224;
 
 /** Where `proc_taskallinfo`'s fields are, from sys/proc_info.h as offsetof gave them on an Apple Silicon Mac. */
 const AT = {
+  flags: 0,
   status: 4,
   pid: 12,
   parent: 16,
@@ -41,6 +45,7 @@ const AT = {
 
 /** A `proc_taskallinfo` holding these fields at the header's offsets, every other byte zero. */
 function written(fields: {
+  readonly flags?: number;
   readonly status?: number;
   readonly device?: number;
   readonly name?: string;
@@ -49,6 +54,7 @@ function written(fields: {
 }): Uint8Array {
   const bytes = new Uint8Array(TASKALLINFO_BYTES);
   const view = new DataView(bytes.buffer);
+  view.setUint32(AT.flags, fields.flags ?? 0, true);
   view.setUint32(AT.status, fields.status ?? RUNNING_STATUS, true);
   view.setInt32(AT.pid, PID, true);
   view.setInt32(AT.parent, PARENT, true);
@@ -68,18 +74,14 @@ function written(fields: {
 const OWN: OwnProcess = { pid: PID, parent: PARENT };
 
 describe("the layout canary", () => {
-  test("a layout with the reading process's pid and parent and a valid kernel start holds", () => {
-    expect(layoutRefusal({ bytes: written({}), length: TASKALLINFO_BYTES }, OWN)).toBeUndefined();
-  });
-
   test("a structure of another size, or a field that moved, is refused with the field's name", () => {
-    expect(layoutRefusal({ bytes: written({}), length: SHORTER }, OWN)).toContain("proc_taskallinfo");
-    expect(
-      layoutRefusal({ bytes: written({}), length: TASKALLINFO_BYTES }, { ...OWN, pid: PID + 1 }),
-    ).toContain("pbi_pid");
-    expect(layoutRefusal({ bytes: written({}), length: TASKALLINFO_BYTES }, { ...OWN, parent: 1 })).toContain(
-      "pbi_ppid",
-    );
+    const read = { bytes: written({}), length: TASKALLINFO_BYTES };
+    expect(layoutRefusal(read, OWN)).toBeUndefined();
+    expect(layoutRefusal({ ...read, length: SHORTER }, OWN)).toContain("proc_taskallinfo");
+    expect(layoutRefusal(read, { ...OWN, pid: PID + 1 })).toContain("pbi_pid");
+    expect(layoutRefusal(read, { ...OWN, parent: 1 })).toContain("pbi_ppid");
+    new DataView(read.bytes.buffer).setInt32(AT.threads, 0, true);
+    expect(layoutRefusal(read, OWN)).toContain("pti_threadnum");
     expect(
       layoutRefusal(
         { bytes: written({ startMicros: INVALID_TIMEVAL_MICROS }), length: TASKALLINFO_BYTES },
@@ -100,11 +102,22 @@ describe("a fact from proc_taskallinfo", () => {
         group: PID,
         terminal: 0,
         foregroundGroup: 0,
+        isSessionLeader: false,
         run: "sleeping",
         cpuTicks: 12,
         command: "sleep",
       },
     });
+  });
+
+  test("a session's leader is told by its flag alone, among the others", () => {
+    const leads = [SESSION_LEADER, ON_CONTROLLING_TERMINAL, SESSION_LEADER + ON_CONTROLLING_TERMINAL].map(
+      (flags) => {
+        const read = factOf(taskAllInfoOf(written({ flags, device: TERMINAL })), APPLE_SILICON);
+        return read.kind === "known" && read.value.isSessionLeader;
+      },
+    );
+    expect(leads).toEqual([true, false, true]);
   });
 
   test("a terminal is its device, the longer name wins over the short one, and the run state follows the threads", () => {

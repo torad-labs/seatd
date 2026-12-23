@@ -69,23 +69,18 @@ async function stopOn(
 }
 
 describe("a stop a daemon on its way out does not take", () => {
-  test("a stop the quiesced daemon refuses is sent again until a daemon kills the seat", async () => {
+  test("retries quiesced stops across token rotation and only sends to an authenticated daemon", async () => {
     const stops = [QUIESCED, QUIESCED, KILLED];
     const tries = stops.length;
-    const scene = await sceneOf({ hasToken: true, answers: { stops } });
-    const { end } = await stopOn(scene);
-    expect(end).toEqual({ kind: "answered", outcome: { ok: true, value: { isKilled: true } } });
-    expect(scene.stopsAsked()).toBe(tries);
-  });
-
-  test("a token the next daemon has not issued yet is presented again until it has", async () => {
     const scene = await sceneOf({
       hasToken: true,
-      answers: { handshakes: [STALE_TOKEN, STALE_TOKEN], stops: [KILLED] },
+      answers: { handshakes: [STALE_TOKEN, STALE_TOKEN], stops },
     });
-    const { end } = await stopOn(scene);
+    const { end, waitedMs } = await stopOn(scene);
     expect(end).toEqual({ kind: "answered", outcome: { ok: true, value: { isKilled: true } } });
-    expect(scene.stopsAsked()).toBe(1);
+    expect(scene.stopsAsked()).toBe(tries);
+    expect(waitedMs).toBeGreaterThan(0);
+    expect(waitedMs).toBeLessThan(DEADLINE_MS);
   });
 
   test("a socket nobody listens on for a minute ends the stop with exit 4, saying the seat may still run", async () => {

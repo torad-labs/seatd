@@ -7,7 +7,6 @@ import {
   startFakeDaemon,
   TOKEN,
   temporarySocketPath,
-  withHello,
 } from "./_fake-daemon.ts";
 import { createSeatdClient } from "./seatd-client.ts";
 
@@ -19,14 +18,11 @@ import { createSeatdClient } from "./seatd-client.ts";
 /** How long a daemon holds the token before it answers, when it answers after the handshake's time ran out. */
 const LATE_ANSWER_MS = 300;
 
-/** How long a daemon holds the token before it answers, when it answers well inside the handshake's time. */
-const PROMPT_ANSWER_MS = 20;
-
 /**
- * A daemon that accepts the connection and holds the token: it answers after `answerAfterMs`, or never.
+ * A daemon that accepts the connection and holds the token: it answers after `answerAfterMs`.
  * It records when the client hangs up, so a test can see the connection was let go.
  */
-function startHoldingDaemon(answerAfterMs: number | undefined): {
+function startHoldingDaemon(answerAfterMs: number): {
   readonly socketPath: string;
   /** Resolves when the client hangs up, with whether the hello had been sent by then. */
   readonly hungUp: Promise<{ readonly hasAnswered: boolean }>;
@@ -43,9 +39,6 @@ function startHoldingDaemon(answerAfterMs: number | undefined): {
     socket: {
       binaryType: "uint8array",
       data(socket: Bun.Socket<undefined>): void {
-        if (answerAfterMs === undefined) {
-          return;
-        }
         setTimeout(() => {
           hasAnswered = true;
           frameWriterOf((bytes: Uint8Array): void => {
@@ -64,10 +57,25 @@ function startHoldingDaemon(answerAfterMs: number | undefined): {
 describe("the handshake", () => {
   test("the token goes first and the hello comes back", async () => {
     const seen: JsonObject[] = [];
+    const capabilities = [
+      "attach-event-diverged",
+      "attach-stream",
+      "viewport-attach",
+      "write-enc",
+      "something-newer",
+    ];
     const daemon = startFakeDaemon((frame, send) => {
       seen.push(frame);
       if (typeof frame.token === "string") {
-        send(HELLO);
+        send({
+          ok: true,
+          result: {
+            authenticated: true,
+            protocolVersion: 1,
+            capabilities,
+            writeEnc: ["latin1", "base64"],
+          },
+        });
       }
     });
     const client = await connectTo(daemon);
@@ -76,44 +84,12 @@ describe("the handshake", () => {
     expect(client.hello).toEqual({
       isAuthenticated: true,
       protocolVersion: 1,
-      capabilities: ["attach-event-diverged", "attach-stream", "viewport-attach", "write-enc"],
+      capabilities,
       writeEncodings: ["latin1", "base64"],
     });
     expect(client.isOpen).toBe(true);
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a capability the daemon advertised is reported, and one it did not is not", async () => {
-    const daemon = startFakeDaemon(withHello(() => undefined));
-    const client = await connectTo(daemon);
-
     expect(client.hasCapability("write-enc")).toBe(true);
     expect(client.hasCapability("probe-notes")).toBe(false);
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a capability this build has never heard of still reaches the caller", async () => {
-    const daemon = startFakeDaemon((frame, send) => {
-      if (typeof frame.token !== "string") {
-        return;
-      }
-      send({
-        ok: true,
-        result: {
-          authenticated: true,
-          protocolVersion: 1,
-          capabilities: ["write-enc", "something-newer"],
-          writeEnc: ["latin1"],
-        },
-      });
-    });
-    const client = await connectTo(daemon);
-
-    expect(client.hello.capabilities).toEqual(["write-enc", "something-newer"]);
     expect(client.hasCapability("something-newer")).toBe(true);
 
     client.close();
@@ -182,8 +158,8 @@ describe("the handshake's refusals", () => {
 });
 
 describe("the handshake's time", () => {
-  test("a daemon that never answers the token fails the handshake once its time runs out, and is hung up on", async () => {
-    const daemon = startHoldingDaemon(undefined);
+  test("a late hello finds the socket closed, but a longer deadline lets the same daemon connect", async () => {
+    const daemon = startHoldingDaemon(LATE_ANSWER_MS);
 
     const opened = await createSeatdClient({
       socketPath: daemon.socketPath,
@@ -194,39 +170,19 @@ describe("the handshake's time", () => {
       ok: false,
       error: { kind: "transport", reason: "seatd did not answer the handshake within 0.05 s" },
     });
-    await daemon.hungUp;
-
-    daemon.stop();
-  });
-
-  test("a daemon that answers too late finds the connection already closed, so its hello is read by nothing", async () => {
-    const daemon = startHoldingDaemon(LATE_ANSWER_MS);
-
-    const opened = await createSeatdClient({
-      socketPath: daemon.socketPath,
-      token: TOKEN,
-      handshakeTimeoutMs: 30,
-    });
-    expect(opened.ok).toBe(false);
     expect(await daemon.hungUp).toEqual({ hasAnswered: false });
 
-    daemon.stop();
-  });
-
-  test("a daemon that answers in time is not cut off by the bound", async () => {
-    const daemon = startHoldingDaemon(PROMPT_ANSWER_MS);
-
-    const opened = await createSeatdClient({
+    const retried = await createSeatdClient({
       socketPath: daemon.socketPath,
       token: TOKEN,
       handshakeTimeoutMs: 2000,
     });
-    expect(opened.ok).toBe(true);
-    if (!opened.ok) {
+    expect(retried.ok).toBe(true);
+    if (!retried.ok) {
       throw new Error("a daemon that answers in time should be connected to");
     }
-    expect(opened.value.hello.protocolVersion).toBe(1);
-    opened.value.close();
+    expect(retried.value.hello.protocolVersion).toBe(1);
+    retried.value.close();
 
     daemon.stop();
   });

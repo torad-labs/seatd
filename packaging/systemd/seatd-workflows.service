@@ -1,0 +1,17 @@
+# Optional workflow coordinator. If seatd.service sets SEATD_ROOT, set the same
+# absolute directory here with systemctl --user edit seatd-workflows.
+[Unit]
+Description=seatd workflow coordinator
+Wants=seatd.service
+After=seatd.service
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+ExecStart=%h/.local/lib/seatd/seatd-workflows
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+
+[Install]
+WantedBy=default.target

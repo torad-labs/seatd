@@ -1,5 +1,13 @@
 import type { InputCell } from "./submit.types.ts";
 
+/** What a cell shows. One a program erased, as Codex does the gap after its prompt, has no text and shows a space. */
+function shownIn(cell: InputCell): string {
+  if (cell.chars === "" && cell.width === 1) {
+    return " ";
+  }
+  return cell.chars;
+}
+
 /**
  * The cells `text` is drawn in at the start of a row: as many as it takes for their text to spell it.
  * A wide glyph takes two columns, the second a continuation cell with no text, so the text's code
@@ -11,7 +19,7 @@ export function cellsSpelling(cells: readonly InputCell[], text: string): number
   }
   let spelled = "";
   for (const [index, cell] of cells.entries()) {
-    spelled += cell.chars;
+    spelled += shownIn(cell);
     if (spelled === text) {
       return index + 1;
     }

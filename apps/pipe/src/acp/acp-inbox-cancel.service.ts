@@ -8,6 +8,7 @@ import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
+import { isNativeEndTurn } from "./acp-turn-end.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 // JSON-RPC method dispatch/parameter rejection attests the prompt never ran.
@@ -204,7 +205,7 @@ function observePromptRead(
  * passed. An `agy` that is gone writes no more, and is looked at as it is.
  */
 async function readSettled(state: AcpSessionState, answer: AcpAnswer, until?: Promise<void>): Promise<void> {
-  if (answer.kind !== "ended" && !state.isClosed) {
+  if (answer.kind !== "ended" && !state.isClosed && state.pendingDeadConnection === undefined) {
     const wait = waitOnTimer(timerOf(state.deps), state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
     try {
       if (until === undefined) {
@@ -237,6 +238,7 @@ function finishInboxPrompt(
       );
       return;
     }
+    state.interaction.settleInput(pending.uuid, { status: "dropped", reason: "refused by agy" });
     recordInboxOutcome(outcome.live, pending.uuid, "inbox_rejected");
     return;
   }
@@ -247,37 +249,33 @@ function finishInboxPrompt(
 }
 
 /**
- * Settles a message that began a turn of its own when no read has done so by the time `agy` answers its request. The
- * turn's own end says it was taken, and `agy`'s word that it never took the prompt says it was not. Any other answer,
- * a stopped turn's too, says neither: the message is taken if its read then shows, and is left unsettled if not.
+ * A refusal settles the opener immediately, even if another prompt keeps the turn open.
+ * Native finishes are handoffs: notePromptAnswer and the final poll decide them together with steers.
  */
-async function settleOwnTurnPrompt(
-  state: AcpSessionState,
-  pending: InboxPrompt,
-  request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
-): Promise<void> {
-  const answer = await request.answered;
-  if (answer.kind === "result" && answer.result.stopReason === "end_turn") {
-    confirmInboxPrompt(state, pending.uuid);
-    return;
-  }
-  const isTurnedAway = isPromptNotAdmitted(answer);
-  if (!isTurnedAway) {
-    await readSettled(state, answer);
-  }
-  finishInboxPrompt(state, pending, { live: request.live, isRejected: isTurnedAway });
-}
-
 function watchInboxResult(
   state: AcpSessionState,
   pending: InboxPrompt,
   request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
 ): void {
-  settleOwnTurnPrompt(state, pending, request).catch((error: unknown): void =>
-    state.deps.log(
-      `seatd-pipe: could not settle a message that began a turn of its own: ${describeError(error)}`,
-    ),
-  );
+  const settle = (answer: AcpAnswer): void => {
+    if (!stillAdmitted(state, pending) || isNativeEndTurn(answer)) {
+      return;
+    }
+    if (isPromptNotAdmitted(answer)) {
+      finishInboxPrompt(state, pending, { live: request.live, isRejected: true });
+      return;
+    }
+    const reading = readSettled(state, answer).then(() => {
+      finishInboxPrompt(state, pending, { live: request.live, isRejected: false });
+    });
+    // A stopped opener may still be read after Desktop gets its result.
+    pending.settling = reading;
+    trackImmediate(state, reading);
+  };
+  void request.answered.then(settle, (error: unknown): void => {
+    state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
+    settle({ kind: "ended" });
+  });
 }
 
 export {

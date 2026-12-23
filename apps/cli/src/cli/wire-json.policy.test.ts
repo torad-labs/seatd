@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { RecoverResult, StartResult } from "@seatd/protocol/verb-results-lifecycle";
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
+import { commandOf } from "./_command-line-fixtures.ts";
 import {
   deliveryRowWire,
   readScreenWire,
@@ -49,12 +50,16 @@ describe("--json speaks the wire's names for a started seat", () => {
   });
 });
 
-describe("--json speaks the wire's names for the kill result and the screen", () => {
-  test("the kill result and the screen use the daemon's keys", () => {
-    expect(stoppedWire({ isKilled: false })).toEqual({ killed: false });
-    expect(readScreenWire({ frame: "hi", hash: "h" })).toEqual({ frame: "hi", hash: "h" });
-    expect(readScreenWire({ isUnchanged: true, hash: "h" })).toEqual({ unchanged: true, hash: "h" });
+test("readScreen distinguishes a blank frame from an unchanged screen with the same hash", () => {
+  expect(stoppedWire({ isKilled: false })).toEqual({ killed: false });
+  const hash = "9f2c";
+  expect(readScreenWire({ frame: "", hash })).toStrictEqual({ frame: "", hash });
+  expect(commandOf("read-screen", "b", "--since", hash)).toEqual({
+    name: "readScreen",
+    seat: "b",
+    sinceHash: hash,
   });
+  expect(readScreenWire({ isUnchanged: true, hash })).toStrictEqual({ unchanged: true, hash });
 });
 
 describe("--json speaks the wire's names for an outbox row", () => {
@@ -233,7 +238,7 @@ describe("--json speaks the wire's names for a status", () => {
     expect(statusWire({ ...status, screen: { hash: "9f2c" } }).screen).toEqual({ hash: "9f2c" });
   });
 
-  test("a seat's work label follows every older field, and what it runs follows that, last", () => {
+  test("a damaged declaration keeps activity evidence, with work and launch still last", () => {
     const launch = {
       argv: ["/usr/bin/claude", "--print"],
       isArgvCut: false,
@@ -241,23 +246,19 @@ describe("--json speaks the wire's names for a status", () => {
       requester: "seat:lead-a",
       startedAt: 1_795_000_000_000,
     };
-    const entries = Object.entries(statusWire({ ...status, work: "feature/staged-checks", launch }));
-    expect(entries.slice(-2)).toEqual([
+    const wire = statusWire({
+      ...status,
+      work: "feature/staged-checks",
+      launch,
+      declaration: undefined,
+      declarationSource: "damaged",
+      activity: { state: "waiting", source: "profile", observedAt: 3000, lastOutputAt: undefined },
+    });
+    expect(Object.entries(wire).slice(-2)).toEqual([
       ["work", "feature/staged-checks"],
       ["launch", launch],
     ]);
-  });
-
-  test("a declaration the daemon cannot read is a null section whose source says damaged", () => {
-    const wire = statusWire({ ...status, declaration: undefined, declarationSource: "damaged" });
     expect(wire).toMatchObject({ declaration: null, declarationSource: "damaged" });
-  });
-
-  test("activity survives JSON output with its timestamps and evidence source", () => {
-    const wire = statusWire({
-      ...status,
-      activity: { state: "waiting", source: "profile", observedAt: 3000, lastOutputAt: undefined },
-    });
     expect(wire.activity).toEqual({
       state: "waiting",
       source: "profile",

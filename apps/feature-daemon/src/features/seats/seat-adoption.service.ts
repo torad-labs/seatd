@@ -14,6 +14,7 @@ import { recordLeader } from "./seat-leader-life.service.ts";
 import { restoreSeatNames } from "./seat-names-restore.service.ts";
 import { forgetEndedPipeSeatNames } from "./seat-pipe-names.service.ts";
 import { noPressure } from "./seat-pressure.service.ts";
+import { shownArgvOf } from "./seat-shown-argv.policy.ts";
 import { listen } from "./seat-spawn-output.service.ts";
 import { readSeatTag, type SeatTag } from "./seat-tag.policy.ts";
 import { endUnowned } from "./seat-unowned-end.service.ts";
@@ -108,7 +109,7 @@ function runtimeOf(
   const { tag, episode } = found;
   return {
     launched: {
-      argv: tag.isolation?.argv ?? [tag.executable, ...tag.args],
+      shownArgv: shownArgvOf(tag.isolation?.argv ?? [tag.executable, ...tag.args], tag.launch?.session),
       startedAt: taken.terminal.spawnedAt,
     },
     process: taken.process,

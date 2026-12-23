@@ -18,7 +18,7 @@ function outputOf(chunk: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-test("a child ending mid-line flushes its trailing line to onLine and cannot join to synthetic or next lines", async () => {
+test("a child swap separates a trailing line from synthetic output and hides only registered replay replies", async () => {
   const lines: string[] = [];
   let written = "";
   const relay = createStdoutRelay(
@@ -38,7 +38,29 @@ test("a child ending mid-line flushes its trailing line to onLine and cannot joi
   expect(relay.sessionId()).toBe("trailing");
 
   await relay.attach(outputOf(encoder.encode('{"session_id":"next"}\n')));
-  expect(lines).toEqual(['{"session_id":"trailing"}', '{"session_id":"next"}']);
+  const prior = ['{"session_id":"trailing"}', '{"session_id":"next"}'];
+  expect(lines).toEqual(prior);
+  expect(relay.sessionId()).toBe("trailing");
+
+  relay.absorbResponse("seatd-pipe-replay-1");
+  relay.absorbResponse("seatd-pipe-replay-2");
+  const syntheticFirst =
+    '{"type":"control_response","response":{"subtype":"success","request_id":"seatd-pipe-replay-1","response":{}}}';
+  const syntheticReordered =
+    '{"response":{"request_id":"seatd-pipe-replay-2","subtype":"success","response":{}},"type":"control_response"}';
+  const realResponse =
+    '{"type":"control_response","response":{"subtype":"success","request_id":"desktop-real-1","response":{}}}';
+
+  async function* stream(): AsyncGenerator<Uint8Array> {
+    await Promise.resolve();
+    yield encoder.encode(`${syntheticFirst.slice(0, SPLIT_OFFSET)}`);
+    yield encoder.encode(`${syntheticFirst.slice(SPLIT_OFFSET)}\n${syntheticReordered}\n${realResponse}\n`);
+  }
+
+  await relay.attach(stream());
+  expect(written).toBe(`${prior[0]}\nX\n${prior[1]}\n${realResponse}\n`);
+  // The program did answer both: whoever tracks what it has open must see those answers, or it keeps them open.
+  expect(lines).toEqual([...prior, syntheticFirst, syntheticReordered, realResponse]);
 });
 
 test("honors async stdout backpressure and waits for all chunks to drain before attach resolves", async () => {
@@ -69,42 +91,6 @@ test("honors async stdout backpressure and waits for all chunks to drain before 
   const totalBytes = written.reduce((sum, part) => sum + part.length, 0);
   expect(totalBytes).toBe(CHUNK_COUNT * CHUNK_SIZE);
 });
-
-test("keeps registered synthetic control_response frames from Desktop in any key order, yet reads them as the program's", async () => {
-  const lines: string[] = [];
-  const written: string[] = [];
-  const relay = createStdoutRelay(
-    (bytes: Uint8Array): void => {
-      written.push(decoder.decode(bytes));
-    },
-    {
-      onLine: (line: string): void => {
-        lines.push(line);
-      },
-    },
-  );
-
-  relay.absorbResponse("seatd-pipe-replay-1");
-  relay.absorbResponse("seatd-pipe-replay-2");
-  const syntheticFirst =
-    '{"type":"control_response","response":{"subtype":"success","request_id":"seatd-pipe-replay-1","response":{}}}';
-  const syntheticReordered =
-    '{"response":{"request_id":"seatd-pipe-replay-2","subtype":"success","response":{}},"type":"control_response"}';
-  const realResponse =
-    '{"type":"control_response","response":{"subtype":"success","request_id":"desktop-real-1","response":{}}}';
-
-  async function* stream(): AsyncGenerator<Uint8Array> {
-    await Promise.resolve();
-    yield encoder.encode(`${syntheticFirst.slice(0, SPLIT_OFFSET)}`);
-    yield encoder.encode(`${syntheticFirst.slice(SPLIT_OFFSET)}\n${syntheticReordered}\n${realResponse}\n`);
-  }
-
-  await relay.attach(stream());
-  expect(written.join("")).toBe(`${realResponse}\n`);
-  // The program did answer both: whoever tracks what it has open must see those answers, or it keeps them open.
-  expect(lines).toEqual([syntheticFirst, syntheticReordered, realResponse]);
-});
-
 /** The program's output as a pipe hands it over: in pieces of `size` bytes, whatever line they fall in. */
 function piecesOf(bytes: Uint8Array, size: number): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({

@@ -27,130 +27,69 @@ const lookup = createExecutableLookup();
 const DATA_MODE = 0o644;
 const EXECUTABLE_MODE = 0o755;
 
-describe("executable lookup, files and directories", () => {
-  test("PATH lookup distinguishes runnable regular files, including through symlinks", () => {
-    withTempDirectory((directory) => {
-      const file = join(directory, "tool");
-      const link = join(directory, "alias");
-      writeFileSync(file, "#!/bin/sh\n");
-      chmodSync(file, DATA_MODE);
-      symlinkSync(file, link);
-      expect(lookup.isExecutableFile?.(absolute(file))).toBe(false);
-      expect(lookup.isExecutableFile?.(absolute(link))).toBe(false);
-      chmodSync(file, EXECUTABLE_MODE);
-      expect(lookup.isExecutableFile?.(absolute(file))).toBe(true);
-      expect(lookup.isExecutableFile?.(absolute(link))).toBe(true);
-      expect(lookup.isExecutableFile?.(absolute(directory))).toBe(false);
-      expect(lookup.isExecutableFile?.(absolute(join(directory, "missing")))).toBe(false);
-    });
-  });
+/** Classification follows the target, including when it changes after the link was made. */
+function facts(path: AbsolutePath): {
+  isFile: boolean;
+  isDirectory: boolean;
+  isExecutable: boolean | undefined;
+  real: string | undefined;
+} {
+  return {
+    isFile: lookup.isRegularFile(path),
+    isDirectory: lookup.isDirectory(path),
+    isExecutable: lookup.isExecutableFile?.(path),
+    real: lookup.realPathOf(path),
+  };
+}
 
-  test("a regular file is a file and not a directory", () => {
-    withTempDirectory((directory) => {
-      const file = join(directory, "claude");
-      writeFileSync(file, "#!/bin/sh\n");
-      expect(lookup.isRegularFile(absolute(file))).toBe(true);
-      expect(lookup.isDirectory(absolute(file))).toBe(false);
-    });
-  });
+const missing = { isFile: false, isDirectory: false, isExecutable: false, real: undefined } as const;
 
-  test("a directory is a directory and not a file", () => {
+describe("executable lookup", () => {
+  test("a path and its chain of aliases track creation, chmod, and replacement by a directory", () => {
     withTempDirectory((directory) => {
-      expect(lookup.isDirectory(absolute(directory))).toBe(true);
-      expect(lookup.isRegularFile(absolute(directory))).toBe(false);
-    });
-  });
+      const target = absolute(join(directory, "tool"));
+      const link = absolute(join(directory, "alias"));
+      const outer = absolute(join(directory, "outer"));
+      symlinkSync(target, link);
+      symlinkSync(link, outer);
+      expect(facts(target)).toEqual(missing);
+      expect(facts(link)).toEqual(missing);
 
-  test("a missing path is neither", () => {
-    withTempDirectory((directory) => {
-      const missing = absolute(join(directory, "absent"));
-      expect(lookup.isRegularFile(missing)).toBe(false);
-      expect(lookup.isDirectory(missing)).toBe(false);
-    });
-  });
-
-  test("a device is not a regular file", () => {
-    expect(lookup.isRegularFile(absolute("/dev/null"))).toBe(false);
-  });
-
-  test("a path through a file is neither a file nor a directory", () => {
-    withTempDirectory((directory) => {
-      const file = join(directory, "plain");
-      writeFileSync(file, "x");
-      const through = absolute(join(file, "inside"));
-      expect(lookup.isRegularFile(through)).toBe(false);
-      expect(lookup.isDirectory(through)).toBe(false);
-    });
-  });
-});
-
-describe("executable lookup, symlinks", () => {
-  test("a symlink to a file counts as that file", () => {
-    withTempDirectory((directory) => {
-      const target = join(directory, "claude-2.1.0");
-      const link = join(directory, "claude");
       writeFileSync(target, "#!/bin/sh\n");
-      symlinkSync(target, link);
-      expect(lookup.isRegularFile(absolute(link))).toBe(true);
-    });
-  });
+      chmodSync(target, DATA_MODE);
+      const real = realpathSync(target);
+      expect(facts(target)).toEqual({ isFile: true, isDirectory: false, isExecutable: false, real });
+      expect(facts(link)).toEqual(facts(target));
+      expect(facts(absolute(join(target, "inside")))).toEqual(missing);
 
-  test("a symlink to a directory counts as that directory", () => {
-    withTempDirectory((directory) => {
-      const target = join(directory, "versions");
-      const link = join(directory, "current");
+      chmodSync(target, EXECUTABLE_MODE);
+      expect(facts(target).isExecutable).toBe(true);
+      expect(facts(link)).toEqual(facts(target));
+      expect(facts(outer)).toEqual(facts(target));
+
+      rmSync(target);
       mkdirSync(target);
-      symlinkSync(target, link);
-      expect(lookup.isDirectory(absolute(link))).toBe(true);
+      expect(facts(target)).toEqual({ isFile: false, isDirectory: true, isExecutable: false, real });
+      expect(facts(link)).toEqual(facts(target));
+      expect(facts(outer)).toEqual(facts(target));
     });
   });
 
-  test("a dangling symlink is not a file", () => {
-    withTempDirectory((directory) => {
-      const link = join(directory, "dangling");
-      symlinkSync(join(directory, "nowhere"), link);
-      expect(lookup.isRegularFile(absolute(link))).toBe(false);
-    });
-  });
-});
-
-describe("executable lookup, real paths and loops", () => {
-  test("a real path follows every link to the file at the end, and a plain file is its own", () => {
-    withTempDirectory((directory) => {
-      const shell = join(directory, "shells", "bash");
-      mkdirSync(join(directory, "shells"));
-      writeFileSync(shell, "#!/bin/sh\n");
-      const middle = join(directory, "sh");
-      const alias = join(directory, "Bash");
-      symlinkSync(shell, middle);
-      symlinkSync(middle, alias);
-      const real = realpathSync(shell);
-      expect<string | undefined>(lookup.realPathOf(absolute(alias))).toBe(real);
-      expect<string | undefined>(lookup.realPathOf(absolute(shell))).toBe(real);
+  test("a device is not a regular executable", () => {
+    expect(facts(absolute("/dev/null"))).toMatchObject({
+      isFile: false,
+      isDirectory: false,
+      isExecutable: false,
     });
   });
 
-  test("a dangling symlink or a loop has no real path", () => {
+  test("a symlink loop has neither a usable target nor a real path", () => {
     withTempDirectory((directory) => {
-      const dangling = join(directory, "dangling");
-      symlinkSync(join(directory, "nowhere"), dangling);
-      const first = join(directory, "first");
-      const second = join(directory, "second");
+      const first = absolute(join(directory, "first"));
+      const second = absolute(join(directory, "second"));
       symlinkSync(second, first);
       symlinkSync(first, second);
-      expect(lookup.realPathOf(absolute(dangling))).toBeUndefined();
-      expect(lookup.realPathOf(absolute(first))).toBeUndefined();
-    });
-  });
-
-  test("a symlink loop answers without throwing", () => {
-    withTempDirectory((directory) => {
-      const first = join(directory, "first");
-      const second = join(directory, "second");
-      symlinkSync(second, first);
-      symlinkSync(first, second);
-      expect(lookup.isRegularFile(absolute(first))).toBe(false);
-      expect(lookup.isDirectory(absolute(first))).toBe(false);
+      expect(facts(first)).toEqual(missing);
     });
   });
 });

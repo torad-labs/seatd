@@ -7,7 +7,7 @@ import type { TurnOutcome } from "./codex-running-turn.policy.ts";
  * What Desktop is told when a Codex turn ends, for each status Codex can give a turn. The statuses are codex-cli
  * 0.170.0's `TurnStatus` (`codex app-server generate-ts`, v2/TurnStatus.ts): `completed`, `interrupted`, `failed` and
  * `inProgress`. The rows must name every one (`namingEvery`), and a status outside them has its own answer, which is
- * never a success. `isSuccess` is whether the turn did what it was given; a silent handoff counts as delivered only then.
+ * never a success. `isSuccess` is whether the turn did what it was given; an interrupted turn is not a success.
  */
 
 const TURN_STATUSES = ["completed", "interrupted", "failed", "inProgress"] as const;

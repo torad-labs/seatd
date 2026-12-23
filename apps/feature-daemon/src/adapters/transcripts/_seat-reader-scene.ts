@@ -8,7 +8,7 @@ import {
   scriptedSeatReaders,
 } from "./_scripted-seat-readers.ts";
 import { createSeatReader } from "./seat-reader.adapter.ts";
-import type { SeatReader, TranscriptAsk } from "./seat-reader.types.ts";
+import type { SeatReader, SeatTable, TranscriptAsk } from "./seat-reader.types.ts";
 
 /*
  * The daemon's seat reader as its tests drive it (seat-reader.adapter.test.ts): the daemon's own code over a clock the
@@ -18,6 +18,7 @@ import type { SeatReader, TranscriptAsk } from "./seat-reader.types.ts";
  */
 
 const FAST_PID = 4001;
+const SLOW_PID = 4002;
 /** How long the clock moves between one look at the readers and the next while the test waits for an event. */
 const STEP_MS = 50;
 const WARNING_MESSAGE = "a seat's files did not answer the seat reader in time; it is not read for a while";
@@ -44,6 +45,10 @@ interface Scene {
   askFast(): Promise<unknown>;
   /** Reads the slow seat's transcript. */
   askSlow(): Promise<unknown>;
+  /** A transcript that can be handed to another reader while the slow seat's file is blocked. */
+  askFastTranscript(): Promise<unknown>;
+  /** A process query for the same seat as the slow transcript. */
+  askSlowProcesses(): Promise<unknown>;
   /** Lets the daemon's side do what is due now: orders go to readers, readers start. */
   settle(): void;
   /** Moves the clock on, a little at a time, until `done`; says how long that took, and fails past `limitMs`. */
@@ -109,6 +114,12 @@ function daemonClockOf(clock: ManualClock): { readonly clock: Clock; stall(ms: n
   };
 }
 
+/** A table with an empty row for each seat asked about, and nothing else. */
+function tableOf(asked: readonly SeatName[]): SeatTable {
+  const row = { declaration: undefined, launchEnv: undefined, process: undefined, binding: undefined };
+  return { seats: Object.fromEntries(asked.map((seat) => [seat, row])), seatProcesses: [], layouts: {} };
+}
+
 function sceneOf(): Scene {
   const clock = createManualClock();
   const logger = createMemoryLogger();
@@ -119,7 +130,7 @@ function sceneOf(): Scene {
     clock: daemon.clock,
     homeDir: "/home/seat",
     logger,
-    tableOf: () => ({ seats: {}, seatProcesses: [], layouts: {} }),
+    tableOf,
     recordRunningSession: (): void => undefined,
   });
   const alive = (): readonly ScriptedReader[] => readers.started.filter((each) => !each.isKilled());
@@ -135,6 +146,8 @@ function sceneOf(): Scene {
     reader,
     askFast: () => reader.processes(FAST, { owner: { pid: FAST_PID }, isFresh: false }),
     askSlow: () => reader.transcript(SLOW, SLOW_ASK),
+    askFastTranscript: () => reader.transcript(FAST, { hasAssistant: false }),
+    askSlowProcesses: () => reader.processes(SLOW, { owner: { pid: SLOW_PID }, isFresh: true }),
     settle,
     advanceUntil: (done: () => boolean, limitMs: number): number => advanceUntil(clock, { done, limitMs }),
     readerOn,

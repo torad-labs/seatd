@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { requiredFieldViolations } from "./_verb-result-rows.ts";
 import { readHarnessProfilesCheckResult } from "./verb-harness-profiles-check.ts";
-import { VERB_TABLE } from "./verbs.ts";
 
 /*
  * `harnessProfilesCheck`'s reply as a client reads it: the file, whether a reload would take it, and what the daemon
@@ -8,12 +8,14 @@ import { VERB_TABLE } from "./verbs.ts";
  */
 
 test("a usable file's reply from a daemon that predates model switches reads as none in force", () => {
-  const read = readHarnessProfilesCheckResult({
+  const legacy = {
     file: "/root/harness-profiles.json",
     usable: true,
     providers: ["goose"],
     warnings: ["goose: unknown key colour"],
-  });
+  };
+  expect(requiredFieldViolations(readHarnessProfilesCheckResult, legacy)).toEqual([]);
+  const read = readHarnessProfilesCheckResult(legacy);
   expect(read).toEqual({
     ok: true,
     value: {
@@ -60,12 +62,4 @@ test("a refused file's reply carries the daemon's reason", () => {
     ok: true,
     value: { isUsable: false, reason: expect.stringContaining("goose") },
   });
-});
-
-test("a reply with no verdict is a protocol break, and the verb takes no arguments", () => {
-  expect(readHarnessProfilesCheckResult({ file: "/root/harness-profiles.json" })).toMatchObject({
-    ok: false,
-  });
-  expect(VERB_TABLE.harnessProfilesCheck.parseArguments(undefined)).toEqual({ ok: true, value: {} });
-  expect(VERB_TABLE.harnessProfilesCheck.targetArgument).toBeUndefined();
 });

@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import type { PipeEvent } from "@seatd/protocol/pipe-events";
+import { launchJournal } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
+import { boundIdentity } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { pipeHost } from "../composition/platform.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { hostDeps } from "./_pipe-host.ts";
 import { CALLER_ENV, GROUP, SCOPE, SEAT, SEAT_TOKEN, until } from "./_pipe-scene.ts";
@@ -48,7 +51,7 @@ async function createSwitchFixture(): Promise<SwitchFixture> {
   const folder = `${await realPathOf("/tmp")}/pipe-rej-sw-${crypto.randomUUID()}`;
   const eventsDir = `${folder}/events`;
   const stopFile = `${folder}/stop-rollback`;
-  runShell('mkdir -p "$1"', folder);
+  runShell('mkdir -m 700 "$1"', folder);
   const wrapper = await writeScript(`${folder}/wrap.sh`, 'shift\nshift\nexec "$@"');
   const plain = await writeScript(
     `${folder}/plain.sh`,
@@ -88,7 +91,11 @@ async function decodeAll(first: Uint8Array, stream: ReadableStream<Uint8Array>):
     .map((line) => JSON.parse(line));
 }
 
-function makeRunDeps(cwd: string): {
+function makeRunDeps(
+  cwd: string,
+  shouldReject = true,
+): {
+  readonly seen: ReturnType<typeof asDesktop>["seen"];
   readonly host: ReturnType<typeof hostDeps>["host"];
   readonly seenPids: number[];
   readonly runDeps: ReturnType<typeof hostDeps>["deps"];
@@ -98,6 +105,7 @@ function makeRunDeps(cwd: string): {
   const seenPids: number[] = [];
   const scopedDeps = {
     ...deps,
+    pathLease: pipeHost().pathLease,
     cwd,
     resolve: (command: string): string | undefined => command,
     membershipOf: (_scope: string, pid: number): "inside" | "outside" => {
@@ -105,14 +113,14 @@ function makeRunDeps(cwd: string): {
         seenPids.push(pid);
       }
       // Only the second spawn (the bad translator) fails to enter the scope.
-      if (seenPids.indexOf(pid) === 1) {
+      if (shouldReject && seenPids.indexOf(pid) === 1) {
         return "outside";
       }
       return "inside";
     },
   };
   const desktop = asDesktop(scopedDeps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
-  return { host, seenPids, runDeps: desktop.deps };
+  return { host, seenPids, runDeps: desktop.deps, seen: desktop.seen };
 }
 
 async function stopAndClean(
@@ -132,6 +140,51 @@ async function stopAndClean(
   fixture.daemon.end();
   runShell('rm -rf "$1"', fixture.folder);
 }
+
+test("failed owner publication at acceptance ends the session and settles queued input", async () => {
+  const fixture = await createSwitchFixture();
+  const { host, seenPids, runDeps, seen } = makeRunDeps(fixture.folder, false);
+  const success = '{"type":"control_response","response":{"subtype":"success","request_id":"r1"}}';
+  await writeScript(
+    `${fixture.folder}/bad.sh`,
+    // A clean EOF can win the race with SIGTERM. Force that outcome so the
+    // launcher's failed ownership handoff cannot hide behind a signal exit.
+    `trap '' TERM\nread -r init\nread -r switch\nprintf '%s\\n' '${success}'\nexec /bin/cat`,
+  );
+  const argv = [
+    "--stream-v2",
+    fixture.eventsDir,
+    "--root",
+    fixture.daemon.root,
+    "--name",
+    SEAT,
+    "--group",
+    GROUP,
+    "--",
+    fixture.plain,
+    ...PLAIN_ARGS,
+  ];
+  const running = runPipe(argv, runDeps);
+  try {
+    await until(() => fixture.daemon.reports().length === 1 && seenPids.length === 1, "first child started");
+    runShell('mv "$1/owner.token" "$1/previous" && mkdir "$1/owner.token"', fixture.eventsDir);
+    const queued = '{"type":"user","uuid":"held","message":{"role":"user","content":"pending"}}';
+    host.send(`${INITIALIZE}\n${SET_TRANSLATOR}\n${queued}\n`);
+    await until(
+      () => seen().some((line) => line.includes('"user_message_uuid":"held"')),
+      "held input settled",
+    );
+    expect(await running).not.toBe(0);
+    expect(launchJournal(fixture.eventsDir).load()?.value.status).toBe("exited");
+    expect(boundIdentity(fixture.eventsDir)).toMatchObject({ child: SECOND_CHILD, driverGeneration: 1 });
+    expect(seen().filter((line) => line.includes('"user_message_uuid":"held"'))).toEqual([
+      expect.stringContaining('"is_error":true'),
+    ]);
+    expect(seenPids).toHaveLength(SECOND_CHILD);
+  } finally {
+    await stopAndClean(fixture, { subscriber: undefined, running, seenPids });
+  }
+});
 
 test("a replacement rejected before entering its scope marks its unread stdout incomplete and rolls back", async () => {
   const fixture = await createSwitchFixture();

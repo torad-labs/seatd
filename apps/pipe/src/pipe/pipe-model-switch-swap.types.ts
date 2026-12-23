@@ -15,6 +15,15 @@ import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
  * (`pipe-model-switch-clear.service.ts`).
  */
 
+/** A program to start in the seat's place. */
+interface ChildStart {
+  readonly argv: readonly string[];
+  readonly label: string;
+  readonly targetSwitch: PipeModelSwitch | undefined;
+  /** The conversation the program is begun in place of, at a clear: an ACP translator is told of it. */
+  readonly succeeds?: string | undefined;
+}
+
 interface ChildStartedOptions extends AttachChildOptions {
   readonly isNative: boolean;
 }
@@ -44,6 +53,7 @@ type SwitchOpenTurn = Pick<
   | "isTurnOpen"
   | "hasTurnStarted"
   | "hasQueuedMessages"
+  | "onceRead"
   | "waitUntilIdle"
   | "payOwed"
   | "untilOutputRead"
@@ -84,7 +94,8 @@ interface SwitchState {
   readonly wrapper: readonly string[];
   readonly env: Record<string, string>;
   readonly initial: InitialProgram;
-  readonly switches: readonly PipeModelSwitch[];
+  switches: readonly PipeModelSwitch[];
+  refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
   readonly isStdoutRelayed: boolean;
   readonly isStartedOnTranslator: boolean;
   readonly finished: PromiseWithResolvers<ChildExit>;
@@ -127,7 +138,6 @@ interface SwapRequest {
   /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
   readonly freshSessionId?: string | undefined;
   readonly openingLines?: OpeningLines | undefined;
-  cancelScopeOf(argv: readonly string[]): string | undefined;
   watch(child: PipeChild): void;
   /** The replacement became the program the seat runs: the swap happened, whatever fails after. */
   onTakenOver?(): void;
@@ -142,6 +152,7 @@ interface PreviousProgram {
 
 export type {
   AnswerWait,
+  ChildStart,
   ChildStartedOptions,
   OpeningLines,
   PreviousProgram,

@@ -1,7 +1,7 @@
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { JsonRecord, SubagentWatcher, SubagentWatchPort, TranscriptStore } from "./acp.types.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
-import type { TurnOutput } from "./acp-interaction.types.ts";
+import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary, TrackedTaskMeta } from "./acp-task.types.ts";
 import type { LaunchBindings, LifecycleLedger, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
@@ -46,7 +46,7 @@ interface TurnDrawerDeps {
   readonly turnTimer?: PipeTimer | undefined;
   writeLine(line: JsonRecord): void;
   readonly log?: ((line: string) => void) | undefined;
-  /** What a drawn turn drew: its text, and each tool call, before which its text was progress, not its reply. */
+  /** What was drawn, as the session's interaction trace is told it. */
   readonly onTurnOutput?: ((output: TurnOutput) => void) | undefined;
 }
 
@@ -99,9 +99,15 @@ interface DrawerState {
   isCompactingShown: boolean;
   currentModel: string;
   messageId: string | undefined;
+  /** The id the open message's lines have in the transcript: `messageId`, or its own after a compaction seen late. */
+  writtenMessageId: string | undefined;
   blockIndex: number;
   openBlock: OpenBlock | undefined;
   messageBlocks: JsonRecord[];
+  /** How many of the open message's blocks the transcript holds. */
+  writtenBlocks: number;
+  /** The open message's last line in the transcript, once it has one. */
+  messageLineUuid: string | undefined;
   lastThinkingBeatAt: number;
 }
 

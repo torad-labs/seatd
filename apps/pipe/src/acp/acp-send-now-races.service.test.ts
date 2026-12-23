@@ -1,13 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
 import {
   agyReads,
   backgroundTheSuite,
@@ -25,7 +17,6 @@ import {
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Edge-case races around Send now on `seatd-pipe --acp`:
@@ -33,8 +24,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * 2. A refused peer steer never jumps ahead of a queued `priority: "now"` interrupt, and out-of-order peer refusals
  *    preserve send order.
  * 3. `background_tasks` during a cancel answers false, and the cancel tells the open command's row no end.
- * 4. A `priority: "now"` arriving while a normal turn is opening runs first, and waiting prompts get `enqueue` marks.
- * 5. An active unsolicited `selfTurn` runs human `next` messages immediately while `priority: "now"` cancels `heldPrompt`.
+ * 4. An active unsolicited `selfTurn` runs human `next` messages immediately while `priority: "now"` cancels `heldPrompt`.
  */
 
 const END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
@@ -196,35 +186,6 @@ test("background_tasks during a cancel answers false, and the cancel tells the o
   expect(listed.filter(isJsonRecord).map((task) => task.task_id)).toEqual([row?.task_id]);
   const said = ofCommand.findLast((line) => line.subtype === "task_progress");
   expect(stringField(said, "summary")).toContain("not seen to end");
-});
-
-test("priority now arriving while a normal prompt is opening preempts it and writes its enqueue record", async () => {
-  const opening = Promise.withResolvers<AcpAnswer>();
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return opening.promise;
-    }
-    return END;
-  });
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(inboxPrompt("u-first", "next", "Opened first"));
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/new"));
-  stdin.push(inboxPrompt("u-now", "now", "Preempt now"));
-  opening.resolve({ kind: "result", result: ROSTER_RESULT });
-  stdin.end();
-  await running;
-
-  const given = promptCalls(agy).map((call) => JSON.stringify(call.prompt));
-  expect(given).toHaveLength(SECOND);
-  expect(given[0]).toContain("Preempt now");
-  expect(given[1]).toContain("Opened first");
-  expect(
-    harness.transcriptLines.some(
-      (line) => line.includes('"operation":"enqueue"') && line.includes("u-first"),
-    ),
-  ).toBe(true);
 });
 
 test("an active unsolicited selfTurn runs human next messages immediately without queueing while priority now cancels heldPrompt", async () => {

@@ -3,29 +3,24 @@ import type { ConfigEvent } from "./_acp-model-config-event.ts";
 import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { isWorkNoticeUpdate } from "./acp-notifications.policy.ts";
+import type { PressQueue } from "./acp-send-now.types.ts";
 import { isStoppedResult } from "./acp-stop-reason.policy.ts";
 import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
 
-/*
- * What happened in one session-model run, in the order it happened: what Desktop sent, every line the translator
- * wrote Desktop, every prompt each launch of `agy` was given and how it ended, what `agy` asked and said and how the
- * translator answered it. The invariants are checked over this log alone, so a hand-built log tests the checker
- * without the translator.
- */
-
+/** Invariants read only this ordered edge trace, so synthetic traces can challenge the checker. */
 /** How `agy` ended a prompt: done, stopped as cancelled, refused, or by its connection ending. */
 type PromptEnding = "done" | "cancelled" | "refused" | "ended";
 
 type TraceEvent =
-  /**
-   * Desktop sent a control request; `servedAt`, for a change the session serves from its place in the queue, is how
-   * many events the trace held when it began serving it, as the session's log says (`SERVED_LOG`).
-   */
-  | { readonly kind: "control"; readonly id: string; readonly request: JsonRecord; servedAt?: number }
-  /**
-   * Desktop sent a message, which a prompt carries as the text `message <uuid>`, at its default priority or "later",
-   * which waits for the running turn's end.
-   */
+  /** servedAt is the event count at service; atPress records queue ownership before a Send now. */
+  | {
+      readonly kind: "control";
+      readonly id: string;
+      readonly request: JsonRecord;
+      servedAt?: number;
+      atPress?: PressQueue;
+    }
+  /** A message sent at its default priority or deferred until the running turn ends. */
   | { readonly kind: "user"; readonly uuid: string; readonly priority?: "later" | undefined }
   /** Desktop answered a question card. */
   | { readonly kind: "card_answer"; readonly id: string }
@@ -96,6 +91,8 @@ type TraceEvent =
   | { readonly kind: "hooks"; readonly uuid: string; readonly isDeciding: boolean }
   /** The translator sent launch `launch` of `agy` a `session/cancel` while it ran a prompt. */
   | { readonly kind: "cancel"; readonly launch: number }
+  /** The translator sent it one while it ran no prompt, its last answer perhaps not read yet: it stops nothing. */
+  | { readonly kind: "cancel_idle"; readonly launch: number }
   /** The session tried to start `agy`, and it could not start. */
   | { readonly kind: "start_failed" }
   /** The session's promise settled; `failure` when it rejected. */
@@ -307,17 +304,6 @@ function isOwnRead(
   );
 }
 
-/** The last prompt that carried each Desktop message, over the whole run. */
-function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
-  const last = new Map<string, number>();
-  for (const event of trace) {
-    if (event.kind === "prompt" && event.message !== undefined) {
-      last.set(event.message, event.prompt);
-    }
-  }
-  return last;
-}
-
 export type { PromptEnding, Trace, TraceEvent };
 export {
   answeredIdOf,
@@ -330,7 +316,6 @@ export {
   framesOf,
   isAgentWorkFrame,
   isOwnRead,
-  lastPromptsOf,
   messageText,
   promptMessagesOf,
   resultOf,

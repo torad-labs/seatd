@@ -2,6 +2,7 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_SUMMARIES } from "./done-help.policy.ts";
 import { SIGNAL_NOTE, SIGNAL_SUMMARY } from "./signal-help.policy.ts";
+import { SUBSCRIBE_NOTE } from "./subscribe-help.policy.ts";
 import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
 import { WAIT_NOTE } from "./wait-help.policy.ts";
 
@@ -17,13 +18,10 @@ const PROGRAM_TAGLINE = "run programs in named terminals";
 
 /** The sibling binaries and the holder then daemon start order, on one line of the top-level page. */
 const SIBLINGS_LINE =
-  "Binaries: seatd-holder, then seatd-daemon, serve; seat, seatd-attach, seatd-send, seatd-pipe connect.";
+  "Binaries: seatd-holder, then seatd-daemon; seat, seatd-attach, seatd-send, seatd-pipe, seatd-workflows.";
 
-/** The last two lines of the top-level page. */
-const HELP_FOOTER_LINES: readonly string[] = [
-  "Run 'seatd help <command>' for flags and examples.",
-  "Learn more: docs/architecture.md",
-];
+/** The last line of the top-level page. */
+const HELP_FOOTER = "Run 'seatd help <command>' for flags and examples. See docs/architecture.md";
 
 /** The programs beside `seatd` itself, and what each one is for. */
 const SIBLING_BINARIES: readonly (readonly [name: string, role: string])[] = [
@@ -31,6 +29,7 @@ const SIBLING_BINARIES: readonly (readonly [name: string, role: string])[] = [
   ["seatd-attach", "attach-only client for one seat"],
   ["seatd-send", "send text to a seat"],
   ["seatd-pipe", "run a program as a pipe seat"],
+  ["seatd-workflows", "coordinate workflow runs beside the daemon"],
   ["seatd-daemon", "the daemon that runs the seats"],
   ["seatd-holder", "holds the seats' terminals across daemon restarts; start it before the daemon"],
 ];
@@ -64,8 +63,8 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   top: "live view of all seats",
   attach: "attach to a seat's terminal",
   sendMessage: "queue a message for a seat",
-  deliveryStatus: "where a queued message stands",
-  status: "what the daemon sees of a seat",
+  deliveryStatus: "track a queued message",
+  status: "show seat status",
   seatInfo: "a seat's process and viewers",
   seatProcessCheck: "check a PID belongs to a seat",
   readStyledScreen: "a seat's screen with styles",
@@ -76,8 +75,8 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   resolve: "find the seat running a session",
   readScreen: "print a seat's current screen",
   capture: "print scrollback and screen text",
-  subscribe: "print a seat's events as they come",
-  wait: "block until a seat is idle or done, or a slot opens",
+  subscribe: "stream seat or memory events",
+  wait: "wait for idle, exit or a free slot",
   sendKey: "type one key, then Enter",
   sendKeys: "type keys in order",
   type: "type raw text into a seat",
@@ -93,6 +92,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   doctor: "check root, token and daemon",
   version: "print version and daemon protocol",
   upgrade: "install a newer published release",
+  workflow: "build and run workflows",
   workspace: "saved windows and panes",
   inbox: "turn-safe seat messaging",
 };
@@ -138,6 +138,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",
+  subscribe: SUBSCRIBE_NOTE,
   wait: WAIT_NOTE,
   waitFor: "wait-for waits on a channel another caller signals. To wait for a seat to go idle, use wait.",
   sendKey: "send-key types one key and then Enter. For keys with nothing after them, use send-keys.",
@@ -195,7 +196,7 @@ export type { StdoutKind };
 export {
   COMMAND_NOTES,
   groupOf,
-  HELP_FOOTER_LINES,
+  HELP_FOOTER,
   PROGRAM_TAGLINE,
   SHORT_SUMMARIES,
   SIBLING_BINARIES,

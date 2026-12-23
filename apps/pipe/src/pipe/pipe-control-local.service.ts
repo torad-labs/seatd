@@ -25,7 +25,7 @@ const PIPE_SET_MODEL_TIMEOUT_MS = 30_000;
 interface LocalSwitchPorts {
   readonly relay?: Pick<Relay, "insertControl" | "isOpen" | "hasFirstLine"> | undefined;
   readonly stdout?: Pick<StdoutRelay, "absorbResponse"> | undefined;
-  readonly openTurn?: Pick<OpenTurnWatch, "isTurnOpen" | "waitUntilIdle"> | undefined;
+  readonly openTurn?: Pick<OpenTurnWatch, "isTurnOpen" | "waitUntilIdle" | "hasQueuedMessages"> | undefined;
 }
 
 interface LocalSwitchState {

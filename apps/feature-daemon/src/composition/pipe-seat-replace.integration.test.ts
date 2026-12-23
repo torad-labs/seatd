@@ -233,22 +233,17 @@ test("registering the same pid again clears an unfinished replacement", async ()
   world.clock.advance(PIPE_HOLD_MS);
 });
 
-test("a token that is not the seat's cannot replace its program", async () => {
-  const world = createSeatWorld({ isCapping: true });
-  await started(world);
+test("only the seat token can replace the process; re-registration retains the run with the new pid", async () => {
+  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
+  const seat = await started(world);
+  const before = sessionResolveSeatsOf({ seats: world.seats, sessions: undefined }).live()[0]?.run;
+  expect(before).toBe(episodeStartOf(world, seat.spawned));
   const refused = world.seats.pipes.report(SEAT, {
     token: "0".repeat(TOKEN_HEX_LENGTH),
     event: { kind: "replaced", pid: REPLACED_PID },
   });
   expect(refused.ok).toBe(false);
   expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
-});
-
-test("a replaced pipe seat has the same exposed run after re-registration", async () => {
-  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
-  const seat = await started(world);
-  const before = sessionResolveSeatsOf({ seats: world.seats, sessions: undefined }).live()[0]?.run;
-  expect(before).toBe(episodeStartOf(world, seat.spawned));
   world.pids.run(REPLACED_PID);
   world.scopes.takeLeader(seat.scope);
   expect(world.seats.pipes.report(SEAT, { token: seat.plan.token, event: { kind: "replacing" } }).ok).toBe(

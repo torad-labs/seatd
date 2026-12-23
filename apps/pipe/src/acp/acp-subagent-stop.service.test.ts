@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -17,7 +18,6 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 
 /*
@@ -109,7 +109,7 @@ async function earlyStop(spawn = { isAnswered: true }, watchPort?: SubagentWatch
     subagentWatch: watchPort ?? subWatch.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS }, stdin.iterable);
+  const running = runAgyDesktop({ ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS }, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Spawn it" } });
   await waitUntil(() => harness.emitted.some((line) => line.subtype === "task_started"));
   const rowId = taskRowId(harness.emitted, "sub-early");

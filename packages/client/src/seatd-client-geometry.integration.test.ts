@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { encodeFrame } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import { connectTo, type FakeDaemon, startFakeDaemon, withHello } from "./_fake-daemon.ts";
+import { connectTo, startFakeDaemon, withHello } from "./_fake-daemon.ts";
 
 const SEAT = "builder-a";
 const GENERATION = 7;
@@ -27,20 +27,26 @@ function coalesced(frames: readonly JsonValue[]): Uint8Array {
   return joined;
 }
 
-test("local viewport generations follow accepted resize replies in decode order, without wire fields", async () => {
+test("only accepted resizes advance the local viewport; refused and malformed replies preserve it", async () => {
   const requests: JsonObject[] = [];
-  let daemon: FakeDaemon;
-  daemon = startFakeDaemon(
+  const replies: JsonValue[] = [
+    { ok: true, result: { viewport: true, ...GRID } },
+    { ok: true, result: { viewport: true, ...GRID } },
+    { ok: false, error: "UNKNOWN_SEAT", reason: "resize refused" },
+    { ok: true, result: { viewport: true, cols: "invalid", rows: GRID.rows } },
+  ];
+  const daemon = startFakeDaemon(
     withHello((frame) => {
       requests.push(frame);
-      daemon.sendBytes(
-        coalesced([
-          OLD,
-          { ok: true, result: { viewport: true, ...GRID } },
-          FRESH,
-          { ...FRESH, seat: "other-seat" },
-        ]),
-      );
+      const reply = replies.shift();
+      if (reply === undefined) {
+        throw new Error("unexpected resize");
+      }
+      if (requests.length === 1) {
+        daemon.sendBytes(coalesced([OLD, reply, FRESH, { ...FRESH, seat: "other-seat" }]));
+        return;
+      }
+      daemon.sendBytes(coalesced([reply, FRESH]));
     }),
   );
   const client = await connectTo(daemon);
@@ -59,36 +65,17 @@ test("local viewport generations follow accepted resize replies in decode order,
     });
     expect(requests).toEqual([{ verb: "resize", args: { seat: SEAT, ...GRID, viewport: true } }]);
     expect((await events.next()).value).toEqual({ kind: "output", seat: "other-seat", chunk: "fresh paint" });
-  } finally {
-    client.close();
-    daemon.stop();
-  }
-});
-
-test("refused and malformed resize replies cannot claim later paints for an unaccepted local grid", async () => {
-  let attempt = 0;
-  const replies: JsonValue[] = [
-    { ok: true, result: { viewport: true, ...GRID } },
-    { ok: false, error: "UNKNOWN_SEAT", reason: "resize refused" },
-    { ok: true, result: { viewport: true, cols: "invalid", rows: GRID.rows } },
-  ];
-  const daemon = startFakeDaemon(
-    withHello((_frame, send) => {
-      send(replies[attempt] ?? { ok: false, error: "MALFORMED", reason: "unexpected resize" });
-      attempt += 1;
-      send(FRESH);
-    }),
-  );
-  const client = await connectTo(daemon);
-  try {
-    const events = client.events();
-    expect((await client.resize({ seat: SEAT, ...GRID, localViewportGeneration: GENERATION })).ok).toBe(true);
-    expect((await events.next()).value?.localViewport).toEqual({ generation: GENERATION, ...GRID });
-    for (const generation of [NEXT_GENERATION, NEXT_GENERATION + 1]) {
-      expect((await client.resize({ seat: SEAT, ...GRID, localViewportGeneration: generation })).ok).toBe(
-        false,
-      );
-      expect((await events.next()).value?.localViewport).toEqual({ generation: GENERATION, ...GRID });
+    expect((await client.resize({ seat: SEAT, ...GRID, localViewportGeneration: NEXT_GENERATION })).ok).toBe(
+      true,
+    );
+    expect((await events.next()).value?.localViewport).toEqual({ generation: NEXT_GENERATION, ...GRID });
+    for (const [offset, kind] of ["refused", "protocol"].entries()) {
+      const localViewportGeneration = NEXT_GENERATION + 1 + offset;
+      expect(await client.resize({ seat: SEAT, ...GRID, localViewportGeneration })).toMatchObject({
+        ok: false,
+        error: { kind },
+      });
+      expect((await events.next()).value?.localViewport).toEqual({ generation: NEXT_GENERATION, ...GRID });
     }
   } finally {
     client.close();

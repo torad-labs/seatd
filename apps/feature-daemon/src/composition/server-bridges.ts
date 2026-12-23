@@ -1,3 +1,4 @@
+import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { AccessService } from "#features/access/access.service.ts";
 import type { ActivityHistoryService } from "#features/activity-history/activity-history.service.ts";
@@ -8,6 +9,7 @@ import type { DrainedSeats, SeatFleet } from "#features/daemon/seat-fleet.port.t
 import type { GroupsService } from "#features/groups/groups.service.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
+import { createHostMemoryService } from "#features/host-memory/host-memory.service.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
@@ -95,18 +97,23 @@ function createServerDaemon(slot: DaemonSlot): ServerDaemon {
   };
 }
 
-function createServerSeats(seats: SeatService, cancel: ((seat: SeatName) => void) | undefined): ServerSeats {
+function createServerSeats(
+  seats: SeatService,
+  told: Pick<FeaturePortsParts, "cancelRecovery" | "fleet">,
+): ServerSeats {
   return {
     ...seats,
     awaitSpawns: (seat: SeatName): Promise<boolean> => {
-      cancel?.(seat);
+      told.cancelRecovery?.(seat);
       return seats.awaitSpawns(seat);
     },
     kill: (seat: SeatName, episodeLabel?: string): ReturnType<ServerSeats["kill"]> => {
       if (episodeLabel !== undefined && seats.liveEpisode(seat)?.label !== episodeLabel) {
         return seats.kill(seat, episodeLabel);
       }
-      cancel?.(seat);
+      told.cancelRecovery?.(seat);
+      // Unlike `cancelRecovery`, not told of a wait for a spawn: a launcher that says it has started waits for its own.
+      told.fleet.managed?.stopped({ seat, label: episodeLabel });
       return seats.kill(seat, episodeLabel);
     },
   };
@@ -163,8 +170,10 @@ export interface FeaturePortsParts {
   /** Each seat's record of activity, which `activityHistory` reads. */
   readonly activityHistory: ActivityHistoryService;
   readonly daemon: DaemonSlot;
-  /** The daemon's clock, which the named channels' deadlines run on. */
+  /** The daemon's clock, which the named channels' deadlines and the reads of the host's memory run on. */
   readonly clock: Clock;
+  /** The machine's facts, whose available memory `waitMemory` waits on. */
+  readonly machine: HostFacts;
   /** The extensions the daemon runs, each built here over the services the blocks are built over. */
   readonly extensionVerbs: readonly VerbExtensionFactory[];
   cancelRecovery?(seat: SeatName): void;
@@ -183,7 +192,7 @@ export interface FeaturePortsParts {
 /** The ports the server takes: every feature as the server asks of it, and the record of verbs its blocks build. */
 export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
   const { seatsGraph, fleet } = parts;
-  const seats = createServerSeats(seatsGraph.seats, parts.cancelRecovery);
+  const seats = createServerSeats(seatsGraph.seats, parts);
   const gated = seatDoneOf(parts.done, { seats, messaging: fleet.messaging, clock: parts.clock });
   const services: FeatureServices = {
     names: parts.names,
@@ -195,17 +204,22 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
       harnesses: parts.harnesses,
       harnessOf: seatsGraph.harnessOf,
     }),
-    seatChanges: { watch: seatsGraph.seatChanges.watch },
+    seatChanges: {
+      watch: seatsGraph.seatChanges.watch,
+      hasCommittedRun: seatsGraph.seatChanges.hasCommittedRun,
+    },
     ...submitsMovingWork({ results: parts.done?.results, seats }, seatsGraph),
     events: seatsGraph.events,
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),
     declarations: fleet.declarations,
+    ...(fleet.managed !== undefined && { managedMessage: fleet.managed.message }),
     ...gated,
     status: fleet.status,
     sessions: fleet.sessions,
     knownSeats: createKnownSeats(seatsGraph.seats, fleet.declarations),
     channels: createChannelService({ clock: parts.clock }),
+    hostMemory: createHostMemoryService({ memory: parts.machine, clock: parts.clock }),
     groups: parts.groups,
     firstLaunchBypass: parts.firstLaunchBypass,
     harnessProfiles: parts.harnessProfiles,

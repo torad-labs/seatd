@@ -47,6 +47,9 @@ function kindOfCall(
   if (trackedTask?.taskType === "local_bash") {
     return "command";
   }
+  if (trackedTask?.taskType === "local_workflow") {
+    return "workflow";
+  }
   return "tool";
 }
 
@@ -66,6 +69,7 @@ function scheduleKindOfCall(update: JsonRecord): ScheduleKind | undefined {
 const OWNERS: Readonly<Record<LifecycleKind, ControlOwner>> = {
   command: "launch",
   subagent: "subagent",
+  workflow: "none",
   schedule: "native_schedule",
   tool: "none",
 };
@@ -132,8 +136,10 @@ type AliasVerdict =
   /** The name is not tied to the invocation, and nothing changes. */
   | { readonly kind: "refuse"; readonly reason: AliasRefusal };
 
+const LEAVES_A_TASK: ReadonlySet<LifecycleKind> = new Set(["command", "workflow", "schedule"]);
+
 /**
- * Whether a task name may be tied to an invocation. Only a command or a schedule leaves a task; an invocation has one
+ * Whether a task name may be tied to an invocation. Only a command, a workflow run or a schedule leaves a task; an invocation has one
  * task name; a name is one invocation's; a name the witness recorded for another call, or for another use of this
  * call's id that still holds the launch recorded with it, is not this one's; and a call chosen for a task with
  * nothing exact behind the choice is not its call when `agy` calls the task another thing.
@@ -143,7 +149,7 @@ function aliasVerdictOf(claim: AliasClaim): AliasVerdict {
   if (holder === claimant) {
     return { kind: "known" };
   }
-  if (claimant.kind !== "command" && claimant.kind !== "schedule") {
+  if (!LEAVES_A_TASK.has(claimant.kind)) {
     return { kind: "refuse", reason: "not_a_launch" };
   }
   if (claimant.alias !== undefined) {

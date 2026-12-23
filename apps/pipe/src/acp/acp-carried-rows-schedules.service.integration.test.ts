@@ -6,6 +6,7 @@ import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
 import { sceneSchedules } from "./_acp-reconnect-schedules.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import type { SessionFact } from "./acp-interaction-work.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -53,6 +54,49 @@ test(
         }
       },
       { deps: schedules.deps },
+    );
+  },
+  CARRIED_TEST_MS,
+);
+
+test(
+  "a schedule stopped while no agy is open has ended in the session's record too",
+  async () => {
+    const schedules = sceneSchedules();
+    const facts: SessionFact[] = [];
+    const observeInteraction = (fact: SessionFact): void => {
+      facts.push(fact);
+    };
+    await inReconnectScene(
+      async (scene) => {
+        const started: End[] = [];
+        try {
+          await scene.control("init", { subtype: "initialize" });
+          const { old } = await lostWithCommand(scene, started);
+          await schedules.arm("Check the build");
+          const tasks = (status: string): readonly string[] =>
+            facts.flatMap((fact) => {
+              if (
+                fact.kind !== "task" ||
+                fact.status !== status ||
+                !fact.task.startsWith("seatd-schedule-")
+              ) {
+                return [];
+              }
+              return [fact.task];
+            });
+          await waitUntil(() => tasks("started").length === 1, "the schedule in the record");
+          await lose(scene, old);
+          const [schedule = ""] = tasks("started");
+          expect(tasks("ended")).toEqual([]);
+          const reply = await scene.stop(schedule, "stop-schedule");
+          expect(recordField(reply, "response")).toMatchObject({ subtype: "success" });
+          expect(tasks("ended")).toEqual([schedule]);
+        } finally {
+          endEach(started);
+        }
+      },
+      { deps: { ...schedules.deps, observeInteraction } },
     );
   },
   CARRIED_TEST_MS,

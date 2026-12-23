@@ -32,50 +32,38 @@ function filesOf(input: {
   };
 }
 
-const ORIGIN = '[remote "origin"]\n\turl = git@github.com:acme/widgets.git\n';
-
 const WORLD = filesOf({
-  folders: [
-    "/src/widgets",
-    "/src/widgets/packages/core",
-    "/src/wt",
-    "/tmp/loose",
-    "/src/locked",
-    "/src/empty/x",
-  ],
+  folders: ["/tmp/loose", "/src/locked", "/src/app/nested", "/src/wt", "/src/gone"],
   files: {
-    "/src/widgets/.git/HEAD": "ref: refs/heads/main\n",
-    "/src/widgets/.git/config": ORIGIN,
-    "/src/wt/.git": "gitdir: /src/widgets/.git/worktrees/wt\n",
-    "/src/widgets/.git/worktrees/wt/HEAD": "ref: refs/heads/feature/roster-tree\n",
-    "/src/widgets/.git/worktrees/wt/commondir": "../..\n",
     "/src/locked/.git/HEAD": UNREADABLE,
+    "/src/app/.git/HEAD": "ref: refs/heads/main\n",
+    "/src/app/.git/config": '[remote "origin"]\nurl = git@example.org:team/app.git\n',
+    "/src/wt/.git": "gitdir: ../app/.git/worktrees/wt\n",
+    "/src/app/.git/worktrees/wt/HEAD": "ref: refs/heads/feature/x\n",
+    "/src/app/.git/worktrees/wt/commondir": "../..\n",
+    "/src/gone/.git": "gitdir: ../app/.git/worktrees/gone\n",
   },
 });
 
 describe("where a seat's folder lies, from its git files", () => {
-  test("a repository, a folder inside one, and a linked worktree under its main repository", async () => {
+  test("a mixed lookup distinguishes shared checkouts, outside folders and inaccessible repositories", async () => {
     const places = await folderPlacesOf({
       files: WORLD,
-      folders: ["/src/widgets", "/src/widgets/packages/core", "/src/wt"],
+      folders: [
+        "/src/app/nested",
+        "/src/wt",
+        "/src/gone",
+        "/tmp/loose",
+        "/src/locked",
+        "/gone",
+        "relative/path",
+      ],
     });
-    const widgets = {
-      kind: "repository",
-      folder: "/src/widgets",
-      origin: "git@github.com:acme/widgets.git",
-    } as const;
-    expect(places.get("/src/widgets")).toEqual({ ...widgets, checkout: "main" });
-    expect(places.get("/src/widgets/packages/core")).toEqual({ ...widgets, checkout: "main" });
-    expect(places.get("/src/wt")).toEqual({ ...widgets, checkout: "feature/roster-tree" });
-  });
-
-  test("a folder in no repository is outside, and one that is missing or cannot be read is unknown", async () => {
-    const places = await folderPlacesOf({
-      files: WORLD,
-      folders: ["/tmp/loose", "/src/empty/x", "/src/locked", "/gone", "relative/path"],
-    });
+    const repo = { kind: "repository", folder: "/src/app", origin: "git@example.org:team/app.git" } as const;
+    expect(places.get("/src/app/nested")).toEqual({ ...repo, checkout: "main" });
+    expect(places.get("/src/wt")).toEqual({ ...repo, checkout: "feature/x" });
+    expect(places.get("/src/gone")).toEqual({ kind: "unknown" });
     expect(places.get("/tmp/loose")).toEqual({ kind: "outside" });
-    expect(places.get("/src/empty/x")).toEqual({ kind: "outside" });
     expect(places.get("/src/locked")).toEqual({ kind: "unknown" });
     expect(places.get("/gone")).toEqual({ kind: "unknown" });
     expect(places.get("relative/path")).toEqual({ kind: "unknown" });

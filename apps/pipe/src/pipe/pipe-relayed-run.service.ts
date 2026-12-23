@@ -16,6 +16,7 @@ import type {
   Registration,
 } from "./pipe-run.types.ts";
 import { signalExitOf } from "./pipe-signals.policy.ts";
+import { switchRefreshOf } from "./pipe-switch-routes.service.ts";
 
 interface RelayedProgram {
   readonly deps: PipeRunDeps;
@@ -56,6 +57,21 @@ function registrationOf(deps: PipeRunDeps, input: RelayedInput): Registration {
   };
 }
 
+function desktopIdle(
+  relay: Relay,
+  facade: ReturnType<typeof createDesktopOutputFacade>,
+  options: { registration: Registration },
+): boolean {
+  return (
+    facade !== undefined &&
+    !relay.hasPendingInput() &&
+    !facade.openTurn.isTurnOpen() &&
+    !facade.openTurn.hasTurnStarted() &&
+    !facade.openTurn.hasQueuedMessages() &&
+    options.registration.swapInFlight === undefined
+  );
+}
+
 function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedProgram {
   const { child, options, executable, plan, extraSuffix, isStdoutRelayed } = input;
   const registration = registrationOf(deps, input);
@@ -71,6 +87,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     args: options.args,
     ...(extraSuffix !== undefined && { extraSuffix }),
     registration,
+    ...switchRefreshOf(deps, registration, options),
     firstChild: child,
     firstChildArgv: input.planned,
     isStdoutRelayed,
@@ -78,7 +95,12 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   });
   if (child.input !== undefined) {
     const attached = createRelay(child.input, program.relayOptions, activeDeps.err);
-    facade?.bindInput((line: string, isCurrent?: () => boolean) => attached.insert(line, isCurrent));
+    const insertLine = (line: string, isCurrent?: () => boolean): ReturnType<Relay["insert"]> =>
+      attached.insert(line, isCurrent);
+    facade?.bindInput(insertLine);
+    activeDeps.bindManagedRelay?.(attached.insertManaged, () =>
+      desktopIdle(attached, facade, { registration }),
+    );
     relay = attached;
   }
   let pipeControl: PipeControlRunner | undefined;
@@ -106,9 +128,20 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   };
 }
 
+/** Waits for an attached program no seat is held for to end, carries the last of its output, and answers its exit. */
+async function endWithoutSeat(attached: RelayedProgram): Promise<number> {
+  const { deps, registration, program, childSeats, recorder, drainOutput } = attached;
+  const exit = await program.exited;
+  registration.isDone = true;
+  childSeats?.stop();
+  await drainOutput();
+  await recorder?.finish();
+  return exitCodeOf(deps, exit);
+}
+
 function exitCodeOf(deps: Pick<PipeRunDeps, "signals">, exit: ChildExit): number {
   return exit.code ?? signalExitOf(deps.signals, exit.signal);
 }
 
-export type { RelayedProgram };
-export { attachRelayedProgram, exitCodeOf };
+export type { RelayedInput, RelayedProgram };
+export { attachRelayedProgram, endWithoutSeat, exitCodeOf };

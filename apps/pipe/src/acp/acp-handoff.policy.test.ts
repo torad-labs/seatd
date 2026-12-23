@@ -34,8 +34,9 @@ function compactedTranscript(): string {
   ].join("\n");
 }
 
-test("a whole handoff of a compacted conversation gives the summary and the turns since, not the turns it dropped", () => {
-  const handoff = handoffPromptOf(compactedTranscript()) ?? "";
+test("a handoff carries the compaction summary exactly until the receiving cursor passes it", () => {
+  const transcript = compactedTranscript();
+  const handoff = handoffPromptOf(transcript) ?? "";
 
   expect(handoff).toContain("Summary of the conversation before these turns:");
   expect(handoff).toContain("The mac suite passed; linux is next.");
@@ -43,22 +44,16 @@ test("a whole handoff of a compacted conversation gives the summary and the turn
   expect(handoff).toContain("Linux suite started.");
   expect(handoff).not.toContain("Run the mac suite");
   expect(handoff.indexOf("The mac suite passed")).toBeLessThan(handoff.indexOf("Now linux"));
-});
 
-test("a delta handoff across a compaction another model made gives its summary and the turns since", () => {
-  const handoff = handoffPromptOf(compactedTranscript(), { afterUuid: "a-1" }) ?? "";
+  const across = handoffPromptOf(transcript, { afterUuid: "a-1" }) ?? "";
+  const summaryAt = handoff.indexOf("Summary of the conversation before these turns:");
+  expect(across).toEndWith(handoff.slice(summaryAt));
+  expect(across).not.toContain("Run the mac suite");
 
-  expect(handoff).toContain("The mac suite passed; linux is next.");
-  expect(handoff).toContain("Now linux");
-  expect(handoff).not.toContain("Run the mac suite");
-});
-
-test("a delta handoff after the compaction gives only the turns since, without the summary", () => {
-  const handoff = handoffPromptOf(compactedTranscript(), { afterUuid: "u-2" }) ?? "";
-
-  expect(handoff).toContain("Linux suite started.");
-  expect(handoff).not.toContain("The mac suite passed");
-  expect(handoff).not.toContain("Now linux");
+  const after = handoffPromptOf(transcript, { afterUuid: "u-2" }) ?? "";
+  expect(after).toContain("Linux suite started.");
+  expect(after).not.toContain("The mac suite passed");
+  expect(after).not.toContain("Now linux");
 });
 
 const HANDOFF_LIMIT = 32_000;
@@ -104,85 +99,6 @@ function queued(operation: "enqueue" | "remove", uuid: string, content?: string)
   return JSON.stringify({ type: "queue-operation", operation, commandUuid: uuid, content });
 }
 
-test("a bare typed enqueue still waiting in the queue is never handed over as prior history", () => {
-  const handoff =
-    handoffPromptOf(
-      [
-        turn("u-1", "user", "run the build"),
-        queued("enqueue", "p-1", "the cache is stale"),
-        turn("a-1", "assistant", "Build is running."),
-      ].join("\n"),
-    ) ?? "";
-
-  expect(handoff).toContain("run the build");
-  expect(handoff).toContain("Build is running.");
-  expect(handoff).not.toContain("the cache is stale");
-});
-
-test("a queued message later shown, or taken back, is never handed over twice nor at all when withdrawn", () => {
-  const handoff =
-    handoffPromptOf(
-      [
-        queued("enqueue", "p-1", "shown later"),
-        queued("enqueue", "p-2", "taken back"),
-        queued("remove", "p-2"),
-        turn("a-1", "assistant", "Done."),
-        turn("p-1", "user", "shown later"),
-      ].join("\n"),
-    ) ?? "";
-
-  expect(handoff.split("shown later")).toHaveLength(2);
-  expect(handoff).not.toContain("taken back");
-});
-
-test("a queued message the running turn took in is handed over as the user's until its line is there, then once", () => {
-  const inboxEnqueue = (uuid: string, content: string): string =>
-    JSON.stringify({
-      type: "queue-operation",
-      operation: "enqueue",
-      commandUuid: uuid,
-      content,
-      origin: { seatdInbox: true },
-    });
-  const absorbed = (uuid: string): string =>
-    JSON.stringify({
-      type: "queue-operation",
-      operation: "remove",
-      commandUuid: uuid,
-      reason: "absorbed_mid_turn",
-    });
-  const handoff =
-    handoffPromptOf(
-      [
-        inboxEnqueue("p-1", "check linux too"),
-        absorbed("p-1"),
-        inboxEnqueue("p-2", "shown after the tool"),
-        absorbed("p-2"),
-        turn("a-1", "assistant", "Suite done."),
-        turn("p-2", "user", "shown after the tool"),
-      ].join("\n"),
-    ) ?? "";
-
-  expect(handoff).toContain("User: check linux too");
-  expect(handoff.split("shown after the tool")).toHaveLength(2);
-});
-
-test("an unconfirmed inbox message is never replayed across a swap or an accepted native resume", () => {
-  const [enqueue] = records.steeredDuringTool;
-  const unconfirmed = JSON.stringify(enqueue);
-  const confirmed = records.steeredDuringTool.map((record) => JSON.stringify(record)).join("\n");
-
-  expect(handoffPromptOf(unconfirmed)).toBeUndefined();
-  expect(handoffPromptOf(confirmed, { isResumed: true })).toBeUndefined();
-  expect(handoffPromptOf(confirmed)).toContain(records.words);
-});
-
-/*
- * A peer's message is read by its `dequeue`, which the bridge writes before it gives the message to `agy` and tells
- * its sender `delivered`. A peer message still waiting, whose sender was told nothing, never reached `agy` and is
- * not the new conversation's to answer.
- */
-
 function peerQueued(operation: "enqueue" | "dequeue" | "remove", uuid: string, content?: string): string {
   return JSON.stringify({
     type: "queue-operation",
@@ -193,52 +109,46 @@ function peerQueued(operation: "enqueue" | "dequeue" | "remove", uuid: string, c
   });
 }
 
-test("a peer message given to agy and never shown is handed over, where agy was given it", () => {
-  const handoff =
-    handoffPromptOf(
-      [
-        turn("u-1", "user", "run the build"),
-        peerQueued("enqueue", "p-1", "the cache is stale"),
-        peerQueued("dequeue", "p-1"),
-        turn("a-1", "assistant", "Build is running."),
-      ].join("\n"),
-      { shouldIncludeOwedPeerTurns: true },
-    ) ?? "";
+test("a handoff replays only confirmed inbox and delivered peer messages, once even if shown later", () => {
+  const [enqueue] = records.steeredDuringTool;
+  expect(handoffPromptOf(JSON.stringify(enqueue))).toBeUndefined();
+  const absorbed = records.steeredDuringTool.map((record) => JSON.stringify(record));
+  expect(handoffPromptOf(absorbed.join("\n"), { isResumed: true })).toBeUndefined();
 
-  expect(handoff).toContain("User: the cache is stale");
-  expect(handoff.indexOf("run the build")).toBeLessThan(handoff.indexOf("the cache is stale"));
-  expect(handoff.indexOf("the cache is stale")).toBeLessThan(handoff.indexOf("Build is running."));
-});
-
-test("a peer message still waiting is not handed over, since agy was never given it", () => {
-  const handoff =
-    handoffPromptOf(
-      [
-        turn("u-1", "user", "run the build"),
-        peerQueued("enqueue", "p-1", "held by a permission"),
-        turn("a-1", "assistant", "Build is running."),
-      ].join("\n"),
-      { shouldIncludeOwedPeerTurns: true },
-    ) ?? "";
-
-  expect(handoff).not.toContain("held by a permission");
-  expect(handoff).toContain("run the build");
-});
-
-test("a peer message given to agy and then shown, or taken back, is handed over once or not at all", () => {
-  const handoff =
-    handoffPromptOf(
-      [
-        peerQueued("enqueue", "p-1", "shown later"),
-        peerQueued("dequeue", "p-1"),
-        peerQueued("enqueue", "p-2", "taken back"),
-        peerQueued("remove", "p-2"),
-        turn("a-1", "assistant", "Done."),
-        turn("p-1", "user", "shown later"),
-      ].join("\n"),
-      { shouldIncludeOwedPeerTurns: true },
-    ) ?? "";
-
-  expect(handoff.split("shown later")).toHaveLength(2);
+  const transcript = [
+    turn("u-1", "user", "run the build"),
+    ...absorbed,
+    queued("enqueue", "typed", "shown later"),
+    queued("enqueue", "pending", "still pending"),
+    queued("enqueue", "removed", "taken back"),
+    queued("remove", "removed"),
+    peerQueued("enqueue", "p-1", "the cache is stale"),
+    peerQueued("dequeue", "p-1"),
+    peerQueued("enqueue", "held", "held by a permission"),
+    peerQueued("enqueue", "p-2", "shown peer"),
+    peerQueued("dequeue", "p-2"),
+    peerQueued("enqueue", "p-3", "withdrawn peer"),
+    peerQueued("remove", "p-3"),
+    turn("a-1", "assistant", "Build is running."),
+    turn("typed", "user", "shown later"),
+    turn("p-2", "user", "shown peer"),
+  ].join("\n");
+  const handoff = handoffPromptOf(transcript) ?? "";
+  expect(handoff).toContain(`User: ${records.words}`);
+  expect(handoff.split(records.words)).toHaveLength(2);
+  expect(handoff).not.toContain("still pending");
   expect(handoff).not.toContain("taken back");
+  expect(handoff.split("shown later")).toHaveLength(2);
+
+  // Once the absorbed message is shown too, a recovery including owed peer turns still gives each only once.
+  const shown = turn(records.uuid, "user", records.words);
+  const recovery = handoffPromptOf(`${transcript}\n${shown}`, { shouldIncludeOwedPeerTurns: true }) ?? "";
+  expect(recovery.split(records.words)).toHaveLength(2);
+  expect(recovery.split("shown peer")).toHaveLength(2);
+  expect(recovery).not.toContain("held by a permission");
+  expect(recovery).not.toContain("withdrawn peer");
+  expect(recovery).toContain("run the build");
+  expect(recovery).toContain("User: the cache is stale");
+  expect(recovery.indexOf("run the build")).toBeLessThan(recovery.indexOf("the cache is stale"));
+  expect(recovery.indexOf("the cache is stale")).toBeLessThan(recovery.indexOf("Build is running."));
 });

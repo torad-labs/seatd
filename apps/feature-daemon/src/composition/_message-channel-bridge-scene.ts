@@ -66,6 +66,7 @@ function buildBridgeScene(options: {
   );
   const clock = createManualClock(STARTED_AT_MS);
   const pipeInputs = createPipeInputs({
+    generation: "channel",
     clock,
     runningOf: (name: SeatName) => {
       if (name === options.seat) {

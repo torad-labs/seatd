@@ -46,16 +46,7 @@ async function exitOf(watched: Watched): Promise<ReturnType<typeof exitsHeard>[n
 }
 
 describe("a pipe seat's leader", () => {
-  test("ends when its leader leaves the scope it was seen in, with no exit reported", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const { scope } = await started(world);
-    const watched = watch(world);
-    await lookOnce(world);
-    world.scopes.loseLeader(scope);
-    await lookOnce(world);
-    expect(await exitOf(watched)).toEqual({ code: undefined, signal: undefined });
-  });
-  test("runs on while its leader, its pid still running, has not reached its scope yet", async () => {
+  test("tolerates a late arrival but reports an exit as soon as the leader leaves its scope", async () => {
     const world = createSeatWorld({ isCapping: true });
     const { scope } = await started(world);
     const watched = watch(world);
@@ -66,9 +57,10 @@ describe("a pipe seat's leader", () => {
     expect(world.seats.isAlive(SEAT)).toBe(true);
     world.scopes.takeLeader(scope);
     await lookOnce(world);
+    expect(exitsHeard(watched)).toEqual([]);
     world.scopes.loseLeader(scope);
     await lookOnce(world);
-    expect(await exitOf(watched)).toBeDefined();
+    expect(await exitOf(watched)).toEqual({ code: undefined, signal: undefined });
   });
   test("ends when its leader never reaches its scope within the grace, though its pid runs", async () => {
     const world = createSeatWorld({ isCapping: true });

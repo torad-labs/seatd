@@ -51,7 +51,12 @@ function reportChannelMessage(channel: CodexChannel, message: string): void {
 }
 
 function failWrite(channel: CodexChannel, label: string, error: unknown): void {
-  if (!(channel.isEnded || isClosedPipeError(error))) {
+  if (isClosedPipeError(error)) {
+    // What Codex said before it closed its input is still read.
+    scheduleExitGrace(channel);
+    return;
+  }
+  if (!channel.isEnded) {
     reportChannelMessage(channel, `seatd-pipe --codex: ${label} failed: ${describeError(error)}`);
   }
   finishChannel(channel);
@@ -72,15 +77,19 @@ interface CodexChannel {
   stderrTail: string;
 }
 
+function clearExitGrace(channel: CodexChannel): void {
+  if (channel.exitGraceTimer !== undefined) {
+    clearTimeout(channel.exitGraceTimer);
+    channel.exitGraceTimer = undefined;
+  }
+}
+
 function finishChannel(channel: CodexChannel): void {
   if (channel.isEnded) {
     return;
   }
   channel.isEnded = true;
-  if (channel.exitGraceTimer !== undefined) {
-    clearTimeout(channel.exitGraceTimer);
-    channel.exitGraceTimer = undefined;
-  }
+  clearExitGrace(channel);
   for (const entry of channel.pending.values()) {
     if (entry.timer !== undefined) {
       clearTimeout(entry.timer);
@@ -93,6 +102,17 @@ function finishChannel(channel: CodexChannel): void {
     channel.waiter = undefined;
     target.resolve({ value: undefined, done: true });
   }
+}
+
+function scheduleExitGrace(channel: CodexChannel): void {
+  if (channel.isEnded || channel.exitGraceTimer !== undefined) {
+    return;
+  }
+  channel.exitGraceTimer = setTimeout(() => {
+    channel.exitGraceTimer = undefined;
+    finishChannel(channel);
+  }, EXIT_DRAIN_GRACE_MS);
+  channel.exitGraceTimer.unref();
 }
 
 function closeCodexChannel(channel: CodexChannel): void {
@@ -191,14 +211,9 @@ function handleCodexLine(channel: CodexChannel, line: string): void {
 function watchExit(channel: CodexChannel): void {
   void channel.edges.exited.then(
     () => {
-      if (channel.isEnded) {
-        return;
-      }
-      channel.exitGraceTimer = setTimeout(() => {
-        channel.exitGraceTimer = undefined;
-        finishChannel(channel);
-      }, EXIT_DRAIN_GRACE_MS);
-      channel.exitGraceTimer.unref();
+      // An earlier write that was refused may have begun one already: what is left to say has all of it from here.
+      clearExitGrace(channel);
+      scheduleExitGrace(channel);
     },
     (error: unknown) => {
       reportChannelMessage(channel, `seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);

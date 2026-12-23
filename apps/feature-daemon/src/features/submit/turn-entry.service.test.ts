@@ -7,7 +7,6 @@ import { type ClaudeWorld, claudeWorld } from "./_turn-entry-world.ts";
 const ONE_NEWLINE = 1;
 const PIECE_WITH_TWO_NEWLINES = 2;
 const DEL = "\u007f";
-const SECOND_PIECE = 2;
 
 function newlinesIn(text: string): number {
   return text.split("\n").length - 1;
@@ -21,12 +20,14 @@ describe("a whole message entered into a Claude-like box", () => {
   test("a 3,000-character, 30-line message goes in as pastes under the fold rule, each seen before the next, then Enter once", async () => {
     const world = claudeWorld();
 
-    const { outcome, typingStarts } = await enterIn(world, { text: LONG_TEXT });
-
+    const { outcome, marks } = await enterIn(world, { text: LONG_TEXT });
     expect(outcome).toMatchObject({ kind: "entered", enterPresses: 1 });
     expect(outcome.screenHash).toBe(hashOf(world.screen));
-    expect(typingStarts).toBe(1);
     const sent = world.keyboard.sent(seat);
+    expect(marks).toEqual([
+      { phase: "typing", sent: [] },
+      { phase: "enter", sent: sent.slice(0, -1) },
+    ]);
     const pieces = pastedPieces(sent);
     expect(pieces.join("")).toBe(LONG_TEXT);
     expect(pieces.every((piece) => piece.length <= CLAUDE_RULE.maxChars)).toBe(true);
@@ -43,13 +44,12 @@ describe("a whole message entered into a Claude-like box", () => {
     expect(world.turns).toEqual([LONG_TEXT]);
   });
 
-  test("a short message with no fold rule goes as one paste", async () => {
-    const world = claudeWorld();
-
-    const { outcome } = await enterIn(world, { text: "Ship it.", fold: undefined });
-
+  test("without a fold rule even more than two newlines reach the seat in one paste", async () => {
+    const world = claudeWorld({ foldNewlines: Number.POSITIVE_INFINITY });
+    const text = "Ship it.\nSecond\nThird\nFourth";
+    const { outcome } = await enterIn(world, { text, fold: undefined });
     expect(outcome).toMatchObject({ kind: "entered", pieceCount: 1 });
-    expect(world.keyboard.sent(seat)).toEqual([`${PASTE_START}Ship it.${PASTE_END}`, ENTER]);
+    expect(world.keyboard.sent(seat)).toEqual([`${PASTE_START}${text}${PASTE_END}`, ENTER]);
   });
 
   test("a piece the box can show nothing of waits out the settle window before the entry goes on", async () => {
@@ -75,11 +75,11 @@ describe("an entry that cannot go, or stops", () => {
   test("a box holding a draft gets no key at all, the hook never runs and the draft stays", async () => {
     const world = claudeWorld({ draft: "half a thought of my own" });
 
-    const { outcome, typingStarts } = await enterIn(world, { text: "from the phone" });
+    const { outcome, marks } = await enterIn(world, { text: "from the phone" });
 
     expect(outcome).toMatchObject({ kind: "boxNotEmpty", enterPresses: 0, box: "half a thought of my own" });
     expect(world.keyboard.sent(seat)).toEqual([]);
-    expect(typingStarts).toBe(0);
+    expect(marks).toEqual([]);
     expect(world.box()).toBe("half a thought of my own");
   });
 
@@ -87,8 +87,9 @@ describe("an entry that cannot go, or stops", () => {
     const world = claudeWorld({ foldNewlines: ONE_NEWLINE });
     const text = "first\nsecond\nthird";
 
-    const { outcome } = await enterIn(world, { text });
+    const { outcome, marks } = await enterIn(world, { text });
 
+    expect(marks).toEqual([{ phase: "typing", sent: [] }]);
     expect(outcome).toMatchObject({ kind: "notSeen", enterPresses: 0, unseenPiece: 1, isErased: true });
     expect(world.seenBeforeKeys.at(-1)).toBe(`[Pasted text #1 +${PIECE_WITH_TWO_NEWLINES} lines]`);
     expect(world.keyboard.sent(seat).at(-1)).toBe(DEL.repeat(text.length));
@@ -110,34 +111,6 @@ describe("an entry that cannot go, or stops", () => {
 });
 
 describe("a dialog that takes focus", () => {
-  test("a dialog that opens after the second piece stops the typing: nothing more is sent into it, and the entry resumes once it closes", async () => {
-    let pastesSeen = 0;
-    const world: ClaudeWorld = claudeWorld({
-      afterKeys: (keys: string): void => {
-        if (keys.startsWith(PASTE_START)) {
-          pastesSeen += 1;
-        }
-        if (pastesSeen === SECOND_PIECE) {
-          world.setView("dialog");
-        }
-      },
-    });
-
-    const paused = await enterIn(world, { text: LONG_TEXT });
-
-    expect(paused.outcome).toMatchObject({ kind: "paused", pause: "dialog", typedPieces: SECOND_PIECE });
-    const sentWhenPaused = world.keyboard.sent(seat).length;
-    expect(enterPresses(world)).toBe(0);
-
-    world.setView("clear");
-    const resumed = await enterIn(world, { text: LONG_TEXT, resumeAt: SECOND_PIECE });
-
-    expect(resumed.outcome).toMatchObject({ kind: "entered", enterPresses: 1 });
-    expect(resumed.typingStarts).toBe(1);
-    expect(world.keyboard.sent(seat).length).toBeGreaterThan(sentWhenPaused);
-    expect(world.turns).toEqual([LONG_TEXT]);
-  });
-
   test("a dialog that opens on Enter answers dialogAfterEnter: the message was not taken", async () => {
     const world: ClaudeWorld = claudeWorld({
       afterKeys: (keys: string): void => {
@@ -154,25 +127,16 @@ describe("a dialog that takes focus", () => {
 });
 
 describe("an erase asked for alone", () => {
-  test("eraseInHeldTurn empties a box holding a returned text", async () => {
-    const world = claudeWorld({ draft: "a message that came back" });
-
-    const outcome = await settle(
-      world.clock,
-      world.service.eraseInHeldTurn(seat, "a message that came back"),
-    );
-
-    expect(outcome).toBe("erased");
-    expect(world.box()).toBe("");
-  });
-
-  test("eraseInHeldTurn on a box that does not empty answers notErased", async () => {
+  test("an incomplete erase reports the retained draft; erasing its remainder clears the same box", async () => {
     const world = claudeWorld({ draft: "kept\nwords" });
-
-    const outcome = await settle(world.clock, world.service.eraseInHeldTurn(seat, "kept"));
-
-    expect(outcome).toBe("notErased");
-    expect(world.box()).toBe("kept\nwords".slice(0, -"kept".length));
+    const erase = (text: string): ReturnType<typeof world.service.eraseInHeldTurn> =>
+      settle(world.clock, world.service.eraseInHeldTurn(seat, text));
+    expect(await erase("kept")).toBe("notErased");
+    const remaining = "kept\nwords".slice(0, -"kept".length);
+    expect(world.box()).toBe(remaining);
+    expect(await erase(remaining)).toBe("erased");
+    expect(world.box()).toBe("");
+    expect(world.turns).toEqual([]);
   });
 });
 

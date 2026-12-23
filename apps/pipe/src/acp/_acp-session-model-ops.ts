@@ -32,10 +32,11 @@ const INVENTED_SUBTYPE = "future_desktop_control";
 /** Every mode Desktop can set; each changes what the translator asks Desktop and what it drops when switched. */
 const MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"] as const;
 /**
- * How `agy` can end the prompt it runs: done, stopped after a cancel, or failed with no word either way. Its refusals
- * at the door come from its state when a prompt arrives (`_acp-model-launch.ts`), not from an operation.
+ * How `agy` can end the prompt it runs: done, done with no word of what it used (as when it is told to shut down),
+ * stopped after a cancel, or failed with no word either way. Its refusals at the door come from its state when a
+ * prompt arrives (`_acp-model-launch.ts`), not from an operation.
  */
-const PROMPT_ENDS = ["end_turn", "cancelled", "failed"] as const;
+const PROMPT_ENDS = ["end_turn", "bare_end_turn", "cancelled", "failed"] as const;
 type PromptEnd = (typeof PROMPT_ENDS)[number];
 const AGENT_REQUESTS = ["session/request_permission", "elicitation/create", "fs/read_text_file"] as const;
 type AgentRequestMethod = (typeof AGENT_REQUESTS)[number];

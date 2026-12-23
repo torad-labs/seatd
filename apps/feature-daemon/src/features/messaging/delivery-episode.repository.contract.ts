@@ -79,7 +79,11 @@ function defineChannelPacingTests(create: CreateRepository): void {
     expect(repository.channelPacingOf(recipient).receipt?.text).toBe(pinned.text);
   });
 
-  test("native pacing uses the last receipt time rather than delivery enqueue order", () => {
+  defineReceiptOrderTests(create);
+}
+
+function defineReceiptOrderTests(create: CreateRepository): void {
+  test("native pacing tracks the selected session's outstanding send and latest receipt, not enqueue order", () => {
     const repository = create();
     repository.insert({
       ...deliveryFor("msg-enqueued-last", "builder-a", { state: "confirmed", enqueuedAt: 3000 }),
@@ -99,10 +103,20 @@ function defineChannelPacingTests(create: CreateRepository): void {
       text: "host: latest same-time receipt",
       updatedAt: 5000,
     });
-    repository.insert({
-      ...deliveryFor("msg-waiting", "builder-a", { state: "actuated", enqueuedAt: 4000 }),
+    const waiting: StoredDelivery = {
+      ...deliveryFor("msg-waiting", "builder-a", { state: "actuating", enqueuedAt: 4000 }),
       delivery: "channel",
-    });
+      nativeSessionId: "selected-peer-session",
+    };
+    repository.insert(waiting);
+    const peer = seatName("builder-b");
+    repository.insert({ ...waiting, recipient: peer, messageId: "msg-peer", state: "actuated" });
+    expect(repository.channelPacingOf(peer)).toEqual({ outstanding: 1 });
+    expect(repository.channelPacingOf(waiting.recipient).outstanding).toBe(0);
+    const sent: StoredDelivery = { ...waiting, state: "actuated", updatedAt: 6000 };
+    repository.update(sent);
+    expect(repository.get(sent.messageId)).toEqual(sent);
+    expect(repository.channelPacingOf(peer)).toEqual({ outstanding: 1 });
     repository.insert({
       ...deliveryFor("msg-terminal", "builder-a", { state: "confirmed", enqueuedAt: 5000 }),
       delivery: "terminal",
@@ -113,6 +127,11 @@ function defineChannelPacingTests(create: CreateRepository): void {
     expect(repository.channelPacingOf(seatName("builder-a"))).toEqual({
       outstanding: 1,
       receipt: { text: "host: latest same-time receipt", at: 5000 },
+    });
+    repository.update({ ...sent, state: "confirmed", updatedAt: 7000 });
+    expect(repository.channelPacingOf(waiting.recipient)).toEqual({
+      outstanding: 0,
+      receipt: { text: waiting.text, at: 7000 },
     });
   });
 }

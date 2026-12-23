@@ -25,6 +25,7 @@ import { noteServed } from "./_acp-model-served.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
+import type { PressQueue } from "./acp-send-now.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -43,8 +44,8 @@ const MAX_SETTLE_TURNS = 5000;
 
 /**
  * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
- * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, Desktop's SDK bridge, and the Send now
- * table, as its own test gives it.
+ * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, Desktop's SDK bridge, the Send now
+ * table, and who the session's record is told to, as its own test gives it.
  */
 type SessionExtras = Partial<
   Pick<
@@ -59,6 +60,7 @@ type SessionExtras = Partial<
     | "mcpGateMs"
     | "startSdkBridge"
     | "sendNowRows"
+    | "observeInteraction"
   >
 > & {
   readonly turnTimer?: ManualPipeTimer | undefined;
@@ -95,6 +97,15 @@ function sessionEndOf(
 }
 
 /** A session Desktop launched with `flags`, with `extras` added to what the session is given. */
+function observePress(trace: TraceEvent[]): NonNullable<AcpSessionDeps["observeSendNow"]> {
+  return (id: string, snapshot: PressQueue): void => {
+    const press = trace.findLast((event) => event.kind === "control" && event.id === id);
+    if (press?.kind === "control") {
+      press.atPress = snapshot;
+    }
+  };
+}
+
 function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionExtras = {}): ModelWorld {
   const core: LaunchWorld = {
     launches: [],
@@ -127,6 +138,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
         logs.push(line);
         noteServed(core.trace, line);
       },
+      observeSendNow: observePress(core.trace),
       startAgy: startAgyIn(core),
       canSteerTurns: true,
       replySettleMs: MODEL_WAIT_MS,

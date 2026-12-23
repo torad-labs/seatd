@@ -76,25 +76,16 @@ async function screenOf(daemon: FleetDaemon, seat: string): Promise<string> {
 
 describe("a declaration becomes the seat that starts", () => {
   test(
-    "declaring a seat twice stores it, then updates it",
+    "declaring twice updates the stored spec, which reaches the PTY with exactly one wake",
     async () => {
-      const { daemon, scene } = await bootBuilderWorld();
+      // Leave the wake's answer on screen rather than clearing it for a later delivery.
+      const { daemon, scene } = await bootBuilderWorld(["ok\r\n"]);
 
       const first = unwrap(await daemon.host.declare(builderIn(scene.workDir)));
       const second = unwrap(await daemon.host.declare(builderIn(scene.workDir)));
 
       expect(first).toEqual({ seat: "builder-a", isUpdated: false });
       expect(second).toEqual({ seat: "builder-a", isUpdated: true });
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "the declaration reaches the PTY edge as the spec of the process, and the wake is typed once",
-    async () => {
-      // The seat answers its wake and keeps the answer on its screen, which no message could be pasted over.
-      const { daemon, scene } = await bootBuilderWorld(["ok\r\n"]);
-      unwrap(await daemon.host.declare(builderIn(scene.workDir)));
 
       const started = unwrap(await daemon.host.start({ seat: "builder-a" }));
       expect(started.seat).toBe("builder-a");
@@ -123,31 +114,9 @@ describe("a declaration becomes the seat that starts", () => {
   );
 });
 
-describe("a message sent to a started seat", () => {
-  test(
-    "reaches the seat's terminal once, with the caller's newline collapsed",
-    async () => {
-      const { daemon } = await startBuilder();
-
-      const queued = unwrap(await daemon.host.sendMessage({ seat: "builder-a", text: "hello\n   builder" }));
-      expect(queued.state).toBe("queued");
-
-      const actuated = await awaitDelivery(daemon, queued.messageId, { states: ACTUATED_OR_TERMINAL });
-      expect(actuated.state).toBe("actuated");
-      expect(actuated.attempts).toBe(1);
-      const typed = daemon.recording.typedInto("builder-a").join("");
-      expect(typed.split("host: hello builder").length - 1).toBe(1);
-      expect(
-        daemon.recording.typedInto("builder-a").filter((chunk) => chunk.includes("lifecycle wake")),
-      ).toHaveLength(1);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
 describe("a delivery's confirmation", () => {
   test(
-    "comes from the pinned session's transcript, never from a neighbour's newer one",
+    "a single collapsed paste confirms only from the pinned session, never from a neighbour",
     async () => {
       const { daemon, scene } = await startBuilder();
       const { transcriptHome, workDir } = scene;
@@ -160,7 +129,10 @@ describe("a delivery's confirmation", () => {
       const neighbour = claudeTranscriptPath({ transcriptHome, workDir, sessionId: NEIGHBOUR_SESSION });
       await Bun.write(neighbour, userTurn("the neighbour's own note"));
       const queued = unwrap(await daemon.host.sendMessage({ seat: "builder-a", text: "hello\n   builder" }));
-      await awaitDelivery(daemon, queued.messageId, { states: ACTUATED_OR_TERMINAL });
+      expect(queued.state).toBe("queued");
+      const actuated = await awaitDelivery(daemon, queued.messageId, { states: ACTUATED_OR_TERMINAL });
+      expect(actuated.state).toBe("actuated");
+      expect(actuated.attempts).toBe(1);
 
       // The same turn in a neighbour's newer transcript is not this seat's: only the pinned session's
       // file is read, so the row is still actuated after several pump looks.
@@ -178,6 +150,9 @@ describe("a delivery's confirmation", () => {
       expect(confirmed.baselineBytes).toBe(new TextEncoder().encode(earlier).length);
       expect(confirmed.priorMatches).toBe(0);
       expect(confirmed.failureReason).toBeUndefined();
+      const typed = daemon.recording.typedInto("builder-a");
+      expect(typed.join("").split("host: hello builder")).toHaveLength(2);
+      expect(typed.filter((chunk) => chunk.includes("lifecycle wake"))).toHaveLength(1);
     },
     SLOW_TEST_TIMEOUT_MS,
   );

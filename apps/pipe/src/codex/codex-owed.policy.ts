@@ -2,11 +2,9 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { handoffPromptOf } from "../acp/acp-handoff.policy.ts";
 import { isJsonRecord, parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
-import type { CodexHandoff } from "./codex.types.ts";
 
 /*
- * What a Codex is owed of the conversation when it opens, and who carries each part: a handoff (a silent turn before
- * the next message's), or the next message's own turn.
+ * The next message carries any missing history, then stopped messages, then the new input.
  *
  * Who carries a message the person stopped before Codex was given it. The session records it in the Claude
  * transcript where it was said, followed by Claude Code's own mark of a stopped message (`[Request interrupted by
@@ -127,7 +125,7 @@ function codexHandoffOf(
 /** What a Codex opening on transcript `existing` is owed, and what the session map says its thread holds. */
 interface OwedOnOpen {
   /** The handoff it is owed, if any: computed now, or else the one still owed from before. */
-  readonly handoff: CodexHandoff | undefined;
+  readonly handoff: string | undefined;
   /** The stopped messages the next turn carries, as a new list. */
   readonly stopped: JsonRecord[];
   /** What its thread holds until the handoff is delivered: what it held before (nothing, for a new thread). */
@@ -141,14 +139,11 @@ function owedOnOpenOf(
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
   },
-  stillOwed: CodexHandoff | undefined,
+  stillOwed: string | undefined,
 ): OwedOnOpen {
   const split = stoppedSplitOf(existing);
   const text = codexHandoffOf(split.head, options);
-  let handoff = stillOwed;
-  if (text !== undefined) {
-    handoff = { text, through: split.headLastUuid };
-  }
+  const handoff = text ?? stillOwed;
   let held = split.headLastUuid;
   if (handoff !== undefined) {
     held = null;

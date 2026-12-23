@@ -2,17 +2,7 @@ import { expect, test } from "bun:test";
 import { type CreateRepository, deliveryFor, seatName } from "./_delivery-contract-fixtures.ts";
 
 export function defineTransactionTests(create: CreateRepository): void {
-  test("a transaction returns what it ran and keeps its writes, reading its own as it goes", () => {
-    const repository = create();
-    const seenInside = repository.transaction(() => {
-      repository.insert(deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1" }));
-      return repository.findByIdempotency(seatName("builder-a"), "key-1")?.messageId;
-    });
-    expect(seenInside).toBe("msg-1");
-    expect(repository.get("msg-1")?.messageId).toBe("msg-1");
-  });
-
-  test("a transaction that throws undoes every write it made and rethrows", () => {
+  test("a failed transaction releases its key for a new, readable and durable write", () => {
     const repository = create();
     const kept = deliveryFor("msg-0", "builder-a", { idempotencyKey: "key-0" });
     repository.insert(kept);
@@ -29,8 +19,13 @@ export function defineTransactionTests(create: CreateRepository): void {
     expect(repository.findByIdempotency(seatName("builder-a"), "key-1")).toBeUndefined();
     expect(repository.get("msg-0")).toEqual(kept);
     // The key the undone insert held is free again.
-    repository.insert(deliveryFor("msg-2", "builder-a", { idempotencyKey: "key-1" }));
-    expect(repository.get("msg-2")?.messageId).toBe("msg-2");
+    const retry = deliveryFor("msg-2", "builder-a", { idempotencyKey: "key-1" });
+    const seenInside = repository.transaction(() => {
+      repository.insert(retry);
+      return repository.findByIdempotency(retry.recipient, "key-1");
+    });
+    expect(seenInside).toEqual(retry);
+    expect(repository.get("msg-2")).toEqual(retry);
   });
 }
 

@@ -16,80 +16,44 @@ const ASSISTANT_LINE = '{"type":"assistant","message":{"role":"assistant","conte
 const RESULT_LINE = '{"type":"result","subtype":"success","is_error":false,"session_id":"s-1"}';
 const INIT_LINE = '{"type":"system","subtype":"init","session_id":"s-1"}';
 
-test("a program replaced while its turn runs leaves Desktop a turn that ended, after its last line", async () => {
+test("replacement adds an error and idle only for an open turn, not after a real result", async () => {
   const seat = createSeat();
   const first = createProgram(1);
   const second = createProgram(2);
   seat.attach(first);
   first.say(INIT_LINE);
-  first.say(ASSISTANT_LINE);
+  const message = '{"session_id":"s-1","message":{"role":"assistant","content":[]},"type":"assistant"}';
+  first.say(message);
   await settle();
   first.stop();
   seat.attach(second);
   await settle();
   second.say(INIT_LINE);
-  await settle();
-
-  const [init, assistant, ended, idle, ...afterSwitch] = seat.lines();
-  expect([init, assistant]).toEqual([INIT_LINE, ASSISTANT_LINE]);
-  expect(ended).toStartWith('{"type":"result","subtype":"error_during_execution","is_error":true');
-  expect(ended).toContain("This turn was stopped to switch models.");
-  expect(ended).toContain('"session_id":"s-1"');
-  expect(idle).toStartWith('{"type":"system","subtype":"session_state_changed","state":"idle"');
-  expect(afterSwitch).toEqual([INIT_LINE]);
-});
-
-test("a program replaced after its turn ended has nothing added", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  seat.attach(first);
-  first.say(ASSISTANT_LINE);
-  first.say(RESULT_LINE);
-  await settle();
-  first.stop();
-  seat.attach(second);
-  await settle();
-  second.say(INIT_LINE);
-  await settle();
-
-  expect(seat.lines()).toEqual([ASSISTANT_LINE, RESULT_LINE, INIT_LINE]);
-});
-
-test("a turn the replacement runs to its end is not ended twice", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  seat.attach(first);
-  first.say(ASSISTANT_LINE);
-  await settle();
-  first.stop();
-  seat.attach(second);
-  await settle();
   second.say(ASSISTANT_LINE);
   second.say(RESULT_LINE);
   await settle();
 
-  expect(seat.lines().filter((line) => line.startsWith('{"type":"result"'))).toHaveLength(2);
-  expect(seat.lines().at(-1)).toBe(RESULT_LINE);
-});
+  const [init, assistant, ended, idle, ...afterSwitch] = seat.lines();
+  expect([init, assistant]).toEqual([INIT_LINE, message]);
+  expect(ended).toStartWith('{"type":"result","subtype":"error_during_execution","is_error":true');
+  expect(ended).toContain("This turn was stopped to switch models.");
+  expect(ended).toContain('"session_id":"s-1"');
+  expect(idle).toStartWith('{"type":"system","subtype":"session_state_changed","state":"idle"');
+  expect(afterSwitch).toEqual([INIT_LINE, ASSISTANT_LINE, RESULT_LINE]);
 
-test("tracks turns and results regardless of JSON key order", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  seat.attach(first);
-  first.say('{"session_id":"s-1","message":{"role":"assistant","content":[]},"type":"assistant"}');
-  first.say('{"session_id":"s-1","is_error":false,"subtype":"success","type":"result"}');
+  const result = '{"session_id":"s-1","is_error":false,"subtype":"success","type":"result"}';
+  const before = seat.lines();
+  second.say(ASSISTANT_LINE);
+  second.say(result);
   await settle();
-  first.stop();
-  seat.attach(second);
+  second.stop();
+  const thirdPid = 3;
+  const third = createProgram(thirdPid);
+  seat.attach(third);
   await settle();
-  second.say(INIT_LINE);
+  third.say(INIT_LINE);
   await settle();
-
-  expect(seat.lines().filter((line) => line.includes("error_during_execution"))).toHaveLength(0);
-  expect(seat.lines().at(-1)).toBe(INIT_LINE);
+  expect(seat.lines()).toEqual([...before, ASSISTANT_LINE, result, INIT_LINE]);
 });
 
 test("bounds draining an outgoing child whose stdout is held open by a lingering grandchild", async () => {

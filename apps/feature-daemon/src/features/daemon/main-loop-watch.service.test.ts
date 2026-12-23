@@ -52,10 +52,10 @@ function rigOf(watchdogLimitMs: number | undefined): Rig {
   };
 }
 
-test("a loop held for 8 s writes one warning once it runs again: how late, its verbs, and its share of the watchdog", () => {
+test("each long hold reports its own verbs and watchdog share, even for a verb already finished", () => {
   const rig = rigOf(WATCHDOG_LIMIT_MS);
   rig.watch.start();
-  rig.server.beginVerb("waitFor");
+  const leave = rig.server.beginVerb("waitFor");
   rig.run(TICK_MS);
   rig.hold(HELD_MS);
   rig.run(TICK_MS);
@@ -65,16 +65,15 @@ test("a loop held for 8 s writes one warning once it runs again: how late, its v
   expect(rig.warnings()[0]?.message).toBe(
     "the daemon's main loop ran 8 s late; it was answering waitFor (1); the watchdog's limit is 40 s, and this used 20% of it",
   );
-});
 
-test("a verb that held the loop and finished before it ran again is named", () => {
-  const rig = rigOf(WATCHDOG_LIMIT_MS);
-  rig.watch.start();
-  rig.run(TICK_MS);
+  leave();
+  rig.run(ON_TIME_MS);
   const finish = rig.server.beginVerb("list");
   finish();
   rig.hold(HELD_MS);
-  expect(rig.warnings().map((line) => line.fields?.verbs)).toEqual([{ list: 1 }]);
+  rig.run(ON_TIME_MS);
+  expect(rig.warnings().map((line) => line.fields?.verbs)).toEqual([{ waitFor: 1 }, { list: 1 }]);
+  expect(rig.warnings().map((line) => line.fields?.lateMs)).toEqual([HELD_MS, HELD_MS]);
 });
 
 test("without a watchdog the warning says none is armed", () => {
@@ -86,28 +85,13 @@ test("without a watchdog the warning says none is armed", () => {
   ]);
 });
 
-test("a loop that runs on time, or late by less than 5 s, writes nothing", () => {
+test("on-time ticks, short holds and any delay after stop stay silent", () => {
   const rig = rigOf(WATCHDOG_LIMIT_MS);
   rig.watch.start();
   rig.run(ON_TIME_MS);
   rig.hold(SHORT_HOLD_MS);
   rig.run(ON_TIME_MS);
   expect(rig.warnings()).toEqual([]);
-});
-
-test("a loop held twice writes two warnings", () => {
-  const rig = rigOf(WATCHDOG_LIMIT_MS);
-  rig.watch.start();
-  rig.hold(HELD_MS);
-  rig.run(ON_TIME_MS);
-  rig.hold(HELD_MS);
-  rig.run(ON_TIME_MS);
-  expect(rig.warnings().map((line) => line.fields?.lateMs)).toEqual([HELD_MS, HELD_MS]);
-});
-
-test("a stopped watch writes nothing however long the loop is held", () => {
-  const rig = rigOf(WATCHDOG_LIMIT_MS);
-  rig.watch.start();
   rig.watch.stop();
   rig.hold(HELD_MS);
   rig.run(ON_TIME_MS);

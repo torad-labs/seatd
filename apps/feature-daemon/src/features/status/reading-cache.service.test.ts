@@ -2,26 +2,6 @@ import { expect, test } from "bun:test";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createReadingCache } from "./reading-cache.service.ts";
 
-/** A seat whose reads finish when the test says so, counting how many were started. */
-function seatReads(): {
-  started: number;
-  finish(value: string): void;
-  read(): Promise<string>;
-} {
-  const waiting: ((value: string) => void)[] = [];
-  const reads = {
-    started: 0,
-    finish: (value: string): void => {
-      waiting.shift()?.(value);
-    },
-    read: (): Promise<string> => {
-      reads.started += 1;
-      return new Promise<string>((resolve) => waiting.push(resolve));
-    },
-  };
-  return reads;
-}
-
 /** Enough turns of the microtask queue for a finished read to reach every call waiting on it. */
 const SETTLE_TURNS = 5;
 
@@ -31,181 +11,100 @@ async function settled(): Promise<void> {
   }
 }
 
-function background(pending: Promise<unknown>): void {
-  void pending.catch((error: unknown) => {
-    reportError(error);
-  });
-}
-
 const TIMES = { freshMs: 1000, waitMs: 1500, expireMs: 10_000 };
-/** Ages a reading is asked back at: still fresh, a little older, and far older, but not expired. */
-const FRESH_AGE_MS = 900;
-const STALE_AGE_MS = 2000;
 const OLD_AGE_MS = 5000;
 
-test("a call with no reading waits for the one being taken and answers it", async () => {
+test("cold readers share a result; only the freshness boundary triggers a background refresh", async () => {
   const clock = createManualClock();
   const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const answer = cache.read("one", { version: "1", read: reads.read });
-  reads.finish("working");
-  expect(await answer).toBe("working");
-});
+  const initial = Promise.withResolvers<string>();
+  const first = cache.read("one", { version: "1", read: () => initial.promise });
+  const other = { version: "1", read: () => Promise.resolve("not shared") };
+  const second = cache.read("one", other);
+  const third = cache.read("one", other);
+  initial.resolve("idle");
+  expect(await Promise.all([first, second, third])).toEqual(["idle", "idle", "idle"]);
 
-test("a fresh reading is answered again without reading the seat", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const first = cache.read("one", { version: "1", read: reads.read });
-  reads.finish("idle");
-  await first;
-  clock.advance(FRESH_AGE_MS);
-  expect(await cache.read("one", { version: "1", read: reads.read })).toBe("idle");
-  expect(reads.started).toBe(1);
-});
-
-test("a reading a little older is answered at once while a new one is taken, which the next call answers", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const first = cache.read("one", { version: "1", read: reads.read });
-  reads.finish("idle");
-  await first;
-  clock.advance(STALE_AGE_MS);
-  expect(await cache.read("one", { version: "1", read: reads.read })).toBe("idle");
-  expect(reads.started).toBe(1 + 1);
-  reads.finish("working");
+  clock.advance(TIMES.freshMs - 1);
+  expect(await cache.read("one", other)).toBe("idle");
   await settled();
-  expect(await cache.read("one", { version: "1", read: reads.read })).toBe("working");
+  expect(cache.newest("one", "1")).toEqual({ value: "idle" });
+  clock.advance(1);
+  const refresh = Promise.withResolvers<string>();
+  expect(await cache.read("one", { version: "1", read: () => refresh.promise })).toBe("idle");
+  refresh.resolve("working");
+  await settled();
+  expect(await cache.read("one", other)).toBe("working");
 });
 
-test("a list never waits on a seat it has a reading of, however old, even on a new one a call for now has begun", async () => {
+test("a list serves stale rows without waiting for a list or status refresh, then drops both at expiry", async () => {
   const clock = createManualClock();
   const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const first = cache.read("slow", { version: "1", read: reads.read });
-  reads.finish("idle");
-  await first;
+  const initial = { version: "1", read: () => Promise.resolve("idle") };
+  expect(await cache.read("slow", initial)).toBe("idle");
+  expect(await cache.read("slower", initial)).toBe("idle");
   clock.advance(OLD_AGE_MS);
-  background(cache.read("slow", { version: "1", isNow: true, read: reads.read }));
-  let answered: string | undefined;
-  background(
-    cache.read("slow", { version: "1", read: reads.read }).then((value) => {
-      answered = value;
-    }),
-  );
+  const pending = Promise.withResolvers<string>();
+  const refresh = { version: "1", read: () => pending.promise };
+  const status = cache.read("slow", { ...refresh, isNow: true });
+  expect(await cache.read("slow", initial)).toBe("idle");
+  expect(await cache.read("slower", refresh)).toBe("idle");
+  clock.advance(TIMES.waitMs);
+  expect(await status).toBe("idle");
+
+  clock.advance(TIMES.expireMs - OLD_AGE_MS - TIMES.waitMs);
+  expect(await cache.read("slow", initial)).toBeUndefined();
+  expect(await cache.read("slower", initial)).toBeUndefined();
+  pending.resolve("working");
   await settled();
-  expect(answered).toBe("idle");
-  expect(reads.started).toBe(1 + 1);
+  expect(cache.newest("slow", "1")).toEqual({ value: "working" });
+  expect(cache.newest("slower", "1")).toEqual({ value: "working" });
 });
 
-test("calls while a reading is being taken share it: the seat is read once at a time", async () => {
+test("one stalled read has one wait budget; later readers cannot restart it", async () => {
   const clock = createManualClock();
   const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const answers = ["list", "status", "history"].map(() =>
-    cache.read("one", { version: "1", read: reads.read }),
-  );
-  reads.finish("working");
-  expect(await Promise.all(answers)).toEqual(["working", "working", "working"]);
-  expect(reads.started).toBe(1);
-});
-
-test("a seat whose read never finishes is answered with none once the wait runs out", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  let answered: string | undefined | null = null;
-  background(
-    cache.read("stuck", { version: "1", read: reads.read }).then((value) => {
-      answered = value;
-    }),
-  );
+  const stuck = Promise.withResolvers<string>();
+  const first = cache.read("stuck", { version: "1", read: () => stuck.promise });
+  const alternative = { version: "1", read: () => Promise.resolve("unexpected retry") };
+  const pending = Symbol("pending");
   clock.advance(TIMES.waitMs - 1);
   await settled();
-  expect(answered).toBeNull();
+  expect(await Promise.race([first, pending])).toBe(pending);
+  const second = cache.read("stuck", alternative);
   clock.advance(1);
-  await settled();
-  expect(answered).toBeUndefined();
+  expect(await Promise.all([first, second])).toEqual([undefined, undefined]);
+  clock.advance(1);
+  expect(await cache.read("stuck", alternative)).toBeUndefined();
 });
 
-test("a later call waits only what is left of the wait since the read was started", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  background(cache.read("stuck", { version: "1", read: reads.read }));
-  clock.advance(TIMES.waitMs + 1);
-  await settled();
-  expect(await cache.read("stuck", { version: "1", read: reads.read })).toBeUndefined();
-  expect(reads.started).toBe(1);
-});
-
-test("a list answers a far older reading at once while a new one is taken, and none once it expires", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const first = cache.read("one", { version: "1", read: reads.read });
-  reads.finish("idle");
-  await first;
-  clock.advance(OLD_AGE_MS);
-  expect(await cache.read("one", { version: "1", read: reads.read })).toBe("idle");
-  expect(reads.started).toBe(1 + 1);
-  clock.advance(TIMES.expireMs - OLD_AGE_MS);
-  let expired: string | undefined = "not answered";
-  background(
-    cache.read("one", { version: "1", read: reads.read }).then((value) => {
-      expired = value;
-    }),
-  );
-  await settled();
-  expect(expired).toBeUndefined();
-});
-
-test("a reading of another version is never answered", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const first = cache.read("one", { version: "pid 1", read: reads.read });
-  reads.finish("working");
-  await first;
-  const next = cache.read("one", { version: "pid 2", read: reads.read });
-  reads.finish("idle");
-  expect(await next).toBe("idle");
-  expect(reads.started).toBe(1 + 1);
-});
-
-test("a read that fails keeps nothing, and the call answers none", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
+test("a replacement process cannot inherit its predecessor's reading, even when the new read fails", async () => {
+  const cache = createReadingCache<string>({ clock: createManualClock(), times: TIMES });
+  const previous = { version: "pid 1", read: () => Promise.resolve("working") };
+  expect(await cache.read("one", previous)).toBe("working");
   const failing = (): Promise<string> => Promise.reject(new Error("unreadable"));
-  expect(await cache.read("one", { version: "1", read: failing })).toBeUndefined();
-  const reads = seatReads();
-  const next = cache.read("one", { version: "1", read: reads.read });
-  reads.finish("idle");
-  expect(await next).toBe("idle");
+  expect(await cache.read("one", { version: "pid 2", read: failing })).toBeUndefined();
+  expect(await cache.read("peer", { version: "pid 2", read: failing })).toBeUndefined();
+  expect(await cache.read("peer", { version: "pid 2", read: previous.read })).toBe("working");
+  expect(cache.newest("one", "pid 2")).toBeUndefined();
+  expect(await cache.read("one", { version: "pid 2", read: () => Promise.resolve("idle") })).toBe("idle");
+  expect(cache.newest("one", "pid 1")).toBeUndefined();
 });
 
-test("a call for now reads the seat even while a fresh reading is kept, and answers the new one", async () => {
+test("status bypasses a fresh result; a late replacement falls back without rolling back newer evidence", async () => {
   const clock = createManualClock();
   const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const first = cache.read("one", { version: "1", read: reads.read });
-  reads.finish("idle");
-  await first;
-  const now = cache.read("one", { version: "1", isNow: true, read: reads.read });
-  reads.finish("working");
+  const ask = { version: "1", read: () => Promise.resolve("idle") };
+  expect(await cache.read("one", ask)).toBe("idle");
+  const late = Promise.withResolvers<string>();
+  const waiting = cache.read("one", { ...ask, isNow: true, read: () => late.promise });
+  clock.advance(1);
+  const now = cache.read("one", { ...ask, isNow: true, read: () => Promise.resolve("working") });
   expect(await now).toBe("working");
-  expect(await cache.read("one", { version: "1", read: reads.read })).toBe("working");
-});
-
-test("a call for now answers the kept reading when the new one is late", async () => {
-  const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
-  const reads = seatReads();
-  const first = cache.read("one", { version: "1", read: reads.read });
-  reads.finish("idle");
-  await first;
-  const now = cache.read("one", { version: "1", isNow: true, read: reads.read });
-  clock.advance(TIMES.waitMs);
-  expect(await now).toBe("idle");
+  expect(await cache.read("one", ask)).toBe("working");
+  clock.advance(TIMES.waitMs - 1);
+  expect(await waiting).toBe("working");
+  late.resolve("stale");
+  await settled();
+  expect(cache.newest("one", "1")).toEqual({ value: "working" });
 });

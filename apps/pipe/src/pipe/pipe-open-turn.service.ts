@@ -9,6 +9,7 @@ import {
   settleControls,
 } from "./pipe-open-turn-close.service.ts";
 import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
+import { isWatchTurnOpen, notifyWatchIdle, waitForIdle } from "./pipe-open-turn-idle.service.ts";
 import {
   endTurn,
   hasQueuedInput,
@@ -16,8 +17,9 @@ import {
   isLedgerStarted,
   type Ledger,
   newLedger,
-  rememberOnSuccess,
-} from "./pipe-open-turn-ledger.service.ts";
+  noteRead,
+} from "./pipe-open-turn-inputs.service.ts";
+import { rememberOnSuccess } from "./pipe-open-turn-ledger.service.ts";
 import { type OutputObservers, readChildLine } from "./pipe-open-turn-output.service.ts";
 import {
   endingWords,
@@ -60,6 +62,8 @@ interface OpenTurnWatch {
   confirmDrained(): void;
   /** Whether a switch would discard a message queued behind the turn it stops. */
   hasQueuedMessages(): boolean;
+  /** The messages written so far. The answer is called once the program answered something written after them. */
+  onceRead(): () => void;
   /** Waits until no turn is open: true then, false once `signal` aborts first. */
   waitUntilIdle(options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   clearProgramRequest(requestId: string): void;
@@ -82,28 +86,6 @@ function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): P
   return stdout.attach(child.output, { drain });
 }
 
-function waitForIdle(state: WatchState, signal: AbortSignal | undefined): Promise<boolean> {
-  if (!isWatchTurnOpen(state)) {
-    return Promise.resolve(true);
-  }
-  if (signal?.aborted === true) {
-    return Promise.resolve(false);
-  }
-  return new Promise((resolve) => {
-    const giveUp = (): void => {
-      if (state.idleWaiters.delete(wake)) {
-        resolve(false);
-      }
-    };
-    const wake = (): void => {
-      signal?.removeEventListener("abort", giveUp);
-      resolve(true);
-    };
-    state.idleWaiters.add(wake);
-    signal?.addEventListener("abort", giveUp, { once: true });
-  });
-}
-
 interface WatchState {
   readonly stdout: StdoutRelay;
   readonly frames: DesktopTurnFrames;
@@ -124,20 +106,6 @@ interface WatchState {
 function clearRequest(state: WatchState, id: string): void {
   state.running.programAsked.delete(id);
   state.reading.programAsked.delete(id);
-}
-
-function isWatchTurnOpen(state: WatchState): boolean {
-  return isLedgerOpen(state.running) || isLedgerOpen(state.reading);
-}
-
-function notifyWatchIdle(state: WatchState): void {
-  if (state.idleWaiters.size === 0 || isWatchTurnOpen(state)) {
-    return;
-  }
-  for (const wake of [...state.idleWaiters]) {
-    state.idleWaiters.delete(wake);
-    wake();
-  }
 }
 
 function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: AttachChildOptions): void {
@@ -221,7 +189,6 @@ interface WatchOptions extends OutputObservers {
   readonly frames: DesktopTurnFrames;
   uuid?(): string;
   readonly drainGraceMs?: number;
-  readonly onTurn?: ((isOpen: boolean) => void) | undefined;
 }
 
 function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
@@ -267,6 +234,14 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
     hasTurnStarted: (): boolean => isLedgerStarted(state.running) || isLedgerStarted(state.reading),
     hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
+    onceRead: (): (() => void) => {
+      const ledger = state.running;
+      const written = [...ledger.pending];
+      return (): void => {
+        noteRead(ledger, written);
+        notifyWatchIdle(state);
+      };
+    },
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),

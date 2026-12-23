@@ -5,18 +5,21 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
+import { endCommand, noteCommandStarted, releaseCommands } from "./codex-background.service.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
 import {
   detachDeadCodexSession,
   JSON_RPC_INTERNAL_ERROR,
   retireResolvedApproval,
 } from "./codex-events.service.ts";
+import { readIncoming } from "./codex-incoming-order.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
-import { type LiveLine, liveLineOf } from "./codex-live-line.service.ts";
+import type { LiveLine } from "./codex-live-line.service.ts";
 import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { requestDecisionOf } from "./codex-server-requests.policy.ts";
+import { planToldOf, settingsToldOf } from "./codex-told.policy.ts";
 import { completeNamedTurn, markTurnStarted, noteTurnError } from "./codex-turn-completion.service.ts";
 import { turnOutcomeOf } from "./codex-turn-outcomes.policy.ts";
 import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
@@ -77,6 +80,7 @@ function startItem(line: LiveLine): void {
   const id = stringField(entry, "id");
   if (shown.kind === "card" && id !== undefined) {
     line.live.drawer.onUpdate(shown.cardOf(id, entry));
+    noteCommandStarted(line.live, entry);
   }
 }
 
@@ -88,6 +92,9 @@ function finishItem(line: LiveLine): void {
     return;
   }
   const done = shown.resultOf(entry);
+  if (endCommand(line.live, id, done)) {
+    return;
+  }
   let status = "completed";
   if (done.isError) {
     status = "failed";
@@ -146,6 +153,9 @@ function endNamedTurn(state: CodexLineState, line: LiveLine): void {
   if (turnId === undefined) {
     state.deps.log("seatd-pipe --codex: ignoring a turn completion that names no turn");
     return;
+  }
+  if (state.activeTurnId?.value === turnId) {
+    releaseCommands(line.live);
   }
   completeNamedTurn(state, turnId, outcome);
 }
@@ -226,6 +236,18 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
       (state: CodexLineState, line: LiveLine): Promise<void> => compactionOf(state, line, "notice"),
     ],
     [
+      "plan",
+      (state: CodexLineState, line: LiveLine): undefined => {
+        state.deps.writeLine(planToldOf(line, state.deps.uuid()));
+      },
+    ],
+    [
+      "settings",
+      (state: CodexLineState, line: LiveLine): undefined => {
+        state.deps.writeLine(settingsToldOf(line, state.deps.uuid()));
+      },
+    ],
+    [
       "logged",
       (state: CodexLineState, line: LiveLine, decision: NoticeDecision): undefined => {
         if (decision.kind === "logged") {
@@ -253,8 +275,7 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
 );
 
 /**
- * Handles one line from the session's Codex. A compaction returns the promise of writing it, and nothing after it is
- * handled until it is written, so no later step is drawn before the boundary.
+ * A compaction returns the promise of writing the boundary. Drawing and asking stay ordered behind it.
  */
 function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void> | undefined {
   if (line.id !== undefined) {
@@ -268,14 +289,7 @@ function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void>
 function drainCodexIncoming(state: CodexState, connection: CodexConnection): void {
   void (async (): Promise<void> => {
     try {
-      let hasBeenLive = false;
-      for await (const message of connection.incoming()) {
-        const line = liveLineOf(state, { connection, hasBeenLive }, message);
-        if (line !== undefined) {
-          hasBeenLive = true;
-          await dispatchCodexLine(state, line);
-        }
-      }
+      await readIncoming(state, connection, dispatchCodexLine);
     } catch (error: unknown) {
       state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
     }

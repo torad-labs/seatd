@@ -1,0 +1,126 @@
+import { managed } from "@seatd/client/seatd-client";
+import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { createCleanups } from "./_cleanups.ts";
+import { unwrap } from "./_harness.ts";
+import { DEADLINE, launchKey } from "./_managed-pipe.ts";
+import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
+
+/* A managed session that cannot start is recorded as failed with the reason, and nothing else is started for it. */
+
+const cleanups = createCleanups();
+afterEach(cleanups.runAll);
+const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
+const settings: Readonly<Record<string, string>> = {
+  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
+  [SEATD_VARIABLE.allowUncapped.current]: "1",
+};
+/** Notes what it was asked, and offers what a `seatd-pipe` offered before managed sessions. */
+const OLD_LAUNCHER = `#!/bin/sh
+touch "$0.$1"
+echo 'usage: seatd-pipe [--name NAME] COMMAND' >&2
+`;
+const POLL_MS = 50;
+
+async function placeOf(): Promise<PlainPlace> {
+  const place = await plainPlace("private");
+  cleanups.add(() => removePlace(place));
+  return place;
+}
+function request(place: PlainPlace): Extract<ManagedRequest, { op: "launch" }> {
+  return {
+    op: "launch",
+    launchKey,
+    session: "run-a:producer",
+    seat: "writer",
+    template: { id: "cat", workspace: "isolated", cwd: place.home, argv: ["/bin/cat"], adapter: "raw" },
+  };
+}
+
+test(
+  "a missing launcher records failure, never an unseated fallback or another spawn",
+  async () => {
+    const place = await placeOf();
+    const daemon = await bootPlainDaemon(place, {
+      ...settings,
+      [SEATD_VARIABLE.managedLauncher.current]: `${place.home}/missing`,
+    });
+    cleanups.add(() => daemon.close());
+    const failure = unwrap(await managed(daemon.host, request(place)));
+    expect(failure).toMatchObject({ status: "failed", reason: expect.stringContaining("no seatd-pipe at") });
+    expect(unwrap(await managed(daemon.host, request(place)))).toEqual(failure);
+  },
+  DEADLINE,
+);
+
+test(
+  "a launcher from before managed sessions is named as the reason, and starts nothing",
+  async () => {
+    const place = await placeOf();
+    const old = `${place.home}/seatd-pipe`;
+    await Bun.write(old, OLD_LAUNCHER);
+    expect(await Bun.spawn(["chmod", "700", old]).exited).toBe(0);
+    const daemon = await bootPlainDaemon(place, {
+      ...settings,
+      [SEATD_VARIABLE.managedLauncher.current]: old,
+    });
+    cleanups.add(() => daemon.close());
+    const failure = unwrap(await managed(daemon.host, request(place)));
+    expect(failure).toMatchObject({ status: "failed", reason: expect.stringContaining("same release") });
+    expect(await Bun.file(`${old}.--help`).exists()).toBe(true);
+    expect(await Bun.file(`${old}.--managed-v2`).exists()).toBe(false);
+  },
+  DEADLINE,
+);
+
+test(
+  "a session that cannot start says why in the launcher's own words",
+  async () => {
+    const place = await placeOf();
+    const daemon = await bootPlainDaemon(place, settings);
+    cleanups.add(() => daemon.close());
+    const asked = request(place);
+    unwrap(await managed(daemon.host, { ...asked, template: { ...asked.template, adapter: "unknown" } }));
+    const until = Date.now() + DEADLINE;
+    let seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey }));
+    while (seen.status !== "failed" && seen.status !== "exited" && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey }));
+    }
+    expect(seen.reason).toContain("no adapter is named unknown");
+  },
+  DEADLINE,
+);
+
+test(
+  "a session may ask for its program's own adapter, which its harness profile names",
+  async () => {
+    const place = await placeOf();
+    const profile = { provider: "cat", executable: "cat", sessions: {}, pipeAdapter: "unknown" };
+    const daemon = await bootPlainDaemon(place, {
+      ...settings,
+      [SEATD_VARIABLE.harnessProfiles.current]: JSON.stringify([profile]),
+    });
+    cleanups.add(() => daemon.close());
+    const asked = request(place);
+    const template = { ...asked.template, adapter: "profile" };
+    const nameless = unwrap(
+      await managed(daemon.host, { ...asked, template: { ...template, argv: ["/bin/echo"] } }),
+    );
+    expect(nameless).toMatchObject({
+      status: "failed",
+      reason: "no harness profile names a pipeAdapter for /bin/echo",
+    });
+    const named = "launch-profile";
+    unwrap(await managed(daemon.host, { ...asked, launchKey: named, seat: "reader", template }));
+    const until = Date.now() + DEADLINE;
+    let seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey: named }));
+    while (seen.status !== "failed" && seen.status !== "exited" && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey: named }));
+    }
+    expect(seen.reason).toContain("no adapter is named unknown");
+  },
+  DEADLINE,
+);

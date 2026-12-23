@@ -1,14 +1,17 @@
 import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
 import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
+import { openDarwinProcessEvents } from "@seatd/host/darwin/process-events.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
+import { openLinuxProcessEvents } from "@seatd/host/linux/process-events.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import type { ProcessSignals } from "@seatd/host/process-signals.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
@@ -71,12 +74,16 @@ function pipeHost(): PipeHost {
   }
   const membership = membershipOn(platform);
   const linuxLauncherPid = hostLinuxPid();
+  const pathLease = hostFolderLease();
   return {
     membershipOf: (scope: string, pid: number): Membership =>
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
+    processes: hostProcesses(),
+    openProcessEvents: ownProcessEvents,
     launcher: ownIdentity(),
     ...(linuxLauncherPid !== undefined && { linuxLauncherPid }),
+    ...(pathLease !== undefined && { pathLease }),
   };
 }
 
@@ -129,6 +136,18 @@ const NO_FACTS: Pick<ProcessFacts, "fact" | "identity" | "inGroup"> = {
   identity: (): Read<never> => NOT_READ,
   inGroup: (): Read<never> => NOT_READ,
 };
+
+/** What this host tells a process of the machine's processes. */
+function ownProcessEvents(): ProcessEvents | undefined {
+  const host = hostProcessFacts();
+  if (host?.platform === "linux") {
+    return openLinuxProcessEvents(host.facts);
+  }
+  if (host?.platform === "darwin") {
+    return openDarwinProcessEvents(host.facts);
+  }
+  return undefined;
+}
 
 let cachedSignals: ProcessSignals | undefined;
 

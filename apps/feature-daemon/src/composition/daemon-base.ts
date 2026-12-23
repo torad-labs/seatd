@@ -3,6 +3,7 @@ import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
@@ -30,10 +31,11 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { scopeRootOf } from "./containment.ts";
 import { createDaemonAccess, createRevocationPost, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
-import { holderLaunch } from "./own-build.ts";
+import { holderLaunch, placementWithheld } from "./own-build.ts";
 import { leaseRoot } from "./root-lease.ts";
 import { droppedEnvironmentDenylistDefaultsOf } from "./runtime-settings.ts";
 import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts";
@@ -64,7 +66,10 @@ function holderOf(
     rootDir: config.rootDir,
     isManaged: config.isManaged,
     holderMissing: edges.host.holderMissing,
-    launch: holderLaunch(config.rootDir, config.managerVariables),
+    launch: holderLaunch(config.rootDir, [
+      ...config.managerVariables,
+      ...placementWithheld(scopeRootOf(config)),
+    ]),
     logger: parts.logger,
     clock: parts.clock,
   });
@@ -139,6 +144,8 @@ export interface RootHost {
   /** Which platform this is, which the seats' containment is chosen for. */
   readonly platform: HostPlatform;
   readonly facts: ProcessFacts;
+  /** The machine's processes as they start and end; none where the host tells nothing, or in a scripted world. */
+  processEvents?(lost: (reason: string) => void): ProcessEvents | undefined;
   readonly membership: ContainmentMembership;
   readonly machine: HostFacts;
   readonly lease: SocketLease;

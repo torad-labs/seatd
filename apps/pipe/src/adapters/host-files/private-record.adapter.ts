@@ -108,6 +108,17 @@ function readBounded(descriptor: number, maxBytes: number): string | undefined {
   return new TextDecoder().decode(bytes.subarray(0, length));
 }
 
+/** Opens a private file of this user's to read, without following a link to it. */
+function openPrivateReadSync(path: string): number {
+  const fd = openSync(path, READ_FLAGS);
+  const stat = fstatSync(fd);
+  if (!stat.isFile() || strangerOf(stat) !== undefined || stat.nlink !== 1) {
+    closeSync(fd);
+    throw new Error("expected a private owned journal");
+  }
+  return fd;
+}
+
 /** The record at `path`, of at most `maxBytes`. */
 function readPrivateRecordSync(path: string, maxBytes: number): RecordRead {
   let descriptor: number;
@@ -272,6 +283,7 @@ export {
   appendPrivateRecordSync,
   listPrivateFolderSync,
   NOT_A_DIRECTORY,
+  openPrivateReadSync,
   placeStatSync,
   privateFolderRefusalSync,
   readPrivateRecordSync,

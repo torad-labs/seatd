@@ -69,19 +69,14 @@ async function runEntry(
   };
 }
 
-test("--help prints what configures the daemon, exits 0, and starts nothing", async () => {
+test("--help and -h describe daemon configuration identically, exit 0 and start nothing", async () => {
   const run = await runEntry(["--help"]);
   expect(run.code).toBe(0);
   expect(run.stdout).toContain("usage: seatd-daemon");
   expect(run.stdout).toContain("SEATD_ROOT");
   expect(run.left).toEqual([]);
-});
-
-test("-h is --help", async () => {
-  const run = await runEntry(["-h"]);
-  expect(run.code).toBe(0);
-  expect(run.stdout).toContain("usage: seatd-daemon");
-  expect(run.left).toEqual([]);
+  expect(run.stderr).toBe("");
+  expect(await runEntry(["-h"])).toEqual(run);
 });
 
 test("a word it does not take is refused with 64, named, and starts nothing", async () => {

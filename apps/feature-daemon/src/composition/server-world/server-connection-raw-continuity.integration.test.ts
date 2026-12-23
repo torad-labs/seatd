@@ -58,21 +58,11 @@ interface SplitSequence {
 const SPLITS: readonly SplitSequence[] = [
   { name: "CSI color", before: encoder.encode(`${CSI}3`), after: encoder.encode("1mHELLO") },
   { name: "ESC charset", before: encoder.encode("\u001b("), after: encoder.encode("BHELLO") },
-  {
-    name: "APC string",
-    before: encoder.encode("\u001b_unknown"),
+  ...["_", "^", "X"].map((kind) => ({
+    name: `ESC ${kind} string`,
+    before: encoder.encode(`\u001b${kind}unknown`),
     after: encoder.encode(`${STRING_TERMINATOR}HELLO`),
-  },
-  {
-    name: "PM string",
-    before: encoder.encode("\u001b^unknown"),
-    after: encoder.encode(`${STRING_TERMINATOR}HELLO`),
-  },
-  {
-    name: "SOS string",
-    before: encoder.encode("\u001bXunknown"),
-    after: encoder.encode(`${STRING_TERMINATOR}HELLO`),
-  },
+  })),
   {
     name: "UTF-8 OSC title",
     before: encoder.encode("\u001b]0;Ü"),
@@ -90,11 +80,6 @@ const SPLITS: readonly SplitSequence[] = [
     after: encoder.encode("界").subarray(1),
   },
 ];
-const SCENARIOS: readonly { readonly name: string; readonly isSynchronized: boolean }[] = [
-  { name: "raw attach", isSynchronized: false },
-  { name: "synchronized-update deadline", isSynchronized: true },
-];
-
 /** Apply exactly the output frames a terminal client receives, with no state inspection or repair. */
 function receive(screen: RioScreen, messages: readonly InboundMessage[]): void {
   for (const message of messages) {
@@ -243,48 +228,68 @@ test("viewport state still clears a receiver's noncanonical mouse tracking and e
   }
 });
 
-for (const scenario of SCENARIOS) {
-  test.each(SPLITS)(`$name remains intact across ${scenario.name}`, async (split) => {
-    const world = await startedWorld();
-    try {
-      const { seat, process } = await liveSeat(world, "split-output");
-      using receiver = new RioScreen(GRID);
+test("raw attaches to distinct seats preserve each partial sequence without cross-seat state", async () => {
+  const world = await startedWorld({ maxSeats: SPLITS.length });
+  try {
+    for (const [index, split] of SPLITS.entries()) {
+      const { seat, process } = await liveSeat(world, `split-output-${index}`);
       using reference = new RioScreen(GRID);
-      if (scenario.isSynchronized) {
-        process.emit(encoder.encode(BEGIN_SYNC));
-        reference.feed(encoder.encode(BEGIN_SYNC));
-      } else {
-        process.emit(split.before);
-        reference.feed(split.before);
-      }
+      process.emit(split.before);
+      reference.feed(split.before);
       await settled();
       const peer = await hostPeer(world);
       peer.verb("attach", { seat, inputModes: true });
       await untilUnread(peer, 2);
       await settled();
+      using receiver = new RioScreen(GRID);
       receive(receiver, peer.messages());
-      if (scenario.isSynchronized) {
-        process.emit(split.before);
-        reference.feed(split.before);
-        await settled();
-        receive(receiver, peer.messages());
-        world.clock.advance(SYNC_DEADLINE_MS);
-        world.clock.runDeferred();
-        await settled();
-        receive(receiver, peer.messages());
-      }
       process.emit(split.after);
       reference.feed(split.after);
-      if (scenario.isSynchronized) {
-        process.emit(encoder.encode(END_SYNC));
-        reference.feed(encoder.encode(END_SYNC));
-      }
       await settled();
       receive(receiver, peer.messages());
-      expect(receiver.frame()).toBe(reference.frame());
-      expect(receiver.cells()).toEqual(reference.cells());
-    } finally {
-      await world.server.close();
+      expect(receiver.frame(), split.name).toBe(reference.frame());
+      expect(receiver.cells(), split.name).toEqual(reference.cells());
     }
-  });
-}
+  } finally {
+    await world.server.close();
+  }
+});
+
+test("one raw stream stays identical to unbroken input across repeated synchronized-update deadlines", async () => {
+  const world = await startedWorld();
+  try {
+    const { seat, process } = await liveSeat(world, "split-output");
+    using reference = new RioScreen(GRID);
+    using receiver = new RioScreen(GRID);
+    const peer = await hostPeer(world);
+    for (const split of SPLITS) {
+      process.emit(encoder.encode(BEGIN_SYNC));
+      reference.feed(encoder.encode(BEGIN_SYNC));
+      await settled();
+      if (split === SPLITS[0]) {
+        peer.verb("attach", { seat, inputModes: true });
+        await untilUnread(peer, 2);
+        await settled();
+      }
+      receive(receiver, peer.messages());
+      process.emit(split.before);
+      reference.feed(split.before);
+      await settled();
+      receive(receiver, peer.messages());
+      world.clock.advance(SYNC_DEADLINE_MS);
+      world.clock.runDeferred();
+      await settled();
+      receive(receiver, peer.messages());
+      process.emit(split.after);
+      reference.feed(split.after);
+      process.emit(encoder.encode(END_SYNC));
+      reference.feed(encoder.encode(END_SYNC));
+      await settled();
+      receive(receiver, peer.messages());
+      expect(receiver.frame(), split.name).toBe(reference.frame());
+      expect(receiver.cells(), split.name).toEqual(reference.cells());
+    }
+  } finally {
+    await world.server.close();
+  }
+});

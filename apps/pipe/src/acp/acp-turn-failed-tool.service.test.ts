@@ -20,7 +20,15 @@ import { runAcpSession } from "./acp-session.service.ts";
  * model after it left `agy` (every turn and every compaction answered 400).
  */
 
-async function resultsOfFailedCall(rawOutput: string | undefined): Promise<readonly JsonRecord[]> {
+function toolResults(lines: readonly (JsonRecord | undefined)[]): readonly unknown[][] {
+  return lines
+    .flatMap((line) => arrayField(recordField(line, "message"), "content"))
+    .filter(isJsonRecord)
+    .filter((block) => block.type === "tool_result")
+    .map((block) => [block.tool_use_id, block.is_error, block.content]);
+}
+
+test("Desktop and the transcript fill only the silent failure when two commands fail in one turn", async () => {
   const prompt = Promise.withResolvers<AcpAnswer>();
   const agy = createFakeAgy((method) => {
     if (method === "session/new") {
@@ -48,10 +56,19 @@ async function resultsOfFailedCall(rawOutput: string | undefined): Promise<reado
   );
   agy.emit(
     updateEnvelope({
+      sessionUpdate: "tool_call",
+      toolCallId: "cmd-2",
+      title: "run_command",
+      kind: "execute",
+    }),
+  );
+  agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "failed" }));
+  agy.emit(
+    updateEnvelope({
       sessionUpdate: "tool_call_update",
-      toolCallId: "cmd-1",
+      toolCallId: "cmd-2",
       status: "failed",
-      ...(rawOutput !== undefined && { rawOutput }),
+      rawOutput: "exit 2: no such file",
     }),
   );
   prompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
@@ -60,27 +77,10 @@ async function resultsOfFailedCall(rawOutput: string | undefined): Promise<reado
   await running;
   const written = harness.transcriptLines.map((line) => parsedRecord(line));
   const shown = harness.emitted.filter((line) => line.type === "user");
-  return [...written, ...shown]
-    .flatMap((line) => arrayField(recordField(line, "message"), "content"))
-    .filter(isJsonRecord)
-    .filter((block) => block.type === "tool_result");
-}
-
-test("a failed tool call that said nothing is written and shown as a result that says it failed", async () => {
-  const results = await resultsOfFailedCall(undefined);
-
-  expect(results.length).toBeGreaterThanOrEqual(2);
-  for (const result of results) {
-    expect(result).toMatchObject({ content: "Tool failed" });
-    expect(Object.entries(result)).toContainEqual(["is_error", true]);
-  }
-});
-
-test("a failed tool call keeps what it said", async () => {
-  const results = await resultsOfFailedCall("exit 2: no such file");
-
-  expect(results.length).toBeGreaterThanOrEqual(2);
-  for (const result of results) {
-    expect(result).toMatchObject({ content: "exit 2: no such file" });
-  }
+  const expected = [
+    ["cmd-1", true, "Tool failed"],
+    ["cmd-2", true, "exit 2: no such file"],
+  ];
+  expect(toolResults(written)).toEqual(expected);
+  expect(toolResults(shown)).toEqual(expected);
 });

@@ -13,6 +13,7 @@ import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
 import { detachDeadAcpSession, waitForFinalization } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { tellSettings } from "./acp-session-settings-told.service.ts";
 import {
   applyWithoutAgent,
   type StagedChange,
@@ -78,6 +79,7 @@ async function makeChange(state: AcpSessionState, requestId: string, change: Cha
       return;
     }
     change.take(live);
+    tellSettings(state);
     state.deps.writeLine(controlOk(requestId));
     return;
   }

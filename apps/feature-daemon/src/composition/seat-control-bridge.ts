@@ -1,3 +1,4 @@
+import { seatRunsDaemonFailure } from "@seatd/protocol/wire-refusals";
 import type { SeatRecoveryRepository } from "#features/daemon/seat-recovery.repository.ts";
 import type {
   SeatControl,
@@ -5,6 +6,7 @@ import type {
   SeatStartFailure,
   SeatStartOutcome,
   SeatStartRequest,
+  SeatStopRefused,
 } from "#features/declarations/seat-control.port.ts";
 import type { ChoiceFlags } from "#features/harnesses/harness.types.ts";
 import {
@@ -169,7 +171,16 @@ export function createSeatControlBridge(deps: SeatControlBridgeDeps): SeatContro
       }
       return ok({ seat, pid, token, extensionFields, episode, isWakeSent: false, warnings: [] });
     },
-    stop: (seat: SeatName): Promise<Result<void, SeatGone>> => seats.kill(seat),
+    stop: async (seat: SeatName): Promise<Result<void, SeatGone | SeatStopRefused>> => {
+      const killed = await seats.kill(seat);
+      if (killed.ok) {
+        return killed;
+      }
+      if (killed.error.kind === "seatRunsDaemon") {
+        return err({ kind: "stopRefused", reason: seatRunsDaemonFailure(seat).reason });
+      }
+      return err(killed.error);
+    },
     isAlive: (seat: SeatName): boolean => seats.isAlive(seat),
     forgetExited: (seat: SeatName): boolean => seats.forgetExited(seat),
     isNameHeld: (seat: SeatName): boolean => seats.isNameHeld(seat),

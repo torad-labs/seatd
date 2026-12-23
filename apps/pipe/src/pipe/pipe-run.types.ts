@@ -1,13 +1,19 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Membership } from "@seatd/host/containment-membership.port";
+import type { PathLease } from "@seatd/host/path-lease.port";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
+import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { SeatKind } from "@seatd/protocol/seat-classification";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
-import type { RelayOptions, RelaySink } from "./pipe-relay.service.ts";
+import type { Insertion, Relay, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
+import type { UnnamedSeat } from "./pipe-seat-name.service.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
@@ -17,17 +23,33 @@ export interface ChildExit {
   readonly signal: string | undefined;
 }
 
-/** The program, started with the launcher's own standard output and error, and its input as it was asked for. */
+/** A single child stream. Capture forwards any descriptor that the supervisor does not relay. */
 export interface PipeChild {
   readonly pid: number;
+  /** Commit a candidate only after its model switch is accepted (or rolled back). */
+  commitDriver?(): void;
   /** The program's input when the launcher relays it; undefined when it has the launcher's own. */
   readonly input: RelaySink | undefined;
-  /** The program's stdout stream when `isStdoutRelayed` was requested; undefined when inherited directly. */
+  /** The program's stdout when `isStdoutRelayed` was requested; otherwise capture forwards it. */
   readonly output?: AsyncIterable<Uint8Array> | undefined;
   /** Admission failed: this stdout will never be given to a relay. */
   abandonOutput?(): void;
   readonly exited: Promise<ChildExit>;
   signal(signal: string): void;
+}
+
+/**
+ * What a mark says: `left` and `absent` are proofs that the wrapper did and did not get as far as running what it was
+ * given; `unknown` is neither.
+ */
+export type StartMarkReading = "left" | "absent" | "unknown";
+
+/** A mark the launched side leaves inside its containment, just before the program runs (`pipe-start-mark.policy.ts`). */
+export interface StartMark {
+  /** The command that leaves the mark and then becomes the command after it, in the same process. */
+  readonly argv: readonly string[];
+  read(): StartMarkReading;
+  clear(): void;
 }
 
 export interface ModelSwitchController {
@@ -57,6 +79,19 @@ export type ModelSwitchDeps = Pick<
   | "realPlaceOf"
 >;
 
+/** What the lines between a program and the caller that drives it were read as, for every program of a launch. */
+export interface ProgramFacts {
+  readonly catalog: AdapterCatalog;
+  /** The program started last: the first is 1, and each that replaces it one more. */
+  readonly generation: number;
+  /** Told of the facts of a line before the line goes on. */
+  onFacts(listener: (facts: readonly AdapterFact[]) => void): void;
+}
+
+/** The process host does not spawn programs. Stream setup supplies the one child factory. A test host can
+ * supply its own process edge when no journal is available. */
+export type PipeLaunchDeps = Omit<PipeRunDeps, "start"> & Partial<Pick<PipeRunDeps, "start">>;
+
 /** What `seatd-pipe` runs over: its process's environment and folder, the daemon, and the program. */
 export interface PipeRunDeps {
   readonly env: Environment;
@@ -81,12 +116,15 @@ export interface PipeRunDeps {
     options: {
       readonly cwd: string;
       readonly env: Record<string, string>;
+      readonly isCandidate?: boolean;
+      readonly nativeAdapter?: "claude-stream" | "codex";
       readonly isRelayed?: boolean;
       readonly isStdoutRelayed?: boolean;
     },
   ): PipeChild;
   /** Desktop stream-json output and the bridge's frame/session policy. */
   readonly desktop?: DesktopOutput;
+  readonly programFacts?: ProgramFacts | undefined;
   /**
    * What launchers leave each other about `start_session` calls (`pipe-start-intent.policy.ts`); none for a launcher
    * Desktop did not start, or one with no folder to keep them in.
@@ -100,12 +138,16 @@ export interface PipeRunDeps {
   now?(): number;
   /** The clock the launcher counts its waits on after a child it observes has died (`pipe-child-capture.adapter.ts`). */
   readonly timer: PipeTimer;
+  /** A new start mark for a program started through a wrapper; none where the host cannot make one. */
+  startMark?(): StartMark | undefined;
+  /** What sets the CPUs named for `group`, then becomes the program; undefined where none are, or none can be set. */
+  groupCpusCommand?(group: string): Promise<readonly string[] | undefined>;
   /** The launcher's own standard input, its caller's bytes as they come, read only for a relayed program. */
   callerInput(): AsyncIterable<Uint8Array>;
   /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */
   resolve(command: string): string | undefined;
-  /** The name a seat gets that was not given one, free among the seats `client` lists. */
-  nameFor(input: { readonly program: string; readonly client: SeatdClient }): Promise<string>;
+  /** The name a seat gets that was not given one, free among the seats seatd lists and the names it refused. */
+  nameFor(input: UnnamedSeat): Promise<string>;
   /** Hands each signal the launcher is sent, that would end it, to `forward`. */
   onSignal(forward: (signal: string) => void): void;
   /**
@@ -115,6 +157,29 @@ export interface PipeRunDeps {
   membershipOf(scope: string, pid: number): Membership;
   /** The host's signals by name, each with its number there (`@seatd/host/signal-numbers`). */
   readonly signals: ReadonlyMap<string, number>;
+  /** Single-writer path lease for managed action sockets on `--stream-v2` directories. */
+  readonly pathLease?: PathLease | undefined;
+  readonly processes?: ProcessFacts | undefined;
+  /**
+   * The processes below this launcher as the host tells of them, through the daemon at `root` or, where none runs, by
+   * itself; undefined where neither can.
+   */
+  openProcessEvents?(root: string | undefined): Promise<ProcessEvents | undefined>;
+  /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
+  namePipeSource?(seat: string): void;
+  bindManagedRelay?(insert: Relay["insertManaged"], isIdle: () => boolean): void;
+  /** Routes daemon `pipeInput` lines through the Stream v2 durable action ledger. */
+  putManagedLine?(input: {
+    readonly id: string;
+    readonly line: string;
+    readonly insert: Relay["insertDaemon"];
+    isCurrent(): boolean;
+  }): Promise<Insertion>;
+  /** Routes daemon `pipeInput` control commands through the Stream v2 durable action ledger. */
+  runManagedControl?(
+    command: PipeControlCommand,
+    runner: { execute(command: PipeControlCommand): Promise<PipeControlOutcome> },
+  ): Promise<PipeControlOutcome>;
   /** The session id the running process recorded for `pid`, when the launch argv named no session to resume. */
   sessionIdOfPid(pid: number): Promise<string | undefined>;
   /** Whether a non-empty Claude transcript file already exists on disk for `sessionId` in `cwd`. */
@@ -127,8 +192,11 @@ export interface PipeRunDeps {
 }
 
 /** What the launcher asks of the host it runs on, chosen for its platform once, at its start. */
-export interface PipeHost extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals"> {
+export interface PipeHost
+  extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals" | "pathLease" | "processes"> {
   readonly linuxLauncherPid?: number;
+  /** The host's own events, for a launcher that no daemon tells. */
+  openProcessEvents?(): ProcessEvents | undefined;
 }
 
 /** One seat's registration while its program runs: the plan seatd answered, and the connection it is held on. */

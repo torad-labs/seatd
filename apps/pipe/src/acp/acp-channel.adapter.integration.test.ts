@@ -4,6 +4,7 @@ import { openOwnedConnection } from "./_acp-owned-connection.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
+import { createAcpChannel } from "./acp-channel.adapter.ts";
 import { errorCode } from "./acp-error.policy.ts";
 import { numberField, recordField } from "./acp-json.policy.ts";
 
@@ -78,11 +79,8 @@ async function wordAddedInBypass(bridgeArgs: readonly string[]): Promise<unknown
   }
 }
 
-test("a session in bypass starts the agent with no flag of the bridge's own: approvals stay the bridge's to answer", async () => {
+test("bypass adds only an explicitly configured approval flag to the child command", async () => {
   expect(await wordAddedInBypass([])).toEqual({ kind: "result", result: { added: "/bin/sh" } });
-});
-
-test("a session in bypass starts the agent with the approve-everything flag the launch names", async () => {
   expect(await wordAddedInBypass(["--acp-bypass-flag=--yolo"])).toEqual({
     kind: "result",
     result: { added: "--yolo" },
@@ -157,6 +155,27 @@ test("settles pending RPCs after child exit even when a leaked grandchild holds 
     connection?.close();
     killIfRunning(grandchildPid);
   }
+});
+
+test("a write once the agent's exit is seen is refused, and what the agent left to be said is still read", async () => {
+  // What it leaves behind speaks once the agent's stdin is closed, which is when its exit is seen.
+  const last = `printf '{"jsonrpc":"2.0","method":"last"}\\n'`;
+  const proc = Bun.spawn({
+    cmd: ["/bin/sh", "-c", `exec 3<&0; { read -r _ <&3; ${last}; } & exit 0`],
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const connection = createAcpChannel(proc);
+  await proc.exited;
+
+  expect(connection.notify("session/cancel", { sessionId: "s" })).toBe(false);
+  const said: unknown[] = [];
+  for await (const message of connection.incoming()) {
+    said.push(message.method);
+  }
+  expect(said).toEqual(["last"]);
+  connection.close();
 });
 
 test("close settles pending RPCs immediately even when the child traps SIGTERM", async () => {

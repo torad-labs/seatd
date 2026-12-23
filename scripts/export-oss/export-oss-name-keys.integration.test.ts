@@ -2,13 +2,13 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import fc from "fast-check";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import { committedFile, committedLink, exportOf, type Outcome } from "./_export-oss-rig.ts";
-import { keyOf, nameOf } from "./export-names.ts";
+import { keyOf, nameOf, textOf } from "./export-names.ts";
 
 /**
  * What a fourth adversarial reading found the export still got wrong: a name's key that did not give back its bytes,
  * so an excluded folder named in UTF-8 with a byte from 0x80 to 0x9F shipped, and a chain of links one longer than
  * the kernel follows taken as reaching the copy. Each runs the real export over a small git tree
- * (_export-oss-rig.ts), but the round trip of a key, which needs no tree.
+ * (_export-oss-rig.ts).
  */
 
 const PROPERTY_TESTS = 4;
@@ -31,12 +31,14 @@ const FOLDER_NAME = fc
   .map((name) => name.replaceAll("/", "_").replaceAll("\0", "_").trim())
   .filter((name) => name !== "" && name !== "." && name !== ".." && !name.startsWith("-"));
 
-test("a name's key gives back the very bytes it was made from, whatever they are", () => {
-  fc.assert(
-    fc.property(fc.uint8Array({ maxLength: 64 }), (bytes) => {
-      expect(nameOf(keyOf(bytes))).toEqual(bytes);
-    }),
-  );
+test("two invalid UTF-8 names can display alike but must survive export as distinct byte strings", () => {
+  const FirstContinuation = 0x80;
+  const names = [Uint8Array.of(FirstContinuation), Uint8Array.of(FirstContinuation + 1)];
+  const keys = names.map(keyOf);
+  expect(keys.map(textOf)).toEqual(["\uFFFD", "\uFFFD"]);
+  expect(new Set(keys).size).toBe(names.length);
+  expect(keys.map(nameOf)).toEqual(names);
+  fc.assert(fc.property(fc.uint8Array(), (bytes) => expect(nameOf(keyOf(bytes))).toEqual(bytes)));
 });
 
 test("leaves out an excluded folder whatever UTF-8 its name holds, past 0x80 and accented capitals among them", async () => {
@@ -56,7 +58,7 @@ test("leaves out an excluded folder whatever UTF-8 its name holds, past 0x80 and
       ).toEqual([]);
       expect(result.files).toContain("keep.txt");
     }),
-    { numRuns: FOLDER_RUNS },
+    { examples: [["private-records"]], numRuns: FOLDER_RUNS + 1 },
   );
 });
 
@@ -70,18 +72,13 @@ async function chained(tree: string, count: number): Promise<void> {
 }
 
 test("follows a chain of as many links as the kernel follows, and refuses one more", async () => {
-  const atLimit: Outcome = await exportOf(new Map([["keep.txt", "kept\n"]]), {
-    async prepare(tree: string): Promise<void> {
-      await chained(tree, MOST_LINKS);
-    },
-  });
   const pastLimit: Outcome = await exportOf(new Map([["keep.txt", "kept\n"]]), {
     async prepare(tree: string): Promise<void> {
       await chained(tree, MOST_LINKS + 1);
     },
   });
-  expect({ atLimit: atLimit.hits, pastLimit: pastLimit.hits }).toEqual({
-    atLimit: [],
-    pastLimit: [`symlink\tl${MOST_LINKS + 1}`],
-  });
+  // Each prefix is itself a tracked link. Only the deepest may be flagged.
+  expect(pastLimit.files).toContain(`l${MOST_LINKS}`);
+  expect(pastLimit.files).toContain(`l${MOST_LINKS + 1}`);
+  expect(pastLimit.hits).toEqual([`symlink\tl${MOST_LINKS + 1}`]);
 });

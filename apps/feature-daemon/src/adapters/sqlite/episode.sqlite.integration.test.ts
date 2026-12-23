@@ -101,10 +101,13 @@ function openEpisodes(database: Database): EpisodeRepository {
 }
 
 describe("the SQLite episode label", () => {
-  test("a label ended with its episode can be opened again, and both episodes keep it", () => {
+  test("a label is unique only while open, and both episodes retain it after reuse", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
     const episodes = openEpisodes(seatd.database);
     const first = episodes.open(labeledEpisode("eli-1", "ep-7"));
+    expect(() => episodes.open(labeledEpisode("eli-2", "ep-7"))).toThrow();
+    expect(episodes.listOpen().map((open) => open.id)).toEqual([first]);
+
     episodes.stampTerminal(first, KILLED);
 
     const second = episodes.open(labeledEpisode("eli-1", "ep-7"));
@@ -113,15 +116,6 @@ describe("the SQLite episode label", () => {
     expect(episodes.get(first)?.label).toBe("ep-7");
     expect(episodes.get(second)?.label).toBe("ep-7");
     expect(episodes.listOpen().map((open) => open.id)).toEqual([second]);
-  });
-
-  test("the database itself refuses a second open episode under one label", () => {
-    using seatd = openSeatdDatabase({ path: ":memory:" });
-    const episodes = openEpisodes(seatd.database);
-    episodes.open(labeledEpisode("eli-1", "ep-7"));
-
-    expect(() => episodes.open(labeledEpisode("eli-2", "ep-7"))).toThrow();
-    expect(episodes.listOpen()).toHaveLength(1);
   });
 });
 

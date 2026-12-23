@@ -1,69 +1,9 @@
 import { expect, test } from "bun:test";
-import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { DONE, DROP, FIRST_DELAY, startSession } from "./_acp-backend-drop-scene.ts";
 import { assistantTexts, emitText, replayUuids } from "./_acp-end-turn-helpers.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  ROSTER_RESULT,
-  updateEnvelope,
-} from "./_acp-fake.ts";
+import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
 import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import { runAcpSession } from "./acp-session.service.ts";
-
-const DROP = "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n";
-const DONE: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const FIRST_DELAY = 2000;
-
-interface Scene {
-  readonly agy: ReturnType<typeof createFakeAgy>;
-  readonly harness: ReturnType<typeof createSessionHarness>;
-  readonly clock: ReturnType<typeof manualPipeTimer>;
-  readonly stdin: ReturnType<typeof createLineStream>;
-  readonly answers: PromiseWithResolvers<AcpAnswer>[];
-  results(): JsonRecord[];
-  finish(text: string, answer?: AcpAnswer): Promise<void>;
-  close(): Promise<void>;
-}
-
-async function startSession(canRetryAgyDrops = true): Promise<Scene> {
-  const answers: PromiseWithResolvers<AcpAnswer>[] = [];
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method !== "session/prompt") {
-      return { kind: "result", result: {} };
-    }
-    const pending = Promise.withResolvers<AcpAnswer>();
-    answers.push(pending);
-    return pending.promise;
-  });
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const clock = manualPipeTimer();
-  const stdin = createLineStream();
-  const deps = { ...harness.deps, canSteerTurns: true, canRetryAgyDrops, turnTimer: clock };
-  const running = runAcpSession(deps, stdin.iterable);
-  stdin.push(controlLine("init", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
-  stdin.push({ type: "user", uuid: "first", message: { role: "user", content: "Do this exactly once" } });
-  await waitUntil(() => answers.length === 1);
-  const results = (): JsonRecord[] => harness.emitted.filter((line) => line.type === "result");
-  const finish = async (text: string, answer: AcpAnswer = DONE): Promise<void> => {
-    emitText(agy, text);
-    answers.at(-1)?.resolve(answer);
-    await waitUntil(() => clock.pending() > 0 || results().length > 0);
-  };
-  const close = async (): Promise<void> => {
-    stdin.end();
-    await running;
-  };
-  return { agy, harness, clock, stdin, answers, results, finish, close };
-}
 
 test("a terminal agy 404 resumes in the same conversation without replay or a second Desktop turn", async () => {
   const scene = await startSession();
@@ -116,6 +56,7 @@ test("exponential waits span a two-minute outage, then report one failure and re
   expect(scene.results()[0]?.user_message_uuid).toBe("first");
   expect(scene.results()[0]?.is_error).toBe(true);
   expect(scene.results()[0]?.result).toContain("UNAVAILABLE");
+  expect(scene.facts.findLast((fact) => fact.kind === "turn")).toMatchObject({ outcome: "failed" });
   expect(assistantTexts(scene.harness.emitted)).toHaveLength(1);
   expect(replayUuids(scene.harness.emitted)).toEqual(["first"]);
   expect(scene.harness.records.at(-1)?.isBusy).toBe(false);
@@ -190,7 +131,7 @@ test("a banner followed by normal text is preserved, and another ACP server's ou
   await scene.close();
   expect(assistantTexts(scene.harness.emitted).join("")).toContain(DROP.trim());
   expect(assistantTexts(scene.harness.emitted).join("")).toContain("That was an example.");
-  const other = await startSession(false);
+  const other = await startSession({ canRetryAgyDrops: false });
   await other.finish(DROP);
   expect(other.clock.pending()).toBe(0);
   await other.close();
@@ -239,4 +180,5 @@ test("a lost connection retires a pending retry without replaying the original p
   await scene.close();
   expect(promptsOf(scene.agy)).toHaveLength(1);
   expect(scene.results()[0]?.is_error).toBe(true);
+  expect(scene.results()[0]?.result).toContain("NOT_FOUND");
 });

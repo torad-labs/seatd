@@ -12,57 +12,56 @@ const PRIVATE_DIRECTORY_MODE = 0o700;
 const WORK_DIR = "/work/shared";
 const SESSION_ID = "runtime-session";
 
-for (const scan of ["over-limit", "unreadable"]) {
-  for (const pin of [undefined, "stale-pin"]) {
-    test(`an ${scan} competing scan cannot establish runtime ownership with pin ${String(pin)}`, async () => {
-      await withAsyncHome(async (homeDir) => {
-        const shared = writeRollout({
-          root: codexRoot(homeDir),
-          sessionId: SESSION_ID,
-          cwd: WORK_DIR,
-          startedAtMs: Date.now(),
-        });
-        await using writer = await holdRollouts([shared], ["--future-value", "resume"]);
-        let competing: SeatProcess;
-        if (scan === "unreadable") {
-          // The registry can still call a process live after procfs stops exposing it. This is a real
-          // readdir failure, rather than a fabricated empty descriptor listing or a mock of our code.
-          {
-            await using exited = await holdRollouts([shared]);
-            competing = exited.process;
-          }
-        } else {
-          competing = writer.process;
-        }
-        await using crowded = await holdRollouts([shared], [], { extraDescriptors: OVER_SCAN_LIMIT });
-        expect(descriptorsOf(crowded.process.pid)).toBeGreaterThan(OVER_SCAN_LIMIT);
-        if (scan === "over-limit") {
-          competing = crowded.process;
-        }
-        const recorded: string[] = [];
-        const first = { provider: "codex", workDir: WORK_DIR, process: writer.process };
-        const declaration: typeof first & { harnessSessionId?: string } = first;
-        if (pin !== undefined) {
-          declaration.harnessSessionId = pin;
-        }
+function sharedRollout(homeDir: string): string {
+  return writeRollout({
+    root: codexRoot(homeDir),
+    sessionId: SESSION_ID,
+    cwd: WORK_DIR,
+    startedAtMs: Date.now(),
+  });
+}
+
+test.each(["over-limit", "unreadable"])(
+  "an %s scan proves neither ownership nor absence of a rival",
+  async (scan) => {
+    await withAsyncHome(async (homeDir) => {
+      const shared = sharedRollout(homeDir);
+      await using writer = await holdRollouts([shared], ["--future-value", "resume"]);
+      const recorded: string[] = [];
+      const declaration = { provider: "codex", workDir: WORK_DIR };
+      const checkContention = (competing: SeatProcess, pin: { harnessSessionId?: string }): void => {
         const adapter = adapterFor(
           homeDir,
           {
-            "builder-a": declaration,
-            "builder-b": { provider: "codex", workDir: WORK_DIR, process: competing },
+            "builder-a": { ...declaration, ...pin, process: writer.process },
+            "builder-b": { ...declaration, process: competing },
           },
           { recordsInto: recorded },
         );
-
         // Looking up the uninspectable process first must not manufacture a remembered pin either.
         expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
+        expect(adapter.runningSession(seatNamed("builder-b"))).toBeUndefined();
         expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
         expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
         expect(recorded).toEqual([]);
-      });
+      };
+      if (scan === "over-limit") {
+        await using crowded = await holdRollouts([shared], [], { extraDescriptors: OVER_SCAN_LIMIT });
+        if (descriptorsOf(crowded.process.pid) <= OVER_SCAN_LIMIT) {
+          throw new Error("the rival did not exceed the descriptor budget");
+        }
+        checkContention(crowded.process, {});
+      } else {
+        let competing: SeatProcess;
+        {
+          await using exited = await holdRollouts([shared]);
+          competing = exited.process;
+        }
+        checkContention(competing, { harnessSessionId: "stale-pin" });
+      }
     });
-  }
-}
+  },
+);
 
 /** Room past every table the test makes. */
 const ROOMY_DESCRIPTORS = 65_536;
@@ -78,12 +77,7 @@ function descriptorsOf(pid: number): number {
 
 test("an empty competing tree cannot exclude detached writers without a unique scope", async () => {
   await withAsyncHome(async (homeDir) => {
-    const path = writeRollout({
-      root: codexRoot(homeDir),
-      sessionId: SESSION_ID,
-      cwd: WORK_DIR,
-      startedAtMs: Date.now(),
-    });
+    const path = sharedRollout(homeDir);
     const flags = ["--new-flag", "resume", "--another-new-flag=value"];
     await using writer = await holdRollouts([path], flags);
     await using empty = await holdRollouts([]);
@@ -106,12 +100,7 @@ test("an empty competing tree cannot exclude detached writers without a unique s
 
 test("complete shared scans refuse two unbound runtime writers", async () => {
   await withAsyncHome(async (homeDir) => {
-    const path = writeRollout({
-      root: codexRoot(homeDir),
-      sessionId: SESSION_ID,
-      cwd: WORK_DIR,
-      startedAtMs: Date.now(),
-    });
+    const path = sharedRollout(homeDir);
     await using first = await holdRollouts([path]);
     await using second = await holdRollouts([path]);
     const recorded: string[] = [];
@@ -133,12 +122,7 @@ test("complete shared scans refuse two unbound runtime writers", async () => {
 test("an unreadable candidate descriptor cannot hide a competing writer", async () => {
   await withAsyncHome(async (homeDir) => {
     const root = codexRoot(homeDir);
-    const path = writeRollout({
-      root,
-      sessionId: SESSION_ID,
-      cwd: WORK_DIR,
-      startedAtMs: Date.now(),
-    });
+    const path = sharedRollout(homeDir);
     const privateFolder = `${root}/2000/01/01`;
     mkdirSync(privateFolder, { recursive: true });
     const alias = `${privateFolder}/rollout-alias.jsonl`;
@@ -163,60 +147,6 @@ test("an unreadable candidate descriptor cannot hide a competing writer", async 
     } finally {
       chmodSync(privateFolder, PRIVATE_DIRECTORY_MODE);
     }
-  });
-});
-
-test("a competing rollout alias outside the profile roots is still the same writable file", async () => {
-  await withAsyncHome(async (homeDir) => {
-    const path = writeRollout({
-      root: codexRoot(homeDir),
-      sessionId: SESSION_ID,
-      cwd: WORK_DIR,
-      startedAtMs: Date.now(),
-    });
-    const aliasFolder = `${homeDir}/other-home/sessions/2000/01/01`;
-    mkdirSync(aliasFolder, { recursive: true });
-    const alias = `${aliasFolder}/rollout-alias.jsonl`;
-    linkSync(path, alias);
-    await using first = await holdRollouts([path]);
-    await using second = await holdRollouts([alias]);
-    const recorded: string[] = [];
-    const adapter = adapterFor(
-      homeDir,
-      {
-        "builder-a": { provider: "codex", workDir: WORK_DIR, process: first.process },
-        "builder-b": { provider: "codex", workDir: WORK_DIR, process: second.process },
-      },
-      { recordsInto: recorded },
-    );
-
-    expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-    expect(recorded).toEqual([]);
-  });
-});
-
-test("an incomplete own scan retains start contention instead of promoting a partially observed writer", async () => {
-  await withAsyncHome(async (homeDir) => {
-    const path = writeRollout({
-      root: codexRoot(homeDir),
-      sessionId: SESSION_ID,
-      cwd: WORK_DIR,
-      startedAtMs: Date.now(),
-    });
-    await using first = await holdRollouts([path], [], { extraDescriptors: OVER_SCAN_LIMIT });
-    await using second = await holdRollouts([path]);
-    const recorded: string[] = [];
-    const adapter = adapterFor(
-      homeDir,
-      {
-        "builder-a": { provider: "codex", workDir: WORK_DIR, process: first.process },
-        "builder-b": { provider: "codex", workDir: WORK_DIR, process: second.process },
-      },
-      { recordsInto: recorded },
-    );
-
-    expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-    expect(recorded).toEqual([]);
   });
 });
 

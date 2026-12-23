@@ -59,11 +59,16 @@ function known<Value>(read: Read<Value>): Value {
 
 /** Starts `argv` with nothing on its terminal streams, runs `body` with it, and ends and reaps it however the body ends. */
 async function withChild(
-  start: { readonly argv: readonly string[]; readonly env?: Record<string, string> },
+  start: {
+    readonly argv: readonly string[];
+    readonly env?: Record<string, string>;
+    readonly isDetached?: boolean;
+  },
   body: (child: Bun.Subprocess<"ignore", "pipe", "ignore">) => Promise<void>,
 ): Promise<void> {
   const child = Bun.spawn([...start.argv], {
     env: start.env ?? Bun.env,
+    detached: start.isDetached ?? false,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
@@ -141,8 +146,9 @@ describe("macOS's reads of a process's life", () => {
       expect(darwinFacts().identity(zombie).kind).toBe("absent");
     }));
 
+  // Redirecting stdio alone would still inherit the test runner’s controlling terminal.
   test("a child with no terminal has terminal 0 and no foreground group", () =>
-    withChild({ argv: ["sleep", "600"] }, async (child) => {
+    withChild({ argv: ["sleep", "600"], isDetached: true }, async (child) => {
       await Bun.sleep(SETTLE_MS);
       expect(known(darwinFacts().fact(child.pid))).toMatchObject({
         terminal: 0,
@@ -151,26 +157,20 @@ describe("macOS's reads of a process's life", () => {
       });
     }));
 
-  test("pid 1, another user's process, is unreadable or known and never absent", () => {
-    const read: Read<ProcessFact> = darwinFacts().fact(1);
-    expect(["unreadable", "known"]).toContain(read.kind);
-    expect(["unreadable", "known"]).toContain(darwinFacts().threads(1).kind);
-  });
-
   test("pid 1's fact is refused, as libproc refuses another user's, and its identity is known", () => {
     expect(darwinFacts().fact(1).kind).toBe("unreadable");
+    expect(["unreadable", "known"]).toContain(darwinFacts().threads(1).kind);
     expect(darwinFacts().identity(1)).toMatchObject({
       kind: "known",
       value: { pid: 1, parent: 0, terminal: 0 },
     });
   });
+});
 
-  test("a process's identity, from kinfo_proc, carries the start its task read gives, to the microsecond", () =>
-    withChild({ argv: ["sleep", "600"] }, async (child) => {
-      await Bun.sleep(SETTLE_MS);
-      for (const pid of [process.pid, child.pid]) {
-        expect(known(darwinFacts().identity(pid)).start).toBe(known(darwinFacts().fact(pid)).start);
-      }
+describe("macOS's read of a translated process", () => {
+  test("says of this process what sysctl says of a child, which is translated as its parent is", () =>
+    withChild({ argv: ["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"] }, async (child) => {
+      expect(darwinFacts().isTranslated?.(process.pid)).toBe((await firstLine(child)) === "1");
     }));
 });
 
@@ -257,6 +257,7 @@ describe("macOS's starts as programs record them", () => {
     withChild({ argv: ["sleep", "600"] }, async (child) => {
       await Bun.sleep(SETTLE_MS);
       const { start } = known(darwinFacts().fact(child.pid));
+      expect(known(darwinFacts().identity(child.pid)).start).toBe(start);
       expect(darwinFacts().startAs(start, "utc-ctime-seconds")).toBe(await claudeCodeStartOf(child.pid));
       expect(darwinFacts().startAs(start, "start")).toBe(start);
     }));

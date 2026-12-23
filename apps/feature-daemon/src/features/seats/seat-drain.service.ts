@@ -3,7 +3,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { EPISODE_END_NAMES, HOLDER_ENDED_CAUSE, type SeatRecord } from "./seat.types.ts";
-import { appendJournal, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
+import { appendJournal, isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { retryPendingStamps, stamp } from "./seat-stamps.service.ts";
 import { isEndPending, scopeOf } from "./seat-state-view.policy.ts";
@@ -29,9 +29,14 @@ function stampAndStop(generation: SeatGeneration, record: SeatRecord): void {
   }
 }
 
-/** The seats that have not settled, and the episodes whose stamp is unwritten, each counted once. */
+/**
+ * The seats that have not settled, and the episodes whose stamp is unwritten, each counted once. A seat led by this
+ * daemon settles when the daemon exits, so it is not waited for.
+ */
 function unsettledCount(core: SeatCore): number {
-  const unsettled = core.deps.registry.live().filter((record) => record.state.kind !== "settled");
+  const unsettled = core.deps.registry
+    .live()
+    .filter((record) => record.state.kind !== "settled" && !isLedByDaemon(core, record));
   const counted = new Set(unsettled.map((record) => record.episode));
   const unwritten = [...core.pendingStamps.keys()].filter((episode) => !counted.has(episode));
   return unsettled.length + unwritten.length;
@@ -133,12 +138,16 @@ export function stopForDrain(generation: SeatGeneration): void {
   }
 }
 
-/** Settles once every seat is as `isQuiet` asks, settled or stuck unless it says otherwise, or the deadline passes. */
+/**
+ * Settles once every seat is as `isQuiet` asks, or the deadline passes: unless it says otherwise, settled, stuck, or
+ * led by this daemon, which ends with the daemon and not before.
+ */
 export function waitForSettled(
   core: SeatCore,
   options: { readonly deadlineMs: number; isQuiet?(record: SeatRecord): boolean },
 ): Promise<void> {
-  const isQuiet = options.isQuiet ?? isEnded;
+  const isQuiet =
+    options.isQuiet ?? ((record: SeatRecord): boolean => isEnded(record) || isLedByDaemon(core, record));
   return new Promise((resolve) => {
     let timer: TimerId | undefined;
     const check = (isDeadline: boolean): void => {

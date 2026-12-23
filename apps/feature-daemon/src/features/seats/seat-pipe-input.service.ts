@@ -25,7 +25,6 @@ const PIPE_WRITE_WINDOW_MS = 4000;
 const PIPE_HOLD_MS = 4000;
 const PIPE_RECONNECT_SLACK_MS = 2000;
 const PIPE_GONE_AFTER_MS: number = PIPE_HOLD_MS + PIPE_RECONNECT_SLACK_MS;
-const ID_RADIX = 36;
 interface Pending extends PipeLineOut {
   readonly token: string;
   readonly target: PipeTarget | undefined;
@@ -247,7 +246,7 @@ async function takeLineOnly(
   return taken;
 }
 function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
-  const generation = deps.clock.now().toString(ID_RADIX);
+  const { generation } = deps;
   const lanes: Lanes = {
     deps,
     pending: new Map(),

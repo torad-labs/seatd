@@ -20,7 +20,7 @@ import {
 } from "./_acp-session-flow-delivery.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { isLateSteerFinishOf } from "./_acp-session-model-late-conditions.ts";
-import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
+import { outcomeViolations, type Turn, turnAtDesktop } from "./_acp-session-outcome-checks.ts";
 import { createStopLedger } from "./_acp-session-stop-checks.ts";
 import { textViolations, utteranceOf } from "./_acp-session-text-checks.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -79,7 +79,10 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
     state.lost.add(event.prompt);
   }
   if (state.open === undefined) {
-    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork: false };
+    // A turn given back with no result is still open for Desktop, with what it was shown of it.
+    const given = turnAtDesktop(state.turns);
+    const hasShownWork = given?.opener === message && given.hasShownWork;
+    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork };
     state.turns.push(state.open);
   }
   for (const carried of [message, ...(event.joined ?? [])]) {
@@ -183,14 +186,16 @@ function onResult(
 
 function onFrame(state: FlowState, line: JsonRecord, trace: Trace, at: number): void {
   const utterance = utteranceOf(line);
+  // agy's answer can give a turn back before the translator draws what agy asked ahead of it: that is the turn's too.
+  const turn = turnAtDesktop(state.turns);
   if (utterance === true) {
-    state.utteranceTurn = state.open;
+    state.utteranceTurn = turn;
   }
   if (isAgentWorkFrame(line, state.lastUpdateKind)) {
     if ((line.type === "assistant" || line.type === "stream_event") && state.utteranceTurn !== undefined) {
       state.utteranceTurn.hasShownWork = true;
-    } else if (state.open !== undefined) {
-      state.open.hasShownWork = true;
+    } else if (turn !== undefined) {
+      turn.hasShownWork = true;
     }
   }
   if (line.type === "assistant") {

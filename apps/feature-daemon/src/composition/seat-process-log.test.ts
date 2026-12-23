@@ -70,8 +70,17 @@ const SESSIONS_RUN: (string | undefined)[] = [
 ];
 
 describe("seat process log, a launch's place", () => {
-  test("a launched process is listed running, placed as its executable's profile reads its launch", async () => {
-    const { log, start } = rig();
+  test("only successful launches get process records with their profile's working directory", async () => {
+    const { log, start, launcher } = rig();
+    launcher.failNextSpawn("no terminal left");
+
+    const launched = await log.launcher.spawn(specOf(CODEX_IN_SHARED));
+    if (launched.ok) {
+      throw new Error("the log launched a process the launcher refused");
+    }
+    expect(launched.error).toEqual({ kind: "launchFailed", reason: "no terminal left" });
+    expect(log.list()).toEqual([]);
+
     await start(alpha, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS });
     await start(beta, { launch: SHELL_ELSEWHERE, startedAt: SECOND_START_MS });
 
@@ -114,25 +123,20 @@ describe("seat process log, a launch's place", () => {
 
 describe("seat process log, the session a launch names", () => {
   test("a process is listed with the session its own launch names, as its executable's profile reads the launch", async () => {
-    const { log, start } = rig();
+    const { log, start, exit, at, launcher } = rig();
     for (const [index, launch] of sessionLaunches().entries()) {
       await start(alpha, { launch, startedAt: FIRST_START_MS + index });
     }
 
     expect(log.list().map((entry) => entry.launchedSessionId)).toEqual(SESSIONS_RUN);
-  });
 
-  test("an exited process keeps the session its launch named", async () => {
-    const { log, start, exit, at } = rig();
-    const resumed = {
-      ...CODEX_IN_SHARED,
-      args: [...CODEX_IN_SHARED.args, "exec", "resume", RESUMED],
-    };
-    const { process: alphaProcess } = await start(alpha, { launch: resumed, startedAt: FIRST_START_MS });
-
+    const [alphaProcess] = launcher.processes;
+    if (alphaProcess === undefined) {
+      throw new Error("missing first resumed process");
+    }
     at(EXIT_SEEN_MS);
     await exit(alphaProcess);
-    expect(log.list()).toEqual([
+    expect(log.list().slice(0, 1)).toEqual([
       {
         seat: alpha,
         process: { pid: FIRST_PID, startedAtMs: FIRST_START_MS },
@@ -142,30 +146,11 @@ describe("seat process log, the session a launch names", () => {
         launchedSessionId: RESUMED,
       },
     ]);
+    expect(log.list().map((entry) => entry.launchedSessionId)).toEqual(SESSIONS_RUN);
   });
 });
 
 describe("seat process log, a process's exit", () => {
-  test("a process is listed exited once its own exit is seen, with when it was seen, and keeps where its launch placed it", async () => {
-    const { log, start, exit, at } = rig();
-    const { process: alphaProcess } = await start(alpha, {
-      launch: CODEX_IN_SHARED,
-      startedAt: FIRST_START_MS,
-    });
-
-    at(EXIT_SEEN_MS);
-    await exit(alphaProcess);
-    expect(log.list()).toEqual([
-      {
-        seat: alpha,
-        process: { pid: FIRST_PID, startedAtMs: FIRST_START_MS },
-        place: CODEX_IN_SHARED_PLACE,
-        isRunning: false,
-        exitedAtMs: EXIT_SEEN_MS,
-      },
-    ]);
-  });
-
   test("an episode that ends while its process runs on leaves the process listed running and kept, until it exits", async () => {
     const { log, start, exit, at } = rig();
     at(FIRST_START_MS);
@@ -181,28 +166,6 @@ describe("seat process log, a process's exit", () => {
     await exit(alphaProcess);
     expect(log.list()).toEqual([]);
   });
-
-  test("a process still running is listed however long ago it started", async () => {
-    const { log, start, at } = rig();
-    at(FIRST_START_MS);
-    await start(alpha, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS });
-    at(LONG_AFTER_MS);
-    expect(log.list().map((entry) => [entry.process.pid, entry.isRunning])).toEqual([[FIRST_PID, true]]);
-  });
-});
-
-describe("seat process log, as the seat service uses it", () => {
-  test("a spawn the launcher refuses is answered as the launcher answered it, and logs no process", async () => {
-    const { log, launcher } = rig();
-    launcher.failNextSpawn("no terminal left");
-
-    const launched = await log.launcher.spawn(specOf(CODEX_IN_SHARED));
-    if (launched.ok) {
-      throw new Error("the log launched a process the launcher refused");
-    }
-    expect(launched.error).toEqual({ kind: "launchFailed", reason: "no terminal left" });
-    expect(log.list()).toEqual([]);
-  });
 });
 
 describe("seat process log, how long an exited process stays listed", () => {
@@ -213,7 +176,17 @@ describe("seat process log, how long an exited process stays listed", () => {
       launch: CODEX_IN_SHARED,
       startedAt: FIRST_START_MS,
     });
+    at(EXIT_SEEN_MS);
     await exit(alphaProcess);
+    expect(log.list()).toEqual([
+      {
+        seat: alpha,
+        process: { pid: FIRST_PID, startedAtMs: FIRST_START_MS },
+        place: CODEX_IN_SHARED_PLACE,
+        isRunning: false,
+        exitedAtMs: EXIT_SEEN_MS,
+      },
+    ]);
 
     at(FIRST_START_MS + REACH_MS);
     expect(log.list().map((entry) => entry.process.pid)).toEqual([FIRST_PID]);
@@ -250,6 +223,8 @@ describe("seat process log, how long an exited process stays listed", () => {
     await start(beta, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS + REACH_MS + PAST_REACH_BY_MS });
 
     expect(log.list().map((entry) => entry.process.pid)).toEqual([FIRST_PID + 1]);
+    at(LONG_AFTER_MS);
+    expect(log.list().map((entry) => [entry.process.pid, entry.isRunning])).toEqual([[FIRST_PID + 1, true]]);
   });
 });
 

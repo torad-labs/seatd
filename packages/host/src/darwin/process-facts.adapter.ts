@@ -1,5 +1,6 @@
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -7,7 +8,7 @@ import type {
   Read,
 } from "../process-facts.port.ts";
 import type { Result } from "../result.ts";
-import { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoMib } from "./kinfo-proc.ts";
+import { identityIn, isExitedIn, isTranslatedIn, KINFO_PROC_BYTES, kinfoMib } from "./kinfo-proc.ts";
 import { checkLayout } from "./layout-canary.ts";
 import {
   type ListPidsRequest,
@@ -97,6 +98,12 @@ function identityAt(pid: number, into: Uint8Array): Read<ProcessIdentity> {
 function isExitedAt(pid: number, into: Uint8Array): boolean {
   const read = sysctlMib(kinfoMib(pid), into);
   return read.ok && isExitedIn(pid, { bytes: into, length: read.value });
+}
+
+/** Whether `pid`'s `kinfo_proc` shows Rosetta 2 runs it; a failed read proves nothing. */
+function isTranslatedAt(pid: number, into: Uint8Array): boolean {
+  const read = sysctlMib(kinfoMib(pid), into);
+  return read.ok && isTranslatedIn(pid, { bytes: into, length: read.value });
 }
 
 /**
@@ -291,6 +298,7 @@ export function createDarwinProcessFacts(): ProcessFacts {
     },
     identity: (pid: number): Read<ProcessIdentity> => identityAt(pid, buffers.kinfo),
     isExitedUnreaped: (pid: number): boolean => isExitedAt(pid, buffers.kinfo),
+    isTranslated: (pid: number): boolean => isTranslatedAt(pid, buffers.kinfo),
     threads: (pid: number): Read<readonly string[]> => threadsOf(pid, buffers),
     children: (pid: number): Read<readonly number[]> => childrenOf(pid, buffers),
     // macOS shows no unprivileged process the call or the file another waits on, so nothing is ever proven.
@@ -300,6 +308,8 @@ export function createDarwinProcessFacts(): ProcessFacts {
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       environmentOf({ pid, names }, buffers),
     use: (pid: number): Read<ProcessUse> => processUseAt(pid, buffers, timebase),
+    // One call answers both, so its CPU time costs what its use does.
+    cpu: (pid: number): Read<ProcessCpu> => processUseAt(pid, buffers, timebase),
     onTerminal: (device: number): Read<readonly number[]> => {
       if (device === 0) {
         return { kind: "known", value: [] };

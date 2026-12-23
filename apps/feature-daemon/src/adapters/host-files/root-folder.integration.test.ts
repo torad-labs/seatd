@@ -43,7 +43,7 @@ function unsearchableExpectation(isRoot: boolean): UnsearchableExpectation {
 }
 
 describe("the daemon root folder", () => {
-  test("is created owner-only, and preparing it again keeps it so", () => {
+  test("each prepare enforces owner-only permissions even after the directory has been widened", () => {
     const base = mkdtempSync("/tmp/seatd-root-folder-");
     try {
       const root = absolute(`${base}/nested/root`);
@@ -52,16 +52,7 @@ describe("the daemon root folder", () => {
       expect(modeOf(root)).toBe(OWNER_ONLY_DIRECTORY_MODE);
       prepareRootFolder(root);
       expect(modeOf(root)).toBe(OWNER_ONLY_DIRECTORY_MODE);
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
 
-  test("an existing readable folder is tightened to owner-only", () => {
-    const base = mkdtempSync("/tmp/seatd-root-folder-");
-    try {
-      const root = absolute(`${base}/root`);
-      prepareRootFolder(root);
       chmodSync(root, READABLE_DIRECTORY_MODE);
       expect(modeOf(root)).toBe(READABLE_DIRECTORY_MODE);
       prepareRootFolder(root);
@@ -73,46 +64,34 @@ describe("the daemon root folder", () => {
 });
 
 describe("the legacy root's host token, looked at", () => {
-  test("a regular file, or a link to one, proves the root", () => {
+  test("a token and its alias prove the root only while the path resolves to a regular file", () => {
     const base = mkdtempSync("/tmp/seatd-root-proof-");
+    const root = `${base}/.torad`;
+    const token = `${root}/host.token`;
+    const link = `${base}/linked.token`;
     try {
-      mkdirSync(`${base}/.torad`);
-      writeFileSync(`${base}/.torad/host.token`, "");
-      expect(findLegacyProof(`${base}/.torad/host.token`)).toEqual({ kind: "file" });
-      symlinkSync(`${base}/.torad/host.token`, `${base}/linked.token`);
-      expect(findLegacyProof(`${base}/linked.token`)).toEqual({ kind: "file" });
+      expect(findLegacyProof(token)).toEqual({ kind: "none" });
+      symlinkSync(token, link);
+      expect(findLegacyProof(link)).toEqual({ kind: "none" });
+      mkdirSync(root);
+      writeFileSync(token, "");
+      expect(findLegacyProof(token)).toEqual({ kind: "file" });
+      expect(findLegacyProof(link)).toEqual({ kind: "file" });
+      expect(findLegacyProof(`${token}/host.token`)).toEqual({ kind: "none" });
+      chmodSync(root, NO_ACCESS_MODE);
+      try {
+        const finding = findLegacyProof(token);
+        const expected = unsearchableExpectation(process.getuid?.() === 0);
+        expect(finding.kind).toBe(expected.kind);
+        expect(reasonOf(finding)).toContain(expected.reasonPart);
+      } finally {
+        chmodSync(root, OWNER_ONLY_DIRECTORY_MODE);
+      }
+      rmSync(token);
+      mkdirSync(token);
+      expect(findLegacyProof(token)).toEqual({ kind: "none" });
+      expect(findLegacyProof(link)).toEqual({ kind: "none" });
     } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  test("nothing there, a folder in its place, a path through a file, or a dangling link proves nothing", () => {
-    const base = mkdtempSync("/tmp/seatd-root-proof-");
-    try {
-      expect(findLegacyProof(`${base}/.torad/host.token`)).toEqual({ kind: "none" });
-      mkdirSync(`${base}/.torad/host.token`, { recursive: true });
-      expect(findLegacyProof(`${base}/.torad/host.token`)).toEqual({ kind: "none" });
-      writeFileSync(`${base}/plain`, "");
-      expect(findLegacyProof(`${base}/plain/host.token`)).toEqual({ kind: "none" });
-      symlinkSync(`${base}/gone`, `${base}/dangling.token`);
-      expect(findLegacyProof(`${base}/dangling.token`)).toEqual({ kind: "none" });
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  test("a folder that cannot be searched leaves the question open, with the system's reason", () => {
-    const base = mkdtempSync("/tmp/seatd-root-proof-");
-    try {
-      mkdirSync(`${base}/.torad`);
-      writeFileSync(`${base}/.torad/host.token`, "");
-      chmodSync(`${base}/.torad`, NO_ACCESS_MODE);
-      const finding = findLegacyProof(`${base}/.torad/host.token`);
-      const expected = unsearchableExpectation(process.getuid?.() === 0);
-      expect(finding.kind).toBe(expected.kind);
-      expect(reasonOf(finding)).toContain(expected.reasonPart);
-    } finally {
-      chmodSync(`${base}/.torad`, OWNER_ONLY_DIRECTORY_MODE);
       rmSync(base, { recursive: true, force: true });
     }
   });

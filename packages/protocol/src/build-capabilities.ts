@@ -1,6 +1,12 @@
 import { ATTEMPT_LEASES_CAPABILITY } from "./attempt-leases.ts";
 import { helloCapabilities } from "./capabilities.ts";
 import { FLEET_CAPABILITY } from "./fleet.ts";
+import {
+  MANAGED_LAUNCH_GROUP_CAPABILITY,
+  MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  MANAGED_VERB_CAPABILITIES,
+} from "./managed-pipes.ts";
+import { PROCESS_EVENTS_CAPABILITY } from "./process-events.ts";
 import { TASK_SIGNALS_CAPABILITY } from "./task-signals.ts";
 import { VERB_CAPABILITIES } from "./verbs.ts";
 
@@ -10,4 +16,8 @@ export const BUILD_HELLO_CAPABILITIES: readonly string[] = helloCapabilities([
   TASK_SIGNALS_CAPABILITY,
   FLEET_CAPABILITY,
   ATTEMPT_LEASES_CAPABILITY,
+  ...MANAGED_VERB_CAPABILITIES,
+  PROCESS_EVENTS_CAPABILITY,
+  MANAGED_LAUNCH_GROUP_CAPABILITY,
+  MANAGED_LAUNCH_RESTORE_CAPABILITY,
 ]);

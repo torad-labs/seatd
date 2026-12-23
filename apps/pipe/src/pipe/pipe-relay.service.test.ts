@@ -47,9 +47,12 @@ async function* piecesOf(
 }
 
 /** The caller's bytes cut as `texts`, with seatd's turn asked for once the first piece went on: what the program read, and whether the turn was written. */
-async function relayed(
-  texts: readonly string[],
-): Promise<{ readonly read: string; readonly insertion: Insertion | "never asked" }> {
+async function relayed(texts: readonly string[]): Promise<{
+  readonly read: string;
+  readonly insertion: Insertion | "never asked";
+  readonly isOpenAfterEof: boolean;
+  readonly lateInsertion: Insertion;
+}> {
   const target = program();
   const relay = createRelay(target.sink);
   let inserted: Promise<Insertion | "never asked"> = Promise.resolve("never asked");
@@ -59,14 +62,29 @@ async function relayed(
       return Promise.resolve();
     }),
   );
-  return { read: target.read(), insertion: await inserted };
+  return {
+    read: target.read(),
+    insertion: await inserted,
+    isOpenAfterEof: relay.isOpen(),
+    lateInsertion: await relay.insert(TURN),
+  };
 }
 
 test("a turn waiting mid-line goes in after that line, however the caller's next lines are cut", async () => {
-  const first = await relayed(["one\ntw", "o\nthree\n"]);
-  const second = await relayed(["one\ntw", "o\n", "three\n"]);
-  expect(first).toEqual({ read: `one\ntwo\n${TURN}\nthree\n`, insertion: "written" });
-  expect(second).toEqual(first);
+  const suffix = "o\nthree\n";
+  const cuts = await Promise.all(
+    Array.from({ length: suffix.length + 1 }, (_, at) =>
+      relayed(["one\ntw", suffix.slice(0, at), suffix.slice(at)]),
+    ),
+  );
+  expect(cuts).toEqual(
+    cuts.map(() => ({
+      read: `one\ntwo\n${TURN}\nthree\n`,
+      insertion: "written",
+      isOpenAfterEof: false,
+      lateInsertion: "unwritten",
+    })),
+  );
 });
 
 test("a program that closed its input before the turn's write says it unwritten, and the relay stops", async () => {
@@ -85,14 +103,6 @@ test("a program that closed its input before the turn's write says it unwritten,
   expect(target.read()).toBe("half a line");
 });
 
-test("once its caller closed its end the relay is closed, and takes no line", async () => {
-  const target = program();
-  const relay = createRelay(target.sink);
-  await relay.pump(piecesOf(["the caller's only line\n"], () => Promise.resolve()));
-  expect(relay.isOpen()).toBe(false);
-  expect(await relay.insert(TURN)).toBe("unwritten");
-});
-
 const INITIALIZE = '{"type":"initialize","request_id":"init"}';
 const DESKTOP_VERSION =
   '{"request_id":"v1","type":"control_request","request":{"subtype":"get_binary_version"}}';
@@ -101,7 +111,6 @@ const SET_MODEL =
   '{"type":"control_request","request_id":"r1","request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"}}';
 const DESKTOP_SET_MODEL =
   '{"request_id":"r2","type":"control_request","request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"}}';
-const OTHER_CONTROL = '{"type":"control_request","request_id":"r2","request":{"subtype":"interrupt"}}';
 const SPLIT_MID_PREFIX = 17;
 const SPLIT_REQUEST_ID_PREFIX = 9;
 const ONE_MIB = 1_048_576;
@@ -125,76 +134,44 @@ function switchingTo(next: RelaySink, gate?: Promise<void>): RelayOptions {
   };
 }
 
-test("a control line split across chunks is held whole, never written to the old program", async () => {
-  const old = program();
-  const next = program();
-  const relay = createRelay(old.sink, switchingTo(next.sink));
-  await relay.pump(
-    piecesOf(
-      [`${INITIALIZE}\n${SET_MODEL.slice(0, SPLIT_MID_PREFIX)}`, `${SET_MODEL.slice(SPLIT_MID_PREFIX)}\n`],
-      () => Promise.resolve(),
-    ),
-  );
-  expect(old.read()).toBe(`${INITIALIZE}\n`);
-  expect(next.read()).toBe(`${INITIALIZE}\n${SET_MODEL}\n`);
-});
-
 test("Desktop request_id-first control lines swap cleanly and replay initialize even when another control arrived first", async () => {
   const old = program();
   const next = program();
   const relay = createRelay(old.sink, switchingTo(next.sink));
+  const pass = [
+    DESKTOP_VERSION,
+    DESKTOP_INIT,
+    '{"type":"control_request","request_id":"other","request":{"subtype":"interrupt"}}',
+    SET_MODEL.replace("claude-antigravity--", "claude-"),
+  ].join("\n");
   await relay.pump(
     piecesOf(
       [
-        `${DESKTOP_VERSION}\n${DESKTOP_INIT}\n${DESKTOP_SET_MODEL.slice(0, SPLIT_REQUEST_ID_PREFIX)}`,
+        `${pass}\n${DESKTOP_SET_MODEL.slice(0, SPLIT_REQUEST_ID_PREFIX)}`,
         `${DESKTOP_SET_MODEL.slice(SPLIT_REQUEST_ID_PREFIX)}\n`,
       ],
       () => Promise.resolve(),
     ),
   );
-  expect(old.read()).toBe(`${DESKTOP_VERSION}\n${DESKTOP_INIT}\n`);
+  expect(old.read()).toBe(`${pass}\n`);
   expect(next.read()).toBe(`${DESKTOP_INIT}\n${DESKTOP_SET_MODEL}\n`);
 });
 
-test("a large line that is not a control line streams through as it arrives, without being held to its end", async () => {
+test("a large user line streams immediately and the next control still swaps with type last", async () => {
   const old = program();
-  let isSwapAsked = false;
-  const options: RelayOptions = {
-    controlPrefixes: CONTROL_PREFIXES,
-    onControlLine: () => {
-      isSwapAsked = true;
-      return "pass";
-    },
-  };
-  const relay = createRelay(old.sink, options);
-  const head = `{"type":"user","message":"${"x".repeat(ONE_MIB)}`;
-  const tail = '"}\n';
-  let readBeforeTail = "";
+  const next = program();
+  const reorderedSetModel =
+    '{"extra":1,"request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"},"request_id":"r9","type":"control_request"}';
+  const relay = createRelay(old.sink, switchingTo(next.sink));
+  const partial = `${INITIALIZE}\n{"type":"user","message":"${"x".repeat(ONE_MIB)}`;
   await relay.pump(
-    piecesOf([head, tail], () => {
-      readBeforeTail = old.read();
+    piecesOf([partial, `"}\n${reorderedSetModel}\n`], () => {
+      expect(old.read()).toBe(partial);
       return Promise.resolve();
     }),
   );
-  expect(isSwapAsked).toBe(false);
-  expect(readBeforeTail).toBe(head);
-  expect(old.read()).toBe(`${head}${tail}`);
-});
-
-test("a control line that does not cross goes to the program running, whole", async () => {
-  const old = program();
-  const next = program();
-  const relay = createRelay(old.sink, switchingTo(next.sink));
-  await relay.pump(
-    piecesOf(
-      [`${INITIALIZE}\n${OTHER_CONTROL}\n${SET_MODEL.replace("claude-antigravity--", "claude-")}\n`],
-      () => Promise.resolve(),
-    ),
-  );
-  expect(old.read()).toBe(
-    `${INITIALIZE}\n${OTHER_CONTROL}\n${SET_MODEL.replace("claude-antigravity--", "claude-")}\n`,
-  );
-  expect(next.read()).toBe("");
+  expect(old.read()).toBe(`${partial}"}\n`);
+  expect(next.read()).toBe(`${INITIALIZE}\n${reorderedSetModel}\n`);
 });
 
 test("a chunk that arrives mid-swap waits for the new program and never crosses to the old one", async () => {
@@ -221,8 +198,9 @@ test("a chunk that arrives mid-swap waits for the new program and never crosses 
   });
   const pumping = relay.pump(source);
   const opened = await controller.promise;
-  // Both chunks arrive (are enqueued) before the swap finishes: the second is the caller's next line.
-  opened.enqueue(encoder.encode(`${INITIALIZE}\n${SET_MODEL}\n`));
+  // The caller's next line arrives before the swap triggered by the split control finishes.
+  opened.enqueue(encoder.encode(`${INITIALIZE}\n${SET_MODEL.slice(0, SPLIT_MID_PREFIX)}`));
+  opened.enqueue(encoder.encode(`${SET_MODEL.slice(SPLIT_MID_PREFIX)}\n`));
   opened.enqueue(encoder.encode('{"type":"user","message":"after"}\n'));
   opened.close();
   await started.promise;
@@ -256,37 +234,5 @@ test("a turn whose own write fails may have reached the program in part, so it i
   // The failed line closes the relay, which then carries nothing more of the caller's.
   await pumping;
   expect(await inserted).toBe("uncertain");
-  expect(relay.isOpen()).toBe(false);
-});
-
-test("swaps cleanly when a control request places keys in arbitrary order before type", async () => {
-  const old = program();
-  const next = program();
-  const reorderedSetModel =
-    '{"extra":1,"request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"},"request_id":"r9","type":"control_request"}';
-  const relay = createRelay(old.sink, switchingTo(next.sink));
-  await relay.pump(piecesOf([`${INITIALIZE}\n${reorderedSetModel}\n`], () => Promise.resolve()));
-  expect(old.read()).toBe(`${INITIALIZE}\n`);
-  expect(next.read()).toBe(`${INITIALIZE}\n${reorderedSetModel}\n`);
-});
-
-test("triggers onFailed when writing replayed init to the replacement sink rejects post-swap", async () => {
-  const old = program();
-  const broken = program();
-  broken.close();
-  let hasFailed = false;
-  const relay = createRelay(old.sink, {
-    controlPrefixes: CONTROL_PREFIXES,
-    onControlLine: () => ({
-      swap: (): Promise<RelaySink> => Promise.resolve(broken.sink),
-      onFailed: (): void => {
-        hasFailed = true;
-      },
-    }),
-  });
-  await expect(
-    relay.pump(piecesOf([`${INITIALIZE}\n${SET_MODEL}\n`], () => Promise.resolve())),
-  ).rejects.toThrow("EPIPE");
-  expect(hasFailed).toBe(true);
   expect(relay.isOpen()).toBe(false);
 });

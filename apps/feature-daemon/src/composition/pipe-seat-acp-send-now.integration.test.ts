@@ -249,6 +249,8 @@ test("Send now on the second permission-held message runs it ahead of the first,
     await waitUntil(() => promptCalls(scene.agy).length === THIRD, "both messages ran in order");
     scene.wakeup.emit(readStepOf(scene.agy, SECOND));
     scene.wakeup.emit(readStepOf(scene.agy, THIRD));
+    // A single scan must start after both read receipts reach the transcript.
+    await scene.inbox.settle();
     await scene.inbox.tick();
 
     expect(actor.heard).toEqual([{ now: "m2", receipt: "done" }]);

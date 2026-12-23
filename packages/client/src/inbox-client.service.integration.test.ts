@@ -60,6 +60,24 @@ async function settledWithin<T>(pending: Promise<T>): Promise<T | "hung"> {
   return await Promise.race([pending, Bun.sleep(HANG_GUARD_MS).then((): "hung" => "hung")]);
 }
 
+test("a send says a program wrote the message only when its caller does", async () => {
+  const marks: (boolean | undefined)[] = [];
+  const daemon = await standInDaemon((request, send) => {
+    if (request.kind === "message") {
+      marks.push(request.isProgram);
+      send({ id: request.id, receipt: "accepted", ahead: 0 });
+    }
+  });
+  try {
+    const { socketPath } = daemon;
+    await settledWithin(sendInboxTurn({ socketPath, id: "m1", text: "built", from: "ci", isProgram: true }));
+    await settledWithin(sendInboxTurn({ socketPath, id: "m2", text: "hello" }));
+    expect(marks).toEqual([true, undefined]);
+  } finally {
+    daemon.stop();
+  }
+});
+
 test("a refused send fails at once with the daemon's reason", async () => {
   const daemon = await standInDaemon((request, send) => {
     if (request.kind === "message") {
@@ -76,58 +94,35 @@ test("a refused send fails at once with the daemon's reason", async () => {
   }
 });
 
-test("a refused now fails the send even though the message was accepted, and says it stays queued", async () => {
+test("now refusals settle queued turns even under --wait, but an already entered turn succeeds", async () => {
+  const reasons: Readonly<Record<string, string>> = {
+    draft: "draft-in-box",
+    entered: "already-entered",
+    waiting: "question-open",
+  };
   const daemon = await standInDaemon((request, send) => {
     if (request.kind === "message") {
-      send({ id: request.id, receipt: "accepted", ahead: 0 });
+      send({ id: request.id, receipt: "accepted", ahead: Number(request.id === "waiting") });
     } else if (request.kind === "now") {
-      send({ now: request.id, receipt: "refused", reason: "draft-in-box" });
+      send({ now: request.id, receipt: "refused", reason: reasons[request.id] ?? "unexpected id" });
     }
   });
   try {
-    const sent = await settledWithin(
-      sendInboxTurn({ socketPath: daemon.socketPath, id: "m2", text: "go", isNow: true }),
-    );
-    expect(sent).toMatchObject({
+    const options = { socketPath: daemon.socketPath, text: "go", isNow: true };
+    const [draft, entered, waiting] = await Promise.all([
+      settledWithin(sendInboxTurn({ ...options, id: "draft" })),
+      settledWithin(sendInboxTurn({ ...options, id: "entered" })),
+      settledWithin(sendInboxTurn({ ...options, id: "waiting", isWaiting: true })),
+    ]);
+    expect(draft).toMatchObject({
       ok: false,
       error: { code: "REFUSED", reason: "now refused: draft-in-box (the message stays in the queue)" },
     });
-  } finally {
-    daemon.stop();
-  }
-});
-
-test("a now refused already-entered is not a failure: the message already went", async () => {
-  const daemon = await standInDaemon((request, send) => {
-    if (request.kind === "message") {
-      send({ id: request.id, receipt: "accepted", ahead: 0 });
-    } else if (request.kind === "now") {
-      send({ now: request.id, receipt: "refused", reason: "already-entered" });
-    }
-  });
-  try {
-    const sent = await settledWithin(
-      sendInboxTurn({ socketPath: daemon.socketPath, id: "m3", text: "go", isNow: true }),
-    );
-    expect(sent).toMatchObject({ ok: true, value: { id: "m3", receipt: "accepted" } });
-  } finally {
-    daemon.stop();
-  }
-});
-
-test("a refused now under --wait fails instead of waiting for the turn", async () => {
-  const daemon = await standInDaemon((request, send) => {
-    if (request.kind === "message") {
-      send({ id: request.id, receipt: "accepted", ahead: 1 });
-    } else if (request.kind === "now") {
-      send({ now: request.id, receipt: "refused", reason: "question-open" });
-    }
-  });
-  try {
-    const sent = await settledWithin(
-      sendInboxTurn({ socketPath: daemon.socketPath, id: "m4", text: "go", isNow: true, isWaiting: true }),
-    );
-    expect(sent).toMatchObject({ ok: false, error: { code: "REFUSED" } });
+    expect(entered).toMatchObject({ ok: true, value: { id: "entered", receipt: "accepted" } });
+    expect(waiting).toMatchObject({
+      ok: false,
+      error: { code: "REFUSED", reason: "now refused: question-open (the message stays in the queue)" },
+    });
   } finally {
     daemon.stop();
   }
@@ -151,42 +146,28 @@ test("refused pending and refused actions fail at once", async () => {
   }
 });
 
-test("a large send near INBOX_MAX_LINE_BYTES arrives intact over a real unix socket without truncation", async () => {
-  const largeBody = "b".repeat(LARGE_BODY_BYTES);
-  let receivedText = "";
+test("the socket receives a near-limit turn intact and nothing from an oversized send", async () => {
+  const received: string[] = [];
   const daemon = await standInDaemon((request, send) => {
-    if (request.kind === "message") {
-      receivedText = request.text;
-      send({ id: request.id, receipt: "accepted", ahead: 0 });
+    if (request.kind !== "message") {
+      throw new Error("unexpected non-message request");
     }
+    received.push(request.text);
+    send({ id: request.id, receipt: "accepted", ahead: 0 });
   });
   try {
-    const sent = await settledWithin(
-      sendInboxTurn({ socketPath: daemon.socketPath, id: "m-large", text: largeBody }),
-    );
+    const { socketPath } = daemon;
+    const oversized = sendInboxTurn({
+      socketPath,
+      id: "m-too-large",
+      text: "x".repeat(OVER_LIMIT_BODY_BYTES),
+    });
+    expect(await settledWithin(oversized)).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
+    expect(received).toEqual([]);
+    const text = "b".repeat(LARGE_BODY_BYTES);
+    const sent = await settledWithin(sendInboxTurn({ socketPath, id: "m-large", text }));
     expect(sent).toMatchObject({ ok: true, value: { id: "m-large", receipt: "accepted" } });
-    expect(receivedText).toBe(largeBody);
-  } finally {
-    daemon.stop();
-  }
-});
-
-test("a send exceeding INBOX_MAX_LINE_BYTES fails cleanly with PROTOCOL before writing", async () => {
-  let receivedRequests = 0;
-  const daemon = await standInDaemon((_request, send) => {
-    receivedRequests += 1;
-    send({ receipt: "accepted", ahead: 0 });
-  });
-  try {
-    const sent = await settledWithin(
-      sendInboxTurn({
-        socketPath: daemon.socketPath,
-        id: "m-too-large",
-        text: "x".repeat(OVER_LIMIT_BODY_BYTES),
-      }),
-    );
-    expect(sent).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
-    expect(receivedRequests).toBe(0);
+    expect(received).toEqual([text]);
   } finally {
     daemon.stop();
   }

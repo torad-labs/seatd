@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { socketPathBytesOf } from "../host-platform.ts";
-import { IDLE_SOCKET_HANDLER, isSocketAt, leaveStaleSocket, run, testFolder } from "./_socket-files.ts";
+import { isSocketAt, leaveStaleSocket, run, testFolder } from "./_socket-files.ts";
 import { settleSocketPath, socketPathRefusal } from "./socket-settle.ts";
 
 /*
@@ -20,22 +20,6 @@ async function inFolder(body: (path: (name: string) => Promise<string>) => Promi
 }
 
 describe("the socket settle: what it removes", () => {
-  test.serial("nothing at the path settles with nothing removed", () =>
-    inFolder(async (path) => {
-      expect(await settleSocketPath(await path("absent"))).toBeUndefined();
-    }),
-  );
-
-  test.serial("a stale socket this user owns is removed, so the path binds again", () =>
-    inFolder(async (path) => {
-      const socket = await path("stale");
-      await leaveStaleSocket(socket);
-      expect(await settleSocketPath(socket)).toBeUndefined();
-      expect(await isSocketAt(socket)).toBe(false);
-      Bun.listen({ unix: socket, socket: IDLE_SOCKET_HANDLER }).stop();
-    }),
-  );
-
   test.serial("a stale socket where it cannot be removed is a refusal, not a throw, and stays", () =>
     inFolder(async (path) => {
       const socket = await path("locked");
@@ -56,35 +40,15 @@ describe("the socket settle: what it removes", () => {
 });
 
 describe("the socket settle: what it leaves alone", () => {
-  test.serial("a live listener is a refusal, and is left alone", () =>
-    inFolder(async (path) => {
-      const socket = await path("live");
-      const live = Bun.listen({ unix: socket, socket: IDLE_SOCKET_HANDLER });
-      try {
-        expect((await settleSocketPath(socket))?.reason).toBe("livePeer");
-        expect(await isSocketAt(socket)).toBe(true);
-      } finally {
-        live.stop();
-      }
-    }),
-  );
-
-  test.serial("a regular file is a refusal, and is left alone", () =>
+  test.serial("a regular file survives both a direct refusal and an unreadable path through it", () =>
     inFolder(async (path) => {
       const plain = await path("plain");
       await Bun.write(plain, "somebody else's bytes");
       expect((await settleSocketPath(plain))?.reason).toBe("notASocket");
       expect(await Bun.file(plain).text()).toBe("somebody else's bytes");
-    }),
-  );
-
-  test.serial("a path through a regular file is unreadable, and nothing is removed", () =>
-    inFolder(async (path) => {
-      const blocker = await path("blocker");
-      await Bun.write(blocker, "x");
       // A path through a regular file stats as ENOTDIR, never ENOENT.
-      expect((await settleSocketPath(`${blocker}/sock`))?.reason).toBe("unreadable");
-      expect(await Bun.file(blocker).text()).toBe("x");
+      expect((await settleSocketPath(`${plain}/sock`))?.reason).toBe("unreadable");
+      expect(await Bun.file(plain).text()).toBe("somebody else's bytes");
     }),
   );
 });

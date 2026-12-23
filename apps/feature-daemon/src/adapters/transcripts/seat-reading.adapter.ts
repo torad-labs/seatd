@@ -164,14 +164,11 @@ function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
     processes: (owner: ProcessOwner, isFresh: boolean): ProcessObservation =>
       observer.observe(owner, { isFresh }),
     transcript: (seat: SeatName, ask: TranscriptAsk): TranscriptEvidence => {
-      let program: ActivityRecord | undefined;
-      if (ask.record !== undefined) {
-        program = transcripts.readProcessActivity(seat, ask.record);
+      const shouldLocate = ask.turn !== undefined || ask.hasAssistant || ask.model !== undefined;
+      if (!shouldLocate && ask.record === undefined) {
+        return { turn: undefined, program: undefined, assistant: undefined };
       }
-      let path: string | undefined;
-      if (ask.turn !== undefined || ask.hasAssistant || ask.model !== undefined) {
-        path = transcripts.locate(seat)?.path;
-      }
+      const { program, path } = transcripts.readForActivity(seat, { record: ask.record, shouldLocate });
       if (path === undefined) {
         return { turn: undefined, program, assistant: undefined };
       }

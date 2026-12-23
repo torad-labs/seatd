@@ -116,6 +116,27 @@ describe("one-atomic-replace", () => {
 });
 
 describe("one-atomic-replace, in the files that may open", () => {
+  test("the workflow observer can only inspect a no-follow, non-blocking descriptor", async () => {
+    const source = [
+      'import { closeSync, constants, openSync } from "node:fs";',
+      "openSync(path, constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK);",
+      "openSync(path, constants.O_WRONLY);",
+      "openSync(path, constants.O_RDONLY);",
+      "const unsafe = openSync;",
+    ].join("\n");
+    const findings = await astGrepFindings({
+      "apps/workflows/src/adapters/host-files/observation.adapter.ts": source,
+    });
+    const writeAccess = 3;
+    const followsLinks = 4;
+    const alias = 5;
+    expect(findings.filter((f) => f.ruleId === "workflow-observation-read-only").map((f) => f.line)).toEqual([
+      writeAccess,
+      followsLinks,
+      alias,
+    ]);
+  });
+
   test("a file that may open is still refused the asynchronous open and promises, whose handles write", async () => {
     const files = {
       [`${ADAPTERS}/peer-files.adapter.ts`]: [

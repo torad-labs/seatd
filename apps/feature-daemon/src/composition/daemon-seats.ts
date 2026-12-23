@@ -118,6 +118,7 @@ function processControlsOf(base: RootBase): Pick<SeatServiceDeps, "pids" | "live
 function createSeats(parts: SeatServiceParts): SeatService {
   const { config, base, events, screens, seatChanges } = parts;
   return createSeatService({
+    pipeGeneration: base.ids.uuid(),
     isolation: isolationFor(parts),
     launcher: base.seatProcesses.launcher,
     outputLogs: createOutputLogs(config.rootDir),
@@ -127,6 +128,7 @@ function createSeats(parts: SeatServiceParts): SeatService {
       facts: base.processFacts,
     }),
     ...processControlsOf(base),
+    daemonPid: config.pid,
     pipeUsageOf: (executable: AbsolutePath): "turn" | undefined =>
       config.harnesses.profileOfLaunch({ executable, isShell: false })?.pipeUsage,
     pipeModelSwitchOf: (executable: AbsolutePath): PipeModelSwitch | undefined =>

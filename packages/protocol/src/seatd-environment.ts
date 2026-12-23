@@ -69,8 +69,9 @@ function isSeatdAuthorityKey(key: string): boolean {
 /**
  * Whether a key is seatd's own variable that a program a client starts never inherits from that client: its authority,
  * and any key of the former seat and attach families, the attach client's settings among them (`SEATD_ATTACH_*` is
- * authority already). The pipe launcher withholds these from the program it runs in a seat, and the CLI's ssh path
- * from the remote side and from tmux's panes.
+ * authority already). The pipe launcher withholds these from the program it runs in a seat, except the seat's identity
+ * and, for a managed launch that may come back, its scope. The CLI's ssh path withholds them from the remote side and
+ * from tmux's panes.
  */
 function isSeatdOwnKey(key: string): boolean {
   return isSeatdAuthorityKey(key) || SEATD_WITHHELD_PREFIXES.some((prefix) => key.startsWith(prefix));

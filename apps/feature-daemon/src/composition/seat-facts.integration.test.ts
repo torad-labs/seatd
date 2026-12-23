@@ -103,6 +103,35 @@ test("a spawn whose bookkeeping fails after launch is never announced live, nor 
   expect(facts.filter((fact) => fact.kind === "entered" && fact.phase === "live")).toEqual([]);
 });
 
+test("a failed launch is absent to waits even while its leader is still being reaped", async () => {
+  const doubles = createMemoryDoubles({ isCapping: true });
+  const failures = new Set([SEAT]);
+  const core = createMemoryCore(doubles, {
+    episodeExtensions: {
+      opened: (): ReplyFields => {
+        if (failures.delete(SEAT)) {
+          throw new Error("episode bookkeeping failed");
+        }
+        return NO_REPLY_FIELDS;
+      },
+    },
+  });
+  const session = createWaitSession(core, () => undefined);
+  expect((await core.seats.spawn(SPAWN)).ok).toBe(false);
+  const leader = doubles.launcher.processes.at(-1);
+  expect(core.seats.isAlive(SEAT)).toBe(true);
+  expect(core.seats.summary(SEAT)?.pid).toBe(leader?.pid);
+  const first = await session.waits.seat(SEAT, () => true);
+  expect(first).toMatchObject({ kind: "met", view: { state: "absent", pid: undefined } });
+  const next = session.waits.seat(SEAT, (view) => view.state === "running");
+  leader?.exit({ code: 137, signal: "SIGKILL" });
+  await until(() => core.seats.summary(SEAT) === undefined);
+  const launched = await core.seats.spawn(SPAWN);
+  expect(launched.ok).toBe(true);
+  expect(await next).toMatchObject({ kind: "met", view: { pid: doubles.launcher.processes.at(-1)?.pid } });
+  session.end("deadline");
+});
+
 test("a failed launch's screen is never seen by a wait, though its cleanup is heard", async () => {
   const core = createMemoryCore(createMemoryDoubles(undefined), {
     episodeExtensions: {

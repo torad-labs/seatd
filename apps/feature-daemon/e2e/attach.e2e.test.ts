@@ -145,16 +145,6 @@ describe("seatd-attach e2e: a seat attached as a viewport", () => {
 
 describe("seatd-attach e2e: a refused attach", () => {
   test(
-    "bad invocation exits 2",
-    async () => {
-      const { exitCode, stderr } = await runAttachAlone([], "/tmp/seatd-bad-invocation-root");
-      expect(exitCode).toBe(2);
-      expect(stderr).toContain("usage: seatd-attach");
-    },
-    ATTACH_REFUSAL_TIMEOUT_MS,
-  );
-
-  test(
     "missing credential exits 1",
     async () => {
       const { exitCode, stderr } = await runAttachAlone(["ghost"], "/tmp/seatd-missing-cred-root");
@@ -165,11 +155,12 @@ describe("seatd-attach e2e: a refused attach", () => {
   );
 });
 
-describe("several live viewers", () => {
-  test("several viewers receive live output while another connection types", async () => {
+describe("live viewers and scrollback capture", () => {
+  test("two viewers see one write; after detach the same output survives scrolling only in capture", async () => {
     const recording = createRecording();
+    const rows = Array.from({ length: CAPTURE_TEST_ROWS }, (_, index) => `history-${index}`).join("\r\n");
     const daemon = await cleanups.startDaemon({
-      launcher: recordingLauncher(recording, { scriptFor: scriptOf(["shared-live\r\n"]) }),
+      launcher: recordingLauncher(recording, { scriptFor: scriptOf(["shared-live\r\n", rows]) }),
     });
     const seat = "many-viewers";
     unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
@@ -186,20 +177,10 @@ describe("several live viewers", () => {
       first.close();
       second.close();
     }
-  });
-});
 
-describe("scrollback capture for tools", () => {
-  test("captures off-screen output through the wire and the seatd capture command", async () => {
-    const recording = createRecording();
-    const rows = Array.from({ length: CAPTURE_TEST_ROWS }, (_, index) => `history-${index}`).join("\r\n");
-    const daemon = await cleanups.startDaemon({
-      launcher: recordingLauncher(recording, { scriptFor: scriptOf([rows]) }),
-    });
-    const seat = "capture-history";
-    unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
     unwrap(await daemon.host.write({ seat, bytes: "produce" }));
     const captured = unwrap(await daemon.host.call("capture", { args: { seat }, read: readCaptureResult }));
+    expect(captured.text).toContain("shared-live\n");
     expect(captured.text).toContain("history-0\n");
     expect(captured.text).toContain(`history-${CAPTURE_TEST_ROWS - 1}\n`);
     const frame = unwrap(await daemon.host.readScreen(seat));

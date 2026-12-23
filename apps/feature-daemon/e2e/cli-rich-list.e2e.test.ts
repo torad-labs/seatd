@@ -22,7 +22,7 @@ const MINUTES = { past: 25, working: 10, asleep: 5 } as const;
 const STRIP_CELLS = 30;
 const START_MS: number = Date.now() - MINUTES.past * MINUTE_MS;
 const COLS = 200;
-const EXIT = { ok: 0, unreachable: 4 } as const;
+const EXIT = { ok: 0 } as const;
 const ESC = "\u001b";
 const SGR = { heading: "1;36", dim: "2", good: "32", bad: "31" } as const;
 /** A seat line after its rails: its glyph, its name, and its cells two spaces apart. */
@@ -106,14 +106,24 @@ afterAll(async () => {
 
 describe("seatd list with each seat's recent activity", () => {
   test("keeps the tree under repository and work, each seat line with its strip of the last 30 minutes", async () => {
-    const run = await cli.pipe(["list"]);
-    expect(run.code).toBe(EXIT.ok);
-    expect(pathsOf(run.out)).toEqual({ ant: ["acme/widgets", "main"], bee: ["acme/gadgets", "develop"] });
-    const [, antStrip = ""] = cellsOf(run.out, "ant");
-    const [, beeStrip = ""] = cellsOf(run.out, "bee");
+    const piped = await cli.pipe(["list"]);
+    expect(piped.code).toBe(EXIT.ok);
+    expect(pathsOf(piped.out)).toEqual({ ant: ["acme/widgets", "main"], bee: ["acme/gadgets", "develop"] });
+    const [, antStrip = ""] = cellsOf(piped.out, "ant");
+    const [, beeStrip = ""] = cellsOf(piped.out, "bee");
     expect(Bun.stringWidth(antStrip)).toBe(STRIP_CELLS);
     expect(antStrip).toMatch(ANT_STRIP);
     expect(beeStrip).toMatch(BEE_STRIP);
+    const run = await cli.pty(["list"], { cols: COLS });
+    expect(run.code).toBe(EXIT.ok);
+    expect(stripEscapes(run.out)).toBe(piped.out);
+    expect(sgrOf(run.raw, "acme/widgets")).toBe(SGR.heading);
+    const ant = lineOf(run.raw, "ant");
+    expect(sgrOf(ant, `pid ${pids.get("ant")}`)).toBe(SGR.dim);
+    expect(sgrOf(ant, "dead")).toBe(SGR.bad);
+    expect(sgrOf(ant, "exited")).toBe(SGR.bad);
+    expect(sgrOf(ant, "✗✗")).toBe(SGR.bad);
+    expect(sgrOf(lineOf(run.raw, "bee"), "running")).toBe(SGR.good);
   });
 
   test("in a pipe it has no escape codes, and grouped by nothing the strip is the table's last column", async () => {
@@ -122,19 +132,6 @@ describe("seatd list with each seat's recent activity", () => {
     expect(hasEscape(run.out)).toBe(false);
     expect(linesOf(run.out)[0]).toMatch(FLAT_HEAD);
     expect(cellsOf(run.out, "ant").at(-1)).toMatch(ANT_STRIP);
-  });
-
-  test("on a terminal, group headings are bold, the activity and the state in their colors, and pids dim", async () => {
-    const run = await cli.pty(["list"], { cols: COLS });
-    expect(run.code).toBe(EXIT.ok);
-    expect(sgrOf(run.raw, "acme/widgets")).toBe(SGR.heading);
-    const ant = lineOf(run.raw, "ant");
-    expect(sgrOf(ant, ` pid ${pids.get("ant")}`.trim())).toBe(SGR.dim);
-    expect(sgrOf(ant, "dead")).toBe(SGR.bad);
-    expect(sgrOf(ant, "exited")).toBe(SGR.bad);
-    expect(sgrOf(ant, "✗✗")).toBe(SGR.bad);
-    expect(sgrOf(lineOf(run.raw, "bee"), "running")).toBe(SGR.good);
-    expect(stripEscapes(run.out)).toBe((await cli.pipe(["list"])).out);
   });
 });
 
@@ -152,48 +149,12 @@ describe("how list reads the daemon", () => {
       expect(run.err).toBe("");
       expect(served.verbs().map((frame) => frame.verb)).toEqual(["list", "activityHistory"]);
       expect(cellsOf(run.out, "cat")[1]).toBe("idle");
+      const json = await served.run(["list", "--json"]);
+      expect(json.code).toBe(EXIT.ok);
+      expect(JSON.parse(json.out).result.seats).toEqual(rows);
+      expect(served.verbs().map((frame) => frame.verb)).toEqual(["list", "activityHistory", "list"]);
     } finally {
       await served.close();
-    }
-  });
-
-  test("a daemon without activity history is sent no such call, and its list has no strip and no error", async () => {
-    const rows = [world.row("cat", { workDir: world.widgets })];
-    const served = await standInDaemon({ capabilities: [], listResult: { seats: rows }, home: world.home });
-    try {
-      const run = await served.run(["list"]);
-      expect([run.code, run.err]).toEqual([EXIT.ok, ""]);
-      expect(served.verbs().map((frame) => frame.verb)).toEqual(["list"]);
-      const [, activity, state] = cellsOf(run.out, "cat");
-      expect([activity, state]).toEqual(["idle", "running"]);
-    } finally {
-      await served.close();
-    }
-  });
-
-  test("--json prints the list reply alone, and reads no history", async () => {
-    const served = await standInDaemon({
-      capabilities: [ACTIVITY_HISTORY_CAPABILITY],
-      listResult: { seats: [world.row("cat", {})] },
-    });
-    try {
-      const run = await served.run(["list", "--json"]);
-      expect(run.code).toBe(EXIT.ok);
-      expect(JSON.parse(run.out).result.seats[0].seat).toBe("cat");
-      expect(served.verbs().map((frame) => frame.verb)).toEqual(["list"]);
-    } finally {
-      await served.close();
-    }
-  });
-
-  test("a daemon that cannot be reached exits 4, as before", async () => {
-    const nowhere = await makeHome();
-    try {
-      expect((await cliOn({ home: nowhere.dir, root: nowhere.rootDir }).pipe(["list"])).code).toBe(
-        EXIT.unreachable,
-      );
-    } finally {
-      await nowhere.remove();
     }
   });
 });

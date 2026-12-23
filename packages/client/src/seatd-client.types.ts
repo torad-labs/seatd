@@ -94,6 +94,11 @@ export interface SpawnRequest {
   readonly isEphemeral?: boolean;
   /** Bounded key/value metadata tags, behind `seat-classification`. */
   readonly tags?: Readonly<Record<string, string>>;
+  /**
+   * The group whose slice the seat runs in, behind `seat-groups`. Sent to a daemon that does not list it, the call is
+   * refused here, since it would start the seat outside the group.
+   */
+  readonly group?: string;
 }
 
 export interface WriteRequest {
@@ -312,7 +317,10 @@ export interface SeatdClient
   /** Queues the message. The receipt says it was accepted, never that it was delivered. */
   sendMessage(request: SendMessageRequest): Promise<Result<SendMessageResult, ClientFailure>>;
   /** The outbox row, with the reason the daemon's last confirmation poll left it actuated when it recorded one. */
-  deliveryStatus(messageId: string): Promise<Result<DeliveryStatusResult, ClientFailure>>;
+  deliveryStatus(
+    messageId: string,
+    change?: { afterState: string; timeoutMs: number },
+  ): Promise<Result<DeliveryStatusResult, ClientFailure>>;
   status(seat: string): Promise<Result<StatusResult, ClientFailure>>;
   /**
    * Which live seat a token names, behind `token-identify`. The host, a configured role and a seat
@@ -376,4 +384,5 @@ export interface SubscribeOptions {
    * milliseconds, and `resumed` when it prints again. Refused `BACKEND_DENIED` by a daemon without it.
    */
   readonly silentForMs?: number;
+  readonly shouldWatchActivity?: boolean;
 }

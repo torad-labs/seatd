@@ -1,4 +1,5 @@
 import type { ManualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -20,7 +21,6 @@ import type {
   WakeupTranscriptStep,
 } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * The scene the steering and turn-end tests share: an `agy` whose first `session/prompt` stays open, a Desktop turn
@@ -156,7 +156,7 @@ async function startTurn(
     ...(options.retryWaitMs !== undefined && { retryWaitMs: options.retryWaitMs }),
     ...(options.turnTimer !== undefined && { turnTimer: options.turnTimer }),
   };
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAgyDesktop(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run the mac suite" } });

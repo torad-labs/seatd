@@ -1,6 +1,6 @@
 import { admittedUuid, identificationRequest } from "../translator-admission.policy.ts";
 import { inputKeyOf, uuidOfUserLine } from "./pipe-open-turn.policy.ts";
-import { type Ledger, openTurn } from "./pipe-open-turn-ledger.service.ts";
+import { type Ledger, openTurn } from "./pipe-open-turn-inputs.service.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /** The child names its stdin entry before any replay, reordered execution or withdrawal. A native inbox

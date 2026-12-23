@@ -1,7 +1,6 @@
 import type { JsonRecord, ToolCard, TurnEnd } from "./acp.types.ts";
 import type { Compaction } from "./acp-compaction.types.ts";
 import { toolResultTextOf } from "./acp-control.policy.ts";
-import { resultFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { bindSubagentConversationId } from "./acp-subagent-bindings.service.ts";
 import { stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
@@ -33,6 +32,7 @@ import { compactTranscript, endCompactingShown, showCompacting } from "./acp-tur
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 import { type DrawerLeaveMethods, leaveMethodsOf } from "./acp-turn-leave.service.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
+import { tellResult } from "./acp-turn-result.service.ts";
 import { emitToolResultFrame, flushOpenMessage, keepLocalAgentAlive } from "./acp-turn-results.service.ts";
 import { type DrawerTaskMethods, subagentDiscoveryTimedOut, taskMethodsOf } from "./acp-turn-stop.service.ts";
 import { appendChunk, closeMessage, createDrawerState, emitToolUse } from "./acp-turn-stream.service.ts";
@@ -198,7 +198,8 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "ac
 
 /**
  * A turn that ends while `agy` still runs a call (a new message or an interrupt closes its own turn) answers the call
- * first, so a transcript never holds a call without its result; the real result, if it comes, is not drawn again.
+ * first, so an ended turn never leaves a call without its result; the real result, if it comes, is not drawn again.
+ * A session closed with its turn still going leaves the call as it stands, as Claude Code does when it is ended.
  * What the turn's end leaves of the call's row is `settleUnfinishedCall`'s to say (`acp-task-unconfirmed.service.ts`).
  */
 function finishTurn(state: DrawerState, end: TurnEnd): void {
@@ -224,7 +225,7 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
   }
   endCompactingShown(state, "over");
   closeMessage(state, reason);
-  state.deps.writeLine(resultFrame(state.frameContext, { ...end, isToolCut }));
+  tellResult(state, { ...end, isToolCut });
 }
 
 function presentToolCardInTurn(state: DrawerState, toolCallId: string, card: ToolCard): string {

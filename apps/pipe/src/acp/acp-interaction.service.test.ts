@@ -2,10 +2,13 @@ import { expect, test } from "bun:test";
 import { createInteractionTrace, type InteractionTrace } from "./acp-interaction.service.ts";
 import type {
   InteractionFact,
+  PromptAsked,
   PromptSettledFact,
   TurnEndedFact,
   TurnOutcome,
 } from "./acp-interaction.types.ts";
+import { isInteractionFact } from "./acp-interaction-kinds.policy.ts";
+import type { SessionFact } from "./acp-interaction-work.types.ts";
 
 /*
  * The trace's own rules, told what the bridge did and saw: facts in one order, each turn's identity its own, a turn
@@ -19,21 +22,21 @@ const S = "5eed0000-0000-4000-8000-0000000000c3";
 
 const SETTLED_OR_DROPPED = /withdrawn|dropped/u;
 
-interface Traced {
-  readonly trace: InteractionTrace;
-  readonly facts: InteractionFact[];
-}
-
-function traced(): Traced {
+function traced(): { readonly trace: InteractionTrace; readonly facts: InteractionFact[] } {
   const facts: InteractionFact[] = [];
   const trace = createInteractionTrace({
     source: SOURCE,
-    observe: (fact: InteractionFact): void => {
-      facts.push(fact);
+    observe: (fact: SessionFact): void => {
+      if (isInteractionFact(fact)) {
+        facts.push(fact);
+      }
     },
   });
-  const made: Traced = { trace, facts };
-  return made;
+  return { trace, facts };
+}
+
+function permission(prompt: string, native: string): PromptAsked {
+  return { prompt, native, ask: "permission", call: `call-${prompt}`, tool: "Bash", title: "ls", input: {} };
 }
 
 function endedTurns(facts: readonly InteractionFact[]): readonly TurnEndedFact[] {
@@ -76,7 +79,7 @@ test("facts come in one order, an admission before the first connection has none
     "turn turn-1 ended by a1 g1",
   ]);
   const seqs = facts.map((fact) => fact.seq);
-  expect(seqs).toEqual(seqs.map((_, at) => at + 1));
+  expect(seqs).toEqual([...new Set(seqs)].toSorted((one, other) => one - other));
   expect(facts.every((fact) => fact.source === SOURCE)).toBe(true);
   const [ended] = endedTurns(facts);
   expect(ended?.turn).not.toBe(A);
@@ -210,11 +213,11 @@ test("a replaced connection's late update, end or prompt answer reaches nothing 
   trace.bind(first, "conn.1");
   trace.dispatch(first, [A]);
   trace.openTurn(first, A);
-  trace.openPrompt(first, { prompt: "q-1", native: "0" });
+  trace.openPrompt(first, permission("q-1", "0"));
   trace.bind(second, "conn.2");
   trace.dispatch(second, [B]);
   trace.openTurn(second, B);
-  trace.openPrompt(second, { prompt: "q-2", native: "0" });
+  trace.openPrompt(second, permission("q-2", "0"));
   const replaced = facts.length;
   trace.turnOutput(first, { kind: "text", text: "stale" });
   trace.endTurn(first, { opener: A, outcome: "succeeded", stopReason: "end_turn" });

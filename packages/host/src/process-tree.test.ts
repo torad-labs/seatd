@@ -27,21 +27,15 @@ function family(): ReturnType<typeof createSessionTable> {
 }
 
 describe("the walk of a process's tree", () => {
-  test("finds the process first and every descendant once, breadth first, and no stranger", () => {
-    const read = descendantsOf(family().facts, { root: LEADER, budget: roomy() });
-    expect(read).toEqual({ kind: "known", value: [LEADER, CHILD, SECOND_CHILD, GRANDCHILD] });
-  });
-
-  test("finds nothing for a process that is gone", () => {
-    expect(descendantsOf(family().facts, { root: STRANGER + 1, budget: roomy() })).toEqual({
-      kind: "known",
-      value: [],
-    });
-  });
-
-  test("past its count is unreadable, saying so, never a short list", () => {
-    const few = descendantsOf(family().facts, { root: LEADER, budget: { processes: 2 } });
-    expect(few.kind === "unreadable" && few.reason).toContain("more than its budget can read");
+  test("a full breadth-first tree or no partial result, even as the budget and root disappear", () => {
+    const { facts } = family();
+    const walk = (budget = roomy()): ReturnType<typeof descendantsOf> =>
+      descendantsOf(facts, { root: LEADER, budget });
+    const limited = walk({ processes: 2 });
+    expect(limited.kind === "unreadable" && limited.reason).toContain("more than its budget can read");
+    expect(walk()).toEqual({ kind: "known", value: [LEADER, CHILD, SECOND_CHILD, GRANDCHILD] });
+    facts.remove(LEADER);
+    expect(walk()).toEqual({ kind: "known", value: [] });
   });
 
   test("a read the host refused makes it unreadable", () => {

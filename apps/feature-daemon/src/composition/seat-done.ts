@@ -62,9 +62,10 @@ async function stopRun(
   // later run under the name.
   const stopped = await seats.kill(run.seat);
   if (!stopped.ok) {
-    logger.info("a run that recorded its Done was gone before its stop", {
+    logger.info("a run that recorded its Done was not stopped", {
       seat: run.seat,
       episode: formatSeatId(run.episode),
+      why: stopped.error.kind,
     });
   }
 }
@@ -222,6 +223,7 @@ function gatedSend(
 function gatedMessaging(gate: MessageGate): ServerMessaging {
   const { inner } = gate;
   return {
+    waitDelivery: inner.waitDelivery,
     deliveryStatus: (messageId: string): ReturnType<ServerMessaging["deliveryStatus"]> =>
       inner.deliveryStatus(messageId),
     sendMessage: (request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure> => {

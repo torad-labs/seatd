@@ -9,11 +9,9 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  * Stop:
  * - `stop-running`: a person's turn runs on Codex, and it is stopped (`turn/interrupt`, sent once Codex has said
  *   `turn/started` for the turn, which it takes no stop before: `codex-interrupt.service.ts`); it ends cancelled.
- * - `end-before-turn`: a person's message is being prepared (Codex starting, its silent handoff, the moment before its
+ * - `end-before-turn`: a person's message is being prepared (Codex starting, the moment before its
  *   turn), and no turn of its own exists to stop. It ends cancelled at once, in the same pass, and its own turn is never
- *   started (`turn/start` is never sent for it), so Codex never begins on a message the person stopped. The handoff is
- *   the session's own bookkeeping and runs to its end: stopping it would leave the conversation unhanded and owed
- *   again, and a handoff Codex began and was stopped would be in Codex's thread twice once handed again. The stopped
+ *   started (`turn/start` is never sent for it), so Codex never begins on a message the person stopped. The stopped
  *   message is given to Codex at the start of the next message's turn, marked stopped as Claude Code marks one
  *   (`codex-turn.service.ts`), so Codex's conversation holds what Desktop shows.
  * - `nothing-running`: no person's turn is running or being prepared (before `initialize`, while the ended turn is
@@ -35,7 +33,6 @@ const STOPS = readerOf<SendNowPhase, StopDecision>(
   namingEvery<SendNowPhase, StopDecision>()([
     ["not-initialized", "nothing-running"],
     ["codex-starting", "end-before-turn"],
-    ["handoff-running", "end-before-turn"],
     ["before-turn", "end-before-turn"],
     ["user-turn-running", "stop-running"],
     ["after-turn", "nothing-running"],
@@ -48,7 +45,6 @@ const WITHDRAWS = readerOf<SendNowPhase, WithdrawDecision>(
   namingEvery<SendNowPhase, WithdrawDecision>()([
     ["not-initialized", "nothing-owed"],
     ["codex-starting", "drop-owed-stop"],
-    ["handoff-running", "drop-owed-stop"],
     ["before-turn", "drop-owed-stop"],
     ["user-turn-running", "drop-owed-stop"],
     ["after-turn", "nothing-owed"],

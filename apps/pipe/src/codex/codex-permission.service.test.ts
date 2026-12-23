@@ -37,16 +37,13 @@ const USER_CONFIG: JsonRecord = JSON.parse(
   '{"sandbox_workspace_write": {"network_access": true, "writable_roots": ["/data/cache"]}}',
 );
 
-function fakeCodex(isTurnHeld: boolean): FakeAgy {
-  return createFakeCodex((method, _params, self) => {
+function fakeCodex(): FakeAgy {
+  return createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }
     if (method === "config/read") {
       return { kind: "result", result: { config: USER_CONFIG } };
-    }
-    if (method === "turn/start" && !isTurnHeld) {
-      self.emit(TURN_COMPLETED);
     }
     return { kind: "result", result: { turn: { id: "turn-1" } } };
   });
@@ -78,8 +75,8 @@ function depsOf(mode: string, connection: AcpConnection, emitted: JsonRecord[]):
   };
 }
 
-function startCodexIn(mode: string, options?: { readonly isTurnHeld: boolean }): PermissionWorld {
-  const codex = fakeCodex(options?.isTurnHeld === true);
+function startCodexIn(mode: string): PermissionWorld {
+  const codex = fakeCodex();
   const emitted: JsonRecord[] = [];
   const answered: { readonly id: JsonValue; readonly result: JsonRecord }[] = [];
   const connection: AcpConnection = {
@@ -131,11 +128,13 @@ async function endSession(world: PermissionWorld): Promise<void> {
   await world.running;
 }
 
-test("a session in plan mode opens its thread in the read-only sandbox", async () => {
+test("plan mode opens a read-only thread and declines execution without a prompt", async () => {
   const world = startCodexIn("plan");
-  await waitUntil(() => resultsIn(world) === 1);
-  world.stdin.end();
-  await world.running;
+  await askApproval(world);
+  await endSession(world);
+  expect(resultsIn(world)).toBe(1);
+  expect(world.answered).toEqual([{ id: "approval", result: { decision: "decline" } }]);
+  expect(asksDesktop(world)).toBe(false);
 
   const opened = world.codex.calls.find((call) => call.method === "thread/start")?.params;
   expect(opened?.sandbox).toBe("read-only");
@@ -143,14 +142,22 @@ test("a session in plan mode opens its thread in the read-only sandbox", async (
   expect(world.turnStarts()[0]?.sandboxPolicy).toBeUndefined();
 });
 
-test("leaving bypass takes the thread out of full access from the next turn on", async () => {
+test("bypass accepts without prompting, then leaving it restores workspace access on the next turn", async () => {
   const world = startCodexIn("bypassPermissions");
+  await askApproval(world);
+  expect(world.answered).toEqual([{ id: "approval", result: { decision: "accept" } }]);
+  expect(asksDesktop(world)).toBe(false);
+  world.finishTurn();
   await waitUntil(() => resultsIn(world) === 1);
   world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "default" }));
   await waitUntil(() => findControlReply(world.emitted, "mode-1") !== undefined);
   world.stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Go on" } });
+  await waitUntil(() => world.turnStarts().length === SECOND_TURN);
+  world.finishTurn();
   await waitUntil(() => resultsIn(world) === SECOND_TURN);
   world.stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "And again" } });
+  await waitUntil(() => world.turnStarts().length > SECOND_TURN);
+  world.finishTurn();
   await waitUntil(() => resultsIn(world) > SECOND_TURN);
   world.stdin.end();
   await world.running;
@@ -171,8 +178,8 @@ test("leaving bypass takes the thread out of full access from the next turn on",
   expect(third?.sandboxPolicy).toBeUndefined();
 });
 
-test.each(["plan", "dontAsk"])("%s declines what Codex asks approval for, without a prompt", async (mode) => {
-  const world = startCodexIn(mode, { isTurnHeld: true });
+test("dontAsk declines Codex approval requests without prompting Desktop", async () => {
+  const world = startCodexIn("dontAsk");
   await askApproval(world);
   await endSession(world);
 
@@ -180,17 +187,8 @@ test.each(["plan", "dontAsk"])("%s declines what Codex asks approval for, withou
   expect(asksDesktop(world)).toBe(false);
 });
 
-test("bypass accepts what Codex asks approval for, without a prompt", async () => {
-  const world = startCodexIn("bypassPermissions", { isTurnHeld: true });
-  await askApproval(world);
-  await endSession(world);
-
-  expect(world.answered).toEqual([{ id: "approval", result: { decision: "accept" } }]);
-  expect(asksDesktop(world)).toBe(false);
-});
-
 test("the default mode puts what Codex asks approval for to Desktop", async () => {
-  const world = startCodexIn("default", { isTurnHeld: true });
+  const world = startCodexIn("default");
   await askApproval(world);
 
   expect(asksDesktop(world)).toBe(true);

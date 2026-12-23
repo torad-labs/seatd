@@ -3,9 +3,10 @@ import { formatPrincipal, type Principal } from "#kernel/principal.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord } from "./seat.types.ts";
-import type { SeatCore } from "./seat-core.service.ts";
+import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
 import { leaderLifeOf } from "./seat-leader-life.service.ts";
 import type { SeatLaunchFacts, SeatSummary } from "./seat-service-deps.port.ts";
+import { shownArgvOf } from "./seat-shown-argv.policy.ts";
 import { exitOf, hasExited, scopeOf } from "./seat-state-view.policy.ts";
 
 function requesterOf(requester: Principal | undefined): string | undefined {
@@ -15,15 +16,16 @@ function requesterOf(requester: Principal | undefined): string | undefined {
   return formatPrincipal(requester);
 }
 
-/** Stands in an argv for the harness session it resumes, which no verb answers (15-fleet-commands.md section 5). */
-const SESSION_STAND_IN = "{session}";
-
-/** The argv with the resumed session written as `{session}` wherever it appears. */
-function withoutSession(argv: readonly string[], session: string | undefined): readonly string[] {
-  if (session === undefined || session.length === 0) {
-    return argv;
+/** What the generation runs: its launch's argv, or, while an isolated one is being launched, the argv asked for. */
+function argvOf(runtime: SeatRuntime): readonly string[] | undefined {
+  if (runtime.launched !== undefined) {
+    return runtime.launched.shownArgv;
   }
-  return argv.map((argument) => argument.replaceAll(session, SESSION_STAND_IN));
+  const { request } = runtime;
+  if (request?.isolation === undefined) {
+    return undefined;
+  }
+  return shownArgvOf(request.isolation.argv, request.session);
 }
 
 function summaryOf(core: SeatCore, record: SeatRecord): SeatSummary {
@@ -64,14 +66,13 @@ export function launchFactsOf(core: SeatCore, seat: SeatName): SeatLaunchFacts |
   if (runtime === undefined) {
     return undefined;
   }
-  const argv = runtime.launched?.argv ?? runtime.request?.isolation?.argv;
   const extra: { isolation?: SeatLaunchFacts["isolation"] } = {};
   if (runtime.request?.isolation !== undefined) {
     extra.isolation = core.deps.isolation?.summary(runtime.request.isolation.resourceId);
   }
   return {
     ...extra,
-    argv: argv && withoutSession(argv, runtime.request?.session),
+    argv: argvOf(runtime),
     workDir: runtime.workDir,
     requester: requesterOf(runtime.request?.requester),
     startedAt: runtime.launched?.startedAt,

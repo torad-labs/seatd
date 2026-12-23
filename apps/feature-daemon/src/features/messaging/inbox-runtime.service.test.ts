@@ -80,13 +80,17 @@ function rig(
   };
 }
 
-test("waits for readiness, reconciles on tick, and closes sockets on stop", async () => {
-  const { builder, clock, runtime, ready } = rig();
+test("ticks respect readiness, retry a transient folder failure, then stop serving on shutdown", async () => {
+  const { builder, clock, folder, runtime, ready } = rig();
+  folder.failNextPrepare();
   runtime.arm();
   clock.advance(TICK_MS);
   expect(runtime.pathOf(builder)).toBeUndefined();
 
   ready();
+  clock.advance(TICK_MS);
+  await runtime.settled();
+  expect(runtime.pathOf(builder)).toBeUndefined();
   clock.advance(TICK_MS);
   await runtime.settled();
   expect(runtime.pathOf(builder)).toBe("/run/seatd/inbox/builder.sock");
@@ -165,21 +169,5 @@ test("a failed startup prune leaves the live socket up and waits an hour to try 
   clock.advance(TICK_MS);
   await runtime.settled();
   expect(inbox.find(builder, expired.id)).toBeUndefined();
-  await runtime.stop();
-});
-
-test("a transient folder.prepare() failure retries on the next tick instead of permanently disabling the inbox", async () => {
-  const { builder, clock, folder, runtime, ready } = rig();
-  folder.failNextPrepare();
-
-  ready();
-  runtime.arm();
-  clock.advance(TICK_MS);
-  await runtime.settled();
-  expect(runtime.pathOf(builder)).toBeUndefined();
-
-  clock.advance(TICK_MS);
-  await runtime.settled();
-  expect(runtime.pathOf(builder)).toBe("/run/seatd/inbox/builder.sock");
   await runtime.stop();
 });

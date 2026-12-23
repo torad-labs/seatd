@@ -30,6 +30,9 @@ test("spawn options retain final screen evidence and seatInfo reports the exited
     host.verb("readStyledScreen", { seat: "terminal-a" });
     await untilUnread(host, 1);
     expect(okResult(onlyResponse(host.messages())).text).toContain("final output");
+    host.verb("seatInfo", { seat: "missing-seat" });
+    await untilUnread(host, 1);
+    expect(onlyResponse(host.messages())).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
     host.verb("seatInfo", { seat: "terminal-a" });
     await untilUnread(host, 1);
     expect(okResult(onlyResponse(host.messages()))).toMatchObject({
@@ -47,10 +50,16 @@ test("spawn options retain final screen evidence and seatInfo reports the exited
   }
 });
 
-test("respawn gives the same seat a new process and episode without changing literal arguments", async () => {
+test("an attach token cannot respawn but the host can replace the process with literal arguments", async () => {
   const world = await startedWorld();
   try {
     const { spawned } = await world.features.spawnSeat("terminal-a", { episodeLabel: "original-episode" });
+    const attached = await connected(world, attachTokenFor(world, spawned.seat));
+    attached.messages();
+    attached.verb("respawn", { seat: "terminal-a" });
+    await untilUnread(attached, 1);
+    expect(onlyResponse(attached.messages()).ok).toBe(false);
+    expect((await world.features.seats.info(spawned.seat))?.pid).toBe(spawned.pid);
     const host = await hostPeer(world);
     host.messages();
     host.verb("respawn", { seat: "terminal-a", argv: ["claude", "--literal", "a; b"] });
@@ -64,26 +73,6 @@ test("respawn gives the same seat a new process and episode without changing lit
     host.verb("logOutput", { seat: "terminal-a", path: null });
     await untilUnread(host, 1);
     expect(okResult(onlyResponse(host.messages()))).toEqual({ seat: "terminal-a", outputLog: null });
-  } finally {
-    await world.server.close();
-  }
-});
-
-test("an attach token cannot respawn a process and an unknown seat never gains a fabricated identity", async () => {
-  const world = await startedWorld();
-  try {
-    const { spawned } = await world.features.spawnSeat("terminal-a");
-    const attached = await connected(world, attachTokenFor(world, spawned.seat));
-    attached.messages();
-    attached.verb("respawn", { seat: "terminal-a" });
-    await untilUnread(attached, 1);
-    expect(onlyResponse(attached.messages()).ok).toBe(false);
-    expect((await world.features.seats.info(spawned.seat))?.pid).toBe(spawned.pid);
-    const host = await hostPeer(world);
-    host.messages();
-    host.verb("seatInfo", { seat: "missing-seat" });
-    await untilUnread(host, 1);
-    expect(onlyResponse(host.messages())).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
   } finally {
     await world.server.close();
   }

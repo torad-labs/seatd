@@ -11,10 +11,6 @@ import { arrayField, isJsonRecord, numberField, recordField, stringField } from 
 
 const WINDOW = 1_048_576;
 const COMPACT_AT = 512_000;
-const PAST_COMPACT = 515_000;
-const SMALL_WINDOW = 200_000;
-const PAST_SMALL_WINDOW = 230_000;
-const SMALL_CONTEXT = 50_000;
 const FULL = 100;
 
 function answerOf(input: Partial<ContextUsageInput>): JsonRecord | undefined {
@@ -46,23 +42,31 @@ function totalOf(answer: JsonRecord | undefined): number {
     .reduce((sum, row) => sum + (numberField(row, "tokens") ?? 0), 0);
 }
 
-test("a context past the compaction point takes from the buffer, and the rows add up to the window", () => {
-  const answer = answerOf({ contextUsed: PAST_COMPACT });
-  expect(totalOf(answer)).toBe(WINDOW);
-  expect(rowTokens(answer, "autocompact_buffer")).toBe(WINDOW - PAST_COMPACT);
-  expect(rowTokens(answer, "free_space")).toBe(0);
-});
-
-test("a compaction point at or past the window is none: no buffer, no threshold, free space to the window", () => {
-  const answer = answerOf({ contextUsed: SMALL_CONTEXT, window: SMALL_WINDOW });
-  expect(answer?.isAutoCompactEnabled).toBe(false);
-  expect(answer?.autoCompactThreshold).toBeUndefined();
-  expect(rowTokens(answer, "autocompact_buffer")).toBeUndefined();
-  expect(totalOf(answer)).toBe(SMALL_WINDOW);
-});
-
-test("the percentage stops at 100 when the context holds more than the window", () => {
-  expect(
-    answerOf({ contextUsed: PAST_SMALL_WINDOW, window: SMALL_WINDOW, compactAt: undefined })?.percentage,
-  ).toBe(FULL);
+test("usage consumes free space then the buffer, saturating at 100 percent even beyond a smaller window", () => {
+  // Sweep both sides of the threshold, including models for which it isn't inside the window.
+  for (const window of [COMPACT_AT - 1, COMPACT_AT, WINDOW]) {
+    const hasBuffer = window > COMPACT_AT;
+    const limit = Math.min(COMPACT_AT, window);
+    for (const used of [0, limit - 1, limit, limit + 1, window, window + 1, window * 2]) {
+      const answer = answerOf({ window, contextUsed: used });
+      const where = `used=${used}, window=${window}`;
+      expect(answer?.isAutoCompactEnabled, where).toBe(hasBuffer);
+      const free = Math.max(0, limit - used);
+      const spare = Math.max(0, window - used);
+      let threshold: number | undefined;
+      let buffer: number | undefined;
+      if (hasBuffer) {
+        threshold = COMPACT_AT;
+      }
+      // Unlike free space, a fully consumed buffer has no category on the wire.
+      if (spare > free) {
+        buffer = spare - free;
+      }
+      expect(answer?.autoCompactThreshold, where).toBe(threshold);
+      expect(rowTokens(answer, "free_space"), where).toBe(free);
+      expect(rowTokens(answer, "autocompact_buffer"), where).toBe(buffer);
+      expect(totalOf(answer), where).toBe(used + spare);
+      expect(answer?.percentage, where).toBe(Math.min(FULL, Math.round((FULL * used) / window)));
+    }
+  }
 });

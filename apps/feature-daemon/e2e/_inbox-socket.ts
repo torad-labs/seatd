@@ -75,7 +75,7 @@ async function connectInbox(path: string): Promise<InboxSocket> {
 function untilReceipt(
   daemon: Pick<BootedDaemon, "host" | "root">,
   socket: InboxSocket,
-  wanted: { readonly id: string; readonly receipt: string },
+  wanted: { readonly id: string; readonly receipt: string; readonly clockSliceMs?: number },
 ): Promise<true> {
   return awaitValue(
     daemon,
@@ -85,7 +85,7 @@ function untilReceipt(
       }
       return undefined;
     },
-    { what: `${wanted.receipt} for ${wanted.id}` },
+    { what: `${wanted.receipt} for ${wanted.id}`, clockSliceMs: wanted.clockSliceMs },
   );
 }
 

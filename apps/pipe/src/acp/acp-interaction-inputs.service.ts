@@ -1,5 +1,11 @@
-import type { FactHead, InputOrigin, InteractionEvidence, InteractionFact } from "./acp-interaction.types.ts";
-import { detachInput, emit, emitInput, removeFrom } from "./acp-interaction-facts.service.ts";
+import type {
+  FactHead,
+  InputFact,
+  InputOrigin,
+  InteractionEvidence,
+  InteractionFact,
+} from "./acp-interaction.types.ts";
+import { detachInput, emit, emitInput, heardOn, removeFrom } from "./acp-interaction-facts.service.ts";
 import type { OpenInput, OpenTurn, TraceState } from "./acp-interaction-state.types.ts";
 
 /*
@@ -44,7 +50,7 @@ function isInTurn(turn: OpenTurn | undefined, input: string): boolean {
 
 /** The inputs were given to `agy` on the connection in one prompt: into its open turn, or the turn they will open. */
 function dispatchInputs(state: TraceState, connection: object, inputs: readonly string[]): void {
-  const held = state.bound.get(connection);
+  const held = heardOn(state, connection);
   if (held === undefined) {
     return;
   }
@@ -91,8 +97,22 @@ function confirmInput(
   confirmed: { readonly input: string; readonly evidence: InteractionEvidence },
 ): void {
   const { input, evidence } = confirmed;
-  const turn = state.bound.get(connection)?.turn;
+  const held = state.bound.get(connection);
+  const turn = held?.turn;
   const open: OpenInput | undefined = state.inputs.get(input);
+  // The result may have gone out just before a transcript read withdrew the retry. No turn is open to
+  // join now, and the next turn must not inherit this read. Only this connection can retire its retry.
+  if (
+    turn === undefined &&
+    held !== undefined &&
+    evidence === "read" &&
+    open?.status === "requeued" &&
+    open.generation === held.generation &&
+    open.turn !== undefined
+  ) {
+    settleInput(state, input, { status: "withdrawn", reason: "retry_withdrawn_after_read" });
+    return;
+  }
   if (turn === undefined || open === undefined || open.turn !== turn.id) {
     return;
   }
@@ -126,6 +146,13 @@ function requeueInput(state: TraceState, input: string, reason: string): void {
     return;
   }
   detachInput(state, input);
+  // Read by an `agy` lost before it did anything with it, it is no longer part of that turn.
+  for (const { turn } of state.bound.values()) {
+    const at = turn?.contributors.findIndex((contributor) => contributor.input === input) ?? -1;
+    if (at >= 0) {
+      turn?.contributors.splice(at, 1);
+    }
+  }
   // It keeps the turn it was given into: `agy` reading it there after all still makes it that turn's.
   open.status = "requeued";
   emitInput(state, input, { status: "requeued", generation: open.generation, turn: open.turn, reason });
@@ -134,7 +161,10 @@ function requeueInput(state: TraceState, input: string, reason: string): void {
 function settleInput(
   state: TraceState,
   input: string,
-  settled: { readonly status: "withdrawn" | "dropped"; readonly reason: string },
+  settled: Pick<InputFact, "failedAttempt" | "hookReply"> & {
+    readonly status: "withdrawn" | "dropped";
+    readonly reason: string;
+  },
 ): void {
   const open = state.inputs.get(input);
   if (open === undefined) {
@@ -143,10 +173,9 @@ function settleInput(
   detachInput(state, input);
   state.inputs.delete(input);
   emitInput(state, input, {
-    status: settled.status,
+    ...settled,
     generation: open.generation,
     turn: open.turn,
-    reason: settled.reason,
   });
 }
 

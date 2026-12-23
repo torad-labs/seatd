@@ -9,6 +9,7 @@ import {
   desktopSession,
   linesRead,
   linesReadAt,
+  startDesktopTurn,
   transcriptRecords,
 } from "./_pipe-desktop.ts";
 
@@ -26,7 +27,6 @@ const WORDS = "Ship it tonight, then tell me when it's live on the box";
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 /** seatd's request ids start `seatd-`, which none of Desktop's can. */
 const SEATD_REQUEST = /^\{"type":"control_request","request_id":"seatd-[^"]+"/u;
-const START_TURN = '{"type":"stand_in","do":"startTurn"}';
 const TOOL_STEP = '{"type":"stand_in","do":"toolStep"}';
 const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 const BASH = "toolu-e2e-long-bash";
@@ -88,9 +88,10 @@ function sendOnce(scene: Scene, words: string): string {
 /** A session running a turn of Desktop's own, with the words sent and held in its queue. */
 async function heldScene(): Promise<{ readonly scene: Scene; readonly id: string }> {
   const scene = await bootScene();
-  await scene.desktop.write(START_TURN);
+  await startDesktopTurn(scene.daemon, scene.desktop);
   const id = sendOnce(scene, WORDS);
-  await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "held" });
+  // An unnamed enqueue proves a hold only if the real launcher has acknowledged the write.
+  await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "held", clockSliceMs: 1 });
   return { scene, id };
 }
 

@@ -2,13 +2,15 @@ import { expect, test } from "bun:test";
 import { wireObject } from "./acp-json.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 
-test("maps manage_task status to TaskOutput and leaves the rest under agy's name, execute kind included", () => {
+test("only a status lookup with an id becomes TaskOutput, even amid stray delegation fields", () => {
   const statusCard = toolCardOf({
     name: "manage_task",
     title: "Check task",
     rawInput: wireObject([
       ["Action", "status"],
       ["TaskId", "conv-1/task-42"],
+      ["Role", "reviewer"],
+      ["ServerName", "repo"],
     ]),
   });
   expect(statusCard.name).toBe("TaskOutput");
@@ -52,27 +54,24 @@ test("maps manage_subagents list to ListAgents and only a single-id kill to Task
   expect(listCard.name).toBe("ListAgents");
   expect(listCard.input).toEqual({});
 
-  const killCard = toolCardOf({
-    name: "manage_subagents",
-    title: "Kill subagent",
-    rawInput: wireObject([
-      ["Action", "kill"],
-      ["ConversationIds", ["sub-1"]],
-    ]),
-  });
-  expect(killCard.name).toBe("TaskStop");
-  expect(killCard.input).toEqual(wireObject([["task_id", "sub-1"]]));
+  const kill = (ids: (string | number)[]): ReturnType<typeof toolCardOf> =>
+    toolCardOf({
+      name: "manage_subagents",
+      title: "Kill subagents",
+      rawInput: wireObject([
+        ["Action", "kill"],
+        ["ConversationIds", ids],
+      ]),
+    });
 
-  const multiKillCard = toolCardOf({
-    name: "manage_subagents",
-    title: "Kill subagents",
-    rawInput: wireObject([
-      ["Action", "kill"],
-      ["ConversationIds", ["sub-1", "sub-2"]],
-    ]),
-  });
-  expect(multiKillCard.name).toBe("manage_subagents");
-
+  const single = kill(["sub-1"]);
+  expect(single.name).toBe("TaskStop");
+  expect(single.input).toEqual(wireObject([["task_id", "sub-1"]]));
+  expect(kill(["sub-1", "sub-2"]).name).toBe("manage_subagents");
+  expect(kill(["sub-1", ""]).name).toBe("manage_subagents");
+  expect(kill([""]).name).toBe("manage_subagents");
+  const numericId = 7;
+  expect(kill([numericId]).name).toBe("manage_subagents");
   const killAllCard = toolCardOf({
     name: "manage_subagents",
     title: "Kill all",
@@ -82,39 +81,18 @@ test("maps manage_subagents list to ListAgents and only a single-id kill to Task
   expect(killAllCard.name).toBe("manage_subagents");
 });
 
-test("leaves a subagent kill with a blank or non-text id under agy's name", () => {
-  const blankPartnerCard = toolCardOf({
-    name: "manage_subagents",
-    title: "Kill subagents",
-    rawInput: wireObject([
-      ["Action", "kill"],
-      ["ConversationIds", ["sub-1", ""]],
-    ]),
-  });
-  expect(blankPartnerCard.name).toBe("manage_subagents");
-
-  const numericId = 7;
-  const numericCard = toolCardOf({
-    name: "manage_subagents",
-    title: "Kill subagent",
-    rawInput: wireObject([
-      ["Action", "kill"],
-      ["ConversationIds", [numericId]],
-    ]),
-  });
-  expect(numericCard.name).toBe("manage_subagents");
-});
-
 test("leaves schedule under agy's name so no Desktop loop or cron state is armed", () => {
   const timerSeconds = 180;
   const timerInput = wireObject([
     ["DurationSeconds", timerSeconds],
     ["Prompt", "Check on the build"],
     ["TimerCondition", "any"],
+    ["Role", "reviewer"],
   ]);
   const timerCard = toolCardOf({ name: "schedule", title: "Timer", kind: "execute", rawInput: timerInput });
   expect(timerCard.name).toBe("schedule");
   expect(timerCard.input).toEqual(timerInput);
+  expect(timerCard.trackedTask).toBeUndefined();
 
   const cronCard = toolCardOf({
     name: "schedule",
@@ -123,6 +101,8 @@ test("leaves schedule under agy's name so no Desktop loop or cron state is armed
       ["CronExpression", "*/3 * * * *"],
       ["Prompt", "Check the swarm for a stall"],
       ["IsDaemon", true],
+      ["ServerName", "repo"],
+      ["ToolName", "query"],
     ]),
   });
   expect(cronCard.name).toBe("schedule");
@@ -152,43 +132,4 @@ test("maps send_message to SendMessage with recipient and message verbatim", () 
     rawInput: wireObject([["Recipient", "sub-1"]]),
   });
   expect(incompleteCard.name).toBe("send_message");
-});
-
-test("never lets the MCP or delegation heuristics claim a task tool on stray fields", () => {
-  const timerSeconds = 180;
-  const roledTimer = toolCardOf({
-    name: "schedule",
-    title: "Timer",
-    rawInput: wireObject([
-      ["DurationSeconds", timerSeconds],
-      ["Prompt", "timer"],
-      ["Role", "reviewer"],
-    ]),
-  });
-  expect(roledTimer.name).toBe("schedule");
-  expect(roledTimer.trackedTask).toBeUndefined();
-
-  const serverTimer = toolCardOf({
-    name: "schedule",
-    title: "Timer",
-    rawInput: wireObject([
-      ["ServerName", "repo"],
-      ["ToolName", "query"],
-      ["Prompt", "timer"],
-    ]),
-  });
-  expect(serverTimer.name).toBe("schedule");
-
-  const statusCard = toolCardOf({
-    name: "manage_task",
-    title: "Check task",
-    rawInput: wireObject([
-      ["Action", "status"],
-      ["TaskId", "conv-1/task-42"],
-      ["Role", "reviewer"],
-      ["ServerName", "repo"],
-    ]),
-  });
-  expect(statusCard.name).toBe("TaskOutput");
-  expect(statusCard.input).toEqual(wireObject([["task_id", "conv-1/task-42"]]));
 });

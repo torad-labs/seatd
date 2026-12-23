@@ -26,34 +26,37 @@ const ROOMY = 64;
 const NOT_SET = "SEATD_WORLD_NOT_SET";
 
 function lifeTests(makeWorld: () => ProcessWorld): void {
-  test("a live child is known, with the same pid, parent and start on a second read", () =>
+  test("only the reaped child disappears after stop and resume; its sibling retains a distinct identity", () =>
     inWorld(makeWorld, async (run: Run) => {
+      const sibling = await run.start("sleeping");
+      const siblingStart = known(run.world.facts.fact(sibling.pid)).start;
+      await run.world.pass(APART_MS);
       const child = await run.start("sleeping");
-      const first = known(run.world.facts.fact(child.pid));
-      const second = known(run.world.facts.fact(child.pid));
+      const { facts } = run.world;
+      const first = known(facts.fact(child.pid));
       expect(first.pid).toBe(child.pid);
+      expect(first.start).not.toBe(siblingStart);
       expect(first.parent).toBe(child.parent);
-      expect(second.start).toBe(first.start);
-      expect(second.parent).toBe(first.parent);
-    }));
-
-  test("a child that exited and was reaped is absent, and so is a pid no process has", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("sleeping");
+      expect(known(facts.children(child.parent))).toContain(child.pid);
+      const threads = known(facts.threads(child.pid));
+      expect(threads).toEqual([expect.any(String)]);
+      child.signal("SIGSTOP");
+      await run.world.pass(SIGNAL_MS);
+      expect(known(facts.fact(child.pid)).run).toBe("stopped");
+      child.signal("SIGCONT");
+      await run.world.pass(SIGNAL_MS);
+      expect(known(facts.fact(child.pid))).toMatchObject({ ...identityIn(first), run: "sleeping" });
+      expect(known(facts.threads(child.pid))).toEqual(threads);
       await child.end();
-      expect(run.world.facts.fact(child.pid).kind).toBe("absent");
-      expect(run.world.facts.fact(run.world.absentPid()).kind).toBe("absent");
-    }));
-
-  test("two children started apart have different starts, and a start holds while its process lives", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const first = await run.start("sleeping");
-      await run.world.pass(APART_MS);
-      const second = await run.start("sleeping");
-      const firstStart = known(run.world.facts.fact(first.pid)).start;
-      expect(known(run.world.facts.fact(second.pid)).start).not.toBe(firstStart);
-      await run.world.pass(APART_MS);
-      expect(known(run.world.facts.fact(first.pid)).start).toBe(firstStart);
+      expect(facts.fact(child.pid).kind).toBe("absent");
+      expect(facts.threads(child.pid).kind).toBe("absent");
+      expect(known(facts.children(child.parent))).not.toContain(child.pid);
+      expect(facts.fact(run.world.absentPid()).kind).toBe("absent");
+      expect(known(facts.fact(sibling.pid)).start).toBe(siblingStart);
+      const listed = known(facts.ofUser());
+      expect(listed).toEqual(expect.arrayContaining([sibling.parent, sibling.pid]));
+      expect(listed).not.toContain(child.pid);
+      expect(listed).toEqual(listed.toSorted((left, right) => left - right));
     }));
 }
 
@@ -63,19 +66,11 @@ function identityIn(fact: ProcessFact): ProcessIdentity {
 }
 
 function identityTests(makeWorld: () => ProcessWorld): void {
-  test("a live child's identity is its fact's, terminal included, and a reaped child's is absent", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("on-terminal");
-      const fact = known(run.world.facts.fact(child.pid));
-      expect(run.world.facts.identity(child.pid)).toEqual({ kind: "known", value: identityIn(fact) });
-      await child.end();
-      expect(run.world.facts.identity(child.pid).kind).toBe("absent");
-      expect(run.world.facts.identity(run.world.absentPid()).kind).toBe("absent");
-    }));
-
-  test("pid 1, which another user runs on a real host, has a known identity with parent 0", () =>
+  test("pid 1 has parent 0 even when the host restricts its environment", () =>
     inWorld(makeWorld, (run: Run) => {
-      expect(run.world.facts.identity(1)).toMatchObject({ kind: "known", value: { pid: 1, parent: 0 } });
+      const { facts } = run.world;
+      expect(facts.identity(1)).toMatchObject({ kind: "known", value: { pid: 1, parent: 0 } });
+      expect(["unreadable", "known"]).toContain(facts.environment(1, ["PATH"]).kind);
       return Promise.resolve();
     }));
 }
@@ -88,6 +83,7 @@ function runTests(makeWorld: () => ProcessWorld): void {
       const { facts } = run.world;
       const sleptBefore = known(facts.fact(sleeping.pid));
       const busyBefore = known(facts.fact(busy.pid));
+      const usedBefore = known(facts.use(busy.pid));
       await run.world.pass(BUSY_MS);
       const sleptAfter = known(facts.fact(sleeping.pid));
       const busyAfter = known(facts.fact(busy.pid));
@@ -95,43 +91,9 @@ function runTests(makeWorld: () => ProcessWorld): void {
       expect(sleptAfter.cpuTicks).toBe(sleptBefore.cpuTicks);
       expect(busyAfter.run).toBe("running");
       expect(busyAfter.cpuTicks).toBeGreaterThan(busyBefore.cpuTicks);
-    }));
-
-  test("a single-threaded child has one thread, the same one on a second read, and a reaped one has none", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("sleeping");
-      const first = run.world.facts.threads(child.pid);
-      // An array in toMatchObject matches its length too: one thread.
-      expect(first).toMatchObject({ kind: "known", value: [expect.any(String)] });
-      expect(run.world.facts.threads(child.pid)).toEqual(first);
-      await child.end();
-      expect(run.world.facts.threads(child.pid).kind).toBe("absent");
-    }));
-
-  test("a child sent SIGSTOP is stopped, and sleeps again after SIGCONT", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("sleeping");
-      child.signal("SIGSTOP");
-      await run.world.pass(SIGNAL_MS);
-      expect(known(run.world.facts.fact(child.pid)).run).toBe("stopped");
-      child.signal("SIGCONT");
-      await run.world.pass(SIGNAL_MS);
-      expect(known(run.world.facts.fact(child.pid)).run).toBe("sleeping");
-    }));
-}
-
-function familyTests(makeWorld: () => ProcessWorld): void {
-  test("a parent's children list its child, and stop listing it once the child is reaped", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("sleeping");
-      expect(run.world.facts.children(child.parent)).toMatchObject({
-        kind: "known",
-        value: expect.arrayContaining([child.pid]),
-      });
-      await child.end();
-      const after = run.world.facts.children(child.parent);
-      expect(after.kind).toBe("known");
-      expect(after.kind === "known" && after.value.includes(child.pid)).toBe(false);
+      expect(known(facts.use(busy.pid)).cpuUserUsec).toBeGreaterThan(usedBefore.cpuUserUsec);
+      await busy.end();
+      expect(facts.use(busy.pid).kind).toBe("absent");
     }));
 }
 
@@ -139,6 +101,7 @@ function fileTests(makeWorld: () => ProcessWorld): void {
   test("a file open for writing is listed writable with its device and inode, one open to read is not writable", () =>
     inWorld(makeWorld, async (run: Run) => {
       const child = await run.start("with-open-files");
+      expect(run.world.facts.openFiles(child.pid, 1).kind).toBe("unreadable");
       const read = run.world.facts.openFiles(child.pid, ROOMY);
       if (read.kind !== "known" || child.files === undefined) {
         throw new Error(`expected known open files, read ${read.kind}`);
@@ -149,12 +112,6 @@ function fileTests(makeWorld: () => ProcessWorld): void {
       expect(find(writing)?.isWritable).toBe(true);
       expect(find(reading)?.isWritable).toBe(false);
       expect(read.value.descriptors).toBeGreaterThanOrEqual(read.value.files.length);
-    }));
-
-  test("more descriptors than the limit is unreadable, never a partial list", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("with-open-files");
-      expect(run.world.facts.openFiles(child.pid, 1).kind).toBe("unreadable");
     }));
 }
 
@@ -174,35 +131,28 @@ function environmentTests(makeWorld: () => ProcessWorld): void {
         [NOT_SET, undefined],
       ]);
     }));
-
-  test("pid 1's environment is unreadable or known, and reading it never throws", () =>
-    inWorld(makeWorld, (run: Run) => {
-      expect(["unreadable", "known"]).toContain(run.world.facts.environment(1, ["PATH"]).kind);
-      return Promise.resolve();
-    }));
 }
 
 function terminalTests(makeWorld: () => ProcessWorld): void {
-  test("a child on a terminal names that terminal, and leads its foreground group", () =>
+  test("the foreground leader has the same terminal in both views until it exits", () =>
     inWorld(makeWorld, async (run: Run) => {
       const child = await run.start("on-terminal");
       const fact = known(run.world.facts.fact(child.pid));
+      expect(run.world.facts.identity(child.pid)).toEqual({ kind: "known", value: identityIn(fact) });
       expect(fact.terminal).not.toBe(0);
       expect(fact.terminal).toBe(child.terminal ?? -1);
       expect(fact.foregroundGroup).toBe(fact.group);
       expect(fact.group).toBe(child.pid);
-    }));
-
-  test("every process on a terminal lists the child on it, and no terminal lists none", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("on-terminal");
       const elsewhere = await run.start("sleeping");
-      const listed = run.world.facts.onTerminal(child.terminal ?? -1);
-      if (listed.kind !== "known") {
-        throw new Error(`expected the terminal's processes, read ${JSON.stringify(listed)}`);
-      }
-      expect([listed.value.includes(child.pid), listed.value.includes(elsewhere.pid)]).toEqual([true, false]);
+      expect(fact.isSessionLeader).toBe(true);
+      expect(known(run.world.facts.fact(elsewhere.pid)).isSessionLeader).toBe(false);
+      const listed = known(run.world.facts.onTerminal(child.terminal ?? -1));
+      expect(listed).toContain(child.pid);
+      expect(listed).not.toContain(elsewhere.pid);
       expect(run.world.facts.onTerminal(0)).toEqual({ kind: "known", value: [] });
+      await child.end();
+      expect(run.world.facts.identity(child.pid).kind).toBe("absent");
+      expect(run.world.facts.identity(run.world.absentPid()).kind).toBe("absent");
     }));
 }
 
@@ -214,18 +164,22 @@ function useTests(makeWorld: () => ProcessWorld): void {
       expect(read.kind === "known" && read.value.memoryBytes >= HELD_BYTES).toBe(true);
     }));
 
-  test("a busy child's user CPU time rises, and a reaped child's use is absent", () =>
+  test("a busy child's CPU time read alone lies between the uses read before and after it, and a reaped child has none", () =>
     inWorld(makeWorld, async (run: Run) => {
       const busy = await run.start("busy");
-      const before = run.world.facts.use(busy.pid);
       await run.world.pass(BUSY_MS);
-      const after = run.world.facts.use(busy.pid);
-      if (before.kind !== "known" || after.kind !== "known") {
-        throw new Error(`expected a known use, read ${before.kind} and ${after.kind}`);
+      const { facts } = run.world;
+      const [before, alone, after] = [facts.use(busy.pid), facts.cpu(busy.pid), facts.use(busy.pid)];
+      if (before.kind !== "known" || alone.kind !== "known" || after.kind !== "known") {
+        throw new Error(`expected known reads, read ${before.kind}, ${alone.kind} and ${after.kind}`);
       }
-      expect(after.value.cpuUserUsec).toBeGreaterThan(before.value.cpuUserUsec);
+      expect(alone.value.cpuUserUsec).toBeGreaterThan(0);
+      expect(alone.value.cpuUserUsec).toBeGreaterThanOrEqual(before.value.cpuUserUsec);
+      expect(alone.value.cpuUserUsec).toBeLessThanOrEqual(after.value.cpuUserUsec);
+      expect(alone.value.cpuSystemUsec).toBeGreaterThanOrEqual(before.value.cpuSystemUsec);
+      expect(alone.value.cpuSystemUsec).toBeLessThanOrEqual(after.value.cpuSystemUsec);
       await busy.end();
-      expect(run.world.facts.use(busy.pid).kind).toBe("absent");
+      expect(facts.cpu(busy.pid).kind).toBe("absent");
     }));
 }
 
@@ -235,7 +189,6 @@ export function processFactsContract(name: string, makeWorld: () => ProcessWorld
     lifeTests(makeWorld);
     identityTests(makeWorld);
     runTests(makeWorld);
-    familyTests(makeWorld);
     fileTests(makeWorld);
     environmentTests(makeWorld);
     terminalTests(makeWorld);

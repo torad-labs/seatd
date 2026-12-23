@@ -1,11 +1,31 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createTtyAdapter } from "./tty.adapter.ts";
+import { createOutputQueue } from "./tty-output.adapter.ts";
 
 describe("tty.adapter writeSegment", () => {
   const originalBunWrite = Bun.stdout.write;
 
   afterEach(() => {
     Bun.stdout.write = originalBunWrite;
+  });
+
+  test("only bytes beyond the high-water mark block, and draining releases the full allowance", async () => {
+    const first = Promise.withResolvers<number>();
+    const output: string[] = [];
+    Bun.stdout.write = (segment: unknown): Promise<number> => {
+      output.push(String(segment));
+      return first.promise;
+    };
+    const tty = createOutputQueue({ highWater: 2, isErrorTty: false });
+    expect(tty.writeSegment("ab")).toBe(true);
+    expect(tty.writeSegment("c")).toBe(false);
+    await Promise.resolve();
+    expect(output).toEqual(["ab"]);
+    first.resolve(2);
+    await tty.drained();
+    expect(output).toEqual(["ab", "c"]);
+    expect(tty.writeSegment("de")).toBe(true);
+    await tty.drained();
   });
 
   test("propagates synchronous EPIPE from Bun.stdout.write", () => {
@@ -18,12 +38,5 @@ describe("tty.adapter writeSegment", () => {
     };
     const tty = createTtyAdapter();
     expect(() => tty.writeSegment("hello")).toThrow(epipe);
-  });
-
-  test("normal Bun.stdout write does not throw", () => {
-    const segment = "ok";
-    Bun.stdout.write = (): Promise<number> => Promise.resolve(segment.length);
-    const tty = createTtyAdapter();
-    expect(() => tty.writeSegment(segment)).not.toThrow();
   });
 });

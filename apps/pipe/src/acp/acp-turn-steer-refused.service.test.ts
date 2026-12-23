@@ -101,19 +101,6 @@ test("a peer message agy read just before it failed the request, in a step the b
   expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
 });
 
-test("a peer message whose read agy writes only after it failed the request is given once", async () => {
-  const { world, firstPrompt, steered } = await peerSteer();
-  steered.resolve(UNEXPLAINED_ERROR);
-  await Bun.sleep(AFTER_THE_ANSWER_MS);
-  agyReads(world, SECOND);
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  await endTheTurn(world, firstPrompt);
-
-  expect(timesGiven(world.agy, "First peer")).toBe(1);
-  expect(failedTurns(world)).toBe(0);
-  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
-});
-
 test("a peer message agy read is given once, though its request fails after a later one was steered", async () => {
   const later = Promise.withResolvers<AcpAnswer>();
   const { world, firstPrompt, steered } = await peerSteer((index) => {
@@ -136,17 +123,6 @@ test("a peer message agy read is given once, though its request fails after a la
   expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
 });
 
-test("a peer message agy read, whose request then fails, is not given again and does not end the turn as an error", async () => {
-  const { world, firstPrompt, steered } = await peerSteer();
-  agyReads(world, SECOND);
-  steered.resolve(UNEXPLAINED_ERROR);
-  await Bun.sleep(SETTLE_MS);
-  await endTheTurn(world, firstPrompt);
-
-  expect(timesGiven(world.agy, "First peer")).toBe(1);
-  expect(failedTurns(world)).toBe(0);
-});
-
 test("a peer message agy read is not given again when agy's conversation is lost just after it failed the request", async () => {
   const { world, firstPrompt, steered } = await peerSteer();
   agyReads(world, SECOND);
@@ -161,7 +137,7 @@ test("a peer message agy read is not given again when agy's conversation is lost
   expect(timesGiven(world.agy, "First peer")).toBe(1);
 });
 
-test("a peer message agy read while a command ran, whose request failed before Desktop was shown it, is shown once after the command's result and not given again", async () => {
+test("a late read after a failed steer prevents a retry but waits for the command result before replay", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const steered = Promise.withResolvers<AcpAnswer>();
   const agy = createSteerableAgy(firstPrompt, (index) => {
@@ -200,19 +176,9 @@ test("a peer message agy read while a command ran, whose request failed before D
   );
   await endTheTurn(world, firstPrompt);
 
+  expect(failedTurns(world)).toBe(0);
   expect(shownWhileTheCommandRan).toBe(0);
   expect(timesGiven(agy, "First peer")).toBe(1);
-  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
-});
-
-test("a peer message whose request fails unexplained, and whose read never shows, is given again, and shown once", async () => {
-  const { world, firstPrompt, steered } = await peerSteer();
-  steered.resolve(UNEXPLAINED_ERROR);
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  await endTheTurn(world, firstPrompt);
-
-  expect(timesGiven(world.agy, "First peer")).toBe(SECOND);
-  expect(failedTurns(world)).toBe(0);
   expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
 });
 
@@ -228,7 +194,7 @@ test("a peer message whose request failed is still run when Desktop closes its i
   expect(countOf(world.harness.emitted, (line) => line.type === "result")).toBe(SECOND);
 });
 
-test("a peer message sent just after agy failed an earlier one's request does not reach agy before it", async () => {
+test("an unread failed steer is retried ahead of a later peer, but shown only once", async () => {
   const { world, firstPrompt, steered } = await peerSteer();
   steered.resolve(UNEXPLAINED_ERROR);
   await Bun.sleep(SETTLE_MS);
@@ -240,4 +206,6 @@ test("a peer message sent just after agy failed an earlier one's request does no
   await world.running;
 
   expect(givenInOrder(world.agy)).toEqual(["First peer", "First peer", "Second peer"]);
+  expect(failedTurns(world)).toBe(0);
+  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
 });

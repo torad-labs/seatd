@@ -4,7 +4,7 @@ import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeRepository, NewEpisode, TerminalStamp } from "./episode.repository.ts";
 import { classificationTests, parseLabels } from "./episode-classification.contract.ts";
-import { processStartTests } from "./episode-process-start.contract.ts";
+import { foundAgainTests, processStartTests } from "./episode-process-start.contract.ts";
 import { renameTests } from "./episode-rename.contract.ts";
 
 function seatNamed(raw: string): SeatName {
@@ -57,101 +57,59 @@ const TRUNCATED: TerminalStamp = {
 };
 
 function openingTests(create: () => EpisodeRepository): void {
-  test("an opened episode is open and stored as given", () => {
+  test("simultaneous episodes of one seat retain independent ids, metadata and open state", () => {
     const repository = create();
-    const id = repository.open(episodeFor("eli-1", "ep-1"));
-    expect(repository.listOpen()).toEqual([{ id, seat: seatNamed("eli-1"), label: "ep-1", startedAt: 1000 }]);
-    expect(repository.get(id)).toEqual({
-      ...episodeFor("eli-1", "ep-1"),
-      id,
+    const labels = parseLabels(
+      '{"episodeLabel":"ep-1","policyLineage.seed":"7","run":"nightly-12","__proto__":"x"}',
+    );
+    const labeled = { ...episodeFor("eli-1", "ep-1"), labels };
+    const first = repository.open(labeled);
+    expect(repository.listOpen()).toEqual([
+      { id: first, seat: labeled.seat, label: "ep-1", startedAt: 1000 },
+    ]);
+    expect(repository.openOf(labeled.seat)[0]).toEqual(repository.get(first));
+    const second = repository.open(episodeFor("eli-1", undefined));
+    expect(repository.stampTerminal(UNKNOWN_EPISODE, KILLED)).toBe(false);
+    expect(repository.get(UNKNOWN_EPISODE)).toBeUndefined();
+    expect(second).not.toBe(first);
+    expect(repository.listOpen()).toHaveLength(2);
+    expect(repository.get(second)?.labels).toEqual({});
+    expect(repository.openOf(labeled.seat).map((episode) => episode.id)).toEqual([first, second]);
+    expect(repository.get(first)).toEqual({
+      ...labeled,
+      id: first,
       kind: "interactive",
       isEphemeral: false,
       tags: {},
       terminal: undefined,
     });
-    expect(repository.openOf(seatNamed("eli-1"))[0]).toEqual(repository.get(id));
-  });
-
-  test("an episode keeps the labels it was opened with, a __proto__ key among them", () => {
-    const repository = create();
-    const labels = parseLabels(
-      '{"episodeLabel":"ep-1","policyLineage.seed":"7","run":"nightly-12","__proto__":"x"}',
-    );
-    const id = repository.open({ ...episodeFor("eli-1", "ep-1"), labels });
-    const stored = repository.get(id)?.labels;
+    const stored = repository.get(first)?.labels;
     if (stored === undefined) {
       throw new Error("expected the episode's labels");
     }
     expect(Object.entries(stored)).toEqual(Object.entries(labels));
     expect(Object.getPrototypeOf(stored)).toBe(Object.prototype);
+    expect(repository.stampTerminal(first, TRUNCATED)).toBe(true);
+    expect(repository.listOpen().map((episode) => episode.id)).toEqual([second]);
+    expect(repository.get(first)?.terminal).toEqual(TRUNCATED);
+    expect(repository.get(second)?.terminal).toBeUndefined();
   });
 
-  test("an episode opened with no labels reads back as an empty map", () => {
-    const repository = create();
-    const id = repository.open(episodeFor("eli-1", undefined));
-    expect(repository.get(id)?.labels).toEqual({});
-  });
-
-  test("each episode gets its own id", () => {
-    const repository = create();
-    const first = repository.open(episodeFor("eli-1", undefined));
-    const second = repository.open(episodeFor("eli-1", undefined));
-    expect(first).not.toBe(second);
-    expect(repository.listOpen()).toHaveLength(2);
-    expect(repository.openOf(seatNamed("eli-1")).map((episode) => episode.id)).toEqual([first, second]);
-  });
-}
-
-function stampTests(create: () => EpisodeRepository): void {
-  test("the first stamp wins and a later one is refused", () => {
-    const repository = create();
-    const id = repository.open(episodeFor("eli-1", undefined));
-    expect(repository.stampTerminal(id, KILLED)).toBe(true);
-    expect(repository.stampTerminal(id, TRUNCATED)).toBe(false);
-    expect(repository.get(id)?.terminal).toEqual(KILLED);
-  });
-
-  test("a stamped episode is no longer open", () => {
-    const repository = create();
-    const stamped = repository.open(episodeFor("eli-1", undefined));
-    const open = repository.open(episodeFor("eli-2", undefined));
-    repository.stampTerminal(stamped, TRUNCATED);
-    expect(repository.listOpen().map((episode) => episode.id)).toEqual([open]);
-    expect(repository.openOf(seatNamed("eli-1"))).toEqual([]);
-    expect(repository.get(stamped)?.terminal).toEqual(TRUNCATED);
-  });
-
-  test("stamping an unknown episode changes nothing", () => {
-    const repository = create();
-    expect(repository.stampTerminal(UNKNOWN_EPISODE, KILLED)).toBe(false);
-    expect(repository.get(UNKNOWN_EPISODE)).toBeUndefined();
-  });
-}
-
-function labelTests(create: () => EpisodeRepository): void {
-  test("a label is taken once it is opened, and only a label is", () => {
+  test("a released label can be reused without a late stamp claiming the new episode", () => {
     const repository = create();
     expect(repository.hasLabel("ep-1")).toBe(false);
-    repository.open(episodeFor("eli-1", "ep-1"));
-    repository.open(episodeFor("eli-2", undefined));
-    repository.open(episodeFor("eli-3", undefined));
+    const id = repository.open(episodeFor("eli-1", "ep-1"));
     expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.hasLabel("ep-2")).toBe(false);
-  });
-
-  test("a label stays taken while its episode is open", () => {
-    const repository = create();
-    repository.open(episodeFor("eli-1", "ep-1"));
     expect(() => repository.open(episodeFor("eli-2", "ep-1"))).toThrow();
-    expect(repository.hasLabel("ep-1")).toBe(true);
-  });
-
-  test("a label is free again once its episode ends", () => {
-    const repository = create();
-    const id = repository.open(episodeFor("eli-1", "ep-1"));
-    repository.stampTerminal(id, KILLED);
+    expect(repository.stampTerminal(id, KILLED)).toBe(true);
     expect(repository.hasLabel("ep-1")).toBe(false);
-    expect(() => repository.open(episodeFor("eli-2", "ep-1"))).not.toThrow();
+    expect(repository.openOf(seatNamed("eli-1"))).toEqual([]);
+    const next = repository.open(episodeFor("eli-2", "ep-1"));
+    expect(repository.stampTerminal(id, TRUNCATED)).toBe(false);
+    expect(repository.get(id)?.terminal).toEqual(KILLED);
+    expect(repository.hasLabel("ep-1")).toBe(true);
+    expect(repository.listOpen().map((episode) => episode.id)).toEqual([next]);
   });
 }
 
@@ -184,28 +142,21 @@ function shutDownTests(create: () => EpisodeRepository): void {
     expect(repository.listShutDownSince(LATE_DRAIN_AT + 1)).toEqual([]);
   });
 
-  test("only a seat's newest episode counts: one started again since, or ended another way, is not listed", () => {
+  test("only the newest episode counts, even when a drain finishes after its successor", () => {
     const repository = create();
     const drainedThenStarted = repository.open(episodeFor("eli-1", undefined));
     repository.stampTerminal(drainedThenStarted, shutDownAt(DRAIN_AT));
     repository.open(episodeFor("eli-1", undefined));
+    const older = repository.open(episodeFor("eli-2", undefined));
     const killed = repository.open(episodeFor("eli-2", undefined));
     repository.stampTerminal(killed, KILLED);
+    repository.stampTerminal(older, shutDownAt(LATE_DRAIN_AT));
     const truncated = repository.open(episodeFor("eli-3", undefined));
     repository.stampTerminal(truncated, TRUNCATED);
     repository.open(episodeFor("eli-4", undefined));
 
     expect(repository.listShutDownSince(0)).toEqual([]);
-  });
-
-  test("a seat whose episode a drain stamped after a newer one of it opened is not listed", () => {
-    const repository = create();
-    const older = repository.open(episodeFor("eli-1", undefined));
-    const newer = repository.open(episodeFor("eli-1", undefined));
-    repository.stampTerminal(newer, KILLED);
-    repository.stampTerminal(older, shutDownAt(DRAIN_AT));
-
-    expect(repository.listShutDownSince(0)).toEqual([]);
+    expect(repository.listEndedSince(0)).toEqual([seatNamed("eli-3")]);
   });
 }
 
@@ -235,18 +186,15 @@ function endedTests(create: () => EpisodeRepository): void {
       );
     }
 
+    expect(repository.listEndedSince(DRAIN_AT + 1)).toEqual([]);
     expect(repository.listEndedSince(DRAIN_AT)).toEqual(["eli-1", "eli-2", "eli-3", "eli-4"].map(seatNamed));
-    expect(repository.listEndedSince(EARLY_DRAIN_AT)[0]).toBe(seatNamed("eli-0"));
-  });
-
-  test("only a seat's newest episode counts: one started again since, or still running, is not listed", () => {
-    const repository = create();
-    const endedThenStarted = repository.open(episodeFor("eli-1", undefined));
-    repository.stampTerminal(endedThenStarted, endedAt("signaled", DRAIN_AT));
-    repository.open(episodeFor("eli-1", undefined));
+    expect(repository.listEndedSince(EARLY_DRAIN_AT)).toEqual(
+      ["eli-0", "eli-1", "eli-2", "eli-3", "eli-4"].map(seatNamed),
+    );
+    // Restart the signaled seat next to a new, still-running seat.
     repository.open(episodeFor("eli-2", undefined));
-
-    expect(repository.listEndedSince(0)).toEqual([]);
+    repository.open(episodeFor("eli-7", undefined));
+    expect(repository.listEndedSince(0)).toEqual(["eli-0", "eli-1", "eli-3", "eli-4"].map(seatNamed));
   });
 }
 
@@ -282,12 +230,11 @@ export function runEpisodeRepositoryContract(name: string, create: () => Episode
   describe(`${name} satisfies the episode repository contract`, () => {
     openingTests(create);
     classificationTests(create, episodeFor);
-    stampTests(create);
-    labelTests(create);
     shutDownTests(create);
     endedTests(create);
     rebootTests(create);
     renameTests(create);
     processStartTests(create);
+    foundAgainTests(create);
   });
 }

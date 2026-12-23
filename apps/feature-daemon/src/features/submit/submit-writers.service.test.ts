@@ -27,47 +27,23 @@ function slowEcho(clock: ManualClock, screen: ScreenObserverMemory): Tui {
   };
 }
 
-describe("one writer at a time per seat: submits to one seat", () => {
-  test("two submits to one seat run whole, one after the other, in the order they were asked", async () => {
-    let tui: Tui = cooperative;
-    const { clock, keyboard, screen, service } = rig({
-      tui: (keys: string, line: string): string | undefined => tui(keys, line),
-    });
-    tui = slowEcho(clock, screen);
-
-    const both = Promise.all([service.submit(seat, "first"), service.submit(seat, "second")]);
-    const [first, second] = await settle(clock, both);
-
-    expect<unknown>(first.ok && first.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect<unknown>(second.ok && second.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([
-      `${PASTE_START}first${PASTE_END}`,
-      ENTER,
-      `${PASTE_START}second${PASTE_END}`,
-      ENTER,
-    ]);
+test("a held writer and two ordinary submits each finish in order without interleaving slow echoes", async () => {
+  let tui: Tui = cooperative;
+  const { clock, keyboard, screen, seatInput, service } = rig({
+    tui: (keys: string, line: string): string | undefined => tui(keys, line),
   });
-
-  test("a loop run inside a turn its caller holds finishes, and a submit asked meanwhile waits for that turn", async () => {
-    let tui: Tui = cooperative;
-    const { clock, keyboard, screen, seatInput, service } = rig({
-      tui: (keys: string, line: string): string | undefined => tui(keys, line),
-    });
-    tui = slowEcho(clock, screen);
-
-    const held = seatInput.exclusive(seat, () => service.submitInHeldTurn(seat, "held"));
-    const asked = service.submit(seat, "asked");
-    const [heldResult, askedResult] = await settle(clock, Promise.all([held, asked]));
-
-    expect<unknown>(heldResult.ok && heldResult.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect<unknown>(askedResult.ok && askedResult.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([
-      `${PASTE_START}held${PASTE_END}`,
-      ENTER,
-      `${PASTE_START}asked${PASTE_END}`,
-      ENTER,
-    ]);
-  });
+  tui = slowEcho(clock, screen);
+  const held = seatInput.exclusive(seat, () => service.submitInHeldTurn(seat, "held"));
+  const results = await settle(
+    clock,
+    Promise.all([held, service.submit(seat, "first"), service.submit(seat, "second")]),
+  );
+  for (const result of results) {
+    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
+  }
+  expect(keyboard.sent(seat)).toEqual(
+    ["held", "first", "second"].flatMap((text) => [`${PASTE_START}${text}${PASTE_END}`, ENTER]),
+  );
 });
 
 describe("one writer at a time per seat: another seat", () => {

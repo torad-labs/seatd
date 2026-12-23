@@ -35,9 +35,3 @@ export const CONTAINED: ContainmentEnv = {
 
 /** A caller's own values of the containment's variables, which would steer the seat's scope elsewhere. */
 export const CALLER_RUNTIME = env(["CONTAINMENT_RUNTIME", "/run/caller"], ["CONTAINMENT_BUS", "caller-bus"]);
-
-export interface Row {
-  readonly name: string;
-  readonly request: SpawnEnvRequest;
-  readonly expected: Readonly<Record<string, string>>;
-}

@@ -21,6 +21,7 @@ import {
   parsedRecord,
   updateEnvelope,
 } from "./_acp-fake.ts";
+import { END_TURN } from "./_acp-model-answers.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
 import { promptsOf, promptTextOf, startReadScene } from "./_acp-steer-read-scene.ts";
 import {
@@ -43,7 +44,6 @@ import { runAcpSession } from "./acp-session.service.ts";
  * compacted-tool + steer ordering, and default-mode lost-copy protection against false plan-prefix receipts.
  */
 
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const SETTLE_WAIT_MS = 50;
 const POST_TURN_IDLE_MS = 15;

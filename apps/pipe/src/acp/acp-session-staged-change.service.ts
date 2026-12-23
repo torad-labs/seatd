@@ -2,6 +2,7 @@ import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { noteCloseAnswer } from "./acp-session-pending-controls.service.ts";
+import { tellSettings } from "./acp-session-settings-told.service.ts";
 
 /** A model or effort the session now holds, for an `agy` that has yet to be started with it. */
 interface StagedChange {
@@ -76,6 +77,7 @@ async function applyWithoutAgent(
   staged: StagedChange,
 ): Promise<void> {
   if (state.unusableReason === undefined && !state.hasEmittedSystemInit) {
+    tellSettings(state);
     state.deps.writeLine(controlOk(requestId));
     return;
   }

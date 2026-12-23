@@ -72,4 +72,14 @@ function isStoppedResult(line: Readonly<Record<string, unknown>>): boolean {
   );
 }
 
-export { isStoppedResult, STOPPED_REASON, stoppedResultFieldsOf };
+/** Whether a `result` line ends a turn somebody stopped, whichever program wrote it: Claude Code's has no `stop_reason`. */
+function isInterruptedResult(line: Readonly<Record<string, unknown>>): boolean {
+  const { errors } = line;
+  return (
+    line.subtype === "error_during_execution" &&
+    (STOPPED_TERMINAL_REASON_SET.has(line.terminal_reason) ||
+      (Array.isArray(errors) && errors[0] === INTERRUPTED_ERROR))
+  );
+}
+
+export { isInterruptedResult, isStoppedResult, STOPPED_REASON, stoppedResultFieldsOf };

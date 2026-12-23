@@ -5,7 +5,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatGone, SeatSignal, SpawnRequest } from "./seat.types.ts";
+import type { SeatGone, SeatRunsDaemon, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import type { AdoptedSeat } from "./seat-adoption.service.ts";
 import { capacityCount } from "./seat-capacity.service.ts";
 import { endCapacityWaits, waitCapacity } from "./seat-capacity-wait.service.ts";
@@ -83,6 +83,7 @@ interface OutputLogOptions {
 function pipeLaunchesOf(core: SeatCore): PipeLaunches {
   const { deps } = core;
   return createPipeLaunches({
+    pipeGeneration: deps.pipeGeneration,
     // Input belongs to the process's session, not to the daemon that most recently adopted it.
     sessionOf: (seat: SeatName): EpisodeId | undefined => {
       const episode = deps.registry.get(seat)?.episode;
@@ -175,8 +176,10 @@ export interface SeatService {
    * seat that ended and was spawned again under another label since the caller listed it is never the one
    * killed. A seat already being killed answers the same way, since the label is checked before anything
    * that could answer ok. Without it, the seat is killed whichever generation it is.
+   *
+   * A seat whose leader is this daemon itself is refused (`seatRunsDaemon`), and runs on.
    */
-  kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
+  kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone | SeatRunsDaemon>>;
   killEpisode(episode: EpisodeId): Promise<EpisodeStop>;
   /**
    * Resolves once every spawn of this seat that was in flight when it was asked has answered, and

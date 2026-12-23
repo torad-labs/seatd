@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { askUserQuestionLine, createScene, desktopReplyLine, wireOf } from "./_pipe-question-scene.ts";
-import { DEFAULT_DENY_MESSAGE } from "./pipe-questions.policy.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 
 describe("QuestionTracker allow flow", () => {
@@ -53,8 +52,18 @@ describe("QuestionTracker allow flow", () => {
   });
 });
 
+const bareQuestion = JSON.stringify({
+  type: "control_request",
+  ...wireOf([["request_id", "req-bare"]]),
+  request: {
+    subtype: "can_use_tool",
+    ...wireOf([["tool_name", "AskUserQuestion"]]),
+    input: { questions: [] },
+  },
+});
+
 describe("QuestionTracker disambiguation and deny", () => {
-  test("refuses ambiguous prompt without toolUseId and denies matched prompt by toolUseId", async () => {
+  test("a tool id or a bare request id selects just its listed question and only a real tool id is echoed", async () => {
     const scene = createScene();
     scene.tracker.onChildLine(
       askUserQuestionLine({ requestId: "req-1", toolUseId: "toolu_1", questions: [{ question: "Q1" }] }),
@@ -62,20 +71,17 @@ describe("QuestionTracker disambiguation and deny", () => {
     scene.tracker.onChildLine(
       askUserQuestionLine({ requestId: "req-2", toolUseId: "toolu_2", questions: [{ question: "Q2" }] }),
     );
-
+    scene.tracker.onChildLine(bareQuestion);
     const ambiguous = await scene.tracker.answer({ id: "c-amb", kind: "answerQuestion", deny: true });
     expect(ambiguous).toMatchObject({
       ok: false,
       errorKind: "refused",
-      reason: expect.stringContaining("toolu_1"),
+      reason: expect.stringContaining("toolu_1, toolu_2, req-bare"),
     });
 
-    const denied = await scene.tracker.answer({
-      id: "c-deny",
-      kind: "answerQuestion",
-      toolUseId: "toolu_2",
-      deny: true,
-    });
+    const deny = (toolUseId: string): ReturnType<typeof scene.tracker.answer> =>
+      scene.tracker.answer({ id: "c-deny", kind: "answerQuestion", toolUseId, deny: true });
+    const denied = await deny("toolu_2");
     expect(denied).toEqual({
       id: "c-deny",
       ok: true,
@@ -83,26 +89,26 @@ describe("QuestionTracker disambiguation and deny", () => {
       toolUseId: "toolu_2",
       behavior: "deny",
     });
-    expect(JSON.parse(scene.toChild[0] ?? "")).toEqual({
+    expect(await deny("req-bare")).toMatchObject({ ok: true, requestId: "req-bare" });
+    const rejection = { behavior: "deny", message: "The user declined to answer these questions." };
+    const reply = (id: string, response: object): Record<string, unknown> => ({
       type: "control_response",
-      response: {
-        subtype: "success",
-        ...wireOf([["request_id", "req-2"]]),
-        response: {
-          behavior: "deny",
-          message: DEFAULT_DENY_MESSAGE,
-          ...wireOf([["toolUseID", "toolu_2"]]),
-        },
-      },
+      response: { subtype: "success", ...wireOf([["request_id", id]]), response },
     });
-    expect(scene.toDesktop).toEqual([
-      JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", "req-2"]]) }),
+    expect(scene.toChild.map((line) => JSON.parse(line))).toEqual([
+      reply("req-2", { ...rejection, ...wireOf([["toolUseID", "toolu_2"]]) }),
+      reply("req-bare", rejection),
     ]);
+    expect(scene.toDesktop).toEqual(
+      ["req-2", "req-bare"].map((id) =>
+        JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", id]]) }),
+      ),
+    );
   });
 });
 
 describe("QuestionTracker not-pending transitions", () => {
-  test("returns not-pending when empty, Desktop answered first, or child swapped", async () => {
+  test("only the current unanswered turn can receive an answer", async () => {
     const scene = createScene();
     expect(
       await scene.tracker.answer({
@@ -129,12 +135,6 @@ describe("QuestionTracker not-pending transitions", () => {
       ok: false,
       errorKind: "not-pending",
     });
-  });
-});
-
-describe("QuestionTracker prompt lifetime", () => {
-  test("a turn's result ends its questions, and the next question is answered without naming it", async () => {
-    const scene = createScene();
     scene.tracker.onChildLine(
       askUserQuestionLine({ requestId: "req-old", toolUseId: "toolu_old", questions: [{ question: "Q" }] }),
     );
@@ -153,8 +153,12 @@ describe("QuestionTracker prompt lifetime", () => {
       ok: true,
       requestId: "req-new",
     });
+    scene.tracker.onChildLine(JSON.stringify({ type: "result", subtype: "success" }));
+    expect(scene.tracker.tryInterceptStdin(desktopReplyLine("req-new", "allow"))).toBe(true);
   });
+});
 
+describe("QuestionTracker prompt lifetime", () => {
   test("an answer still queued when the program that asked is replaced never reaches its replacement", async () => {
     const written: string[] = [];
     const relay = createRelay({
@@ -185,46 +189,5 @@ describe("QuestionTracker prompt lifetime", () => {
     expect(written.join("")).toBe("first\n");
     caller.resolve();
     await pumping;
-  });
-});
-
-describe("QuestionTracker wire shape", () => {
-  test("an answer to a request that named no tool use names none either", async () => {
-    const scene = createScene();
-    scene.tracker.onChildLine(
-      JSON.stringify({
-        type: "control_request",
-        ...wireOf([["request_id", "req-bare"]]),
-        request: {
-          subtype: "can_use_tool",
-          ...wireOf([["tool_name", "AskUserQuestion"]]),
-          input: { questions: [] },
-        },
-      }),
-    );
-    expect(await scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true })).toMatchObject({
-      ok: true,
-      requestId: "req-bare",
-    });
-    expect(JSON.parse(scene.toChild[0] ?? "")).toEqual({
-      type: "control_response",
-      response: {
-        subtype: "success",
-        ...wireOf([["request_id", "req-bare"]]),
-        response: { behavior: "deny", message: DEFAULT_DENY_MESSAGE },
-      },
-    });
-  });
-
-  test("an already answered prompt cannot leak a late reply across turns", async () => {
-    const scene = createScene();
-    scene.tracker.onChildLine(
-      askUserQuestionLine({ requestId: "req-a", toolUseId: "toolu_a", questions: [{ question: "Q" }] }),
-    );
-    expect(await scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true })).toMatchObject({
-      ok: true,
-    });
-    scene.tracker.onChildLine(JSON.stringify({ type: "result", subtype: "success" }));
-    expect(scene.tracker.tryInterceptStdin(desktopReplyLine("req-a", "allow"))).toBe(true);
   });
 });

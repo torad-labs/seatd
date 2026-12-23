@@ -57,7 +57,12 @@ interface LifeMarks {
  * that it could not tell. Read by the mark as well, both say the same at every moment of an exit, and say it for good.
  */
 function isEnded(marks: LifeMarks): boolean {
-  return marks.status === STATUS_ZOMBIE || Math.floor(marks.flags / marks.exitBegun) % BIT_VALUES === 1;
+  return marks.status === STATUS_ZOMBIE || hasFlag(marks.flags, marks.exitBegun);
 }
 
-export { isEnded, STATUS_ZOMBIE, startFrom, terminalDeviceOf };
+/** Whether `flags` holds the one bit `flag`. */
+function hasFlag(flags: number, flag: number): boolean {
+  return Math.floor(flags / flag) % BIT_VALUES === 1;
+}
+
+export { hasFlag, isEnded, STATUS_ZOMBIE, startFrom, terminalDeviceOf };

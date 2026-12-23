@@ -1,4 +1,4 @@
-import type { ProcessFact, Read } from "./process-facts.port.ts";
+import type { Read } from "./process-facts.port.ts";
 import type { WorldChildKind as ChildKind, ProcessWorld, WorldChild } from "./process-world.types.ts";
 
 /* How each test of the ProcessFacts suite (process-facts.contract.ts) runs in a world of its own. */
@@ -10,7 +10,7 @@ interface Run {
 }
 
 /** The fact a read knew, failing the test when it knew none. */
-function known(read: Read<ProcessFact>): ProcessFact {
+function known<Value>(read: Read<Value>): Value {
   if (read.kind !== "known") {
     throw new Error(`expected a known fact, read ${JSON.stringify(read)}`);
   }

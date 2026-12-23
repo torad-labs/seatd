@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
+import { createSeatdClient } from "@seatd/client/seatd-client";
+import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import type { Workspace, WorkspaceSplit } from "@seatd/protocol/workspace.types";
 import { RioScreen } from "@seatd/screen-engine";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { createFakeTerminal, until } from "../session/_fake-terminal.ts";
+import { startStandInDaemon } from "../session/_stand-in-daemon.ts";
+import { standInSocketPath } from "../session/_stand-in-wire.ts";
 import { startWorkspaceDaemon } from "./_workspace-daemon.ts";
 import { WorkspaceInput, type WorkspaceInputTarget } from "./workspace-input.policy.ts";
 import { WorkspacePaneView } from "./workspace-pane.service.ts";
@@ -11,6 +15,10 @@ import { runWorkspaceSession } from "./workspace-session.service.ts";
 const PREFIX = "\u0001";
 const CSI = "\u001b[";
 const PANE_COUNT = 3;
+const LEFT_PANE = {
+  rect: { paneId: "left-pane", seat: "left", x: 0, y: 1, cols: 40, rows: 20 },
+  isReadOnly: false,
+};
 const NEXT_REVISION = 3;
 const GROWN_RATIO = 0.55;
 interface ChordState {
@@ -66,13 +74,7 @@ test("a local pane removal remains adopted when an older refresh resumes after s
     tty,
     prefix: PREFIX,
     isReadOnly: false,
-    environment: {
-      cwd: "/tmp",
-      env: {},
-      isStdinTty: true,
-      readStdin: async () => "",
-      output: { out: () => undefined, err: () => undefined },
-    },
+    environment: ENVIRONMENT,
     open: () => daemon.open(),
   });
   try {
@@ -103,15 +105,57 @@ test("a local pane removal remains adopted when an older refresh resumes after s
   }
 });
 
+test("a refused viewport size is visible and cannot acknowledge the pane as input-ready", async () => {
+  const daemon = startStandInDaemon(standInSocketPath(), {
+    answerResize: () => ({ ok: false, error: "UNKNOWN_SEAT", reason: "seat vanished" }),
+  });
+  try {
+    const tokenLength = 64;
+    const client = await createSeatdClient({ socketPath: daemon.socketPath, token: "a".repeat(tokenLength) });
+    if (!client.ok) {
+      throw new Error(client.error.reason);
+    }
+    using pane = new WorkspacePaneView({
+      ...LEFT_PANE,
+      open: () => Promise.resolve(client.value),
+      changed: () => Promise.resolve(),
+    });
+    pane.start();
+    await until(() => pane.error !== undefined, "refused viewport size");
+    expect(pane.error).toBe("UNKNOWN_SEAT: seat vanished");
+    pane.markDrained(pane.paintGeneration);
+    expect(pane.target().isReady).toBe(false);
+  } finally {
+    daemon.stop();
+  }
+});
+
+test("a refused pane write displays the error and blocks subsequent input", async () => {
+  using daemon = startWorkspaceDaemon();
+  const rendered: Array<string | undefined> = [];
+  const changed = (): Promise<void> => {
+    rendered.push(pane.error);
+    return Promise.resolve();
+  };
+  using pane = new WorkspacePaneView({ ...LEFT_PANE, open: () => daemon.open(), changed });
+  pane.start();
+  await until(() => rendered.length > 0 && pane.error === undefined, "initial pane paint");
+  pane.markDrained(pane.paintGeneration);
+  const target = pane.target();
+  await pane.write(new TextEncoder().encode("A".repeat(MAX_FRAME_BYTES)), target);
+  expect(rendered.at(-1)).toStartWith("MALFORMED: request too large:");
+  await pane.write(new TextEncoder().encode("no longer safe"), target);
+  expect(daemon.writes).toEqual([]);
+});
+
 test("captured paste and queued keys expire on reconnect and on replacement with equal pane and epoch", async () => {
   using daemon = startWorkspaceDaemon();
-  const rect = { paneId: "left-pane", seat: "left", x: 0, y: 1, cols: 40, rows: 20 };
   let paints = 0;
   const changed = (): Promise<void> => {
     paints += 1;
     return Promise.resolve();
   };
-  using original = new WorkspacePaneView({ rect, isReadOnly: false, open: () => daemon.open(), changed });
+  using original = new WorkspacePaneView({ ...LEFT_PANE, open: () => daemon.open(), changed });
   original.start();
   await until(() => paints > 0 && original.error === undefined, "initial pane paint");
   original.markDrained(original.paintGeneration);
@@ -141,7 +185,7 @@ test("captured paste and queued keys expire on reconnect and on replacement with
   original.markDrained(original.paintGeneration);
   await original.write(new TextEncoder().encode("stale-after-reconnect"), captured);
   original[Symbol.dispose]();
-  using replacement = new WorkspacePaneView({ rect, isReadOnly: false, open: () => daemon.open(), changed });
+  using replacement = new WorkspacePaneView({ ...LEFT_PANE, open: () => daemon.open(), changed });
   const beforeReplacement = paints;
   replacement.start();
   await until(() => paints > beforeReplacement && replacement.error === undefined, "restored pane observer");
@@ -170,13 +214,7 @@ test("ending a viewer while status is pending prevents a newer snapshot from reo
     tty,
     prefix: PREFIX,
     isReadOnly: false,
-    environment: {
-      cwd: "/tmp",
-      env: {},
-      isStdinTty: true,
-      readStdin: async () => "",
-      output: { out: () => undefined, err: () => undefined },
-    },
+    environment: ENVIRONMENT,
     open: () => daemon.open(),
   });
   try {

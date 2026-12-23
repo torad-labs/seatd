@@ -20,15 +20,21 @@ const TOKEN_LEN = 64;
 const SHORT_ID_LEN = 8;
 const TOKEN = "b".repeat(TOKEN_LEN);
 
-const HELLO_REPLY: JsonValue = {
-  ok: true,
-  result: {
-    authenticated: true,
-    protocolVersion: 1,
-    capabilities: ["seat-status"],
-    writeEnc: ["latin1", "base64"],
-  },
-};
+function helloReply(hasActivityStream: boolean): JsonValue {
+  const capabilities = ["seat-status"];
+  if (hasActivityStream) {
+    capabilities.push("seat-activity-wait");
+  }
+  return {
+    ok: true,
+    result: {
+      authenticated: true,
+      protocolVersion: 1,
+      capabilities,
+      writeEnc: ["latin1", "base64"],
+    },
+  };
+}
 
 type SeatState = "working" | "waiting" | "idle" | "dead";
 
@@ -100,6 +106,7 @@ interface WaitRig {
 
 /** What the stand-in daemon is saying at the moment, and what it owes. */
 interface Scene {
+  readonly hasActivityStream: boolean;
   state: SeatState;
   evidence: SeatEvidence | undefined;
   reply: string;
@@ -132,7 +139,7 @@ function replyAfter(delayMs: number, send: () => void): void {
 
 function answerRequest(scene: Scene, socket: Bun.Socket<undefined>, request: JsonObject): void {
   if (typeof request.token === "string") {
-    replyAfter(scene.delays.hello, () => sendFrame(socket, HELLO_REPLY));
+    replyAfter(scene.delays.hello, () => sendFrame(socket, helloReply(scene.hasActivityStream)));
   } else if (request.verb === "subscribe") {
     replyAfter(scene.delays.subscribe, () => {
       if (scene.subscribeRefusal !== undefined) {
@@ -154,9 +161,11 @@ function answerRequest(scene: Scene, socket: Bun.Socket<undefined>, request: Jso
 
 function startWaitDaemon(
   socketPath = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-wait-${crypto.randomUUID().slice(0, SHORT_ID_LEN)}.sock`,
+  hasActivityStream = false,
 ): WaitRig {
   const decoder = new FrameDecoder();
   const scene: Scene = {
+    hasActivityStream,
     state: "working",
     evidence: undefined,
     reply: "",

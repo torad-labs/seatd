@@ -24,6 +24,7 @@ interface Outbox {
 
 interface Deps {
   readonly outbox: Outbox;
+  readonly managed?: { receipt(task: FleetTask): FleetTask | undefined };
   readonly features: Pick<FeatureServices, "messaging">;
   readonly observer: ReturnType<typeof createFleetObserver>;
   now(): number;
@@ -60,7 +61,7 @@ export function withReceipt(deps: Deps, task: FleetTask): FleetTask {
   }
   const row = deps.outbox.find(episode, keyOf(task));
   if (row === undefined) {
-    return task;
+    return deps.managed?.receipt(task) ?? task;
   }
   return receipt(deps, task, row);
 }

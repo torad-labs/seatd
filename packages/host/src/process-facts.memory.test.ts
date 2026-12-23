@@ -1,3 +1,5 @@
+import { expect, test } from "bun:test";
+import { createSessionTable } from "./_session-table.ts";
 import { processFactsContract } from "./process-facts.contract.ts";
 import { createProcessFactsMemory, type MemoryProcess } from "./process-facts.memory.ts";
 import type { ProcessFact } from "./process-facts.port.ts";
@@ -64,6 +66,7 @@ function factFor(kind: ChildKind, options: { readonly pid: number; readonly now:
     group: options.pid,
     terminal: 0,
     foregroundGroup: 0,
+    isSessionLeader: false,
     run: "sleeping",
     cpuTicks: 0,
     command: kind,
@@ -72,7 +75,7 @@ function factFor(kind: ChildKind, options: { readonly pid: number; readonly now:
     return { ...base, run: "running" };
   }
   if (kind === "on-terminal") {
-    return { ...base, terminal: TERMINAL, foregroundGroup: options.pid };
+    return { ...base, terminal: TERMINAL, foregroundGroup: options.pid, isSessionLeader: true };
   }
   return base;
 }
@@ -135,3 +138,44 @@ function memoryWorld(): ProcessWorld {
 }
 
 processFactsContract("the memory table", memoryWorld);
+
+const PID = 1000;
+
+test("a reused pid does not retain its old identity, terminal or unreadable environment", () => {
+  const table = createSessionTable();
+  table.put({ pid: PID, terminal: TERMINAL, isHidden: true });
+  const { facts } = table;
+  const first = facts.fact(PID);
+  if (first.kind !== "known") {
+    throw new Error("the first process is missing");
+  }
+  const file = { descriptor: 1, path: "/output", device: 1n, inode: 2n, isWritable: true };
+  facts.put(first.value, {
+    unreadable: ["environment"],
+    openFiles: [file],
+    use: { memoryBytes: 1, cpuUserUsec: 1, cpuSystemUsec: 1 },
+  });
+  expect(facts.openFiles(PID, 0).kind).toBe("unreadable");
+  expect(facts.openFiles(PID, 1)).toEqual({ kind: "known", value: { files: [file], descriptors: 1 } });
+  const before = facts.identity(PID);
+  expect(facts.environment(PID, ["PATH"]).kind).toBe("unreadable");
+  facts.remove(PID);
+  expect(facts.identity(PID).kind).toBe("absent");
+  table.put({ pid: PID });
+  const after = facts.identity(PID);
+  if (before.kind !== "known" || after.kind !== "known") {
+    throw new Error("expected both lives of the pid to be readable");
+  }
+  expect(after.value.start).not.toBe(before.value.start);
+  expect(after.value.terminal).toBe(0);
+  expect(facts.openFiles(PID, 0)).toEqual({ kind: "known", value: { files: [], descriptors: 0 } });
+  expect(facts.use(PID)).toEqual({
+    kind: "known",
+    value: { memoryBytes: 0, cpuUserUsec: 0, cpuSystemUsec: 0 },
+  });
+  expect(facts.onTerminal(TERMINAL)).toEqual({ kind: "known", value: [] });
+  expect(facts.environment(PID, ["PATH"])).toEqual({
+    kind: "known",
+    value: new Map([["PATH", undefined]]),
+  });
+});

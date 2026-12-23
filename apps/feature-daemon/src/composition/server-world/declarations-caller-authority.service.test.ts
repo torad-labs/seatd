@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { launchedAs, newestOf, seatNamed, storedBy } from "./_declarations-world.ts";
-import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
+import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /** A token is 32 random bytes as hex. */
 const TOKEN_HEX_LENGTH = 64;
@@ -35,22 +35,13 @@ const INSIDE_A_SEAT: Readonly<Record<string, string>> = Object.fromEntries([
 ]);
 
 describe("a stored declaration keeps none of its caller's authority", () => {
-  test("a declare stores the caller's ordinary variables and drops its identity, tokens and seatd's settings", () => {
+  test("ordinary and create-only declarations strip the same caller identity, tokens and settings", () => {
     const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "a", provider: "claude", workDir: "/x", env: INSIDE_A_SEAT });
+    const fields = { provider: "claude", workDir: "/x", env: INSIDE_A_SEAT };
+    expect(world.declarations.declare({ ...fields, seat: "a" }).ok).toBe(true);
+    expect(world.declarations.declare({ ...fields, seat: "b", ifAbsent: true }).ok).toBe(true);
     expect(storedBy(world, "a")?.env).toEqual(ORDINARY);
-  });
-
-  test("a create-only declare stores what a declare stores", () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "a",
-      provider: "claude",
-      workDir: "/x",
-      env: INSIDE_A_SEAT,
-      ifAbsent: true,
-    });
-    expect(storedBy(world, "a")?.env).toEqual(ORDINARY);
+    expect(storedBy(world, "b")?.env).toEqual(ORDINARY);
   });
 
   test("a start that creates the declaration stores what a declare stores, and its seat runs as itself", async () => {
@@ -79,34 +70,25 @@ describe("a stored declaration keeps none of its caller's authority", () => {
   });
 });
 
-/** A codex seat whose row a daemon from before the fix stored with its caller's authority, started from that row. */
-async function startedFromDirtyRow(): Promise<MemoryFeatures> {
-  const world = createMemoryFeatures();
-  world.declarations.declare({ seat: "a", provider: "codex", workDir: "/x" });
-  const stored = storedBy(world, "a");
-  if (stored === undefined) {
-    throw new Error("the declare stored no row");
-  }
-  world.declarationRows.putAsWritten({ ...stored, env: INSIDE_A_SEAT });
-  const started = await world.drive(world.declarations.start({ seat: "a" }));
-  if (!started.ok) {
-    throw new Error(`the start was refused: ${JSON.stringify(started.error)}`);
-  }
-  return world;
-}
-
 describe("a row an earlier daemon stored with its caller's authority", () => {
   // A start by name alone writes no row. The daemon's own store cleans such a row when it opens its database
   // (daemon-storage.integration.test.ts), so a start never finds one; its seat runs clean even when it does.
-  test("a start by name alone launches the seat as itself, with none of the authority", async () => {
-    const world = await startedFromDirtyRow();
+  test("start by name launches cleanly and recording its session sanitizes the legacy row", async () => {
+    const world = createMemoryFeatures();
+    world.declarations.declare({ seat: "a", provider: "codex", workDir: "/x" });
+    const dirty = storedBy(world, "a");
+    if (dirty === undefined) {
+      throw new Error("the declare stored no row");
+    }
+    world.declarationRows.putAsWritten({ ...dirty, env: INSIDE_A_SEAT });
+    const started = await world.drive(world.declarations.start({ seat: "a" }));
+    if (!started.ok) {
+      throw new Error(`the start was refused: ${JSON.stringify(started.error)}`);
+    }
     const launched = launchedAs(newestOf(world, "a")).env;
     expect(launched).toMatchObject(ORDINARY);
     expect([launched.SEATD_SEAT_TOKEN, launched.TORAD_ATTACH_TOKEN]).not.toContain(CALLER_TOKEN);
-  });
 
-  test("recording the session the seat runs stores the row without the authority", async () => {
-    const world = await startedFromDirtyRow();
     const running = newestOf(world, "a");
     world.declarations.recordRunningSession(seatNamed("a"), "rollout-1", {
       pid: running.pid,

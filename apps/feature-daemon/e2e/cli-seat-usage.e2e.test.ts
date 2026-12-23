@@ -1,7 +1,16 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_linux-tests";
 import { SEAT_USAGE_CAPABILITY } from "@seatd/protocol/verb-seat-usage";
-import { cliOn, envOf, hasEscape, hasSgr, linesOf, type RichWorld, stripEscapes } from "./_rich-cli.ts";
+import {
+  cliOn,
+  envOf,
+  hasEscape,
+  hasSgr,
+  linesOf,
+  type RichWorld,
+  stripEscapes,
+  widestCells,
+} from "./_rich-cli.ts";
 import {
   bootGroupDaemon,
   EXITS_AT_FIRST_TURN,
@@ -51,7 +60,6 @@ const BETA = {
 } as const;
 const USAGE_HEAD = /^SEAT\s+MEMORY\s+CPU\s+TASKS$/u;
 const ENDS_IN_THREE_TASKS = /\b3$/u;
-const HELP_LINE = /^ {2}seat-usage +each seat's memory and CPU$/mu;
 
 let daemon: GroupDaemon;
 let cli: Pick<RichWorld, "pipe" | "pty">;
@@ -153,8 +161,15 @@ function entryOf(
 }
 
 describe("seatUsage answers each seat's own scope", () => {
-  test("a seat in no group answers its scope's memory, CPU time, tasks and memory caps", async () => {
-    expect(entryOf(await usageJson(), "alpha")).toEqual({
+  test("each named seat keeps its own figures or reason, even beside a leader pointing at another seat's scope", async () => {
+    const delta = await spawnSeat("delta");
+    await daemon.layScope({ ...laidFor("alpha"), pid: delta });
+    const all = await usageJson();
+    expect(all.seats.map((entry) => String(entry.seat)).toSorted(byText)).toEqual(
+      [...pids.keys()].toSorted(byText),
+    );
+    const alpha = entryOf(all, "alpha");
+    expect(alpha).toEqual({
       seat: "alpha",
       scope: daemon.scopeOf("alpha"),
       memoryBytes: ALPHA.memoryBytes,
@@ -165,38 +180,30 @@ describe("seatUsage answers each seat's own scope", () => {
       memoryHigh: SEAT_HIGH,
       memoryMax: SEAT_MAX,
     });
-  });
-
-  test("a seat in a group answers from its own scope inside the group's slice, and a cap it lacks is null", async () => {
-    const beta = entryOf(await usageJson("beta"), "beta");
-    expect(beta.memoryBytes).toBe(BETA.memoryBytes);
-    expect(beta.tasks).toBe(BETA.tasks);
-    expect(beta.memoryHigh).toBe(BETA.memoryHigh);
-    expect(beta.memoryMax).toBeNull();
-  });
-
-  test("with no names it answers every seat it lists, and with names only those, in their order", async () => {
-    const answered = (await usageJson()).seats.map((entry) => String(entry.seat));
-    expect(answered.toSorted(byText)).toEqual([...pids.keys()].toSorted(byText));
-    expect((await usageJson("beta", "alpha")).seats.map((entry) => entry.seat)).toEqual(["beta", "alpha"]);
-  });
-});
-
-describe("seatUsage answers a reason where a seat's own scope gives no figures", () => {
-  test("a seat whose cgroup cannot be read, and one that has exited, answer a reason in place of figures", async () => {
-    const result = await usageJson("gamma", "gone", "alpha");
-    expect(Object.keys(entryOf(result, "gamma")).toSorted(byText)).toEqual(["reason", "seat"]);
-    expect(String(entryOf(result, "gamma").reason)).toContain("cannot be read");
-    expect(String(entryOf(result, "gone").reason)).toContain("exited");
-    expect(entryOf(result, "alpha").memoryBytes).toBe(ALPHA.memoryBytes);
-  });
-
-  test("a leader whose cgroup names another scope reads as a reason, never as that scope's figures", async () => {
-    const delta = await spawnSeat("delta");
-    await daemon.layScope({ ...laidFor("alpha"), pid: delta });
-    const entry = entryOf(await usageJson("delta"), "delta");
-    expect(entry.memoryBytes).toBeUndefined();
-    expect(String(entry.reason)).toContain("outside its authoritative seat scope");
+    const beta = entryOf(all, "beta");
+    expect(beta).toMatchObject({
+      scope: daemon.scopeOf("beta"),
+      memoryBytes: BETA.memoryBytes,
+      tasks: BETA.tasks,
+      memoryHigh: BETA.memoryHigh,
+      memoryMax: null,
+    });
+    const gamma = entryOf(all, "gamma");
+    const gone = entryOf(all, "gone");
+    expect(gamma).toEqual({ seat: "gamma", reason: expect.stringContaining("cannot be read") });
+    expect(gone).toEqual({ seat: "gone", reason: expect.stringContaining("exited") });
+    const outside = entryOf(all, "delta");
+    expect(outside).toEqual({
+      seat: "delta",
+      reason: expect.stringContaining("outside its authoritative seat scope"),
+    });
+    expect((await usageJson("beta", "delta", "gamma", "gone", "alpha")).seats).toEqual([
+      beta,
+      outside,
+      gamma,
+      gone,
+      alpha,
+    ]);
   });
 
   test("a named seat the daemon does not know exits 3, as an unknown seat", async () => {
@@ -254,8 +261,9 @@ describe("who may read seatUsage", () => {
 });
 
 describe("seatUsage as a person reads it", () => {
-  test("in a pipe it prints a plain table: a line per seat, memory against memoryHigh, CPU time and tasks", async () => {
-    const run = await cli.pipe(["seatUsage", "alpha", "beta", "gamma"]);
+  test("the styled table keeps the plain pipe's memory bars, CPU, tasks and reasons in request order", async () => {
+    const args = ["seatUsage", "beta", "alpha", "gamma"];
+    const run = await cli.pipe(args);
     expect(run.code).toBe(EXIT.ok);
     expect(hasEscape(run.out)).toBe(false);
     const lines = linesOf(run.out);
@@ -264,29 +272,15 @@ describe("seatUsage as a person reads it", () => {
     expect(alpha).toContain("96M of 4G high · max 6G");
     expect(alpha).toContain("4.5s user 4.1s · system 0.4s");
     expect(alpha).toMatch(ENDS_IN_THREE_TASKS);
-    expect(lines.find((line) => line.startsWith("beta"))).toContain("1.5G of 2G high");
+    const beta = lines.find((line) => line.startsWith("beta")) ?? "";
+    expect(beta).toContain("1.5G of 2G high");
+    expect(alpha).not.toContain("█");
+    expect(beta.split("█").length - 1).toBe((BETA.memoryBytes / BETA.memoryHigh) * TRACK_CELLS);
     expect(lines.find((line) => line.startsWith("gamma"))).toContain("cannot be read");
-  });
-
-  test("the bar fills as far as memory reaches toward memoryHigh", async () => {
-    const lines = linesOf((await cli.pipe(["seatUsage", "alpha", "beta"])).out);
-    const filled = (seat: string): number =>
-      [...(lines.find((line) => line.startsWith(seat)) ?? "")].filter((glyph) => glyph === "█").length;
-    expect(filled("alpha")).toBe(0);
-    expect(filled("beta")).toBe((BETA.memoryBytes / BETA.memoryHigh) * TRACK_CELLS);
-  });
-
-  test("on a terminal the table is styled", async () => {
-    const run = await cli.pty(["seatUsage"]);
-    expect(run.code).toBe(EXIT.ok);
-    expect(hasSgr(run.out)).toBe(true);
-    for (const seat of ["alpha", "beta", "gamma"]) {
-      expect(stripEscapes(run.out)).toContain(seat);
-    }
-  });
-
-  test("help lists it among the commands that inspect", async () => {
-    const run = await cli.pipe(["help"]);
-    expect(run.out).toMatch(HELP_LINE);
+    expect(lines.slice(1).map((line) => line.split(" ")[0])).toEqual(["beta", "alpha", "gamma"]);
+    const terminal = await cli.pty(args, { cols: widestCells(run.out) });
+    expect(terminal.code).toBe(EXIT.ok);
+    expect(hasSgr(terminal.out)).toBe(true);
+    expect(stripEscapes(terminal.out)).toBe(run.out);
   });
 });

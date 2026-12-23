@@ -1,0 +1,403 @@
+# Workflow SDK
+
+A project can keep a workflow at `.seatd/workflows/<name>.ts`. The entry file
+imports from `@seatd/workflow` and default-exports the result of
+`workflow(name, fragment, { cases })`. The compiler embeds the SDK; building
+does not install packages or require a local checkout of seatd.
+
+Try the [research review](../examples/workflows/research.ts) and
+[closeout](../examples/workflows/closeout.ts) workflows from this repository.
+Keep [sessions.ts](../examples/workflows/sessions.ts) and
+[checks.ts](../examples/workflows/checks.ts) next to them if copying them out.
+
+```bash
+seatd workflow build examples/workflows/research.ts -o research.json
+seatd workflow check research.json
+seatd workflow test research.json
+seatd workflow build examples/workflows/closeout.ts -o closeout.json
+seatd workflow test closeout.json "questions answered"
+```
+
+**Build runs trusted project code as the caller.** Use it only on code you
+would run yourself. Check reads the resulting JSON without importing project
+files or invoking activities. The bundled source and recorded cases are part
+of the plan, not secrets storage. A digest checks for mismatched bytes, not
+who approved a plan. Build and check refuse a plan over 1 MiB of JSON, which no
+run takes. Every activity carries its own program, so a plan grows with its steps.
+
+## Building a graph
+
+```ts
+import { abort, agent, branch, end, flow, human, session, workflow } from "@seatd/workflow";
+
+const worker = session("author", {
+  adapter: "agy",
+  argv: ["agy"],
+  cwd: ".",
+  workspace: "isolated",
+  interfaces: ["conversation@1", "prompt@1"],
+  actions: ["input", "question", "permission"],
+});
+const draft = agent("draft", {
+  session: worker, prompt: "Draft a proposal.", result: { text: "string" }, deadline: "20m",
+});
+const approve = human("review", {
+  role: "reviewer", protects: [draft.output], deadline: "1d",
+});
+const publish = agent("publish", {
+  session: worker, prompt: "Publish this proposal.", reads: [draft.output.text],
+  requires: [approve.receipt], deadline: "10m",
+});
+
+export default workflow("publish", flow(
+  draft, approve, branch(approve.passed, { yes: publish, no: abort("not approved") }), end(),
+));
+```
+
+- A session name identifies a reusable workspace in this run. After retirement, a new
+  generation starts in that same workspace; prior process memory is not preserved.
+  Use declared reads for values that must survive a new process. Declare the
+  adapter, executable and argument vector, working directory, `isolated` or
+  explicitly `shared` workspace, versioned interfaces and actions. Input-driven
+  sessions need at least `conversation@1` and `input`. Verification checks the
+  declaration; the deployed adapter must actually supply these capabilities.
+  The adapter `"profile"` takes the one the program's
+  [harness profile](harness-profiles.md) names with `pipeAdapter`. The adapter
+  `"terminal"` runs the program in a [terminal a person can take over](managed-pipes.md#terminal-sessions).
+  A turn a person spoke in is not the step's own, so its reply is not accepted and the attempt fails.
+- `workflow(name, fragment, { group: "batch" })` puts every session of the run in that
+  [seat group](#a-seat-group-for-the-run), under its caps.
+- `steers` on an agent names the roles that may add to its running turn with
+  `seatd workflow steer`; `[]` lets only the host, and without it nobody may. The run
+  records each steer before sending it, and only for the turn that runs: one that comes after that turn is refused,
+  and so is one for a session whose adapter cannot add to a running turn (`codex`, `acp`, `terminal`). Its reply is accepted only when every input
+  the turn took in is the step's own brief or one of those steers, so a message sent
+  around the workflow still fails the attempt, as does a steer whose fate is unknown.
+- `flow(...steps)` sequences fragments. Use ordinary TypeScript functions to
+  make reusable fragments with distinct node IDs. `branch(predicate, { yes, no })`
+  accepts a boolean read, `not(predicate)`, a gate's `.passed`, or a declared
+  `.outcome.is("label")`. `skip()` rejoins the continuation. `end()` succeeds;
+  `abort(reason)` terminates the run.
+- `result` declares required fields of a JSON object. Available types are
+  `string`, `number`, `boolean`, `object`, `array` and `json`. Read a field or
+  the whole `.output`; `.or(fallback)` handles an absent optional producer.
+  A fallback must match the field type. Reads are in declaration order, not
+  whatever order a set of parallel replies arrives in.
+- A human with `protects` is a gate. An approved verdict has outcome `approved`
+  and `output.approved: true`; a rejected verdict has `rejected` and `false`.
+  A gate cannot protect a fallback. A new version of a protected fact
+  invalidates the old receipt even if the new value is identical. An ordinary
+  human response without `protects` uses `accepted`.
+- `loop([first, ...rest], { until, max, exhausted })` counts the first pass
+  toward `max`. `back(first, { max, exhausted })` counts only jumps. A bounded
+  edge redirects on the next traversal after its budget is spent. The
+  exhaustion route itself must not introduce an unbounded cycle.
+- `all(a, b)` and `any(a, b)` fork into independent arms, with a 24-hour join
+  deadline. Use `arm(prefix, finalMember)` for a multi-step arm and
+  `parallel("panel", [a, b], { mode: "all", deadline: "1h" })` for a named
+  join. Only final members publish: all accepted members for `all`, or just
+  the accepted winner for `any`. Do not read a particular winner without a
+  fallback. When all members declare a boolean `hasBlockingFindings`, the
+  panel exposes their logical OR. Optional `failed`, `cancelled`, `replaced`
+  and `resolved` fragments handle join outcomes. Failures default to abort;
+  validated resolution defaults to the success continuation.
+- `decide({ id, deadline, pool, answers })` opens an escalation. The pool is
+  an optional list of eligible sessions. A host or trusted role can still
+  resolve the case. The default answers are `continue` and `abort`; to
+  customize them, map each label to a fragment.
+- A deadline is a positive integer in milliseconds or a duration such as
+  `250ms`, `30s`, `5m`, `1h` or `2d`. `attempts` includes the initial attempt
+  and defaults to one. A retry budget is not permission to repeat an
+  activity whose outcome is uncertain.
+
+## A seat group for the run
+
+A workflow can name the [seat group](deployment.md#cgroup-limits-and-seat-groups) its sessions run in, so
+that all of them together stay under that group's caps:
+
+```ts
+export default workflow("publish", flow(draft, approve, publish), { group: "batch" });
+```
+
+The group is the run's, not a session's: every session a step, a verifier, a `decide` pool or the resolver
+starts goes in it, and none can be left out. It is the plan's optional `group`, frozen with the run by the
+plan's digest, so a launch asked for again after a restart names the same one. A plan without it runs as
+before, each session under its own scope's caps alone.
+
+- Set the caps with `seatd groupSet`. Naming a group sets none, and a group nobody has capped limits nothing.
+  [Managed pipes](managed-pipes.md#groups) says what a group holds on each platform.
+- `check` only asks that the name is not empty, since the daemon judges names. The first launch the
+  daemon cannot place ends the run as `abort`, with the reason in `seatd workflow show ID`: a daemon that does not
+  list `managed-launch-group-v1`, or a name that is no group's. No session is started outside the group.
+- The group holds sessions. Pinned activities and decisions are the coordinator's own children and run under the
+  limits of its service.
+- To move a run to another group, [migrate](#changing-the-plan-of-a-running-workflow) it to a plan that names that
+  one. Sessions launched from then on start there.
+- A coordinator from before this field ignores it, so one still running after an
+  [upgrade](deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats) must be restarted first.
+
+## Observing pipes
+
+Use the **source and directory together** from one `seatd-pipe --sources-v2` record, or the
+registration of an existing managed launch. Copy the values into trusted project configuration
+before building. A seat name never identifies a journal. For example, given an imported receipt:
+
+```ts
+import { flow, human, observe, pipeFacts, workflow } from "@seatd/workflow";
+import { directory, source } from "./build-receipt";
+
+const finished = observe("finished", {
+  directory, source, fact: "processExited", deadline: "1h",
+});
+const review = human("review", {
+  role: "reviewer", deadline: "1h",
+  protects: [finished.output.payload, pipeFacts(finished)],
+});
+export default workflow("watch-build", flow(finished, review), {
+  translator: { facts: ["testSummary"], interfaces: ["progress@1"] },
+});
+```
+
+`observe` reads an existing private journal, including history. It accepts the **first**
+matching fact after `after` (exclusive sequence, default zero). On a loop the same node
+continues after its last match. Two nodes and two runs each have independent cursors.
+The output contains `source`, `seq`, `child`, `at`, `fact`, `evidence` and `payload`.
+A process exit is evidence of that process exiting, **not** proof that every process
+exited or the build passed. Check the child, PID, code and coverage. An observer never
+reserves a worker, writes input, answers a prompt, drains, stops or archives the pipe.
+An incomplete capture, wrong binding or closure before a match fails the attempt. The
+normal deadline, retry and intervention rules apply. Cancellation stops only the read.
+
+The optional workflow `translator` takes the union of exact `facts` names and versioned
+core `interfaces` (for example `task@1`). To select an interface somebody else publishes, also
+list what it promises: `contracts: { "torad/experiment@1": ["trialFinished"] }`. Its facts cannot
+be core or mandatory ones. Use exact names for other custom facts. An empty
+selector keeps only mandatory events: turn ends, prompts, failures and process exits.
+Without a translator, an observation also selects its named fact. With one, `check`
+rejects a wait excluded by that selection. Neither a selection nor an observed prompt
+grants control. The managed reply and permission checks always see the raw evidence.
+
+Use `pipeFacts(step)` in reads or a gate's protected inputs to get the selected events,
+in journal order through that accepted agent reply or observed match. An observation
+retry keeps the prefix from earlier attempts of the same wait. A new loop iteration
+starts a new projection. These are not fields supplied by the worker. The host can inspect the projection on each observer or
+translator-enabled worker in `seatd workflow show ID`. Use a new run to change a
+translator or rebind a previously activated observer. Migration also refuses a new
+read of pipe facts that were not frozen when the original result was accepted.
+
+For offline cases supply `observation: { ndjson }` on the recorded observation fact,
+with the complete sealed v2 journal, and the exact expected event as `output`. An
+agent whose selected facts are read needs its bound `journal` recording. Test and
+replay do not open the observed directory or contact the program.
+
+### A translator program
+
+To wait for something no single fact says, give the translator a pinned reducer over the frames
+of each pipe the run reads:
+
+```ts
+translator: { derives: ["suiteGreen"], run: implementation("./suite.ts", "reduce") },
+```
+
+```ts
+import type { TranslatorAnswer, TranslatorStep } from "@seatd/workflow/plan";
+
+export function reduce({ state, frame }: TranslatorStep): TranslatorAnswer {
+  const green = frame.kind === "fact" && frame.fact === "progress" ? Number(state ?? 0) + 1 : state;
+  return { state: green, facts: green === 3 ? [{ fact: "suiteGreen", payload: { runs: 3 } }] : [] };
+}
+```
+
+It is called once for each frame, in order, starting with the state `null`, and must be pure. Its state (at
+most 64 KiB) and what it published are committed with that frame's cursor, so a restart goes on
+from there. A derived fact has the evidence `inferred`: it can end an `observe`, and `pipeFacts` includes it,
+but it never proves that an input entered, a turn ended or a prompt opened. It cannot take the
+name of a core, mandatory or selected fact. A frame it fails at, or takes too long over, takes
+back nothing from the frames before it, live or in a recording: a step that one of those completed is
+complete. When the run still needs that frame, the program is asked again twice, for up to 30 seconds each
+time, and then fails the attempt.
+
+A managed session's journal is acknowledged as the run commits it, under the consumer
+`workflow:RUN`. A pipe the run only observes is not, since its owner decides what to keep.
+
+## Decisions and activities
+
+Name an ESM export relative to the workflow entry with
+`implementation("./checks.ts", "hasOpen")`. This is a reference, not a
+closure over the authoring process. At build time the compiler bundles the
+export and its static imports into a single JavaScript program and pins a
+SHA-256 digest of that program. Use static local imports, not runtime module
+lookups. Bundles target the portable JavaScript subset with Bun globals
+available at invocation. They must not depend on a module installation.
+
+```ts
+import type { CallResult, Invocation } from "@seatd/workflow/plan";
+
+export function hasOpen({ inputs: [questions] }: Invocation): CallResult {
+  if (!Array.isArray(questions)) throw new Error("Expected questions");
+  return { outcome: questions.length ? "open" : "none", output: {} };
+}
+```
+
+Declare the read and every possible outcome at the call site:
+
+```ts
+const questions = decision("questions", {
+  reads: [wrapup.output.questions], outcomes: ["none", "open"],
+  run: implementation("./checks.ts", "hasOpen"), deadline: "30s",
+});
+```
+
+Decisions must be pure and replayable. Their deadline defaults to 30 seconds.
+For file, network, model or other outside work use `activity` with an explicit
+deadline and a result schema. Its default outcome is `accepted`. Use the
+durable invocation ID for any external idempotency or reconciliation key.
+Feed the recorded result to a decision instead of calling the outside system
+from that decision.
+
+The activity's `effect` declaration tells recovery what is safe:
+
+- `"read"`: a repeatable observation, like the example's receipt lookup.
+- `"keyed"`: use the original invocation ID to look up an existing receipt
+  or perform the operation idempotently. A new key is not a safe retry.
+- `"reconcile"` (default): if the result is uncertain, reconcile it before
+  further action. Do not repeat an irreversible effect on a timeout.
+
+For mandatory verification, declare a second session, a pinned checker or
+both on an agent:
+
+```ts
+const candidate = agent("candidate", {
+  session: author, result: { commit: "string", tree: "string" }, deadline: "30m",
+  verifier: { session: reviewer, prompt: "Review this candidate.", deadline: "1h" },
+  check: { run: implementation("./checks.ts", "testTree"), deadline: "20m", effect: "read" },
+});
+```
+
+This expands to ordinary plan nodes. `candidate.report` is the producer;
+`candidate.verifier` (a different session) and `candidate.check` each read
+that entire report and return outcome `accepted` with `{ ok: boolean }`.
+Only declared steps run, in that order. A negative verdict aborts. After
+positive verdicts a pinned decision named `candidate` publishes the original
+report unchanged, including when it is a fork member. Include all these
+effect IDs in simulator cases, not the intervening branch nodes. `check` takes `diagnostic` too,
+[as an activity does](#unattended-recovery). A verifier
+opinion does not certify a check: a trusted checker must itself validate the
+claimed commit and tree against external evidence. A failed or missing mandatory
+check cannot be resolved by entering a positive verdict by hand. The coordinator
+accepts only the original verifier or checker evidence for success.
+
+The supervisor invokes a pinned program in a separate Bun process. Standard
+input is one JSON `{ id, inputs, fingerprint }` object, recursively frozen before the
+function runs. The function may return a promise. Standard output is reserved
+for exactly one JSON `{ outcome, output }` object; log to stderr. Record the
+invocation, exact inputs, result or failure before acting on the result.
+Cancellation and deadlines end the supervised process group and interrupt output
+draining. Code that deliberately escapes that group must arrange its own containment.
+
+## Unattended recovery
+
+Pass `resolver: { pool: [reviewer, backup], attempts: 3, deadlineMs: 60000 }` in
+the third argument to `workflow` to bound failure handling. Compiled plans name
+sessions by ID. Without this option, intervention remains manual. A managed
+`decide` uses its own pool and attempt bound. Other unhandled failures give the
+resolver the original inputs, failure, node, attempt ID and journal location. Parallel arms
+sharing a resolver wait for that session to retire within their own deadlines.
+A new session cannot launch until cleanup of the old attempt has settled.
+
+A resolver is asked to find why the attempt failed and to remove the cause itself when it can
+do so in its working folder. It is told when the step cannot be run again, and why. It replies
+with one JSON object: `{"action":"retry"}` once the cause is gone,
+`{"action":"substitute","outcome":"accepted","output":{...}}` matching the node's contract, or
+`{"action":"abort","reason":"..."}` when nothing it can change would let the run go on. The reason
+is the run's `reason` in `seatd workflow show`, and the resolver effect's when only a parallel arm
+gives up. Supply every field in `result` as an object in `output`, not a
+quoted string. The coordinator also accepts one action-first object surrounded by
+prose and unwraps one JSON-encoded output object. It never chooses between multiple
+objects. Result types, outcomes and required verification evidence are still checked.
+
+Set `recovery: "retry-only"` on an agent, activity or decision that must supply its own
+result, such as an independent review. A resolver can request a retry or abort but cannot
+supply the verdict. Allow at least two step attempts if a retry should be possible. A retry
+cannot exceed the worker budget or repeat an uncertain non-idempotent activity. A decision or a
+`read` activity has run as often as its `attempts` allow before a resolver sees it, so a resolver
+can only substitute its result or abort.
+Exhaustion, refusal or an expired human approval takes the enclosing failure edge
+or aborts the run. Automatic recovery never grants a human approval.
+
+A failed activity or decision reports its exit code. To include a short error explanation
+in the durable case and resolver brief, set `diagnostic: "stderr"` **only** on programs
+whose stderr is safe to share. The coordinator takes up to 1,024 characters, collapses
+whitespace and withholds common credential markers. That filter is not a secret detector;
+leave the option unset for private output. In a plan with a resolver, `seatd workflow check`
+names the programs that leave it unset.
+
+A session that was killed outright, or lost with the power, writes no end to its journal. When a
+running step's journal has been quiet for two seconds, the coordinator asks the daemon about its
+session, and once that is gone and the rest of the journal is read, the step fails as uncertain.
+
+As host, `seatd workflow case-event ID 0` reads the first committed opening or
+expiry. Use the returned cursor for the next event. With none available the call
+waits for a change or 20 seconds, returning the same cursor if nothing arrived.
+The cursor survives a restart.
+
+## Changing the plan of a running workflow
+
+`seatd workflow migrate ID PLAN --from DIGEST` moves a run to another plan while nothing is
+running in it. When steps were renamed or their results changed, say so in the new plan:
+
+```ts
+export default workflow("review", flow(/* … */), {
+  migrations: [{
+    from: "0f3a…",                                       // the digest of the plan the run has now
+    nodes: { write: "draft" },                           // old name: new name
+    outputs: { draft: { text: { from: "body" }, kind: { value: "note" } } },
+    counters: [{ node: "gate", outcome: "rejected", to: { node: "review", outcome: "rejected" } }],
+  }],
+});
+```
+
+`outputs` goes by the new names, and a field it does not list keeps its value. A bounded edge keeps the
+passes it has used under the step's new name; `counters` moves them elsewhere, or drops them with
+an edge that is gone, and never lowers them. The whole change is worked out on a copy and refused if a result
+does not fit, an answered or open question, a `decide` step or a failure somebody settled by hand would have been
+about other values, a budget would be handed back or
+the translator differs. The run records what changed, by digest.
+
+## Verification and cases
+
+`@seatd/workflow/compiler` exports `buildWorkflow(path): Promise<WorkflowPlan>`.
+`@seatd/workflow/plan` exposes the [version 1 types](../packages/workflow/src/plan.types.ts).
+`@seatd/workflow/verify` provides `validOutput(schema, value)` and
+`verifyPlan(value)`. A failed check includes a diagnostic code, message and
+counterexample trace. A successful check includes the validated plan, peak
+demand, properties proved, declared case names and external assumptions.
+
+The verifier replaces counted jumps with exhaustion routes to detect residual
+cycles. It follows choices using the tested boolean and string values, tracks
+published versions and receipts and compares the session demands of concurrent
+arms. Demand is a conservative upper bound: after a counted edge has been
+traversed the verifier considers earlier exhaustion as well as further repeats
+when proving safety. It cannot prove a program is pure, that an adapter is
+installed, that someone will respond, or that external work will succeed.
+
+A case names an ordered sequence of accepted facts, expected effect IDs in
+dispatch order and an expected `end` or `abort` status. Each fact supplies
+`node`, `outcome`, `output` and a human responder's `role` where applicable.
+Optional `initial` facts seed the simulator, not gate approvals. Check validates
+case declarations; only test executes the traces. The two examples include
+both successful and unsuccessful cases, including a correction, a rejection,
+budget exhaustion and a skipped human response.
+
+For a recorded agent turn include `journal: { source, sender, actionId, generation, ndjson }`
+on its fact. The recording must include the entire contiguous, sealed v2 journal without a gap.
+Its input must match the generated brief, with the recorded action ID, not just the prompt.
+The simulator checks confirmed entry, the opener and final reply, unsettled prompts and
+foreign contributions. [The example tests](../apps/workflows/e2e/recorded-examples.e2e.test.ts)
+capture every agent turn through the live ACP adapter and a deterministic protocol peer.
+
+Replay recomputes the original pinned decisions, rejecting a recording that claims a different
+answer. It then runs the edited pure decisions and stops at an unknown external outcome if
+the node, session template, input values or accepted versions no longer match. Artifacts get
+`{ id, inputs, fingerprint }`: a keyed activity must use this id to look up or create its
+receipt, and reject a conflicting fingerprint. An attempt ID is not a replacement key.

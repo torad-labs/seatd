@@ -1,5 +1,6 @@
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -87,7 +88,8 @@ export type MemoryRead =
   | "openFiles"
   | "openPaths"
   | "environment"
-  | "use";
+  | "use"
+  | "cpu";
 
 /** What a scripted process holds beyond its fact. Its children are the processes whose parent it is. */
 export interface MemoryProcess {
@@ -97,6 +99,8 @@ export interface MemoryProcess {
   readonly environment?: Readonly<Record<string, string>>;
   /** Whether the host proves it blocked reading its terminal. */
   readonly isReadingTerminal?: boolean;
+  /** Whether the host translates it from another processor's code. */
+  readonly isTranslated?: boolean;
   /** What it uses; nothing unless given. */
   readonly use?: ProcessUse;
   /** Whether it runs as another user, so the table's `ofUser` leaves it out. */
@@ -131,6 +135,7 @@ export function createProcessFactsMemory(): ProcessFactsMemory {
       readOf(table, { pid, read: "children" }, () => pidsWhere(table, (entry) => entry.fact.parent === pid)),
     hasTerminalInputWait: (fact: ProcessFact): boolean =>
       table.get(fact.pid)?.holds.isReadingTerminal === true,
+    isTranslated: (pid: number): boolean => table.get(pid)?.holds.isTranslated === true,
     openFiles: (pid: number, limit: number): Read<OpenFiles> =>
       readOf(table, { pid, read: "openFiles" }, (entry) => openFilesIn(entry, limit)),
     openPaths: (pid: number, limit: number): Read<readonly string[]> =>
@@ -142,6 +147,11 @@ export function createProcessFactsMemory(): ProcessFactsMemory {
       }),
     use: (pid: number): Read<ProcessUse> =>
       readOf(table, { pid, read: "use" }, (entry) => known(entry.holds.use ?? IDLE_USE)),
+    cpu: (pid: number): Read<ProcessCpu> =>
+      readOf(table, { pid, read: "cpu" }, ({ holds }) => {
+        const { cpuUserUsec, cpuSystemUsec } = holds.use ?? IDLE_USE;
+        return known({ cpuUserUsec, cpuSystemUsec });
+      }),
     onTerminal: (device: number): Read<readonly number[]> =>
       pidsWhere(table, (entry) => device !== 0 && entry.fact.terminal === device),
     ofUser: (): Read<readonly number[]> => pidsWhere(table, (entry) => entry.holds.isOtherUser !== true),

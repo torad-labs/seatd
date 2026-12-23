@@ -38,18 +38,7 @@ test("hooks come from managed, user, project, local, --settings and every --extr
   const project = `${home}/project`;
   const managed = `${home}/managed`;
   await trustProject(home, project, true);
-  await Bun.write(`${managed}/managed-settings.json`, sessionStart("managed"));
-  await Bun.write(`${managed}/managed-settings.d/20-team.json`, sessionStart("drop-in-20"));
-  await Bun.write(`${managed}/managed-settings.d/10-org.json`, sessionStart("drop-in-10"));
-  await Bun.write(`${managed}/managed-settings.d/.hidden.json`, sessionStart("hidden"));
-  await Bun.write(`${managed}/managed-settings.d/notes.txt`, sessionStart("not-json"));
-  await Bun.write(`${home}/.claude/settings.json`, sessionStart("user"));
-  await Bun.write(`${project}/.claude/settings.json`, sessionStart("project"));
-  await Bun.write(`${project}/.claude/settings.local.json`, sessionStart("local"));
-  await Bun.write(`${home}/desktop.json`, sessionStart("desktop-path"));
-  await Bun.write(`${project}/relative-hooks.json`, sessionStart("extra-relative"));
-  await Bun.write(`${home}/desktop-hooks.json`, sessionStart("extra-absolute"));
-  await Bun.write(`${home}/broken.json`, "{not json");
+  await writeHookSources(home, project);
   const logged: string[] = [];
   const table = await readHookTable({
     cwd: project,
@@ -79,6 +68,7 @@ test("hooks come from managed, user, project, local, --settings and every --extr
     "extra-relative",
     "extra-absolute",
   ]);
+  expect(commandsFor(table, { event: "UserPromptSubmit" }).map((hook) => hook.command)).toEqual(["login"]);
   // The sources are read at once, so their log lines come in any order.
   expect(logged.toSorted((left, right) => left.localeCompare(right, "en"))).toEqual([
     `seatd-pipe: ${home}/broken.json is not a JSON object; its hooks are not run`,
@@ -279,3 +269,25 @@ test.each([
     expect(await Bun.file(marker).exists()).toBe(false);
   }
 });
+
+async function writeHookSources(home: string, project: string): Promise<void> {
+  const managed = `${home}/managed`;
+  await Bun.write(`${managed}/managed-settings.json`, sessionStart("managed"));
+  await Bun.write(`${managed}/managed-settings.d/20-team.json`, sessionStart("drop-in-20"));
+  await Bun.write(`${managed}/managed-settings.d/10-org.json`, sessionStart("drop-in-10"));
+  await Bun.write(`${managed}/managed-settings.d/.hidden.json`, sessionStart("hidden"));
+  await Bun.write(`${managed}/managed-settings.d/notes.txt`, sessionStart("not-json"));
+  await Bun.write(`${home}/.claude/settings.json`, sessionStart("user"));
+  await Bun.write(`${project}/.claude/settings.json`, sessionStart("project"));
+  await Bun.write(`${project}/.claude/settings.local.json`, sessionStart("local"));
+  await Bun.write(`${home}/desktop.json`, sessionStart("desktop-path"));
+  await Bun.write(`${project}/relative-hooks.json`, sessionStart("extra-relative"));
+  await Bun.write(
+    `${home}/desktop-hooks.json`,
+    `{"hooks": {
+      "SessionStart": [{"hooks": [{"type": "command", "command": "extra-absolute"}]}],
+      "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "login"}]}]
+    }}`,
+  );
+  await Bun.write(`${home}/broken.json`, "{not json");
+}

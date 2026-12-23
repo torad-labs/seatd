@@ -6,6 +6,7 @@ import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts"
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
   isWorkNoticeUpdate,
+  notedIn,
   notificationFrame,
   processNoticeOf,
   sessionNoticeOf,
@@ -64,24 +65,39 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
     return;
   }
   if (!isTurnUpdate(kind)) {
+    const noted = notedIn(update);
+    if (noted !== undefined) {
+      state.interaction.turnOutput(state.live.connection, noted);
+    }
     report(state, sessionNoticeOf(update), isWorkNoticeUpdate(kind));
     return;
   }
   observeToolUpdate(state, update);
   if (state.isTurnRunning) {
-    if (holdWarning(state, update)) {
-      return;
-    }
-    drawTurnUpdate(state, wakeup, update);
+    takeTurnUpdate(state, wakeup, update);
     return;
   }
   wakeup.onUnsolicitedAcpUpdate(update);
 }
 
-/** Hold only a possible final banner. Later model output makes the earlier text ordinary output. */
+function takeTurnUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
+  if (!holdWarning(state, update)) {
+    drawTurnUpdate(state, wakeup, update);
+  }
+}
+
+/**
+ * Hold only a possible final banner. Later model output makes the earlier text ordinary output. A call's update is
+ * none: a command left in the background still reports while the model is gone.
+ */
 function holdWarning(state: AcpSessionState, update: JsonRecord): boolean {
   const turn = state.promptStop;
-  if (turn === undefined || state.deps.canRetryAgyDrops !== true || !isDrawnTurnUpdate(update)) {
+  if (
+    turn === undefined ||
+    state.deps.canRetryAgyDrops !== true ||
+    update.sessionUpdate === "tool_call_update" ||
+    !isDrawnTurnUpdate(update)
+  ) {
     return false;
   }
   if (update.sessionUpdate === "agent_message_chunk") {

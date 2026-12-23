@@ -3,13 +3,16 @@ import type { HostFacts } from "../host-facts.port.ts";
 import { codeOf } from "./proc-root.ts";
 
 /*
- * Linux's facts about the machine (.dev/plans/macos-support, milestone 05): its memory from /proc/meminfo, the boot's
- * identity from the kernel's boot_id, and the pid space as Claude Code writes it in its session records,
- * `linux:<machine-id>:<the link /proc/self/ns/pid names>`. A file that cannot be read is a fact the host did not give.
+ * Linux's facts about the machine (.dev/plans/macos-support, milestone 05): its memory, all of it and what is
+ * available, from /proc/meminfo, the boot's identity from the kernel's boot_id, and the pid space as Claude Code writes
+ * it in its session records, `linux:<machine-id>:<the link /proc/self/ns/pid names>`. A file that cannot be read is a
+ * fact the host did not give.
  */
 
 const KIBIBYTE = 1024;
 const TOTAL_LINE = /^MemTotal:\s+(?<kibibytes>\d+) kB$/mu;
+/** The kernel's own estimate, since Linux 3.14; an older kernel has no such line, and nothing stands in for it. */
+const AVAILABLE_LINE = /^MemAvailable:\s+(?<kibibytes>\d+) kB$/mu;
 const UNREADABLE_FILE_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "EACCES",
@@ -60,6 +63,15 @@ function linkOf(path: string): string | undefined {
   }
 }
 
+/** The bytes one of /proc/meminfo's lines says, or undefined when the file or the line is not there. */
+function meminfoBytes(path: string, line: RegExp): number | undefined {
+  const kibibytes = line.exec(textOf(path) ?? "")?.groups?.kibibytes;
+  if (kibibytes === undefined) {
+    return undefined;
+  }
+  return Number(kibibytes) * KIBIBYTE;
+}
+
 /** Where each fact is read; a test points them at files of its own. */
 export interface LinuxHostFiles {
   readonly meminfo: string;
@@ -70,13 +82,8 @@ export interface LinuxHostFiles {
 
 export function createLinuxHostFacts(files: LinuxHostFiles = LINUX_HOST_FILES): HostFacts {
   return {
-    memoryBytes: (): number | undefined => {
-      const kibibytes = TOTAL_LINE.exec(textOf(files.meminfo) ?? "")?.groups?.kibibytes;
-      if (kibibytes === undefined) {
-        return undefined;
-      }
-      return Number(kibibytes) * KIBIBYTE;
-    },
+    memoryBytes: (): number | undefined => meminfoBytes(files.meminfo, TOTAL_LINE),
+    availableMemoryBytes: (): number | undefined => meminfoBytes(files.meminfo, AVAILABLE_LINE),
     bootId: (): string | undefined => textOf(files.bootId),
     pidDomain: (): string | undefined => {
       const machine = textOf(files.machineId);

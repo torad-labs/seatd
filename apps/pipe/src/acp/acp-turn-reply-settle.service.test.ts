@@ -39,7 +39,7 @@ function assistantFramesWith(world: SteerWorld, text: string): readonly JsonReco
   );
 }
 
-test("ends the turn after replySettleMs when agy holds session/prompt open for untracked background work (e.g. send_message to a prior subagent)", async () => {
+test("a held reply settles once despite a late ACP tail, freeing the next message to start a fresh turn", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const secondPrompt = Promise.withResolvers<AcpAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => {
@@ -53,8 +53,25 @@ test("ends the turn after replySettleMs when agy holds session/prompt open for u
   });
 
   // No invoke_subagent or backgrounded run_command in this process; agy replies and holds session/prompt open.
-  const reply = "Woke existing subagent; waiting on its update.";
-  await emitReply(world, reply);
+  world.agy.emit(
+    updateEnvelope({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: " Woke subagent" },
+    }),
+  );
+  await waitUntil(() => wasDrawn(world, " Woke subagent"));
+  // Transcript writes the complete reply step before ACP delivers the tail chunk.
+  world.wakeup.emit({
+    kind: "planner",
+    thinking: "",
+    content: "Suite started. Woke subagent cleanly.",
+    toolCalls: [],
+    usage: undefined,
+  });
+  await Bun.sleep(SETTLE_MS);
+  world.agy.emit(
+    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " cleanly." } }),
+  );
   await waitUntil(() => resultsOf(world).length === 1);
 
   // Desktop received result + idle with no duplicate assistant message, and the next message starts a fresh turn.
@@ -66,7 +83,8 @@ test("ends the turn after replySettleMs when agy holds session/prompt open for u
   await world.running;
 
   expect(resultsOf(world)).toHaveLength(TWO_TURNS);
-  expect(assistantFramesWith(world, reply)).toHaveLength(1);
+  expect(assistantFramesWith(world, "Woke subagent")).toHaveLength(1);
+  expect(assistantFramesWith(world, "cleanly.")).toHaveLength(1);
   expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
 });
 
@@ -107,45 +125,6 @@ test("a tool call and a thought agy streams after its reply put the turn's end o
   await world.running;
 
   expect([resultsInsideTheDelay, resultsAfterIt]).toEqual([0, 1]);
-  expect(sessionStates(world)).toEqual(["running", "idle"]);
-});
-
-test("does not duplicate text when ACP streams the final reply chunk shortly after the transcript reply step", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, {
-    firstPrompt,
-    canSteerTurns: true,
-    replySettleMs: FAST_REPLY_SETTLE_MS,
-  });
-
-  world.agy.emit(
-    updateEnvelope({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: " Woke subagent" },
-    }),
-  );
-  await waitUntil(() => wasDrawn(world, " Woke subagent"));
-  // Transcript writes the complete reply step before ACP delivers the tail chunk.
-  world.wakeup.emit({
-    kind: "planner",
-    thinking: "",
-    content: "Suite started. Woke subagent cleanly.",
-    toolCalls: [],
-    usage: undefined,
-  });
-  await Bun.sleep(SETTLE_MS);
-  world.agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " cleanly." } }),
-  );
-  await waitUntil(() => resultsOf(world).length === 1);
-  firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await Bun.sleep(SETTLE_MS);
-  world.stdin.end();
-  await world.running;
-
-  expect(resultsOf(world)).toHaveLength(1);
-  expect(assistantFramesWith(world, "cleanly.")).toHaveLength(1);
   expect(sessionStates(world)).toEqual(["running", "idle"]);
 });
 

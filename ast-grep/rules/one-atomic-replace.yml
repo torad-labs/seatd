@@ -34,6 +34,9 @@ ignores:
   - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+  # Durable Pipe Stream v2 append-only journal (`O_APPEND` + `fsyncSync`, plus `ftruncateSync` for torn-tail recovery;
+  # its whole metadata files `identity.json` and `watermarks.json` still go through `replacePrivateFile`).
+  - "apps/pipe/src/adapters/host-files/pipe-journal-files.adapter.ts"
 utils:
   from-fs:
     inside:
@@ -114,6 +117,9 @@ ignores:
   - "apps/pipe/src/adapters/host-files/peer-key-files.adapter.ts"
   - "apps/pipe/src/adapters/host-files/pipe-escape-handoff.adapter.ts"
   - "apps/pipe/src/adapters/host-files/pipe-start-records.adapter.ts"
+  # Observation must validate the open descriptor before reading another owner's journal.
+  # workflow-observation-read-only below pins its only open to O_RDONLY without following links.
+  - "apps/workflows/src/adapters/host-files/observation.adapter.ts"
   - "packages/host/src/linux/environment.ts"
   - "packages/host/src/linux/proc-root.ts"
   # Exclusive creates: an empty database file, the hook's environment file, a lock file.
@@ -125,6 +131,8 @@ ignores:
   - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+  # Durable Pipe Stream v2 journal: opens with O_RDWR|O_NOFOLLOW solely for torn-tail ftruncateSync recovery.
+  - "apps/pipe/src/adapters/host-files/pipe-journal-files.adapter.ts"
 rule:
   kind: import_specifier
   has: { field: name, regex: ^openSync$ }
@@ -134,6 +142,21 @@ rule:
     has:
       field: source
       regex: ^["'](node:)?fs(/promises)?["']$
+---
+id: workflow-observation-read-only
+language: TypeScript
+severity: error
+message: The workflow observer may only open existing journals read-only, without following links or blocking on a FIFO.
+files: ["apps/workflows/src/adapters/host-files/observation.adapter.ts"]
+rule:
+  kind: identifier
+  regex: ^openSync$
+  not:
+    any:
+      - inside: { kind: import_specifier, regex: ^openSync$ }
+      - inside:
+          kind: call_expression
+          pattern: openSync($PATH, constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK)
 ---
 id: one-atomic-replace-flags
 language: TypeScript
@@ -187,6 +210,9 @@ ignores:
   - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+  # Durable Pipe Stream v2 append-only journal (`O_APPEND` + `fsyncSync`, plus `ftruncateSync` for torn-tail recovery;
+  # its whole metadata files `identity.json` and `watermarks.json` still go through `replacePrivateFile`).
+  - "apps/pipe/src/adapters/host-files/pipe-journal-files.adapter.ts"
   # The two that read through `promises`, held to its reads by one-atomic-replace-promises-reads.
   - "apps/pipe/src/adapters/host-files/real-path.adapter.ts"
   - "apps/web/src/adapters/host-files/control-path.adapter.ts"

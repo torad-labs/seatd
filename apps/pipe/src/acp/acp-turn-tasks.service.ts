@@ -88,9 +88,10 @@ function startTrackedToolTask(state: DrawerState, toolCallId: string, card: Tool
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, { taskId: rowId, toolUseId: toolCallId, ...card.trackedTask }),
   );
-  if (card.trackedTask.taskType === "local_agent" || card.trackedTask.isBackgrounded) {
-    emitBackgroundTasksSnapshot(state);
-  }
+  emitBackgroundTasksSnapshot(
+    state,
+    card.trackedTask.taskType === "local_agent" || card.trackedTask.isBackgrounded,
+  );
   startSubagentWatch(state, toolCallId, card);
 }
 
@@ -197,6 +198,7 @@ function completeTrackedTask(
   if (text.length === 0) {
     text = tracked.description;
   }
+  state.deps.onTurnOutput?.({ kind: "task-end", task: tracked.rowId, outcome: status, summary: text });
   state.deps.writeLine(endFrameOf(state, { taskId, tracked }, { status, summary: text }));
   if (status === "unreported" || tracked.taskType === "local_agent" || tracked.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);

@@ -1,0 +1,99 @@
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import type { SessionFact } from "../../acp/acp-interaction-work.types.ts";
+
+/* The bridge's record as an adapter reads it back: a fact of the trace, or the answer to an action. */
+
+/** The answer to an action, by the action's id. */
+interface RecordAnswer {
+  readonly action: string;
+  readonly refusal: string | undefined;
+  readonly result?: Fields;
+  readonly code?: string;
+}
+
+type Check = (value: unknown) => boolean;
+
+function isText(value: unknown): boolean {
+  return typeof value === "string";
+}
+function isOpener(value: unknown): boolean {
+  return value === null || isName(value);
+}
+function isMaybeTurn(value: unknown): boolean {
+  return value === undefined || isName(value);
+}
+function isAsk(value: unknown): boolean {
+  return value === "permission" || value === "question";
+}
+
+const PROMPT = { prompt: isName, native: isName, turn: isMaybeTurn } as const;
+
+/** What each fact must hold to be read as one, by its kind and status. A status not named here has its kind's. */
+const HOLDS: ReadonlyMap<string, Readonly<Record<string, Check>>> = new Map(
+  Object.entries({
+    generation: {},
+    input: { input: isName, turn: isMaybeTurn },
+    "turn opened": { turn: isName, opener: isOpener },
+    "turn ended": {
+      turn: isName,
+      opener: isOpener,
+      outcome: isName,
+    },
+    "prompt opened": { ...PROMPT, ask: isAsk, call: isName, tool: isName, input: isObject },
+    "prompt settled": { ...PROMPT, outcome: isName },
+    said: { turn: isName, text: isText },
+    "tool started": { call: isName, tool: isName, turn: isName, input: isObject },
+    "tool ended": { call: isName, outcome: isName },
+    "toolReport shown": {
+      call: isName,
+      text: isText,
+      isError: (value: unknown) => typeof value === "boolean",
+    },
+    "task started": { task: isName, work: isName, turn: isMaybeTurn },
+    "task ended": { task: isName, outcome: isName },
+    plan: { steps: Array.isArray },
+    settings: { settings: isObject },
+    compaction: {},
+    used: {
+      turn: isName,
+      model: isText,
+      window: Number.isFinite,
+      tokens: isObject,
+      durationMs: Number.isFinite,
+    },
+  }),
+);
+
+/** Whether a line of the record is a fact this build knows, with all that it reads of one. */
+function isSessionFact(line: Fields): line is Fields & SessionFact {
+  const { kind, status } = line;
+  const holds = HOLDS.get(`${String(kind)} ${String(status)}`) ?? HOLDS.get(String(kind));
+  return (
+    holds !== undefined && isName(status) && Object.entries(holds).every(([key, check]) => check(line[key]))
+  );
+}
+
+function answerIn(line: Fields): RecordAnswer | undefined {
+  const { kind, action, status, detail } = line;
+  if (kind !== "answer" || !isName(action)) {
+    return undefined;
+  }
+  let refusal: string | undefined;
+  if (status !== "done") {
+    refusal = "the session refused it";
+    if (isName(detail)) {
+      refusal = detail;
+    }
+  }
+  return {
+    action,
+    refusal,
+    ...(isObject(line.result) && { result: line.result }),
+    ...(isName(line.code) && { code: line.code }),
+  };
+}
+
+export type { RecordAnswer };
+export { answerIn, isSessionFact };

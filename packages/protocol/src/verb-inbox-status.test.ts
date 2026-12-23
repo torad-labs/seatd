@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { runRows as runArgumentRows } from "./_verb-argument-rows.ts";
-import { accepts, refusal, runRows, without } from "./_verb-result-rows.ts";
+import { accepts, refusal, without } from "./_verb-result-rows.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { INBOX_STATUS_VERB, type InboxStatusResult, inboxStatusJson } from "./verb-inbox-status.ts";
 
@@ -29,54 +28,43 @@ const FOUND_READ: InboxStatusResult = {
 };
 
 describe("inboxStatus's arguments", () => {
-  runArgumentRows(INBOX_STATUS_VERB.parseArguments, [
-    {
-      name: "a seat and an id",
-      args: { seat: "eli", id: "m1" },
-      expected: accepts({ seat: "eli", id: "m1" }),
-    },
-    { name: "no seat", args: { id: "m1" }, expected: refusal("missing seat") },
-    { name: "no id", args: { seat: "eli" }, expected: refusal("missing id") },
-    { name: "an empty id", args: { seat: "eli", id: "" }, expected: refusal("id must not be empty") },
-  ]);
+  test("an item is addressed by seat and id together", () => {
+    const address = { seat: "eli", id: "m1" };
+    expect<unknown>(INBOX_STATUS_VERB.parseArguments(address)).toEqual(accepts(address));
+    expect<unknown>(INBOX_STATUS_VERB.parseArguments({ id: "m1" })).toEqual(refusal("missing seat"));
+    expect<unknown>(INBOX_STATUS_VERB.parseArguments({ seat: "eli" })).toEqual(refusal("missing id"));
+    expect<unknown>(INBOX_STATUS_VERB.parseArguments({ seat: "eli", id: "" })).toEqual(
+      refusal("id must not be empty"),
+    );
+  });
 });
 
 describe("inboxStatus's reply", () => {
-  runRows(INBOX_STATUS_VERB.readResult, [
-    { name: "an item not over, with its words and files", result: FOUND, expected: accepts(FOUND_READ) },
-    {
-      name: "an item that is over: its answers and no words",
-      result: without(FOUND, "item"),
-      expected: accepts({ ...FOUND_READ, sent: undefined }),
-    },
-    {
-      name: "an id the store does not hold",
-      result: { refused: "unknown-id", durable: true },
-      expected: accepts({ kind: "refused", reason: "unknown-id" }),
-    },
-    { name: "no answers", result: without(FOUND, "answers"), expected: refusal("reply has no answers") },
-    {
-      name: "an answer with no receipt",
-      result: { ...FOUND, answers: [{ id: "m1" }] },
-      expected: refusal("reply holds an answer with no receipt"),
-    },
-    {
-      name: "an item with no time",
-      result: { ...FOUND, item: without(ITEM, "at") },
-      expected: refusal("reply's item needs text, attachments and at"),
-    },
-    {
-      name: "a file with no path",
-      result: { ...FOUND, item: { ...ITEM, attachments: [{ name: "x" }] } },
-      expected: refusal("reply's item holds an attachment with no path"),
-    },
-  ]);
-
-  test("what the daemon writes reads back as it was", () => {
-    const refused: InboxStatusResult = { kind: "refused", reason: "unknown-id" };
-    for (const result of [FOUND_READ, { ...FOUND_READ, sent: undefined }, refused]) {
-      expect(INBOX_STATUS_VERB.readResult(inboxStatusJson(result))).toEqual({ ok: true, value: result });
+  test("a partial answer or item invalidates the whole record, including a corrupt tail", () => {
+    const read = INBOX_STATUS_VERB.readResult;
+    expect<unknown>(read(without(FOUND, "answers"))).toEqual(refusal("reply has no answers"));
+    expect<unknown>(read({ ...FOUND, answers: [ACCEPTED, { id: "m1" }] })).toEqual(
+      refusal("reply holds an answer with no receipt"),
+    );
+    for (const field of Object.keys(ITEM)) {
+      expect<unknown>(read({ ...FOUND, item: without(ITEM, field) }), field).toEqual(
+        refusal("reply's item needs text, attachments and at"),
+      );
     }
+    const corrupt = { ...ITEM, attachments: [{ path: "/tmp/a" }, { name: "x" }] };
+    expect<unknown>(read({ ...FOUND, item: corrupt })).toEqual(
+      refusal("reply's item holds an attachment with no path"),
+    );
+  });
+
+  test("the wire calls pending text item and leaves it out once the turn is over", () => {
+    const refused: InboxStatusResult = { kind: "refused", reason: "unknown-id" };
+    const done = { ...FOUND_READ, sent: undefined };
+    expect(inboxStatusJson(FOUND_READ)).toEqual(FOUND);
+    expect<unknown>(INBOX_STATUS_VERB.readResult(FOUND)).toEqual(accepts(FOUND_READ));
+    expect(inboxStatusJson(done)).toEqual(without(FOUND, "item"));
+    expect<unknown>(INBOX_STATUS_VERB.readResult(inboxStatusJson(done))).toEqual(accepts(done));
     expect(inboxStatusJson(refused)).toEqual({ refused: "unknown-id", durable: true });
+    expect<unknown>(INBOX_STATUS_VERB.readResult(inboxStatusJson(refused))).toEqual(accepts(refused));
   });
 });

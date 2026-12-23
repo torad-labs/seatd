@@ -132,7 +132,12 @@ describe("the verbs the table names", () => {
   });
 
   test("the verbs whose answer waits are the ones whose rows say so, and only those", () => {
-    expect(VERB_NAMES.filter((verb) => verbSpecOf(verb).waits)).toEqual(["waitFor", "waitCapacity"]);
+    expect(VERB_NAMES.filter((verb) => verbSpecOf(verb).waits)).toEqual([
+      "deliveryStatus",
+      "waitFor",
+      "waitCapacity",
+      "waitMemory",
+    ]);
   });
 });
 

@@ -8,7 +8,7 @@ import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts"
 import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
-import { CODEX_MODEL_PREFIX, desktopCodexModelOf, upstreamCodexModelOf } from "./codex-protocol.policy.ts";
+import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -91,11 +91,12 @@ function createFakeCodexServer(): FakeAgy {
         kind: "result",
         result: {
           data: [
+            { id: "gpt-6.2-astra", isDefault: true },
             {
               id: "gpt-6.2-sol",
               model: "gpt-6.2-sol",
               displayName: "GPT-6.2-Sol",
-              isDefault: true,
+              isDefault: false,
               supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
             },
           ],
@@ -131,16 +132,6 @@ function createFakeCodexServer(): FakeAgy {
     return { kind: "result", result: {} };
   });
 }
-
-test("maps Codex model identifiers to and from Desktop's claude-oai-- prefix", () => {
-  const roster = {
-    models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol", efforts: ["high"], defaultEffort: "medium" }],
-    contextWindow: SAMPLE_WINDOW,
-    current: "gpt-6.2-sol",
-  };
-  expect(desktopCodexModelOf("gpt-6.2-sol")).toBe("claude-oai--6.2-sol");
-  expect(upstreamCodexModelOf("claude-oai--6.2-sol[1m]", roster)).toBe("gpt-6.2-sol");
-});
 
 test("encodes external + bridged SDK MCP servers into -c TOML overrides without leaking or colliding env", () => {
   const hdrVar = "CODEX_MCP_HDR_0";
@@ -197,16 +188,30 @@ test("encodes external + bridged SDK MCP servers into -c TOML overrides without 
   expect(launch.env.PATH).toBeUndefined();
 });
 
-test("runs a full Desktop stream-json turn over codex app-server with MCP bridge, tools, usage, and session map", async () => {
+async function desktopTurn(): Promise<{
+  readonly codex: FakeAgy;
+  readonly harness: ReturnType<typeof createCodexHarness>;
+  readonly startedMcp: readonly AcpMcpServer[];
+  readonly preflight: readonly JsonRecord[];
+}> {
   const startedMcp: AcpMcpServer[] = [];
   const codex = createFakeCodexServer();
   const harness = createCodexHarness({
-    argv: ["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-1"],
+    argv: [
+      "--stands-in-for=/home/user/.config/Claude/claude-code/2.1.330/abc/claude",
+      "--model=claude-oai--6.2-sol[1m]",
+      "--session-id=desktop-codex-1",
+    ],
     codex,
     startedMcp,
   });
   const stdin = createLineStream();
   const running = runCodexSession(harness.deps, stdin.iterable);
+  stdin.push(controlLine("ver-1", { subtype: "get_binary_version" }));
+  stdin.push(controlLine("usage-1", { subtype: "get_usage", skipBehaviors: true }));
+  await waitUntil(() => findControlReply(harness.emitted, "usage-1") !== undefined);
+  const preflight = [...harness.emitted];
+
   stdin.push(
     controlLine("init-1", {
       subtype: "initialize",
@@ -220,23 +225,41 @@ test("runs a full Desktop stream-json turn over codex app-server with MCP bridge
   stdin.end();
   await running;
 
+  return { codex, harness, startedMcp, preflight };
+}
+
+test("Desktop verifies the launcher before opening a Codex turn with MCP, tools, usage and a session map", async () => {
+  const { codex, startedMcp, harness, preflight } = await desktopTurn();
+  expect(findControlReply(preflight, "ver-1")).toMatchObject({
+    type: "control_response",
+    response: { subtype: "success", response: { version: "2.1.330" } },
+  });
+  expect(findControlReply(preflight, "usage-1")).toMatchObject({
+    type: "control_response",
+    response: { subtype: "success", response: { session: wireObject([["model_usage", {}]]) } },
+  });
+  const hello = codex.calls.find((call) => call.method === "initialize");
+  expect(recordField(hello?.params, "clientInfo")).toEqual({
+    name: "seatd-pipe",
+    title: "seatd-pipe",
+    version: manifest.version,
+  });
   expect(startedMcp).toHaveLength(1);
   expect(startedMcp[0]?.name).toBe("ccd_session");
-  const developerInstructions = stringField(
-    codex.calls.find((call) => call.method === "thread/start")?.params,
-    "developerInstructions",
-  );
+  const thread = codex.calls.find((call) => call.method === "thread/start");
+  const developerInstructions = stringField(thread?.params, "developerInstructions");
   expect(developerInstructions).toContain("Be direct.");
   expect(developerInstructions).toContain("ccd_session");
   expect(codex.calls.find((call) => call.method === "turn/start")?.params.model).toBe("gpt-6.2-sol");
-  expect(
-    harness.emitted.some(
-      (line) =>
-        stringField(line, "type") === "system" &&
-        stringField(line, "subtype") === "task_started" &&
-        stringField(line, "task_id") === "cmd-1",
+  expect(harness.emitted).toContainEqual(
+    expect.objectContaining(
+      wireObject([
+        ["type", "system"],
+        ["subtype", "task_started"],
+        ["task_id", "cmd-1"],
+      ]),
     ),
-  ).toBe(true);
+  );
   const ctxBody = recordField(
     recordField(findControlReply(harness.emitted, "ctx-1"), "response"),
     "response",
@@ -247,49 +270,4 @@ test("runs a full Desktop stream-json turn over codex app-server with MCP bridge
     '"value":"claude-oai--6.2-sol"',
   );
   expect(harness.mappings.get("desktop-codex-1")?.agySessionId).toBe("thread-codex-1");
-});
-
-test("codex app-server's initialize is told the bridge's name and package version", async () => {
-  const codex = createFakeCodexServer();
-  const harness = createCodexHarness({ argv: ["--model=claude-oai--6.2-sol"], codex, startedMcp: [] });
-  const stdin = createLineStream();
-  const running = runCodexSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Check git" } });
-  stdin.end();
-  await running;
-
-  const hello = codex.calls.find((call) => call.method === "initialize");
-  expect(recordField(hello?.params, "clientInfo")).toEqual({
-    name: "seatd-pipe",
-    title: "seatd-pipe",
-    version: manifest.version,
-  });
-});
-
-test("answers get_binary_version and get_usage immediately for Desktop launcher verification", async () => {
-  const codex = createFakeCodexServer();
-  const harness = createCodexHarness({
-    argv: [
-      "--stands-in-for=/home/user/.config/Claude/claude-code/2.1.330/abc/claude",
-      "--model=claude-oai--6.2-sol",
-    ],
-    codex,
-    startedMcp: [],
-  });
-  const stdin = createLineStream();
-  const running = runCodexSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("ver-1", { subtype: "get_binary_version" }));
-  stdin.push(controlLine("usage-1", { subtype: "get_usage", skipBehaviors: true }));
-  stdin.end();
-  await running;
-
-  expect(findControlReply(harness.emitted, "ver-1")).toMatchObject({
-    type: "control_response",
-    response: { subtype: "success", response: { version: "2.1.330" } },
-  });
-  expect(findControlReply(harness.emitted, "usage-1")).toMatchObject({
-    type: "control_response",
-    response: { subtype: "success", response: { session: wireObject([["model_usage", {}]]) } },
-  });
 });

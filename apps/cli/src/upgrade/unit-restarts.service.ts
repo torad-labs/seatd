@@ -23,7 +23,12 @@ import {
  */
 
 /** The units an upgrade restarts when they run this folder's build, the daemon first. `seatd-holder.service` is never one. */
-const RESTARTED_UNITS: readonly string[] = ["seatd.service", "seatd-agy-mirror.service", "seatd-web.service"];
+const RESTARTED_UNITS: readonly string[] = [
+  "seatd.service",
+  "seatd-agy-mirror.service",
+  "seatd-web.service",
+  "seatd-workflows.service",
+];
 
 /** What became of one unit. */
 type UnitResult =

@@ -31,7 +31,9 @@ packages/
   screen-engine/     rio-vt behind a C ABI, loaded through bun:ffi
   host/              host platform contracts (Linux and macOS)
   holder-protocol/   the daemon-to-holder protocol
+  pipe-adapter/      the types, runner and build of a TypeScript pipe adapter
   pipe-plan/         the pure pipe model-switch plan
+  workflow/          the workflow SDK, its compiler and the plan verifier
 scripts/             the check, the builds, the parity corpus, the hooks
 fixtures/            the frozen tmux parity screens and screen recordings
 ```
@@ -198,7 +200,9 @@ candidate alone, so it is not a substitute for the candidate check.
 
 On Rig, use `bun run pre-review:rig`. It sends the committed candidate and
 merge-base trees, not the history. An ordinary Rig snapshot lacks the
-comparison and would run the whole gate.
+comparison and would run the whole gate. The two-minute estimate admits
+the job to Rig's short lane; it is not a timeout. The final handoff names
+the checked commit and refuses a checkout that changed while checking.
 
 After the frozen install, the check uses the diff from the merge base
 with `origin/main` (or local `main`) and follows imports through callers,
@@ -586,6 +590,12 @@ It prints the failing seeds and replay commands and exits non-zero on
 failure. Preserve that exit status; piping the run into a log filter can
 hide a failure. It is separate from `bun run check`.
 
+On Rig, use `bun run sweep:acp-model:rig` instead of starting the local
+sweep. From a clean commit it submits three portable batches (7, 7 and 6
+seeds) of the same tree. Each worker runs the normal sweep with 50,000
+orderings per seed. All workers must succeed and report 20 distinct
+passing seeds between them. This is one proof, not a second sweep.
+
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
 `_acp-session-model-exceptions.ts` with its condition
@@ -749,10 +759,20 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
 ### The pull request
 
 - Fill in the pull request template and link the issue it closes.
-- Aim to merge within ten minutes of finishing the change, including the
-  push, independent review and CI. Start review as soon as the pre-review
-  check passes, while the rest of CI runs. The full check must pass on
-  Linux and macOS in CI; a second local pass isn't required.
+- Aim for under ten minutes from code written to merge. Count from the
+  first candidate, including corrections, not just the last push. Start
+  pre-review and any required ACP sweep as separate jobs while pushing
+  the clean commit and opening the PR. Don't join those jobs: start the
+  independent review on the passing pre-review SHA immediately. Request
+  blockers together and review corrections as a delta on a checked SHA.
+- The full check must pass on Linux and macOS in CI; a second local pass
+  isn't required. Use your host's CI completion notice. If none is available,
+  run `bun run land:ci <PR-URL>` in the background from that checkout
+  (GitHub.com, `gh` with `event listen`). It reads current checks on attach,
+  reconnect and events, and exits when both platform checks pass for the
+  same head. It reports a changed head, conflict, failed CI job or lost
+  stream instead of treating missing checks as success. It does not push,
+  approve, check other workflows or merge.
 - Resolve review findings and any required model sweep before merging the
   reviewed head. Don't wait for unrelated work. If a check fails, fix or
   diagnose that failure immediately; the budget never overrides a gate.

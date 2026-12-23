@@ -5,7 +5,7 @@ import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-read-match.policy.ts";
 import { isOwnReadStep } from "./acp-read-table.service.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import type { WaitingAsk, WakeupCoordinator } from "./acp-session-state.types.ts";
 import { noteOwnRead } from "./acp-steer-read.service.ts";
 import {
   backgroundedCallOf,
@@ -28,6 +28,8 @@ import {
   applyStopSelfTurn,
   drainPostTurnEvents,
   drawUnsolicitedLine,
+  drawWithheldAtClose,
+  endOwedReplyAtAsk,
   releaseOwedReply,
 } from "./acp-wakeup-acp-lines.service.ts";
 import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
@@ -186,10 +188,7 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
   drawUnsolicitedLine(state, update);
 }
 
-/**
- * Desktop's Stop ends the turn `agy` began on its own, as stopped. The transcript's record of what an ended turn drew
- * is still known for what it is.
- */
+/** Desktop's Stop ends the turn `agy` began on its own, as stopped. The record of what an ended turn drew is kept. */
 function stopSelfTurn(state: WakeupState): void {
   clearReplySettleTimer(state);
   const isCancelling = state.session.steer.cancellingPrompt !== undefined;
@@ -302,13 +301,10 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     },
     afterUserTurn: (): Promise<void> => finishUserTurn(state),
     onUnsolicitedAcpUpdate: (update: JsonRecord): void => handleUnsolicitedAcpUpdate(state, update),
+    onAgentAsk: (ask?: WaitingAsk): void => endOwedReplyAtAsk(state, ask),
     reconcileNow: (): Promise<void> => state.watcher?.pollNow?.() ?? Promise.resolve(),
     onInterrupt: (): void => stopSelfTurn(state),
-    drawWithheld: (): void => {
-      if (releaseOwedReply(state)) {
-        closeSelfTurn(state, "end_turn", { shouldKick: false });
-      }
-    },
+    drawWithheld: (): void => drawWithheldAtClose(state),
     close: (): void => detachLiveWakeup(state),
   };
 }

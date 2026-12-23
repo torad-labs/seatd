@@ -29,18 +29,16 @@ describe("a strip's cells", () => {
     expect(minuteStates(record, WINDOW)).toEqual(["working", "working", "idle", "idle", "idle"]);
   });
 
-  test("a minute before the record began holds no state, and draws as a dot", () => {
+  test("the strip distinguishes missing minutes from unknown and dead states", () => {
     const record = { held: null, changes: [{ state: "working", at: minutesAgo(AGO.recordBegins) }] } as const;
     expect(minuteStates(record, WINDOW)).toEqual([undefined, undefined, undefined, "working", "working"]);
-    expect(plainText(activityStrip(record, { ...WINDOW, look: PLAIN_LOOK }))).toBe("···●●");
-  });
-
-  test("a seat that is dead or unknown draws in its own glyph, so a pipe tells the states apart", () => {
-    const record = {
+    const options = { ...WINDOW, look: PLAIN_LOOK };
+    expect(plainText(activityStrip(record, options))).toBe("···●●");
+    const known = {
       held: { state: "unknown", at: minutesAgo(AGO.beforeTheWindow) },
       changes: [{ state: "dead", at: minutesAgo(AGO.recordBegins) }],
     } as const;
-    expect(plainText(activityStrip(record, { ...WINDOW, look: PLAIN_LOOK }))).toBe("???✗✗");
+    expect(plainText(activityStrip(known, options))).toBe("???✗✗");
   });
 });
 
@@ -50,9 +48,6 @@ describe("the scale over a strip", () => {
     expect(hour.length).toBe(STRIPS.hour);
     expect(hour.startsWith("60m       50m       40m")).toBe(true);
     expect(hour.endsWith("10m    now")).toBe(true);
-  });
-
-  test("leaves out a mark that has no room", () => {
     expect(minuteScale(STRIPS.short)).toBe("5m");
   });
 });

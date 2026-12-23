@@ -53,6 +53,7 @@
       "dependencies": {
         "@seatd/client": "workspace:*",
         "@seatd/host": "workspace:*",
+        "@seatd/pipe-adapter": "workspace:*",
         "@seatd/pipe-plan": "workspace:*",
         "@seatd/protocol": "workspace:*",
       },
@@ -85,6 +86,19 @@
         "playwright": "1.64.1",
       },
     },
+    "apps/workflows": {
+      "name": "@seatd/workflows",
+      "version": "0.2.0",
+      "bin": {
+        "seatd-workflows": "./src/main.ts",
+      },
+      "dependencies": {
+        "@seatd/client": "workspace:*",
+        "@seatd/host": "workspace:*",
+        "@seatd/protocol": "workspace:*",
+        "@seatd/workflow": "workspace:*",
+      },
+    },
     "packages/client": {
       "name": "@seatd/client",
       "dependencies": {
@@ -100,6 +114,12 @@
     "packages/host": {
       "name": "@seatd/host",
     },
+    "packages/pipe-adapter": {
+      "name": "@seatd/pipe-adapter",
+      "dependencies": {
+        "@seatd/protocol": "workspace:*",
+      },
+    },
     "packages/pipe-plan": {
       "name": "@seatd/pipe-plan",
     },
@@ -114,6 +134,12 @@
     },
     "packages/screen-engine": {
       "name": "@seatd/screen-engine",
+    },
+    "packages/workflow": {
+      "name": "@seatd/workflow",
+      "dependencies": {
+        "@seatd/protocol": "workspace:*",
+      },
     },
   },
   "packages": {
@@ -249,6 +275,8 @@
 
     "@seatd/pipe": ["@seatd/pipe@workspace:apps/pipe"],
 
+    "@seatd/pipe-adapter": ["@seatd/pipe-adapter@workspace:packages/pipe-adapter"],
+
     "@seatd/pipe-plan": ["@seatd/pipe-plan@workspace:packages/pipe-plan"],
 
     "@seatd/protocol": ["@seatd/protocol@workspace:packages/protocol"],
@@ -258,6 +286,10 @@
     "@seatd/terminal-holder": ["@seatd/terminal-holder@workspace:apps/terminal-holder"],
 
     "@seatd/web": ["@seatd/web@workspace:apps/web"],
+
+    "@seatd/workflow": ["@seatd/workflow@workspace:packages/workflow"],
+
+    "@seatd/workflows": ["@seatd/workflows@workspace:apps/workflows"],
 
     "@tybys/wasm-util": ["@tybys/wasm-util@0.10.4", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A=="],
 

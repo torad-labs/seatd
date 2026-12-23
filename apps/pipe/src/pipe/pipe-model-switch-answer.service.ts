@@ -30,6 +30,7 @@ function awaitAnswer(state: SwitchState, line: string, wait: AnswerWait): boolea
   if (watch === undefined || asked.kind !== "request") {
     return false;
   }
+  const candidate = state.current;
   const answered = Promise.withResolvers<void>();
   const unanswered: UnansweredSwitch = {
     ...wait,
@@ -38,8 +39,23 @@ function awaitAnswer(state: SwitchState, line: string, wait: AnswerWait): boolea
     fate: "unanswered",
     answered: answered.promise,
     settle: (fate: UnansweredSwitch["fate"]): void => {
-      if (unanswered.fate === "unanswered") {
+      if (unanswered.fate !== "unanswered") {
+        return;
+      }
+      try {
+        if (fate === "accepted" && state.current === candidate) {
+          candidate.commitDriver?.();
+        }
         unanswered.fate = fate;
+      } catch (error) {
+        // The program accepted the switch but its durable authority is
+        // indeterminate. Neither releasing input nor replaying it is safe.
+        unanswered.fate = "refused";
+        state.deps.err(`seatd-pipe: cannot commit replacement: ${describeError(error)}`);
+        state.onTerminal?.();
+        forgetAnswer(state, line);
+        endWithNeither(state, line, wait.model);
+      } finally {
         answered.resolve();
       }
     },

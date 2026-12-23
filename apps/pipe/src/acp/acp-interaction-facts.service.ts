@@ -1,18 +1,13 @@
-import type {
-  FactHead,
-  InputStatus,
-  InteractionEvidence,
-  InteractionFact,
-  PromptOutcome,
-} from "./acp-interaction.types.ts";
-import type { TraceState } from "./acp-interaction-state.types.ts";
+import type { FactHead, InputFact, InteractionFact, PromptOutcome } from "./acp-interaction.types.ts";
+import type { BoundGeneration, TraceState } from "./acp-interaction-state.types.ts";
+import type { SessionFact } from "./acp-interaction-work.types.ts";
 
 /* How the interaction trace says a fact: the next in the session's one order, handed to the observer as it is made. */
 
 function emit(
   state: TraceState,
   generation: number | undefined,
-  build: (head: FactHead) => InteractionFact,
+  build: (head: FactHead) => SessionFact,
 ): void {
   state.seq += 1;
   state.observe?.(build({ source: state.source, seq: state.seq, generation }));
@@ -21,12 +16,8 @@ function emit(
 function emitInput(
   state: TraceState,
   input: string,
-  fields: {
-    readonly status: InputStatus;
-    readonly generation: number | undefined;
-    readonly turn: string | undefined;
-    readonly evidence?: InteractionEvidence | undefined;
-    readonly reason?: string | undefined;
+  fields: Pick<InputFact, "status" | "generation" | "turn" | "failedAttempt" | "hookReply" | "reason"> & {
+    readonly evidence?: InputFact["evidence"];
   },
 ): void {
   emit(
@@ -40,8 +31,19 @@ function emitInput(
       turn: fields.turn,
       evidence: fields.evidence,
       ...(fields.reason !== undefined && { reason: fields.reason }),
+      ...(fields.hookReply !== undefined && { hookReply: fields.hookReply }),
+      ...(fields.failedAttempt !== undefined && { failedAttempt: fields.failedAttempt }),
     }),
   );
+}
+
+/** The connection, while what it says still counts. One let go of says nothing more, though its turn may be open. */
+function heardOn(state: TraceState, connection: object): BoundGeneration | undefined {
+  const held = state.bound.get(connection);
+  if (held?.isReleased === true) {
+    return undefined;
+  }
+  return held;
 }
 
 function removeFrom(list: string[], value: string): boolean {
@@ -85,4 +87,4 @@ function settlePromptAs(state: TraceState, prompt: string, outcome: PromptOutcom
   );
 }
 
-export { detachInput, emit, emitInput, removeFrom, settlePromptAs };
+export { detachInput, emit, emitInput, heardOn, removeFrom, settlePromptAs };

@@ -24,7 +24,7 @@ const MAX_PROCESS_RECORD_BYTES = 32_768;
 
 interface ResolvedTranscriptLayout {
   readonly layout: TranscriptLayout;
-  /** Verifies the process identity and selected path-template values before a later irreversible use. */
+  /** Verifies the process identity and selected path-template values, which were read once, before they are used. */
   isCurrent(): boolean;
 }
 

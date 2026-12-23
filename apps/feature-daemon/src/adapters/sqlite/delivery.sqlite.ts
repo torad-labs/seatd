@@ -1,6 +1,11 @@
 import type { Database, SQLQueryBindings, Statement } from "bun:sqlite";
-import type { DeliveryRepository, DeliveryTargetOptions } from "#features/messaging/delivery.repository.ts";
+import type {
+  DeliveryFact,
+  DeliveryRepository,
+  DeliveryTargetOptions,
+} from "#features/messaging/delivery.repository.ts";
 import type { DeliveryStateKind, StoredDelivery } from "#features/messaging/delivery.types.ts";
+import { CommittedChanges } from "#kernel/committed-changes.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createChannelPacingQuery } from "./delivery-pacing.sqlite.ts";
@@ -196,6 +201,35 @@ function optionalDelivery(row: DeliveryRow | null): StoredDelivery | undefined {
   }
 }
 
+function deliveryChanges(sql: DeliveryStatements): {
+  changes: CommittedChanges<DeliveryFact>;
+  insert: DeliveryRepository["insert"];
+  update: DeliveryRepository["update"];
+  nextChange: DeliveryRepository["nextChange"];
+} {
+  const changes = new CommittedChanges<DeliveryFact>();
+  function publish({ messageId, state }: StoredDelivery): void {
+    changes.publish(messageId, { messageId, state });
+  }
+  return {
+    changes,
+    insert: (delivery: StoredDelivery): void => {
+      sql.insertStmt.run(...toValues(delivery));
+      publish(delivery);
+    },
+
+    update: (delivery: StoredDelivery): void => {
+      const written = sql.updateStmt.run(...toValues(delivery).slice(1), delivery.messageId);
+      if (written.changes !== 1) {
+        throw new Error(`delivery ${delivery.messageId} is not stored`);
+      }
+      publish(delivery);
+    },
+
+    nextChange: (id: string, signal: AbortSignal) => changes.next(id, signal),
+  };
+}
+
 /** The outbox in seatd.db (15-fleet-commands.md §4.1). */
 export { DELIVERIES_MIGRATION_SQL };
 export function createDeliveryRepositorySqlite(options: { readonly database: Database }): DeliveryRepository {
@@ -205,11 +239,11 @@ export function createDeliveryRepositorySqlite(options: { readonly database: Dat
     return optionalDelivery(sql.selectManaged.get(episode, key));
   }
 
+  const { changes, insert, update, nextChange } = deliveryChanges(sql);
   return {
-    insert: (delivery: StoredDelivery): void => {
-      sql.insertStmt.run(...toValues(delivery));
-    },
-
+    nextChange,
+    insert,
+    update,
     get: (messageId: string): StoredDelivery | undefined => optionalDelivery(sql.selectById.get(messageId)),
 
     findManaged,
@@ -232,13 +266,6 @@ export function createDeliveryRepositorySqlite(options: { readonly database: Dat
     legacyMessageId: (recipient: SeatName, key: string): string | undefined =>
       sql.selectLegacy.get(recipient, key)?.messageId,
 
-    update: (delivery: StoredDelivery): void => {
-      const written = sql.updateStmt.run(...toValues(delivery).slice(1), delivery.messageId);
-      if (written.changes !== 1) {
-        throw new Error(`delivery ${delivery.messageId} is not stored`);
-      }
-    },
-
     listByState: (state: DeliveryStateKind): readonly StoredDelivery[] =>
       sql.selectByState.all(state).map(toDelivery),
 
@@ -252,6 +279,7 @@ export function createDeliveryRepositorySqlite(options: { readonly database: Dat
 
     // IMMEDIATE takes the write lock before the first read: dedup, baseline and insert cannot interleave
     // with another enqueue. Nested transactions become savepoints inside that same atomic operation.
-    transaction: <Outcome>(run: () => Outcome): Outcome => database.transaction(run).immediate(),
+    transaction: <Outcome>(run: () => Outcome): Outcome =>
+      changes.transaction(() => database.transaction(run).immediate()),
   };
 }

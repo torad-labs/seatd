@@ -9,6 +9,7 @@ import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adap
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -39,6 +40,15 @@ interface AlteredFacts extends ProcessFacts {
    * as a process that reused its pid would.
    */
   restart(pid: number, options?: { readonly afterReads?: number }): void;
+  /**
+   * Once `pid`'s environment has been read once more, it reads as `environment`, as a process that then became another
+   * program would: its start stays. With `forReads`, it reads as its own again after that many.
+   */
+  becomeAfterRead(
+    pid: number,
+    environment: Readonly<Record<string, string>>,
+    options?: { readonly forReads?: number },
+  ): void;
   /** How many times `pid`'s fact or identity has been read. */
   readsOf(pid: number): number;
   /** From now on this read of `pid` is unreadable, as a hidden or racing entry is; `fact` refuses its identity too. */
@@ -63,12 +73,48 @@ function anotherStart<Life extends ProcessIdentity>(fact: Life): Life {
   return { ...fact, start };
 }
 
+interface NextProgram {
+  readonly environment: Readonly<Record<string, string>>;
+  /** How many reads answer it, once the process's own environment has been read. */
+  readonly forReads: number;
+  /** The reads made since the process was to become this program. */
+  reads: number;
+}
+
+/** The host's environment reads, but for a process a test makes another program once its own has been read. */
+function changingEnvironments(facts: ProcessFacts): Pick<AlteredFacts, "becomeAfterRead"> & {
+  read: ProcessFacts["environment"];
+} {
+  const becoming = new Map<number, NextProgram>();
+  return {
+    read: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> => {
+      const next = becoming.get(pid);
+      if (next === undefined) {
+        return facts.environment(pid, names);
+      }
+      next.reads += 1;
+      if (next.reads === 1 || next.reads > next.forReads + 1) {
+        return facts.environment(pid, names);
+      }
+      return { kind: "known", value: new Map(names.map((name) => [name, next.environment[name]])) };
+    },
+    becomeAfterRead: (
+      pid: number,
+      environment: Readonly<Record<string, string>>,
+      options: { readonly forReads?: number } = {},
+    ): void => {
+      becoming.set(pid, { environment, forReads: options.forReads ?? Number.POSITIVE_INFINITY, reads: 0 });
+    },
+  };
+}
+
 function alteredFacts(facts: ProcessFacts): AlteredFacts {
   /** For each restarted pid, the count of reads of its fact after which it reads restarted. */
   const restarted = new Map<number, number>();
   const reads = new Map<number, number>();
   const readsOf = (pid: number): number => reads.get(pid) ?? 0;
   const refused = new Map<number, Set<Refusable>>();
+  const environments = changingEnvironments(facts);
   const isRefused = (pid: number, read: Refusable): boolean => refused.get(pid)?.has(read) === true;
   const refusal: Read<never> = { kind: "unreadable", reason: "the test refused this read" };
   /** A read of `pid`'s fact or identity, counted, refused, and restarted alike, as both are one process's life. */
@@ -101,15 +147,17 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
       if (isRefused(pid, "environment")) {
         return refusal;
       }
-      return facts.environment(pid, names);
+      return environments.read(pid, names);
     },
     use: (pid: number): Read<ProcessUse> => facts.use(pid),
+    cpu: (pid: number): Read<ProcessCpu> => facts.cpu(pid),
     onTerminal: (device: number): Read<readonly number[]> => facts.onTerminal(device),
     ofUser: (): Read<readonly number[]> => facts.ofUser(),
     inGroup: (pgid: number): Read<readonly number[]> => facts.inGroup(pgid),
     restart: (pid: number, options: { readonly afterReads?: number } = {}): void => {
       restarted.set(pid, readsOf(pid) + (options.afterReads ?? 0));
     },
+    becomeAfterRead: environments.becomeAfterRead,
     readsOf,
     refuse: (pid: number, read: Refusable): void => {
       refused.set(pid, new Set([...(refused.get(pid) ?? []), read]));

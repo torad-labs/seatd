@@ -102,9 +102,8 @@ test("a marked run's witness keeps the turn a judge needs, reads back the same o
   const salt = ended?.salt ?? "";
   expect(ended?.reply?.words).toEqual(expect.arrayContaining(wordDigestsOf(salt, "alpha")));
   expect(ended?.reply?.words).not.toEqual(expect.arrayContaining(wordDigestsOf(salt, "omega")));
-  expect(seen.map((observation) => readWitness(observation.record)?.seq)).toEqual(
-    seen.map((_observation, index) => index + 1),
-  );
+  const seqs = seen.map((observation) => readWitness(observation.record)?.seq ?? 0);
+  expect(seqs).toEqual([...new Set(seqs)].toSorted((one, other) => one - other));
   const text = (readTextSync(file) ?? "").toLowerCase();
   expect(text).toContain('"status":"ended"');
   for (const said of ["alpha", "asked"]) {

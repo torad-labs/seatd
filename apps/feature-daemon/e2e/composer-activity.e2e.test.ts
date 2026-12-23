@@ -45,8 +45,30 @@ async function turnRig(): Promise<{
   return { daemon, projects, path, recordPath: `${projects}/records/${spawned.pid}.json`, pid: spawned.pid };
 }
 
-test("a completed Claude turn is idle despite CPU activity, and the next turn is working until completion", async () => {
-  const { daemon, path } = await turnRig();
+async function reloadLifecycleFields(daemon: BootedDaemon, projects: string): Promise<void> {
+  await Bun.write(
+    `${daemon.home.rootDir}/harness-profiles.json`,
+    JSON.stringify([
+      {
+        provider: "claude",
+        transcripts: { projectsDir: projects, recordsDir: `${projects}/records` },
+        status: {
+          transcript: {
+            timestamp: "when",
+            rules: [
+              { state: "working", match: { action: "begin" } },
+              { state: "idle", match: { action: "finished" } },
+            ],
+          },
+        },
+      },
+    ]),
+  );
+  await daemon.root.signals.reload();
+}
+
+test("a busy process follows turn boundaries before and after SIGHUP changes the lifecycle fields", async () => {
+  const { daemon, projects, path, pid } = await turnRig();
   const entries: Record<string, unknown>[] = [];
   const append = async (entry: Record<string, unknown>): Promise<void> => {
     entries.push({ timestamp: new Date(daemon.root.clock.now()).toISOString(), ...entry });
@@ -83,6 +105,21 @@ test("a completed Claude turn is idle despite CPU activity, and the next turn is
   expect(unwrap(await daemon.host.status("turns")).activity).toMatchObject({ state: "working" });
   await append({ type: "system", subtype: "turn_duration" });
   expect(unwrap(await daemon.host.status("turns")).activity).toMatchObject({ state: "idle" });
+
+  // Change the transcript vocabulary under the same CPU-bound process, not a fresh launch.
+  await reloadLifecycleFields(daemon, projects);
+  const when = new Date(daemon.root.clock.now()).toISOString();
+  await Bun.write(path, `${JSON.stringify({ action: "begin", when })}\n`);
+  expect(unwrap(await daemon.host.status("turns")).activity).toMatchObject({
+    state: "working",
+    source: "profile",
+  });
+  await Bun.write(path, `${JSON.stringify({ action: "finished", when })}\n`);
+  expect(unwrap(await daemon.host.status("turns")).activity).toMatchObject({
+    state: "idle",
+    source: "profile",
+  });
+  expect(unwrap(await daemon.host.status("turns")).process.pid).toBe(pid);
 });
 
 test("live process state handles initial idle, interrupts, local commands and compaction despite CPU", async () => {
@@ -124,40 +161,4 @@ test("live process state handles initial idle, interrupts, local commands and co
   expect(unwrap(await daemon.host.status("turns")).activity).not.toMatchObject({ state: "idle" });
   await Bun.write(recordPath, JSON.stringify({ ...record, cwd: "/wrong-seat" }));
   expect(unwrap(await daemon.host.status("turns")).activity).not.toMatchObject({ state: "idle" });
-});
-
-test("SIGHUP changes lifecycle field names for a running seat", async () => {
-  const { daemon, projects, path } = await turnRig();
-  const append = async (entry: Record<string, unknown>): Promise<void> => {
-    await Bun.write(path, `${JSON.stringify(entry)}\n`);
-  };
-  await Bun.write(
-    `${daemon.home.rootDir}/harness-profiles.json`,
-    JSON.stringify([
-      {
-        provider: "claude",
-        transcripts: { projectsDir: projects, recordsDir: `${projects}/records` },
-        status: {
-          transcript: {
-            timestamp: "when",
-            rules: [
-              { state: "working", match: { action: "begin" } },
-              { state: "idle", match: { action: "finished" } },
-            ],
-          },
-        },
-      },
-    ]),
-  );
-  await daemon.root.signals.reload();
-  await append({ action: "begin", when: new Date(daemon.root.clock.now()).toISOString() });
-  expect(unwrap(await daemon.host.status("turns")).activity).toMatchObject({
-    state: "working",
-    source: "profile",
-  });
-  await append({ action: "finished", when: new Date(daemon.root.clock.now()).toISOString() });
-  expect(unwrap(await daemon.host.status("turns")).activity).toMatchObject({
-    state: "idle",
-    source: "profile",
-  });
 });

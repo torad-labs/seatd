@@ -49,51 +49,62 @@ describe("a seatd that is slow to admit the seat", () => {
   });
 });
 
-describe("a seatd that restarts while the program runs", () => {
-  test("is asked to register the running program again, in its scope, under its token and in its group", async () => {
-    await inScene({}, async ({ daemon, host, deps, lines }) => {
-      host.onStart((process) => {
-        process.moveTo(SCOPE);
-      });
-      const running = runPipe(argvFor(daemon.root), deps);
-      await until(() => daemon.reports().length === 1, "the start report");
-      daemon.restart({ pipeSpawn: PLAN, identify: UNKNOWN_TOKEN });
-      await until(() => daemon.sent("pipeSpawn").length === 2, "the registration again");
-      const [first, again] = daemon.sent("pipeSpawn");
-      const [seated] = host.started;
-      expect(first).toMatchObject({ seat: SEAT, group: GROUP });
-      // No Desktop session started this launcher, so it names none.
-      expect(first).not.toHaveProperty("hostSession");
-      expect(again).not.toHaveProperty("hostSession");
-      expect(again).toMatchObject({
+test("a held seat needs no spawn; a lost one retries through quiescence, closed admission and capacity refusals", async () => {
+  const quiescing: JsonValue = {
+    ok: false,
+    error: "BACKEND_DENIED",
+    reason: "server is quiesced — not accepting new frames",
+  };
+  const stopping: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: "spawn admission is closed" };
+  const busyCapacity: JsonValue = {
+    ok: false,
+    error: "BACKEND_DENIED",
+    reason: "SEAT_CAPACITY_EXHAUSTED: survivor scope count is unknown; retry when the scope scan succeeds",
+  };
+  await inScene({ pipeInput: [] }, async ({ daemon, host, deps, lines }) => {
+    host.onStart((process) => {
+      process.moveTo(SCOPE);
+    });
+    const running = runPipe(argvFor(daemon.root), deps);
+    await until(() => daemon.reports().length === 1, "the start report");
+
+    await until(() => daemon.sent("pipeInput").length === 1, "initial poll");
+    daemon.restart({ pipeSpawn: PLAN, identify: STILL_HELD, pipeInput: [] });
+    await until(() => daemon.sent("identify").length === 1, "identify after the reconnect");
+    await until(() => daemon.sent("pipeInput").length >= 2, "polling resumed");
+    expect(daemon.sent("pipeSpawn")).toHaveLength(1);
+
+    daemon.restart({ pipeSpawn: quiescing, identify: quiescing });
+    await until(() => daemon.sent("identify").length > 1, "transient quiescing identify");
+
+    daemon.restart({ pipeSpawn: busyCapacity, identify: UNKNOWN_TOKEN });
+    await until(() => daemon.sent("pipeSpawn").length >= 2, "transient capacity refusal");
+
+    daemon.restart({ pipeSpawn: stopping, identify: UNKNOWN_TOKEN });
+    const beforeStopping = daemon.sent("pipeSpawn").length;
+    await until(() => daemon.sent("pipeSpawn").length > beforeStopping, "transient closed admission");
+
+    daemon.restart({ pipeSpawn: PLAN, identify: UNKNOWN_TOKEN });
+    const said = `seatd-pipe: seat ${SEAT} registered again with seatd`;
+    await until(() => lines.includes(said), "recovered registration after transient refusals");
+    expect(lines.some((line) => line.includes("would not register"))).toBe(false);
+    const spawns = daemon.sent("pipeSpawn");
+    expect(spawns[0]).toMatchObject({ seat: SEAT, group: GROUP });
+    expect(spawns[0]).not.toHaveProperty("hostSession");
+    const [seated] = host.started;
+    // Every retry must re-adopt the same live child under its original identity.
+    for (const retry of spawns.slice(1)) {
+      expect(retry).not.toHaveProperty("hostSession");
+      expect(retry).toMatchObject({
         seat: SEAT,
         group: GROUP,
         provider: PROGRAM,
         adopt: { pid: seated?.pid ?? 0, scope: SCOPE, token: SEAT_TOKEN },
       });
-      // The launcher says so once the daemon's answer to the registration comes back, a moment after it was sent.
-      const said = `seatd-pipe: seat ${SEAT} registered again with seatd`;
-      await until(() => lines.includes(said), "the registration answered");
-      seated?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-      expect(daemon.reports().at(-1)).toMatchObject({ kind: "exited", code: 0 });
-    });
-  });
-
-  test("that still holds the seat is not asked to register it again", async () => {
-    await inScene({}, async ({ daemon, host, deps }) => {
-      host.onStart((process) => {
-        process.moveTo(SCOPE);
-      });
-      const running = runPipe(argvFor(daemon.root), deps);
-      await until(() => daemon.reports().length === 1, "the start report");
-      daemon.restart({ pipeSpawn: PLAN, identify: STILL_HELD });
-      await until(() => daemon.sent("identify").length === 1, "the identify after the reconnect");
-      const [seated] = host.started;
-      seated?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-      expect(daemon.sent("pipeSpawn")).toHaveLength(1);
-    });
+    }
+    seated?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+    expect(daemon.reports().at(-1)).toMatchObject({ kind: "exited", code: 0 });
   });
 });
 
@@ -120,47 +131,6 @@ describe("a seatd that still holds the seat and supports pipe-seat-rename", () =
   });
 });
 
-describe("a restarting seatd that transiently refuses registration", () => {
-  test("keeps retrying across quiesced, stopping and startup capacity refusals until registered again", async () => {
-    const quiescing: JsonValue = {
-      ok: false,
-      error: "BACKEND_DENIED",
-      reason: "server is quiesced — not accepting new frames",
-    };
-    const stopping: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: "spawn admission is closed" };
-    const busyCapacity: JsonValue = {
-      ok: false,
-      error: "BACKEND_DENIED",
-      reason: "SEAT_CAPACITY_EXHAUSTED: survivor scope count is unknown; retry when the scope scan succeeds",
-    };
-    await inScene({}, async ({ daemon, host, deps, lines }) => {
-      host.onStart((process) => {
-        process.moveTo(SCOPE);
-      });
-      const running = runPipe(argvFor(daemon.root), deps);
-      await until(() => daemon.reports().length === 1, "the start report");
-
-      daemon.restart({ pipeSpawn: quiescing, identify: quiescing });
-      await until(() => daemon.sent("identify").length > 0, "transient quiescing identify");
-
-      daemon.restart({ pipeSpawn: busyCapacity, identify: UNKNOWN_TOKEN });
-      await until(() => daemon.sent("pipeSpawn").length >= 2, "transient capacity refusal");
-
-      daemon.restart({ pipeSpawn: stopping, identify: UNKNOWN_TOKEN });
-      const beforeStopping = daemon.sent("pipeSpawn").length;
-      await until(() => daemon.sent("pipeSpawn").length > beforeStopping, "transient closed admission");
-
-      daemon.restart({ pipeSpawn: PLAN, identify: UNKNOWN_TOKEN });
-      const said = `seatd-pipe: seat ${SEAT} registered again with seatd`;
-      await until(() => lines.includes(said), "recovered registration after transient refusals");
-
-      expect(lines.some((line) => line.includes("would not register"))).toBe(false);
-      host.started[0]?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    });
-  });
-});
-
 describe("the Desktop session that started the launcher", () => {
   test("is named to seatd on the first spawn and on the registration again after a restart", async () => {
     const env = { ...CALLER_ENV, [HOST_SESSION_VARIABLE]: DESKTOP_SESSION };
@@ -175,11 +145,13 @@ describe("the Desktop session that started the launcher", () => {
         daemon.restart({ pipeSpawn: PLAN, identify: UNKNOWN_TOKEN });
         await until(() => daemon.sent("pipeSpawn").length === 2, "the registration again");
         const [first, again] = daemon.sent("pipeSpawn");
-        expect(first).toMatchObject({ seat: SEAT, hostSession: DESKTOP_SESSION });
+        expect(first).toMatchObject({ seat: SEAT, group: GROUP, hostSession: DESKTOP_SESSION });
         expect(again).toMatchObject({
           seat: SEAT,
+          group: GROUP,
+          provider: PROGRAM,
           hostSession: DESKTOP_SESSION,
-          adopt: { token: SEAT_TOKEN },
+          adopt: { pid: host.started[0]?.pid, scope: SCOPE, token: SEAT_TOKEN },
         });
         // The id is all of the caller's environment that reaches seatd.
         expect(JSON.stringify(first)).not.toContain(CALLER_SECRET);
@@ -218,9 +190,9 @@ describe("a program run in its seat", () => {
     });
   });
 
-  test("puts nothing in before its caller's first line", async () => {
+  test("holds input until the caller's first line and closes quietly with the acknowledgement poll open", async () => {
     const pipeInput: JsonValue[] = [{ ok: true, result: { id: "1", line: "seatd's line" } }];
-    await inScene({ pipeInput }, async ({ daemon, host, deps }) => {
+    await inScene({ pipeInput }, async ({ daemon, host, deps, lines }) => {
       host.onStart((process) => {
         process.moveTo(SCOPE);
       });
@@ -229,28 +201,16 @@ describe("a program run in its seat", () => {
       await Bun.sleep(SLOW_MOVES * SLOW_MOVE_MS);
       const [seated] = host.started;
       expect(seated?.read).toEqual([]);
-      host.send("the caller's initialize\n");
+      host.send('{"type":"control_request"');
+      host.send("}\n");
       await until(
-        () => seated?.read?.join("") === "the caller's initialize\nseatd's line\n",
+        () => seated?.read?.join("") === '{"type":"control_request"}\nseatd\'s line\n',
         "the line after it",
       );
+      await until(() => daemon.sent("pipeInput").length === 2, "the open acknowledgement poll");
+      expect(daemon.sent("pipeInput").at(-1)).toMatchObject({ seat: SEAT, token: SEAT_TOKEN, written: "1" });
       host.close();
-      seated?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    });
-  });
-});
-
-describe("a program exiting while a pipeInput poll is open", () => {
-  test("writes nothing to stderr on normal shutdown", async () => {
-    await inScene({ pipeInput: [] }, async ({ daemon, host, deps, lines }) => {
-      host.onStart((process) => {
-        process.moveTo(SCOPE);
-      });
-      const running = runPipe(argvFor(daemon.root), deps);
-      await until(() => daemon.sent("pipeInput").length === 1, "the open pipeInput poll");
-      host.close();
-      host.started[0]?.end({ code: PROGRAM_EXIT, signal: undefined });
+      seated?.end({ code: PROGRAM_EXIT, signal: undefined });
       expect(await running).toBe(PROGRAM_EXIT);
       expect(lines).toEqual([]);
     });

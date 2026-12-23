@@ -10,7 +10,7 @@ import type { SeatClassification } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { TerminalStamp } from "./episode.repository.ts";
 import type { ReplyFields } from "./episode-extensions.port.ts";
-import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
+import type { EpisodeEnd, SeatRecord, SpawnRequest } from "./seat.types.ts";
 import type { CapacityWaiter } from "./seat-capacity-wait.types.ts";
 import { createSeatFactOutbox, type SeatFactOutbox, screensPublishing } from "./seat-fact-outbox.service.ts";
 import type { SeatPressureCounts } from "./seat-input.types.ts";
@@ -22,12 +22,13 @@ import type { SeatServiceDeps, SpawnFailure } from "./seat-service-deps.port.ts"
 import type { TerminalReplay } from "./terminal-holder.port.ts";
 
 /**
- * What one generation's process was started as: the argv it was executed with, the profile's arguments included,
- * and when it started on the wall clock. An adopted seat's comes from its terminal's tag and the holder's spawn time,
- * so it survives a restart of the daemon (20-terminal-holder.md section 6.2).
+ * What one generation's process was started as: the argv it was executed with, the profile's arguments included, and
+ * when it started on the wall clock. An adopted seat's comes from its terminal's tag and the holder's spawn time, so
+ * it survives a restart of the daemon (20-terminal-holder.md section 6.2).
  */
 export interface SeatLaunched {
-  readonly argv: readonly string[];
+  /** The argv as the verbs show it (`shownArgvOf`), written once here as every read of the seat's row answers it. */
+  readonly shownArgv: readonly string[];
   /** Epoch milliseconds. */
   readonly startedAt: number;
 }
@@ -225,6 +226,11 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
 /** Whether `runtime` is still the generation the seat's name maps to. */
 export function isCurrent(generation: SeatGeneration): boolean {
   return generation.core.runtimes.get(generation.seat) === generation.runtime;
+}
+
+/** Whether the seat's running leader is this daemon itself: the kill of that seat would be the daemon's own. */
+export function isLedByDaemon(core: SeatCore, record: SeatRecord): boolean {
+  return record.state.kind === "live" && record.state.pid === core.deps.daemonPid;
 }
 
 export function appendJournal(

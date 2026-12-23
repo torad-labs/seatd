@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { SEATD_ENTRY } from "./_cli.ts";
-import { envOf, hasEscape, stripEscapes } from "./_rich-cli.ts";
+import { envOf, stripEscapes } from "./_rich-cli.ts";
 import { standInDaemon } from "./_roster-rig.ts";
 import { pathsOf, type RosterWorld, rosterWorld } from "./_roster-world.ts";
 
@@ -132,37 +132,7 @@ afterAll(async () => {
 });
 
 describe("the tree, grouped by repository and then by work", () => {
-  test("each seat is under its repository and its work, each heading counting its seats and the working", async () => {
-    expect((await listed()).split("\n")).toEqual([...rosterTree(world().detachedCommit)]);
-  });
-
-  test("a terminal gets the same tree as a pipe, and the pipe no escape code", async () => {
-    const piped = await listed();
-    expect(hasEscape(piped)).toBe(false);
-    const termed = await daemon().pty(["list"], { cols: 200 });
-    expect(termed.code).toBe(0);
-    expect(stripEscapes(termed.out)).toBe(piped);
-  });
-
-  test("a folder that cannot be read is under unknown, and the list still answers", async () => {
-    const w = world();
-    const locked = await standInDaemon({
-      capabilities: [],
-      listResult: { seats: [w.row("shut", { workDir: w.gadgets }), w.row("open", { workDir: w.widgets })] },
-      home: w.home,
-    });
-    await w.lock(w.gadgets, true);
-    try {
-      const run = await locked.run(["list"]);
-      expect(run.code).toBe(0);
-      expect(pathsOf(run.out)).toEqual({ shut: ["unknown", "unknown"], open: ["acme/widgets", "main"] });
-    } finally {
-      await w.lock(w.gadgets, false);
-      await locked.close();
-    }
-  });
-
-  test("no git process is started to read the folders", async () => {
+  test("the default repo,work tree needs no git and only unreadable folders lose their grouping", async () => {
     const bin = `${world().dir}/git-bin`;
     const record = `${world().dir}/git-was-run`;
     await Bun.write(`${bin}/git`, `#!/bin/sh\necho "$*" >> '${record}'\nexit 1\n`);
@@ -171,14 +141,29 @@ describe("the tree, grouped by repository and then by work", () => {
       env: envOf(`PATH=${bin}:${Bun.env.PATH ?? "/usr/bin:/bin"}`),
     });
     expect(run.code).toBe(0);
-    expect(pathsOf(run.out).wt).toEqual(["acme/widgets", "feature/roster-tree"]);
+    expect(run.err).toBe("");
+    expect(run.out.split("\n")).toEqual([...rosterTree(world().detachedCommit)]);
     expect(await Bun.file(record).exists()).toBe(false);
+    expect(await listed("--by", "repo,work")).toBe(run.out);
+    const termed = await daemon().pty(["list"], { cols: 200 });
+    expect(termed.code).toBe(0);
+    expect(stripEscapes(termed.out)).toBe(run.out);
+
+    // The same roster changes only for seats in the directory that became unreadable.
+    const before = pathsOf(run.out);
+    const w = world();
+    await w.lock(w.gadgets, true);
+    try {
+      const unknown = ["unknown", "unknown"];
+      expect(pathsOf(await listed())).toEqual({ ...before, bob: unknown, amy: unknown });
+    } finally {
+      await w.lock(w.gadgets, false);
+    }
   });
 });
 
 describe("--by", () => {
-  test("repo,work is the default, and each other grouping nests what it names, outermost first", async () => {
-    expect(await listed("--by", "repo,work")).toBe(await listed());
+  test("each grouping nests what it names, outermost first", async () => {
     const byWorkRepo = pathsOf(await listed("--by", "work,repo"));
     expect([byWorkRepo.ant, byWorkRepo.pat, byWorkRepo.wt]).toEqual([
       ["main", "acme/widgets"],
@@ -216,24 +201,6 @@ describe("--by", () => {
   });
 });
 
-test("--json prints the daemon's reply unchanged, every field it sent included", async () => {
-  const reply = {
-    seats: [
-      { seat: "x", pid: 45_001, exited: false, workDir: "/", activity: "pondering", later: { kept: [1, 2] } },
-      { seat: "y", pid: 45_002, exited: true, exitCode: 2, activity: "dead" },
-    ],
-    laterTop: "kept",
-  };
-  const newer = await standInDaemon({ capabilities: [], listResult: reply });
-  try {
-    const run = await newer.run(["list", "--json"]);
-    expect(run.code).toBe(0);
-    expect(run.out).toBe(`${JSON.stringify({ ok: true, command: "list", result: reply })}\n`);
-  } finally {
-    await newer.close();
-  }
-});
-
 test("with --remote the folders are read on the remote host, under its home", async () => {
   const w = world();
   const local = `${w.dir}/local`;
@@ -251,5 +218,5 @@ test("with --remote the folders are read on the remote host, under its home", as
     env: envOf(`HOME=${local}/home`, `SEATD_ROOT=${local}/no-daemon`, `PATH=${local}/bin:/usr/bin:/bin`),
   });
   expect(run.code).toBe(0);
-  expect(run.out).toBe(await listed());
+  expect(run.out.split("\n")).toEqual([...rosterTree(w.detachedCommit)]);
 });

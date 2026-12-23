@@ -12,8 +12,10 @@ import { GROUP_SET_VERB, GROUP_STATUS_VERB } from "./verb-group.ts";
 import { HARNESS_PROFILES_CHECK_VERB } from "./verb-harness-profiles-check.ts";
 import { INBOX_STORE_VERBS } from "./verb-inbox-status.ts";
 import { KILL_EPISODE_VERB } from "./verb-kill-episode.ts";
+import { MEMORY_WAIT_VERB } from "./verb-memory-wait.ts";
 import { LOG_OUTPUT_VERB } from "./verb-output-log.ts";
 import { PIPE_RUNTIME_VERBS } from "./verb-pipe-control.ts";
+import { PIPE_MODEL_SWITCHES_VERB } from "./verb-pipe-model-switches.ts";
 import { PIPE_REPORT_VERB, PIPE_SPAWN_VERB } from "./verb-pipe-seat.ts";
 import { QUIESCE_VERB } from "./verb-quiesce.ts";
 import { RESPAWN_VERB } from "./verb-respawn.ts";
@@ -53,7 +55,13 @@ import {
   WORKSPACE_GET_VERB,
   WORKSPACE_LIST_VERB,
 } from "./verb-workspace.ts";
-import { parseDeliveryStatus, parseSendMessage, VERBATIM_TURN_CAPABILITY } from "./verbs-messaging.ts";
+import {
+  ACTIVITY_WAIT_CAPABILITY,
+  DELIVERY_WAIT_CAPABILITY,
+  parseDeliveryStatus,
+  parseSendMessage,
+  VERBATIM_TURN_CAPABILITY,
+} from "./verbs-messaging.ts";
 import {
   parseKill,
   parseReadScreen,
@@ -161,6 +169,7 @@ export const VERB_TABLE: VerbTable = {
     targetArgument: "seat",
     capability: undefined,
     addedCapabilities: [
+      { capability: ACTIVITY_WAIT_CAPABILITY, place: 61, optIn: undefined },
       { capability: SILENT_FOR_CAPABILITY, place: SILENT_FOR_CAPABILITY_PLACE, optIn: undefined },
     ],
     parseArguments: parseSubscribe,
@@ -206,9 +215,10 @@ export const VERB_TABLE: VerbTable = {
   },
   deliveryStatus: {
     access: { callers: "everyone", attach: "never", web: "watch" },
-    waits: false,
+    waits: true,
     targetArgument: undefined,
     capability: CAPABILITY.seatMessaging,
+    addedCapabilities: [{ capability: DELIVERY_WAIT_CAPABILITY, place: 62, optIn: undefined }],
     parseArguments: parseDeliveryStatus,
     readResult: readDeliveryStatusResult,
   },
@@ -248,6 +258,7 @@ export const VERB_TABLE: VerbTable = {
   seatUsage: SEAT_USAGE_VERB,
   activityHistory: ACTIVITY_HISTORY_VERB,
   pipeSpawn: PIPE_SPAWN_VERB,
+  pipeModelSwitches: PIPE_MODEL_SWITCHES_VERB,
   pipeReport: PIPE_REPORT_VERB,
   ...PIPE_RUNTIME_VERBS,
   seatRename: SEAT_RENAME_VERB,
@@ -263,6 +274,7 @@ export const VERB_TABLE: VerbTable = {
   waitCapacity: CAPACITY_WAIT_VERB,
   builds: BUILDS_VERB,
   subscribeEvents: SUBSCRIBE_EVENTS_VERB,
+  waitMemory: MEMORY_WAIT_VERB,
 };
 /** Whether `value` is a verb name: the one test of the table's keys. */
 export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VERB_TABLE, value);

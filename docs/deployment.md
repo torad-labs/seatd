@@ -16,6 +16,7 @@ If you haven't built and installed the programs yet, start with [getting-started
 - [Upgrading or restarting the daemon without losing seats](#upgrading-or-restarting-the-daemon-without-losing-seats)
 - [Installing seatd on its own](#installing-seatd-on-its-own)
 - [cgroup limits and seat groups](#cgroup-limits-and-seat-groups)
+- [Workflow coordinator](#workflow-coordinator)
 - [Remote access](#remote-access)
 - [Runtime filesystem layout](#runtime-filesystem-layout)
 - [Environment variable reference](#environment-variable-reference)
@@ -37,7 +38,8 @@ The runtime floors are for the release archives. A source build's runtime floor 
 library symbols the resulting binaries reference.
 The Intel Mac archive is cross-built on an Apple-silicon Mac and its programs are only run under Rosetta 2 before
 release; no Intel Mac proves it natively, and nothing measures its macOS floor, so treat that platform as built but
-unproven. Windows and musl Linux are not built. Bun and Rust are only needed to build; the compiled programs carry their own runtime.
+unproven. On a Mac with Apple silicon take the arm64 archive: Rosetta 2 runs the Intel one, more slowly, and
+`seatd doctor` then says so and `seatd upgrade` replaces it. Windows and musl Linux are not built. Bun and Rust are only needed to build; the compiled programs carry their own runtime.
 
 On Linux, seatd also uses:
 
@@ -45,6 +47,11 @@ On Linux, seatd also uses:
   start only when `SEATD_ALLOW_UNCAPPED=1` is set, and run without caps. If it exists but can't reach your user
   manager, seats are refused: fix the user session, since this setting doesn't bypass it.
 - `choom`, optionally, to set each seat's OOM score. Without it, seats are still capped, with no OOM score change.
+- `flock` from util-linux, for `seatd-pipe`. It leaves a mark in the scope just before the program runs, so a program
+  that exits at once is told from a scope that could not be made. The mark goes in `$XDG_RUNTIME_DIR`, `$TMPDIR` or
+  `/tmp`, the first that takes it. Without `flock`, or with none of those folders, `seatd-pipe` takes such an exit as
+  the program's own, and never runs the program without a seat for it.
+- `taskset` from util-linux, for `seatd-pipe`, only where you name [a group's CPUs](#cgroup-limits-and-seat-groups).
 
 ## The two processes
 
@@ -69,6 +76,12 @@ processes and measures their usage without enforcing caps.
 
 - A daemon started by hand, outside a service manager, starts a holder itself when it finds none, detached in its
   own session.
+- A daemon started by hand from inside one of its own seats isn't part of that seat on macOS, nor on Linux without a
+  systemd user manager: stopping the seat ends the seat's own processes, and the daemon and its holder keep running.
+  In a systemd scope it is part of the seat, as everything started there is, and ends with it, so start it from
+  outside seatd. A daemon started from a seat of another root is part of that seat everywhere.
+- A daemon refuses to stop, kill, respawn or restart a seat whose program is the daemon itself (`exec seatd-daemon`):
+  stop the daemon instead.
 - A daemon run by systemd or launchd never starts a holder. It waits up to 10 seconds for `holder.sock`, then exits
   1 saying the holder service is not running, and its service manager restarts it.
 - One daemon and one holder run per root. A second one for the same root refuses to start.
@@ -85,6 +98,7 @@ expects the programs in `~/.local/lib/seatd` (see
 |---|---|---|
 | [`seatd-holder.service`](../packaging/systemd/seatd-holder.service) | yes | `%h/.local/lib/seatd/seatd-holder`. `Type=notify`, `Restart=on-failure` after 2 s, `KillMode=mixed`, `OOMScoreAdjust=-500`, `CPUWeight=1000`. |
 | [`seatd.service`](../packaging/systemd/seatd.service) | yes | `%h/.local/lib/seatd/seatd-daemon` in `WorkingDirectory=%h`. `Type=notify` with `WatchdogSec=60s`, `Restart=on-failure` after 2 s except after exit 73 (`RestartPreventExitStatus=73`, a root another program holds), `OOMScoreAdjust=-400`, `CPUWeight=1000`. `Wants=` and `After=seatd-holder.service`. `ExecReload` sends SIGHUP. |
+| [`seatd-workflows.service`](../packaging/systemd/seatd-workflows.service) | optional | The [workflow coordinator](#workflow-coordinator), started after the daemon. |
 | [`seatd-web.service`](../packaging/systemd/seatd-web.service) | optional | The browser gateway, `seatd-web serve` on `127.0.0.1:8789`. See [Remote access](#remote-access). |
 | [`seatd-agy-mirror.service`](../packaging/systemd/seatd-agy-mirror.service) | optional | `seatd-pipe --sync-agy --watch`, which copies standalone `agy` CLI transcripts into `~/.claude/projects/` so tools that read Claude Code transcripts see them. |
 
@@ -173,6 +187,7 @@ a per-user agent in the `gui/<uid>` domain and expects the programs in `~/.local
 |---|---|---|---|
 | [`ai.torad.seatd-holder.plist`](../packaging/launchd/ai.torad.seatd-holder.plist) | `ai.torad.seatd-holder` | yes | `seatd-holder`, logging to `holder.log` (see [Logs](#logs-1)) |
 | [`ai.torad.seatd.plist`](../packaging/launchd/ai.torad.seatd.plist) | `ai.torad.seatd` | yes | `seatd-daemon` in your home folder, logging to `daemon.log` |
+| [`ai.torad.seatd-workflows.plist`](../packaging/launchd/ai.torad.seatd-workflows.plist) | `ai.torad.seatd-workflows` | optional | The [workflow coordinator](#workflow-coordinator), logging to `workflows.log` |
 | [`ai.torad.seatd-web.plist`](../packaging/launchd/ai.torad.seatd-web.plist) | `ai.torad.seatd-web` | optional | `seatd-web serve` on `127.0.0.1:8789`, logging to `web.log` |
 
 Each agent starts at login and when bootstrapped (`RunAtLoad`). After an unsuccessful exit (a crash or a signal)
@@ -257,8 +272,8 @@ set the same explicit `SEATD_ROOT` on every job to keep logs and state together:
 tail -f ~/.local/state/seatd/daemon.log
 ```
 
-`holder.log` and `web.log` sit beside it. Each start moves the previous file to `.1`, so a crash's lines are still
-there after launchd restarts the job.
+`holder.log`, `workflows.log` and `web.log` sit beside it. Each start moves the previous file to `.1`, so a
+crash's lines are still there after launchd restarts the job.
 
 ### Replacing an older daemon
 
@@ -354,7 +369,8 @@ tries again. `seatd-holder.service` is started before it and changes the root as
   awake.
 - **Caps are measured, not held.** macOS has no per-user process grouping like cgroups, so memory, CPU and task
   use are measured but not limited. A spawn's `limits` and `seatd groupSet` are refused, and `seatUsage` labels CPU
-  `CPU (LIVE)`. Leave `SEATD_ALLOW_UNCAPPED` unset.
+  `CPU (LIVE)`. A seat or a managed session may still name a group, which `groupStatus` then reads. Leave
+  `SEATD_ALLOW_UNCAPPED` unset.
 
 ## Restart, crash and reboot behavior
 
@@ -368,7 +384,9 @@ tries again. `seatd-holder.service` is started before it and changes the root as
 | Reboot or shutdown | On Linux, the daemon detects that the whole user manager is stopping, ends its seats itself, and records the stop. On either platform, the daemon records the kernel boot identity, and a changed boot identity restores eligible interrupted declarations when the next daemon serves. |
 | Logout without reboot | On Linux, shutdown recovery applies if the user manager stops; lingering keeps it running, and then nothing stops. On macOS, the daemon can't tell a logout from a daemon restart, so seats are not restored automatically. After logging back in, use `seatd resume NAME` to continue a supported conversation, `seatd start NAME` for a selected fresh launch, or `seatd recover` for bulk fresh launches. |
 
-**What comes back.** Only *declared* seats come back. `seat` and `seatd start` declare the seats they start.
+**What comes back.** Only *declared* seats come back, and managed sessions whose launch
+[asked for it](managed-pipes.md#sessions-that-come-back), which have rules of their own. `seat` and `seatd start`
+declare the seats they start.
 
 - Eligible plain programs and shells restart fresh from their declarations: same program, arguments and folder.
 - A seat with a conversation (a program whose [harness profile](harness-profiles.md) resumes a session, or sets a
@@ -417,9 +435,9 @@ From a published release, `seatd upgrade` does steps 1 to 4 for you: it download
 checks it against the release's `sha256sums.txt`, runs the new build from its own folder (it must load its screen
 library there), refuses a build whose daemon could not open your `seatd.db`, replaces the programs and library in the
 folder `seatd` runs from (keeping the old build for `seatd upgrade --rollback`), restarts `seatd.service`, and
-`seatd-agy-mirror` and `seatd-web` if they are running and run that folder's programs, then runs `seatd doctor`'s
-checks. It never writes units or plists and never restarts the holder. A run that is killed part way, or cut off by
-a power loss, is settled by the next `seatd upgrade`: back to the old build while that build can open the database,
+`seatd-agy-mirror`, `seatd-web` and `seatd-workflows` if they are running and run that folder's programs, then
+runs `seatd doctor`'s checks. It never writes units or plists and never restarts the holder. An interrupted
+upgrade is settled by the next `seatd upgrade`: back to the old build while that build can open the database,
 forward to the new one once a daemon of the new build (started by a reboot or a service restart from the half-replaced
 folder) has migrated it, and left untouched, saying where each build is, when neither can. That run stops after
 settling; run `seatd upgrade` again for the change you wanted. The database it judges by is the one each running
@@ -434,7 +452,7 @@ Without systemd (macOS), restart the daemon as in step 3. See
 
    ```sh
    install -m 0755 seatd ~/.local/lib/seatd/
-   for app in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
+   for app in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
      ln -sf seatd ~/.local/lib/seatd/$app
    done
    install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
@@ -447,6 +465,9 @@ Without systemd (macOS), restart the daemon as in step 3. See
    ```sh
    systemctl --user restart seatd                          # Linux
    launchctl kickstart -k gui/$(id -u)/ai.torad.seatd      # macOS
+   # If the workflow coordinator is running, restart it on the new build too:
+   systemctl --user restart seatd-workflows                        # Linux
+   launchctl kickstart -k gui/$(id -u)/ai.torad.seatd-workflows    # macOS
    ```
 
    With the separate holder running, none of the PTYs it owns ends: the new daemon takes them back. Pipe seats'
@@ -702,7 +723,8 @@ A spawn's own `limits` may ask for less than these caps, never more. The daemon 
 `DBUS_SESSION_BUS_ADDRESS` to capped seats itself; a caller can't set them.
 
 **Seat groups** are systemd user slices that hold several seats under shared caps. Put a seat in a group with
-`--group` on `seat`, `seatd declare` or `seatd start`, or `group` in a JSON `spawn`. Then cap the group:
+`--group` on `seat`, `seatd declare` or `seatd start`, or `group` in a JSON `spawn` or a
+[managed launch](managed-pipes.md#groups). Then cap the group:
 
 ```sh
 seatd groupSet batch --memory-max 16G --cpu-quota 400% --tasks-max 2000
@@ -714,7 +736,62 @@ Sizes are written like `512M` or `8G`, a quota as a percentage of one CPU, and w
 runtime properties: they last until the user manager stops, so reapply them after it starts again. Group names nest: `batch-nightly` lives inside `batch`. The operator bounds what `groupSet` may ask for
 with the `SEATD_GROUP_*_CEILING` settings; a cap above a ceiling is refused.
 
+**A group's CPUs.** A CPU quota caps a group's time, but its programs still see every processor. One that starts a
+thread for each spends a small quota in a moment, then all its threads stop until the next tenth of a second. To give a
+group's programs the CPUs its quota is worth, name them in `~/.config/seatd/client.json`
+(`$XDG_CONFIG_HOME/seatd/client.json` where that is set):
+
+```json
+{ "groupCpus": { "batch": "12-15" } }
+```
+
+`seatd-pipe --group batch` then starts its program with that CPU affinity, through util-linux's `taskset`, and what
+the program starts inherits it. One that reads its affinity sizes itself to four. A nested group takes the CPUs of the nearest group named. `lscpu -e` shows
+which CPUs share a core; pick ones that do not. The file is read at each launch, so a change needs no restart and
+leaves running programs as they are. Where the CPUs cannot be set, the program starts without them and one line on
+standard error says why.
+
+The setting is for programs `seatd-pipe` starts in a capped seat. It does nothing for seats the daemon starts (`seat`,
+`spawn`, `seatd start`), managed launches, `seatd-pipe` with `--adapter` or `--translator`, uncapped seats, or macOS.
+
 On macOS, see [Login, sleep and containment](#login-sleep-and-containment): nothing is capped.
+
+## Workflow coordinator
+
+`seatd workflow build`, `check`, `test` and `replay` need no service. For live runs, start `seatd-workflows`
+as the same user as the daemon, with the same root. It connects to `seatd.sock` using the host token and
+serves the [workflow client](cli-reference.md#workflows) on `workflows.sock`. Keep the root private: the
+coordinator's database contains plans and run state. Do not put the host token in a unit or plist.
+
+Install the full build first. The client needs `seatd-workflows` **beside** `seatd`, not just somewhere on
+`PATH`. To add that link to a multi-call install of this release:
+
+```sh
+ln -sf seatd ~/.local/lib/seatd/seatd-workflows
+```
+
+From the unpacked release or `dist/`, install the service for your platform. If the daemon uses a custom
+`SEATD_ROOT`, set it in the coordinator's [systemd drop-in](#settings) or
+[launchd environment](#settings-1) before starting the job.
+
+**Linux:**
+
+```sh
+install -m 0644 seatd-workflows.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now seatd-workflows
+```
+
+**macOS:**
+
+```sh
+install -m 0644 ai.torad.seatd-workflows.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd-workflows.plist
+```
+
+Check the connection with `seatd workflow list`. For diagnostics, use `journalctl --user -u seatd-workflows`
+on Linux or read `workflows.log` on macOS. For a foreground run instead of a service, run
+`~/.local/lib/seatd/seatd-workflows` without arguments. Run only one coordinator per root.
 
 ## Remote access
 
@@ -757,11 +834,11 @@ See [cli-reference.md](cli-reference.md#seatd-web).
 
 Everything seatd keeps is in one **root** folder. Each process finds it like this, first match wins:
 
-1. `--root DIR`, where supported: `seatd`, `seat`, `seatd-pipe` and `seatd-web`. `seatd-web` requires an absolute
-   path.
+1. `--root DIR`, where supported: `seatd`, `seat`, `seatd-pipe`, `seatd-workflows` and `seatd-web`.
+   `seatd-web` requires an absolute path.
 2. `SEATD_ROOT` (legacy name `TORAD_FLEET_ROOT`), which must be absolute. Every process honors it.
-3. `root` in `$XDG_CONFIG_HOME/seatd/client.json` (default `~/.config/seatd/client.json`), read by the CLI and
-   `seatd-web` only, never by the daemon or the holder.
+3. `root` in `$XDG_CONFIG_HOME/seatd/client.json` (default `~/.config/seatd/client.json`), read by the CLI,
+   `seatd-pipe`, `seatd-workflows` and `seatd-web`, never by the daemon or the holder.
 4. The legacy root `~/.torad`, when `~/.torad/host.token` is a regular file.
 5. `$XDG_STATE_HOME/seatd`, when `XDG_STATE_HOME` is absolute.
 6. `~/.local/state/seatd`.
@@ -782,16 +859,18 @@ your shell.
 | `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, queued messages, history. The schema is not a public interface. |
 | `attempt-leases.sqlite` | `0600` | Lazy [attempt authority](agent-integration.md#attempt-leases), opened only on first use. No core migration. Restart quarantines outstanding leases even for adopted terminals. Never discard or restore an old fence database: stop admitting work if lost and reconcile against the environment's independent high-water marks. |
 | `seatd.db.fleet` | `0600` | Optional [fleet](cli-reference.md#fleet) task ledger: assignments, outcomes, archived attempts and measured usage. Move or restore it together with the matching seat database, not over another installation. |
+| `workflows.sock` | `0600` | The optional coordinator's client socket. |
+| `workflows.sqlite`, `workflows.sqlite-wal`, `workflows.sqlite-shm` | | The coordinator's SQLite run state. |
 | `inbox/`, `inbox/<seat>.sock` | `0700`, `0600` | Each seat's turn-inbox socket. |
 | `harness-profiles.json` | yours | Your profile overrides. The daemon only reads it. See [harness-profiles.md](harness-profiles.md). |
-| `daemon.log`, `holder.log`, `web.log` and their `.1` | | macOS only, and only when the job's explicit `SEATD_ROOT` (or the default `~/.local/state/seatd`) is this root. |
-| `seatd.sock.lock`, `holder.sock.lock` | | macOS only: the one-daemon and one-holder locks, left in place. |
+| `daemon.log`, `holder.log`, `web.log`, `workflows.log` and their `.1` | | macOS only, and only when the job's explicit `SEATD_ROOT` (or the default `~/.local/state/seatd`) is this root. |
+| `seatd.sock.lock`, `holder.sock.lock`, `workflows.writer.lock` | | macOS only: the daemon, holder and coordinator locks. |
 
-On Linux, the one-daemon and one-holder locks are abstract Unix sockets and leave no files.
+On Linux, the daemon, holder and coordinator locks are abstract Unix sockets and leave no files.
 
 Unix socket paths are limited to 107 bytes on Linux and 103 on macOS, and the limit applies to each full socket
-path. Leave room for `/holder.sock` and for each seat's `/inbox/<name>.sock`: the root's bytes, plus 12, plus the
-seat name's UTF-8 bytes must fit. A daemon whose own sockets don't fit refuses to start, and a seat name whose inbox
+path. Leave room for `/holder.sock`, `/workflows.sock` when used, and each seat's `/inbox/<name>.sock`:
+the root's bytes, plus 12, plus the seat name's UTF-8 bytes must fit. A daemon whose own sockets don't fit refuses to start, and a seat name whose inbox
 socket wouldn't fit is refused.
 
 ### Moving off the legacy root
@@ -1093,19 +1172,21 @@ Stop and remove the services, then remove the files. The root, with its database
 Linux. First disable each optional unit you installed, then the daemon and the holder:
 
 ```sh
+systemctl --user disable --now seatd-workflows      # if installed
 systemctl --user disable --now seatd-web            # if installed
 systemctl --user disable --now seatd-agy-mirror     # if installed
 systemctl --user disable --now seatd seatd-holder
 ```
 
 Then delete `~/.local/lib/seatd`, the links in `~/.local/bin` (`seat`, `seatd`, `seatd-attach`, `seatd-send`,
-`seatd-pipe`, `seatd-web`), and the seatd units in `~/.config/systemd/user`, and run `systemctl --user daemon-reload`.
+`seatd-pipe`, `seatd-web`, `seatd-workflows`), and the seatd units in `~/.config/systemd/user`, and run
+`systemctl --user daemon-reload`.
 
-macOS. First unload the web agent if you installed it, since it restarts itself otherwise, then the daemon and
-the holder:
+macOS. First unload the optional agents you installed, then the daemon and the holder:
 
 ```sh
-launchctl bootout gui/$(id -u)/ai.torad.seatd-web   # if installed
+launchctl bootout gui/$(id -u)/ai.torad.seatd-workflows   # if installed
+launchctl bootout gui/$(id -u)/ai.torad.seatd-web         # if installed
 launchctl bootout gui/$(id -u)/ai.torad.seatd
 launchctl bootout gui/$(id -u)/ai.torad.seatd-holder
 ```

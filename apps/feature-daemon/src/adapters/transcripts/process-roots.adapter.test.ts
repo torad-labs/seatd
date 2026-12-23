@@ -80,6 +80,7 @@ function processEdge(): Edge {
           group: pid,
           terminal: 0,
           foregroundGroup: 0,
+          isSessionLeader: false,
           run: "sleeping",
           cpuTicks: options.cpuTicks ?? CPU_TICKS,
           command: "leader",

@@ -1,3 +1,5 @@
+import { createHostFactsMemory } from "@seatd/host/host-facts.memory";
+import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import { groupCapCeilingsOf } from "#composition/cap-ceilings.ts";
@@ -133,6 +135,14 @@ function inboxPartsOf(
   return { turnInbox, inboxOf };
 }
 
+/** The clock the ports keep time by, and the machine a test gave: one that says nothing of itself by default. */
+function hostPartsOf(
+  options: MemoryFeaturesOptions | undefined,
+  clock: Clock,
+): Pick<FeaturePortsParts, "clock" | "machine"> {
+  return { clock, machine: options?.machine ?? createHostFactsMemory() };
+}
+
 /** A daemon run from source, with no holder: what a memory world's `builds` answers unless a test gives builds. */
 const SOURCE_BUILDS: DaemonBuilds = { daemon: { kind: "source", bun: "1.4.5" }, holder: undefined };
 
@@ -140,6 +150,10 @@ export interface MemoryFeaturesOptions {
   readonly clock?: ManualClock;
   /** The host's processes, on which each seat's leader runs as a life of its pid; absent, no leader's life is read. */
   readonly lives?: ProcessSignalsMemory;
+  /** The daemon's own pid as the seats know it, for a world where a seat's leader is the daemon itself. */
+  readonly daemonPid?: number;
+  /** The machine's facts, whose available memory `waitMemory` waits on; absent, a machine that gives none. */
+  readonly machine?: HostFacts;
   /** The builds `builds` answers; absent, a daemon run from source with no holder. */
   readonly builds?: DaemonBuilds;
   /** Seats run in capped scopes, so a kill waits on the scope stop until the test ends the process. */
@@ -238,7 +252,7 @@ export function createMemoryFeatures(options?: MemoryFeaturesOptions): MemoryFea
     groups: memoryGroups(core.seats),
     ...memoryReadings(core.seats, { fleet, clock: doubles.clock }),
     daemon: slot,
-    clock: doubles.clock,
+    ...hostPartsOf(options, doubles.clock),
     firstLaunchBypass: createFirstLaunchBypass({ clock: doubles.clock, logger: doubles.logger }),
     harnessProfiles: options?.profilesCheck ?? NO_PROFILES_FILE,
     extensionVerbs: options?.extensions ?? [],

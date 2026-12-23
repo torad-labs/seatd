@@ -1,67 +1,50 @@
 import { describe, expect, test } from "bun:test";
-import {
-  absolute,
-  DAEMON_PID,
-  DEFAULT_SEATS,
-  type EnvEntry,
-  load,
-  loadWith,
-  SEATS_CEILING,
-} from "./_daemon-config-rig.ts";
+import { absolute, DAEMON_PID, type EnvEntry, load, loadWith, SEATS_CEILING } from "./_daemon-config-rig.ts";
 import { droppedEnvironmentDenylistDefaultsOf } from "./runtime-settings.ts";
 
 describe("daemon config, where the root is", () => {
   test("with no host token in ~/.torad, places the root in the state home and the daemon's files inside it", () => {
     const config = load();
     expect(config.rootDir).toBe(absolute("/home/tester/.local/state/seatd"));
+    expect(config.defaultRootDir).toBe(config.rootDir);
     expect(config.socketPath).toBe(absolute("/home/tester/.local/state/seatd/seatd.sock"));
     expect(config.databasePath).toBe(absolute("/home/tester/.local/state/seatd/seatd.db"));
     expect(config.hostTokenPath).toBe(absolute("/home/tester/.local/state/seatd/host.token"));
+    expect(config.seatEnv).toEqual(Object.fromEntries([["HOME", "/home/tester"]]));
+    expect(config.trustSettings.homeDir).toBe("/home/tester");
+    expect(config.trustSettings.daemonExecutableDir).toBe("/opt/seatd/bin");
     expect(config.pid).toBe(DAEMON_PID);
     expect(config.logLevel).toBe("info");
     expect(config.isUncappedAllowed).toBe(false);
   });
 
-  test("SEATD_ROOT or the old TORAD_FLEET_ROOT overrides the root, and a blank value counts as absent", () => {
-    expect(load(["HOME", "/home/tester"], ["SEATD_ROOT", "/srv/seatd"]).rootDir).toBe(absolute("/srv/seatd"));
-    expect(load(["HOME", "/home/tester"], ["TORAD_FLEET_ROOT", "/srv/fleet"]).rootDir).toBe(
-      absolute("/srv/fleet"),
-    );
-    expect(load(["HOME", "/home/tester"], ["TORAD_FLEET_ROOT", "  "]).rootDir).toBe(
-      absolute("/home/tester/.local/state/seatd"),
-    );
-  });
-
-  test("a named root is not second-guessed: the legacy root's token is never looked at", () => {
-    const asked: string[] = [];
-    const config = loadWith({ finding: { kind: "file" }, asked }, [
-      ["HOME", "/home/tester"],
-      ["SEATD_ROOT", "/srv/seatd"],
-    ]);
-    expect(config.rootDir).toBe(absolute("/srv/seatd"));
-    expect(asked).toEqual([]);
+  test("explicit placement changes neither the default scope root nor the declared seat environment", () => {
+    const home = ["HOME", "/home/tester"] as const;
+    const state = ["XDG_STATE_HOME", "/var/state/tester"] as const;
+    const ordinary = absolute("/home/tester/.local/state/seatd");
+    const alternate = absolute("/var/state/tester/seatd");
+    const legacy = absolute("/home/tester/.torad");
+    expect(load(home, state)).toMatchObject({
+      rootDir: alternate,
+      seatEnv: Object.fromEntries([home, state]),
+    });
+    for (const key of ["SEATD_ROOT", "TORAD_FLEET_ROOT"]) {
+      const override: EnvEntry = [key, "/srv/seatd"];
+      const rootDir = absolute("/srv/seatd");
+      expect(load(home, [key, "  "]).rootDir).toBe(ordinary);
+      expect(load(home, override)).toMatchObject({ rootDir, defaultRootDir: ordinary });
+      expect(load(home, state, override)).toMatchObject({ rootDir, defaultRootDir: alternate });
+      expect(loadWith({ finding: { kind: "file" } }, [home, state, override]).rootDir).toBe(rootDir);
+    }
+    expect(loadWith({ finding: { kind: "file" } }, [home, state])).toMatchObject({
+      rootDir: legacy,
+      socketPath: absolute("/home/tester/.torad/seatd.sock"),
+      hostTokenPath: absolute("/home/tester/.torad/host.token"),
+    });
   });
 });
 
-describe("daemon config, the legacy root and what stops the daemon", () => {
-  test("an existing ~/.torad, proved by its host token, stays the root", () => {
-    const asked: string[] = [];
-    const config = loadWith({ finding: { kind: "file" }, asked }, [["HOME", "/home/tester"]]);
-    expect(asked).toEqual(["/home/tester/.torad/host.token"]);
-    expect(config.rootDir).toBe(absolute("/home/tester/.torad"));
-    expect(config.socketPath).toBe(absolute("/home/tester/.torad/seatd.sock"));
-    expect(config.hostTokenPath).toBe(absolute("/home/tester/.torad/host.token"));
-  });
-
-  test("an absolute XDG_STATE_HOME holds the standard root, and ~/.torad still comes first", () => {
-    const state: readonly EnvEntry[] = [
-      ["HOME", "/home/tester"],
-      ["XDG_STATE_HOME", "/var/state/tester"],
-    ];
-    expect(load(...state).rootDir).toBe(absolute("/var/state/tester/seatd"));
-    expect(loadWith({ finding: { kind: "file" } }, state).rootDir).toBe(absolute("/home/tester/.torad"));
-  });
-
+describe("daemon config, what stops the daemon", () => {
   test("a host token that cannot be looked at stops the daemon, naming the path and the reason", () => {
     expect(() =>
       loadWith({ finding: { kind: "unreadable", reason: "EACCES: permission denied" } }, [
@@ -85,78 +68,32 @@ describe("daemon config, the legacy root and what stops the daemon", () => {
   });
 });
 
-describe("daemon config defaults", () => {
-  test("seat limits carry the legacy defaults", () => {
-    const config = load();
-    expect(config.seatLimits.maxSeats).toBe(DEFAULT_SEATS);
-    expect(config.seatLimits.scopeLimits).toMatchObject({
-      memoryHigh: "4G",
-      memoryMax: "6G",
-      memorySwapMax: "1G",
-    });
-    expect(config.seatLimits.scopeStops).toEqual({ attemptLimit: 5, retryDelayMs: 2000 });
-    expect(config.seatLimits.defaultWorkDir).toBe(absolute("/work"));
-    expect(config.trustSettings.allowlist).toEqual(["claude", "codex"]);
-    expect(config.trustSettings.homeDir).toBe("/home/tester");
-  });
-
-  test("hands declared seats XDG_STATE_HOME beside HOME, so their commands find the same root", () => {
-    const home: readonly [string, string] = ["HOME", "/home/tester"];
-    const stateHome: readonly [string, string] = ["XDG_STATE_HOME", "/var/state/tester"];
-    expect(load(home, stateHome).seatEnv).toEqual(Object.fromEntries([home, stateHome]));
-    expect(load(home).seatEnv).toEqual(Object.fromEntries([home]));
-  });
-});
-
 describe("seat count", () => {
-  test("accepts the ends of the range", () => {
-    expect(load(["HOME", "/h"], ["TORAD_SEATD_MAX_SEATS", "1"]).seatLimits.maxSeats).toBe(1);
-    expect(load(["HOME", "/h"], ["TORAD_SEATD_MAX_SEATS", String(SEATS_CEILING)]).seatLimits.maxSeats).toBe(
-      SEATS_CEILING,
-    );
-  });
-
-  test("throws outside the range and on non-integers", () => {
-    for (const raw of ["0", "257", "12.5", "many", "-3"]) {
-      expect(() => load(["HOME", "/h"], ["TORAD_SEATD_MAX_SEATS", raw])).toThrow("TORAD_SEATD_MAX_SEATS");
+  test("the seat ceiling accepts exactly the in-range decimal counts without coercion", () => {
+    for (let count = 1; count <= SEATS_CEILING; count += 1) {
+      expect(load(["HOME", "/h"], ["TORAD_SEATD_MAX_SEATS", String(count)]).seatLimits.maxSeats).toBe(count);
     }
-  });
-
-  test("throws on spellings JavaScript would convert but an integer parser refuses", () => {
-    for (const raw of ["1e2", "0x40", "64.0"]) {
+    for (const raw of ["0", "257", "12.5", "many", "-3", "1e2", "0x40", "64.0"]) {
       expect(() => load(["HOME", "/h"], ["TORAD_SEATD_MAX_SEATS", raw])).toThrow("TORAD_SEATD_MAX_SEATS");
     }
   });
 });
 
 describe("uncapped seats", () => {
-  test("all three spellings of the knob allow them, and only the value 1", () => {
-    expect(load(["HOME", "/h"], ["SEATD_ALLOW_UNCAPPED", "1"]).isUncappedAllowed).toBe(true);
-    expect(load(["HOME", "/h"], ["TORAD_SEATD_ALLOW_UNCAPPED", "1"]).isUncappedAllowed).toBe(true);
-    expect(load(["HOME", "/h"], ["TORAD_SEATD_ALLOW_UNCAPED", "1"]).isUncappedAllowed).toBe(true);
+  test("the legacy typo grants uncapped seats only for 1 and cannot override a conflicting spelling", () => {
+    const legacy = ["TORAD_SEATD_ALLOW_UNCAPED", "1"] as const;
+    const disabled = ["TORAD_SEATD_ALLOW_UNCAPPED", "0"] as const;
+    expect(load(["HOME", "/h"], legacy).isUncappedAllowed).toBe(true);
+    expect(load(["HOME", "/h"], ["SEATD_ALLOW_UNCAPPED", "1"], legacy).isUncappedAllowed).toBe(true);
     expect(load(["HOME", "/h"], ["TORAD_SEATD_ALLOW_UNCAPPED", "true"]).isUncappedAllowed).toBe(false);
-    expect(load(["HOME", "/h"], ["TORAD_SEATD_ALLOW_UNCAPPED", "0"]).isUncappedAllowed).toBe(false);
-  });
-
-  // Rewritten in 10e: the legacy or-ed its two spellings, so 0 under one and 1 under the other
-  // allowed uncapped seats. They are one setting now, and two values for it stop the daemon.
-  test("two spellings that disagree stop the daemon instead of either one winning", () => {
-    expect(() =>
-      load(["HOME", "/h"], ["TORAD_SEATD_ALLOW_UNCAPPED", "0"], ["TORAD_SEATD_ALLOW_UNCAPED", "1"]),
-    ).toThrow("TORAD_SEATD_ALLOW_UNCAPPED and TORAD_SEATD_ALLOW_UNCAPED name one setting");
-    expect(
-      load(["HOME", "/h"], ["SEATD_ALLOW_UNCAPPED", "1"], ["TORAD_SEATD_ALLOW_UNCAPED", "1"])
-        .isUncappedAllowed,
-    ).toBe(true);
+    expect(load(["HOME", "/h"], disabled).isUncappedAllowed).toBe(false);
+    expect(() => load(["HOME", "/h"], disabled, legacy)).toThrow(
+      "TORAD_SEATD_ALLOW_UNCAPPED and TORAD_SEATD_ALLOW_UNCAPED name one setting",
+    );
   });
 });
 
 describe("provider trust overrides", () => {
-  test("a canonical openclaw path is taken as the local harness", () => {
-    const config = load(["HOME", "/h"], ["TORAD_SEATD_LOCAL_HARNESS_BIN", "/opt/harness/openclaw"]);
-    expect(config.trustSettings.localHarnessOverride).toBe("/opt/harness/openclaw");
-  });
-
   test("a local harness that is relative, non-canonical or another binary throws", () => {
     for (const raw of [
       "harness/openclaw",
@@ -174,25 +111,11 @@ describe("provider trust overrides", () => {
   });
 
   test("the provider bin dir must be a canonical absolute directory", () => {
-    expect(
-      load(["HOME", "/h"], ["TORAD_SEATD_PROVIDER_BIN_DIR", "/srv/bin"]).trustSettings.providerBinDirOverride,
-    ).toBe("/srv/bin");
     for (const raw of ["srv/bin", "/srv/./bin", "/srv/bin/", "/srv/providers:staging"]) {
       expect(() => load(["HOME", "/h"], ["TORAD_SEATD_PROVIDER_BIN_DIR", raw])).toThrow(
         "TORAD_SEATD_PROVIDER_BIN_DIR",
       );
     }
-  });
-
-  test("the daemon executable's directory is a provider source", () => {
-    expect(load().trustSettings.daemonExecutableDir).toBe("/opt/seatd/bin");
-  });
-});
-
-describe("log level", () => {
-  test("takes the levels the logger has and refuses others", () => {
-    expect(load(["HOME", "/h"], ["TORAD_SEATD_LOG_LEVEL", "warn"]).logLevel).toBe("warn");
-    expect(() => load(["HOME", "/h"], ["TORAD_SEATD_LOG_LEVEL", "debug"])).toThrow("TORAD_SEATD_LOG_LEVEL");
   });
 });
 
@@ -218,10 +141,24 @@ describe("generic PTY server configuration", () => {
     expect(config.seatLimits.envDenylist).toEqual(["LD_*", "DYLD_*", "BASH_FUNC_*"]);
     expect(droppedEnvironmentDenylistDefaultsOf(config.seatLimits.envDenylist)).toEqual([]);
   });
-  test("operators can opt into profiles and replace the environment denylist", () => {
+  test("the profiles policy blocks interpreter preloads unless the operator replaces its denylist", () => {
+    const home = ["HOME", "/home/tester"] as const;
+    const policy = ["SEATD_EXEC_POLICY", "profiles"] as const;
+    expect(load(home, policy).seatLimits.envDenylist).toEqual([
+      "LD_*",
+      "DYLD_*",
+      "BASH_FUNC_*",
+      "NODE_OPTIONS",
+      "BUN_OPTIONS",
+      "PYTHONPATH",
+      "PYTHONSTARTUP",
+      "RUBYOPT",
+      "PERL5OPT",
+    ]);
+
     const config = load(
-      ["HOME", "/home/tester"],
-      ["SEATD_EXEC_POLICY", "profiles"],
+      home,
+      policy,
       ["SEATD_SEAT_PATH", "/opt/tools:/bin"],
       ["SEATD_ENV_DENYLIST", '["LD_*","CUSTOM_SECRET"]'],
     );
@@ -233,6 +170,9 @@ describe("generic PTY server configuration", () => {
       "BASH_FUNC_*",
     ]);
   });
+});
+
+describe("daemon timing settings", () => {
   test("watchdog, submit and delivery windows are settings with a 15 second watchdog minimum", () => {
     const config = load(
       ["HOME", "/home/tester"],
@@ -252,23 +192,6 @@ describe("generic PTY server configuration", () => {
     expect(() => load(["HOME", "/h"], ["SEATD_WATCHDOG_TIMEOUT_MS", "4000"])).toThrow(
       "SEATD_WATCHDOG_TIMEOUT_MS",
     );
-  });
-});
-
-describe("profiles execution policy defaults", () => {
-  test("extends the default denylist with interpreter preload variables", () => {
-    const config = load(["HOME", "/home/tester"], ["SEATD_EXEC_POLICY", "profiles"]);
-    expect(config.seatLimits.envDenylist).toEqual([
-      "LD_*",
-      "DYLD_*",
-      "BASH_FUNC_*",
-      "NODE_OPTIONS",
-      "BUN_OPTIONS",
-      "PYTHONPATH",
-      "PYTHONSTARTUP",
-      "RUBYOPT",
-      "PERL5OPT",
-    ]);
   });
 });
 

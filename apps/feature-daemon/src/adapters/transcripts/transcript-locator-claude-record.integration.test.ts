@@ -124,7 +124,7 @@ function withRig(run: (rig: Rig, homeDir: string) => void): void {
 }
 
 describe("a Claude seat whose launch resumed one session while its record names another", () => {
-  test("goes by the launch until its record exists, then by the record, in its transcript and its status", () => {
+  test("keeps the recorded session in transcript and status through a partial rewrite and a missing record", () => {
     withRig((rig, homeDir) => {
       expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.resumedPath });
       expect(rig.statusReply()).toBe("the resumed session's last reply");
@@ -132,37 +132,17 @@ describe("a Claude seat whose launch resumed one session while its record names 
       recordFor(homeDir, FIRST, RUNNING);
       expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.runningPath });
       expect(rig.statusReply()).toBe("the running session's reply");
-    });
-  });
-
-  test("hands the session its record names on to be recorded, so the seat's stored session follows it", () => {
-    withRig((rig, homeDir) => {
-      recordFor(homeDir, FIRST, RUNNING);
-      rig.transcripts.locate(SEAT);
       expect(rig.recorded).toContain(RUNNING);
       expect(rig.recorded).not.toContain(RESUMED);
-    });
-  });
 
-  test("once its record has named a session, a record that cannot be read never brings the launch's back", () => {
-    withRig((rig, homeDir) => {
-      recordFor(homeDir, FIRST, RUNNING);
-      expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.runningPath });
-      expect(rig.statusReply()).toBe("the running session's reply");
       // Claude Code rewrites its record in place, and a look can land on it half written.
       writeFile(recordPathOf(homeDir, FIRST), "{");
       expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.runningPath });
       expect(rig.statusReply()).toBe("the running session's reply");
       rmSync(recordPathOf(homeDir, FIRST));
       expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.runningPath });
-    });
-  });
+      expect(rig.statusReply()).toBe("the running session's reply");
 
-  test("once its process is gone, the session its record last named outlives it, until the seat is declared anew", () => {
-    withRig((rig, homeDir) => {
-      recordFor(homeDir, FIRST, RUNNING);
-      rig.transcripts.locate(SEAT);
-      rmSync(recordPathOf(homeDir, FIRST));
       rig.seat.process = undefined;
       expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.runningPath });
 

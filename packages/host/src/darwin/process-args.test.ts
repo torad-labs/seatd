@@ -45,15 +45,11 @@ describe("an environment from a process's argument area", () => {
     });
   });
 
-  test("an area that ends at its last argument holds none, which is never a variable read as absent", () => {
-    expect(environmentIn(area({ argv: ["sleep", "600"], env: [] }), ["A"])).toEqual({ kind: "none" });
-  });
-
-  test("an environment past the contract's bound is too long, and an area cut short is malformed", () => {
+  test("an empty environment differs from a truncated argument area or oversized environment", () => {
+    const empty = area({ argv: ["sleep", "600"], env: [] });
+    expect(environmentIn(empty, ["A"])).toEqual({ kind: "none" });
+    expect(environmentIn(empty.subarray(0, 2), ["A"])).toEqual({ kind: "malformed" });
     const long = `A=${"x".repeat(MAX_ENVIRONMENT_BYTES)}`;
     expect(environmentIn(area({ argv: ["program"], env: [long] }), ["A"])).toEqual({ kind: "tooLong" });
-    expect(environmentIn(area({ argv: ["program"], env: [] }).subarray(0, 2), ["A"])).toEqual({
-      kind: "malformed",
-    });
   });
 });

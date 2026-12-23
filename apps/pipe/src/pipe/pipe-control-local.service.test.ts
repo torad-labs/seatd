@@ -20,18 +20,29 @@ import { until } from "./_pipe-scene.ts";
 import { PIPE_FALLBACK_NOTE } from "./pipe-control-writes.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 
-test("pipeSetModel holds while turn is open, swaps cross-harness on idle, and absorbs response", async () => {
+test("after a same-program switch the next waits for idle, swaps programs and leaks neither reply", async () => {
   const second = makeFakeChild(SECOND_PID);
   const startedArgvs: (readonly string[])[] = [];
   const scene = await createLocalScene({
-    callerLines: [initLine("init-1"), USER_LINE],
-    uuid: uuidsOf("swap-1"),
+    callerLines: [initLine("init-1")],
+    uuid: uuidsOf("first", "swap-1"),
     start: (argv: readonly string[]): PipeChild => {
       startedArgvs.push(argv);
       return second.child;
     },
   });
+  const same = scene.control.execute({ id: "ctrl-1", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
+  await until(
+    () => hasLineWith(scene.first.stdinLines, "seatd-pipe-set-model-first"),
+    "first set_model sent",
+  );
+  scene.first.say(okResponseLine("seatd-pipe-set-model-first"));
+  expect(await same).toEqual({ id: "ctrl-1", ok: true, via: "pipe", note: PIPE_FALLBACK_NOTE });
+
+  scene.callerSays(`${USER_LINE}\n`);
+  await until(() => scene.first.attempted.join("").includes(`${USER_LINE}\n`), "the caller started a turn");
   expect(scene.openTurn.isTurnOpen()).toBe(true);
+  const beforeSwap = [...scene.first.stdinLines];
   const switching = scene.control.execute({
     id: "ctrl-swap",
     kind: "pipeSetModel",
@@ -40,7 +51,7 @@ test("pipeSetModel holds while turn is open, swaps cross-harness on idle, and ab
   scene.first.say(MARKER_LINE);
   await until(() => hasLineWith(scene.toDesktop, "marker"), "the open turn's output reached Desktop");
   expect(startedArgvs).toHaveLength(0);
-  expect(hasLineWith(scene.first.stdinLines, SET_MODEL_ID_PREFIX)).toBe(false);
+  expect(scene.first.stdinLines).toEqual(beforeSwap);
 
   scene.first.say(JSON.stringify({ type: "result", subtype: "success" }));
   await until(
@@ -53,22 +64,10 @@ test("pipeSetModel holds while turn is open, swaps cross-harness on idle, and ab
 
   second.say(okResponseLine("seatd-pipe-set-model-swap-1"));
   expect(await switching).toEqual({ id: "ctrl-swap", ok: true, via: "pipe", note: PIPE_FALLBACK_NOTE });
-  expect(hasLineWith(scene.toDesktop, "seatd-pipe-set-model-swap-1")).toBe(false);
+  second.say(MARKER_LINE);
+  await until(() => scene.toDesktop.filter((line) => line.includes("marker")).length === 2, "both markers");
+  expect(hasLineWith(scene.toDesktop, SET_MODEL_ID_PREFIX)).toBe(false);
   await scene.finish(second);
-});
-
-test("pipeSetModel passes same-harness set_model to current child and absorbs response", async () => {
-  const scene = await createLocalScene({
-    callerLines: [initLine("init-s")],
-    uuid: uuidsOf("same-1"),
-    start: refuseSwap,
-  });
-  const pending = scene.control.execute({ id: "ctrl-same", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
-  await until(() => hasLineWith(scene.first.stdinLines, "seatd-pipe-set-model-same-1"), "set_model was sent");
-  scene.first.say(okResponseLine("seatd-pipe-set-model-same-1"));
-  expect(await pending).toEqual({ id: "ctrl-same", ok: true, via: "pipe", note: PIPE_FALLBACK_NOTE });
-  expect(hasLineWith(scene.toDesktop, "seatd-pipe-set-model-same-1")).toBe(false);
-  await scene.finish(scene.first);
 });
 
 test("pipeSetModel absorbs rollback control_response(error) when cross-harness swap fails", async () => {
@@ -129,31 +128,6 @@ test("a swap whose replacement closed its input as set_model was written goes ba
   });
   expect(startedArgvs).toHaveLength(2);
   expect(startedArgvs[1]).toContain("--resume=sess-1");
-});
-
-test("a switch the program answered leaves nothing for a later swap to answer Desktop for", async () => {
-  const second = makeFakeChild(SECOND_PID);
-  const scene = await createLocalScene({
-    callerLines: [initLine("init-twice")],
-    uuid: uuidsOf("first", "second"),
-    start: (): PipeChild => second.child,
-  });
-  const same = scene.control.execute({ id: "ctrl-1", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
-  await until(
-    () => hasLineWith(scene.first.stdinLines, "seatd-pipe-set-model-first"),
-    "first set_model sent",
-  );
-  scene.first.say(okResponseLine("seatd-pipe-set-model-first"));
-  expect(await same).toMatchObject({ ok: true });
-
-  const swapped = scene.control.execute({ id: "ctrl-2", kind: "pipeSetModel", model: OTHER_HARNESS_MODEL });
-  await until(() => hasLineWith(second.stdinLines, "seatd-pipe-set-model-second"), "second set_model sent");
-  second.say(okResponseLine("seatd-pipe-set-model-second"));
-  expect(await swapped).toMatchObject({ ok: true });
-  second.say(MARKER_LINE);
-  await until(() => hasLineWith(scene.toDesktop, "marker"), "the replacement's output reached Desktop");
-  expect(hasLineWith(scene.toDesktop, SET_MODEL_ID_PREFIX)).toBe(false);
-  await scene.finish(second);
 });
 
 test("a set_model answer that comes after the switch gave up never reaches Desktop", async () => {

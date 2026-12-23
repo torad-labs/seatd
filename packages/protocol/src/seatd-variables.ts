@@ -93,6 +93,13 @@ const SEATD_VARIABLE = {
 
   // The pipe launcher's mark that it already left a restricted parent.
   pipeEscaped: { current: "SEATD_PIPE_ESCAPED", former: [] },
+  pipeParentSource: { current: "SEATD_PIPE_PARENT_SOURCE", former: [] },
+  // The bytes every pipe journal of a user may hold together, in place of a tenth of the disk.
+  pipeJournalBytes: { current: "SEATD_PIPE_JOURNAL_BYTES", former: [] },
+  managedLauncher: { current: "SEATD_MANAGED_LAUNCHER", former: [] },
+  managedAdapter: { current: "SEATD_MANAGED_ADAPTER", former: [] },
+  managedSource: { current: "SEATD_MANAGED_SOURCE", former: [] },
+  managedEpisode: { current: "SEATD_MANAGED_EPISODE", former: [] },
 
   // The pipe's agent check (`seatd-pipe --check`): the mark every process of a check run carries, by which the run
   // finds its own and a translator knows not to start a check of its own; and what the recorder put in the agent's

@@ -38,6 +38,7 @@ function factOf(start: string, group: number): Read<ProcessFact> {
       terminal: 0,
       group,
       foregroundGroup: 0,
+      isSessionLeader: false,
       run: "sleeping",
       cpuTicks: 0,
       command: "sh",

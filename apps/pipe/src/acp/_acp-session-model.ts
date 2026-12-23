@@ -2,7 +2,7 @@ import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
 import { updateParams } from "./_acp-agent-surface-rows.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
-import { END_TURN } from "./_acp-model-answers.ts";
+import { END_TURN, PROMPT_ANSWERS } from "./_acp-model-answers.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Launch } from "./_acp-model-launch.types.ts";
 import { questionParams, withdrawQuestion, writeQuestion } from "./_acp-model-questions.ts";
@@ -17,8 +17,8 @@ import {
   speakingLaunch,
   startModelSession,
 } from "./_acp-model-world.ts";
-import type { ModelOp, PromptEnd } from "./_acp-session-model-ops.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
+import type { ModelOp } from "./_acp-session-model-ops.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -28,12 +28,6 @@ import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "
 
 /** `agy`'s request ids start far from the ones the translator's own requests use. */
 const FIRST_AGENT_ID = 1000;
-const INTERNAL_ERROR = -32_603;
-const PROMPT_ANSWERS: ReadonlyMap<PromptEnd, AcpAnswer> = new Map<PromptEnd, AcpAnswer>([
-  ["end_turn", END_TURN],
-  ["cancelled", { kind: "result", result: { stopReason: "cancelled" } }],
-  ["failed", { kind: "refused", code: INTERNAL_ERROR, message: "Internal error" }],
-]);
 /** The updates that stream text, each sent with words of its own so the text can be followed to Desktop. */
 const SAID_UPDATES: ReadonlySet<string> = new Set(["agent_message_chunk", "agent_thought_chunk"]);
 
@@ -48,9 +42,9 @@ interface ModelRun {
   serial: number;
 }
 
-function startModelRun(flags?: LaunchFlags, sendNowRows?: AcpSessionDeps["sendNowRows"]): ModelRun {
+function startModelRun(flags?: LaunchFlags, extras?: Parameters<typeof startModelSession>[1]): ModelRun {
   return {
-    world: startModelSession(flags, { sendNowRows }),
+    world: startModelSession(flags, extras),
     messages: [],
     controls: [],
     lastAgentId: undefined,

@@ -3,7 +3,7 @@ import { appendLine } from "#adapters/transcripts/_transcript-adapter-fixtures.t
 import { jsonLines, withAsyncHome, writeFile } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
-import type { PipeSession, PipeWrite } from "#features/messaging/pipe-session.port.ts";
+import type { PipeMessageLine, PipeSession, PipeWrite } from "#features/messaging/pipe-session.port.ts";
 import { HOLDING, SEAT, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
@@ -64,12 +64,13 @@ function bridgeOf(rig: Rig, harness: HarnessProfile): PipeSession {
   });
 }
 
+function missingInbox(): never {
+  throw new Error("Claude's profile names no pipeInbox");
+}
+
 /** The program's profile with no line to move a running tool. */
 function withoutDetach(): HarnessProfile {
-  if (CLAUDE.pipeInbox === undefined) {
-    throw new Error("Claude's profile names no pipeInbox");
-  }
-  const { detach: _detach, ...inbox } = CLAUDE.pipeInbox;
+  const { detach: _detach, ...inbox } = CLAUDE.pipeInbox ?? missingInbox();
   return { ...CLAUDE, pipeInbox: inbox };
 }
 
@@ -103,12 +104,41 @@ async function launcherWrites(
   return { line: taken.value.line, written: await writing };
 }
 
-test("running names the tool uses the transcript shows started and not ended, of those Claude's profile moves", async () => {
-  await withRig((rig) => {
-    expect(bridgeOf(rig, CLAUDE).running(SEAT, { target: undefined })).toEqual([RUNNING, AGENT]);
+test("a program's message goes in under a person's line with what the profile adds, and a person's holds none of it", async () => {
+  await withRig(async (rig) => {
+    const bridge = bridgeOf(rig, CLAUDE);
+    const sent = async (message: Partial<PipeMessageLine>): Promise<Record<string, unknown>> => {
+      const { line } = await launcherWrites(rig, () =>
+        bridge.send(SEAT, { text: WORDS, uuid: FIRST, isNow: false, ...message }),
+      );
+      return JSON.parse(line);
+    };
+    const person = await sent({});
 
-    appendLine(rig.path, toolResult(RUNNING));
-    expect(bridgeOf(rig, CLAUDE).running(SEAT, { target: undefined })).toEqual([AGENT]);
+    expect(person).not.toHaveProperty("isSynthetic");
+    expect(await sent({ isProgram: true })).toEqual({ ...person, isSynthetic: true });
+    expect(await sent({ isProgram: true, isNow: true })).toEqual({
+      ...person,
+      isSynthetic: true,
+      priority: "now",
+    });
+  });
+});
+
+test("a program whose profile adds nothing for a program's message gets the line a person's has", async () => {
+  await withRig(async (rig) => {
+    const { program: _program, ...inbox } = CLAUDE.pipeInbox ?? missingInbox();
+    const bridge = bridgeOf(rig, { ...CLAUDE, pipeInbox: inbox });
+    const { line } = await launcherWrites(rig, () =>
+      bridge.send(SEAT, { text: WORDS, uuid: FIRST, isNow: false, isProgram: true }),
+    );
+    expect(JSON.parse(line)).toEqual({
+      type: "user",
+      message: { role: "user", content: WORDS },
+      [PARENT_KEY]: null,
+      priority: "next",
+      uuid: FIRST,
+    });
   });
 });
 
@@ -116,6 +146,7 @@ test("a detach is Desktop's background_tasks request for the tool use, under sea
   await withRig(async (rig) => {
     const bridge = bridgeOf(rig, CLAUDE);
 
+    expect(bridge.running(SEAT, { target: undefined })).toEqual([RUNNING, AGENT]);
     const { line, written } = await launcherWrites(rig, () =>
       bridge.detach(SEAT, RUNNING, { target: undefined }),
     );
@@ -124,6 +155,8 @@ test("a detach is Desktop's background_tasks request for the tool use, under sea
       `{"type":"control_request","request_id":"seatd-${REQUEST_ID}","request":{"subtype":"background_tasks","tool_use_id":"${RUNNING}"}}`,
     );
     expect(written.kind).toBe("written");
+    appendLine(rig.path, toolResult(RUNNING));
+    expect(bridge.running(SEAT, { target: undefined })).toEqual([AGENT]);
   });
 });
 
@@ -136,24 +169,13 @@ test("a profile with no detach line names no running tool and writes no detach",
   });
 });
 
-test("a read counts the dequeues written after the mark, which name no message", async () => {
-  await withRig((rig) => {
-    const bridge = bridgeOf(rig, CLAUDE);
-    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
-    const from = bridge.mark(SEAT);
-
-    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(0);
-    appendLine(rig.path, { type: "queue-operation", operation: "enqueue", content: "x", sessionId: "s" });
-    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
-    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(1);
-  });
-});
-
-test("a read counts the enqueues after the mark that name no message, as Claude Code 2.1.330 queues a prompt", async () => {
+test("counts unnamed queue changes only after the mark, separately from identified messages", async () => {
   await withRig((rig) => {
     const bridge = bridgeOf(rig, CLAUDE);
     appendLine(rig.path, { type: "queue-operation", operation: "enqueue", sessionId: "s" });
+    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
     const from = bridge.mark(SEAT);
+    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(0);
     const watch = { from, uuids: [FIRST], texts: [WORDS] };
 
     expect(bridge.read(SEAT, watch).queuedUnnamed).toBe(0);
@@ -176,6 +198,8 @@ test("a read counts the enqueues after the mark that name no message, as Claude 
     const read = bridge.read(SEAT, watch);
     expect(read.queuedUnnamed).toBe(1);
     expect([...read.queued]).toEqual([]);
+    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
+    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(1);
   });
 });
 
@@ -185,6 +209,7 @@ const SECOND = "5eed0000-0000-4000-8000-000000000002";
 const OTHER = "5eed0000-0000-4000-8000-000000000003";
 const WORDS = "And the docs, when you are done";
 const TOOL_USE_ID_KEY = "tool_use_id";
+const PARENT_KEY = "parent_tool_use_id";
 
 test("a turn begun under the program's own id is the first watched message whose words it holds, one for one", async () => {
   await withRig((rig) => {

@@ -27,8 +27,10 @@ function withTranscript(run: (path: string) => void): void {
   }
 }
 
-test("a read from the end of the transcript sees only the lines written after it that hold what is asked", () => {
+test("a cursor tracks matching lines through creation, multi-chunk growth and replacement", () => {
   withTranscript((path) => {
+    expect(readRecordLines(path, { from: 0, needles: [UUID] })).toBeUndefined();
+    expect(transcriptEnd(path)).toBe(0);
     writeFileSync(path, `${TAKEN}\n`);
     const from = transcriptEnd(path);
     appendFileSync(path, `${ENQUEUE}\n${TOOL_RESULT}\n${TAKEN}\n`);
@@ -37,6 +39,12 @@ test("a read from the end of the transcript sees only the lines written after it
 
     expect(read?.lines).toEqual([TAKEN]);
     expect(read?.next).toBe(transcriptEnd(path));
+
+    writeFileSync(path, `${TAKEN}\n`);
+    expect(readRecordLines(path, { from: read?.next ?? from, needles: [UUID] })).toEqual({
+      lines: [TAKEN],
+      next: transcriptEnd(path),
+    });
   });
 });
 
@@ -50,22 +58,5 @@ test("a line still being written is left for the next read, which reads it whole
 
     expect(first?.lines).toEqual([ENQUEUE]);
     expect(second?.lines).toEqual([TAKEN]);
-  });
-});
-
-test("a file shorter than where the last read ended was replaced, and is read from its start", () => {
-  withTranscript((path) => {
-    writeFileSync(path, `${TOOL_RESULT}\n`);
-    const from = transcriptEnd(path);
-    writeFileSync(path, `${TAKEN}\n`);
-
-    expect(readRecordLines(path, { from, needles: [UUID] })?.lines).toEqual([TAKEN]);
-  });
-});
-
-test("no file at the path reads as none, and its end is 0", () => {
-  withTranscript((path) => {
-    expect(readRecordLines(path, { from: 0, needles: [UUID] })).toBeUndefined();
-    expect(transcriptEnd(path)).toBe(0);
   });
 });

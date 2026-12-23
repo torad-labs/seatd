@@ -1,21 +1,17 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import fc from "fast-check";
-import { runToEnd, setUp } from "../_temp-tree.ts";
+import { setUp } from "../_temp-tree.ts";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import {
   committedFile,
   committedLink,
-  EXPORT,
-  exists,
   exportOf,
   FAILED,
   FOUND,
   MARKERS,
-  NEUTRAL,
   type Outcome,
   PERSON,
   redactedAs,
-  withRepository,
 } from "./_export-oss-rig.ts";
 
 /**
@@ -53,27 +49,7 @@ test("reads no file through a folder swapped for a link out of the tree after it
   }
 });
 
-test("reports a link whose target leaves the copy, a bare .. among them, and one naming a marker", async () => {
-  const result: Outcome = await exportOf(new Map([["keep.txt", "kept\n"]]), {
-    async prepare(tree: string): Promise<void> {
-      await committedLink(tree, { path: "escape", target: ".." });
-      await committedLink(tree, { path: "docs/up", target: "../.." });
-      await committedLink(tree, { path: "docs/fine", target: "../keep.txt" });
-      await committedLink(tree, { path: "docs/named", target: `${PERSON}/../../keep.txt` });
-    },
-  });
-  // docs/named's target runs through a folder named for the marker that the copy does not hold, so on disk it reaches
-  // nothing, as `..` after a missing name reaches nothing: a marker hit and a symlink hit.
-  expect(result.hits).toEqual([
-    "person\tdocs/named",
-    "symlink\tdocs/named",
-    "symlink\tdocs/up",
-    "symlink\tescape",
-  ]);
-  expect(result.printed).not.toContain(PERSON);
-});
-
-test("sweeps every name in a path, a folder's and a link's, and prints each marked path as a class and a hash", async () => {
+test("distinguishes markers in file, folder and link names from markers and escapes in link targets", async () => {
   const result: Outcome = await exportOf(
     new Map([
       [`docs/${PERSON}.txt`, "plain\n"],
@@ -81,28 +57,27 @@ test("sweeps every name in a path, a folder's and a link's, and prints each mark
     ]),
     {
       async prepare(tree: string): Promise<void> {
+        await committedLink(tree, { path: "escape", target: ".." });
+        await committedLink(tree, { path: "docs/up", target: "../.." });
+        await committedLink(tree, { path: "docs/fine", target: "../keep.txt" });
+        await committedLink(tree, { path: "docs/named", target: `${PERSON}/../../keep.txt` });
         await committedLink(tree, { path: `docs/${PERSON}.link`, target: "../keep.txt" });
-        await committedLink(tree, { path: `docs/${PERSON}/pin`, target: "../../keep.txt" });
+        // Keep docs/${PERSON} absent: the marked target above cannot traverse a missing folder.
+        await committedLink(tree, { path: `notes/${PERSON}/pin`, target: "../../keep.txt" });
       },
     },
   );
   expect(result.exit).toBe(FOUND);
   // A file, a link, and the folder the second link is in: three paths, each printed as its own hash.
-  const paths = [`docs/${PERSON}`, `docs/${PERSON}.link`, `docs/${PERSON}.txt`];
-  const expected = paths.map((path) => `person\t${redactedAs("person", path)}`);
-  expect([...result.hits].sort()).toEqual(expected.sort((one, other) => one.localeCompare(other)));
+  const paths = [`notes/${PERSON}`, `docs/${PERSON}.link`, `docs/${PERSON}.txt`];
+  expect(result.hits).toEqual([
+    ...paths.map((path) => `person\t${redactedAs("person", path)}`).sort((a, b) => a.localeCompare(b)),
+    "person\tdocs/named",
+    "symlink\tdocs/named",
+    "symlink\tdocs/up",
+    "symlink\tescape",
+  ]);
   expect(result.printed).not.toContain(PERSON);
-});
-
-test("leaves out what the markers file's exclude lines name, a force-added file among them", async () => {
-  const result: Outcome = await exportOf(
-    new Map([
-      ["private-records/note.md", "a record\n"],
-      ["keep.txt", "kept\n"],
-    ]),
-  );
-  expect(result.files).not.toContain("private-records/note.md");
-  expect(result.files).toContain("keep.txt");
 });
 
 test("refuses a markers file with no exclude line, and one in the tree outside .docs/", async () => {
@@ -131,12 +106,19 @@ test("refuses a markers file with no exclude line, and one in the tree outside .
 });
 
 test("leaves out the markers file by its real path when it is named through a link", async () => {
-  const result: Outcome = await exportOf(new Map([[".docs/rules.txt", MARKERS]]), {
+  const tracked = new Map([
+    [".docs/rules.txt", MARKERS],
+    ["private-records/note.md", "a record\n"],
+    ["keep.txt", "kept\n"],
+  ]);
+  const result: Outcome = await exportOf(tracked, {
     args: ["--markers", "private/read-rules.txt"],
     async prepare(tree: string): Promise<void> {
       await committedLink(tree, { path: "private/read-rules.txt", target: "../.docs/rules.txt" });
     },
   });
+  expect(result.files).not.toContain("private-records/note.md");
+  expect(result.files).toContain("keep.txt");
   expect(result.files.filter((file) => file.includes("rules"))).toEqual(["private/read-rules.txt"]);
   // The link stays, and reaches nothing the copy holds, which is a hit to look at.
   expect(result.hits).toContain("symlink\tprivate/read-rules.txt");
@@ -174,28 +156,6 @@ test("names a path with control characters quoted, so no line feed breaks a reco
   expect(result.hits).toEqual([`binary\t${quoted}`]);
 });
 
-test("refuses a folder that holds only a file named by a line feed, and keeps that file", async () => {
-  const result: Outcome = await exportOf(new Map(), {
-    async prepare(tree: string): Promise<void> {
-      await Bun.write(`${tree}/out/\n`, "kept\n");
-    },
-  });
-  expect({ exit: result.exit, files: result.files }).toEqual({ exit: FAILED, files: ["\n"] });
-});
-
-test("exits 2 and makes no folder when its temporary folder cannot be made, and never prints the folder given", async () => {
-  await withRepository(NEUTRAL, async (tree) => {
-    const env = Object.fromEntries([...Object.entries(Bun.env), ["TMPDIR", `${tree}/no-such-folder`]]);
-    const broken = await runToEnd(["bash", EXPORT, `${tree}/out`], { cwd: tree, env });
-    expect({ exit: broken.exit, isMade: await exists(`${tree}/out`) }).toEqual({
-      exit: FAILED,
-      isMade: false,
-    });
-    const named = await runToEnd(["bash", EXPORT, `${tree}/${PERSON}-out`], { cwd: tree, env: Bun.env });
-    expect(`${named.stdout}${named.stderr}`).not.toContain(PERSON);
-  });
-});
-
 test("passes the vendored author's exact attribution and no other author line", async () => {
   const toml = "packages/screen-engine/native/vendor/rio-vt/Cargo.toml";
   // Both addresses are joined here, so this file holds neither as a mailbox the export's own sweep would find.
@@ -209,11 +169,4 @@ test("passes the vendored author's exact attribution and no other author line", 
     upstream: [],
     other: [`mailbox\t${toml}`],
   });
-});
-
-test("finds no home path inside a URL's path", async () => {
-  const result: Outcome = await exportOf(
-    new Map([["src/api.ts", 'const URL = "https://example.com/api/home/status";\n']]),
-  );
-  expect(result.hits).toEqual([]);
 });

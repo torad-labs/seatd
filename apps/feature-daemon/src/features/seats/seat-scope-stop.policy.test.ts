@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { type ScopeStopLimits, type SeatState, UNOBSERVED_EXIT } from "./seat.types.ts";
@@ -18,35 +18,33 @@ function named(): { readonly seat: SeatName; readonly scope: ScopeName } {
   return { seat: seat.value, scope: scope.value };
 }
 
-describe("the leader a scope's stop names", () => {
-  test("is the seat's pid while it is live or being killed", () => {
-    const { seat, scope } = named();
-    const live: SeatState = { kind: "live", seat, pid: PID, scope, spawnedAt: 0, scopeStops: LIMITS };
-    const killing: SeatState = {
-      kind: "killing",
-      seat,
-      pid: PID,
-      scope,
-      scopeStopAttempts: 1,
-      isScopeStopConfirmed: false,
-      isStamped: false,
-      scopeStops: LIMITS,
-    };
-    expect([liveLeaderOf(live), liveLeaderOf(killing)]).toEqual([PID, PID]);
-  });
-
-  test("is none once the process exited, and none for a seat that is not known", () => {
-    const { seat, scope } = named();
-    const exited: SeatState = {
-      kind: "exitedAwaitingScope",
-      seat,
-      scope,
-      exit: UNOBSERVED_EXIT,
-      deferredStamp: undefined,
-      isKillUnconfirmed: false,
-      scopeStopAttempts: 1,
-      scopeStops: LIMITS,
-    };
-    expect([liveLeaderOf(exited), liveLeaderOf(undefined)]).toEqual([undefined, undefined]);
-  });
+test("the scope names its live leader through killing but never after process exit", () => {
+  const { seat, scope } = named();
+  const live: SeatState = { kind: "live", seat, pid: PID, scope, spawnedAt: 0, scopeStops: LIMITS };
+  const killing: SeatState = {
+    kind: "killing",
+    seat,
+    pid: PID,
+    scope,
+    scopeStopAttempts: 1,
+    isScopeStopConfirmed: false,
+    isStamped: false,
+    scopeStops: LIMITS,
+  };
+  const exited: SeatState = {
+    kind: "exitedAwaitingScope",
+    seat,
+    scope,
+    exit: UNOBSERVED_EXIT,
+    deferredStamp: undefined,
+    isKillUnconfirmed: false,
+    scopeStopAttempts: 1,
+    scopeStops: LIMITS,
+  };
+  expect([liveLeaderOf(undefined), liveLeaderOf(live), liveLeaderOf(killing), liveLeaderOf(exited)]).toEqual([
+    undefined,
+    PID,
+    PID,
+    undefined,
+  ]);
 });

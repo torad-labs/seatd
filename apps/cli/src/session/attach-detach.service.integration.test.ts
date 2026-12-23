@@ -19,7 +19,7 @@ const WELL_PAST_THE_WAITS_MS: number = DETACH_PREFIX_WAIT_MS * 2;
 
 describe("a bare detach prefix", () => {
   test(
-    "a bare prefix the detach key does not follow within the wait is typed into the seat",
+    "a timed-out prefix goes through alone; the next prefix is still held just before its deadline",
     inSession(async (attach) => {
       const { daemon, tty, ending, timers } = await attach();
       tty.type("\u0001");
@@ -30,39 +30,17 @@ describe("a bare detach prefix", () => {
       tty.type("d");
       await until(() => daemon.writes.length === 2, "the d");
       expect(daemon.writes[1]?.bytes).toBe("d");
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-    }),
-  );
 
-  test(
-    "a bare prefix is still held just before the wait ends, and goes with the next key when that is not the detach key",
-    inSession(async (attach) => {
-      const { daemon, tty, ending, timers } = await attach();
       tty.type("\u0001");
       timers.advance(DETACH_PREFIX_WAIT_MS - 1);
       tty.type("x");
-      await until(() => daemon.writes.length === 1, "the prefix and the key");
-      expect(daemon.writes.map((write) => write.bytes)).toEqual(["\u0001x"]);
+      const expected = ["\u0001", "d", "\u0001x"];
+      await until(() => daemon.writes.length === expected.length, "the prefix and the key");
+      expect(daemon.writes.map((write) => write.bytes)).toEqual(expected);
       timers.advance(WELL_PAST_THE_WAITS_MS);
       daemon.exit();
       expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(daemon.writes.map((write) => write.bytes)).toEqual(["\u0001x"]);
-    }),
-  );
-});
-
-describe("a detach prefix kitty reports", () => {
-  test(
-    "reaches the seat as the report it came as when no detach key follows within the wait",
-    inSession(async (attach) => {
-      const { daemon, tty, ending, timers } = await attach();
-      tty.type(KITTY_CTRL_A);
-      timers.advance(DETACH_PREFIX_WAIT_MS);
-      await until(() => daemon.writes.length === 1, "the held prefix");
-      expect(daemon.writes[0]?.bytes).toBe(KITTY_CTRL_A);
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
+      expect(daemon.writes.map((write) => write.bytes)).toEqual(expected);
     }),
   );
 });
@@ -74,7 +52,8 @@ describe("the detach key after the prefix", () => {
       const { daemon, tty, ending, timers } = await attach();
       tty.type("\u0001");
       timers.advance(DETACH_PREFIX_WAIT_MS - 1);
-      tty.type("d");
+      tty.type("d\u001b");
+      tty.type("should-not-send");
       expect(await ending).toEqual({ cause: "detached" });
       timers.advance(WELL_PAST_THE_WAITS_MS);
       expect(daemon.writes).toEqual([]);
@@ -82,26 +61,18 @@ describe("the detach key after the prefix", () => {
   );
 
   test(
-    "Ctrl-A as kitty reports it, then d a person's beat later, detaches with nothing sent",
+    "kitty Ctrl-A times out as the original report, but a second chord within the wait detaches",
     inSession(async (attach) => {
       const { daemon, tty, ending, timers } = await attach();
+      tty.type(KITTY_CTRL_A);
+      timers.advance(DETACH_PREFIX_WAIT_MS);
+      await until(() => daemon.writes.length === 1, "the expired prefix");
       tty.type(KITTY_CTRL_A);
       timers.advance(A_PERSONS_BEAT_MS);
       tty.type("d");
       expect(await ending).toEqual({ cause: "detached" });
       timers.advance(WELL_PAST_THE_WAITS_MS);
-      expect(daemon.writes).toEqual([]);
-    }),
-  );
-
-  test(
-    "keys typed after the chord are not sent",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      tty.type("\u0001d\u001b");
-      tty.type("should-not-send");
-      expect(await ending).toEqual({ cause: "detached" });
-      expect(daemon.writes).toEqual([]);
+      expect(daemon.writes.map((write) => write.bytes)).toEqual([KITTY_CTRL_A]);
     }),
   );
 });

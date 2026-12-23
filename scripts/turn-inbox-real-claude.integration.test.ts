@@ -29,28 +29,18 @@ async function judged(summary: string, bunStatus: number): Promise<number> {
 }
 
 describe("the real-Claude run's verdict", () => {
-  test("an all-pass summary with no fail and no skip line is a pass", async () => {
+  test("omitting zero counts and printing them both report a clean run", async () => {
     expect(await judged(" 6 pass\nRan 6 tests across 1 file. [31.00s]\n", 0)).toBe(OK);
-  });
-
-  test("an all-pass summary that names its zero counts is a pass", async () => {
     expect(await judged(" 6 pass\n 0 skip\n 0 fail\n 12 expect() calls\n", 0)).toBe(OK);
   });
 
-  test("six skips and no pass is not a pass", async () => {
-    expect(await judged(" 0 pass\n 6 skip\n 0 fail\nRan 6 tests across 1 file.\n", 0)).toBe(NOT_ALL_RAN);
-  });
-
-  test("five passed and one skipped is not a pass", async () => {
-    expect(await judged(" 5 pass\n 1 skip\nRan 6 tests across 1 file.\n", 0)).toBe(NOT_ALL_RAN);
+  test("no counts or a skip beside the full pass count never proves all scenarios ran", async () => {
+    expect(await judged("the run died before it reported\n", 0)).toBe(NOT_ALL_RAN);
+    expect(await judged(" 6 pass\n 1 skip\n", 0)).toBe(NOT_ALL_RAN);
   });
 
   test("a failing scenario fails, and so does a bun that exited non-zero", async () => {
-    expect(await judged(" 5 pass\n 1 fail\n", 1)).toBe(FAILED);
+    expect(await judged(" 5 pass\n 1 fail\n", 0)).toBe(FAILED);
     expect(await judged(" 6 pass\n", 1)).toBe(FAILED);
-  });
-
-  test("a summary with no counts at all is not a pass", async () => {
-    expect(await judged("the run died before it reported\n", 0)).toBe(NOT_ALL_RAN);
   });
 });

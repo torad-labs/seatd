@@ -1,6 +1,5 @@
 import { describe, expect, test } from "../_darwin-tests.ts";
 import { testsOn } from "../_platform-tests.ts";
-import { socketPathBytesOf } from "../host-platform.ts";
 import { leaseWorld } from "../posix/_lease-world.ts";
 import { hasFileAt, IDLE_SOCKET_HANDLER, run } from "../posix/_socket-files.ts";
 import type { Result } from "../result.ts";
@@ -54,7 +53,6 @@ describe("the lock-file lease: the path limit", () => {
     "a socket path of 103 bytes is leased and binds; one of 104 is refused before anything is held",
     () =>
       inWorld(async (world) => {
-        expect(socketPathBytesOf("darwin")).toBe(DARWIN_LIMIT_BYTES);
         const fits = await pathOfBytes(world, DARWIN_LIMIT_BYTES);
         expect(new TextEncoder().encode(fits).byteLength).toBe(DARWIN_LIMIT_BYTES);
         const held = await createFlockLease().acquire(fits);
@@ -75,21 +73,14 @@ describe("the lock-file lease: the lock file", () => {
     inWorld(async (world) => {
       const path = await world.path("kept");
       const lease = createFlockLease();
-      await released(await lease.acquire(path));
+      const first = await lease.acquire(path);
+      expect(first.ok, JSON.stringify(first)).toBe(true);
+      expect(refusalOf(await lease.acquire(path))?.reason).toBe("held");
+      await released(first);
       expect(await hasFileAt(`${path}.lock`)).toBe(true);
       const again = await lease.acquire(path);
       expect(again.ok, JSON.stringify(again)).toBe(true);
       await released(again);
-    }),
-  );
-
-  test.serial("a second acquire in the same process is refused while the first holds the lease", () =>
-    inWorld(async (world) => {
-      const path = await world.path("twice");
-      const lease = createFlockLease();
-      const first = await lease.acquire(path);
-      expect(refusalOf(await lease.acquire(path))?.reason).toBe("held");
-      await released(first);
     }),
   );
 

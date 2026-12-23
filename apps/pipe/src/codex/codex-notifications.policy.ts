@@ -104,7 +104,7 @@ type CodexNotification = (typeof NOTIFICATIONS)[number];
 
 /**
  * What a notice does: Codex's text or thinking, a step starting or finishing, the thread's usage, the start or end of a
- * turn, Codex's error for a turn, a compaction, a request of Codex's resolved without the session's answer; or, for the
+ * turn, Codex's error for a turn, a compaction, its plan or its settings, a request of Codex's resolved without the session's answer; or, for the
  * rest, logged with what Codex said for whoever reads the pipe's log, or not shown with why (the session learns it
  * another way, or it is not part of a conversation).
  */
@@ -118,6 +118,8 @@ type Handled =
   | "turn-completed"
   | "turn-error"
   | "compacted"
+  | "plan"
+  | "settings"
   | "request-resolved";
 type NoticeDecision =
   | { readonly kind: Handled }
@@ -154,7 +156,8 @@ const NOTICES = readerOf<CodexNotification, NoticeDecision>(
     ["thread/compacted", does("compacted")],
 
     ["turn/diff/updated", notShown("each file change is drawn from its own step")],
-    ["turn/plan/updated", notShown("Codex's plan; its steps are drawn as Codex takes them (no evidence)")],
+    // Told as facts; Desktop is drawn the steps themselves as Codex takes them.
+    ["turn/plan/updated", does("plan")],
     ["item/plan/delta", notShown("Codex's plan; its steps are drawn as Codex takes them (no evidence)")],
     [
       "item/reasoning/summaryPartAdded",
@@ -195,7 +198,7 @@ const NOTICES = readerOf<CodexNotification, NoticeDecision>(
     ["thread/project/updated", THREAD_STATE],
     ["thread/environment/connected", THREAD_STATE],
     ["thread/environment/disconnected", THREAD_STATE],
-    ["thread/settings/updated", THREAD_STATE],
+    ["thread/settings/updated", does("settings")],
 
     ["skills/changed", CLIENT_STATE],
     ["project/changed", CLIENT_STATE],

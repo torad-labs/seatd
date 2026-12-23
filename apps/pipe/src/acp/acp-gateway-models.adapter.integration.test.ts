@@ -105,18 +105,6 @@ function envOf(baseUrl: string): Readonly<Record<string, string | undefined>> {
   ]);
 }
 
-test("a loopback gateway is asked for its models with Desktop's key", async () => {
-  const gateway = startGateway();
-  try {
-    const ids = await fetchGatewayModelIds(envOf(`http://127.0.0.1:${gateway.server.port}/door/`));
-
-    expect(ids).toEqual(GATEWAY_MODELS);
-    expect(gateway.seen).toEqual([KEYED_REQUEST]);
-  } finally {
-    await gateway.server.stop(true);
-  }
-});
-
 test("with a proxy in the environment, the key goes straight to the loopback gateway and never to the proxy", async () => {
   const gateway = startGateway();
   const proxy = startProxy();
@@ -124,7 +112,7 @@ test("with a proxy in the environment, the key goes straight to the loopback gat
   try {
     await withProxyEnvironment(`http://127.0.0.1:${proxy.listener.port}`, async () => {
       const { port } = gateway.server;
-      found.push(await fetchGatewayModelIds(envOf(`http://127.0.0.1:${port}/door`)));
+      found.push(await fetchGatewayModelIds(envOf(`http://127.0.0.1:${port}/door/`)));
       found.push(await fetchGatewayModelIds(envOf(`http://localhost:${port}/door`)));
       // An https gateway is reached directly too. This one speaks plain HTTP, so the handshake fails before any key.
       found.push(await fetchGatewayModelIds(envOf(`https://127.0.0.1:${port}/door`)));

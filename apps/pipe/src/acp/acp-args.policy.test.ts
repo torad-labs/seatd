@@ -14,9 +14,12 @@ const MAX_SLUG_CHARS = 200;
 const HASH_SEPARATOR_END = 201;
 
 describe("parseClaudeArgs", () => {
-  test("extracts Desktop's launch flags, add-dirs, and stand-in version", () => {
-    const parsed = parseClaudeArgs([
-      "--stands-in-for=/home/user/.config/Claude/claude-code/2.1.330/claude",
+  test("Desktop's stand-in version takes precedence over the highest installed version without changing launch flags", () => {
+    const fallbackVersion = highestSemverOf(["2.1.9", "2.1.335", "2.1.328", "not-a-ver"]);
+    expect(fallbackVersion).toBe("2.1.335");
+    expect(highestSemverOf(["2.1.335", "2.2.0"])).toBe("2.2.0");
+    expect(highestSemverOf(["latest", "invalid"])).toBeUndefined();
+    const args = [
       "--output-format",
       "stream-json",
       "--model=claude-antigravity--gem-4-argon[1m]",
@@ -29,7 +32,9 @@ describe("parseClaudeArgs", () => {
       "/tmp/a",
       "/tmp/b",
       "--verbose",
-    ]);
+    ];
+    const standIn = "--stands-in-for=/home/user/.config/Claude/claude-code/2.1.330/claude";
+    const parsed = parseClaudeArgs([standIn, ...args], { fallbackVersion });
     expect(parsed).toEqual({
       model: "claude-antigravity--gem-4-argon[1m]",
       resume: "sess-123",
@@ -40,18 +45,7 @@ describe("parseClaudeArgs", () => {
       version: "2.1.330",
       mcpConfigs: [],
     });
-  });
-
-  test("prefers stand-in semver, then fallbackVersion, and picks highest semver numerically", () => {
-    expect(highestSemverOf(["2.1.9", "2.1.330", "2.1.328", "not-a-ver", "2.2.0"])).toBe("2.2.0");
-    expect(highestSemverOf(["latest", "invalid"])).toBeUndefined();
-    expect(
-      parseClaudeArgs(["--model=claude-antigravity--gem-4-neon"], { fallbackVersion: "2.1.335" }).version,
-    ).toBe("2.1.335");
-    expect(
-      parseClaudeArgs(["--stands-in-for=/opt/claude-code/2.1.330/claude"], { fallbackVersion: "2.1.335" })
-        .version,
-    ).toBe("2.1.330");
+    expect(parseClaudeArgs(args, { fallbackVersion })).toEqual({ ...parsed, version: "2.1.335" });
   });
 });
 

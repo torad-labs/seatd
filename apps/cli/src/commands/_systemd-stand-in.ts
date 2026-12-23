@@ -3,8 +3,13 @@
  * units run, which program each starts and the environment it gives it, and writes down every call it took.
  */
 
-/** The units the stand-in reports running: the daemon, the gateway and the holder; the mirror is not. */
-const RUNNING_UNITS: readonly string[] = ["seatd.service", "seatd-web.service", "seatd-holder.service"];
+/** The units the stand-in reports running: the daemon, gateway, coordinator and holder; the mirror is not. */
+const RUNNING_UNITS: readonly string[] = [
+  "seatd.service",
+  "seatd-web.service",
+  "seatd-workflows.service",
+  "seatd-holder.service",
+];
 
 async function run(command: readonly string[]): Promise<void> {
   const child = Bun.spawn([...command], { stdout: "ignore", stderr: "pipe" });

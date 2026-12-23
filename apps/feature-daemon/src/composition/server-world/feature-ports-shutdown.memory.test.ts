@@ -56,15 +56,8 @@ describe("daemon service: a graceful shutdown", () => {
     expect(booted.server.isClosed()).toBe(true);
     expect(booted.lease.isHeld(socketPath)).toBe(false);
     expect(booted.features.seats.liveCount()).toBe(0);
-  });
-
-  test("the start after a graceful stop still ends an episode it finds open that no seat it took over holds", async () => {
-    const host = createHost();
-    const { booted: first, exit: firstExit } = await bootRunning(host);
-    first.signals.raise("SIGTERM");
-    expect(await firstExit).toBe(0);
-
-    expect(await nextStartEndsLeftOpenEpisode(host, { lease: first.lease })).toBe("faultTruncated");
+    expect(host.runs.previous()?.endedGracefullyAt).toBe(host.clock.now());
+    expect(await nextStartEndsLeftOpenEpisode(host, { lease: booted.lease })).toBe("faultTruncated");
   });
 });
 

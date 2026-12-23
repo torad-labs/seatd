@@ -1,0 +1,121 @@
+file .splice/mods/research/.splice-mod/mod.json 0ebde93343208d8149ad5feacccb40d22e4c5df3 ff36d94034900ee294be725c93b4a8a4c03ede49
+@@ -2,3 +2,3 @@
+=1
+-1
++  "version": "0.8.0",
+=1
+@@ -53,3 +53,5 @@
+=1
+-1
++    "autonomous_discovery",
++    "loop",
++    "loop_workflow"
+=1
+file .splice/mods/research/bridge.ts f44e366220373d0ecf5379cdd0a0000f3f326ee6 04b1fdb5662f0673c129bb2cb3ea44ace49604fe
+@@ -14,2 +14,3 @@
+=1
++  "research_workflow.py",
+=1
+@@ -48,2 +49,7 @@
+=1
++  if (scriptName === "research_workflow.py") {
++    const key = isSeatedCallerEnv(process.env);
++    if (key) throw new Error(`HOST_AUTHORITY_REQUIRED: research workflow client inherited ${key}.`);
++    return;
++  }
+=1
+@@ -71,2 +77,3 @@
+=1
++    scriptName === "research_workflow.py" ||
+=1
+file .splice/mods/research/hooks/register.ts ff1e1bdcca1f78ae7edba28ed7ee8fb0e2b85d01 480cd5a651f87d9bb716e9bb6d7ca7509e8e0a3c
+@@ -682,2 +682,4 @@
+=1
++  loop: guarded((a) => formatJsonResult("research_workflow.py", ["loop"], JSON.stringify(a))),
++  loop_workflow: guarded((a) => formatJsonResult("research_workflow.py", ["loop_workflow"], JSON.stringify(a))),
+=1
+@@ -762,3 +764,4 @@
+=1
+-1
++      const callArgs = name === "loop" || name === "loop_workflow" ? { ...e.arguments, session: e.session }
++        : name === "brainstorm_next_experiment" ? { ...e.arguments, trustedSession: e.session } : e.arguments ?? {};
+=1
+file research/README.md ca4be8fd3929a92bdb876226baf6aa40adb045a2 d87495213ecfb0f04eb557a3841976eb4a44e687
+@@ -72,2 +72,6 @@
+=1
++For the optional managed research loop, see [observation, framing receipts and
++cutover](../.seatd/workflows/README.md). The project MCP is a client of
++`seatd workflow`; starting a run never takes over an existing session.
++
+=1
+file scripts/research_runtime.py 4977676af0db523f408f3df7ee65a1f6cd2cbeab a2b71d1dcc0faa2487b79eb2e8f3f112f6e9db03
+@@ -134,9 +134,15 @@
+=1
+-1
++def state_db_path(root: Path) -> Path:
++    """Resolve without creating or changing a legacy observer's state directory."""
+=3
+-2
+=1
++
++
++def default_state_db(root: Path) -> Path:
++    path = state_db_path(root)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    os.chmod(path.parent, 0o700)
++    return path
+=1
+@@ -1055,11 +1061,19 @@
+=1
++    approval_state, approval_sha = "invalid", ""
+=2
+-1
++        # Expose the verdict of this check to workflows, not a second, weaker reader.
+=1
+-2
++        present = (root / approval_path).exists() or rv._git(root, "cat-file", "-e", f"HEAD:{approval_path}")[0] == 0
++        if review == "required" or present:
++            approval_state = "invalid" if present else "missing"
+=2
++                if approval.get("approved") is False:
++                    approval_state = "refused"
+=1
++            approval_state = "approved"
++            approval_sha = hashlib.sha256(json.dumps(approval, sort_keys=True).encode()).hexdigest()
++        else:
++            approval_state = "not_required"
+=1
+@@ -1161,2 +1175,4 @@
+=1
++        "approval": approval_state,
++        "approval_sha256": approval_sha,
+=1
+file tests/research_mcp.test.ts b5a7f56521076ee38e11a0c69b182c464a036d07 544ded318e4d88d995de8fbdc237efd39d0205f1
+@@ -36,3 +36,3 @@
+=1
+-1
++  expect(modJson.tools.length).toBe(39);
+=1
+@@ -91,2 +91,22 @@
+=1
++test("research workflow controls preview mutations, reject arbitrary answers and never inherit seat authority", async () => {
++  for (const [name, action] of [["loop", "start"], ["loop", "stop"], ["loop_workflow", "rollback"]]) {
++    const result = await call(name, { action, protocol_path, run_id: "proof" });
++    expect(result.isError, result.content[0].text).toBeFalsy();
++    expect(JSON.parse(result.content[0].text)).toMatchObject({ executed: false, action });
++  }
++  const invalid = await call("loop", { action: "resolve", approved: true, execute: true });
++  expect(invalid.isError).toBeTrue();
++  const previous = process.env.SEATD_SEAT;
++  try {
++    process.env.SEATD_SEAT = "";
++    const result = await call("loop", { action: "stop", run_id: "proof", execute: true });
++    expect(result.isError).toBeTrue();
++    expect(result.content[0].text).toContain("HOST_AUTHORITY_REQUIRED");
++  } finally {
++    if (previous === undefined) delete process.env.SEATD_SEAT;
++    else process.env.SEATD_SEAT = previous;
++  }
++});
++
+=1

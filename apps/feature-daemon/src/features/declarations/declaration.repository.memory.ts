@@ -2,7 +2,7 @@ import { err, ok } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { storableLaunchEnv } from "#kernel/seatd-authority-env.ts";
 import type { DeclarationRepository } from "./declaration.repository.ts";
-import type { DeclarationRead, StoredDeclaration } from "./declaration.types.ts";
+import type { DeclarationMark, DeclarationRead, StoredDeclaration } from "./declaration.types.ts";
 
 /**
  * A stored memory row copies its collections so callers cannot edit the durable value after a write, and holds its
@@ -16,11 +16,23 @@ function storedRead(declaration: StoredDeclaration): DeclarationRead {
   });
 }
 
+/** A row as it is held: what it reads back as, and its mark, which damage to the rest of the row leaves standing. */
+interface MemoryRow {
+  readonly read: DeclarationRead;
+  readonly mark: DeclarationMark;
+}
+
+function rowOf(declaration: StoredDeclaration, read: DeclarationRead = storedRead(declaration)): MemoryRow {
+  const { seat, workDir, updatedAt } = declaration;
+  return { read, mark: { seat, workDir, updatedAt } };
+}
+
 export interface DeclarationRepositoryMemory extends DeclarationRepository {
   /**
    * Leaves the seat's row as a hand edit of the store can: present, and no longer readable as a
    * declaration. It reads back as a failed read for its own seat, stays in its place in the order,
-   * and stays as it is until `put` or `remove` is called on purpose, as the port promises.
+   * and stays as it is until `put` or `remove` is called on purpose, as the port promises. Its mark stays as it was;
+   * a seat with no row gets one declared at the root folder, since every stored row names a folder.
    */
   damage(seat: SeatName, reason: string): void;
   /**
@@ -38,35 +50,36 @@ export interface DeclarationRepositoryMemory extends DeclarationRepository {
 /** Declarations in memory, for tests and the memory storage branch. */
 export function createDeclarationRepositoryMemory(): DeclarationRepositoryMemory {
   // A Map keeps its keys in insertion order, and setting an existing key keeps its place.
-  const rows = new Map<SeatName, DeclarationRead>();
+  const rows = new Map<SeatName, MemoryRow>();
 
   return {
     checkpoint: (): (() => void) => {
       const saved = new Map(rows);
       return (): void => {
         rows.clear();
-        for (const [seat, read] of saved) {
-          rows.set(seat, read);
+        for (const [seat, row] of saved) {
+          rows.set(seat, row);
         }
       };
     },
-    get: (seat: SeatName): DeclarationRead | undefined => rows.get(seat),
-    list: (): readonly DeclarationRead[] => [...rows.values()],
+    get: (seat: SeatName): DeclarationRead | undefined => rows.get(seat)?.read,
+    list: (): readonly DeclarationRead[] => [...rows.values()].map(({ read }) => read),
+    marks: (): readonly DeclarationMark[] => [...rows.values()].map(({ mark }) => mark),
     put: (declaration: StoredDeclaration): void => {
-      rows.set(declaration.seat, storedRead(declaration));
+      rows.set(declaration.seat, rowOf(declaration));
     },
     insertIfAbsent: (declaration: StoredDeclaration): boolean => {
       if (rows.has(declaration.seat)) {
         return false;
       }
-      rows.set(declaration.seat, storedRead(declaration));
+      rows.set(declaration.seat, rowOf(declaration));
       return true;
     },
     move: (from: SeatName, declaration: StoredDeclaration): boolean => {
       if (rows.has(declaration.seat)) {
         return false;
       }
-      rows.set(declaration.seat, storedRead(declaration));
+      rows.set(declaration.seat, rowOf(declaration));
       rows.delete(from);
       return true;
     },
@@ -75,10 +88,12 @@ export function createDeclarationRepositoryMemory(): DeclarationRepositoryMemory
       if (declaration.env !== undefined) {
         env = { ...declaration.env };
       }
-      rows.set(declaration.seat, ok({ ...declaration, extraArgs: [...declaration.extraArgs], env }));
+      const read = ok({ ...declaration, extraArgs: [...declaration.extraArgs], env });
+      rows.set(declaration.seat, rowOf(declaration, read));
     },
     damage: (seat: SeatName, reason: string): void => {
-      rows.set(seat, err({ seat, reason }));
+      const mark = rows.get(seat)?.mark ?? { seat, workDir: "/", updatedAt: 0 };
+      rows.set(seat, { read: err({ seat, reason }), mark });
     },
     remove: (seat: SeatName): boolean => rows.delete(seat),
     has: (seat: SeatName): boolean => rows.has(seat),

@@ -5,7 +5,11 @@ import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { KillArguments, SignalArguments, WriteArguments } from "@seatd/protocol/verbs-seat-input";
 import type { NoArguments, SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
 import type { SpawnArguments } from "@seatd/protocol/verbs-spawn-labels";
-import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
+import {
+  invalidSeatNameFailure,
+  seatRunsDaemonFailure,
+  seatUnknownFailure,
+} from "@seatd/protocol/wire-refusals";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { launchedEpisodeField, parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
@@ -157,7 +161,7 @@ function runSignal(context: SeatContext, args: SignalArguments): Promise<VerbRep
 /**
  * With an `episodeLabel`, the seat is killed only if its current generation was spawned under it, and
  * a seat that is not that one answers `{killed: false}` as a seat gone does (19-contracts.md section
- * 3.2). `stop` never carries one.
+ * 3.2). `stop` never carries one. The seat that runs this daemon is refused.
  */
 async function runKill(context: SeatContext, args: KillArguments): Promise<VerbReply> {
   const { features } = context;
@@ -167,6 +171,9 @@ async function runKill(context: SeatContext, args: KillArguments): Promise<VerbR
   }
   const killed = await features.seats.kill(seat.value, args.episodeLabel);
   if (!killed.ok) {
+    if (killed.error.kind === "seatRunsDaemon") {
+      return { kind: "refused", failure: seatRunsDaemonFailure(args.seat) };
+    }
     return { kind: "reply", result: { killed: false } };
   }
   // The seat's own kill already closed its credentials; the invalidation reaches the bound

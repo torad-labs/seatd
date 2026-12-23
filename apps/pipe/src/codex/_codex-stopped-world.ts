@@ -36,6 +36,7 @@ interface Stores {
 /** A Codex app-server; `given` is the text of each turn it was given, its blocks joined by ` | `. */
 interface StoppedCodex {
   readonly server: FakeAgy;
+  beforeBusy?: { reached: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> };
   readonly given: string[];
   endTurn(turn: number): void;
   die(): void;
@@ -126,7 +127,17 @@ function sessionDeps(
         return Promise.resolve();
       },
     }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
+    openSessionRecord: () => ({
+      write: ({ isBusy }: { readonly isBusy: boolean }): Promise<void> => {
+        const held = codexes[starts - 1]?.beforeBusy;
+        if (isBusy && held !== undefined) {
+          held.reached.resolve();
+          return held.release.promise;
+        }
+        return Promise.resolve();
+      },
+      remove: () => Promise.resolve(),
+    }),
     sessionMap: {
       read: (id: string) => Promise.resolve(stores.mappings.get(id)),
       write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
@@ -155,12 +166,15 @@ function resultsOf(session: Session): readonly JsonRecord[] {
   return session.emitted.filter((line) => line.type === "result");
 }
 
-/** The person's message `u-1` stopped while its handoff runs on `codex`: answered cancelled, the handoff still running. */
-async function stopDuringHandoff(session: Session, codex: StoppedCodex): Promise<void> {
+/** Hold the first busy write so Stop wins before the combined turn is sent. */
+async function stopBeforeStart(session: Session, codex: StoppedCodex): Promise<void> {
+  const held = { reached: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+  codex.beforeBusy = held;
   session.stdin.push(userLine("u-1"));
-  await waitUntil(() => codex.given.length === 1, "the handoff running");
+  await held.reached.promise;
   session.stdin.push(controlLine("stop", { subtype: "interrupt" }));
   await waitUntil(() => resultsOf(session).length === 1, "u-1 answered");
+  held.release.resolve();
 }
 
 /** Whether the transcript has recorded the person's stopped message `u-1`. */
@@ -183,7 +197,7 @@ export {
   hasRecordedStop,
   openSession,
   resultsOf,
-  stopDuringHandoff,
+  stopBeforeStart,
   stoppedCodex,
   stopReasonsOf,
   storesHolding,

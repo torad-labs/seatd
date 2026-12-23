@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import type { OpenFile, OpenFiles } from "../process-facts.port.ts";
 import { filesOfTable, isClosed, listingOf, type Refused } from "./descriptor-table.ts";
 import { codeOf } from "./proc-root.ts";
+import { sharesTable } from "./shared-tables.ts";
 
 /*
  * A Linux process's open regular files, from every thread's descriptor table under /proc/<pid>/task (proc(5)):
@@ -22,12 +23,16 @@ import { codeOf } from "./proc-root.ts";
  * alive throughout it is in the answer, as that thread was alive at the last count, was named, and was read whole.
  * The one exception: a thread id reused within the read, which would read as the thread that had it, already read.
  *
+ * Threads nearly always hold one table together, and a program with a hundred threads is ordinary, so a thread that
+ * shares a table already read whole (shared-tables.ts) is not read again. Tables part and never join: a thread that
+ * shares one now has shared it since it started, so what it held throughout the read was in that table when it was read.
+ *
  * A process reaped has no task/ (ENOENT, which the caller reads as absent); one exited and not yet reaped still lists
  * its first thread, which holds nothing. A process whose every table refuses at its listing, none read and none
  * ended, is one whose tables this reader may not read: it is answered at once with that refusal, as before threads
  * were read again. One whose threads or tables do not hold still within MAX_PASSES listings throws, naming the last
- * refusal if there was one: the caller answers `unreadable`, never a partial list. Each thread's table is charged to
- * the budget once for the descriptors listed, and again only for what it grew by when read again. The paths alone
+ * refusal if there was one: the caller answers `unreadable`, never a partial list. Each table is charged to the
+ * budget once for the descriptors listed, and again only for what it grew by when read again. The paths alone
  * (`openPathsOf`) are read from one listing and the links only, as only the descriptors held throughout matter there.
  */
 
@@ -39,11 +44,16 @@ const MAX_PASSES = 8;
 /** task/'s links besides one for each thread: proc_task_getattr() in fs/proc/base.c adds the threads to two. */
 const TASK_FOLDER_LINKS = 2;
 
+/** The one root whose thread ids are this kernel's own, so that it can be asked about them. */
+const OWN_PROC = "/proc";
+
 /** One read of a process's tables: the threads read whole, what they hold, and the descriptors charged for them. */
 interface Scan {
   readonly tasks: string;
   readonly limit: number;
   readonly settled: Set<string>;
+  /** One thread of each table read whole, to compare the others with; undefined where the kernel cannot be asked. */
+  readonly holders: string[] | undefined;
   readonly charged: Map<string, number>;
   readonly files: Map<string, OpenFile>;
   descriptors: number;
@@ -63,6 +73,9 @@ function charge(scan: Scan, task: string, listed: number): boolean {
  * it changed or was refused while it was read; `refused` when it refused at its listing; `over` past the limit.
  */
 function readTable(scan: Scan, task: string): "settled" | "moved" | "refused" | "over" {
+  if (scan.holders?.some((holder) => sharesTable(Number(holder), Number(task))) === true) {
+    return "settled";
+  }
   const table = `${scan.tasks}/${task}`;
   const listed = listingOf(table);
   if (listed === "ended") {
@@ -86,6 +99,7 @@ function readTable(scan: Scan, task: string): "settled" | "moved" | "refused" | 
   for (const file of files) {
     scan.files.set(`${file.descriptor}:${file.device}:${file.inode}:${file.isWritable}:${file.path}`, file);
   }
+  scan.holders?.push(task);
   return "settled";
 }
 
@@ -147,17 +161,22 @@ function linkTargetOf(table: string, descriptor: string): string | undefined {
 
 /**
  * The open regular files of process `pid` under `root`, or undefined when its tables hold more than `limit`
- * descriptors, each thread's table counted once. A process that ended throws ENOENT from its task folder, for the
+ * descriptors, each table counted once. A process that ended throws ENOENT from its task folder, for the
  * caller to read as absent.
  */
 export function openFilesOf(
   root: string,
   request: { readonly pid: number; readonly limit: number },
 ): OpenFiles | undefined {
+  let holders: string[] | undefined;
+  if (root === OWN_PROC) {
+    holders = [];
+  }
   const scan: Scan = {
     tasks: `${root}/${request.pid}/task`,
     limit: request.limit,
     settled: new Set(),
+    holders,
     charged: new Map(),
     files: new Map(),
     descriptors: 0,

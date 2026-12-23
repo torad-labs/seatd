@@ -183,7 +183,17 @@ async function answerBlockedPrompt(
     await presentUserEntry(state, live, blocked.entry);
   }
   // `agy` was never given it: the turn drawn here is the hook's answer, and nobody's reply.
-  state.interaction.settleInput(blocked.entry.uuid, { status: "dropped", reason: "blocked by hook" });
+  const window = state.contextWindowOverride ?? live.roster.contextWindow;
+  state.interaction.settleInput(blocked.entry.uuid, {
+    status: "dropped",
+    reason: "blocked by hook",
+    hookReply: {
+      text: blocked.reason,
+      model: state.currentModel,
+      window,
+      ...(blocked.error !== undefined && { error: blocked.error }),
+    },
+  });
   // The blocked message's turn is drawn whole, at once: it runs only between these two lines.
   moveTurn(state, "began");
   tellSessionState(state, live);
@@ -199,7 +209,7 @@ async function answerBlockedPrompt(
     durationMs: 0,
     usage: EMPTY_USAGE,
     model: state.currentModel,
-    window: state.contextWindowOverride ?? live.roster.contextWindow,
+    window,
   });
   moveTurn(state, "ended");
   tellSessionState(state, live);

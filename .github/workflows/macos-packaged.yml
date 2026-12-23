@@ -256,6 +256,19 @@ jobs:
           }
           identify slim "$slim_launcher" "$slim_launcher"
           identify full "$full_launcher" "$multicall"
+          # An Intel seatd on Apple silicon says so in doctor, and the Mac's own says nothing of it. No daemon runs here,
+          # so doctor's own exit is a failure and is not what is read.
+          doctor="$(env -i HOME="$proof/home" SEATD_ROOT="$proof/root" "$multicall" --json doctor || true)"
+          case "$doctor" in
+            *'"command":"doctor"'*'"name":"rosetta"'*) said=translated ;;
+            *'"command":"doctor"'*) said=native ;;
+            *) fail "doctor printed no checks: $doctor" ;;
+          esac
+          say "full: doctor says it is $said"
+          case "$PLATFORM/$said" in
+            darwin-x86_64/translated | darwin-arm64/native) ;;
+            *) fail "doctor says the $PLATFORM build is $said on this runner" ;;
+          esac
           {
             printf 'slim=%s\n' "$slim_launcher"
             printf 'full=%s\n' "$full_launcher"

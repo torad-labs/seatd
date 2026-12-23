@@ -121,6 +121,7 @@ export type ScopedSeatEvent =
  * (10-hot-path-and-performance.md, encode once per chunk).
  */
 export type SeatEvent =
+  | { readonly kind: "activity"; readonly seat: SeatName }
   | { readonly kind: "output"; readonly seat: SeatName; readonly bytes: Uint8Array }
   | { readonly kind: "screenHashChange"; readonly seat: SeatName; readonly hash: number }
   | { readonly kind: "exit"; readonly seat: SeatName; readonly exit: SeatExitNotice }

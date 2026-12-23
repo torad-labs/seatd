@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, test as bunTest, expect } from "bun:test";
 import { endOwned } from "./_acp-owned-processes.ts";
 import {
   CRASH_TEST_MS,
@@ -19,17 +19,33 @@ import { wireObject } from "./acp-json.policy.ts";
 // Ends the bridges a test the runner gave up on left, which its own `finally` never reached.
 afterAll(endOwned);
 
+// Each crash opens multiple real bridge/agent pairs. Stagger startup rather than relax the key deadline.
+const test: typeof bunTest = bunTest.serial;
+
 test(
-  "a completed recovery is not replayed on later native resumes but is kept for a fresh conversation",
+  "only completing the recovery prompt settles the peer message, and only for that conversation",
   async () => {
-    const { root } = await crashedSession();
+    const { root, receipt } = await crashedSession();
     try {
       const warm = { isResumeTaken: true, hasMap: true };
+      const idle = await promptsAfterCrash(root, { ...warm, prompt: "skip" });
+      expect(idle.hasSavedMap).toBe(true);
+      expect(idle.hasNewSession).toBe(false);
+      expect(idle.prompts).toBe("");
+
+      const refused = await promptsAfterCrash(root, { ...warm, prompt: "refuse" });
+      expect(refused.hasNewSession).toBe(false);
+      expect(refused.frames).toContain("recovery prompt refused");
+      expect(occurrences(refused.prompts, PEER_TEXT)).toBe(1);
+
       const first = await promptsAfterCrash(root, warm);
       const second = await promptsAfterCrash(root, warm);
       const cold = await promptsAfterCrash(root, { ...warm, isResumeTaken: false });
 
+      expect(receipt).toMatchObject(wireObject([["status", "delivered"]]));
+      expect(first.hasSavedMap).toBe(true);
       expect(first.hasNewSession).toBe(false);
+      expect(occurrences(first.prompts, INSTRUCTION)).toBe(0);
       expect(occurrences(first.prompts, PEER_TEXT)).toBe(1);
       expect(second.hasNewSession).toBe(false);
       expect(second.prompts).not.toContain(PEER_TEXT);
@@ -43,47 +59,25 @@ test(
 );
 
 test(
-  "opening without a prompt or refusing the prompt leaves the peer message owed",
+  "an owed message survives a chain of non-completions until a successful read settles it",
   async () => {
     const { root } = await crashedSession();
     try {
       const warm = { isResumeTaken: true, hasMap: true };
-      const idle = await promptsAfterCrash(root, { ...warm, prompt: "skip" });
-      const refused = await promptsAfterCrash(root, { ...warm, prompt: "refuse" });
-      const recovered = await promptsAfterCrash(root, warm);
-
-      expect(idle.hasNewSession).toBe(false);
-      expect(idle.prompts).toBe("");
-      expect(refused.hasNewSession).toBe(false);
-      expect(refused.frames).toContain("recovery prompt refused");
-      expect(occurrences(refused.prompts, PEER_TEXT)).toBe(1);
-      expect(recovered.hasNewSession).toBe(false);
-      expect(occurrences(recovered.prompts, PEER_TEXT)).toBe(1);
-    } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
-    }
-  },
-  CRASH_TEST_MS,
-);
-
-test.each([
-  ["refusal", { stopReason: "refusal" }],
-  ["cancelled", { stopReason: "cancelled" }],
-  ["missing stop reason", {}],
-  ["unknown stop reason", { stopReason: "vendor-extension" }],
-] as const)(
-  "an ACP result with %s does not settle a recovery prompt without evidence of a read",
-  async (_name, promptResult) => {
-    const { root } = await crashedSession();
-    try {
-      const warm = { isResumeTaken: true, hasMap: true };
-      const first = await promptsAfterCrash(root, { ...warm, promptResult });
-      const second = await promptsAfterCrash(root, warm);
-
-      expect(first.hasNewSession).toBe(false);
-      expect(occurrences(first.prompts, PEER_TEXT)).toBe(1);
-      expect(second.hasNewSession).toBe(false);
-      expect(occurrences(second.prompts, PEER_TEXT)).toBe(1);
+      for (const promptResult of [
+        { stopReason: "refusal" },
+        { stopReason: "cancelled" },
+        {},
+        { stopReason: "vendor-extension" },
+      ]) {
+        const pending = await promptsAfterCrash(root, { ...warm, promptResult });
+        expect(pending.hasNewSession, JSON.stringify(promptResult)).toBe(false);
+        expect(occurrences(pending.prompts, PEER_TEXT), JSON.stringify(promptResult)).toBe(1);
+      }
+      const completed = await promptsAfterCrash(root, warm);
+      expect(completed.hasNewSession).toBe(false);
+      expect(occurrences(completed.prompts, PEER_TEXT)).toBe(1);
+      expect((await promptsAfterCrash(root, warm)).prompts).not.toContain(PEER_TEXT);
     } finally {
       await Bun.$`rm -rf ${root}`.quiet();
     }
@@ -93,7 +87,7 @@ test.each([
 
 const LONG_PEER_REPETITIONS = 1000;
 const LONG_PEER_PREFIX = "abc".repeat(LONG_PEER_REPETITIONS);
-const LONG_PEER_TEXT = `${LONG_PEER_PREFIX} preserve-this-unique-suffix`;
+const LONG_PEER_TEXT = `${LONG_PEER_PREFIX} ${PEER_TEXT} preserve-this-unique-suffix`;
 
 test.each([
   ["accepted", true],
@@ -107,11 +101,15 @@ test.each([
       const second = await promptsAfterCrash(root, { isResumeTaken: true, hasMap: true });
 
       expect(receipt).toMatchObject(wireObject([["status", "delivered"]]));
+      expect(first.hasSavedMap).toBe(true);
       expect(first.hasNewSession).toBe(!isResumeTaken);
+      expect(occurrences(first.prompts, INSTRUCTION)).toBe(instructionsExpected(isResumeTaken));
+      expect(occurrences(first.prompts, PEER_TEXT)).toBe(1);
       expect(occurrences(first.prompts, LONG_PEER_TEXT)).toBe(1);
       expect(second.hasNewSession).toBe(false);
       expect(second.prompts).not.toContain("preserve-this-unique-suffix");
       expect(second.prompts).not.toContain(LONG_PEER_PREFIX);
+      expect(second.prompts).not.toContain(PEER_TEXT);
     } finally {
       await Bun.$`rm -rf ${root}`.quiet();
     }
@@ -128,12 +126,10 @@ function instructionsExpected(isResumeTaken: boolean): 0 | 1 {
 }
 
 test.each([
-  ["agy refuses the resume and the session map is there", { isResumeTaken: false, hasMap: true }],
   ["agy refuses the resume and the session map is gone", { isResumeTaken: false, hasMap: false }],
-  ["agy takes the resume and the session map is there", { isResumeTaken: true, hasMap: true }],
   ["agy takes the resume and the session map is gone", { isResumeTaken: true, hasMap: false }],
 ] as const)(
-  "the first recovery prompt includes the delivered peer message once when %s",
+  "without a map, the first recovery prompt includes the delivered peer message once when %s",
   async (_how, opened) => {
     const { root, receipt } = await crashedSession();
     try {

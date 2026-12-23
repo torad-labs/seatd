@@ -90,8 +90,16 @@ type CodexClientMethod =
   | "config/read"
   | "model/list"
   | "turn/start"
-  | "turn/interrupt";
+  | "turn/interrupt"
+  | "thread/backgroundTerminals/terminate";
 type CodexClientNotice = "initialized";
+
+/**
+ * What became of a background command Codex was asked to end: `ended`, every process of it seen gone; `refused`, Codex
+ * says it runs no such command; `running`, some of it outlived being ended by force; `unseen`, Codex says it ended it
+ * and nothing could be seen of its processes.
+ */
+type TerminalEnd = "ended" | "refused" | "running" | "unseen";
 
 /** The JSON-RPC connection to `codex app-server`, which sends only what Codex takes (`CodexClientMethod`). */
 interface CodexConnection extends Omit<AcpConnection, "request" | "post" | "notify" | "notifyFlushed"> {
@@ -99,6 +107,21 @@ interface CodexConnection extends Omit<AcpConnection, "request" | "post" | "noti
   post(method: CodexClientMethod, params: JsonRecord): number | undefined;
   notify(method: CodexClientNotice, params: JsonRecord): boolean;
   notifyFlushed?(method: CodexClientNotice, params: JsonRecord): Promise<boolean>;
+  /** Ends one background command by `terminate`, Codex's own request, and sees its processes gone. */
+  endTerminal?(terminate: () => Promise<boolean>): Promise<TerminalEnd>;
+}
+
+/** A command Codex started and has not said is over. */
+interface CodexCommand {
+  /** Codex's own number for the terminal it runs in, which is no process id. */
+  readonly terminal: string;
+  readonly command: string;
+  /** The name its task is known by, once its turn has ended without it. */
+  task: string | undefined;
+  /** A stop is under way: what Codex says of the command meanwhile is the stop's doing. */
+  isStopping: boolean;
+  /** How Codex said it ended while it was being stopped: its word counts if the stop turns out not to have ended it. */
+  end?: { readonly status: "completed" | "failed"; readonly summary: string };
 }
 
 interface LiveCodex {
@@ -113,6 +136,8 @@ interface LiveCodex {
   sandbox: CodexSandboxMode;
   /** The methods of notices this Codex sent that the session does not know, each already written to the log. */
   readonly unknownNoticesLogged: Set<string>;
+  /** Commands Codex started and has not said are over, by the id of their step (`codex-background.service.ts`). */
+  readonly commands: Map<string, CodexCommand>;
 }
 
 /** A Desktop control request as it was read: its id and its body. */
@@ -131,7 +156,7 @@ type QueuedCodexAction =
 
 /**
  * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
- * `preparing` while Codex is started for it and its silent handoff runs, `turn` from when its own turn starts until
+ * `preparing` while Codex is started for it, `turn` from when its own turn starts until
  * that turn ends, `after-turn` while the ended turn is recorded, and `stopped` once the person stopped it while it was
  * prepared: it was answered cancelled then, and its own turn never starts. A Send now cannot stop a turn Codex has not
  * started yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex says `turn/started` for the
@@ -141,12 +166,6 @@ interface CodexInFlight {
   readonly uuid: string;
   stage: "preparing" | "stopped" | "turn" | "after-turn";
   readonly sentNowAhead: Set<string>;
-}
-
-interface CodexHandoff {
-  readonly text: string;
-  /** The last transcript record the handoff covers; `null` for an empty transcript. */
-  readonly through: string | null;
 }
 
 interface StoppedUnrecorded {
@@ -190,11 +209,8 @@ interface CodexState {
   currentModel: string;
   effort: string | undefined;
   permissionMode: string;
-  /**
-   * The conversation Codex's thread is owed, handed in a silent turn before the next message's, and the transcript
-   * record it runs through: once it is delivered, the session map says Codex holds the transcript up to there.
-   */
-  pendingHandoff: CodexHandoff | undefined;
+  /** Context carried in the next accepted turn, never run by itself. */
+  pendingHandoff: string | undefined;
   pendingGuidance: string | undefined;
   /**
    * The messages the person stopped before Codex was given them, which the next message's turn carries first, each
@@ -238,7 +254,6 @@ export type {
   CodexAsked,
   CodexClientMethod,
   CodexConnection,
-  CodexHandoff,
   CodexLineState,
   CodexSessionDeps,
   CodexStartOptions,
@@ -248,4 +263,5 @@ export type {
   PendingMcp,
   QueuedCodexAction,
   StoppedUnrecorded,
+  TerminalEnd,
 };

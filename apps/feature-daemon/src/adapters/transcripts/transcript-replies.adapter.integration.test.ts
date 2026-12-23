@@ -13,26 +13,6 @@ import {
 } from "./_transcript-adapter-fixtures.ts";
 
 describe("transcript adapter reading the newest reply of a claude seat", () => {
-  test("readLatestAssistantText returns newest assistant text for claude", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-assist";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [
-        assistantLine("first answer"),
-        userLine("question"),
-        assistantLine("second answer"),
-        assistantLine("latest answer"),
-      ]);
-      expect(adapter.readLatestAssistantText(path)).toBe("latest answer");
-    });
-  });
-
   test("readLatestAssistantText skips assistant turns containing tool_use", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/x";
@@ -43,6 +23,10 @@ describe("transcript adapter reading the newest reply of a claude seat", () => {
         harnessSessionId: sessionId,
       }));
       const path = locatedPath(adapter, "builder-a");
+      writeTranscript(path, []);
+      expect(adapter.readLatestAssistantText(path)).toBeUndefined();
+      writeTranscript(path, [userLine("only user")]);
+      expect(adapter.readLatestAssistantText(path)).toBeUndefined();
       const toolTurn = {
         type: "assistant",
         message: {
@@ -53,8 +37,13 @@ describe("transcript adapter reading the newest reply of a claude seat", () => {
           ],
         },
       };
-      writeTranscript(path, [assistantLine("good answer"), toolTurn, userLine("next")]);
-      // Latest assistant after tool turn should be the good one, since tool turn is dropped
+      writeTranscript(path, [
+        userLine("only user"),
+        assistantLine("old"),
+        assistantLine("good answer"),
+        toolTurn,
+        userLine("next"),
+      ]);
       expect(adapter.readLatestAssistantText(path)).toBe("good answer");
     });
   });
@@ -80,23 +69,6 @@ describe("transcript adapter reading the newest reply in other shapes", () => {
       const path = locatedPath(adapter, "builder-a");
       expect(path).toBe(rollout);
       expect(adapter.readLatestAssistantText(path)).toBe("codex answer two");
-    });
-  });
-
-  test("readLatestAssistantText returns undefined when only user turns or empty", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-no-assist";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [userLine("only user")]);
-      expect(adapter.readLatestAssistantText(path)).toBeUndefined();
-      writeTranscript(path, []);
-      expect(adapter.readLatestAssistantText(path)).toBeUndefined();
     });
   });
 });

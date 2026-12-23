@@ -78,21 +78,9 @@ async function bootWith(
 }
 
 describe("shell executables have the same launch freedom as any other program", () => {
-  test("a profile can optionally describe a shell under an agent name", async () => {
-    const home = await homeWithShellBeside();
-    const { daemon, recording } = await bootWith(home, [{ provider: "bash-agent", executable: "bash" }]);
-    const started = unwrap(
-      await daemon.host.start({ seat: "profiled", provider: "bash-agent", workDir: home.rootDir }),
-    );
-    expect(started.isWakeSent).toBe(false);
-    expect<string>(lastSpecOf(recording, "profiled").executable).toBe(`${home.providerBinDir}/bash`);
-    expect(recording.typedInto("profiled")).toEqual([]);
-  });
-
-  test("a shell launches by name or absolute path without a profile", async () => {
+  test("adding an agent alias for a shell selects the same executable as unprofiled name and path launches", async () => {
     const home = await homeWithShellBeside();
     const { daemon, recording } = await bootWith(home, [QUILL]);
-
     unwrap(await daemon.host.spawn({ seat: "by-name", provider: "bash" }));
     unwrap(await daemon.host.spawn({ seat: "by-path", provider: `${home.providerBinDir}/bash` }));
     unwrap(await daemon.host.declare({ seat: "declared", provider: "bash", workDir: home.rootDir }));
@@ -100,6 +88,18 @@ describe("shell executables have the same launch freedom as any other program", 
     for (const seat of ["by-name", "by-path", "declared"]) {
       expect<string>(lastSpecOf(recording, seat).executable).toBe(`${home.providerBinDir}/bash`);
     }
+
+    await Bun.write(
+      `${home.rootDir}/harness-profiles.json`,
+      JSON.stringify([{ provider: "bash-agent", executable: "bash" }]),
+    );
+    await daemon.root.signals.reload();
+    const started = unwrap(
+      await daemon.host.start({ seat: "profiled", provider: "bash-agent", workDir: home.rootDir }),
+    );
+    expect(started.isWakeSent).toBe(false);
+    expect(lastSpecOf(recording, "profiled").executable).toBe(lastSpecOf(recording, "declared").executable);
+    expect(recording.typedInto("profiled")).toEqual([]);
   });
 });
 
@@ -131,7 +131,7 @@ describe("profiles may describe executables reached through symbolic links", () 
 });
 
 describe("a configured profile's endpoint reaches its harness", () => {
-  test("a profile whose endpoint variable a seat's start would strip stops the daemon before it serves", async () => {
+  test("a stripped endpoint blocks startup; correcting the variable preserves PATH and delivers the endpoint", async () => {
     const home = await homeWithShellBeside();
 
     await expect(
@@ -143,10 +143,7 @@ describe("a configured profile's endpoint reaches its harness", () => {
     ).rejects.toThrow(
       "SEATD_HARNESS_PROFILES profile 1 (quill): endpointEnv 'PATH' is a variable a seat's start strips or sets itself, so it would never carry the endpoint",
     );
-  });
 
-  test("a declared seat starts with its endpoint in the profile's variable, and the daemon's PATH beside it", async () => {
-    const home = await homeWithShellBeside();
     const { daemon, recording } = await bootWith(home, [QUILL]);
 
     unwrap(

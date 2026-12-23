@@ -75,7 +75,7 @@ describe("codex seats started apart in one workDir each find the earliest rollou
 });
 
 describe("a codex seat finds a rollout begun inside the window its process start opens, and none outside it", () => {
-  test("a session begun up to 5 s before the daemon stamped the process start is the seat's, and no earlier", () => {
+  test("the window includes exactly -5 s through +60 s, choosing the earliest eligible session", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared-checkout";
       const root = codexRoot(homeDir);
@@ -89,25 +89,6 @@ describe("a codex seat finds a rollout begun inside the window its process start
         cwd: workDir,
         startedAtMs: PROCESS_START_MS - SKEW_REACH_MS - 1,
       });
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      const skewed = writeRollout({
-        root,
-        sessionId: "skewed",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS - SKEW_REACH_MS,
-      });
-      expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(skewed);
-    });
-  });
-
-  test("a session created up to 60 s after the process start is the seat's, and no later", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      const root = codexRoot(homeDir);
-      const seats = {
-        "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
-      } as const;
-      const adapter = adapterFor(homeDir, seats);
       writeRollout({
         root,
         sessionId: "too-late",
@@ -122,6 +103,13 @@ describe("a codex seat finds a rollout begun inside the window its process start
         startedAtMs: PROCESS_START_MS + START_LATENCY_REACH_MS,
       });
       expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(slow);
+      const skewed = writeRollout({
+        root,
+        sessionId: "skewed",
+        cwd: workDir,
+        startedAtMs: PROCESS_START_MS - SKEW_REACH_MS,
+      });
+      expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(skewed);
     });
   });
 });
@@ -183,16 +171,20 @@ describe("codex seats started a second apart in one workDir", () => {
           process: { pid: 5102, startedAtMs: PROCESS_START_MS + SECOND_MS },
         },
       } as const;
-      const adapter = adapterFor(homeDir, seats);
-      const first = writeRollout({
+      const recorded: string[] = [];
+      const adapter = adapterFor(homeDir, seats, { recordsInto: recorded });
+      writeRollout({
         root,
         sessionId: "first-written",
         cwd: workDir,
         startedAtMs: PROCESS_START_MS + FIRST_WRITTEN_BEGUN_MS,
         userText: "[from lead] task for a",
       });
+      expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
+      expect(adapter.runningSession(seatNamed("builder-b"))).toBeUndefined();
       expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
       expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
+      expect(recorded).toEqual([]);
       writeRollout({
         root,
         sessionId: "second-written",
@@ -203,7 +195,7 @@ describe("codex seats started a second apart in one workDir", () => {
       expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
       expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
       expect(adapter.keepsTranscript(seatNamed("builder-a"))).toBe(true);
-      expect(first).toContain("first-written");
+      expect(recorded).toEqual([]);
     });
   });
 });

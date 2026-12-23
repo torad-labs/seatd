@@ -26,10 +26,16 @@ function startSession(options: SceneOptions = {}): ReturnType<typeof startPeerSe
   });
 }
 
-test("daemonless session advertises a working socket before agy opens, queues a peer turn and returns delivered", async () => {
-  const world = await startSession();
+test("a daemonless inbox advertises before opening and replays slash commands literally, unlike typed skills", async () => {
+  const world = await startSession({ hasLocalSkills: true });
   const sender = await receivePeerReceipt(world.root);
+  const invocation = "/budget-review this quarter";
+  const expanded = "Review the budget for this quarter";
   try {
+    await Bun.write(
+      `${world.root}/skills/budget-review/SKILL.md`,
+      "---\nname: budget-review\ndescription: Review a budget\n---\nReview the budget for $ARGUMENTS\n",
+    );
     expect(await Bun.file(world.recordPath).json()).toMatchObject({
       messagingSocketPath: world.socketPath,
       peerProtocol: 1,
@@ -50,56 +56,35 @@ test("daemonless session advertises a working socket before agy opens, queues a 
       ]),
       isReplay: true,
     });
-    expect(world.agy.calls.find((call) => call.method === "session/prompt")?.params.prompt).toEqual(
-      expect.arrayContaining([
-        { type: "text", text: expect.stringContaining(">\n/login\n</cross-session-message>") },
-      ]),
-    );
-  } finally {
-    sender.close();
-    world.stdin.end();
-    await world.running;
-  }
-  expect(await Bun.file(world.keyPath).exists()).toBe(false);
-});
-
-test("the same local skill expands when typed but reaches agy unexpanded through the peer socket", async () => {
-  const world = await startSession({ hasLocalSkills: true });
-  const sender = await receivePeerReceipt(world.root);
-  const invocation = "/budget-review this quarter";
-  const expanded = "Review the budget for this quarter";
-  try {
-    await Bun.write(
-      `${world.root}/skills/budget-review/SKILL.md`,
-      "---\nname: budget-review\ndescription: Review a budget\n---\nReview the budget for $ARGUMENTS\n",
-    );
     world.stdin.push({ type: "user", uuid: "local-skill", message: { role: "user", content: invocation } });
-    await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    await waitUntil(() => world.agy.calls.filter((call) => call.method === "session/prompt").length === 2);
     await sendPeerLines(world.socketPath, [
       world.auth,
       peerMessage(world.root, "peer-skill", invocation),
       "",
     ]);
-    expect(await sender.receipt).toMatchObject({
+    await waitUntil(() => sender.received.length === 2);
+    expect(sender.received[1]).toMatchObject({
       status: "delivered",
       ...wireObject([["orig_msg_id", "peer-skill"]]),
     });
-
-    const [typed, peer] = world.agy.calls.filter((call) => call.method === "session/prompt");
-    expect(typed?.params.prompt).toEqual(
-      expect.arrayContaining([{ type: "text", text: expect.stringContaining(expanded) }]),
-    );
-    expect(peer?.params.prompt).toEqual(
-      expect.arrayContaining([
-        { type: "text", text: expect.stringContaining(`>\n${invocation}\n</cross-session-message>`) },
-      ]),
-    );
+    const [login, typed, peer] = world.agy.calls.filter((call) => call.method === "session/prompt");
+    expect(login?.params.prompt).toContainEqual({
+      type: "text",
+      text: expect.stringContaining(">\n/login\n</cross-session-message>"),
+    });
+    expect(typed?.params.prompt).toContainEqual({ type: "text", text: expect.stringContaining(expanded) });
+    expect(peer?.params.prompt).toContainEqual({
+      type: "text",
+      text: expect.stringContaining(`>\n${invocation}\n</cross-session-message>`),
+    });
     expect(JSON.stringify(peer?.params.prompt)).not.toContain(expanded);
   } finally {
     sender.close();
     world.stdin.end();
     await world.running;
   }
+  expect(await Bun.file(world.keyPath).exists()).toBe(false);
 });
 
 test("an unusable ACP agent returns dropped rather than acknowledging a queued turn", async () => {

@@ -11,12 +11,15 @@ import type { OpenTool } from "./acp-turn-steer.types.ts";
  * two open commands are left open until `agy` answers each itself. The one command open is the task's only once no
  * call of the turn is still to be announced (`acp-turn-background.service.ts`): `agy` can say a command went to the
  * background before it announces that command, while another command of its step is the one open.
+ * A workflow run is settled as a command is. `agy` describes its task by the call's own `Description`, so of several
+ * open calls the one run described so is the task's, unless a command open with it reads the same.
  * The native scheduler describes one-shot timers and recurring crons differently, but both are `schedule` calls, told
  * apart by the call's own arguments; a result that names none of them closes none.
  */
 
 const COMMAND_KIND = "execute";
 const SCHEDULE_TOOL_NAME = "schedule";
+const WORKFLOW_TOOL_NAME = "run_workflow";
 
 function isScheduleDescription(description: string): boolean {
   return description.startsWith("Timer:") || description.startsWith("Cron:");
@@ -51,7 +54,16 @@ function openToolOf(update: JsonRecord): OpenTool {
     title: stringField(update, "title") ?? "",
     kind: stringField(update, "kind") ?? "",
     scheduleKey,
+    workflowKey: workflowKeyOfCall(name, update),
   };
+}
+
+/** What `agy` describes a workflow run's task by; nothing for any other call. */
+function workflowKeyOfCall(name: string, update: JsonRecord): string | undefined {
+  if (name !== WORKFLOW_TOOL_NAME) {
+    return undefined;
+  }
+  return firstLineOf(stringField(recordField(update, "rawInput"), "Description") ?? "");
 }
 
 function scheduledToolOf(open: ReadonlyMap<string, OpenTool>, description: string): string | undefined {
@@ -76,7 +88,7 @@ function scheduledToolOf(open: ReadonlyMap<string, OpenTool>, description: strin
 /**
  * The open call that went to the background. `bound` is the call the task is known to be of, when that is known:
  * it is the answer if it is open, and nothing else is. With none known, a scheduled task can only settle a `schedule`
- * call, and a command's result settles the one open command or none.
+ * call, and a command's or a workflow run's result settles the one it can be of, or none.
  */
 function backgroundedToolOf(
   open: ReadonlyMap<string, OpenTool>,
@@ -93,10 +105,17 @@ function backgroundedToolOf(
   if (isScheduleDescription(wanted)) {
     return scheduledToolOf(open, wanted);
   }
-  const commandTools = [...open].filter(([, tool]) => tool.kind === COMMAND_KIND);
-  const [only] = commandTools;
-  if (commandTools.length === 1 && only !== undefined) {
+  const released = [...open].filter(
+    ([, tool]) => tool.kind === COMMAND_KIND || tool.workflowKey !== undefined,
+  );
+  const [only] = released;
+  if (released.length === 1 && only !== undefined) {
     return only[0];
+  }
+  const described = released.filter(([, tool]) => (tool.workflowKey ?? firstLineOf(tool.title)) === wanted);
+  const [run] = described;
+  if (described.length === 1 && run?.[1].workflowKey !== undefined) {
+    return run[0];
   }
   return undefined;
 }

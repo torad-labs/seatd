@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from "node:fs";
+import { readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import {
   type ReplaceFileIdentity,
   replaceFileIfSizeIsSync,
@@ -42,77 +42,58 @@ function leftoverTempFiles(dir: string): string[] {
   return readdirSync(dir).filter((name) => name.includes(".tmp"));
 }
 
-test("replaces the file while it is still the size that was read", async () => {
+test("a size-guarded repair refuses concurrent growth but succeeds against the freshly read size", async () => {
   const { dir, path } = await fileWith("old\n");
 
-  expect(replaceFileIfSizeIsSync(path, "new\n", "old\n".length)).toBe(true);
+  const observed = (await Bun.file(path).stat()).size;
+  const grown = "old\nappended meanwhile\n";
+  await Bun.write(path, grown);
+  expect(replaceFileIfSizeIsSync(path, "new\n", observed)).toBe(false);
+  expect(await Bun.file(path).text()).toBe(grown);
+  expect(readdirSync(dir)).toEqual(["transcript.jsonl"]);
+
+  expect(replaceFileIfSizeIsSync(path, "new\n", grown.length)).toBe(true);
 
   expect(await Bun.file(path).text()).toBe("new\n");
   expect((await Bun.file(path).stat()).mode % PERMISSIONS_RANGE).toBe(OWNER_ONLY);
   expect(readdirSync(dir)).toEqual(["transcript.jsonl"]);
 });
 
-test("replaces the file when full file identity matches", async () => {
-  const { dir, path } = await fileWith("old\n");
-  const expected = identityOf(path);
-
-  expect(replaceFileIfSizeIsSync(path, "new\n", expected)).toBe(true);
-
-  expect(await Bun.file(path).text()).toBe("new\n");
-  expect(leftoverTempFiles(dir)).toEqual([]);
-});
-
-test("leaves a file that grew since it was read as it is", async () => {
-  const { dir, path } = await fileWith("old\nappended meanwhile\n");
-
-  expect(replaceFileIfSizeIsSync(path, "new\n", "old\n".length)).toBe(false);
-
-  expect(await Bun.file(path).text()).toBe("old\nappended meanwhile\n");
-  expect(readdirSync(dir)).toEqual(["transcript.jsonl"]);
-});
-
-test("refuses replacement when same size has a stale mtimeMs and leaves no temp files", async () => {
+test("same-size repairs require both current mtime and inode; a fresh repair leaves a planted temp link alone", async () => {
   const { dir, path } = await fileWith("aaaa");
-  const stale = identityOf(path);
-
+  const original = identityOf(path);
   await Bun.write(path, "bbbb");
-  const shifted = new Date(stale.mtimeMs + MTIME_SHIFT_SECONDS * MS_PER_SECOND);
+  // Use a whole second so the replacement can exactly match even a sub-millisecond filesystem clock.
+  const shifted = new Date(original.mtimeMs + MTIME_SHIFT_SECONDS * MS_PER_SECOND);
+  shifted.setMilliseconds(0);
   utimesSync(path, shifted, shifted);
-
-  expect(replaceFileIfSizeIsSync(path, "cccc", stale)).toBe(false);
+  const edited = identityOf(path);
+  expect(edited).toEqual({ ...original, mtimeMs: shifted.getTime() });
+  expect(replaceFileIfSizeIsSync(path, "cccc", original)).toBe(false);
   expect(await Bun.file(path).text()).toBe("bbbb");
   expect(leftoverTempFiles(dir)).toEqual([]);
-});
-
-test("refuses replacement when same size and mtimeMs have a different inode and leaves no temp files", async () => {
-  const { dir, path } = await fileWith("aaaa");
-  const stale = identityOf(path);
 
   const replacement = `${dir}/replacement.jsonl`;
-  await Bun.write(replacement, "bbbb");
-  const sameTime = new Date(stale.mtimeMs);
-  utimesSync(replacement, sameTime, sameTime);
+  await Bun.write(replacement, "dddd");
+  utimesSync(replacement, shifted, shifted);
   renameSync(replacement, path);
-
-  expect(statSync(path).size).toBe(stale.size);
-  expect(statSync(path).ino).not.toBe(stale.ino);
-  expect(replaceFileIfSizeIsSync(path, "cccc", stale)).toBe(false);
-  expect(await Bun.file(path).text()).toBe("bbbb");
+  const current = identityOf(path);
+  expect(current.ino).not.toBe(edited.ino);
+  expect(current).toEqual({ ...edited, ino: current.ino });
+  expect(replaceFileIfSizeIsSync(path, "cccc", edited)).toBe(false);
+  expect(await Bun.file(path).text()).toBe("dddd");
   expect(leftoverTempFiles(dir)).toEqual([]);
-});
 
-test("does not touch or follow a pre-existing shared .repair.tmp symlink", async () => {
-  const { dir, path } = await fileWith("old\n");
   const decoy = `${dir}/decoy.txt`;
   await Bun.write(decoy, "untouched");
   symlinkSync(decoy, `${dir}/.transcript.jsonl.repair.tmp`);
-
-  expect(replaceFileIfSizeIsSync(path, "new\n", identityOf(path))).toBe(true);
+  expect(replaceFileIfSizeIsSync(path, "new\n", current)).toBe(true);
   expect(await Bun.file(path).text()).toBe("new\n");
   expect(await Bun.file(decoy).text()).toBe("untouched");
+  expect(leftoverTempFiles(dir)).toEqual([".transcript.jsonl.repair.tmp"]);
 });
 
-test("replaces a private file atomically, creating missing folders and leaving no temp files", async () => {
+test("private replacement creates missing folders and cleans up on success and on failed rename", async () => {
   const dir = `/tmp/seatd-replace-test-${crypto.randomUUID()}`;
   scratchDirs.push(dir);
   const path = `${dir}/sessions/123.json`;
@@ -123,15 +104,9 @@ test("replaces a private file atomically, creating missing folders and leaving n
 
   replacePrivateFileSync(path, '{"status":"busy"}');
   expect(await Bun.file(path).text()).toBe('{"status":"busy"}');
+
+  expect(() => replacePrivateFileSync(`${dir}/sessions`, '{"status":"failed"}')).toThrow();
+  expect(await Bun.file(path).text()).toBe('{"status":"busy"}');
   expect(readdirSync(`${dir}/sessions`)).toEqual(["123.json"]);
-});
-
-test("cleans up the temporary file when replacePrivateFileSync cannot rename into place", () => {
-  const dir = `/tmp/seatd-replace-test-${crypto.randomUUID()}`;
-  scratchDirs.push(dir);
-  const targetDir = `${dir}/target-is-a-directory`;
-  mkdirSync(targetDir, { recursive: true });
-
-  expect(() => replacePrivateFileSync(targetDir, '{"status":"failed"}')).toThrow();
   expect(leftoverTempFiles(dir)).toEqual([]);
 });

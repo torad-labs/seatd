@@ -49,7 +49,14 @@ test("an ACP session runs SessionStart, the foreground tool hooks, Stop and Sess
   const scene = startHooksScene({
     settings: SPLICE_HOOKS,
     argv: ["--model=claude-antigravity--gem-4-neon", "--session-id=s-1"],
-    turnUpdates: [TOOL_TURN],
+    turnUpdates: [
+      [
+        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Let me look." } },
+        ...TOOL_TURN,
+        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "It lists " } },
+        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "two files." } },
+      ],
+    ],
   });
   scene.stdin.push(INITIALIZE);
   scene.stdin.push(userLine("u-1", "hi"));
@@ -81,14 +88,18 @@ test("an ACP session runs SessionStart, the foreground tool hooks, Stop and Sess
   expect(stringField(tools[0], "tool_name")).toBe("Bash");
   expect(stringField(recordField(tools[0], "tool_input"), "command")).toBe("ls");
   expect(recordField(tools[1], "tool_response")).toEqual({ output: "ok" });
+  const stop = scene.runs.find((run) => run.command === "stop-hook")?.payload;
+  expect(stringField(stop, "last_assistant_message")).toBe("It lists two files.");
+  expect(stop?.stop_hook_active).toBe(false);
   const end = scene.runs.at(-1)?.payload;
   expect([stringField(end, "hook_event_name"), stringField(end, "reason")]).toEqual(["SessionEnd", "other"]);
 });
 
-test("a resumed ACP session announces SessionStart as a resume, which the door's startup hook does not take", async () => {
+test("a resume skips the startup hook but still closes an unfinished tool before Stop", async () => {
   const scene = startHooksScene({
     settings: SPLICE_HOOKS,
     argv: ["--model=claude-antigravity--gem-4-neon", "--resume=s-1"],
+    turnUpdates: [[TOOL_TURN[0] ?? {}]],
   });
   scene.stdin.push(INITIALIZE);
   scene.stdin.push(userLine("u-1", "hi"));
@@ -96,25 +107,30 @@ test("a resumed ACP session announces SessionStart as a resume, which the door's
   scene.stdin.end();
   await scene.running;
 
+  expect(scene.eventsRun()).toEqual(["SessionStart", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"]);
+  const post = scene.runs.find((run) => run.payload.hook_event_name === "PostToolUse")?.payload;
+  expect(stringField(recordField(post, "tool_response"), "output")).toContain("still running");
   const starts = scene.runs.filter((run) => run.payload.hook_event_name === "SessionStart");
   expect(starts.map((run) => run.command)).toEqual([PEER_ATTACH]);
   const start = starts[0]?.payload;
   expect([stringField(start, "session_id"), stringField(start, "source")]).toEqual(["s-1", "resume"]);
 });
 
-test("SessionStart exports reach agy's environment and every later hook, and the env file is removed", async () => {
+test("SessionStart exports persist without the env file but its context reaches only the first prompt", async () => {
   const scene = startHooksScene({
     settings: SPLICE_HOOKS,
     answers: {
       [PEER_ATTACH]: {
+        stdout: "Branch main has 2 unpushed commits.",
         envLines:
           "export SPLICE_PEER_NAME='agy-s1'\nexport SPLICE_PEER_KEY_FILE='/home/u/.splice/peers/agy-s1.key'\n",
       },
     },
   });
   scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "hi"));
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
+  scene.stdin.push(userLine("u-1", "first"));
+  scene.stdin.push(userLine("u-2", "second"));
+  await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === 2);
   scene.stdin.end();
   await scene.running;
 
@@ -133,20 +149,6 @@ test("SessionStart exports reach agy's environment and every later hook, and the
     ...Object.fromEntries([["CLAUDE_PROJECT_DIR", "/workspace/project"]]),
   });
   expect(stop?.env.CLAUDE_ENV_FILE).toBeUndefined();
-});
-
-test("what SessionStart's hooks print goes to agy once, ahead of the first prompt", async () => {
-  const scene = startHooksScene({
-    settings: settingsOf([["SessionStart", [commandHook("context-hook")]]]),
-    answers: { "context-hook": { stdout: "Branch main has 2 unpushed commits." } },
-  });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "first"));
-  scene.stdin.push(userLine("u-2", "second"));
-  await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === 2);
-  scene.stdin.end();
-  await scene.running;
-
   const prompts = scene.agy.calls
     .filter((call) => call.method === "session/prompt")
     .map((call) => call.params.prompt);
@@ -154,20 +156,7 @@ test("what SessionStart's hooks print goes to agy once, ahead of the first promp
   expect(JSON.stringify(prompts[1])).not.toContain("unpushed");
 });
 
-test("a tool call the turn ended on still gets its PostToolUse before Stop, as the drawer answers it", async () => {
-  const scene = startHooksScene({ settings: SPLICE_HOOKS, turnUpdates: [[TOOL_TURN[0] ?? {}]] });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "hi"));
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
-  scene.stdin.end();
-  await scene.running;
-
-  expect(scene.eventsRun().slice(2)).toEqual(["PreToolUse", "PostToolUse", "Stop", "SessionEnd"]);
-  const post = scene.runs.find((run) => run.payload.hook_event_name === "PostToolUse")?.payload;
-  expect(stringField(recordField(post, "tool_response"), "output")).toContain("still running");
-});
-
-test("a tool call agy runs between turns gets its PreToolUse and PostToolUse, as one in a turn does", async () => {
+test("tool hooks between turns carry the same minted session id as SessionStart and the live record", async () => {
   const scene = startHooksScene({ settings: SPLICE_HOOKS });
   scene.stdin.push(INITIALIZE);
   scene.stdin.push(userLine("u-1", "hi"));
@@ -180,46 +169,6 @@ test("a tool call agy runs between turns gets its PreToolUse and PostToolUse, as
   scene.stdin.end();
   await scene.running;
 
-  const tools = scene.runs.filter((run) => run.command === FOREGROUND).map((run) => run.payload);
-  expect(
-    tools.map((payload) => [stringField(payload, "hook_event_name"), stringField(payload, "tool_use_id")]),
-  ).toEqual([
-    ["PreToolUse", "t-bg"],
-    ["PostToolUse", "t-bg"],
-  ]);
-});
-
-test("Stop is told the turn's last assistant message, as Claude Code tells it", async () => {
-  const scene = startHooksScene({
-    settings: SPLICE_HOOKS,
-    turnUpdates: [
-      [
-        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Let me look." } },
-        ...TOOL_TURN,
-        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "It lists " } },
-        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "two files." } },
-      ],
-    ],
-  });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "hi"));
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
-  scene.stdin.end();
-  await scene.running;
-
-  const stop = scene.runs.find((run) => run.command === "stop-hook")?.payload;
-  expect(stringField(stop, "last_assistant_message")).toBe("It lists two files.");
-  expect(stop?.stop_hook_active).toBe(false);
-});
-
-test("a launch that names no session gives SessionStart the id the session keeps, as Claude Code mints its own", async () => {
-  const scene = startHooksScene({ settings: SPLICE_HOOKS });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "hi"));
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
-  scene.stdin.end();
-  await scene.running;
-
   const init = scene.harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
   const kept = stringField(init, "session_id") ?? "";
   const start = scene.runs.find((run) => run.command === DOOR_START)?.payload;
@@ -228,6 +177,12 @@ test("a launch that names no session gives SessionStart the id the session keeps
   expect(scene.harness.records.map((record) => record.sessionId)).toEqual(
     scene.harness.records.map(() => kept),
   );
+
+  const tools = scene.runs.filter((run) => run.command === FOREGROUND).map((run) => run.payload);
+  expect(tools.map((payload) => [payload.hook_event_name, payload.tool_use_id, payload.session_id])).toEqual([
+    ["PreToolUse", "t-bg", kept],
+    ["PostToolUse", "t-bg", kept],
+  ]);
 });
 
 test("a session with no settings hooks runs none and starts agy with nothing added", async () => {

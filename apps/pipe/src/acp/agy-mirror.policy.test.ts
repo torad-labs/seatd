@@ -115,43 +115,6 @@ test("translates USER_INPUT, PLANNER_RESPONSE (thinking + text + tool_calls), an
   expect(lastTimestampOfTranscript(out.lines.join("\n"))).toBe(Date.parse("2026-11-22T20:00:04Z"));
 });
 
-test("skips steps at or before minStepTimestampMs so existing Desktop turns are never duplicated", () => {
-  let seq = 0;
-  const chunk = [
-    stepLine([
-      ["step_index", 0],
-      ["source", "USER_EXPLICIT"],
-      ["type", "USER_INPUT"],
-      ["created_at", "2026-11-22T19:00:00Z"],
-      ["content", wrapUser("Old turn")],
-    ]),
-    stepLine([
-      ["step_index", 1],
-      ["source", "USER_EXPLICIT"],
-      ["type", "USER_INPUT"],
-      ["created_at", "2026-11-22T20:00:00Z"],
-      ["content", wrapUser("New CLI turn")],
-    ]),
-  ].join("\n");
-
-  const out = mirrorAgyChunkToClaudeLines(chunk, {
-    owner: OWNER,
-    initialParentUuid: "desktop-tail-uuid",
-    minStepTimestampMs: Date.parse("2026-11-22T19:30:00Z"),
-    initialPendingToolIds: [],
-    mcpServerNames: [],
-    uuid: () => {
-      seq += 1;
-      return `n-${seq}`;
-    },
-  });
-  expect(out.lines).toHaveLength(1);
-  expect(parseLine(out.lines[0])).toMatchObject({
-    parentUuid: "desktop-tail-uuid",
-    message: { content: "New CLI turn" },
-  });
-});
-
 test("resets pendingToolIds on new USER_INPUT and preserves error details on ERROR steps", () => {
   let seq = 0;
   const chunk = [

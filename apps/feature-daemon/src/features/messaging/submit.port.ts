@@ -63,9 +63,9 @@ export interface SubmitPort {
   /** True when the seat's frame currently shows a modal that should hold delivery (15-fleet-commands.md §4.5). Absent means never held. */
   isModalHeld?(seat: SeatName): boolean;
   /**
-   * False while the seat's harness profile names an input box and its frame draws none yet, as while the program
-   * starts (15-fleet-commands.md §4.5). True for a seat whose harness draws none, and for a frame that cannot be
-   * read, which the closed loop then reports. Absent means the input is always shown.
+   * False while the seat's harness profile names an input box or a composer and its frame draws none yet, as while the
+   * program starts (15-fleet-commands.md §4.5). True for a seat whose harness draws neither, and for a frame that
+   * cannot be read, which the closed loop then reports. Absent means the input is always shown.
    */
   isInputShown?(seat: SeatName): boolean;
   /**

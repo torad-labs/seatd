@@ -1,15 +1,16 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
+import { recordedOriginOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexState, LiveCodex, QueuedCodexAction, StoppedUnrecorded } from "./codex.types.ts";
 import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { stoppedMarkMessage } from "./codex-owed.policy.ts";
-import { ensureHandoffForTurn, executeUserTurn } from "./codex-turn.service.ts";
+import { executeUserTurn } from "./codex-turn.service.ts";
 
 /*
  * Giving the person's message to Codex, from when the queue takes it until its turn is done: Codex started for it if
- * it has none, the conversation handed to Codex if it is owed, then the message's own turn. A Stop while the message
+ * it has none, any owed conversation included in the message's own turn. A Stop while the message
  * is prepared ends it at once (`codex-stop.policy.ts`); it is then recorded as stopped, for Codex's next turn to
  * carry, and given no turn of its own, and nothing more is said to Desktop about it.
  */
@@ -92,7 +93,7 @@ function stoppedOf(
   return {
     uuid: entry.uuid,
     message: messageOf(entry),
-    origin: recordField(entry.line, "origin"),
+    origin: recordedOriginOf(entry.line),
     isRecorded,
   };
 }
@@ -102,20 +103,21 @@ function messageOf(entry: Extract<QueuedCodexAction, { readonly kind: "user" }>)
 }
 
 /**
- * Gives `entry` to Codex: starts Codex if it has none, hands it the conversation if it is owed one, then runs the
- * message's own turn. A Stop while that is prepared ends the message at once (`codex-stop.policy.ts`), so after each
- * step the message's own turn starts only if the person has not stopped it.
+ * Gives Codex the history and the message in one interruptible turn.
  */
 async function giveCodexUserTurn(
   state: CodexState,
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
 ): Promise<void> {
-  const initial = await liveForTurn(state, entry.uuid);
-  if (initial !== undefined) {
-    await recordUnrecordedStops(state, initial);
+  let live = await liveForTurn(state, entry.uuid);
+  if (live !== undefined) {
+    await recordUnrecordedStops(state, live);
+    if (state.live !== live && !isStoppedBeforeTurn(state) && !state.deps.shutdown?.aborted) {
+      live = await liveForTurn(state, entry.uuid);
+    }
   }
   if (entry.isQueued) {
-    initial?.drawer.recordQueueOperation({
+    live?.drawer.recordQueueOperation({
       operation: "dequeue",
       commandUuid: entry.uuid,
       content: undefined,
@@ -123,24 +125,7 @@ async function giveCodexUserTurn(
     });
   }
   if (isStoppedBeforeTurn(state)) {
-    await recordStopped(state, initial, stoppedOf(entry, false));
-    return;
-  }
-  if (initial === undefined) {
-    return;
-  }
-  const live = await ensureHandoffForTurn(state, initial, {
-    // A stopped message needs no Codex of its own: a handoff left undelivered stays owed to the next message.
-    reopen: () => {
-      if (isStoppedBeforeTurn(state)) {
-        return Promise.resolve(undefined);
-      }
-      return liveForTurn(state, entry.uuid);
-    },
-    emitError: (reason: string) => emitTurnError(state, entry.uuid, reason),
-  });
-  if (isStoppedBeforeTurn(state)) {
-    await recordStopped(state, live ?? initial, stoppedOf(entry, false));
+    await recordStopped(state, live, stoppedOf(entry, false));
     return;
   }
   if (live === undefined || state.deps.shutdown?.aborted === true) {
@@ -149,7 +134,7 @@ async function giveCodexUserTurn(
   const message = messageOf(entry);
   state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
   tellCodexCommandLifecycle(state, { line: entry.line, uuid: entry.uuid, lifecycle: "started" });
-  live.drawer.recordUser(entry.uuid, message, { origin: recordField(entry.line, "origin") });
+  live.drawer.recordUser(entry.uuid, message, { origin: recordedOriginOf(entry.line) });
   await executeUserTurn(state, live, message);
   if (isStoppedBeforeTurn(state)) {
     // Stopped after it was recorded, while its turn waited to start.

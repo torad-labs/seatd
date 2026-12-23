@@ -1,12 +1,14 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
+import type { PostTurnEvent } from "./acp-post-turn.types.ts";
+import type { WaitingAsk } from "./acp-session-state.types.ts";
+import { askAllHeld, askHeld } from "./acp-waiting-asks.service.ts";
 import { trackAcpUpdateState } from "./acp-wakeup-acp-state.service.ts";
 import { discardLateReply, passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
 import {
   armAcpIdleTimer,
   closeSelfTurn,
   openSelfTurn,
-  type PostTurnEvent,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 
@@ -75,6 +77,30 @@ function releaseOwedReply(state: WakeupState): boolean {
   return withheld.length > 0 && state.selfTurnSource === "acp";
 }
 
+/** The session is about to close: what was withheld is drawn while it still can be, in a turn that ends with it. */
+function drawWithheldAtClose(state: WakeupState): void {
+  if (releaseOwedReply(state)) {
+    closeSelfTurn(state, "end_turn", { shouldKick: false });
+  }
+}
+
+/**
+ * `agy` asks the person something. ACP sends lines in order, so a copy it owed of an ended turn's reply would have come
+ * before this: nothing is owed any more. A message sent while the card is open begins no turn, so it could not say so,
+ * and what `agy` said next would be discarded as that copy's start (#481).
+ */
+function endOwedReplyAtAsk(state: WakeupState, ask?: WaitingAsk): void {
+  const { live, isClosed, steer, isFinalizingTurn } = state.session;
+  if (live === undefined || isClosed || steer.cancellingPrompt !== undefined) {
+    return;
+  }
+  if (isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "asked", ask });
+  } else {
+    releaseOwedReply(state);
+  }
+}
+
 function applyStopSelfTurn(state: WakeupState, isCancelling: boolean): void {
   if (state.selfTurnSource === "acp" && isCancelling && state.acpStepText.trim().length > 0) {
     state.hasCancelledSelfTurn = true;
@@ -87,40 +113,52 @@ function replayPostTurnEvent(state: WakeupState, event: PostTurnEvent): void {
     drawUnsolicitedLine(state, event.update);
     return;
   }
-  if (event.kind === "held_answered") {
-    discardLateReply(state);
-    if (state.selfTurnSource === "acp") {
-      closeSelfTurn(state, "end_turn");
-    }
-    return;
-  }
   if (event.kind === "interrupt") {
     applyStopSelfTurn(state, event.isCancelling);
     return;
   }
-  if (!event.isWaiting) {
-    state.isMessageWaiting = false;
-  } else if (state.selfTurnSource !== "none") {
+  if (event.kind === "message_waiting") {
+    if (!event.isWaiting) {
+      state.isMessageWaiting = false;
+    } else if (state.selfTurnSource !== "none") {
+      closeSelfTurn(state, "end_turn");
+    }
+    return;
+  }
+  if (event.kind === "asked") {
+    releaseOwedReply(state);
+    if (event.ask !== undefined) {
+      askHeld(state.session, event.ask);
+    }
+    return;
+  }
+  discardLateReply(state);
+  if (state.selfTurnSource === "acp") {
     closeSelfTurn(state, "end_turn");
   }
 }
 
 /**
  * Replays post-turn ACP updates, held-prompt answers, interrupts, and waiting-message notices buffered while a user
- * turn finalized asynchronously, in exact arrival order; discards them if the turn stayed open (`!isAnswered`).
+ * turn finalized asynchronously, in exact arrival order; discards them if the turn stayed open (`!isAnswered`), but for
+ * what `agy` asked, which it waits on.
  */
 function drainPostTurnEvents(state: WakeupState, isAnswered: boolean): void {
   const events = state.pendingPostTurnEvents.splice(0);
-  if (!isAnswered) {
-    return;
-  }
   const { live, isClosed } = state.session;
-  if (live === undefined || isClosed) {
-    return;
+  if (isAnswered && live !== undefined && !isClosed) {
+    for (const event of events) {
+      replayPostTurnEvent(state, event);
+    }
   }
-  for (const event of events) {
-    replayPostTurnEvent(state, event);
-  }
+  askAllHeld(state.session);
 }
 
-export { applyStopSelfTurn, drainPostTurnEvents, drawUnsolicitedLine, releaseOwedReply };
+export {
+  applyStopSelfTurn,
+  drainPostTurnEvents,
+  drawUnsolicitedLine,
+  drawWithheldAtClose,
+  endOwedReplyAtAsk,
+  releaseOwedReply,
+};

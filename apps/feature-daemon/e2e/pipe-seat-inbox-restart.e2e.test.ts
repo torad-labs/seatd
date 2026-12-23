@@ -5,7 +5,7 @@ import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
 import { type Answer, connectInbox, type InboxSocket, untilReceipt } from "./_inbox-socket.ts";
 import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
-import { desktopSession, linesRead } from "./_pipe-desktop.ts";
+import { desktopSession, linesRead, startDesktopTurn } from "./_pipe-desktop.ts";
 
 /*
  * A person's message to a Claude Desktop Code session is held in the session's queue while a turn runs, and seatd
@@ -17,7 +17,6 @@ import { desktopSession, linesRead } from "./_pipe-desktop.ts";
 const SESSION = "5e55a0f0-0000-4000-8000-000000000031";
 const WORDS = "Deploy once the tests pass, then tell me";
 const ID = "held-across-restart";
-const START_TURN = '{"type":"stand_in","do":"startTurn"}';
 const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 const FINALS = ["entered", "settled", "uncertain", "unconfirmed", "cancelled", "refused"];
 
@@ -66,9 +65,9 @@ test(
       desktop.process.kill();
     });
     const sender = await connected(first);
-    await desktop.write(START_TURN);
+    await startDesktopTurn(first, desktop);
     sender.send({ id: ID, text: WORDS, from: "chat-app" });
-    await untilReceipt(first, sender, { id: ID, receipt: "held" });
+    await untilReceipt(first, sender, { id: ID, receipt: "held", clockSliceMs: 1 });
 
     await first.stop();
     const second = await rig.bootOver(home, holder, options);

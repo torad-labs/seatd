@@ -11,6 +11,7 @@ const MAX_STAT_BYTES = 4096;
 /** The fields' places after the command's closing parenthesis, where the state is 0 (proc(5)). */
 const PARENT = 1;
 const GROUP = 2;
+const SESSION = 3;
 const TERMINAL = 4;
 const FOREGROUND_GROUP = 5;
 const USER_TICKS = 11;
@@ -69,11 +70,27 @@ function liveFact(
   fields: readonly string[],
 ): Read<ProcessFact> {
   const start: ProcessStart | undefined = parseProcessStart(fields[START] ?? "");
-  const numbers = numbersAt(fields, [PARENT, GROUP, TERMINAL, FOREGROUND_GROUP, USER_TICKS, SYSTEM_TICKS]);
+  const numbers = numbersAt(fields, [
+    PARENT,
+    GROUP,
+    TERMINAL,
+    FOREGROUND_GROUP,
+    USER_TICKS,
+    SYSTEM_TICKS,
+    SESSION,
+  ]);
   if (start === undefined || numbers === undefined) {
     return unreadable("its stat line's fields are not the numbers proc(5) gives");
   }
-  const [parent = 0, group = 0, terminal = 0, foregroundGroup = 0, userTicks = 0, systemTicks = 0] = numbers;
+  const [
+    parent = 0,
+    group = 0,
+    terminal = 0,
+    foregroundGroup = 0,
+    userTicks = 0,
+    systemTicks = 0,
+    session = 0,
+  ] = numbers;
   return {
     kind: "known",
     value: {
@@ -84,6 +101,7 @@ function liveFact(
       terminal: unsignedDevice(terminal),
       // proc(5) writes -1 for a process with no terminal.
       foregroundGroup: Math.max(foregroundGroup, 0),
+      isSessionLeader: session === identity.pid,
       // Clock ticks; Linux's user clock is 100 Hz, the contract's unit 10 ms.
       cpuTicks: userTicks + systemTicks,
     },

@@ -1,3 +1,4 @@
+import type { DeliveryStatusArguments } from "@seatd/protocol/verbs-messaging";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -13,6 +14,7 @@ import {
 } from "./delivery.policy.ts";
 import type { DeliveryRepository, DeliveryTargetOptions } from "./delivery.repository.ts";
 import type { SendFailure, SendReceipt, StoredDelivery } from "./delivery.types.ts";
+import { waitDelivery } from "./delivery-wait.service.ts";
 import type { MessageChannel } from "./message-channel.port.ts";
 import { channelRoute } from "./messaging-channel.service.ts";
 import { currentView, pumpConfirmation } from "./messaging-confirmation.service.ts";
@@ -256,6 +258,7 @@ export interface MessagingService {
    * its `lastCheck` when the outbox could not say which occurrences are taken or could not write the look.
    */
   deliveryStatus(messageId: string): StoredDelivery | undefined;
+  waitDelivery(args: DeliveryStatusArguments, signal: AbortSignal): Promise<StoredDelivery | undefined>;
 }
 
 export function createMessagingService(deps: MessagingServiceDeps): MessagingService {
@@ -285,6 +288,8 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     sendMessage: (request: SendMessageRequest): Result<SendReceipt, SendFailure> =>
       sendMessage(state, ids, request),
     pump: (): Promise<void> => runCycle(state, running),
+    waitDelivery: (args: DeliveryStatusArguments, signal: AbortSignal): Promise<StoredDelivery | undefined> =>
+      waitDelivery(state, args, { connectionLost: signal }),
     deliveryStatus: (messageId: string): StoredDelivery | undefined => deliveryStatus(state, messageId),
   };
 }

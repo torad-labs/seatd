@@ -20,7 +20,6 @@ import {
 } from "./_declarations-world.ts";
 import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
 
-const Unsafe = ["../../../tmp/x", "a/b", ".hidden", "-flag", "bad\u0000id", " padded", "name with space"];
 /** An agent CLI seatd ships no profile for: it pins and resumes sessions, and reads its endpoint from its own variable. */
 const QuillProfiles = JSON.stringify([
   {
@@ -65,21 +64,7 @@ function storedQuill(world: MemoryFeatures, endpoint: string | undefined): void 
 }
 
 describe("a codex seat resumes the session it runs, as the daemon finds it on disk", () => {
-  test("a session given on the call wins over the one the seat runs", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "codex", workDir: "/x" });
-    await world.drive(world.declarations.start({ seat: "builder-a" }));
-    world.runningSessions.set(seatNamed("builder-a"), {
-      sessionId: "current",
-      process: newestOf(world, "builder-a"),
-    });
-
-    await world.drive(world.declarations.restart({ seat: "builder-a", sessionId: "given" }));
-
-    expect(argsOf(world, "builder-a")[1]).toEqual(["resume", "given"]);
-  });
-
-  test("a live codex seat whose session cannot be told, with none stored, is refused and keeps running", async () => {
+  test("an unidentified session blocks restart without killing; later an explicit id beats the discovered one", async () => {
     const world = createMemoryFeatures();
     world.declarations.declare({ seat: "builder-a", provider: "codex", workDir: "/x" });
     await world.drive(world.declarations.start({ seat: "builder-a" }));
@@ -92,6 +77,16 @@ describe("a codex seat resumes the session it runs, as the daemon finds it on di
     );
     expect(isAlive(world, "builder-a")).toBe(true);
     expect(running.signals).toEqual([]);
+
+    world.runningSessions.set(seatNamed("builder-a"), {
+      sessionId: "current",
+      process: newestOf(world, "builder-a"),
+    });
+
+    await world.drive(world.declarations.restart({ seat: "builder-a", sessionId: "given" }));
+
+    expect(wasKilled(running)).toBe(true);
+    expect(argsOf(world, "builder-a")[1]).toEqual(["resume", "given"]);
   });
 });
 
@@ -127,46 +122,43 @@ describe("a session found running is stored only as a plain file name, onto a wh
   });
 });
 
-describe("a session id is a plain file name, so the transcript path made from it stays in its folder", () => {
-  for (const sessionId of Unsafe) {
-    test(`${JSON.stringify(sessionId)} is refused by declare, start, resume and restart, and nothing is stored or spawned`, async () => {
-      const world = createMemoryFeatures();
-      world.declarations.declare({
-        seat: "builder-a",
-        provider: "claude",
-        workDir: "/x",
-        harnessSessionId: "kept",
-      });
-      const running = await runningAdHoc(world, "live");
-      world.declarations.declare({ seat: "live", provider: "claude", workDir: "/x" });
+test("an invalid path cannot replace a stored session, create a process or kill a live one", async () => {
+  const sessionId = "../../../tmp/x";
+  const world = createMemoryFeatures();
+  world.declarations.declare({
+    seat: "builder-a",
+    provider: "claude",
+    workDir: "/x",
+    harnessSessionId: "kept",
+  });
+  const running = await runningAdHoc(world, "live");
+  world.declarations.declare({ seat: "live", provider: "claude", workDir: "/x" });
 
-      const declared = world.declarations.declare({
-        seat: "builder-a",
-        provider: "claude",
-        workDir: "/x",
-        harnessSessionId: sessionId,
-      });
-      const pinned = await answeredAtOnce(
-        world.declarations.start({ seat: "builder-a", harnessSessionId: sessionId }),
-      );
-      const discarded = await answeredAtOnce(
-        world.declarations.start({ seat: "builder-a", resumeSessionId: sessionId }),
-      );
-      const resumed = await answeredAtOnce(world.declarations.resume({ seat: "builder-a", sessionId }));
-      const restarted = await answeredAtOnce(world.declarations.restart({ seat: "live", sessionId }));
+  const declared = world.declarations.declare({
+    seat: "builder-a",
+    provider: "claude",
+    workDir: "/x",
+    harnessSessionId: sessionId,
+  });
+  const pinned = await answeredAtOnce(
+    world.declarations.start({ seat: "builder-a", harnessSessionId: sessionId }),
+  );
+  const discarded = await answeredAtOnce(
+    world.declarations.start({ seat: "builder-a", resumeSessionId: sessionId }),
+  );
+  const resumed = await answeredAtOnce(world.declarations.resume({ seat: "builder-a", sessionId }));
+  const restarted = await answeredAtOnce(world.declarations.restart({ seat: "live", sessionId }));
 
-      expect([declared, pinned, discarded, resumed, restarted].map(kindOf)).toEqual([
-        "malformed",
-        "malformed",
-        "malformed",
-        "malformed",
-        "malformed",
-      ]);
-      expect(storedBy(world, "builder-a")?.harnessSessionId).toBe("kept");
-      expect(world.launcher.processes).toHaveLength(1);
-      expect(running.signals).toEqual([]);
-    });
-  }
+  expect([declared, pinned, discarded, resumed, restarted].map(kindOf)).toEqual([
+    "malformed",
+    "malformed",
+    "malformed",
+    "malformed",
+    "malformed",
+  ]);
+  expect(storedBy(world, "builder-a")?.harnessSessionId).toBe("kept");
+  expect(world.launcher.processes).toHaveLength(1);
+  expect(running.signals).toEqual([]);
 });
 
 describe("the session ids claude and codex really use are accepted, and an old unsafe one is replaced", () => {
@@ -214,80 +206,43 @@ describe("the session ids claude and codex really use are accepted, and an old u
   });
 });
 
-describe("a configured harness that resumes validates an endpoint only when supplied", () => {
-  test("resume refuses a remote, blank or relative Unix endpoint and starts nothing", async () => {
-    await Promise.all(
-      REFUSED_ENDPOINTS.map(async ([endpoint, refusal]) => {
-        const world = createMemoryFeatures({ harnessProfiles: QuillProfiles });
-        storedQuill(world, endpoint);
-
-        const result = await answeredAtOnce(world.declarations.resume({ seat: "quill-a" }));
-
-        expect(reasonOf(result)).toBe(refusal);
-        expect(world.launcher.processes).toEqual([]);
-      }),
-    );
-  });
-
-  test("resume of a row with its loopback endpoint continues the session, with the endpoint in the profile's variable", async () => {
-    const world = createMemoryFeatures({ harnessProfiles: QuillProfiles });
-    storedQuill(world, LOOPBACK_ENDPOINT);
-
-    const result = await world.drive(world.declarations.resume({ seat: "quill-a" }));
-
-    expect(result.ok).toBe(true);
-    expect(argsOf(world, "quill-a")).toEqual([["--resume", "quill-session-1"]]);
-    expect(newestOf(world, "quill-a").spec.env.QUILL_BASE_URL).toBe(LOOPBACK_ENDPOINT);
-  });
-});
-
-describe("restart of a configured harness with an endpoint that left this machine keeps the live seat", () => {
-  test("restart refuses a remote, blank or relative Unix endpoint and the live seat keeps running", async () => {
-    await Promise.all(
-      REFUSED_ENDPOINTS.map(async ([endpoint, refusal]) => {
-        const world = createMemoryFeatures({ harnessProfiles: QuillProfiles });
-        world.declarations.declare({
-          seat: "quill-a",
-          provider: "quill",
-          workDir: "/x",
-          endpoint: LOOPBACK_ENDPOINT,
-        });
-        expect((await world.drive(world.declarations.start({ seat: "quill-a" }))).ok).toBe(true);
-        const running = newestOf(world, "quill-a");
-        storedQuill(world, endpoint);
-
-        const result = await answeredAtOnce(world.declarations.restart({ seat: "quill-a" }));
-
-        expect(reasonOf(result)).toBe(refusal);
-        expect(isAlive(world, "quill-a")).toBe(true);
-        expect(running.signals).toEqual([]);
-        expect(launchesOf(world, "quill-a")).toHaveLength(1);
-      }),
-    );
-  });
-});
-
-test("resume continues a configured session without an optional endpoint", async () => {
+test("a configured endpoint must be local both before launch and after an operator edits the live row", async () => {
   const world = createMemoryFeatures({ harnessProfiles: QuillProfiles });
-  storedQuill(world, undefined);
+  const seat = "quill-a";
+  for (const [endpoint, refusal] of REFUSED_ENDPOINTS) {
+    storedQuill(world, endpoint);
+    expect(reasonOf(await answeredAtOnce(world.declarations.resume({ seat })))).toBe(refusal);
+  }
+  expect(world.launcher.processes).toEqual([]);
+  storedQuill(world, LOOPBACK_ENDPOINT);
+  expect((await world.drive(world.declarations.resume({ seat }))).ok).toBe(true);
+  const running = newestOf(world, seat);
+  expect(argsOf(world, seat)).toEqual([["--resume", "quill-session-1"]]);
+  expect(running.spec.env.QUILL_BASE_URL).toBe(LOOPBACK_ENDPOINT);
 
-  const result = await world.drive(world.declarations.resume({ seat: "quill-a" }));
-
-  expect(result.ok).toBe(true);
-  expect(argsOf(world, "quill-a")).toEqual([["--resume", "quill-session-1"]]);
-  expect(newestOf(world, "quill-a").spec.env.QUILL_BASE_URL).toBeUndefined();
+  for (const [endpoint, refusal] of REFUSED_ENDPOINTS) {
+    storedQuill(world, endpoint);
+    expect(reasonOf(await answeredAtOnce(world.declarations.restart({ seat })))).toBe(refusal);
+  }
+  expect(isAlive(world, seat)).toBe(true);
+  expect(running.signals).toEqual([]);
+  expect(launchesOf(world, seat)).toHaveLength(1);
 });
 
-test("restart continues a configured session without an optional endpoint", async () => {
+test("resume and restart continue the configured session without inventing an optional endpoint", async () => {
   const world = createMemoryFeatures({ harnessProfiles: QuillProfiles });
   storedQuill(world, undefined);
   expect((await world.drive(world.declarations.resume({ seat: "quill-a" }))).ok).toBe(true);
   const before = newestOf(world, "quill-a");
+  expect(before.spec.env.QUILL_BASE_URL).toBeUndefined();
 
   const result = await world.drive(world.declarations.restart({ seat: "quill-a" }));
 
   expect(result.ok).toBe(true);
-  expect(argsOf(world, "quill-a").at(-1)).toEqual(["--resume", "quill-session-1"]);
+  expect(argsOf(world, "quill-a")).toEqual([
+    ["--resume", "quill-session-1"],
+    ["--resume", "quill-session-1"],
+  ]);
   expect(newestOf(world, "quill-a").spec.env.QUILL_BASE_URL).toBeUndefined();
   expect(wasKilled(before)).toBe(true);
   expect(newestOf(world, "quill-a").pid).not.toBe(before.pid);

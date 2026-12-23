@@ -1,16 +1,14 @@
-import { localSwitchesOf } from "@seatd/pipe-plan/local-plan";
-import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { AdmitInput } from "./pipe-admit.service.ts";
-import { readHarnessMap } from "./pipe-harness-map.adapter.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
-import { initialLaunchArgvOf } from "./pipe-model-launch.policy.ts";
-import { attachRelayedProgram, exitCodeOf } from "./pipe-relayed-run.service.ts";
+import { initialLaunchArgvOf, nativeAdapterOf } from "./pipe-model-launch.policy.ts";
+import { attachRelayedProgram, endWithoutSeat, exitCodeOf } from "./pipe-relayed-run.service.ts";
 import type { PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
+import { loadLocalSwitches } from "./pipe-switch-routes.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 import { startRelay } from "./pipe-turns.service.ts";
 
-const DEFAULT_MAP = "~/.splice/state/desktop-harnesses.json";
 const NOT_FOUND_EXIT = 127;
 
 function launchFailure(deps: PipeRunDeps, argv: readonly string[], error: unknown): number {
@@ -18,7 +16,7 @@ function launchFailure(deps: PipeRunDeps, argv: readonly string[], error: unknow
   return NOT_FOUND_EXIT;
 }
 
-/** Plain pass-through keeps the caller's original stdio and environment. */
+/** A plain program with no Desktop, harness map or recorder needs only the shared child stream. */
 async function runUnseated(deps: PipeRunDeps, argv: readonly string[]): Promise<number> {
   let child: PipeChild;
   try {
@@ -59,20 +57,13 @@ async function runLocalPlan(
       cwd: deps.cwd,
       env: seatEnvOf(deps.env, plan),
       isRelayed: true,
+      nativeAdapter: nativeAdapterOf(argv, deps.self(), modelSwitchesOf(plan)),
       isStdoutRelayed,
     });
   } catch (error) {
     return launchFailure(deps, argv, error);
   }
-  const {
-    deps: activeDeps,
-    registration,
-    program,
-    relay,
-    childSeats,
-    recorder,
-    drainOutput,
-  } = attachRelayedProgram(deps, {
+  const attached = attachRelayedProgram(deps, {
     ...input,
     plan,
     client: undefined,
@@ -80,35 +71,13 @@ async function runLocalPlan(
     planned: argv,
     isStdoutRelayed,
   });
+  const { program, relay } = attached;
   deps.onSignal((signal) => program.signal(signal));
   if (relay !== undefined) {
-    startRelay(activeDeps, relay);
+    startRelay(attached.deps, relay);
   }
   program.allowSwaps();
-  const exit = await program.exited;
-  registration.isDone = true;
-  childSeats?.stop();
-  await drainOutput();
-  await recorder?.finish();
-  return exitCodeOf(deps, exit);
-}
-
-async function loadLocalSwitches(
-  deps: PipeRunDeps,
-  harnessMap: string | undefined,
-): Promise<ReturnType<typeof localSwitchesOf>["switches"]> {
-  const file = harnessMap ?? DEFAULT_MAP;
-  const map = await readHarnessMap(file, deps.env.HOME);
-  if (map.kind === "absent") {
-    deps.err(`seatd-pipe: harness map ${file} is missing; using built-in switches`);
-  } else if (map.kind === "unusable") {
-    deps.err(`seatd-pipe: harness map ${file}: ${map.reason}; using built-in switches`);
-  }
-  const { switches, notes } = localSwitchesOf(map, deps.self());
-  if (notes.length > 0) {
-    deps.err(`seatd-pipe: harness map ${file}: ${notes.join("; ")}`);
-  }
-  return switches;
+  return await endWithoutSeat(attached);
 }
 
 async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
@@ -121,12 +90,10 @@ async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
   if (!isDesktop && options.harnessMap === undefined && !isRecorded) {
     return await runUnseated(deps, argv);
   }
-  let switches: ReturnType<typeof localSwitchesOf>["switches"] = [];
-  if (isDesktop || options.harnessMap !== undefined) {
+  const usesMap = isDesktop || options.harnessMap !== undefined;
+  let switches: Awaited<ReturnType<typeof loadLocalSwitches>> = [];
+  if (usesMap) {
     switches = await loadLocalSwitches(deps, options.harnessMap);
-  }
-  if (switches.length === 0 && !isRecorded) {
-    return await runUnseated(deps, argv);
   }
   const plan = withTranslatorArgs(
     {
@@ -143,4 +110,4 @@ async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
   return await runLocalPlan(deps, input, { plan, isStdoutRelayed });
 }
 
-export { runLocal, runUnseated };
+export { runLocal };

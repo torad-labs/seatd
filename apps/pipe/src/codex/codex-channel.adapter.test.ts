@@ -126,17 +126,6 @@ test("a stdin write failure settles pending RPCs immediately and reports the err
   expect(fixture.errors.some((line) => line.includes("broken transport"))).toBe(true);
 });
 
-test("close() settles pending RPCs and incoming readers immediately without waiting for stdout EOF", async () => {
-  const fixture = openChannel({ stdin: { write: (): number => 0, flush: (): number => 0 } });
-  const pending = fixture.connection.request("thread/read", { threadId: "t-1" });
-  const incoming = fixture.connection.incoming()[Symbol.asyncIterator]();
-  fixture.connection.close();
-  fixture.connection.close();
-  expect(await pending).toEqual({ kind: "ended" });
-  expect((await incoming.next()).done).toBe(true);
-  expect(fixture.closeCount()).toBe(1);
-});
-
 test("an unanswered RPC times out, records the reason, settles ended, and closes the channel", async () => {
   const fixture = openChannel({
     stdin: { write: (): number => 0, flush: (): number => 0 },
@@ -149,7 +138,7 @@ test("an unanswered RPC times out, records the reason, settles ended, and closes
   expect(fixture.errors.some((line) => line.includes('RPC "initialize" timed out'))).toBe(true);
 });
 
-test("accepts null and primitive JSON-RPC result values instead of classifying them as refused", async () => {
+test("primitive results and RPC errors settle independently; close ends only the outstanding read", async () => {
   const encoder = new TextEncoder();
   const fixture = openChannel({ stdin: { write: (): number => 0, flush: (): number => 0 } });
   const stdout = await fixture.stdout;
@@ -158,6 +147,8 @@ test("accepts null and primitive JSON-RPC result values instead of classifying t
   const reqString = fixture.connection.request("c", {});
   const reqNumber = fixture.connection.request("d", {});
   const reqError = fixture.connection.request("e", {});
+  const pending = fixture.connection.request("thread/read", { threadId: "t-1" });
+  const incoming = fixture.connection.incoming()[Symbol.asyncIterator]();
   const frames = [
     { jsonrpc: "2.0", id: 1, result: null },
     { jsonrpc: "2.0", id: 2, result: true },
@@ -176,6 +167,10 @@ test("accepts null and primitive JSON-RPC result values instead of classifying t
     message: "missing method",
   });
   fixture.connection.close();
+  fixture.connection.close();
+  expect(await pending).toEqual({ kind: "ended" });
+  expect((await incoming.next()).done).toBe(true);
+  expect(fixture.closeCount()).toBe(1);
 });
 
 /** Codex's stdout carrying `count` notifications, read into the channel before anyone takes them. */

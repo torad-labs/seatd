@@ -40,10 +40,14 @@ flowchart LR
   the daemon socket on the network. Local invitation and revoke commands use `web.sock`.
 - **`seatd-pipe`** connects to `seatd.sock` as a wire-protocol-1 client. For a registered seat,
   it gets the launch plan with `pipeSpawn`, relays caller input and seatd's `pipeInput` lines
-  to the child's stdin pipe, and reports its PID and exit with `pipeReport`. Normally the child
-  inherits stdout and stderr directly. When Claude Desktop launched the wrapper
-  (`CLAUDE_CODE_HOST_SESSION_ID` set), it relays stdout instead so it can add its own
-  stream-JSON events. The wrapper can re-register a live child after daemon restart.
+  to the child's stdin pipe, and reports its PID and exit with `pipeReport`. One child capture owns
+  stdin, stdout, stderr and exit. It feeds the journal and any Pipe Events subscriber from the same
+  physical reads and completed writes. If the journal is unavailable, an ordinary program still runs
+  through the same stream. A managed program needs its journal.
+  For Desktop, the launcher binds the [adapter and translator](pipe-adapters-v2.md) to each new child,
+  including a replacement. If a descendant holds the old stdout open beyond the drain grace,
+  the relay cancels that capture's reader and reports incomplete output before publishing the exit.
+  It can re-register a live child after daemon restart.
   A caller may rename the seat while it runs (capability `pipe-seat-rename`). The wrapper still registers and
   reports under the launch name, which stays the seat's key: a re-registration of a process the daemon still holds,
   under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks a new pid in the
@@ -62,6 +66,14 @@ flowchart LR
   A terminal child exit closes input before its remaining stdout is drained: real replies still reach
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
+  A launcher asks a capable daemon for the current profile's routes on each model selection
+  (`pipeModelSwitches`), without spawning or adopting a seat. A standalone launcher rereads its
+  map. Older daemons supply only launch-time routes. A route change does not move a running
+  conversation until a model is selected.
+  A switch waits until the running program has finished the messages it was given. The program says so
+  itself for each message, and a launcher still waiting for one while the program is idle asks it
+  something harmless: the answer comes after everything written before it, so a message not heard of
+  by then is over. When the wait does run out, Desktop is told that messages were still waiting to run.
   A model switch stands once the program started for it accepts the switch. Until it answers, messages
   and other switches wait while Desktop's other requests and answers go on to it. With no turn running,
   Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped
@@ -71,7 +83,9 @@ flowchart LR
   program ending before it answers, or a failed write to a program that stopped taking input
   before it answered, starts the program it replaced again, as when the replacement
   cannot start, so Desktop and the running program agree. If that program cannot start either, the
-  launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
+  launcher tells Desktop the session ended and exits 1. If a replacement accepts but the launcher
+  cannot publish its ownership, queued messages fail and the launcher exits nonzero even when
+  the child exits cleanly. No holder or screen parser is involved.
   The permission mode a replacement is started in follows what became of each mode Desktop asked
   for, not the asking (`pipe-mode-record.policy.ts`). An accepted mode, or the mode the program
   last said it is in, is carried. A mode the program refused, or left unanswered when it was
@@ -101,7 +115,9 @@ A result ends a turn once. A result marked a replay, a copy of one already seen 
 any case, from the running program or the one it replaced), a subagent's or sidechain's result and a line that is
 no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
 spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
-the open questions, and the fleet meter is told last what was decided and bills from it. It decides nothing. A
+the open questions. What the session has used is counted from the facts the same lines were read into, by the same
+rule and the same meter as a managed pipe's (`metering-v2`), and reported with the ledger's word on whether a turn
+is open (`pipe-fleet-report.service.ts`). A
 finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
 it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
@@ -114,6 +130,15 @@ an agent notification is never a Desktop control request. Model and effort readb
 applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
+A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
+not proof of a read. Those records follow the answer, so a turn that ends on a bare `end_turn`
+waits up to a second for them; EOF or new output ends the wait, and a finish with usage has none.
+If EOF comes first, the turn keeps its watcher through the final transcript
+poll. A matching read confirms that input, not the success of the cancelled turn. Read evidence
+for a joined retry is checked before any resend. A connection kept for this poll cannot serve
+an MCP refresh: reconnection waits for its replacement. An unread inbox opener or steer stays
+unconfirmed and is not replayed. A definitive refusal drops the opener in both the transcript
+and the interaction trace even if another prompt is outstanding at launcher shutdown.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so
@@ -135,9 +160,12 @@ failures never trigger recovery. Other ACP servers keep their own behavior.
 
 With all tools and permission requests settled, the translator waits 2, 4, 8, 16, 32 and 64 seconds
 before successive attempts. Each attempt sends a short continuation to the same ACP conversation.
-The original input, tool results and Desktop turn stay in place. Desktop sees one result and the
-session stays busy until success, Stop or final failure. Stop, shutdown and connection loss cancel a
-pending wait. A lost process follows the separate crash recovery path only before any output.
+The original input, tool results and Desktop turn stay in place. Text `agy` streamed before the
+failure stays a message of its own, and the turn's reply is what it says after going on. A message
+sent during a wait joins the turn with the next attempt. Desktop sees one result and the session stays
+busy until success, Stop or final failure. A turn that cannot go on ends with the backend's error, not
+as a success, and the peer messages it was given stay unanswered. Stop, shutdown and connection loss
+cancel a pending wait. A lost process follows the separate crash recovery path only before any output.
 
 ### What a Gemini session is given
 
@@ -235,8 +263,9 @@ of running that message under the previous mode. A later accepted mode admits ne
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
-after it. A turn lasts from the moment `agy` is given its message until Desktop has its result, and
-covers a turn `agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
+after it. Each Stop gets its own action ID even when Desktop reuses a request ID. A turn lasts
+from the moment `agy` is given its message until Desktop has its result, and covers a turn
+`agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
 is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
 was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
 for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A
@@ -274,8 +303,10 @@ reason; a request with nothing to do on agy is answered done. A line naming no r
 is a broken line: it is refused at once, like malformed input, with no `error_code`, and never
 queued. A control request never waits for a turn to end unless the person expects later messages to
 wait for it: a model, effort, MCP server or mode change still queued keeps its place ahead of later
-messages, and any other control left in the queue lets a later message join the running turn. Send
-now (`update_queued_message`, priority `now`), and a message sent at priority "now", is decided by
+messages, and any other control left in the queue lets a later message join the running turn.
+Repeating the same change under the same request ID while it is being served, including while
+the queue runner opens the agent, owes a reply but creates no new barrier for Send now.
+Send now (`update_queued_message`, priority `now`), and a message sent at priority "now", is decided by
 `acp-send-now.policy.ts` from whether a turn is in progress and where the message stands. Whether a
 turn is in progress is one definition, `isTurnInProgress` (`acp-turn-progress.service.ts`), that a
 Stop reads too: Desktop's turn, one `agy` began itself, a prompt it still holds, or a message given
@@ -296,7 +327,8 @@ a message sent now may go first: one that owes its work a stop (moved by Send no
 turn, while it was taken), or, unless the taken message was itself sent now, any waiting message sent now that its
 hooks did not refuse. Then it is `too_late`: the order cannot be promised at the press, since the taken message yields
 only to one admitted by the time it reaches its yield, and hooks still deciding or a mode change may hold that one
-past it, when the taken message runs first. A message that would still follow another message, that waits on a
+past it, when the taken message runs first. During a turn `agy` began itself the runner takes no message whose hooks
+still decide, and none waiting behind one sent now goes past it until they have. A message that would still follow another message, that waits on a
 mode change still queued behind the running work and then on its hooks, or that is not waiting is
 answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
 queue in the order sent; one refused in an earlier turn joins the running turn as any message
@@ -332,18 +364,18 @@ at once or answered done. Codex runs one message at a time, so a message sent du
 for that turn; a request waits only when it is queued, and then holds the messages sent after it
 until it is answered. Send now, and a message sent at priority "now", is decided by
 `codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
-silent handoff turn, between it and the message's own turn, a turn running, the ended turn being
+moment before the message starts, a turn running, the ended turn being
 recorded, idle with or without waiting work) and where the message stands (being given, next,
 behind messages only, behind a request, unknown). It is answered `applied` only when the message
 becomes the next one Codex is given; a running turn is stopped for it, and a message still being
-prepared is stopped as soon as Codex names its own turn, never during its handoff. A message that would
+prepared is stopped as soon as Codex names its own turn. A message that would
 still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
 decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
 Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
 `errors` starting `interrupted`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
-reason `cancelled`. A message being prepared (Codex starting, its handoff, the moment before its
-turn) is answered cancelled at once and is never given to Codex as a turn; the handoff runs to its
-end, and the next message's turn carries the stopped message first, marked `[Request interrupted by
+reason `cancelled`. A message being prepared (Codex starting, the moment before its
+turn) is answered cancelled at once and is never given to Codex as a turn. Codex receives history and new input in one visible, interruptible turn.
+After the history, the next turn carries any stopped message, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
 running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
 turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
@@ -407,6 +439,7 @@ single approval.
 | `packages/client/` | Bun/TypeScript client for wire protocol 1. |
 | `packages/holder-protocol/` | Frames and messages for the private daemon-to-holder socket. |
 | `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables, and `files/private-file.ts`, the one whole-file private write and replace every app's host-files adapters use. |
+| `packages/pipe-adapter/` | What a TypeScript pipe adapter is written with: its types, the runner of the executable protocol and its build into one file. The daemon never loads an adapter. |
 | `packages/pipe-plan/` | Pure model-switch plan shared by the daemon and `seatd-pipe`. |
 | `packages/protocol/` | Client wire framing, verbs, error codes, capabilities and seatd root resolution. |
 | `packages/screen-engine/` | TypeScript bindings and the Rust rio-vt library for parsing and rendering terminal screens. |
@@ -585,6 +618,68 @@ name match. A manual verification and structured check evidence can coexist. Onl
 towards checked-result metrics. The CLI reads explicitly selected Git object stores for the repository
 overview; the daemon does not open repositories or run verification programs.
 
+## Workflow coordinator
+
+`seatd-workflows` is a separate process, not a loader in the daemon. The client connects to
+`workflows.sock` under the daemon root. Each request checks current credentials, not a role from
+a prior connection. A host can load a plan or cancel a run; gates check the resolver role. A seat
+can read its own run only while its seat and episode match a participant. Attach grants are not
+workflow credentials.
+
+The [verified plan](workflow-sdk.md), activated graph and accepted versions are separate from Fleet
+execution claims. Each SQLite transaction changes the graph and publishes its new intents together.
+Pipe ingress binds each contiguous sequence to its source, persists the frame and advances its
+cursor with the transition. Replaying the same frame is a no-op; different bytes at that sequence
+are a conflict. A lost worker is never replaced on the strength of a name alone.
+
+An intent carries an invocation ID and fingerprint. Before dispatch the coordinator checks the
+activation, attempt, deadline, inputs and gate versions. The daemon enforces the launch, seat,
+episode, generation, child and work fences at delivery. Recovery looks up a managed request by
+its durable key. Decisions and repeatable reads can run again with the same inputs. A keyed
+activity uses the original invocation ID and fingerprint even when the attempt changes. An interrupted
+activity without either guarantee opens a reconciliation case, never an automatic second execution.
+Result evidence remains available in the graph when the corresponding Fleet task is archived.
+
+| Current state | Event and preconditions | Committed result |
+| --- | --- | --- |
+| Ready | Local choice, bounded transfer or terminal | Activate the chosen successor, exhaustion edge, or terminal state |
+| Ready | External producer or decision | Freeze inputs and their versions; publish an intended effect |
+| Intended | Current attempts and approvals | Fence before dispatch; a revoked attempt cannot be fenced |
+| Fenced | Read-only observation: pinned registration and matching selected fact | Advance this node's cursor, accept the fact and activate successors without a Fleet claim |
+| Fenced | Observation cancelled or timed out | Revoke the read or use its retry budget; never retire the observed session |
+| Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
+| Actuated | Quiet journal, and the daemon says the session is over | Read the journal once more; without a reply there, fail the step as uncertain |
+| Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
+| Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
+| Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
+| Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |
+| Failed, resolver declared | Unrouted failure or uncertain worker | Freeze evidence, retire the predecessor, assign a bounded resolver |
+| Resolving | Failed resolver or expired deadline | Rotate within budget, otherwise take the fork failure route or abort |
+| Resolving | Validated substitute or permitted retry | Accept the substitute unless the step is retry-only, or fence a fresh bounded attempt |
+| Waiting | Permitted answer and valid result | Commit the resolver, verdict and protected versions; expired cases require the host |
+| Forked | All winners, or the first winner of an any join | Publish only the accepted members together; revoke losers |
+| Forked | Failure, deadline, replacement or substitute | Route through failed, cancelled, replaced or resolved respectively |
+| Running | Cancel or terminal | Revoke pending work, fence late replies, settle claims and retire the launch |
+
+Each external reader has a run, node and source cursor. It verifies the private launch
+registration before reading, retains a digest rather than the raw external frame for replay
+conflicts, and commits selected events, cursor and graph together. Each managed attempt
+continues to validate unfiltered evidence. The [workflow translator](workflow-sdk.md#observing-pipes)
+projects facts separately, so a filter cannot turn an unrelated turn into a reply. A translator's own
+program runs outside the coordinator; its state and derived facts are committed with the frame they follow
+from, always as `inferred` evidence. A steer is authorized and recorded in the graph before it is sent, and only
+the journal can say it joined the turn. After each commit the coordinator acknowledges the frames of the
+sessions it launched, so their pipes may let go of them; it acknowledges no pipe it only observes.
+
+The scheduler rotates over active runs, independently of successful writes. A checked producer and
+its session verifier reserve both Fleet slots together. The verification slot moves to the exact
+accepted report's successor in the same commit, independent of sibling completion order.
+Inspection recovers committed launches and assignments even if their replies were lost. Cancellation
+does not launch a worker to find out whether it started.
+
+Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
+prompts, responses, resource data and answers. Archiving a task does not erase them.
+
 ## A seat's own Done
 
 A seat ends its own run with `done` (capability `seat-done`), so a finished seat frees its capacity slot with no
@@ -685,6 +780,27 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
   answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
 
+## Waiting for memory
+
+`waitMemory` (capability `memory-wait`) holds a caller until the host's available memory is below one level, or at or
+above one. `seatd subscribe --memory-below` is made of it: it asks for the low level, then for the higher recovery
+level, and so on, which makes each crossing one line and memory that hovers between the two levels none. It is a held
+verb and not a new event on the seat stream because every frame there names a seat, and an existing client refuses one
+that does not. The `host-memory` feature owns it, in `host-memory.service.ts`. It only reports: nothing in the daemon
+reads the figure to stop, refuse or rank a program.
+
+- **The kernel's figure or none.** `HostFacts.availableMemoryBytes` is `MemAvailable` from `/proc/meminfo`, which counts
+  the cache the kernel would drop, as `MemFree` does not. A kernel without that line gives nothing, and neither does
+  macOS, which reports page counts and memory pressure but no such estimate. A caller there is refused rather than told
+  a figure worked out from others.
+- **Read once a period, only while someone waits.** A caller is judged when it arrives, so one that starts while memory
+  is low is answered at once. After that one timer reads the figure once a second and judges every held caller by the
+  same reading. The timer is set with the first held caller and cleared with the last, so a daemon no one asks reads
+  nothing. A read that fails, as one does when no file descriptor is to spare, is not thrown into the timer, where it
+  would end the daemon: held callers wait for the next, and one whose deadline comes on a failed read is told why.
+- **Nothing kept for a caller that is gone**, and **ended at the quiesce**, as for a seat slot: the deadline, the closed
+  connection and `refuseVerbs`, through `endWaits`, each let the caller go.
+
 ## When a terminal falls behind
 
 Live output has a separate bounded queue per terminal, drained in round-robin turns. The holder keeps an
@@ -711,6 +827,29 @@ The reverse direction has a 4 MiB pending frame budget per holder connection. In
 refused, and a skipped checkpoint leaves the previous replay intact. Small control frames have 64 KiB of
 additional headroom. Exhausting that reserve ends the connection; the daemon reconnects without replaying
 keystrokes whose delivery is uncertain.
+
+## Wait notifications
+
+`seat-activity-wait` enables `subscribe {seat, activity: true}`. Only that seat's opted-in
+subscribers hear a payload-free `activity` event when the assessed state changes, including
+unknown ↔ working. The wait arms before its initial status read. Existing observers, replay,
+exit and silence semantics stay unchanged.
+
+`delivery-state-wait` enables `deliveryStatus {messageId, afterState, timeoutMs}` after an
+ordinary keyed read. The outbox publishes the message ID and new state after the outermost
+commit. A conditional read compares and subscribes in the same turn; it returns immediately
+if the row moved, otherwise on the next committed change or deadline. Disconnect disarms
+the watch. Managed receipts outside the outbox return `canWait: false`. Without the
+capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clocks.
+
+## Process events
+
+`process-events-v1` enables `processEvents {root, watch?, after?, timeoutMs}`: every process started below `root`, and
+how each ended, as the kernel tells the daemon (`packages/host/src/process-events.port.ts`: the process connector on
+Linux, kqueue on macOS). The first request opens a watch and returns its name; each later one names it and the last
+event seen, and waits for more. One listener serves every watch, and it is open only while there is one. A launcher
+records them in its [pipe stream](pipe-stream-v2.md). A host that cannot tell refuses the verb's work with a reason,
+and the launcher samples instead.
 
 ## Wire protocol 1 at a glance
 

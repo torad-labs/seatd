@@ -49,6 +49,10 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
   ["the session settles after its input closes, without rejecting", [{ kind: "input_closed" }]],
   ["nothing is written after the session settles", [SETTLED, frame({ type: "keep_alive" })]],
   [
+    "Desktop was last told the session is idle once it has ended",
+    [frame({ type: "system", subtype: "session_state_changed", state: "running" }), SETTLED],
+  ],
+  [
     "every prompt agy is given carries a message Desktop sent",
     [{ kind: "prompt", launch: 0, prompt: 1, message: undefined }, SETTLED],
   ],

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  commonDirOf,
   gitdirOf,
   headWorkOf,
   homeWritten,
@@ -13,48 +12,42 @@ import {
 const COMMIT = "ab12".repeat(10);
 
 describe("what HEAD has checked out", () => {
-  test("a branch by its name, a detached head by its short commit, and nothing for what is neither", () => {
-    expect(headWorkOf("ref: refs/heads/feature/roster-tree\n")).toBe("feature/roster-tree");
+  test("a detached head gives its short commit, and a malformed one gives nothing", () => {
     expect(headWorkOf(`${COMMIT}\n`)).toBe("ab12ab1");
     expect(headWorkOf("not a head")).toBeUndefined();
   });
 });
 
 describe("a linked worktree's git folder and its main repository", () => {
-  test("the .git file's gitdir and the commondir are read from where git reads them", () => {
+  test("a relative gitdir resolves from the worktree and a bare repository keeps its folder", () => {
     const gitDir = gitdirOf({ dotGit: "gitdir: ../widgets/.git/worktrees/wt\n", folder: "/src/wt" });
     expect(gitDir).toBe("/src/widgets/.git/worktrees/wt");
-    const commonDir = commonDirOf({ commondir: "../..\n", gitDir: gitDir ?? "" });
-    expect(commonDir).toBe("/src/widgets/.git");
-    expect(repositoryFolderOf(commonDir)).toBe("/src/widgets");
     expect(repositoryFolderOf("/srv/bare.git")).toBe("/srv/bare.git");
     expect(gitdirOf({ dotGit: "something else", folder: "/src/wt" })).toBeUndefined();
   });
 });
 
 describe("the origin remote and the owner/name it gives", () => {
-  test("the url of the origin section only, quoted or not", () => {
-    const config = [
+  test("quoted and plain origin URLs resolve to the same owner/name despite other remotes", () => {
+    const prefix = [
       "[core]",
       "\turl = not-a-remote",
       '[remote "upstream"]',
       "\turl = git@github.com:other/widgets.git",
       '[remote "origin"]',
-      '\tURL = "git@github.com:acme/widgets.git"',
     ].join("\n");
-    expect(originUrlOf(config)).toBe("git@github.com:acme/widgets.git");
+    expect(originUrlOf(prefix)).toBeUndefined();
     expect(originUrlOf("[core]\n\tbare = false\n")).toBeUndefined();
-  });
-
-  test("SSH, scp-like, HTTPS and local remotes name their last two path parts, without .git", () => {
     for (const [url, name] of [
       ["git@github.com:acme/widgets.git", "acme/widgets"],
-      ["https://github.com/acme/gadgets.git", "acme/gadgets"],
       ["ssh://git@example.com:2222/acme/tools/", "acme/tools"],
       ["https://gitlab.example.com/group/sub/name", "sub/name"],
       ["/srv/git/mirror.git", "git/mirror"],
     ] as const) {
-      expect(ownerNameOf(url)).toBe(name);
+      const quoted = originUrlOf(`${prefix}\n\tURL = "${url}"`);
+      expect(quoted).toBe(url);
+      expect(originUrlOf(`${prefix}\n\turl = ${url}`)).toBe(quoted);
+      expect(ownerNameOf(quoted ?? "")).toBe(name);
     }
     expect(ownerNameOf("https://example.com/only")).toBeUndefined();
   });

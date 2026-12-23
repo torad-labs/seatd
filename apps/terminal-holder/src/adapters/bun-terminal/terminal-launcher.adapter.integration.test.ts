@@ -104,23 +104,14 @@ describe("the bun-terminal launcher", () => {
   );
 
   test(
-    "with no evidence, a launched terminal offers no input observation",
-    async () => {
-      const watched = await launchWatched(specOf("read line"));
-      expect(watched.launched.observeInput).toBeUndefined();
-      watched.launched.signal("SIGKILL");
-      await watched.launched.exited;
-    },
-    SETTLE_MS,
-  );
-
-  test(
     "a write reaches the process as typed, and a resize is the size it reads",
     async () => {
       const watched = await launchWatched(specOf("read line; stty size; printf 'got:%s' \"$line\""));
+      expect(watched.launched.observeInput).toBeUndefined();
       watched.launched.resize(RESIZED);
       watched.launched.write(textEncoder.encode("hello\r"));
       await watched.saw("got:hello");
+      expect(await watched.launched.exited).toEqual({ code: 0, signal: undefined });
       expect(watched.text()).toContain(`${RESIZED.rows} ${RESIZED.cols}`);
     },
     SETTLE_MS,
@@ -148,35 +139,16 @@ describe("the bun-terminal launcher's ends", () => {
     SETTLE_MS,
   );
 
-  test("a program that does not exist starts nothing, and the reason names it", async () => {
-    const launched = await createBunTerminalLauncher({
-      evidence: undefined,
-      clock: createManualClock(0),
-    }).launch(
-      { ...specOf(""), argv: ["/no/such/program"] },
-      {
-        chunkRead: (): void => undefined,
-        outputEnded: (): void => undefined,
-      },
-    );
-    expect(launched).toMatchObject({
+  test("launch errors distinguish a missing executable from its missing working folder", async () => {
+    const launcher = createBunTerminalLauncher({ evidence: undefined, clock: createManualClock(0) });
+    const output = { chunkRead: (): void => undefined, outputEnded: (): void => undefined };
+    const program = await launcher.launch({ ...specOf(""), argv: ["/no/such/program"] }, output);
+    expect(program).toMatchObject({
       ok: false,
       error: { reason: expect.stringContaining("/no/such/program") },
     });
-  });
-
-  test("a working folder that does not exist starts nothing, and the reason names it", async () => {
-    const launched = await createBunTerminalLauncher({
-      evidence: undefined,
-      clock: createManualClock(0),
-    }).launch(
-      { ...specOf("true"), cwd: "/no/such/folder" },
-      {
-        chunkRead: (): void => undefined,
-        outputEnded: (): void => undefined,
-      },
-    );
-    expect(launched).toMatchObject({
+    const folder = await launcher.launch({ ...specOf("true"), cwd: "/no/such/folder" }, output);
+    expect(folder).toMatchObject({
       ok: false,
       error: { reason: expect.stringContaining("/no/such/folder") },
     });

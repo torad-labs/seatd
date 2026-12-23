@@ -1,6 +1,7 @@
 import { DONE_EXAMPLES } from "./done-help.policy.ts";
 import { EXAMPLE_TEXT } from "./help-example-text.policy.ts";
 import { SIGNAL_EXAMPLES } from "./signal-help.policy.ts";
+import { SUBSCRIBE_EXAMPLES } from "./subscribe-help.policy.ts";
 import type { HelpTopic } from "./usage.policy.ts";
 import { WAIT_EXAMPLES } from "./wait-help.policy.ts";
 
@@ -194,11 +195,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["capture", "demo", "--lines", "200"],
     ["capture", "demo", "--json"],
   ],
-  subscribe: [
-    ["subscribe", "demo", "--silent-for", "10m"],
-    ["subscribe", "--group", "workers", "--events", "spawned,exit", "--json"],
-    ["subscribe", "--all", "--until-stdin-closes", "--json"],
-  ],
+  ...SUBSCRIBE_EXAMPLES,
   ...WAIT_EXAMPLES,
   sendKey: [
     ["send-key", "demo", "Enter"],
@@ -247,6 +244,11 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   doctor: [["doctor"], ["doctor", "--root", "/tmp/seatd-root"], ["doctor", "--json"]],
   version: [["version"], ["version", "--root", "/tmp/seatd-root"], ["version", "--json"]],
   upgrade: [["upgrade", "--check", "--json"], ["upgrade"], ["upgrade", "--rollback"]],
+  workflow: [
+    ["workflow", "build", "workflow.ts", "-o", "plan.json"],
+    ["workflow", "check", "plan.json"],
+    ["workflow", "run", "plan.json", "--id", "demo"],
+  ],
   workspace: [
     ["workspace", "create", "main", "demo"],
     ["workspace", "attach", "main", "--read-only"],

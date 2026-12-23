@@ -74,35 +74,22 @@ async function registry(): Promise<{
   };
 }
 
-test("joins the exact session to its observed process and notices registration replacement", async () => {
+test("a native target survives a new helper but not a session change in its own registration", async () => {
   const rig = await registry();
   try {
     rig.write(rig.record);
-    const target = await currentTarget({
+    const lookup = {
       recordsDir: rig.root,
-      sessionId: "wanted-session",
       owner: { pid: rig.pid },
       pidDomain: PID_DOMAIN,
       procStartForms: CLAUDE_START_FORMS,
-    });
+    };
+    expect(findClaudePeer({ ...lookup, pidDomain: undefined }, hostObserver())).toBeUndefined();
+    const target = await currentTarget(lookup);
     expect(target.socketPath).toBe("/tmp/example-inbox.sock");
-    rig.write({ ...rig.record, sessionId: "different-session" });
-    expect(target.isCurrent()).toBe(false);
-  } finally {
-    await rig.dispose();
-  }
-});
-
-test("a live native registration remains current when its process starts a helper process", async () => {
-  const rig = await registry();
-  try {
-    rig.write(rig.record);
-    const target = await currentTarget({
-      recordsDir: rig.root,
-      owner: { pid: rig.pid },
-      pidDomain: PID_DOMAIN,
-      procStartForms: CLAUDE_START_FORMS,
-    });
+    const wanted = { ...lookup, sessionId: "wanted-session" };
+    const exact = await currentTarget(wanted);
+    expect(exact.socketPath).toBe(target.socketPath);
     await rig.startHelper();
     const deadline = Date.now() + OBSERVATION_BASELINE_MS;
     // The answer the wait ends on is the one checked: asked again, a look taken while the helper is still starting
@@ -113,39 +100,17 @@ test("a live native registration remains current when its process starts a helpe
       isCurrent = target.isCurrent();
     }
     expect(isCurrent).toBe(true);
+    rig.write({ ...rig.record, sessionId: "different-session" });
+    expect(target.isCurrent()).toBe(false);
+    expect(exact.isCurrent()).toBe(false);
+    expect(findClaudePeer(wanted, hostObserver())).toBeUndefined();
+    expect((await currentTarget(lookup)).sessionId).toBe("different-session");
   } finally {
     await rig.dispose();
   }
 });
 
-test.each([
-  { procStart: "not-this-process" },
-  { peerProtocol: 2 },
-  { version: "" },
-  { sessionId: "different-session" },
-  { pidDomain: "foreign-namespace" },
-])("does not select stale, incompatible or neighboring registrations: %j", async (change) => {
-  const rig = await registry();
-  try {
-    rig.write({ ...rig.record, ...change });
-    expect(
-      findClaudePeer(
-        {
-          recordsDir: rig.root,
-          sessionId: "wanted-session",
-          owner: { pid: rig.pid },
-          pidDomain: PID_DOMAIN,
-          procStartForms: CLAUDE_START_FORMS,
-        },
-        hostObserver(),
-      ),
-    ).toBeUndefined();
-  } finally {
-    await rig.dispose();
-  }
-});
-
-test("a seatd-pipe bridge's registration is never the socket's target, though it names its socket for other senders", async () => {
+test("stale, incompatible, foreign or seatd-bridged registrations revoke a known live socket target", async () => {
   const rig = await registry();
   try {
     const lookup = {
@@ -155,17 +120,25 @@ test("a seatd-pipe bridge's registration is never the socket's target, though it
       pidDomain: PID_DOMAIN,
       procStartForms: CLAUDE_START_FORMS,
     };
-    // The same registration without the bridge's mark is Claude Code's own, and is found.
-    rig.write(rig.record);
-    await currentTarget(lookup);
-    rig.write({ ...rig.record, bridge: "seatd-pipe" });
-    expect(findClaudePeer(lookup, hostObserver())).toBeUndefined();
+    for (const change of [
+      { procStart: "not-this-process" },
+      { peerProtocol: 2 },
+      { version: "" },
+      { pidDomain: "foreign-namespace" },
+      { bridge: "seatd-pipe" },
+    ]) {
+      rig.write(rig.record);
+      const original = await currentTarget(lookup);
+      rig.write({ ...rig.record, ...change });
+      expect(original.isCurrent(), JSON.stringify(change)).toBe(false);
+      expect(findClaudePeer(lookup, hostObserver()), JSON.stringify(change)).toBeUndefined();
+    }
   } finally {
     await rig.dispose();
   }
 });
 
-test("a socket a bridge's registration also names is still refused as claimed twice", async () => {
+test("a socket claimed twice stays unavailable when the rival adopts the pipe route", async () => {
   const rig = await registry();
   try {
     rig.write(rig.record);
@@ -177,54 +150,13 @@ test("a socket a bridge's registration also names is still refused as claimed tw
       procStartForms: CLAUDE_START_FORMS,
     };
     const target = await currentTarget(lookup);
-    rig.write({ ...rig.record, pid: 1, sessionId: "neighbor", bridge: "seatd-pipe" }, "1.json");
+    const rival = { ...rig.record, pid: 1, sessionId: "neighbor" };
+    rig.write(rival, "1.json");
     expect(target.isCurrent()).toBe(false);
     expect(findClaudePeer(lookup, hostObserver())).toBeUndefined();
-  } finally {
-    await rig.dispose();
-  }
-});
-
-test("a host that names no pid space matches no registration, its own included", async () => {
-  const rig = await registry();
-  try {
-    rig.write(rig.record);
-    const lookup = {
-      recordsDir: rig.root,
-      owner: { pid: rig.pid },
-      pidDomain: undefined,
-      procStartForms: CLAUDE_START_FORMS,
-    };
-    expect(findClaudePeer(lookup, hostObserver())).toBeUndefined();
-  } finally {
-    await rig.dispose();
-  }
-});
-
-test("refuses a socket claimed by another registration", async () => {
-  const rig = await registry();
-  try {
-    rig.write(rig.record);
-    const target = await currentTarget({
-      recordsDir: rig.root,
-      owner: { pid: rig.pid },
-      pidDomain: PID_DOMAIN,
-      procStartForms: CLAUDE_START_FORMS,
-    });
-    rig.write({ ...rig.record, pid: 1, sessionId: "neighbor" }, "1.json");
+    rig.write({ ...rival, bridge: "seatd-pipe" }, "1.json");
     expect(target.isCurrent()).toBe(false);
-    expect(
-      findClaudePeer(
-        {
-          recordsDir: rig.root,
-          sessionId: "wanted-session",
-          owner: { pid: rig.pid },
-          pidDomain: PID_DOMAIN,
-          procStartForms: CLAUDE_START_FORMS,
-        },
-        hostObserver(),
-      ),
-    ).toBeUndefined();
+    expect(findClaudePeer(lookup, hostObserver())).toBeUndefined();
   } finally {
     await rig.dispose();
   }

@@ -1,10 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { runRows as runArgumentRows } from "./_verb-argument-rows.ts";
-import { accepts, refusal, runRows, without } from "./_verb-result-rows.ts";
+import { accepts, refusal, requiredFieldViolations } from "./_verb-result-rows.ts";
 import type { JsonObject } from "./json-value.types.ts";
-import { ACTIVITY_HISTORY_CAPABILITY, ACTIVITY_HISTORY_VERB } from "./verb-activity-history.ts";
-import { SEAT_USAGE_CAPABILITY } from "./verb-seat-usage.ts";
-import { VERB_CAPABILITIES } from "./verbs.ts";
+import { ACTIVITY_HISTORY_VERB } from "./verb-activity-history.ts";
 
 /*
  * `activityHistory` on the wire (09-wire-protocol.md): one seat, a list of them or every seat, over the last minutes
@@ -15,70 +12,42 @@ const WORKING: JsonObject = { state: "working", at: 1_800_000_060_000 };
 const IDLE: JsonObject = { state: "idle", at: 1_800_000_120_000 };
 const HISTORY: JsonObject = { seat: "flip", since: 1_800_000_000_000, held: WORKING, changes: [IDLE] };
 
-describe("activityHistory's arguments", () => {
-  runArgumentRows(ACTIVITY_HISTORY_VERB.parseArguments, [
-    { name: "nothing, which asks for every seat", args: {}, expected: accepts({}) },
-    { name: "no arguments at all", args: undefined, expected: accepts({}) },
-    { name: "one seat, the verb's target", args: { seat: "a" }, expected: accepts({ seat: "a" }) },
-    { name: "a list of seats", args: { seats: ["a", "b"] }, expected: accepts({ seats: ["a", "b"] }) },
-    {
-      name: "the minutes back, with seats or without",
-      args: { seats: ["a"], sinceMinutes: 30 },
-      expected: accepts({ seats: ["a"], sinceMinutes: 30 }),
-    },
-    {
-      name: "one seat and a list together",
-      args: { seat: "a", seats: ["b"] },
-      expected: refusal("name one seat or a list of seats, not both"),
-    },
-    {
-      name: "minutes that are not a positive number",
-      args: { sinceMinutes: 0 },
-      expected: refusal("sinceMinutes must be a positive number of minutes"),
-    },
-    { name: "a seat that is not text", args: { seat: 4 }, expected: refusal("seat must be a string") },
-  ]);
+test("a history target is one seat, a list, or absent, never a mixture", () => {
+  const parse = ACTIVITY_HISTORY_VERB.parseArguments;
+  expect<unknown>(parse(undefined)).toStrictEqual(accepts({}));
+  expect<unknown>(parse({ seat: "a" })).toStrictEqual(accepts({ seat: "a" }));
+  expect<unknown>(parse({ seats: ["b"], seat: "a" })).toEqual(
+    refusal("name one seat or a list of seats, not both"),
+  );
+  expect<unknown>(parse({ seat: 4 })).toEqual(refusal("seat must be a string"));
+  expect<unknown>(parse({ seats: ["a", false] })).toEqual(refusal("seats must contain only strings"));
+});
+
+test("history takes only finite, positive time windows", () => {
+  const range = { seats: ["a", "b"], sinceMinutes: 30 };
+  expect<unknown>(ACTIVITY_HISTORY_VERB.parseArguments(range)).toStrictEqual(accepts(range));
+  for (const sinceMinutes of [0, -1, Number.POSITIVE_INFINITY, "30"]) {
+    expect<unknown>(ACTIVITY_HISTORY_VERB.parseArguments({ ...range, sinceMinutes })).toEqual(
+      refusal("sinceMinutes must be a positive number of minutes"),
+    );
+  }
 });
 
 describe("activityHistory's reply", () => {
-  runRows(ACTIVITY_HISTORY_VERB.readResult, [
-    { name: "a seat's record", result: { seats: [HISTORY] }, expected: accepts({ seats: [HISTORY] }) },
-    {
-      name: "a record with no change in force before its window",
-      result: { seats: [{ ...HISTORY, held: null }] },
-      expected: accepts({ seats: [{ ...HISTORY, held: null }] }),
-    },
-    {
-      name: "a state a newer daemon added, read as unknown",
-      result: { seats: [{ ...HISTORY, changes: [{ state: "napping", at: 1 }] }] },
-      expected: accepts({ seats: [{ ...HISTORY, changes: [{ state: "unknown", at: 1 }] }] }),
-    },
-    { name: "no seats", result: {}, expected: refusal("reply has no seats") },
-    {
-      name: "a record with no since",
-      result: { seats: [without(HISTORY, "since")] },
-      expected: refusal("reply has no since"),
-    },
-    {
-      name: "held left out",
-      result: { seats: [without(HISTORY, "held")] },
-      expected: refusal("reply has no held"),
-    },
-    {
-      name: "no changes",
-      result: { seats: [without(HISTORY, "changes")] },
-      expected: refusal("reply has no changes"),
-    },
-    {
-      name: "a change with no time",
-      result: { seats: [{ ...HISTORY, changes: [{ state: "idle" }] }] },
-      expected: refusal("reply has no at"),
-    },
-  ]);
-});
+  test("future states fall back in place, preserving the rest of the window and its empty baseline", () => {
+    const row = { ...HISTORY, held: null, changes: [IDLE, { state: "napping", at: 1 }] };
+    expect<unknown>(ACTIVITY_HISTORY_VERB.readResult({ seats: [row, HISTORY] })).toEqual(
+      accepts({ seats: [{ ...row, changes: [IDLE, { state: "unknown", at: 1 }] }, HISTORY] }),
+    );
+  });
 
-test("the hello lists activity-history after every capability it listed before", () => {
-  expect(VERB_CAPABILITIES.indexOf(ACTIVITY_HISTORY_CAPABILITY)).toBe(
-    VERB_CAPABILITIES.indexOf(SEAT_USAGE_CAPABILITY) + 1,
-  );
+  test("history requires the complete time window and each change's state and time", () => {
+    const read = ACTIVITY_HISTORY_VERB.readResult;
+    expect(requiredFieldViolations((row) => read({ seats: [row] }), HISTORY)).toEqual([]);
+    expect(
+      requiredFieldViolations((row) => read({ seats: [{ ...HISTORY, changes: [row] }] }), IDLE, {
+        enumerated: ["state"],
+      }),
+    ).toEqual([]);
+  });
 });

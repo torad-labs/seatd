@@ -172,10 +172,7 @@ test("a reply step before agy has read a steered message does not end the turn; 
   expect(sessionStates(world)).toEqual(["running", "idle"]);
 });
 
-test("a command sent to the background is answered before the turn ends, and its later end closes only its task", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+function beginCommand(agy: ReturnType<typeof createSteerableAgy>): void {
   agy.emit(
     updateEnvelope({
       sessionUpdate: "tool_call",
@@ -184,6 +181,13 @@ test("a command sent to the background is answered before the turn ends, and its
       kind: "execute",
     }),
   );
+}
+
+test("a background command closes only its task; interrupt still reaches the held prompt after the turn ends", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  beginCommand(agy);
   await waitUntil(() => wasDrawn(world, "cmd-1"));
   backgroundTheSuite(world);
   await waitUntil(() => resultsOf(world).length === 1);
@@ -203,7 +207,10 @@ test("a command sent to the background is answered before the turn ends, and its
     summary: "All tests passed.",
   });
   await waitUntil(() => wasDrawn(world, "All tests passed."));
-  firstPrompt.resolve(HELD_ANSWER);
+  expect(resultsOf(world)).toHaveLength(1);
+  world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+  await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
+  firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
   await Bun.sleep(SETTLE_MS);
   world.stdin.end();
   await world.running;
@@ -224,20 +231,4 @@ test("a command sent to the background is answered before the turn ends, and its
     (line) => line.subtype === "task_notification" && line.tool_use_id === BACKGROUND_TASK,
   );
   expect(suiteEnds).toEqual([expect.objectContaining({ status: "completed" })]);
-});
-
-test("an interrupt after the turn ended at agy's reply still cancels what agy holds open", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  backgroundTheSuite(world);
-  await waitUntil(() => resultsOf(world).length === 1);
-  world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
-  await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
-  firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
-  await Bun.sleep(SETTLE_MS);
-  world.stdin.end();
-  await world.running;
-
-  expect(resultsOf(world)).toHaveLength(1);
 });

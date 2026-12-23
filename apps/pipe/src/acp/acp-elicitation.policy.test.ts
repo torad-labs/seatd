@@ -39,7 +39,6 @@ const Q2_SCHEMA = {
 
 const FIVE_QUESTIONS_SCHEMA = wireObject([
   ["mode", "form"],
-  ["toolCallId", "call_ask_5"],
   [
     "requestedSchema",
     wireObject([
@@ -80,10 +79,10 @@ const FIVE_QUESTIONS_SCHEMA = wireObject([
             "q5",
             {
               type: "string",
-              title: "Fifth question?",
+              title: "Pick a number label",
               oneOf: [
-                { const: "1", title: "Ship" },
-                { const: "2", title: "Hold" },
+                { const: "1", title: "Blue" },
+                { const: "2", title: "1" },
               ],
             },
           ],
@@ -130,20 +129,22 @@ test("normalizes ask_question rawInput and elicitation/create schema into identi
   );
 
   expect(card?.name).toBe("AskUserQuestion");
+  expect(plan?.toolCallId).toBe("call_1");
   expect(plan?.batches).toHaveLength(1);
   expect(card?.input).toEqual(plan?.batches[0]?.cardInput);
 });
 
 test("chunks >4 questions, deduplicates question texts, caps options at 4, and parses comma-containing multi-selects and Other write-ins", () => {
   const plan = elicitationPlanOf(FIVE_QUESTIONS_SCHEMA, () => "fallback");
+  expect(plan?.toolCallId).toBe("fallback");
   expect(plan?.batches).toHaveLength(2);
   const firstBatch = plan?.batches[0];
   const secondBatch = plan?.batches[1];
-  if (firstBatch === undefined) {
-    throw new Error("Expected first batch");
+  if (firstBatch === undefined || secondBatch === undefined) {
+    throw new Error("expected both elicitation batches");
   }
   expect(firstBatch.questions).toHaveLength(BATCH_CAP);
-  expect(secondBatch?.questions).toHaveLength(1);
+  expect(secondBatch.questions).toHaveLength(1);
   expect(firstBatch.questions[FOURTH_INDEX]?.questionText).toBe("Which layout leads? (2)");
 
   const parsed = parseElicitationBatchAnswer(firstBatch, {
@@ -169,6 +170,12 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
     ]),
   );
   expect(formatAskUserQuestionResult(parsed.summaries)).toContain("Balanced three-way hero (Recommended)");
+
+  // The visible label "1" belongs to the second choice, not the one whose internal id is "1".
+  const last = parseElicitationBatchAnswer(secondBatch, { answers: { "Pick a number label": "1" } });
+  expect(last.isComplete).toBe(true);
+  expect<JsonRecord>(last.content).toEqual({ q5: "2" });
+  expect(parseElicitationBatchAnswer(secondBatch, undefined).isComplete).toBe(false);
 });
 
 test("rejects questions with fewer than 2 options and mixed free-text schemas", () => {
@@ -199,45 +206,4 @@ test("rejects questions with fewer than 2 options and mixed free-text schemas", 
       () => "fallback",
     ),
   ).toBeUndefined();
-});
-
-test("prioritizes visible labels over internal const ids and rejects empty updatedInput", () => {
-  const numericPlan = elicitationPlanOf(
-    wireObject([
-      ["mode", "form"],
-      [
-        "requestedSchema",
-        wireObject([
-          ["type", "object"],
-          [
-            "properties",
-            wireObject([
-              [
-                "q1",
-                {
-                  type: "string",
-                  title: "Pick a number label",
-                  oneOf: [
-                    { const: "1", title: "Blue" },
-                    { const: "2", title: "1" },
-                  ],
-                },
-              ],
-            ]),
-          ],
-        ]),
-      ],
-    ]),
-    () => "fallback",
-  );
-  const firstNumericBatch = numericPlan?.batches[0];
-  if (firstNumericBatch === undefined) {
-    throw new Error("Expected numeric batch");
-  }
-  const numericAnswer = parseElicitationBatchAnswer(firstNumericBatch, {
-    answers: { "Pick a number label": "1" },
-  });
-  expect(numericAnswer.isComplete).toBe(true);
-  expect<JsonRecord>(numericAnswer.content).toEqual({ q1: "2" });
-  expect(parseElicitationBatchAnswer(firstNumericBatch, undefined).isComplete).toBe(false);
 });

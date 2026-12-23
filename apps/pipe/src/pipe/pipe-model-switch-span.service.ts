@@ -111,6 +111,11 @@ async function settleFailedSwap(state: SwitchState, line: string, ending: Unstar
   } catch (error: unknown) {
     state.deps.err(`seatd-pipe: failed to close unstarted turn for ${ending.model}: ${describeError(error)}`);
   }
+  // The candidate can exit cleanly on stdin EOF before SIGTERM reaches it.
+  // A failed handoff with no way back is still a launcher failure.
+  if (ending.hasNoWayBack === true && exit.code === 0) {
+    exit = { code: 1, signal: undefined };
+  }
   state.finished.resolve(exit);
 }
 

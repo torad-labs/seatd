@@ -92,9 +92,12 @@ async function closeReaders(state: ReaderState): Promise<void> {
 function sendBatch(state: ReaderState, reader: Reader, batch: readonly Pending[]): boolean {
   let orders = batch;
   let table: SeatTable | undefined;
-  if (orders.some((pending) => pending.order.kind === "transcript")) {
+  const asked = orders
+    .filter((pending) => pending.order.kind === "transcript")
+    .map((pending) => pending.order.seat);
+  if (asked.length > 0) {
     try {
-      table = state.deps.tableOf();
+      table = state.deps.tableOf(asked);
     } catch (error) {
       state.deps.logger.warn("the seat table could not be read; transcripts are not read this time", {
         error,

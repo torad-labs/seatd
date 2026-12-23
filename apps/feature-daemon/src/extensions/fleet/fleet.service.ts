@@ -17,12 +17,14 @@ import type {
   ExtensionWaits,
   VerbExtension,
 } from "#server/verb-extension.port.ts";
+import { isManager, workerAction } from "./fleet-access.policy.ts";
 import { dispatch, type Outbox, withReceipt } from "./fleet-dispatch.service.ts";
 import { meterVerb } from "./fleet-meter.service.ts";
 import type { Attempt, createFleetObserver, Usage } from "./fleet-observer.service.ts";
 import { currentOwner, type Evidence, live, ownerOf } from "./fleet-recovery.service.ts";
 import type { FleetSignalsSink } from "./fleet-signals.port.ts";
 import { hasChanged, noteBudget, noteChange, noteFailedCheck } from "./fleet-signals.service.ts";
+import type { ManagedService } from "./managed.service.ts";
 import { isClaimed } from "./task.machine.ts";
 import { createTaskManager, type Mutation } from "./task.service.ts";
 import { BUDGET_EXHAUSTED, elapsed } from "./task-accounting.policy.ts";
@@ -32,6 +34,7 @@ type Reply = ParseResult<JsonObject>;
 type Observer = ReturnType<typeof createFleetObserver>;
 
 interface Deps extends Evidence {
+  readonly managed?: ManagedService;
   readonly observer: Observer;
   readonly signals?: FleetSignalsSink;
   readonly features: Pick<FeatureServices, "seats" | "access" | "messaging">;
@@ -50,6 +53,7 @@ function refusal(reason: string): Reply {
 }
 
 function snapshot(deps: Deps, after?: string): Reply {
+  deps.managed?.usage.read();
   const {
     observer,
     features: { seats },
@@ -66,19 +70,6 @@ function snapshot(deps: Deps, after?: string): Reply {
     seats: rows,
     tasks: tasks.map((task) => withReceipt(deps, currentOwner(deps, task))),
   });
-}
-
-function isManager(caller: Principal): caller is ClientPrincipal {
-  return caller.kind === "host" || caller.kind === "role";
-}
-
-function workerAction(request: Mutation): boolean {
-  return (
-    request.action === "work" ||
-    request.action === "block" ||
-    request.action === "report" ||
-    request.action === "fail"
-  );
 }
 
 function targetOf(
@@ -172,6 +163,7 @@ function manage(
   if (request.action === "snapshot") {
     return snapshot(deps);
   }
+  deps.managed?.usage.read(request);
   const record = deps.store(false)?.get(request.id, request.attempt);
   if (record === undefined) {
     return refusal("unknown task attempt");
@@ -220,27 +212,38 @@ function tasksVerb(deps: Deps): ExtensionVerb {
             if (!isManager(caller)) {
               return DENIED;
             }
+            deps.managed?.usage.read();
             await deps.observer.feed.wait(request.after, waits.ended());
             return snapshot(deps, request.after);
           },
         });
       }
-      if (
-        request.action === "snapshot" ||
-        request.action === "show" ||
-        request.action === "dispatch" ||
-        request.action === "check-failed"
-      ) {
+      const normal = (caller: Principal): Reply => {
+        if (
+          request.action === "snapshot" ||
+          request.action === "show" ||
+          request.action === "dispatch" ||
+          request.action === "check-failed"
+        ) {
+          if (!isManager(caller)) {
+            return DENIED;
+          }
+          return manage(deps, request, caller);
+        }
+        return change(deps, request, caller);
+      };
+      const { managed } = deps;
+      if (managed !== undefined && "id" in request && request.action !== "show") {
         return ok({
-          run(caller: Principal): Reply {
-            if (!isManager(caller)) {
-              return DENIED;
+          wait: (caller: Principal) => {
+            if ("attempt" in request && isManager(caller)) {
+              managed.usage.read(request);
             }
-            return manage(deps, request, caller);
+            return managed.intercept(request, caller) ?? Promise.resolve(normal(caller));
           },
         });
       }
-      return ok({ run: (caller: Principal) => change(deps, request, caller) });
+      return ok({ run: normal });
     },
   };
 }
@@ -265,7 +268,7 @@ export function fleetExtension(deps: Deps): VerbExtension {
         store
           .list()
           .find((candidate) => isClaimed(candidate.state) && ownerOf(deps, candidate)?.seat === seat);
-      if (task === undefined || task.state === "pending") {
+      if (task === undefined || task.state === "pending" || store.workLaunch(task) !== undefined) {
         return undefined;
       }
       return { id: task.id, attempt: task.attempt };

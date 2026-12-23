@@ -69,7 +69,7 @@ async function foundCodexSeat(): Promise<CodexDaemon> {
 }
 
 describe("a Codex seat and its session's name", () => {
-  test("the session is named after the seat once, in the index, after Codex's own title", async () => {
+  test("names the session once after Codex's title, then follows a person's rename without writing it back", async () => {
     await using daemon = await foundCodexSeat();
     const named = await awaitValue(
       daemon,
@@ -80,13 +80,8 @@ describe("a Codex seat and its session's name", () => {
     expect(await listedName(daemon)).toBe(SEAT);
     const seatLines = (await indexLines(daemon)).filter((line) => line.name === SEAT);
     expect(seatLines).toHaveLength(1);
-  });
 
-  test("a person's later rename in the index renames the seat by the standard, and is not written back", async () => {
-    await using daemon = await foundCodexSeat();
-    await awaitValue(daemon, async () => (await indexLines(daemon)).find((line) => line.name === SEAT), {
-      what: "the seat's name in the session index",
-    });
+    // After the initial naming, the person's later title must win without another write-back.
     await appendIndex(daemon, { id: RUNNING_SESSION, name: "Composer perf" });
     // The seat works in `declared`, outside any repository, so the folder names its project.
     const expected = "declared-composer-perf";

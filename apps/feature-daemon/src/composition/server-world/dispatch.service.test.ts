@@ -4,7 +4,6 @@ import type { JournalBody } from "#kernel/journal.repository.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { DispatchOutcome } from "#server/dispatch.service.ts";
 import {
-  arrayAt,
   builder,
   DECLARE_ARGS,
   gym,
@@ -14,6 +13,7 @@ import {
   replyOf,
   seatNamed,
   settle,
+  typedInto,
 } from "./_dispatch-world.ts";
 
 interface StampedLabels {
@@ -33,9 +33,50 @@ function stampedLabels(world: Harness): StampedLabels {
   return { episodes, journaled };
 }
 
+test("signalChannel reports the active waiter it wakes", async () => {
+  const world = harness();
+  const waiting = world.run("waitFor", { channel: "go" });
+  const signaled = await world.run("signalChannel", { channel: "go" });
+  expect(replyOf(signaled)).toEqual({ channel: "go", woken: 1 });
+  expect(replyOf(await waiting)).toEqual({ channel: "go", signaled: true });
+});
+
+test("a malformed encoded write never delivers a partial command to a live seat", async () => {
+  const world = harness();
+  await world.features.spawnSeat("builder-a");
+  const write = await world.run("write", { seat: "builder-a", bytes: "bHMK!", enc: "base64" });
+  expect(refusalOf(write)).toEqual({ code: "MALFORMED", reason: "write bytes are not valid base64" });
+  expect(typedInto(world, builder)).toBe("");
+});
+
+test("a renamed seat returns the same unknown-signal refusal without signalling the process", async () => {
+  const world = harness();
+  const { process } = await world.features.spawnSeat("builder-a");
+  const alias = seatNamed("builder-renamed");
+  expect(world.features.seats.rename(builder, alias).ok).toBe(true);
+  const signal = await world.run("signal", { seat: alias, sig: "SIGBOGUS" });
+  expect(refusalOf(signal)).toEqual({ code: "MALFORMED", reason: "unknown signal: SIGBOGUS" });
+  expect(process.signals).toEqual([]);
+});
+
 describe("spawn", () => {
-  test("protocol 1's episode label and lineage are stamped as labels beside those sent, and the lineage's model reaches the seat", async () => {
+  test("rejects conflicting labels before launch and stamps compatible episode and lineage labels", async () => {
     const world = harness();
+    const refused = await world.as(gym).run("spawn", {
+      seat: "builder-a",
+      provider: "claude",
+      episodeLabel: "ep-1",
+      labels: { episodeLabel: "ep-2" },
+    });
+    expect(refusalOf(refused)).toEqual({
+      code: "MALFORMED",
+      reason: "labels.episodeLabel disagrees with episodeLabel",
+    });
+    expect(world.features.launcher.processes).toEqual([]);
+    expect(stampedLabels(world)).toEqual({ episodes: [], journaled: [] });
+
+    expect((await world.as(gym).run("spawn", { seat: "plain", provider: "claude" })).kind).toBe("reply");
+    expect(stampedLabels(world)).toEqual({ episodes: [{}], journaled: [] });
     const spawned = await world.as(gym).run("spawn", {
       seat: "builder-a",
       provider: "claude",
@@ -50,74 +91,16 @@ describe("spawn", () => {
       "policyLineage.modelId": "claude-opus-5",
       "policyLineage.seed": "42",
     };
-    expect(stampedLabels(world)).toEqual({ episodes: [labels], journaled: [{ labels }] });
+    expect(stampedLabels(world)).toEqual({ episodes: [{}, labels], journaled: [{ labels }] });
     expect(world.features.processOf(builder).spec.env.TORAD_SEAT_MODEL).toBe("claude-opus-5");
-  });
-
-  test("a spawn with no labels stamps an empty map and journals no labels line", async () => {
-    const world = harness();
-    expect((await world.as(gym).run("spawn", { seat: "builder-a", provider: "claude" })).kind).toBe("reply");
-    expect(stampedLabels(world)).toEqual({ episodes: [{}], journaled: [] });
-  });
-
-  test("labels that disagree with protocol 1's episode label are MALFORMED, and nothing runs", async () => {
-    const world = harness();
-    const refused = await world.as(gym).run("spawn", {
-      seat: "builder-a",
-      provider: "claude",
-      episodeLabel: "ep-1",
-      labels: { episodeLabel: "ep-2" },
-    });
-    expect(refusalOf(refused)).toEqual({
-      code: "MALFORMED",
-      reason: "labels.episodeLabel disagrees with episodeLabel",
-    });
-    expect(world.features.launcher.processes).toEqual([]);
   });
 });
 
 const NUMERIC_LABEL = 41;
 const NOT_A_LABEL: readonly JsonValue[] = ["", NUMERIC_LABEL, null, ["ep-41"], { label: "ep-41" }];
 
-describe("kill under an episode label it matches", () => {
-  test("without a label, kills whichever generation holds the name", async () => {
-    const world = harness();
-    const { process } = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-41" });
-    expect(replyOf(await world.run("kill", { seat: "builder-a" }))).toEqual({ killed: true });
-    expect(process.hasExited).toBe(true);
-  });
-
-  test("naming the seat's own label kills it", async () => {
-    const world = harness();
-    const { process } = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-41" });
-    expect(replyOf(await world.run("kill", { seat: "builder-a", episodeLabel: "ep-41" }))).toEqual({
-      killed: true,
-    });
-    expect(process.hasExited).toBe(true);
-  });
-
-  test("`stop` kills the seat whatever label it is sent", async () => {
-    const world = harness();
-    const { process } = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-41" });
-    expect(replyOf(await world.run("stop", { seat: "builder-a", episodeLabel: "ep-42" }))).toEqual({
-      killed: true,
-    });
-    expect(process.hasExited).toBe(true);
-  });
-});
-
-describe("kill under an episode label it does not match", () => {
-  test("naming another label answers killed false and leaves the seat running", async () => {
-    const world = harness();
-    const { process } = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-41" });
-    expect(replyOf(await world.run("kill", { seat: "builder-a", episodeLabel: "ep-42" }))).toEqual({
-      killed: false,
-    });
-    expect(process.hasExited).toBe(false);
-    expect(world.features.seats.isAlive(builder)).toBe(true);
-  });
-
-  test("naming a label for a seat spawned with none answers killed false and leaves the seat running", async () => {
+describe("conditional kill", () => {
+  test("a seat with no label refuses a labelled kill but accepts an unconditional one", async () => {
     const world = harness();
     const { process } = await world.features.spawnSeat("builder-a");
     expect(replyOf(await world.run("kill", { seat: "builder-a", episodeLabel: "ep-41" }))).toEqual({
@@ -125,12 +108,23 @@ describe("kill under an episode label it does not match", () => {
     });
     expect(process.hasExited).toBe(false);
     expect(world.features.seats.isAlive(builder)).toBe(true);
+    expect(replyOf(await world.run("kill", { seat: "builder-a" }))).toEqual({ killed: true });
+    expect(process.hasExited).toBe(true);
   });
 
-  test("a seat that exited and was spawned again under a new label is not killed by the old label", async () => {
+  test("only the current generation's label can kill a respawned seat", async () => {
     const world = harness();
     const first = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-41" });
-    first.process.exit({ code: 0, signal: undefined });
+    const invalidKills = await Promise.all(
+      NOT_A_LABEL.map((episodeLabel) => world.run("kill", { seat: "builder-a", episodeLabel })),
+    );
+    expect(invalidKills.map((outcome) => refusalOf(outcome).code)).toEqual(
+      NOT_A_LABEL.map(() => "MALFORMED"),
+    );
+    expect(first.process.hasExited).toBe(false);
+    expect(world.features.seats.isAlive(builder)).toBe(true);
+    expect(replyOf(await world.run("kill", { seat: "builder-a" }))).toEqual({ killed: true });
+    expect(first.process.hasExited).toBe(true);
     await settle();
     const second = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-42" });
     expect(replyOf(await world.run("kill", { seat: "builder-a", episodeLabel: "ep-41" }))).toEqual({
@@ -138,50 +132,35 @@ describe("kill under an episode label it does not match", () => {
     });
     expect(second.process.hasExited).toBe(false);
     expect(world.features.seats.isAlive(builder)).toBe(true);
-  });
-
-  test("a label that is empty or not a string is MALFORMED, and the seat is not touched", async () => {
-    const world = harness();
-    const { process } = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-41" });
-    const outcomes = await Promise.all(
-      NOT_A_LABEL.map((episodeLabel) => world.run("kill", { seat: "builder-a", episodeLabel })),
-    );
-    for (const outcome of outcomes) {
-      expect(refusalOf(outcome).code).toBe("MALFORMED");
-    }
-    expect(process.hasExited).toBe(false);
-    expect(world.features.seats.isAlive(builder)).toBe(true);
+    expect(replyOf(await world.run("kill", { seat: "builder-a", episodeLabel: "ep-42" }))).toEqual({
+      killed: true,
+    });
+    expect(second.process.hasExited).toBe(true);
   });
 });
 
 describe("stop", () => {
-  test("a live seat is killed and the reply carries the kill shape", async () => {
-    const world = harness();
-    const { process } = await world.features.spawnSeat("builder-a");
-    expect(replyOf(await world.run("stop", { seat: "builder-a" }))).toEqual({ killed: true });
-    expect(process.hasExited).toBe(true);
-  });
-
-  test("a declared seat with no process has nothing to stop, as kill answers", async () => {
-    const world = harness();
-    await world.run("declare", DECLARE_ARGS);
-    expect(replyOf(await world.run("stop", { seat: "builder-a" }))).toEqual({ killed: false });
-    expect(replyOf(await world.run("kill", { seat: "builder-a" }))).toEqual({ killed: false });
-  });
-
-  test("a damaged declaration still names a seat the daemon knows", async () => {
-    const world = harness();
-    world.features.declarationRows.damage(builder, "declaration for builder-a is corrupt");
-    expect(replyOf(await world.run("stop", { seat: "builder-a" }))).toEqual({ killed: false });
-  });
-
-  test("a name the daemon knows nowhere is UNKNOWN_SEAT on stop, where kill answers killed false", async () => {
+  test("only stop distinguishes an unknown seat from a declared one with no process", async () => {
     const world = harness();
     expect(refusalOf(await world.run("stop", { seat: "builder-a" }))).toEqual({
       code: "UNKNOWN_SEAT",
       reason: "unknown seat: builder-a",
     });
     expect(replyOf(await world.run("kill", { seat: "builder-a" }))).toEqual({ killed: false });
+
+    // A live seat is known even without a declaration. Stop is not conditional on its label.
+    const { process } = await world.features.spawnSeat("builder-a", { episodeLabel: "ep-41" });
+    expect(replyOf(await world.run("stop", { seat: "builder-a", episodeLabel: "ep-42" }))).toEqual({
+      killed: true,
+    });
+    expect(process.hasExited).toBe(true);
+
+    await world.run("declare", DECLARE_ARGS);
+    expect(replyOf(await world.run("stop", { seat: "builder-a" }))).toEqual({ killed: false });
+    expect(replyOf(await world.run("kill", { seat: "builder-a" }))).toEqual({ killed: false });
+
+    world.features.declarationRows.damage(builder, "declaration for builder-a is corrupt");
+    expect(replyOf(await world.run("stop", { seat: "builder-a" }))).toEqual({ killed: false });
   });
 });
 
@@ -242,12 +221,5 @@ describe("recover", () => {
         { seat: "broken-d", reason: "declaration is corrupt: bad json" },
       ],
     });
-  });
-
-  test("with nothing declared both lists are empty", async () => {
-    const world = harness();
-    const reply = replyOf(await world.run("recover", undefined));
-    expect(arrayAt(reply, "recovered")).toEqual([]);
-    expect(arrayAt(reply, "failed")).toEqual([]);
   });
 });

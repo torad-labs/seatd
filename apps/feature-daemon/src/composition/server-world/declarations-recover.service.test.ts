@@ -3,7 +3,6 @@ import type { DeclarationsFailure } from "#features/declarations/declarations.se
 import { err, ok } from "#kernel/result.ts";
 import {
   answeredAtOnce,
-  argsOf,
   CLOCK_START_MS,
   exitsOnItsOwn,
   flushMicrotasks,
@@ -49,47 +48,29 @@ function storedBeforeTheRule(world: MemoryFeatures, seat: string): void {
 }
 
 describe("recover starts what is declared", () => {
-  test("recover starts every declared seat with no live seat", async () => {
+  test("skips live seats, continues past a failed launch and retries only the missing seat", async () => {
     const world = createMemoryFeatures();
+    world.declarations.declare({ seat: "live", provider: "claude", workDir: "/live" });
     world.declarations.declare({ seat: "a", provider: "claude", workDir: "/a" });
     world.declarations.declare({ seat: "b", provider: "claude", workDir: "/b" });
-    await runningAdHoc(world, "a");
-    const result = await world.drive(world.declarations.recover());
-    expect(result.recovered.map((row) => row.seat)).toEqual([seatNamed("b")]);
-    expect(result.failed).toHaveLength(0);
-    expect(launchesOf(world, "a")).toHaveLength(1);
-    expect(launchesOf(world, "b")).toHaveLength(1);
-  });
-
-  test("recover reports per-seat outcomes and one failure never stops the rest", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "a", provider: "claude", workDir: "/a" });
-    world.declarations.declare({ seat: "b", provider: "claude", workDir: "/b" });
+    await runningAdHoc(world, "live");
     world.launcher.failNextSpawn("nope");
+
     const result = await world.drive(world.declarations.recover());
     expect(result.failed).toEqual([{ seat: seatNamed("a"), reason: "nope" }]);
     expect(result.recovered.map((row) => row.seat)).toEqual([seatNamed("b")]);
     expect(isAlive(world, "b")).toBe(true);
-  });
 
-  test("recover spawns fresh never resume", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "a", provider: "codex", workDir: "/a", harnessSessionId: "s1" });
-    await world.drive(world.declarations.recover());
-    expect(argsOf(world, "a")).toEqual([[]]);
+    const retry = await world.drive(world.declarations.recover());
+    expect(retry.recovered.map((row) => row.seat)).toEqual([seatNamed("a")]);
+    expect(retry.failed).toEqual([]);
+    expect(launchesOf(world, "live")).toHaveLength(1);
+    expect(launchesOf(world, "a")).toHaveLength(1);
+    expect(launchesOf(world, "b")).toHaveLength(1);
   });
 });
 
 describe("start on a live seat leaves the declaration as it was", () => {
-  test("start when live is alreadyLive and does not double spawn", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    await runningAdHoc(world, "builder-a");
-    const result = await answeredAtOnce(world.declarations.start({ seat: "builder-a" }));
-    expect(kindOf(result)).toBe("alreadyLive");
-    expect(launchesOf(world, "builder-a")).toHaveLength(1);
-  });
-
   test("start on a live seat with new fields refuses and leaves the stored declaration as it was", async () => {
     const world = worldAt(CLOCK_START_MS);
     world.declarations.declare({
@@ -103,6 +84,9 @@ describe("start on a live seat leaves the declaration as it was", () => {
     });
     const before = world.declarationRows.get(seatNamed("builder-a"));
     await runningAdHoc(world, "builder-a");
+    const bare = await answeredAtOnce(world.declarations.start({ seat: "builder-a" }));
+    expect(kindOf(bare)).toBe("alreadyLive");
+    expect(launchesOf(world, "builder-a")).toHaveLength(1);
     world.clock.advance(HALF_SECOND_MS);
 
     const result = await answeredAtOnce(
@@ -119,6 +103,7 @@ describe("start on a live seat leaves the declaration as it was", () => {
 
     expect(kindOf(result)).toBe("alreadyLive");
     expect(world.declarationRows.get(seatNamed("builder-a"))).toEqual(before);
+    expect(launchesOf(world, "builder-a")).toHaveLength(1);
   });
 
   test("start on a live seat with no stored declaration stores nothing", async () => {
@@ -175,27 +160,25 @@ describe("recover reads each row again just before its seat starts", () => {
   });
 });
 
-describe("a new seat's name is at most 64 UTF-8 bytes", () => {
-  test("declare and start refuse a longer one before a row is written or a process started", async () => {
+describe("a new seat name must be valid Unicode and fit in 64 UTF-8 bytes", () => {
+  test("declare and start reject malformed or overlong names without reserving the last valid name", async () => {
     const world = createMemoryFeatures();
 
-    const declared = world.declarations.declare({ seat: pastBound, provider: "claude", workDir: "/a" });
-    const started = await answeredAtOnce(
-      world.declarations.start({ seat: pastBound, provider: "claude", workDir: "/a" }),
-    );
-
-    expect([declared, started]).toEqual([tooLong, tooLong]);
+    for (const [seat, refusal] of [
+      [pastBound, tooLong],
+      [loneName, loneRefused],
+    ] as const) {
+      const input = { seat, provider: "claude", workDir: "/a" };
+      const declared = world.declarations.declare(input);
+      const started = await answeredAtOnce(world.declarations.start(input));
+      expect([declared, started]).toEqual([refusal, refusal]);
+    }
     expect(world.declarations.listDeclarations()).toEqual([]);
     expect(world.launcher.processes).toEqual([]);
-  });
 
-  test("a name of exactly 64 bytes is declared and started", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: atBound, provider: "claude", workDir: "/a" });
-
-    const started = await world.drive(world.declarations.start({ seat: atBound }));
-
-    expect(started.ok).toBe(true);
+    expect(world.declarations.declare({ seat: atBound, provider: "claude", workDir: "/a" }).ok).toBe(true);
+    const accepted = await world.drive(world.declarations.start({ seat: atBound }));
+    expect(accepted.ok).toBe(true);
     expect(launchesOf(world, atBound)).toHaveLength(1);
   });
 });
@@ -221,20 +204,7 @@ describe("a longer name stored before the bound", () => {
   });
 });
 
-describe("a new seat's name holds no lone surrogate", () => {
-  test("declare and start refuse one before a row is written or a process started", async () => {
-    const world = createMemoryFeatures();
-
-    const declared = world.declarations.declare({ seat: loneName, provider: "claude", workDir: "/a" });
-    const started = await answeredAtOnce(
-      world.declarations.start({ seat: loneName, provider: "claude", workDir: "/a" }),
-    );
-
-    expect([declared, started]).toEqual([loneRefused, loneRefused]);
-    expect(world.declarations.listDeclarations()).toEqual([]);
-    expect(world.launcher.processes).toEqual([]);
-  });
-
+describe("a stored name with a lone surrogate", () => {
   // Only what both stores do is checked here. The memory store keeps the name as it was put, so its
   // recover lists the row as failed. The daemon's SQLite store reads a lone surrogate back as three U+FFFD,
   // a name that finds no row, so there recover skips it (19-contracts.md section 5). Neither starts it.

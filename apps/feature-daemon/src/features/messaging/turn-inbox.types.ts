@@ -84,6 +84,8 @@ export interface PipeFacts {
   readonly targetGeneration?: number | undefined;
   readonly phase: "waiting" | "sending" | "inSession" | "cancelling" | "done";
   readonly isNow: boolean;
+  /** A program wrote the message. Absent: a person did, or an earlier daemon stored it. */
+  readonly isProgram?: boolean | undefined;
   readonly mark?: TranscriptMark | undefined;
   readonly write: "none" | "handed" | "written" | "unconfirmed";
   readonly cancel?: PipeCancel | undefined;

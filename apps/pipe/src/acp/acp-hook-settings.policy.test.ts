@@ -31,11 +31,8 @@ function source(origin: string, text: string | undefined, scope: SettingsScope =
   return { origin, isManaged: scope === "managed", scope, settings: jsonObjectOf(text) };
 }
 
-function commandNames(
-  table: ReturnType<typeof hookTableOf>,
-  event: "SessionStart" | "Stop" | "UserPromptSubmit",
-): readonly string[] {
-  return commandsFor(table, { event }).map((hook) => hook.command);
+function stopCommands(...sources: SettingsSource[]): readonly string[] {
+  return commandsFor(mergeHookSources(sources), { event: "Stop" }).map((hook) => hook.command);
 }
 
 test("a settings file's command hooks are read per event with their matcher and timeout; other hook kinds are left out", () => {
@@ -61,90 +58,26 @@ test("a settings file's command hooks are read per event with their matcher and 
   expect(hookTableOf(jsonObjectOf('{"hooks": "nope"}'))).toEqual({});
 });
 
-test("sources merge in order, each event's groups appended, so an extra-settings overlay adds to the user's hooks", () => {
-  const extra = `{"hooks": {
-    "SessionStart": [{"hooks": [{"type": "command", "command": "splice peer attach --hook"}]}],
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "login"}]}]
-  }}`;
-  const merged = mergeHookSources([
-    source("user", onEvent("SessionStart", "user-start")),
-    source("missing", undefined),
-    source("extra", extra),
-  ]);
-  expect(commandNames(merged, "SessionStart")).toEqual(["user-start", "splice peer attach --hook"]);
-  expect(commandNames(merged, "UserPromptSubmit")).toEqual(["login"]);
-});
-
-test("lower-authority disableAllHooks never silences higher tiers", () => {
+test("disableAllHooks silences only its tier and below, up to managed-only and managed shutdown", () => {
   const managed = source("managed", onEvent("Stop", "managed"), "managed");
   const extra = source("extra", onEvent("Stop", "extra"), "extra");
   const user = source("user", onEvent("Stop", "user"), "user");
   const local = source("local", onEvent("Stop", "local"), "local");
   const project = source("project", onEvent("Stop", "project"), "project");
-
-  expect(
-    commandNames(
-      mergeHookSources([
-        managed,
-        extra,
-        user,
-        local,
-        source("project", '{"disableAllHooks": true}', "project"),
-      ]),
-      "Stop",
-    ),
-  ).toEqual(["managed", "extra", "user", "local"]);
-  expect(
-    commandNames(
-      mergeHookSources([
-        managed,
-        extra,
-        user,
-        project,
-        source("local", '{"disableAllHooks": true}', "local"),
-      ]),
-      "Stop",
-    ),
-  ).toEqual(["managed", "extra", "user"]);
-  expect(
-    commandNames(
-      mergeHookSources([
-        managed,
-        extra,
-        user,
-        local,
-        project,
-        source("user", '{"disableAllHooks": true}', "user"),
-      ]),
-      "Stop",
-    ),
-  ).toEqual(["managed", "extra"]);
-});
-
-test("managed policy always wins over lower-tier disableAllHooks", () => {
+  const disable = (scope: SettingsScope): SettingsSource => source(scope, '{"disableAllHooks": true}', scope);
   const managedOnly = source(
     "managed",
     onEvent("Stop", "managed", '"allowManagedHooksOnly": true, '),
     "managed",
   );
-  const extra = source("extra", onEvent("Stop", "extra"), "extra");
-  const user = source("user", onEvent("Stop", "user"), "user");
 
-  expect(
-    commandNames(
-      mergeHookSources([
-        managedOnly,
-        extra,
-        user,
-        source("project", '{"disableAllHooks": true}', "project"),
-        source("user", '{"disableAllHooks": true}', "user"),
-      ]),
-      "Stop",
-    ),
-  ).toEqual(["managed"]);
-  expect(mergeHookSources([source("managed", '{"disableAllHooks": true}', "managed"), extra, user])).toEqual(
-    {},
+  expect(stopCommands(managed, extra, source("missing", undefined), user, local, disable("project"))).toEqual(
+    ["managed", "extra", "user", "local"],
   );
+  expect(stopCommands(managed, extra, user, project, disable("local"))).toEqual(["managed", "extra", "user"]);
+  expect(stopCommands(managed, extra, user, local, project, disable("user"))).toEqual(["managed", "extra"]);
+  expect(stopCommands(managedOnly, extra, user, disable("project"), disable("user"))).toEqual(["managed"]);
+  expect(mergeHookSources([disable("managed"), extra, user])).toEqual({});
 });
 
 test("a tool matcher is a whole-name pattern; absent, empty and * take every tool, and unsafe or bad patterns only match literally", () => {

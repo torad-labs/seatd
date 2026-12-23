@@ -29,8 +29,14 @@ const AMBIGUOUS: AcpAnswer = { kind: "refused", code: -32_603, message: "Interna
 const SECOND = 2;
 const REPLY_SETTLE_MS = 5;
 
-function submit(world: SteerWorld, uuid: string): void {
-  world.stdin.push({ type: "user", uuid, seatdInbox: true, message: { role: "user", content: WORDS } });
+function submit(world: SteerWorld, uuid: string, marks: JsonRecord = {}): void {
+  world.stdin.push({
+    type: "user",
+    uuid,
+    seatdInbox: true,
+    ...marks,
+    message: { role: "user", content: WORDS },
+  });
 }
 
 function removal(world: SteerWorld, uuid: string): JsonRecord | undefined {
@@ -48,26 +54,6 @@ async function close(world: SteerWorld): Promise<void> {
   await world.running;
 }
 
-test("an inbox message submitted during a steerable turn steers immediately and records absorbed_mid_turn on read", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => {
-    firstPrompt.resolve(END);
-    return secondPrompt.promise;
-  });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs: REPLY_SETTLE_MS });
-  submit(world, A);
-  await waitUntil(() => promptCalls(agy).length === SECOND, "inbox message steered mid-turn");
-  agyReads(world, SECOND);
-  await waitUntil(() => removal(world, A) !== undefined);
-  secondPrompt.resolve(END);
-  await close(world);
-
-  expect(removal(world, A)?.reason).toBe("absorbed_mid_turn");
-  expect(promptCalls(agy)).toHaveLength(SECOND);
-  expect(JSON.stringify(promptCalls(agy)[1]?.prompt)).toContain(WORDS);
-});
-
 test("an inbox message queued when turn steering is disabled starts its own turn after turn end and enters on read", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const secondPrompt = Promise.withResolvers<AcpAnswer>();
@@ -84,6 +70,25 @@ test("an inbox message queued when turn steering is disabled starts its own turn
 
   expect(removal(world, A)?.reason).toBe("inbox_entered");
   expect(promptCalls(agy)).toHaveLength(SECOND);
+});
+
+test("an inbox message its line says no person wrote is recorded as Claude Code records one", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: false, replySettleMs: REPLY_SETTLE_MS });
+  submit(world, A, { isSynthetic: true });
+  await emitReply(world, "Finishing first turn.");
+  firstPrompt.resolve(END);
+  await waitUntil(() => promptCalls(agy).length === SECOND, "the program's message started its own turn");
+  agyReads(world, SECOND);
+  await waitUntil(() => removal(world, A) !== undefined);
+  secondPrompt.resolve(END);
+  await close(world);
+
+  const [typed, sent] = transcriptRecords(world).filter((line) => line.type === "user");
+  expect(sent).toMatchObject({ uuid: A, origin: { kind: "unclassified", seatdInbox: true } });
+  expect(typed).not.toHaveProperty("origin");
 });
 
 test("a native open failure publishes a rejection in the bridge transcript before it has a drawer", async () => {

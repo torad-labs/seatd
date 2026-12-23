@@ -35,13 +35,27 @@ async function terminalCommand(
   return { code, replies: lines.map((line: string): unknown => JSON.parse(line)), errors };
 }
 
-// Terminal owners must be usable through the CLI without duplicating their protocol or exposing seat tokens.
-test("spawn and respawn accept literal JSON arguments and options while keeping tokens private", async () => {
-  const recording = createRecording();
-  const daemon = await cleanups.startDaemon({
-    launcher: recordingLauncher(recording, { scriptFor: scriptOf([]) }),
+async function expectNoSpawnTarget(root: string, seat: string): Promise<void> {
+  for (const input of ["{", "[]", "null"]) {
+    const run = await terminalCommand(root, { command: "spawn", input });
+    expect(run.code).toBe(EXIT_CODE.usage);
+    expect(run.replies).toEqual([
+      { ok: false, command: "spawn", error: "USAGE", reason: "standard input must contain a JSON object" },
+    ]);
+  }
+  const refused = await terminalCommand(root, {
+    command: "respawn",
+    input: JSON.stringify({ seat }),
   });
-  const spawn = await terminalCommand(daemon.home.rootDir, {
+  expect(refused.code).toBe(EXIT_CODE.unknown);
+  expect(refused.replies).toEqual([
+    { ok: false, command: "respawn", error: "UNKNOWN_SEAT", reason: expect.stringContaining(seat) },
+  ]);
+}
+
+// Terminal owners must be usable through the CLI without duplicating their protocol or exposing seat tokens.
+function launchWithLog(root: string): ReturnType<typeof terminalCommand> {
+  return terminalCommand(root, {
     command: "spawn",
     input: JSON.stringify({
       seat: "terminal-cli",
@@ -55,6 +69,18 @@ test("spawn and respawn accept literal JSON arguments and options while keeping 
       remainOnExit: true,
     }),
   });
+}
+
+test("malformed spawns leave no respawn target; a valid launch preserves literal argv and its chosen log sink", async () => {
+  const recording = createRecording();
+  const text = "exact output\r\n";
+  const daemon = await cleanups.startDaemon({
+    launcher: recordingLauncher(recording, { scriptFor: scriptOf([text]) }),
+  });
+  const root = daemon.home.rootDir;
+  await expectNoSpawnTarget(root, "terminal-cli");
+
+  const spawn = await launchWithLog(root);
   expect(spawn.code).toBe(EXIT_CODE.ok);
   expect(spawn.replies).toEqual([
     {
@@ -67,7 +93,25 @@ test("spawn and respawn accept literal JSON arguments and options while keeping 
   expect(launched.args).toEqual(["a; b", "$(literal)", "--name", "terminal-cli"]);
   expect(launched.env.KEEP).toBe("kept");
   expect(launched.env.OMIT).toBeUndefined();
-  const respawn = await terminalCommand(daemon.home.rootDir, {
+  // Beside the root, never in it: the daemon writes no seat output into its own folder.
+  const path = `${daemon.home.dir}/cli-output.log`;
+  const logged = await terminalCommand(root, {
+    command: "logOutput",
+    input: JSON.stringify({ seat: "terminal-cli", path }),
+  });
+  expect(logged.replies).toEqual([
+    { ok: true, command: "logOutput", result: { seat: "terminal-cli", outputLog: path } },
+  ]);
+  expect((await daemon.host.write({ seat: "terminal-cli", bytes: "next\n" })).ok).toBe(true);
+  expect(await Bun.file(path).text()).toBe(text);
+  const stopped = await terminalCommand(root, {
+    command: "logOutput",
+    input: JSON.stringify({ seat: "terminal-cli" }),
+  });
+  expect(stopped.replies).toEqual([
+    { ok: true, command: "logOutput", result: { seat: "terminal-cli", outputLog: null } },
+  ]);
+  const respawn = await terminalCommand(root, {
     command: "respawn",
     input: JSON.stringify({ seat: "terminal-cli", argv: ["claude", "replacement; literal"] }),
   });
@@ -79,43 +123,10 @@ test("spawn and respawn accept literal JSON arguments and options while keeping 
       result: { seat: "terminal-cli", pid: expect.any(Number), episode: expect.stringMatching(SEAT_EPISODE) },
     },
   ]);
-  expect(lastSpecOf(recording, "terminal-cli").args).toEqual([
-    "replacement; literal",
-    "--name",
-    "terminal-cli",
-  ]);
-});
-
-test("logOutput controls the real output sink through CLI calls", async () => {
-  const recording = createRecording();
-  const text = "exact output\r\n";
-  const daemon = await cleanups.startDaemon({
-    launcher: recordingLauncher(recording, { scriptFor: scriptOf([text]) }),
-  });
-  const root = daemon.home.rootDir;
-  const spawned = await terminalCommand(root, {
-    command: "spawn",
-    input: JSON.stringify({ seat: "logged-cli", provider: "claude" }),
-  });
-  expect(spawned.code).toBe(EXIT_CODE.ok);
-  // Beside the root, never in it: the daemon writes no seat output into its own folder.
-  const path = `${daemon.home.dir}/cli-output.log`;
-  const logged = await terminalCommand(root, {
-    command: "logOutput",
-    input: JSON.stringify({ seat: "logged-cli", path }),
-  });
-  expect(logged.replies).toEqual([
-    { ok: true, command: "logOutput", result: { seat: "logged-cli", outputLog: path } },
-  ]);
-  await daemon.host.write({ seat: "logged-cli", bytes: "next\n" });
+  const replacement = lastSpecOf(recording, "terminal-cli");
+  expect(replacement.args).toEqual(["replacement; literal", "--name", "terminal-cli"]);
+  expect((await daemon.host.write({ seat: "terminal-cli", bytes: "new\n" })).ok).toBe(true);
   expect(await Bun.file(path).text()).toBe(text);
-  const stopped = await terminalCommand(root, {
-    command: "logOutput",
-    input: JSON.stringify({ seat: "logged-cli" }),
-  });
-  expect(stopped.replies).toEqual([
-    { ok: true, command: "logOutput", result: { seat: "logged-cli", outputLog: null } },
-  ]);
 });
 
 test("channels retain an early signal through separate CLI connections", async () => {
@@ -134,19 +145,4 @@ test("channels retain an early signal through separate CLI connections", async (
   expect(waited.replies).toEqual([
     { ok: true, command: "waitFor", result: { channel: "ready", signaled: true } },
   ]);
-});
-
-test("malformed JSON and daemon refusals stay failures rather than successful empty results", async () => {
-  const daemon = await cleanups.startDaemon();
-  for (const input of ["{", "[]", "null"]) {
-    const run = await terminalCommand(daemon.home.rootDir, { command: "spawn", input });
-    expect(run.code).toBe(EXIT_CODE.usage);
-    expect(run.replies).toEqual([expect.objectContaining({ ok: false, error: "USAGE" })]);
-  }
-  const refused = await terminalCommand(daemon.home.rootDir, {
-    command: "respawn",
-    input: JSON.stringify({ seat: "absent" }),
-  });
-  expect(refused.code).toBe(EXIT_CODE.unknown);
-  expect(refused.replies).toEqual([expect.objectContaining({ ok: false, error: "UNKNOWN_SEAT" })]);
 });

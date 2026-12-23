@@ -1,14 +1,10 @@
-import type {
-  Contributor,
-  InputStatus,
-  InteractionEvidence,
-  InteractionObserver,
-  TurnOutcome,
-} from "./acp-interaction.types.ts";
+import type { Contributor, InputStatus, InteractionEvidence, TurnOutcome } from "./acp-interaction.types.ts";
+import type { InteractionObserver } from "./acp-interaction-work.types.ts";
+import type { TrackedTaskKind } from "./acp-task.types.ts";
 
 /*
  * What the interaction trace holds while it runs (`acp-interaction.service.ts`): only what is open. An ended turn, a
- * settled input, a closed prompt and a retired connection are let go of.
+ * settled input, a closed prompt or call, an ended task and a retired connection are let go of.
  */
 
 interface OpenTurn {
@@ -31,6 +27,8 @@ interface BoundGeneration {
   turn: OpenTurn | undefined;
   /** Inputs given to this connection before the turn they open or join began. */
   readonly waiting: string[];
+  /** The connection was let go of while an input's turn was open on it, and the bridge has not said how that ended. */
+  isReleased: boolean;
 }
 
 interface OpenInput {
@@ -46,6 +44,18 @@ interface OpenPrompt {
   readonly turn: string | undefined;
 }
 
+/** What is open of one turn of a connection: a call it made, or for one that ended, what it used. */
+interface OfTurn {
+  readonly generation: number;
+  readonly turn: string;
+}
+
+interface OpenTask {
+  /** The connection that last listed it. */
+  readonly generation: number;
+  readonly work: TrackedTaskKind;
+}
+
 interface TraceState {
   readonly source: string;
   readonly observe: InteractionObserver | undefined;
@@ -56,6 +66,10 @@ interface TraceState {
   readonly bound: Map<object, BoundGeneration>;
   readonly inputs: Map<string, OpenInput>;
   readonly prompts: Map<string, OpenPrompt>;
+  readonly calls: Map<string, OfTurn & { isCompacted?: true }>;
+  readonly tasks: Map<string, OpenTask>;
+  /** The turn last ended on each connection, until what it used is told. The connection may be gone by then. */
+  readonly ended: WeakMap<object, OfTurn>;
 }
 
 /** What one turn's end says: whose it is, and how it ended. */
@@ -68,4 +82,4 @@ interface TurnEnding {
   readonly isOpenerRefused?: boolean | undefined;
 }
 
-export type { BoundGeneration, OpenInput, OpenPrompt, OpenTurn, TraceState, TurnEnding };
+export type { BoundGeneration, OfTurn, OpenInput, OpenPrompt, OpenTask, OpenTurn, TraceState, TurnEnding };

@@ -12,25 +12,13 @@ const OUTSIDE: CgroupPath = { ok: false, error: "the leader is outside its autho
 const UNAVAILABLE: CgroupPath = { ok: false, error: "unified scope membership is unavailable" };
 
 describe("the cgroup path of a leader's scope", () => {
-  test("is the unified line up to the scope's own segment, below a nested cgroup the leader moved into", () => {
-    expect(scopeCgroupPathOf(`0::${SLICE}/${SCOPE}/inner\n`, SCOPE)).toEqual({
+  test("only the unique unified scope prefix counts, never a descendant, sibling or climb", () => {
+    const scope = `${SLICE}/${SCOPE}`;
+    expect(scopeCgroupPathOf(`1:name=systemd:/x\n0::${scope}/child\n`, SCOPE)).toEqual({
       ok: true,
-      value: `${SLICE}/${SCOPE}`,
+      value: scope,
     });
-  });
-
-  test("reads the unified line among the legacy hierarchies' lines", () => {
-    expect(scopeCgroupPathOf(`12:pids:/x\n0::${SLICE}/${SCOPE}\n`, SCOPE)).toEqual({
-      ok: true,
-      value: `${SLICE}/${SCOPE}`,
-    });
-  });
-
-  test("is refused for a leader outside the scope, as a pid another process took would be", () => {
-    expect(scopeCgroupPathOf(`0::${SLICE}/seatd-spawn-other-0001.scope\n`, SCOPE)).toEqual(OUTSIDE);
-  });
-
-  test("is refused for a line naming the scope twice, one climbing with .., or none at all", () => {
+    expect(scopeCgroupPathOf(`0::${scope}-sibling\n`, SCOPE)).toEqual(OUTSIDE);
     expect(scopeCgroupPathOf(`0::${SLICE}/${SCOPE}/${SCOPE}\n`, SCOPE)).toEqual(OUTSIDE);
     expect(scopeCgroupPathOf(`0::${SLICE}/../${SCOPE}\n`, SCOPE)).toEqual(UNAVAILABLE);
     expect(scopeCgroupPathOf("1:name=systemd:/x\n", SCOPE)).toEqual(UNAVAILABLE);

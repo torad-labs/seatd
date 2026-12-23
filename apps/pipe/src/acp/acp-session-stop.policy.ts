@@ -11,7 +11,7 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
  *   whose end was seen or told, and never of a stop that was only asked for.
  * - an error leaves the row running behind one fixed notice; the words below reach the log and other clients only.
  * - `error_code: "unsupported_request"` is for a refusal that pressing Stop again cannot change: a schedule `agy`
- *   keeps and offers no cancel for, a command whose processes the host would not let seatd-pipe tell apart, one
+ *   keeps and offers no cancel for, a workflow run, a command whose processes the host would not let seatd-pipe tell apart, one
  *   whose launch another build recorded, and one another session of seatd-pipe holds.
  *   A refusal that a later Stop may not meet (the command had not exited yet, the subagent's conversation was not
  *   known yet, two commands claimed the task) carries no code, so no client learns from it that Stop is not offered.
@@ -44,7 +44,7 @@ type StopVerdict =
     }
   | { readonly owner: "subagent"; readonly outcome: SubagentStop }
   | { readonly owner: "owned_schedule"; readonly outcome: "stopped" }
-  | { readonly owner: "native_schedule"; readonly outcome: "uncancellable" }
+  | { readonly owner: "native_schedule" | "workflow"; readonly outcome: "uncancellable" }
   | { readonly owner: "none"; readonly outcome: "not_found" | "malformed" | "held_elsewhere" | "unread" };
 
 type StopReplyKind = "ok" | "error" | "unsupported_request";
@@ -105,6 +105,14 @@ function isPermanent(verdict: StopVerdict): boolean {
   );
 }
 
+/** Why nothing was stopped where `agy` offers no way to stop that one thing. */
+function uncancellableOf(owner: "native_schedule" | "workflow", named: string): string {
+  if (owner === "workflow") {
+    return `stop_task: agy cannot stop workflow run ${named} on its own; interrupt the turn or ask Gemini to stop it`;
+  }
+  return `stop_task: Ask Gemini to stop schedule ${named}; Seatd has no direct cancel for this agy schedule.`;
+}
+
 /**
  * What an unmade or unfinished stop says, and nothing for a task that has ended; `named` is the task, or the row
  * Desktop named when there is no task.
@@ -130,8 +138,8 @@ function refusalOf(verdict: StopVerdict, named: string): string | undefined {
   if (verdict.owner === "owned_schedule") {
     return undefined;
   }
-  if (verdict.owner === "native_schedule") {
-    return `stop_task: Ask Gemini to stop schedule ${named}; Seatd has no direct cancel for this agy schedule.`;
+  if (verdict.outcome === "uncancellable") {
+    return uncancellableOf(verdict.owner, named);
   }
   if (verdict.outcome === "malformed") {
     return "stop_task: task_id must be a string";

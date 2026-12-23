@@ -101,31 +101,47 @@ const causeMessageOf = (error: Error): string => {
 };
 
 describe("opening the screen engine library", () => {
-  test("a missing library names the path and dlopen's reason, and keeps the cause", () => {
-    const missing = Bun.fileURLToPath(
-      new URL("../native/target/release/no-such-library.so", import.meta.url),
-    );
-    const error = openingFailureOf(missing);
-    expect(error.cause).toBeInstanceOf(Error);
-    expect(error.message).toContain(missing);
-    expect(error.message).toContain(causeMessageOf(error));
-    expect(error.message).toMatch(missingAt(missing));
-  });
+  test("opening the same path distinguishes a missing file from a broken install and keeps each cause", async () => {
+    const { configured } = lay();
+    const missing = openingFailureOf(configured);
+    expect(missing.cause).toBeInstanceOf(Error);
+    expect(missing.message).toContain(configured);
+    expect(missing.message).toContain(causeMessageOf(missing));
+    expect(missing.message).toMatch(missingAt(configured));
 
-  test("a file that is present but no library is reported as a load failure, not as missing", () => {
-    const packageManifest = Bun.fileURLToPath(new URL("../package.json", import.meta.url));
-    const error = openingFailureOf(packageManifest);
-    expect(error.message).toContain(`library at ${packageManifest} could not be loaded`);
-    expect(error.message).toContain(causeMessageOf(error));
-    expect(error.message).not.toMatch(missingAt(packageManifest));
+    await Bun.write(configured, Bun.file(new URL("../package.json", import.meta.url)));
+    const broken = openingFailureOf(configured);
+    expect(broken.message).toContain(`library at ${configured} could not be loaded`);
+    expect(broken.message).toContain(causeMessageOf(broken));
+    expect(broken.message).not.toMatch(missingAt(configured));
   });
 });
 
 describe("looking for the screen engine library by a configured path", () => {
-  test("a configured path is the only place looked, in a compiled install and in source execution", async () => {
+  test("a configured path overrides either installation, and a missing override never falls back", async () => {
     const places = lay();
-    await Promise.all([places.configured, places.beside, places.sourceTree].map(copyLibraryTo));
+    const source = fromSource(places);
+    const missing = failureOf(source);
+    expect(missing.message).toContain(places.sourceTree);
+    expect(missing.message).toContain("The only place looked: in the source tree's build output");
+    expect(missing.message).toMatch(missingAt(places.sourceTree));
+    await Promise.all([places.beside, places.sourceTree].map(copyLibraryTo));
 
+    expect(findScreenLibrary(compiled(places))).toBe(places.beside);
+    expect(findScreenLibrary(fromSource(places))).toBe(places.sourceTree);
+    for (const home of [compiled(places).home, source.home]) {
+      const empty = failureOf({ configuredPath: "", home });
+      expect(empty.message).toContain("The only place looked: the configured path");
+      const error = failureOf({ configuredPath: places.configured, home });
+      expect(error.message, home.kind).toContain(places.configured);
+      expect(error.message).toMatch(missingAt(places.configured));
+      expect(error.message).toContain("The only place looked: the configured path");
+      expect(error.message).not.toContain(places.beside);
+      expect(error.message).not.toContain(places.sourceTree);
+    }
+
+    // Retrying the same lookup after installation must open the configured path, not a cached default.
+    await copyLibraryTo(places.configured);
     expect(findScreenLibrary({ ...compiled(places), configuredPath: places.configured })).toBe(
       places.configured,
     );
@@ -133,41 +149,10 @@ describe("looking for the screen engine library by a configured path", () => {
       places.configured,
     );
   });
-
-  test("a mistyped configured path is an error, never answered by another library", async () => {
-    const places = lay();
-    await Promise.all([places.beside, places.sourceTree].map(copyLibraryTo));
-
-    for (const home of [compiled(places).home, fromSource(places).home]) {
-      const error = failureOf({ configuredPath: places.configured, home });
-      expect(error.message).toContain(places.configured);
-      expect(error.message).toMatch(missingAt(places.configured));
-      expect(error.message).toContain("The only place looked: the configured path");
-      expect(error.message).not.toContain(places.beside);
-      expect(error.message).not.toContain(places.sourceTree);
-    }
-  });
-
-  test("an empty configured path is a configured path, not an absent one, even after a lookup without it succeeded", async () => {
-    const places = lay();
-    await copyLibraryTo(places.sourceTree);
-    expect(findScreenLibrary(fromSource(places))).toBe(places.sourceTree);
-
-    const error = failureOf({ ...fromSource(places), configuredPath: "" });
-
-    expect(error.message).toContain("The only place looked: the configured path");
-  });
 });
 
 describe("looking for the screen engine library in a compiled install", () => {
-  test("a compiled install opens the library beside its executable", async () => {
-    const places = lay();
-    await copyLibraryTo(places.beside);
-
-    expect(findScreenLibrary(compiled(places))).toBe(places.beside);
-  });
-
-  test("a compiled install with no library beside it fails naming that place and no other", () => {
+  test("a compiled install only looks beside its executable, before and after a broken install", async () => {
     const places = lay();
 
     const error = failureOf(compiled(places));
@@ -177,35 +162,12 @@ describe("looking for the screen engine library in a compiled install", () => {
     expect(error.message).toMatch(missingAt(places.beside));
     expect(error.message).not.toContain("$bunfs");
     expect(error.cause).toBeInstanceOf(Error);
-  });
-
-  test("a library beside a compiled executable that is no library is a load failure, not a missing file", async () => {
-    const places = lay();
     await Bun.write(places.beside, "not a shared object\n");
-
-    const error = failureOf(compiled(places));
-
-    expect(error.message).toContain(`library at ${places.beside} could not be loaded`);
-    expect(error.message).not.toMatch(missingAt(places.beside));
-  });
-});
-
-describe("looking for the screen engine library in source execution", () => {
-  test("source execution opens the source tree's library", async () => {
-    const places = lay();
-    await copyLibraryTo(places.sourceTree);
-
-    expect(findScreenLibrary(fromSource(places))).toBe(places.sourceTree);
-  });
-
-  test("source execution with no library in the source tree fails naming that place and no other", () => {
-    const places = lay();
-
-    const error = failureOf(fromSource(places));
-
-    expect(error.message).toContain(places.sourceTree);
-    expect(error.message).toContain("The only place looked: in the source tree's build output");
-    expect(error.message).toMatch(missingAt(places.sourceTree));
+    const broken = failureOf(compiled(places));
+    expect(broken.message).toContain(`library at ${places.beside} could not be loaded`);
+    expect(broken.message).not.toMatch(missingAt(places.beside));
+    await copyLibraryTo(places.beside);
+    expect(findScreenLibrary(compiled(places))).toBe(places.beside);
   });
 });
 

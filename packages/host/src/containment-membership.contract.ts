@@ -41,30 +41,21 @@ async function inWorld(
 }
 
 function memberTests(makeWorld: () => ContainmentWorld): void {
-  test("lists a leader and its child, sorted, with the same mark on a second read", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
-      const first = known(world.membership.members(made, roomy()));
-      const second = known(world.membership.members(made, roomy()));
-      expect(first.pids).toEqual([made.leader, made.child].sort((left, right) => left - right));
-      expect(second.mark).toBe(first.mark);
-    }));
-
-  test("lists no process started outside it, and proves that one outside", () =>
+  test("a sorted snapshot admits only its members and rejects the outsider as leader", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
       const outsider = await world.outsider();
-      expect(known(world.membership.members(made, roomy())).pids).not.toContain(outsider);
-      expect(world.membership.membership(made, outsider)).toBe("outside");
-    }));
-
-  test("proves its leader and its child inside", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
+      const first = known(world.membership.members(made, roomy()));
+      expect(first.pids).toEqual([made.leader, made.child].sort((left, right) => left - right));
       expect(world.membership.membership(made, made.leader)).toBe("inside");
       expect(world.membership.membership(made, made.child)).toBe("inside");
+      expect(world.membership.membership(made, outsider)).toBe("outside");
+      expect(["unknown", "outside"]).toContain(world.membership.membership(made, world.absentPid()));
+      const read = world.membership.members({ id: made.id, leader: outsider }, roomy());
+      expect(read.kind).toBe("unreadable");
+      expect(read.kind === "unreadable" && read.reason.length > 0).toBe(true);
+      expect(known(world.membership.members(made, roomy()))).toEqual(first);
     }));
-
   test("asked of a process outside it as if it were its leader, never places it inside or on its way in", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
@@ -77,47 +68,20 @@ function memberTests(makeWorld: () => ContainmentWorld): void {
       }
       expect(answers).toContain(world.membership.membership({ id: made.id, leader: outsider }, outsider));
     }));
-
-  test("asked with a leader that is not in it, is unreadable with a reason", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
-      const outsider = await world.outsider();
-      const read = world.membership.members({ id: made.id, leader: outsider }, roomy());
-      expect(read.kind).toBe("unreadable");
-      expect(read.kind === "unreadable" && read.reason.length > 0).toBe(true);
-    }));
 }
 
 function budgetTests(makeWorld: () => ContainmentWorld): void {
-  test("with a budget below its members is unreadable, saying so, never a short list", () =>
+  test("a failed budget leaves the snapshot intact; only recreating the scope changes its mark", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
-      const read = world.membership.members(made, { processes: 1 });
-      expect(read.kind === "unreadable" && read.reason).toContain("more than its budget can read");
-    }));
-}
-
-function lifeTests(makeWorld: () => ContainmentWorld): void {
-  test("ended and made again under the same id, has another mark", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const first = await world.contain();
-      const before = known(world.membership.members(first, roomy())).mark;
-      await first.end();
-      const again = await world.contain(first.id);
-      expect(known(world.membership.members(again, roomy())).mark).not.toBe(before);
-    }));
-
-  test("proves its leader outside once the containment ended, so a leader that left is never read as a guess", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
+      const before = known(world.membership.members(made, roomy()));
+      const limited = world.membership.members(made, { processes: 1 });
+      expect(limited.kind === "unreadable" && limited.reason).toContain("more than its budget can read");
+      expect(known(world.membership.members(made, roomy()))).toEqual(before);
       await made.end();
       expect(world.membership.membership(made, made.leader)).toBe("outside");
-    }));
-
-  test("for a pid no process has, is unknown or outside and never throws", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
-      expect(["unknown", "outside"]).toContain(world.membership.membership(made, world.absentPid()));
+      const again = await world.contain(made.id);
+      expect(known(world.membership.members(again, roomy())).mark).not.toBe(before.mark);
     }));
 }
 
@@ -283,7 +247,6 @@ export function containmentMembershipContract(name: string, makeWorld: () => Con
   describe(`ContainmentMembership: ${name}`, () => {
     memberTests(makeWorld);
     budgetTests(makeWorld);
-    lifeTests(makeWorld);
     launchTests(makeWorld);
     strayTests(makeWorld);
   });

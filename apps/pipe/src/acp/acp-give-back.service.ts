@@ -40,7 +40,10 @@ function holderOf(state: AcpSessionState, live: LiveSession): LiveSession["conne
  */
 function recipientOf(state: AcpSessionState, turn: GiveBackTurn): LiveSession["connection"] | undefined {
   const current = state.live?.connection;
-  if (turn.answer.kind === "ended" && current === turn.live.connection) {
+  if (
+    current === state.pendingDeadConnection ||
+    (turn.answer.kind === "ended" && current === turn.live.connection)
+  ) {
     return undefined;
   }
   return current;

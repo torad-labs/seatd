@@ -56,23 +56,21 @@ async function wrote(peer: Peer, seat: SeatName, bytes: string): Promise<void> {
 }
 
 describe("attach write attribution", () => {
-  test("a human write is attributed with its mint and decoded byte count", async () => {
+  test("only the first human write is attributed to the episode with its mint and decoded byte count", async () => {
     const world = await startedWorld();
-    const { seat, process, episode } = await liveSeat(world, "builder-a", { episodeLabel: "episode-one" });
-    const { peer, mintId } = await humanPeer(world, seat);
-    await wrote(peer, seat, "ls\n");
-    expect(attachWrites(world)).toEqual([{ seat, episode, principalMintId: mintId, byteCount: 3 }]);
-    expect(typedInto(process)).toBe("ls\n");
-    await world.server.close();
-  });
-
-  test("host and seat writes are not attributed", async () => {
-    const world = await startedWorld();
-    const { seat, process, token } = await liveSeat(world, "builder-a", { episodeLabel: "episode-one" });
+    const { seat, process, token, episode } = await liveSeat(world, "builder-a", {
+      episodeLabel: "episode-one",
+    });
     await wrote(await hostPeer(world), seat, "ls\n");
     await wrote(await tokenPeer(world, token), seat, "pwd\n");
     expect(attachWrites(world)).toEqual([]);
     expect(typedInto(process)).toBe("ls\npwd\n");
+
+    const { peer, mintId } = await humanPeer(world, seat);
+    await wrote(peer, seat, "ls\n");
+    await wrote(peer, seat, "pwd\n");
+    expect(attachWrites(world)).toEqual([{ seat, episode, principalMintId: mintId, byteCount: 3 }]);
+    expect(typedInto(process)).toBe("ls\npwd\nls\npwd\n");
     await world.server.close();
   });
 
@@ -97,22 +95,12 @@ describe("attach write attribution across failures and connections", () => {
     await untilUnread(peer, 1);
     expect(errorOf(onlyResponse(peer.messages())).error).toBe("SPAWN_FAILED");
     expect(typedInto(process)).toBe("");
+    expect(attachWrites(world)).toEqual([]);
     // The journal came back: the retry is journaled, since the failed append left no marker.
     world.features.journal.isRefusingAppends = false;
     await wrote(peer, seat, "ls\n");
     expect(attachWrites(world)).toHaveLength(1);
     expect(typedInto(process)).toBe("ls\n");
-    await world.server.close();
-  });
-
-  test("a second write in the same episode adds no row", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "builder-a", { episodeLabel: "episode-one" });
-    const { peer } = await humanPeer(world, seat);
-    await wrote(peer, seat, "ls\n");
-    await wrote(peer, seat, "pwd\n");
-    expect(attachWrites(world)).toHaveLength(1);
-    expect(typedInto(process)).toBe("ls\npwd\n");
     await world.server.close();
   });
 

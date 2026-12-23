@@ -1,4 +1,5 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -18,7 +19,7 @@ import type {
   PipeReport,
 } from "./seat-pipe-launch.port.ts";
 import { isLeaderThere, type PipeLeader } from "./seat-pipe-leader.service.ts";
-import { type PipeProfileLookups, planOf } from "./seat-pipe-plan.service.ts";
+import { type PipeProfileLookups, planOf, switchesOf } from "./seat-pipe-plan.service.ts";
 import { startPipeProcess } from "./seat-pipe-process.service.ts";
 import {
   type PipeState,
@@ -39,6 +40,7 @@ const PIPE_LIVENESS_POLL_MS = 2000;
 const PIPE_SCOPE_GRACE_MS = 30_000;
 
 interface PipeLaunchesDeps extends PipeProfileLookups {
+  readonly pipeGeneration: string;
   /** The episode the seat's process began in, which its registrations again continue; undefined before one opens. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
   readonly clock: Clock;
@@ -51,6 +53,7 @@ interface PipeLaunchesDeps extends PipeProfileLookups {
 }
 
 interface PipeLaunches {
+  switchesOf(executable: AbsolutePath): NonNullable<PipePlan["modelSwitches"]>;
   launch(): PipeLaunch;
   adopt(registration: PipeRegistration): Promise<Result<PipeLaunch, string>>;
   /** Whether this daemon runs the seat's process in the scope and under the token `adoption` names: no launch. */
@@ -256,6 +259,7 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
 function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   const pipes: Pipes = { deps, waiting: new Map(), running: new Map() };
   const inputs = createPipeInputs({
+    generation: deps.pipeGeneration,
     clock: deps.clock,
     runningOf: (seat: SeatName) => {
       const running = pipes.running.get(seat);
@@ -274,6 +278,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     cleared: inputs.clearedReplacing,
   };
   return {
+    switchesOf: (executable: AbsolutePath) => switchesOf(pipes.deps, executable),
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),
     holds: (adoption: PipeAdoption) => heldFor(pipes, adoption) !== undefined,

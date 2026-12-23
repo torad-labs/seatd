@@ -55,95 +55,28 @@ async function scene(): Promise<{
   };
 }
 
-test("creates the socket parent owner-only (0700)", async () => {
-  const world = await scene();
-  const inbox = await world.open();
-  expect(inbox).toBeDefined();
-  try {
-    expect((await Bun.file(`${world.root}/cc-socks`).stat()).mode % MODE_RANGE).toBe(OWNER_DIR_MODE);
-  } finally {
-    await inbox?.close();
-  }
-});
-
-test("seals the bound socket owner-only (0600)", async () => {
-  const world = await scene();
-  const inbox = await world.open();
-  expect(inbox).toBeDefined();
-  try {
-    expect((await Bun.file(world.path).stat()).mode % MODE_RANGE).toBe(OWNER_FILE_MODE);
-  } finally {
-    await inbox?.close();
-  }
-});
-
-test("requires the right opening key; missing, malformed, and wrong-length keys never enqueue", async () => {
+test("only authenticated, in-budget messages enqueue, whether terminated by newline or EOF", async () => {
   const world = await scene();
   const inbox = await world.open();
   expect(inbox).toBeDefined();
   const sender = await receivePeerReceipt(world.root);
   try {
     const auth = await validPeerAuth(inboxKeyPath(world.root, PID, world.path));
-    const message = peerMessage(world.root, "m1", "hello");
+    const message = peerMessage(world.root, "m1", "refused");
     await sendPeerLines(world.path, [message, auth, message, ""]);
     expect(await sender.receipt).toMatchObject({ status: "denied", ...wireObject([["orig_msg_id", "m1"]]) });
     await sendPeerLines(world.path, ['{"type":"auth","token":12}', message, ""]);
     await sendPeerLines(world.path, ['{"type":"auth","token":"x"}', message, ""]);
     const wrongKey = JSON.stringify({ type: "auth", token: "x".repeat(TOKEN_CHARS) });
     await sendPeerLines(world.path, [wrongKey, message, ""]);
-    await sendPeerLines(world.path, [auth, message]); // EOF terminates the last frame.
-    await sendPeerLines(world.path, [auth, message, ""]);
-    await waitUntil(() => world.messages.length >= 2);
-    expect(world.messages.map((accepted) => accepted.text)).toEqual(["hello", "hello"]);
-  } finally {
-    sender.close();
-    await inbox?.close();
-  }
-});
 
-test("refuses a symlink at the key file and leaves its target untouched", async () => {
-  const world = await scene();
-  const target = `${world.root}/untouched`;
-  const key = inboxKeyPath(world.root, PID, world.path);
-  await Bun.write(target, "untouched");
-  await Bun.$`/bin/mkdir -m 0700 ${world.root}/sessions; ln -s ${target} ${key}`.quiet();
-  expect(await world.open()).toBeUndefined();
-  expect(await Bun.file(target).text()).toBe("untouched");
-  expect(peerPathExists(world.path)).toBe(false);
-});
-
-test("refuses a symlink at the socket parent even when its target is private", async () => {
-  const world = await scene();
-  const other = `${world.root}/other`;
-  await Bun.$`/bin/mkdir -m 0700 ${other}; ln -s ${other} ${world.root}/cc-socks`.quiet();
-  expect(await world.open()).toBeUndefined();
-  expect(peerPathExists(`${other}/${PID}.sock`)).toBe(false);
-});
-
-test("unlinks the generated private key and socket on close, including repeated closes", async () => {
-  const world = await scene();
-  const inbox = await world.open();
-  expect(inbox).toBeDefined();
-  const key = inboxKeyPath(world.root, PID, world.path);
-  expect((await Bun.file(key).stat()).mode % MODE_RANGE).toBe(OWNER_FILE_MODE);
-  await Promise.all([inbox?.close(), inbox?.close()]);
-  expect(await Bun.file(key).exists()).toBe(false);
-  expect(peerPathExists(world.path)).toBe(false);
-});
-
-test("refuses oversized text with a versioned receipt, without queueing it", async () => {
-  const world = await scene();
-  const inbox = await world.open();
-  expect(inbox).toBeDefined();
-  const sender = await receivePeerReceipt(world.root);
-  try {
-    const auth = await validPeerAuth(inboxKeyPath(world.root, PID, world.path));
     await sendPeerLines(world.path, [
       auth,
       peerMessage(world.root, "large", "é".repeat(OVERSIZED_UTF8_COUNT)),
       "",
     ]);
-    expect(await sender.receipt).toMatchObject({
+    await waitUntil(() => sender.received.some((reply) => reply.orig_msg_id === "large"));
+    expect(sender.received.find((reply) => reply.orig_msg_id === "large")).toMatchObject({
       msgV: 1,
       type: "control",
       action: "peer_message_status",
@@ -155,10 +88,33 @@ test("refuses oversized text with a versioned receipt, without queueing it", asy
       from: `uds:${world.path}`,
     });
     expect(world.messages).toEqual([]);
+
+    const accepted = peerMessage(world.root, "m1", "hello");
+    await sendPeerLines(world.path, [auth, accepted]); // EOF terminates the last frame.
+    await sendPeerLines(world.path, [auth, accepted, ""]);
+    await waitUntil(() => world.messages.length >= 2);
+    expect(world.messages.map((entry) => entry.text)).toEqual(["hello", "hello"]);
   } finally {
     sender.close();
     await inbox?.close();
   }
+});
+
+test("a private socket parent or inbox key cannot be substituted by a symlink", async () => {
+  const world = await scene();
+  const other = `${world.root}/other`;
+  await Bun.$`/bin/mkdir -m 0700 ${other}; ln -s ${other} ${world.root}/cc-socks`.quiet();
+  expect(await world.open()).toBeUndefined();
+  expect(peerPathExists(`${other}/${PID}.sock`)).toBe(false);
+  await Bun.$`unlink ${world.root}/cc-socks`.quiet();
+
+  const target = `${world.root}/untouched`;
+  const key = inboxKeyPath(world.root, PID, world.path);
+  await Bun.write(target, "untouched");
+  await Bun.$`/bin/mkdir -m 0700 ${world.root}/sessions; ln -s ${target} ${key}`.quiet();
+  expect(await world.open()).toBeUndefined();
+  expect(await Bun.file(target).text()).toBe("untouched");
+  expect(peerPathExists(world.path)).toBe(false);
 });
 
 test("leaves Splice’s outbound credentials untouched and mints a separate inbox key", async () => {
@@ -277,13 +233,17 @@ test.each(["stale socket", "orphan key"])(
   },
 );
 
-test("refuses a live socket or a non-socket without replacing either", async () => {
+test("the private socket survives a competing open, closes once and never replaces a regular file", async () => {
   const world = await scene();
   const inbox = await world.open();
+  const key = inboxKeyPath(world.root, PID, world.path);
   try {
     expect(inbox).toBeDefined();
+    expect((await Bun.file(`${world.root}/cc-socks`).stat()).mode % MODE_RANGE).toBe(OWNER_DIR_MODE);
+    expect((await Bun.file(world.path).stat()).mode % MODE_RANGE).toBe(OWNER_FILE_MODE);
+    expect((await Bun.file(key).stat()).mode % MODE_RANGE).toBe(OWNER_FILE_MODE);
+    const auth = await validPeerAuth(key);
     expect(await world.open()).toBeUndefined();
-    const auth = await validPeerAuth(inboxKeyPath(world.root, PID, world.path));
     const sender = await receivePeerReceipt(world.root);
     try {
       await sendPeerLines(world.path, [auth, peerMessage(world.root, "still-live", "hello"), ""]);
@@ -292,8 +252,10 @@ test("refuses a live socket or a non-socket without replacing either", async () 
       sender.close();
     }
   } finally {
-    await inbox?.close();
+    await Promise.all([inbox?.close(), inbox?.close()]);
   }
+  expect(await Bun.file(key).exists()).toBe(false);
+  expect(peerPathExists(world.path)).toBe(false);
   await Bun.write(world.path, "not a socket");
   expect(await world.open()).toBeUndefined();
   expect(await Bun.file(world.path).text()).toBe("not a socket");

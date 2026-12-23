@@ -20,42 +20,6 @@ import { createTurnDrawer } from "./acp-turn.service.ts";
 
 const DISCOVERY_TIMEOUT_MS = 60;
 
-test("discovers a newly spawned subagent transcript by prompt and tails appended PLANNER_RESPONSE lines", async () => {
-  await using fixture = subagentFixture();
-  const brainRoot = fixtureBrainOf(fixture.home);
-  const subDir = `${brainRoot}/sub-conv-1/.system_generated/logs`;
-  const transcriptPath = `${subDir}/transcript.jsonl`;
-  const firstLine = `${JSON.stringify({ type: "USER_INPUT", content: "Audit the ACP bridge adapters" })}\n`;
-  await Bun.write(transcriptPath, firstLine);
-
-  const steps: SubagentStepEvent[] = [];
-  const port = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
-    pollMs: POLL_MS,
-  });
-  const watcher = port.watch({
-    taskId: "sub-task-1",
-    prompt: "Audit the ACP bridge adapters",
-    parentSessionId: "parent-conv-0",
-    mcpServerNames: () => [],
-    onStep: (step: SubagentStepEvent): void => {
-      steps.push(step);
-    },
-  });
-  const secondLine = `${JSON.stringify(
-    wireObject([
-      ["type", "PLANNER_RESPONSE"],
-      ["tool_calls", [{ name: "read_file", arguments: wireObject([["Path", "/repo/bridge.ts"]]) }]],
-    ]),
-  )}\n`;
-  await Bun.write(transcriptPath, `${firstLine}${secondLine}`);
-  await waitFor(() => steps.length > 0);
-  watcher.stop();
-
-  expect(steps).toHaveLength(1);
-  expect(steps[0]?.summary).toBe("Read bridge.ts");
-  expect(steps[0]?.toolCards[0]?.name).toBe("Read");
-});
-
 test("discovers real agy SYSTEM_MESSAGE subagent transcripts and reports discovered conversationId", async () => {
   await using fixture = subagentFixture();
   const brainRoot = fixtureBrainOf(fixture.home);
@@ -95,7 +59,14 @@ test("discovers real agy SYSTEM_MESSAGE subagent transcripts and reports discove
   expect(steps[0]?.summary).toBe("Checking diff hunks");
 });
 
-test("skips claimed transcripts and overrides discovered paths on authoritative bind", async () => {
+const READ_STEP = `${JSON.stringify(
+  wireObject([
+    ["type", "PLANNER_RESPONSE"],
+    ["tool_calls", [{ name: "read_file", arguments: wireObject([["Path", "/repo/bridge.ts"]]) }]],
+  ]),
+)}\n`;
+
+test("discovery tails the unclaimed match until an authoritative bind replaces it", async () => {
   await using fixture = subagentFixture();
   const brainRoot = fixtureBrainOf(fixture.home);
   const samePrompt = "Run identical review checklist on module";
@@ -105,10 +76,9 @@ test("skips claimed transcripts and overrides discovered paths on authoritative 
     `${header}${JSON.stringify({ type: "PLANNER_RESPONSE", thinking: "Old step" })}\n`,
   );
   await Bun.sleep(POLL_MS);
-  await Bun.write(
-    `${brainRoot}/sub-new/.system_generated/logs/transcript.jsonl`,
-    `${header}${JSON.stringify({ type: "PLANNER_RESPONSE", thinking: "New step" })}\n`,
-  );
+  const path = `${brainRoot}/sub-new/.system_generated/logs/transcript.jsonl`;
+  const initial = `${header}${JSON.stringify({ type: "PLANNER_RESPONSE", thinking: "New step" })}\n`;
+  await Bun.write(path, initial);
   await Bun.write(
     `${brainRoot}/sub-real/.system_generated/logs/transcript.jsonl`,
     `${JSON.stringify({ type: "USER_INPUT", content: "Authoritative run" })}\n${JSON.stringify({
@@ -117,7 +87,6 @@ test("skips claimed transcripts and overrides discovered paths on authoritative 
     })}\n`,
   );
 
-  const claimed = new Set<string>(["sub-old"]);
   const discovered: string[] = [];
   const steps: SubagentStepEvent[] = [];
   const watcher = createSubagentWatchPort(createTranslatorAgyState(fixture.home, "session"), {
@@ -127,7 +96,7 @@ test("skips claimed transcripts and overrides discovered paths on authoritative 
     prompt: samePrompt,
     parentSessionId: "parent-0",
     mcpServerNames: () => [],
-    isConversationClaimed: (id: string): boolean => claimed.has(id),
+    isConversationClaimed: (id: string): boolean => id === "sub-old",
     onConversationId: (id: string): void => {
       discovered.push(id);
     },
@@ -136,11 +105,16 @@ test("skips claimed transcripts and overrides discovered paths on authoritative 
     },
   });
   await waitFor(() => discovered.includes("sub-new") && steps.some((s) => s.summary === "New step"));
+  await Bun.write(path, `${initial}${READ_STEP}`);
+  await waitFor(() => steps.length === 2);
+  const beforeBinding = [...steps];
   watcher.bindConversationId("sub-real");
   await waitFor(() => steps.some((s) => s.summary === "Authoritative step"));
   watcher.stop();
 
   expect(discovered).toEqual(["sub-new"]);
+  expect(beforeBinding.map((step) => step.summary)).toEqual(["New step", "Read bridge.ts"]);
+  expect(beforeBinding[1]?.toolCards[0]?.name).toBe("Read");
   expect(steps.map((step) => step.summary)).toContain("Authoritative step");
 });
 

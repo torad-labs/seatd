@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import type { PipeEventBody } from "@seatd/protocol/pipe-events";
+import { pipeEventsOf } from "../stream-v2/pipe-legacy-events.service.ts";
 import { type ManualPipeTimer, manualPipeTimer } from "./_manual-pipe-timer.ts";
 import { type FakeCapturedChild, fakeCapturedChild } from "./_pipe-fake-captured-child.ts";
 import { ChildCapture } from "./pipe-child-capture.adapter.ts";
 import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
+import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 
 /*
@@ -33,17 +35,12 @@ interface Scene {
 function sceneOf(): Scene {
   const timer = manualPipeTimer();
   const published: PipeEventBody[] = [];
-  const run = {
-    signals: new Map<string, number>(),
-    publish: (body: PipeEventBody): void => {
-      published.push(body);
-    },
-    pending: new Set<ChildCapture>(),
-    timer,
-    generation: 0,
-  };
+  const observe = pipeEventsOf((body) => {
+    published.push(body);
+  });
   const child = fakeCapturedChild();
-  const capture = new ChildCapture(run, child.process, false);
+  const run = { pending: new Set<ChildCapture>(), timer };
+  const capture = new ChildCapture(run, child.process, false, [observe(1, child.process.pid)]);
   // The launcher pumps stderr to its caller as it does stdout; this caller always takes it.
   const stderrPumped = readStreamWithDrain(capture.output("stderr"), {
     onChunk: (): Promise<void> => Promise.resolve(),
@@ -163,6 +160,23 @@ test("a launcher held in a write to a late caller counts none of the grace, whic
   expect(incompleteStreams(published)).toEqual(["stdout"]);
   expect(caller.failures).toEqual([]);
   expect(timer.pending()).toBe(0);
+});
+
+test("a write refused as the child ends leaves what is known of its input whole, and any other failed write does not", async () => {
+  const failing = [new ProgramEnded("the program has ended"), new Error("EPIPE")];
+  const reports = await Promise.all(
+    failing.map(async (failure) => {
+      const { capture, published } = sceneOf();
+      const input = capture.input({
+        write: (): Promise<void> => Promise.reject(failure),
+        end: (): Promise<void> => Promise.resolve(),
+      });
+      const heard = await Promise.resolve(input.write(new Uint8Array(1))).catch((error: unknown) => error);
+      expect(heard).toBe(failure);
+      return published.filter((body) => body.kind === "incomplete");
+    }),
+  );
+  expect(reports).toEqual([[], [{ kind: "incomplete", child: 1, stream: "stdin" }]]);
 });
 
 test("a child that ends with its pipes at their end leaves no timer of the capture's waiting", async () => {

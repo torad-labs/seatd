@@ -48,14 +48,16 @@ interface SeatSessionNamesParts {
   /** A seat's harness, as its executable is (16-provider-profiles.md). */
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   readonly transcripts: {
-    locate(seat: SeatName): { readonly path: string } | undefined;
-    runningSession(seat: SeatName): { readonly sessionId: string } | undefined;
+    readForNaming(
+      seat: SeatName,
+      shouldLocate: boolean,
+    ): { readonly path: string | undefined; readonly sessionId: string | undefined };
   };
   /** The environment a seat's process was launched with, which its profile's path templates read. */
   envOf(seat: SeatName): Readonly<Record<string, string>>;
   readonly homeDir: string;
   readonly lines: SessionNameLines;
-  readonly declarations: Pick<DeclarationRepository, "list" | "get">;
+  readonly declarations: Pick<DeclarationRepository, "list" | "get" | "marks">;
   now(): number;
 }
 
@@ -77,7 +79,7 @@ function lookSession(parts: SeatSessionNamesParts, seat: SeatName): NamedSession
   if (naming === undefined) {
     return undefined;
   }
-  const running = parts.transcripts.runningSession(seat)?.sessionId;
+  const { sessionId: running, path } = parts.transcripts.readForNaming(seat, naming.file.kind !== "shared");
   if (naming.file.kind === "shared") {
     if (running === undefined) {
       return undefined;
@@ -89,7 +91,6 @@ function lookSession(parts: SeatSessionNamesParts, seat: SeatName): NamedSession
     }
     return { naming, sessionId: running, file };
   }
-  const path = parts.transcripts.locate(seat)?.path;
   if (path === undefined) {
     return undefined;
   }
@@ -250,7 +251,7 @@ function namedSeats(state: NamesState): readonly SeatName[] {
     .map((row) => row.seat)
     .filter((seat) => harnessOf(seat)?.sessionNaming !== undefined);
   // The watch reads the seats once each period, so each reading begins one.
-  state.lookups.beginPeriod({ running, folders: folderMarksOf(rows, state.parts.declarations.list()) });
+  state.lookups.beginPeriod({ running, folders: folderMarksOf(rows, state.parts.declarations.marks()) });
   return running;
 }
 

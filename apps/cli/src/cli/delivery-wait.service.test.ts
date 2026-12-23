@@ -17,9 +17,6 @@ const MODAL_HOLD_MS = 20_000;
 const PUMP_CYCLE_MS = 1000;
 const CONFIRM_WINDOW_MS = 180_000;
 
-/** The reads a scenario answers before its daemon goes silent: queued, actuated, then nothing. */
-const READS_UNTIL_SILENCE = 3;
-
 function rowIn(state: DeliveryState): DeliveryStatusResult {
   return {
     messageId: "m1",
@@ -47,21 +44,8 @@ const SILENCE = "silence";
 type Answer = Result<DeliveryStatusResult, ClientFailure> | typeof SILENCE;
 
 interface Scenario {
-  readonly sleeps: number[];
   elapsed(): number;
-  reads(): number;
   readonly edges: WaitEdges;
-}
-
-/** The state a read finds the row in once `elapsedMs` have passed: confirmed from `confirmedAtMs` on. */
-function stateAt(input: {
-  readonly elapsedMs: number;
-  readonly confirmedAtMs: number;
-}): Extract<DeliveryState, "actuated" | "confirmed"> {
-  if (input.elapsedMs >= input.confirmedAtMs) {
-    return "confirmed";
-  }
-  return "actuated";
 }
 
 /**
@@ -72,7 +56,6 @@ function stateAt(input: {
 function scenario(answers: readonly Answer[]): Scenario {
   let elapsed = 0;
   let reads = 0;
-  const sleeps: number[] = [];
   const startTimer = (milliseconds: number): WaitTimer => {
     let pending: ReturnType<typeof setTimeout> | undefined;
     const expired = new Promise<void>((resolve) => {
@@ -84,9 +67,7 @@ function scenario(answers: readonly Answer[]): Scenario {
     return { expired, stop: () => clearTimeout(pending) };
   };
   return {
-    sleeps,
     elapsed: () => elapsed,
-    reads: () => reads,
     edges: {
       read: (): Promise<Result<DeliveryStatusResult, ClientFailure>> => {
         const answer = answers[Math.min(reads, answers.length - 1)];
@@ -101,7 +82,6 @@ function scenario(answers: readonly Answer[]): Scenario {
       },
       now: (): number => elapsed,
       sleep: (milliseconds: number): Promise<void> => {
-        sleeps.push(milliseconds);
         elapsed += milliseconds;
         return Promise.resolve();
       },
@@ -110,67 +90,35 @@ function scenario(answers: readonly Answer[]): Scenario {
   };
 }
 
-describe("waiting for a delivery verdict", () => {
-  test("a row already terminal settles at once, without sleeping", async () => {
-    const run = scenario([ok(rowIn("confirmed"))]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toMatchObject({ kind: "settled", row: { state: "confirmed" } });
-    expect(run.sleeps).toEqual([]);
-  });
-
-  test("it polls while the row moves, and settles on the first terminal state", async () => {
-    const run = scenario([
-      ok(rowIn("queued")),
-      ok(rowIn("actuating")),
-      ok(rowIn("actuated")),
-      ok(rowIn("unverifiable")),
-    ]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toMatchObject({ kind: "settled", row: { state: "unverifiable" } });
-    expect(run.sleeps).toEqual([WAIT_POLL_MS, WAIT_POLL_MS, WAIT_POLL_MS]);
-  });
-
-  test("a row that never settles is unsettled once the 210 s deadline passes", async () => {
-    const run = scenario([ok(rowIn("actuated"))]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toMatchObject({ kind: "unsettled", last: { state: "actuated" } });
-    expect(run.elapsed()).toBe(WAIT_DEADLINE_MS);
-  });
-
-  test("the deadline outlasts the daemon's longest path: a 20 s modal hold, a 180 s confirm window and the pump", async () => {
-    // A modal clears at 20 s and the message is pasted on the next pump cycle; a transcript match landing
-    // just before the daemon's 180 s window closes still reaches the wait as confirmed.
-    const pastedAtMs = MODAL_HOLD_MS + PUMP_CYCLE_MS;
-    const confirmedAtMs = pastedAtMs + CONFIRM_WINDOW_MS - 1;
-    let elapsed = 0;
-    const waited = await waitForVerdict({
-      edges: {
-        read: (): Promise<Result<DeliveryStatusResult, ClientFailure>> =>
-          Promise.resolve(ok(rowIn(stateAt({ elapsedMs: elapsed, confirmedAtMs })))),
-        now: (): number => elapsed,
-        sleep: (milliseconds: number): Promise<void> => {
-          elapsed += milliseconds;
-          return Promise.resolve();
-        },
+test("a committed transition that beats the subscription is returned without sleeping", async () => {
+  const run = scenario([ok(rowIn("queued"))]);
+  const waited = await waitForVerdict({
+    edges: {
+      ...run.edges,
+      change: (afterState: string) => {
+        expect(afterState).toBe("queued");
+        return Promise.resolve(ok(rowIn("confirmed")));
       },
-    });
-    expect(waited).toMatchObject({ kind: "settled", row: { state: "confirmed" } });
+    },
   });
+  expect(waited).toMatchObject({ kind: "settled", row: { state: "confirmed" } });
+  expect(run.edges.now()).toBe(0);
+});
+
+test("every terminal verdict settles at its first appearance, including the initial read", async () => {
+  const progress = ["queued", "actuating", "actuated", "unknown"] as const;
+  for (const state of ["confirmed", "unverifiable", "failed"] as const) {
+    for (let polls = 0; polls <= progress.length; polls += 1) {
+      const pending = progress.slice(0, polls).map((step) => ok(rowIn(step)));
+      const row = rowIn(state);
+      const run = scenario([...pending, ok(row), SILENCE]);
+      expect(await waitForVerdict({ edges: run.edges })).toEqual({ kind: "settled", row });
+      expect(run.elapsed()).toBe(polls * WAIT_POLL_MS);
+    }
+  }
 });
 
 describe("waiting on a state this build does not know", () => {
-  test("it is not a final state: the wait reads again, and settles on the first final one after it", async () => {
-    const run = scenario([
-      ok(rowIn("queued")),
-      ok(rowIn("unknown")),
-      ok(rowIn("unknown")),
-      ok(rowIn("confirmed")),
-    ]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toMatchObject({ kind: "settled", row: { state: "confirmed" } });
-    expect(run.sleeps).toEqual([WAIT_POLL_MS, WAIT_POLL_MS, WAIT_POLL_MS]);
-  });
-
   test("a row that stays in it is unsettled at the 210 s deadline, as a row still moving is, and keeps the state as unknown", async () => {
     const run = scenario([ok(rowIn("unknown"))]);
     const waited = await waitForVerdict({ edges: run.edges });
@@ -179,61 +127,64 @@ describe("waiting on a state this build does not know", () => {
   });
 });
 
-describe("waiting for a delivery verdict that comes late or fails", () => {
-  test("a row that settles during the last sleep is read once more and reported settled", async () => {
-    // Settled only on the read after the full deadline's worth of sleeping.
-    const reads = Math.ceil(WAIT_DEADLINE_MS / WAIT_POLL_MS);
-    const answers = [...Array.from({ length: reads }, () => ok(rowIn("actuated"))), ok(rowIn("confirmed"))];
-    const run = scenario(answers);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toMatchObject({ kind: "settled", row: { state: "confirmed" } });
+test("losing the connection preserves the latest answer if any, and the exact failure either way", async () => {
+  const failure: ClientFailure = { kind: "closed", reason: "the daemon went away" };
+  const immediate = scenario([err(failure)]);
+  const later = scenario([ok(rowIn("queued")), ok(rowIn("actuated")), err(failure)]);
+  expect(await waitForVerdict({ edges: immediate.edges })).toEqual({ kind: "unreadable", failure });
+  expect(await waitForVerdict({ edges: later.edges })).toEqual({
+    kind: "unsettled",
+    last: rowIn("actuated"),
+    lostRead: failure,
   });
-
-  test("a read that fails after an earlier one was answered ends the wait unsettled, with the last row", async () => {
-    const failure: ClientFailure = { kind: "closed", reason: "the daemon went away" };
-    const run = scenario([ok(rowIn("queued")), ok(rowIn("actuated")), err(failure)]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toEqual({ kind: "unsettled", last: rowIn("actuated"), lostRead: failure });
-  });
-
-  test("a first read that fails ends the wait with the failure, since there is no row to show", async () => {
-    const failure: ClientFailure = { kind: "closed", reason: "the daemon went away" };
-    const run = scenario([err(failure)]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toEqual({ kind: "unreadable", failure });
-  });
+  expect(immediate.elapsed()).toBe(0);
+  expect(later.elapsed()).toBe(2 * WAIT_POLL_MS);
 });
 
-describe("a daemon that stops answering with its socket still open", () => {
-  test("the wait ends at the 210 s deadline with the last row it read", async () => {
-    const run = scenario([ok(rowIn("queued")), ok(rowIn("actuated")), SILENCE]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toMatchObject({ kind: "unsettled", last: { state: "actuated" } });
-    expect(run.elapsed()).toBe(WAIT_DEADLINE_MS);
-    expect(run.reads()).toBe(READS_UNTIL_SILENCE);
+test("the last poll can confirm even the longest delivery, but cannot hold the wait open indefinitely", async () => {
+  const latestConfirmation = MODAL_HOLD_MS + PUMP_CYCLE_MS + CONFIRM_WINDOW_MS - 1;
+  // Even a transcript written just before the daemon stops checking must be observed.
+  const moves = Math.ceil(latestConfirmation / WAIT_POLL_MS);
+  const longest = scenario([
+    ...Array.from({ length: moves }, () => ok(rowIn("actuated"))),
+    ok(rowIn("confirmed")),
+  ]);
+  const { read, now, sleep } = longest.edges;
+  expect(await waitForVerdict({ edges: { read, now, sleep } })).toEqual({
+    kind: "settled",
+    row: rowIn("confirmed"),
   });
+  expect(longest.elapsed()).toBe(moves * WAIT_POLL_MS);
+  const polls = Math.ceil(WAIT_DEADLINE_MS / WAIT_POLL_MS);
+  const moving = Array.from({ length: polls }, () => ok(rowIn("actuated")));
+  const answered = scenario([...moving, ok(rowIn("confirmed"))]);
+  const silent = scenario([...moving, SILENCE]);
+  expect(await waitForVerdict({ edges: answered.edges })).toEqual({
+    kind: "settled",
+    row: rowIn("confirmed"),
+  });
+  expect(answered.elapsed()).toBe(WAIT_DEADLINE_MS);
+  expect(await waitForVerdict({ edges: silent.edges })).toEqual({
+    kind: "unsettled",
+    last: rowIn("actuated"),
+  });
+  expect(silent.elapsed()).toBe(WAIT_DEADLINE_MS + WAIT_POLL_MS);
+});
 
-  test("one that never answered a read ends at the deadline as unreachable, since there is no row to show", async () => {
-    const run = scenario([SILENCE]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toEqual({
-      kind: "unreadable",
-      failure: {
-        kind: "transport",
-        reason: `seatd did not answer the delivery status read within ${WAIT_DEADLINE_MS / MILLISECONDS_PER_SECOND} s`,
-      },
-    });
-    expect(run.elapsed()).toBe(WAIT_DEADLINE_MS);
+test("a silent socket times out at the same deadline before or after the first answer", async () => {
+  const later = scenario([ok(rowIn("queued")), ok(rowIn("actuated")), SILENCE]);
+  expect(await waitForVerdict({ edges: later.edges })).toEqual({
+    kind: "unsettled",
+    last: rowIn("actuated"),
   });
-
-  test("the read at the deadline gets one poll's time to answer, and no more", async () => {
-    const readsBeforeDeadline = WAIT_DEADLINE_MS / WAIT_POLL_MS;
-    const run = scenario([
-      ...Array.from({ length: readsBeforeDeadline }, () => ok(rowIn("actuated"))),
-      SILENCE,
-    ]);
-    const waited = await waitForVerdict({ edges: run.edges });
-    expect(waited).toMatchObject({ kind: "unsettled", last: { state: "actuated" } });
-    expect(run.elapsed()).toBe(WAIT_DEADLINE_MS + WAIT_POLL_MS);
+  expect(later.elapsed()).toBe(WAIT_DEADLINE_MS);
+  const immediate = scenario([SILENCE]);
+  expect(await waitForVerdict({ edges: immediate.edges })).toEqual({
+    kind: "unreadable",
+    failure: {
+      kind: "transport",
+      reason: `seatd did not answer the delivery status read within ${WAIT_DEADLINE_MS / MILLISECONDS_PER_SECOND} s`,
+    },
   });
+  expect(immediate.elapsed()).toBe(WAIT_DEADLINE_MS);
 });

@@ -45,7 +45,7 @@ describe("the top-level summary's size and topics", () => {
     const headingAt = headings.map((heading) => lines.indexOf(heading));
     expect(headingAt.every((index) => index >= 0)).toBe(true);
     expect([...headingAt].sort((a, b) => a - b)).toEqual(headingAt);
-    for (const topic of [...commandNames(), "workspace", "inbox"]) {
+    for (const topic of [...commandNames(), "workspace", "inbox", "workflow"]) {
       expect(topicLineCount(summary, canonicalNameOf(topic))).toBe(1);
     }
   });
@@ -71,11 +71,9 @@ describe("the top-level summary's quick start and pointers", () => {
     for (const name of ["seat", "seatd-attach", "seatd-send", "seatd-pipe", "seatd-daemon", "seatd-holder"]) {
       expect(binaries).toContain(name);
     }
+    expect(binaries).toContain("seatd-workflows");
     expect(binaries.indexOf("seatd-holder")).toBeLessThan(binaries.indexOf("seatd-daemon"));
-    expect(lines.slice(-2)).toEqual([
-      "Run 'seatd help <command>' for flags and examples.",
-      "Learn more: docs/architecture.md",
-    ]);
+    expect(lines.at(-1)).toBe("Run 'seatd help <command>' for flags and examples. See docs/architecture.md");
   });
 
   test("carries no command synopses: it is a map, not the reference", () => {

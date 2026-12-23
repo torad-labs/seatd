@@ -84,11 +84,16 @@ describe("a terminal stamp whose write failed", () => {
     expect(world.stampOf(seat.episode)?.reason).toBe("signaled");
     expect(world.journalKinds()).toEqual(["episode_labels_stamped", "episode_terminated"]);
   });
+});
 
-  test("never holds the teardown: the child is reaped, its token revoked and its name freed, while the episode stays open on disk", async () => {
+describe("a terminal stamp whose write failed, then taken by the disk", () => {
+  test("frees the name and token before the clock retries the original episode's stamp", async () => {
     const world = createSeatWorld();
     const { seat, watched } = await killedWhileDiskRefuses(world, "eli-1", "ep-1");
     expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
+    expect(exitReportsHeard(watched)).toEqual([
+      { ...KILL_EXIT, end: "killed", pid: seat.pid, labels: { episodeLabel: "ep-1" } },
+    ]);
     expect(world.isTokenLive(seat.token)).toBe(false);
     expect(world.seats.list()).toEqual([]);
     expect(world.seats.liveCount()).toBe(0);
@@ -97,17 +102,18 @@ describe("a terminal stamp whose write failed", () => {
     expect(world.stampOf(seat.episode)).toBeUndefined();
     expect(world.journalKinds()).toEqual(["episode_labels_stamped"]);
     expect(world.logger.errors()).toEqual(["episode terminal stamp failed; it waits to be written"]);
-    await world.spawned(spawnRequest("eli-1"));
-  });
-});
+    const next = await world.spawned(spawnRequest("eli-1"));
 
-describe("a terminal stamp whose write failed, then taken by the disk", () => {
-  test("is the end its exit reports, though the disk has not taken it", async () => {
-    const world = createSeatWorld();
-    const { seat, watched } = await killedWhileDiskRefuses(world, "eli-1", "ep-1");
-    expect(exitReportsHeard(watched)).toEqual([
-      { ...KILL_EXIT, end: "killed", pid: seat.pid, labels: { episodeLabel: "ep-1" } },
-    ]);
+    // Retrying on the clock must stamp the old generation, not the seat now using its name.
+    world.clock.advance(STAMP_RETRY_DELAY_MS);
+    expect(world.stampOf(seat.episode)).toBeUndefined();
+    world.journal.isRefusingAppends = false;
+    world.clock.advance(STAMP_RETRY_DELAY_MS - 1);
+    expect(world.stampOf(seat.episode)).toBeUndefined();
+    world.clock.advance(1);
+    expect(world.stampOf(seat.episode)).toMatchObject({ reason: "killed" });
+    expect(world.journalKinds()).toEqual(["episode_labels_stamped", "episode_terminated"]);
+    expect(world.stampOf(next.episode)).toBeUndefined();
   });
 
   test("is written before the next stamp once the disk takes it", async () => {
@@ -123,19 +129,6 @@ describe("a terminal stamp whose write failed, then taken by the disk", () => {
       ["episode_terminated", seat.episode],
       ["episode_terminated", next.episode],
     ]);
-  });
-
-  test("is written again on the clock", async () => {
-    const world = createSeatWorld();
-    const { seat } = await killedWhileDiskRefuses(world, "eli-1", "ep-1");
-    world.clock.advance(STAMP_RETRY_DELAY_MS);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
-    world.journal.isRefusingAppends = false;
-    world.clock.advance(STAMP_RETRY_DELAY_MS - 1);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
-    world.clock.advance(1);
-    expect(world.stampOf(seat.episode)).toMatchObject({ reason: "killed" });
-    expect(world.journalKinds()).toEqual(["episode_labels_stamped", "episode_terminated"]);
   });
 });
 

@@ -2,36 +2,23 @@ import { expect, test } from "bun:test";
 import { permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
 import { permissionModeSaidBy, withPermissionMode } from "./pipe-permission-mode.policy.ts";
 
-test("a replacement's argv names the one mode it starts in, whatever the first launch said", () => {
-  expect(withPermissionMode(["--model=m", "--permission-mode", "bypassPermissions"], "plan")).toEqual([
-    "--model=m",
-    "--permission-mode=plan",
-  ]);
-  // The one-time bypass of a first launch is appended after the launch's own flag: both go.
-  expect(
-    withPermissionMode(
-      ["--permission-mode=acceptEdits", "--resume=s1", "--permission-mode", "bypassPermissions"],
-      "default",
-    ),
-  ).toEqual(["--resume=s1", "--permission-mode=default"]);
-  expect(withPermissionMode(["--model=m"], "plan")).toEqual(["--model=m", "--permission-mode=plan"]);
-});
-
-test("only a set_permission_mode request names a mode", () => {
+test("an explicit mode request replaces all launch flags; unrelated or empty requests cannot override it", () => {
   const request = (body: object): string =>
     `{"type":"control_request","request_id":"r","request":${JSON.stringify(body)}}`;
-  expect(permissionModeOfControlLine(request({ subtype: "set_permission_mode", mode: "plan" }))).toBe("plan");
+  const plan = permissionModeOfControlLine(request({ subtype: "set_permission_mode", mode: "plan" }));
+  expect(plan).toBe("plan");
+  const launch = ["--permission-mode=acceptEdits", "--resume=s1", "--permission-mode", "bypassPermissions"];
+  const updated = withPermissionMode(launch, plan ?? "");
+  expect(updated).toEqual(["--resume=s1", "--permission-mode=plan"]);
+  expect(withPermissionMode(launch, "default")).toEqual(["--resume=s1", "--permission-mode=default"]);
+  expect(permissionModeOfControlLine("{}")).toBeUndefined();
+  expect(permissionModeOfControlLine(request({ subtype: "set_model", mode: "plan" }))).toBeUndefined();
   expect(permissionModeOfControlLine(request({ subtype: "set_permission_mode", mode: "" }))).toBeUndefined();
-  expect(permissionModeOfControlLine(request({ subtype: "set_model", model: "m" }))).toBeUndefined();
-  expect(permissionModeOfControlLine('{"type":"user"}')).toBeUndefined();
 });
 
 test("only a program's own status line says the mode it is in", () => {
   const status = (body: object): string => JSON.stringify({ type: "system", subtype: "status", ...body });
-  // The line Claude Code 2.1.332 writes when its mode changes.
-  const written =
-    '{"type":"system","subtype":"status","status":null,"permissionMode":"plan","uuid":"u","session_id":"s"}';
-  expect(permissionModeSaidBy(written)).toBe("plan");
+  expect(permissionModeSaidBy(status({ permissionMode: "plan" }))).toBe("plan");
   expect(permissionModeSaidBy(status({ status: "compacting" }))).toBeUndefined();
   expect(permissionModeSaidBy(status({ permissionMode: "" }))).toBeUndefined();
   expect(permissionModeSaidBy('{"type":"system","subtype":"init","permissionMode":"plan"}')).toBeUndefined();

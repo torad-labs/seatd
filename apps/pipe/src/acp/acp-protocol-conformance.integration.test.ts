@@ -7,6 +7,7 @@ import {
   parseProtocolContract,
   parseRecordedCorpus,
 } from "../pipe/pipe-protocol-corpus.policy.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   answerCliControl,
   appFramesOf,
@@ -34,7 +35,6 @@ import type { AcpAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts"
 import { DESKTOP_REQUEST_NAMES } from "./acp-desktop-request-names.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { DECLARED_FEATURE_NAMES, decisionOf, NOTHING_TO_DO } from "./acp-request-decisions.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Desktop <-> CLI protocol conformance suite for `seatd-pipe --acp`:
@@ -158,7 +158,7 @@ async function replayCorpusThroughAcp(
   });
   harnessRef = harness;
   const stdin = createLineStream();
-  const session = runAcpSession({ ...harness.deps, pid: SYNTHETIC_PID }, stdin.iterable);
+  const session = runAgyDesktop({ ...harness.deps, pid: SYNTHETIC_PID }, stdin.iterable);
   const app = appFramesOf(corpus);
 
   const mcpReply = wireObject([
@@ -221,7 +221,7 @@ test("ACP answers every request the installed Desktop can send in the tier its d
   expect(sweep.transcriptLines.some((line) => line.includes('"customTitle":"Conformance Check"'))).toBe(true);
 });
 
-test("replays the recorded corpus lifecycle through runAcpSession with a clean frame diff", async () => {
+test("replays the recorded corpus lifecycle through the AGY adapter and Desktop translator with a clean frame diff", async () => {
   const contract = parseProtocolContract(await Bun.file(CONTRACT_PATH).json());
   const corpus = parseRecordedCorpus(await Bun.file(CORPUS_PATH).text());
   const emitted = await replayCorpusThroughAcp(corpus);

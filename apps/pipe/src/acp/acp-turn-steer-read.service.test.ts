@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { updateEnvelope } from "./_acp-fake.ts";
+import { settled } from "./_acp-background-turn-world.ts";
+import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
 import {
+  CANCELLED,
   END_TURN,
   promptsOf,
   promptTextOf,
@@ -9,7 +11,9 @@ import {
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
 import { echoesOf, queueRecordsOf, shownOf } from "./_acp-steer-read-shown.ts";
+import { agyReads, createSteerableAgy, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import type { AcpAnswer } from "./acp.types.ts";
 
 /*
  * A message the person sends while `agy` is in a step is given to `agy` at once, but `agy` reads it only when that step
@@ -22,6 +26,7 @@ import { waitUntil } from "./_acp-wait.ts";
 const TASK = "mac/task-7";
 const THIRD = 3;
 const FOURTH = 4;
+const JOINED_ASIDES = /First aside.*Second aside/su;
 
 function agyAt(scene: ReadScene, at: number): SeenAgy {
   const seen = scene.agys[at];
@@ -144,6 +149,59 @@ test("a Stop before agy read two messages gives the first again, and each is sho
   expect(promptsOf(seen.agy)).toHaveLength(FOURTH);
   expect(promptTextOf(seen.agy, FOURTH)).toContain("First aside");
   expect(shownOf(scene)).toEqual([
+    "echo u-1",
+    "result u-1 cancelled",
+    "echo u-2",
+    "echo u-3",
+    "result u-2 end_turn",
+  ]);
+});
+
+test("Stop still finds both unread messages when agy answers the last steer before the first", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const running = Promise.withResolvers<AcpAnswer>();
+  const later = Promise.withResolvers<AcpAnswer>();
+  const joined = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, (nth) => {
+    if (nth === 2) {
+      return running.promise;
+    }
+    if (nth === THIRD) {
+      return later.promise;
+    }
+    return joined.promise;
+  });
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const { stdin, harness } = world;
+  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "First aside" } });
+  stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "Second aside" } });
+  await waitUntil(() => promptsOf(agy).length === THIRD, "both steers");
+  // With two concurrent steers agy can release requests one and three, leaving two in flight.
+  firstPrompt.resolve(END_TURN);
+  await settled(world);
+  later.resolve(END_TURN);
+  await settled(world);
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Still." } }),
+  );
+  await settled(world);
+  const beforeStop = shownOf(world);
+  stdin.push(controlLine("stop", { subtype: "interrupt" }));
+  await waitUntil(() => findControlReply(harness.emitted, "stop") !== undefined);
+  running.resolve(CANCELLED);
+  await settled(world);
+  const afterStop = shownOf(world);
+  agyReads(world, FOURTH);
+  joined.resolve(END_TURN);
+  await settled(world);
+  stdin.end();
+  await world.running;
+
+  expect(beforeStop).toEqual(["echo u-1"]);
+  expect(afterStop).toEqual(["echo u-1", "result u-1 cancelled"]);
+  expect(promptsOf(agy)).toHaveLength(FOURTH);
+  expect(promptTextOf(agy, FOURTH)).toMatch(JOINED_ASIDES);
+  expect(shownOf(world)).toEqual([
     "echo u-1",
     "result u-1 cancelled",
     "echo u-2",

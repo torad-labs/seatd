@@ -68,7 +68,7 @@ test("finds an accented marker in an accented name and its text, and leaves out 
   expect(result.printed).not.toContain(ACCENTED_PERSON);
 });
 
-test("follows a folder link before the .. after it, as the filesystem does, so a link out of the copy is found", async () => {
+test("path traversal follows each symlink before .. and accepts dots or trailing slashes only on folders", async () => {
   // sub/link is a folder link to deep/inner, and sub/up -> link/.. is deep on disk, since link is followed first, but
   // sub read as text. x -> sub/up/../.. is then deep/../.. on disk, one above the copy's top, and the top read as text.
   const result: Outcome = await exportOf(
@@ -83,28 +83,13 @@ test("follows a folder link before the .. after it, as the filesystem does, so a
         await committedLink(tree, { path: "x", target: "sub/up/../.." });
         // y -> sub/up/inner/keep.txt is deep/inner/keep.txt on disk, which the copy holds; as text it is sub/inner/...
         await committedLink(tree, { path: "y", target: "sub/up/inner/keep.txt" });
-      },
-    },
-  );
-  expect(result.hits).toEqual(["symlink\tx"]);
-});
-
-test("follows a target's `.` and trailing slash only through a folder, as the filesystem does", async () => {
-  // keep.txt/. and keep.txt/ name the folder a file is not, so on disk they reach nothing; sub/. is the folder sub.
-  const result: Outcome = await exportOf(
-    new Map([
-      ["keep.txt", "kept\n"],
-      ["sub/inner.txt", "kept\n"],
-    ]),
-    {
-      async prepare(tree: string): Promise<void> {
         await committedLink(tree, { path: "dot", target: "keep.txt/." });
         await committedLink(tree, { path: "slash", target: "keep.txt/" });
         await committedLink(tree, { path: "folder", target: "sub/." });
       },
     },
   );
-  expect(result.hits).toEqual(["symlink\tdot", "symlink\tslash"]);
+  expect(result.hits).toEqual(["symlink\tdot", "symlink\tslash", "symlink\tx"]);
 });
 
 // The two names a byte apart are not UTF-8, which macOS's APFS refuses, so this runs where such names can be made and

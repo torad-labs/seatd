@@ -42,27 +42,26 @@ function recordFor(raw: string, pid: number): SeatRecord {
 /** The behavior every `SeatRepository` adapter must show. */
 export function runSeatRepositoryContract(name: string, create: () => SeatRepository): void {
   describe(`${name} satisfies the seat repository contract`, () => {
-    test("an empty registry has no records", () => {
+    test("name lookups and count track insertion, replacement and removal", () => {
       const repository = create();
       expect(repository.count()).toBe(0);
       expect(repository.live()).toEqual([]);
       expect(repository.get(seatNamed("eli-1"))).toBeUndefined();
-    });
-
-    test("a put record is found by its name", () => {
-      const repository = create();
       const record = recordFor("eli-1", FIRST_PID);
       repository.put(record);
       expect(repository.get(record.seat)).toEqual(record);
       expect(repository.count()).toBe(1);
-    });
-
-    test("putting the same name again replaces the record", () => {
-      const repository = create();
-      repository.put(recordFor("eli-1", FIRST_PID));
-      repository.put(recordFor("eli-1", REPLACEMENT_PID));
+      const replacement = recordFor("eli-1", REPLACEMENT_PID);
+      repository.put(replacement);
       expect(repository.count()).toBe(1);
-      expect(repository.get(seatNamed("eli-1"))?.pid).toBe(REPLACEMENT_PID);
+      expect(repository.get(record.seat)).toEqual(replacement);
+
+      repository.remove(seatNamed("eli-9"));
+      expect(repository.get(record.seat)).toEqual(replacement);
+      repository.remove(record.seat);
+      expect(repository.get(record.seat)).toBeUndefined();
+      expect(repository.count()).toBe(0);
+      expect(repository.live()).toEqual([]);
     });
 
     test("live lists records in the order they were first put", () => {
@@ -71,15 +70,9 @@ export function runSeatRepositoryContract(name: string, create: () => SeatReposi
       repository.put(recordFor("eli-1", FIRST_PID));
       repository.put(recordFor("eli-2", OTHER_SEAT_REPLACEMENT_PID));
       expect(repository.live().map((record) => record.pid)).toEqual([OTHER_SEAT_REPLACEMENT_PID, FIRST_PID]);
-    });
-
-    test("a removed record is gone, and removing an unknown name does nothing", () => {
-      const repository = create();
-      repository.put(recordFor("eli-1", FIRST_PID));
-      repository.remove(seatNamed("eli-1"));
-      repository.remove(seatNamed("eli-9"));
-      expect(repository.get(seatNamed("eli-1"))).toBeUndefined();
-      expect(repository.count()).toBe(0);
+      expect(repository.count()).toBe(2);
+      repository.remove(seatNamed("eli-2"));
+      expect(repository.live()).toEqual([recordFor("eli-1", FIRST_PID)]);
     });
   });
 }

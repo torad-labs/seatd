@@ -6,7 +6,7 @@ import { EXIT_CODE_MEANINGS } from "./exit-code-meanings.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { groupOf, SHORT_SUMMARIES, SIBLING_BINARIES, stdoutKindOf } from "./help-content.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
-import { type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
+import { HELP_FAMILY_NAMES, type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
 import { helpFlagsOf, helpOperandsOf } from "./help-flags.policy.ts";
 import { requestExampleOf } from "./help-requests.policy.ts";
 import { splitSynopsis } from "./help-view.policy.ts";
@@ -14,12 +14,9 @@ import { GENERAL_OPTIONS, usageLineOf } from "./usage.policy.ts";
 
 /*
  * `seatd help --json`: the machine-readable index of the same help a person reads, generated from
- * COMMAND_SPECS, the usage data and the workspace and inbox families' tables, so it cannot drift
+ * COMMAND_SPECS, the usage data and the command families' tables, so it cannot drift
  * from the parsers or the printed pages.
  */
-
-/** The workspace and inbox families, which the index lists after the commands. */
-const HELP_FAMILY_NAMES: readonly HelpFamilyName[] = ["workspace", "inbox"];
 
 function examplesJson(topic: CommandName | HelpFamilyName): JsonValue {
   return examplesOf(topic).map((example): JsonObject => ({ argv: [...example.argv], text: example.text }));

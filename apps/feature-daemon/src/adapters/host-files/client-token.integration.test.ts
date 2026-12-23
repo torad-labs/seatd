@@ -81,19 +81,6 @@ function withTempDirectory(run: (directory: string) => void): void {
 }
 
 describe("client token repository, where each token lands", () => {
-  test("writes the host's token to host.token at 0600", () => {
-    withTempDirectory((directory) => {
-      const root = join(directory, "root");
-      const repository = repositoryAt(root);
-
-      expect(repository.write(host, SEAT_TOKEN)).toEqual({ ok: true, value: undefined });
-
-      const path = join(root, "host.token");
-      expect(readFileSync(path, "utf8")).toBe(SEAT_TOKEN);
-      expect(permissionsOf(path)).toBe(OWNER_ONLY_FILE_MODE);
-    });
-  });
-
   test("writes each role's token to a file named for the role, at 0600, beside the host's", () => {
     withTempDirectory((directory) => {
       const repository = repositoryAt(directory);
@@ -106,6 +93,7 @@ describe("client token repository, where each token lands", () => {
       expect(readFileSync(join(directory, "gym.token"), "utf8")).toBe(GYM_TOKEN);
       expect(readFileSync(join(directory, "eval-runner-2.token"), "utf8")).toBe(RUNNER_TOKEN);
       expect(readFileSync(join(directory, "host.token"), "utf8")).toBe(HOST_TOKEN);
+      expect(permissionsOf(join(directory, "host.token"))).toBe(OWNER_ONLY_FILE_MODE);
       expect(permissionsOf(join(directory, "gym.token"))).toBe(OWNER_ONLY_FILE_MODE);
       expect(permissionsOf(join(directory, "eval-runner-2.token"))).toBe(OWNER_ONLY_FILE_MODE);
     });
@@ -113,27 +101,23 @@ describe("client token repository, where each token lands", () => {
 });
 
 describe("client token repository, the root folder and the old file", () => {
-  test("creates a missing root folder, and every folder above it, with the root at 0700", () => {
+  test("token rotation restores owner-only permissions on both the root and the replacement", () => {
     withTempDirectory((directory) => {
       const root = join(directory, "fleet", ".torad");
+      const path = join(root, "host.token");
       const repository = repositoryAt(root);
-
-      expect(repository.write(host, SEAT_TOKEN).ok).toBe(true);
-
+      expect(repository.write(host, HOST_TOKEN).ok).toBe(true);
       expect(permissionsOf(root)).toBe(OWNER_ONLY_DIRECTORY_MODE);
-    });
-  });
+      expect(permissionsOf(path)).toBe(OWNER_ONLY_FILE_MODE);
+      expect(readFileSync(path, "utf8")).toBe(HOST_TOKEN);
 
-  test("tightens a root an older boot left at 0755", () => {
-    withTempDirectory((directory) => {
-      const root = join(directory, "root");
-      mkdirSync(root, { mode: READABLE_DIRECTORY_MODE });
       chmodSync(root, READABLE_DIRECTORY_MODE);
-      const repository = repositoryAt(root);
-
+      chmodSync(path, READABLE_FILE_MODE);
       expect(repository.write(host, SEAT_TOKEN).ok).toBe(true);
-
       expect(permissionsOf(root)).toBe(OWNER_ONLY_DIRECTORY_MODE);
+      expect(readdirSync(root)).toEqual(["host.token"]);
+      expect(readFileSync(path, "utf8")).toBe(SEAT_TOKEN);
+      expect(permissionsOf(path)).toBe(OWNER_ONLY_FILE_MODE);
     });
   });
 
@@ -150,35 +134,6 @@ describe("client token repository, the root folder and the old file", () => {
       expect(readFileSync(join(root, "host.token"), "utf8")).toBe(SEAT_TOKEN);
       expect(permissionsOf(root)).toBe(OWNER_ONLY_DIRECTORY_MODE);
       expect(logger.lines()).toEqual([]);
-    });
-  });
-});
-
-describe("client token repository, a rewrite", () => {
-  test("a rewrite replaces the old token and returns the file to 0600", () => {
-    withTempDirectory((directory) => {
-      const path = join(directory, "host.token");
-      writeFileSync(path, "old-token", { mode: READABLE_FILE_MODE });
-      chmodSync(path, READABLE_FILE_MODE);
-      const repository = repositoryAt(directory);
-
-      expect(repository.write(host, SEAT_TOKEN).ok).toBe(true);
-
-      expect(readFileSync(path, "utf8")).toBe(SEAT_TOKEN);
-      expect(permissionsOf(path)).toBe(OWNER_ONLY_FILE_MODE);
-    });
-  });
-
-  test("leaves nothing in the root but the token", () => {
-    withTempDirectory((directory) => {
-      const path = join(directory, "host.token");
-      const repository = repositoryAt(directory);
-
-      expect(repository.write(host, "first").ok).toBe(true);
-      expect(repository.write(host, "second").ok).toBe(true);
-
-      expect(readdirSync(directory)).toEqual(["host.token"]);
-      expect(readFileSync(path, "utf8")).toBe("second");
     });
   });
 });

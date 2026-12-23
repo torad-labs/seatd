@@ -2,14 +2,17 @@
 
 Step 1 of [pipes and workflows](pipes-and-workflows.md#part-4-build-plan): the ACP bridge (`seatd-pipe --acp`, Claude
 Desktop to `agy acp`) tells, as it runs, which input entered which turn, on which `agy` connection, which permission
-was asked in it, how it ended and what its reply was. Nothing Desktop is shown changes: the trace is told to an
-observer, and with none the bridge runs exactly as before.
+was asked in it, how it ended and what its reply was. The `agy` [adapter](pipe-adapters-v2.md#running-a-driver)
+reads these records in the session process for Desktop, or over `--acp-wire=record` for a separate consumer.
+The Desktop translator uses `inputShown` for echo order and `messageBoundary` for the transcript's message
+id and last line UUID. Neither record is evidence of entry or permission.
 
 ## The trace
 
-The specification is `apps/pipe/src/acp/acp-interaction.types.ts`. The trace
+The specification is `apps/pipe/src/acp/acp-interaction.types.ts`, and `acp-interaction-work.types.ts` for the work of
+a turn. The trace
 (`acp-interaction.service.ts`) is told by the bridge at the points where it acts, and gives each fact to its observer
-in one order per session, numbered by `seq` from 1. Every fact names its `generation`: which of the session's `agy`
+in one order per session, numbered by a `seq` that only rises. Every fact names its `generation`: which of the session's `agy`
 connections it is of, counted from 1. The trace reads no clock; whoever keeps a fact stamps when it was kept.
 
 | Fact | Statuses | What it says |
@@ -17,10 +20,16 @@ connections it is of, counted from 1. The trace reads no clock; whoever keeps a 
 | `generation` | `bound`, `retired` | The bridge took an `agy` connection, or let it go. A new connection retires the one before it. |
 | `input` | `admitted`, `dispatched`, `entered`, `absorbed`, `requeued`, `withdrawn`, `dropped`, `uncertain` | What became of one message, by its uuid: whether Desktop, the `seatd` inbox or a peer sent it, and whether the session had to give it a uuid because its line named none. |
 | `turn` | `opened`, `ended` | A turn on one connection, opened by an input or by `agy` on its own (opener `null`), ended once with its outcome. |
-| `prompt` | `opened`, `settled` | A permission `agy` asked (`native` is its request id) and Desktop was asked (`prompt` is that question's id), in the turn open when it was asked, or none between turns. |
+| `prompt` | `opened`, `settled` | A permission or a question `agy` asked (`native` is its request id) and Desktop was asked (`prompt` is that question's id), in the turn open when it was asked, or none between turns, with the call, the tool and the exact input an approval covers. |
+| `said` | `text`, `thinking`, `end` | A piece of what `agy` wrote, as it came. `end` has no text: the message those pieces are of is whole though no call or turn's end says so, as an attempt `agy` throws away is. |
+| `tool` | `started`, `ended` | A call `agy` made, from its start to its one end. Its `call` is never used again in the session, though `agy` may use its own id again: a call of a later connection has that connection's number at the end (`call-1_g2`). |
+| `toolReport` | `shown` | A result the session showed without an open call. It cannot start work or settle a call. |
+| `compaction` | `started`, `finished`, `over` | The agent began compacting, compacted its history, or stopped waiting without a boundary. A call left behind the boundary is marked `isCompacted` at its end; losing it does not draw a made-up reply. |
+| `task` | `started`, `ended` | Work the session tracks by its own row: a command, schedule or subagent. A command still in the foreground is marked `isForeground`. |
+| `used` | `turn` | What a turn that has ended used, and what went wrong in it. It follows the turn's end, because usage is read after it, and comes before the next message is given to `agy`. |
 
 A turn ends `succeeded`, `failed`, `interrupted`, `incomplete`, `requeued`, `lost` or `replaced`. Only a succeeded
-turn has a reply. A prompt settles `allowed`, `denied`, `withdrawn` or `lost`.
+turn has a reply. A prompt settles `allowed`, `denied`, `answered`, `withdrawn` or `lost`.
 
 ### Evidence
 
@@ -28,9 +37,20 @@ Sending an input never proves it entered. An input is `entered` (the turn's open
 that joined the turn) only on evidence, which the fact names:
 
 - `read`: `agy`'s transcript shows it read that very message, matched by its words, not by order;
-- `protocol`: `agy` finished the turn with its own `end_turn`. A bare `end_turn` during shutdown can be contradicted
-  by a cancelled planner step and the connection closing: an unread steer then runs on the replacement;
+- `protocol`: `agy` answered the turn's last outstanding prompt with `end_turn`. With concurrent steers the last
+  request sent can be answered first. While another request in the turn is still running, that answer is a
+  handoff, not proof of a read. Stop gives unread typed messages back together, in send order. An inbox
+  message with no matching read or confirmed finish remains unconfirmed, not delivered twice. After an
+  ambiguous error on its own request, only a matching read can confirm it, not another prompt's finish.
+  The trace waits for a failed steer's read window before closing the turn. A positional read alone
+  neither proves delivery nor cancels a later native acknowledgment. A cancelled planner step and a
+  closing connection can contradict a bare `end_turn` even if the opener was read. An unread typed steer then
+  runs on the replacement; an unread inbox message stays unconfirmed whether it opened or joined the turn;
 - `transcript`: for a reply, `agy`'s transcript recorded the same text as its final step.
+
+The adapter reports a turn with a named opener as `incomplete` if the agent reports success but never
+confirms entry of that opener. A read of a follow-up, or a late read from a previous turn, is not enough.
+Desktop keeps the visible transcript; the adapter does not certify a reply for another consumer.
 
 A turn's `contributors` are the inputs confirmed to have taken part beside its opener, sealed when it ends;
 `unconfirmed` are those given into it that nothing confirmed. Taking part is not owning the reply: a consumer that
@@ -42,22 +62,33 @@ A turn's reply is the text `agy` drew after its last tool call, exactly as drawn
 call, never a thought, never an attempt `agy` threw away. When a steer is read after an intermediate answer, only
 what follows that answer counts. ACP can prefix the next message with whitespace the transcript omits; comparison
 ignores leading whitespace but the trace keeps the exact text. A disagreement otherwise ends the turn `incomplete`
-with no reply. ACP ends a normal turn with an empty `result` string, so Desktop's
-result line is not the reply, and stays empty.
+with no reply. The native Desktop session keeps the reply in its transcript and ends a normal turn with
+an empty `result` string. A turn the agent started on its own names `null` as its user message.
+
+A hook may answer a message before the agent gets it. The input ends `dropped`, with `hookReply` for the
+answer the hook showed. It never enters an agent turn. The embedded Desktop client can reuse the UUID
+of an input blocked by a hook or withdrawn before dispatch. That does not reopen a dispatched input
+or a separate client's delivery receipt.
 
 ### Generations
 
 A connection's late words, answers and asks reach nothing on the connection that replaced it, even when `agy` reuses
-a request id. A prompt still open when its connection is lost settles `lost`; the turn ends `lost`, and what was given
-into it and not confirmed becomes `uncertain`. When the bridge gives the message again to a new `agy`, that is a new
-turn on the new generation, which the message must enter again.
+a request id. A prompt still open when its connection is lost settles `lost`, and nothing the connection still says
+counts. The turn ends as the bridge decides: `lost`, and what was given into it and not confirmed becomes
+`uncertain`; or, when `agy` had done nothing with its message, `requeued`. The message is then given to a new `agy`:
+a new turn on the new generation, which it must enter again. If no `agy` can be opened for it, or it is stopped
+first, it ends `dropped` or `withdrawn`. When a replacement could not open, `failedAttempt` keeps
+the model, context window and duration of the original attempt. A matching transcript read on the
+same connection just after a result withdraws the queued retry. It does not open another turn or
+produce a second result.
 
 ## The driver witness in a check run
 
 `seatd-pipe --check` keeps the trace as the run's driver witness. The check names a file in
 `SEATD_CHECK_INTERACTION_WITNESS` beside the run's mark (`SEATD_AGENT_CHECK_RUN`); the translator reads it before it
 starts anything and takes it out of its environment, so `agy` and every other child never see it. Each fact is kept
-as a record without text (`apps/pipe/src/check/check-interaction-record.policy.ts`): ids, statuses, generation,
+as a record without text (`apps/pipe/src/check/check-interaction-record.policy.ts`), and only those of the first four
+kinds: ids, statuses, generation,
 opener, confirmed contributors and outcome, and of a reply only its length, a digest of its whole text and a digest
 of each of its words, salted per translator. The check puts each record on the run's timeline as the `driver` source,
 and `--keep` keeps it in `timeline.jsonl` with the rest.
@@ -75,7 +106,8 @@ never passed.
 - Only the ACP bridge is traced. Claude native and Codex sessions keep their earlier behavior and tell no trace.
 - The trace lives in the translator. The daemon's delivery id for an inbox message is not in it; the message's uuid
   is the join, since the inbox gives the translator the delivery's line with that uuid.
-- The trace is told to an in-process observer. It is not published as a stream yet; that is step 2.
+- The record wire carries display notices beside the trace. Subagent progress and a silent wake can change
+  what Desktop shows without opening a turn, confirming a delivery or granting permission.
 - A turn `agy` begins on its own has no input. A message `agy` read but that the transcript never showed, and that
   `agy` did not end the turn on, stays `unconfirmed`.
 - A file the agent can write could be forged by a hostile agent with access to the run's folder; the witness guards

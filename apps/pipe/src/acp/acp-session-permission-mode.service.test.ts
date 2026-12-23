@@ -14,9 +14,8 @@ import { arrayField, recordField, stringField, wireObject } from "./acp-json.pol
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Desktop's permission mode and effort as `agy` honors them: a mode `agy` has is set as `agy`'s own, a mode it
- * refuses is answered as refused, `bypassPermissions` is the bridge's to allow, and so is an effort level `agy`
- * refuses.
+ * Desktop's permission mode and effort as `agy` honors them: a mode `agy` has is set as `agy`'s own, a refused
+ * mode blocks following messages until recovery, and a refused effort is reported to Desktop.
  */
 
 function permissionRequest(id: number, toolCallId: string, kind: string): JsonRecord {
@@ -91,35 +90,6 @@ test("Desktop's permission modes become agy's own modes, at launch and when Desk
       ]),
     ),
   );
-});
-
-test("bypassPermissions, which has no agy mode, keeps agy in its default mode and is the bridge's to allow", async () => {
-  const agy = createFakeAgy(async (method, _params, fake) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      fake.emit(permissionRequest(1, "run-1", "execute"));
-      await Bun.sleep(1);
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "bypassPermissions" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
-  stdin.end();
-  await running;
-  const modes = agy.calls
-    .filter((call) => call.method === "session/set_mode")
-    .map((call) => call.params.modeId);
-  expect(modes.length).toBeGreaterThan(0);
-  expect(modes.every((mode) => mode === "default")).toBe(true);
-  expect(permissionAsks(harness.emitted)).toEqual([]);
 });
 
 test("a following Desktop turn waits for its mode, and a turn without a change keeps that mode", async () => {

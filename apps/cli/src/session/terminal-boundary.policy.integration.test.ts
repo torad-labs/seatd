@@ -24,42 +24,44 @@ const UNITS = [
   `${ESC}Ppay\\load${ESC}\\`,
 ];
 
-for (const unit of UNITS) {
-  test(`copy-mode boundaries match native terminal interpretation of ${JSON.stringify(unit)}`, () => {
-    const boundary = new TerminalBoundary();
-    for (let offset = 0; offset <= unit.length; offset += 1) {
-      if (offset > 0) {
-        boundary.accept(unit.charAt(offset - 1));
-      }
-      const prefix = unit.slice(0, offset);
-      using screen = new RioScreen(GRID);
-      screen.feed(encoder.encode(prefix));
-      screen.feed(encoder.encode(SENTINEL));
-      expect(boundary.isComplete, JSON.stringify(prefix)).toBe(screen.frame().includes(SENTINEL));
+test("at every cut in a mixed stream copy notices print exactly when rio-vt can show them", () => {
+  const boundary = new TerminalBoundary();
+  const stream = UNITS.join("");
+  for (let offset = 0; offset <= stream.length; offset += 1) {
+    if (offset > 0) {
+      boundary.accept(stream.charAt(offset - 1));
     }
-  });
-}
+    const prefix = stream.slice(0, offset);
+    using screen = new RioScreen(GRID);
+    screen.feed(encoder.encode(prefix));
+    screen.feed(encoder.encode(SENTINEL));
+    expect(boundary.isComplete, `cut ${offset}: ${JSON.stringify(prefix)}`).toBe(
+      screen.frame().includes(SENTINEL),
+    );
+  }
+});
 
 /** Seat bytes that save the cursor in the terminal's one slot, each fed a unit at a time, as chunks may split them. */
 const CURSOR_SAVES = [`${ESC}7`, `${ESC}[s`, "\u009bs", `${ESC}[?1048h`, `${ESC}[?1049h`, `${ESC}[?25;1049h`];
 /** Seat bytes that look alike and save nothing: margins, a reset of the mode, other modes, a restore, a string. */
 const NO_CURSOR_SAVES = [`${ESC}[5;10s`, `${ESC}[?1049l`, `${ESC}[?25h`, `${ESC}8`, `${ESC}]0;7s\u0007`];
 
-for (const unit of CURSOR_SAVES) {
-  test(`${JSON.stringify(unit)} is a cursor save the seat's bytes made, and a local notice's reset keeps it`, () => {
+test("only a completed cursor save claims the slot and neither local notices nor lookalikes release it", () => {
+  const lookalikes = NO_CURSOR_SAVES.join("");
+  for (const save of CURSOR_SAVES) {
     const boundary = new TerminalBoundary();
-    for (const character of unit) {
-      boundary.accept(character);
+    const label = JSON.stringify(save);
+    for (const unit of NO_CURSOR_SAVES) {
+      boundary.accept(unit);
+      expect(boundary.hasSavedCursor, JSON.stringify(unit)).toBe(false);
     }
+    for (const unit of save) {
+      expect(boundary.hasSavedCursor, label).toBe(false);
+      boundary.accept(unit);
+    }
+    expect(boundary.hasSavedCursor, label).toBe(true);
     boundary.reset();
-    expect(boundary.hasSavedCursor).toBe(true);
-  });
-}
-
-for (const unit of NO_CURSOR_SAVES) {
-  test(`${JSON.stringify(unit)} saves no cursor`, () => {
-    const boundary = new TerminalBoundary();
-    boundary.accept(unit);
-    expect(boundary.hasSavedCursor).toBe(false);
-  });
-}
+    boundary.accept(lookalikes);
+    expect(boundary.hasSavedCursor, label).toBe(true);
+  }
+});

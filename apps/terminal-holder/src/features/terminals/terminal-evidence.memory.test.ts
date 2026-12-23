@@ -44,6 +44,7 @@ function memoryWorld(): EvidenceWorld {
         group: pid,
         terminal: TERMINAL,
         foregroundGroup: pid,
+        isSessionLeader: false,
         run,
         cpuTicks: CPU_TICKS,
         command: kind,

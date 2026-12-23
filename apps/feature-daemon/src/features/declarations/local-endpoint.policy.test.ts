@@ -3,67 +3,48 @@ import { isLocalEndpoint } from "./local-endpoint.policy.ts";
 
 const LOOPBACK_ORIGIN = "http://127.0.0.1:8080";
 
-/** Fleet `SeatTable.kt` `LocalEndpoint.isLocal`, row by row: what stays on this machine and what does not. */
-interface EndpointRow {
-  readonly endpoint: string;
-  readonly isLocal: boolean;
-  readonly why: string;
-}
-
-const ROWS: readonly EndpointRow[] = [
-  { endpoint: "http://127.0.0.1:8080", isLocal: true, why: "IPv4 loopback with a port" },
-  { endpoint: "http://127.0.0.1:8080/v1", isLocal: true, why: "a path after the authority" },
-  {
-    endpoint: "https://localhost:443/v1?x=1#y",
-    isLocal: true,
-    why: "https, localhost, a query and a fragment",
-  },
-  { endpoint: "http://[::1]:11434/v1", isLocal: true, why: "IPv6 loopback with a port" },
-  { endpoint: "unix:/run/model.sock", isLocal: true, why: "a unix socket at an absolute path" },
-  { endpoint: "unix:run/model.sock", isLocal: false, why: "a unix socket at a relative path" },
-  { endpoint: "http://127.0.0.1", isLocal: false, why: "no port" },
-  { endpoint: "http://127.0.0.1:", isLocal: false, why: "an empty port" },
-  { endpoint: "http://127.0.0.1:80a", isLocal: false, why: "a port that is not digits" },
-  { endpoint: "http://[::1]:", isLocal: false, why: "IPv6 loopback with an empty port" },
-  { endpoint: "http://10.0.0.5:8080", isLocal: false, why: "a host that is not loopback" },
-  {
-    endpoint: "http://127.0.0.2:8080",
-    isLocal: false,
-    why: "another 127/8 address is not the exact literal",
-  },
-  {
-    endpoint: "http://localhost.evil.example:8080",
-    isLocal: false,
-    why: "a host that only starts with localhost",
-  },
-  {
-    endpoint: `${LOOPBACK_ORIGIN}@evil.example`,
-    isLocal: false,
-    why: "userinfo that hides the real host",
-  },
-  { endpoint: "http://user@127.0.0.1:8080", isLocal: false, why: "any @ in the authority" },
-  { endpoint: "ftp://127.0.0.1:21", isLocal: false, why: "a scheme that is not http or https" },
-  { endpoint: "HTTP://127.0.0.1:8080", isLocal: false, why: "the scheme is matched exactly, as Fleet does" },
-  { endpoint: "127.0.0.1:8080", isLocal: false, why: "no scheme at all" },
-  { endpoint: "", isLocal: false, why: "nothing" },
-  {
-    endpoint: "http://127.0.0.1:8080/v1\n",
-    isLocal: false,
-    why: "a control character, which an env value must not carry",
-  },
-];
-
-function verdictOf(row: EndpointRow): "local" | "refused" {
-  if (row.isLocal) {
-    return "local";
-  }
-  return "refused";
-}
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+const C0_COUNT = 32;
 
 describe("a local seat's endpoint stays on this machine", () => {
-  for (const row of ROWS) {
-    test(`${JSON.stringify(row.endpoint)} is ${verdictOf(row)}: ${row.why}`, () => {
-      expect(isLocalEndpoint(row.endpoint)).toBe(row.isLocal);
-    });
-  }
+  test("only an exact loopback authority with a numeric port is local in either scheme", () => {
+    const impostors = ["localhost.evil.example", "127.0.0.2", "10.0.0.5", "user@127.0.0.1"];
+    for (const scheme of ["http", "https"]) {
+      const prefix = `${scheme}://`;
+      const hosts = [...LOOPBACK_HOSTS, ...impostors];
+      expect(hosts.filter((host) => isLocalEndpoint(`${prefix}${host}:8080`))).toEqual(LOOPBACK_HOSTS);
+      for (const host of LOOPBACK_HOSTS) {
+        const origin = prefix + host;
+        const suffixes = [
+          "",
+          ":",
+          ":80a",
+          ":8080@evil.example",
+          ":443/v1?x=1#y",
+          ":8080/v1@evil",
+          ":8080?user=@evil",
+          ":8080#@evil",
+        ];
+        expect(
+          suffixes.filter((suffix) => isLocalEndpoint(origin + suffix)),
+          origin,
+        ).toEqual([":443/v1?x=1#y", ":8080/v1@evil", ":8080?user=@evil", ":8080#@evil"]);
+      }
+    }
+  });
+
+  test("only exact schemes with absolute targets are eligible, including Unix sockets", () => {
+    expect(isLocalEndpoint("unix:/run/model.sock")).toBe(true);
+    expect(isLocalEndpoint("unix:run/model.sock")).toBe(false);
+    expect(isLocalEndpoint("")).toBe(false);
+    expect(isLocalEndpoint("127.0.0.1:8080")).toBe(false);
+    expect(isLocalEndpoint("ftp://127.0.0.1:21")).toBe(false);
+    expect(isLocalEndpoint(LOOPBACK_ORIGIN.toUpperCase())).toBe(false);
+  });
+
+  test("no C0 control or DEL can travel even in an otherwise valid path", () => {
+    const controls = [...Array.from({ length: C0_COUNT }, (_, code) => String.fromCodePoint(code)), "\u007f"];
+    expect(controls.filter((control) => isLocalEndpoint(`${LOOPBACK_ORIGIN}/v1${control}`))).toEqual([]);
+    expect(controls.filter((control) => isLocalEndpoint(`unix:/run/${control}model.sock`))).toEqual([]);
+  });
 });

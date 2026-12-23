@@ -13,22 +13,37 @@ const TIMER: OpenTool = { name: "schedule", title: "Timer", kind: "other" };
 const SEARCH: OpenTool = { name: "mcp_exa_web_search", title: "search", kind: "other" };
 const SCHEDULE_STEPS = ["Timer: 4m, Prompt: Check the build", "Cron: 25 * * * *, Prompt: Check the build"];
 
-test.each(SCHEDULE_STEPS)("%s means the open schedule call, never a command", (description) => {
+test.each(SCHEDULE_STEPS)(
+  "%s matches the schedule, leaving the command and unrelated tools open",
+  (description) => {
+    const open: Map<string, OpenTool> = new Map([
+      ["search", SEARCH],
+      ["command", COMMAND],
+      ["timer", TIMER],
+    ]);
+    expect(backgroundedToolOf(open, description)).toBe("timer");
+    open.delete("timer");
+    expect(backgroundedToolOf(open, description)).toBeUndefined();
+    expect(backgroundedToolOf(open, "bun test")).toBe("command");
+    expect(backgroundedToolOf(open, undefined)).toBe("command");
+    open.delete("command");
+    expect(backgroundedToolOf(open, "bun test")).toBeUndefined();
+  },
+);
+
+test("a workflow run is told from other open calls by its own description, or not at all", () => {
+  const run = (description: string): OpenTool =>
+    openToolOf({ name: "run_workflow", title: "Run", rawInput: wireObject([["Description", description]]) });
   const open: Map<string, OpenTool> = new Map([
-    ["command", COMMAND],
-    ["timer", TIMER],
+    ["search", SEARCH],
+    ["first", run("Audit")],
   ]);
-  expect(backgroundedToolOf(open, description)).toBe("timer");
-});
-
-test.each(SCHEDULE_STEPS)("%s with no schedule call open closes nothing", (description) => {
-  const open: Map<string, OpenTool> = new Map([["command", COMMAND]]);
-  expect(backgroundedToolOf(open, description)).toBeUndefined();
-});
-
-test("a command step never closes the one open call that is not a command", () => {
-  const open: Map<string, OpenTool> = new Map([["search", SEARCH]]);
+  expect(backgroundedToolOf(open, "Audit")).toBe("first");
+  open.set("command", COMMAND).set("second", run("Fix"));
+  expect(backgroundedToolOf(open, "Fix\nmore")).toBe("second");
   expect(backgroundedToolOf(open, "bun test")).toBeUndefined();
+  open.set("third", run("Fix"));
+  expect(backgroundedToolOf(open, "Fix")).toBeUndefined();
 });
 
 function cronTool(cron: string, prompt: string): OpenTool {

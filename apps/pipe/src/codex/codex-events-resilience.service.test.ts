@@ -151,47 +151,6 @@ test("rollout I/O error during compaction detaches the dead session and always c
   expect(world.emitted.filter((line) => line.type === "result")[1]?.is_error).toBe(false);
 });
 
-test("ignores stale turn/completed events whose turnId does not match the active turn", async () => {
-  const codex = createFakeCodex((method) => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    if (method === "turn/start") {
-      return { kind: "result", result: { turn: { id: "turn-current" } } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const world = createEventsWorld({ start: () => codex.connection });
-  const stdin = createLineStream();
-  const running = runCodexSession(world.deps, stdin.iterable);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run" } });
-  await waitUntil(() => codex.calls.some((call) => call.method === "turn/start"));
-  await Promise.resolve();
-  await Promise.resolve();
-
-  codex.emit({
-    jsonrpc: "2.0",
-    method: "turn/completed",
-    params: { turn: { id: "turn-stale", status: "interrupted" } },
-  });
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(world.emitted.filter((line) => line.type === "result")).toHaveLength(0);
-
-  codex.emit({
-    jsonrpc: "2.0",
-    method: "turn/completed",
-    params: { turn: { id: "turn-current", status: "completed" } },
-  });
-  await waitUntil(() => world.emitted.filter((line) => line.type === "result").length === 1);
-  stdin.end();
-  await running;
-
-  const finalResult = world.emitted.find((line) => line.type === "result");
-  expect(finalResult?.is_error).toBe(false);
-  expect(finalResult?.stop_reason).toBe("end_turn");
-});
-
 test("pendingMcp calls time out with a JSON-RPC error instead of hanging Codex forever", async () => {
   const codex = createFakeCodex((method) => {
     if (method === "thread/start") {
@@ -225,7 +184,7 @@ test("pendingMcp calls time out with a JSON-RPC error instead of hanging Codex f
   expect(world.logs.some((line) => line.includes("ccd_session") && line.includes("timed out"))).toBe(true);
 });
 
-test("logs turn/interrupt refusals cleanly instead of ignoring them", async () => {
+test("a stale completion and a refused interrupt leave the current turn open until its own completion", async () => {
   const codex = createFakeCodex((method): AcpAnswer => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
@@ -246,6 +205,15 @@ test("logs turn/interrupt refusals cleanly instead of ignoring them", async () =
   await Promise.resolve();
   await Promise.resolve();
 
+  codex.emit({
+    jsonrpc: "2.0",
+    method: "turn/completed",
+    params: { turn: { id: "turn-stale", status: "interrupted" } },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(world.emitted.filter((line) => line.type === "result")).toHaveLength(0);
+
   stdin.push(controlLine("int-1", { subtype: "interrupt" }));
   await waitUntil(() =>
     world.logs.some(
@@ -255,6 +223,7 @@ test("logs turn/interrupt refusals cleanly instead of ignoring them", async () =
         line.includes("turn already finishing"),
     ),
   );
+  expect(world.emitted.filter((line) => line.type === "result")).toEqual([]);
   codex.emit({
     jsonrpc: "2.0",
     method: "turn/completed",
@@ -265,4 +234,8 @@ test("logs turn/interrupt refusals cleanly instead of ignoring them", async () =
   await running;
 
   expect(world.logs.some((line) => line.includes("turn already finishing"))).toBe(true);
+  expect(world.emitted.filter((line) => line.type === "result")).toHaveLength(1);
+  const finalResult = world.emitted.find((line) => line.type === "result");
+  expect(finalResult?.is_error).toBe(false);
+  expect(finalResult?.stop_reason).toBe("end_turn");
 });

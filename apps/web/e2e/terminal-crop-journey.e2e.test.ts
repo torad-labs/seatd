@@ -53,10 +53,8 @@ test(
       );
       await clickCropTarget(small);
       await waitForTerminal(small, "SGR_SMALL_OK");
-      expect(await small.locator("#terminal .xterm-rows").textContent()).toContain("SGR_SMALL_OK");
       await clickCropTarget(large, "SGR_SMALL_OK");
       await waitForTerminal(large, "SGR_LARGE_OK");
-      expect(await large.locator("#terminal .xterm-rows").textContent()).toContain("SGR_LARGE_OK");
       await clickCropTarget(small, "LEGACY_READY");
       await waitForTerminal(small, "CROP_DONE");
       // A wrong click paints WRONG=… in its place, and this wait then fails with the screen's text.

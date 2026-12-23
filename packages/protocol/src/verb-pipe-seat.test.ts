@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { refusal } from "./_verb-argument-rows.ts";
 import {
   type PipeReportArguments,
   type PipeSpawnArguments,
@@ -31,8 +32,13 @@ const KEPT_TOKEN = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ff
 const SHORT_TOKEN = KEPT_TOKEN.slice(1);
 
 describe("pipeSpawn", () => {
-  test("reads back the launch its sender built, arguments verbatim", () => {
-    expect(parsePipeSpawn(pipeSpawnArgumentsOf(LAUNCH))).toEqual({ ok: true, value: LAUNCH });
+  test("both executable and working directory must be absolute", () => {
+    const launch = pipeSpawnArgumentsOf(LAUNCH);
+    for (const field of ["provider", "workDir"]) {
+      expect<unknown>(parsePipeSpawn({ ...launch, [field]: "relative" })).toEqual(
+        refusal(`pipeSpawn ${field} must be an absolute path`),
+      );
+    }
   });
 
   test("reads back an adoption of a running process, its scope, its token and its replacement generation", () => {
@@ -56,44 +62,28 @@ describe("pipeSpawn", () => {
     expect(parsePipeSpawn(pipeSpawnArgumentsOf(adoption))).toEqual({ ok: true, value: adoption });
   });
 
-  test.each([
-    ["a relative program", { ...pipeSpawnArgumentsOf(LAUNCH), provider: "claude" }],
-    ["a relative folder", { ...pipeSpawnArgumentsOf(LAUNCH), workDir: "project" }],
-    ["an adoption with no pid", { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { token: KEPT_TOKEN } }],
-    [
-      "an adoption whose token is no seat token, as a host's or a role's could be",
-      { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242, token: "kept" } },
-    ],
-    [
-      "an adoption whose token is hex of another length",
-      { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242, token: SHORT_TOKEN } },
-    ],
-    ["an adoption with no token", { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242 } }],
-    [
-      "an adoption with a negative replacement generation",
-      { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242, token: KEPT_TOKEN, replacement: -1 } },
-    ],
-    [
-      "an adoption with a fractional replacement generation",
-      { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242, token: KEPT_TOKEN, replacement: 1.5 } },
-    ],
-  ])("refuses %s", (_case, args) => {
-    expect(parsePipeSpawn(args)).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
+  test("adoption requires both a live pid shape and a full lowercase token", () => {
+    const launch = pipeSpawnArgumentsOf(LAUNCH);
+    expect<unknown>(parsePipeSpawn({ ...launch, adopt: { token: KEPT_TOKEN } })).toEqual(
+      refusal("adopt.pid must be a positive safe integer"),
+    );
+    const fractionalGeneration = 1.5;
+    for (const replacement of [-1, fractionalGeneration]) {
+      expect(parsePipeSpawn({ ...launch, adopt: { pid: 4242, token: KEPT_TOKEN, replacement } }).ok).toBe(
+        false,
+      );
+    }
+    const invalid = refusal(
+      "adopt.token must be the seat token the process carries: 64 lowercase hex digits",
+    );
+    expect<unknown>(parsePipeSpawn({ ...launch, adopt: { pid: 4242 } })).toEqual(invalid);
+    for (const token of [KEPT_TOKEN.toUpperCase(), SHORT_TOKEN, `${KEPT_TOKEN}0`]) {
+      expect<unknown>(parsePipeSpawn({ ...launch, adopt: { pid: 4242, token } })).toEqual(invalid);
+    }
   });
 });
 
 describe("pipeSpawn results", () => {
-  test("reads a plan's argv, environment and scope", () => {
-    const plan = {
-      seat: "seatd-dev-desktop",
-      token: "minted",
-      argv: ["systemd-run", "--user", "--scope", "--", "/bin/claude"],
-      env: Object.fromEntries([["SEATD_SEAT", "seatd-dev-desktop"]]),
-      scope: "seatd-spawn-seatd-dev-desktop-0001.scope",
-    };
-    expect(readPipeSpawnResult(plan)).toEqual({ ok: true, value: plan });
-  });
-
   test("reads the model switch a plan carries, including optional translatorArgs, and ignores a partial one", () => {
     const modelSwitch = {
       prefix: "claude-antigravity--",
@@ -121,71 +111,93 @@ describe("pipeSpawn results", () => {
 });
 
 describe("pipeSpawn's Desktop session", () => {
-  test("reads back the Desktop session that started the launcher, on a launch and on an adoption", () => {
-    const linked: PipeSpawnArguments = { ...LAUNCH, hostSession: DESKTOP_SESSION };
-    expect(parsePipeSpawn(pipeSpawnArgumentsOf(linked))).toEqual({ ok: true, value: linked });
-    const adoption: PipeSpawnArguments = {
-      ...linked,
-      adopt: { pid: 4242, scope: undefined, token: KEPT_TOKEN },
-    };
-    expect(parsePipeSpawn(pipeSpawnArgumentsOf(adoption))).toEqual({ ok: true, value: adoption });
-  });
-
-  test("sends no host session field for a launch that has none, as a launcher built before it sent", () => {
+  test("only canonical desktop identities may accompany a launch or adoption with any scope", () => {
+    for (const hostSession of [undefined, DESKTOP_SESSION]) {
+      const linked: PipeSpawnArguments = { ...LAUNCH, hostSession };
+      expect(parsePipeSpawn(pipeSpawnArgumentsOf(linked))).toEqual({ ok: true, value: linked });
+      for (const scope of [undefined, "seatd-spawn-seatd-dev-desktop-0001.scope"]) {
+        const adoption: PipeSpawnArguments = { ...linked, adopt: { pid: 4242, scope, token: KEPT_TOKEN } };
+        expect(parsePipeSpawn(pipeSpawnArgumentsOf(adoption))).toEqual({ ok: true, value: adoption });
+      }
+    }
     expect(pipeSpawnArgumentsOf(LAUNCH)).not.toHaveProperty("hostSession");
     expect(parsePipeSpawn({ ...pipeSpawnArgumentsOf(LAUNCH), hostSession: null })).toEqual({
       ok: true,
       value: LAUNCH,
     });
-  });
 
-  test.each([
-    [
-      "a host session that is not Desktop's local_ id",
-      { ...pipeSpawnArgumentsOf(LAUNCH), hostSession: "2c9c7404-6835-4311-8fff-b11ab2550f7c" },
-    ],
-    [
-      "a host session in upper case",
-      { ...pipeSpawnArgumentsOf(LAUNCH), hostSession: DESKTOP_SESSION.toUpperCase() },
-    ],
-    [
-      "a host session with more after the id",
-      { ...pipeSpawnArgumentsOf(LAUNCH), hostSession: `${DESKTOP_SESSION}\n` },
-    ],
-    ["a host session that is not a string", { ...pipeSpawnArgumentsOf(LAUNCH), hostSession: 7 }],
-  ])("refuses %s", (_case, args) => {
-    expect(parsePipeSpawn(args)).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
+    const launch = pipeSpawnArgumentsOf(LAUNCH);
+    const invalid = refusal(
+      "pipeSpawn hostSession must be a Claude Desktop session id: local_ and a lowercase uuid",
+    );
+    for (const hostSession of [DESKTOP_SESSION.toUpperCase(), `${DESKTOP_SESSION}\n`, false]) {
+      expect<unknown>(parsePipeSpawn({ ...launch, hostSession })).toEqual(invalid);
+    }
   });
 });
 
 describe("pipeReport", () => {
-  const reports: readonly PipeReportArguments[] = [
-    { seat: "desk", token: "minted", event: { kind: "started", pid: 4242 } },
-    { seat: "desk", token: "minted", event: { kind: "failed", reason: "systemd-run is missing" } },
-    { seat: "desk", token: "minted", event: { kind: "exited", code: 0, signal: undefined } },
-    { seat: "desk", token: "minted", event: { kind: "exited", code: undefined, signal: "SIGTERM" } },
-    { seat: "desk", token: "minted", event: { kind: "replacing" }, replacement: 2 },
-    { seat: "desk", token: "minted", event: { kind: "replaced", pid: 4343 }, replacement: 2 },
-  ];
+  test("a replacement stream preserves its seat, event order and the final process id", () => {
+    const owner = { seat: "desk", token: "minted" };
+    const reports: readonly PipeReportArguments[] = [
+      { ...owner, event: { kind: "started", pid: 4242 } },
+      { ...owner, event: { kind: "replacing" }, replacement: 2 },
+      { ...owner, event: { kind: "replaced", pid: 4343 }, replacement: 2 },
+      { ...owner, event: { kind: "exited", code: 0, signal: undefined } },
+    ];
+    const frames = reports.map(pipeReportArgumentsOf);
+    expect(frames).toEqual([
+      { ...owner, event: "started", pid: 4242 },
+      { ...owner, event: "replacing", replacement: 2 },
+      { ...owner, event: "replaced", pid: 4343, replacement: 2 },
+      { ...owner, event: "exited", code: 0, signal: null },
+    ]);
+    expect(frames.map(parsePipeReport)).toEqual(reports.map((value) => ({ ok: true, value })));
+  });
 
-  test.each(reports.map((report) => [report.event.kind, report] as const))(
-    "reads back %s",
-    (_kind, report) => {
-      expect(parsePipeReport(pipeReportArgumentsOf(report))).toEqual({ ok: true, value: report });
-    },
-  );
+  test("failure before startup and a signal exit are distinct from exit zero", () => {
+    const owner = { seat: "desk", token: "minted" };
+    const failed: PipeReportArguments = {
+      ...owner,
+      event: { kind: "failed", reason: "systemd-run is missing" },
+    };
+    const signaled: PipeReportArguments = {
+      ...owner,
+      event: { kind: "exited", code: undefined, signal: "SIGTERM" },
+    };
+    expect(parsePipeReport(pipeReportArgumentsOf(failed))).toEqual({ ok: true, value: failed });
+    expect(parsePipeReport(pipeReportArgumentsOf(signaled))).toEqual({ ok: true, value: signaled });
+  });
 
-  test.each([
-    ["a start with no pid", { seat: "desk", token: "t", event: "started" }],
-    ["an exit code out of range", { seat: "desk", token: "t", event: "exited", code: 300 }],
-    ["a replacement with no pid", { seat: "desk", token: "t", event: "replaced" }],
-    [
-      "a replacement generation below zero",
-      { seat: "desk", token: "t", event: "replacing", replacement: -1 },
-    ],
-    ["an event it does not know", { seat: "desk", token: "t", event: "paused" }],
-  ])("refuses %s", (_case, args) => {
-    expect(parsePipeReport(args)).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
+  test("only recognized process events carrying a valid pid can report a new writer", () => {
+    const owner = { seat: "desk", token: "t" };
+    expect(parsePipeReport({ ...owner, event: "replacing", replacement: -1 }).ok).toBe(false);
+    for (const event of ["started", "replaced"]) {
+      const reason = refusal(`pipeReport ${event} needs a positive safe integer pid`);
+      expect<unknown>(parsePipeReport({ ...owner, event })).toEqual(reason);
+      expect<unknown>(parsePipeReport({ ...owner, event, pid: 0 })).toEqual(reason);
+      expect<unknown>(parsePipeReport({ ...owner, event, pid: Number.MAX_SAFE_INTEGER + 1 })).toEqual(reason);
+    }
+    expect<unknown>(parsePipeReport({ ...owner, event: "paused", pid: 1 })).toEqual(
+      refusal("unknown pipeReport event: paused"),
+    );
+  });
+
+  test("an exit status is exactly one unsigned byte when supplied", () => {
+    const exit = { seat: "desk", token: "t", event: "exited" };
+    const maximum = 255;
+    for (let code = 0; code <= maximum; code += 1) {
+      expect(parsePipeReport({ ...exit, code })).toMatchObject({
+        ok: true,
+        value: { event: { kind: "exited", code } },
+      });
+    }
+    const fraction = 0.5;
+    for (const code of [-1, maximum + 1, fraction, "0"]) {
+      expect<unknown>(parsePipeReport({ ...exit, code })).toEqual(
+        refusal("pipeReport code must be an integer from 0 to 255"),
+      );
+    }
   });
 });
 
@@ -194,50 +206,26 @@ describe("the plan's one-shot bypass", () => {
     seat: "seatd-dev-desktop",
     token: "minted",
     argv: ["systemd-run", "--user", "--scope", "--", "/bin/claude"],
-    env: {},
+    env: Object.fromEntries([["SEATD_SEAT", "seatd-dev-desktop"]]),
     scope: "seatd-spawn-seatd-dev-desktop-0001.scope",
   };
 
-  test("reads the one-shot bypass a plan carries, as its last field", () => {
-    expect(readPipeSpawnResult({ ...wrapperPlan, firstLaunchBypass: true })).toEqual({
+  test("only literal true enables a bypass and only a complete argument list replaces its defaults", () => {
+    expect(readPipeSpawnResult(wrapperPlan)).toEqual({ ok: true, value: wrapperPlan });
+    const enabled = { ...wrapperPlan, firstLaunchBypass: true } as const;
+    const custom = { ...enabled, bypassArgs: ["--no-confirm"] };
+    expect(readPipeSpawnResult(custom)).toEqual({ ok: true, value: custom });
+    expect(readPipeSpawnResult(enabled)).toEqual({ ok: true, value: enabled });
+    expect(readPipeSpawnResult({ ...enabled, bypassArgs: ["--one", false] })).toEqual({
       ok: true,
-      value: { ...wrapperPlan, firstLaunchBypass: true },
+      value: enabled,
     });
-  });
 
-  test("reads custom bypassArgs when a profile overrides the default bypass flags", () => {
-    const nonStringArg = 7;
-    expect(
-      readPipeSpawnResult({ ...wrapperPlan, firstLaunchBypass: true, bypassArgs: ["--no-confirm"] }),
-    ).toEqual({
-      ok: true,
-      value: { ...wrapperPlan, firstLaunchBypass: true, bypassArgs: ["--no-confirm"] },
-    });
-    expect(
-      readPipeSpawnResult({ ...wrapperPlan, firstLaunchBypass: true, bypassArgs: [nonStringArg] }),
-    ).toEqual({
-      ok: true,
-      value: { ...wrapperPlan, firstLaunchBypass: true },
-    });
-  });
-
-  test("reads a plan with no bypass as a plan without the field, as an older launcher does", () => {
-    const plan = { seat: "desk", token: "minted", argv: ["/bin/claude"], env: {} };
-    expect(readPipeSpawnResult(plan)).toEqual({ ok: true, value: { ...plan, scope: undefined } });
-  });
-
-  test.each([
-    ["a bypass that is not true", { firstLaunchBypass: "yes" }],
-    ["a bypass that is false", { firstLaunchBypass: false }],
-    ["a bypass that is null", { firstLaunchBypass: null }],
-  ])(
-    "reads a plan whose bypass is %s without the field, as a field no launch is acted on by",
-    (_case, extra) => {
-      const plan = { seat: "desk", token: "minted", argv: ["/bin/claude"], env: {}, ...extra };
-      expect(readPipeSpawnResult(plan)).toEqual({
+    expect(readPipeSpawnResult({ ...wrapperPlan, firstLaunchBypass: "true", bypassArgs: ["--one"] })).toEqual(
+      {
         ok: true,
-        value: { seat: "desk", token: "minted", argv: ["/bin/claude"], env: {}, scope: undefined },
-      });
-    },
-  );
+        value: wrapperPlan,
+      },
+    );
+  });
 });

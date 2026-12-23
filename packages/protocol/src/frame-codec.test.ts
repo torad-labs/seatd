@@ -8,7 +8,6 @@ const MAX_BODY_BYTES = 262_144;
 const HEADER_BYTES = 4;
 /** `{"a":"` and `"}` around the filler of a body of a chosen size. */
 const BODY_WRAPPER_BYTES = 8;
-const UNFINISHED_FRAME_BYTES = 6;
 const LENGTH_WITH_HIGH_BIT_SET = 0x80_00_00_00;
 const FLOOD_PREFIXES = 4096;
 const BURST_FRAMES = 2000;
@@ -39,31 +38,25 @@ function prefixOf(byteLength: number): Uint8Array {
   return header;
 }
 
-/** A JSON body of exactly `byteLength` bytes: `{"a":"xxx…"}`. */
+/** The four-byte character distinguishes the wire byte budget from the JavaScript string length. */
 function bodyOfExactly(byteLength: number): Uint8Array {
-  const filler = "x".repeat(byteLength - BODY_WRAPPER_BYTES);
-  return new TextEncoder().encode(`{"a":"${filler}"}`);
+  const glyph = "🪑";
+  const encoder = new TextEncoder();
+  const filler = "x".repeat(byteLength - BODY_WRAPPER_BYTES - encoder.encode(glyph).byteLength);
+  return encoder.encode(`{"a":"${glyph}${filler}"}`);
 }
 
 const payload = { verb: "write", args: { seat: "builder-a", bytes: "ls\r" } };
 const malformedFrame: DecodedFrame = { kind: "malformed" };
 
 describe("frame encoding", () => {
-  test("a frame is a 4-byte big-endian length followed by its UTF-8 JSON body", () => {
-    const frame = frameBytesOf({ ok: true });
-    const body = new TextEncoder().encode('{"ok":true}');
-    expect(new DataView(frame.buffer).getUint32(0, false)).toBe(body.byteLength);
-    expect(frame.subarray(HEADER_BYTES)).toEqual(body);
-  });
-
-  test("a body of exactly the cap is encoded", () => {
+  test("the big-endian byte count includes UTF-8 at the exact cap but one extra byte cannot be emitted", () => {
     const body = bodyOfExactly(MAX_BODY_BYTES);
     expect(body.byteLength).toBe(MAX_BODY_BYTES);
-    const encoded = encodeFrame(JSON.parse(new TextDecoder().decode(body)));
-    expect(encoded.ok).toBe(true);
-  });
-
-  test("a body one byte over the cap is refused, so we never emit what our own decoder rejects", () => {
+    const value = JSON.parse(new TextDecoder().decode(body));
+    const frame = frameBytesOf(value);
+    expect(frame).toEqual(concatBytes([prefixOf(MAX_BODY_BYTES), body]));
+    expect(new FrameDecoder().push(frame).frames).toEqual([{ kind: "payload", payload: value }]);
     const tooLarge = JSON.parse(new TextDecoder().decode(bodyOfExactly(MAX_BODY_BYTES + 1)));
     const encoded = encodeFrame(tooLarge);
     expect(encoded).toEqual({
@@ -71,104 +64,45 @@ describe("frame encoding", () => {
       error: { kind: "frameTooLarge", byteLength: MAX_BODY_BYTES + 1, maxByteLength: MAX_BODY_BYTES },
     });
   });
-
-  test("a multi-byte character is measured in bytes, not characters", () => {
-    const frame = frameBytesOf({ seat: "ø" });
-    const declared = new DataView(frame.buffer).getUint32(0, false);
-    expect(declared).toBe(frame.byteLength - HEADER_BYTES);
-    expect(declared).toBe(new TextEncoder().encode('{"seat":"ø"}').byteLength);
-  });
 });
 
 describe("frame decoding", () => {
-  test("a whole frame in one chunk comes back parsed", () => {
-    const outcome = new FrameDecoder().push(frameBytesOf(payload));
-    expect(outcome).toEqual({ frames: [{ kind: "payload", payload }], hasHitFrameCap: false });
-  });
-
-  test("two frames packed in one chunk come back in order", () => {
-    const outcome = new FrameDecoder().push(
-      concatBytes([frameBytesOf({ ok: true }), frameBytesOf({ ok: false })]),
-    );
-    expect(outcome.frames).toEqual([
-      { kind: "payload", payload: { ok: true } },
-      { kind: "payload", payload: { ok: false } },
-    ]);
-  });
-
-  test("a frame split after its header yields nothing, then the frame", () => {
+  test("each byte is charged until the final byte releases the complete frame", () => {
+    const decoder = new FrameDecoder();
     const frame = frameBytesOf(payload);
-    const decoder = new FrameDecoder();
-    expect(decoder.push(frame.subarray(0, HEADER_BYTES)).frames).toEqual([]);
-    expect(decoder.push(frame.subarray(HEADER_BYTES)).frames).toEqual([{ kind: "payload", payload }]);
-  });
-
-  test("a frame split inside its header yields nothing, then the frame", () => {
-    const frame = frameBytesOf(payload);
-    const decoder = new FrameDecoder();
-    expect(decoder.push(frame.subarray(0, 2)).frames).toEqual([]);
-    expect(decoder.push(frame.subarray(2)).frames).toEqual([{ kind: "payload", payload }]);
-  });
-
-  test("a frame arriving one byte at a time comes back whole on its last byte", () => {
-    const decoder = new FrameDecoder();
-    const collected = Array.from(frameBytesOf(payload)).flatMap(
-      (byte) => decoder.push(new Uint8Array([byte])).frames,
-    );
-    expect(collected).toEqual([{ kind: "payload", payload }]);
-  });
-
-  test("the bytes of an unfinished frame are reported, so the daemon can charge them", () => {
-    const frame = frameBytesOf(payload);
-    const decoder = new FrameDecoder();
-    decoder.push(frame.subarray(0, UNFINISHED_FRAME_BYTES));
-    expect(decoder.bufferedByteLength).toBe(UNFINISHED_FRAME_BYTES);
-    decoder.push(frame.subarray(UNFINISHED_FRAME_BYTES));
+    for (let at = 0; at < frame.length - 1; at += 1) {
+      expect(decoder.push(frame.subarray(at, at + 1)).frames).toEqual([]);
+      expect(decoder.bufferedByteLength).toBe(at + 1);
+    }
+    expect(decoder.push(frame.subarray(-1)).frames).toEqual([{ kind: "payload", payload }]);
     expect(decoder.bufferedByteLength).toBe(0);
   });
 });
 
-describe("malformed frames", () => {
-  test("a body that is not JSON is malformed, and the next frame still decodes", () => {
-    const broken = new TextEncoder().encode("{not json");
-    const outcome = new FrameDecoder().push(
-      concatBytes([prefixOf(broken.byteLength), broken, frameBytesOf({ ok: true })]),
-    );
-    expect(outcome.frames).toEqual([malformedFrame, { kind: "payload", payload: { ok: true } }]);
+test("consecutive malformed bodies keep alignment through the next good reply", () => {
+  const malformed = ["{not json", "null", '\uFEFF{"verb":"list"}'].map((text) => {
+    const body = new TextEncoder().encode(text);
+    return concatBytes([prefixOf(body.byteLength), body]);
   });
-
-  test("a body that parses to null is malformed, which is how the legacy reads it too", () => {
-    const outcome = new FrameDecoder().push(frameBytesOf(null));
-    expect(outcome.frames).toEqual([malformedFrame]);
-  });
-
-  test("a body that starts with a byte order mark is malformed, as the legacy reads it, and the next frame decodes", () => {
-    const withMark = concatBytes([
-      // The UTF-8 encoding of U+FEFF.
-      new TextEncoder().encode("\uFEFF"),
-      new TextEncoder().encode('{"verb":"list"}'),
-    ]);
-    const outcome = new FrameDecoder().push(
-      concatBytes([prefixOf(withMark.byteLength), withMark, frameBytesOf({ ok: true })]),
-    );
-    expect(outcome.frames).toEqual([malformedFrame, { kind: "payload", payload: { ok: true } }]);
-  });
+  const stream = concatBytes([...malformed, frameBytesOf({ ok: true })]);
+  expect(new FrameDecoder().push(stream).frames).toEqual([
+    malformedFrame,
+    malformedFrame,
+    malformedFrame,
+    { kind: "payload", payload: { ok: true } },
+  ]);
 });
 
 describe("rejected lengths", () => {
-  test("a length over the cap is refused on its header alone, before any body arrives", () => {
-    const outcome = new FrameDecoder().push(prefixOf(MAX_BODY_BYTES + 1));
-    expect(outcome.frames).toEqual([malformedFrame]);
-  });
-
-  test("a length of zero is refused", () => {
-    const outcome = new FrameDecoder().push(prefixOf(0));
-    expect(outcome.frames).toEqual([malformedFrame]);
-  });
-
-  test("a length with the high bit set is refused rather than read as a negative", () => {
-    const outcome = new FrameDecoder().push(prefixOf(LENGTH_WITH_HIGH_BIT_SET));
-    expect(outcome.frames).toEqual([malformedFrame]);
+  test("a rejected length discards only its own chunk, regardless of signedness", () => {
+    const valid = frameBytesOf({ ok: true });
+    const decoder = new FrameDecoder();
+    for (const length of [0, MAX_BODY_BYTES + 1, LENGTH_WITH_HIGH_BIT_SET]) {
+      expect(decoder.push(prefixOf(length)).frames).toEqual([malformedFrame]);
+      expect(decoder.bufferedByteLength).toBe(0);
+      expect(decoder.push(concatBytes([prefixOf(length), valid])).frames).toEqual([malformedFrame]);
+      expect(decoder.push(valid).frames).toEqual([{ kind: "payload", payload: { ok: true } }]);
+    }
   });
 
   test("a chunk of packed zero prefixes yields exactly one malformed frame, not one per four bytes", () => {
@@ -176,62 +110,22 @@ describe("rejected lengths", () => {
     const outcome = new FrameDecoder().push(flood);
     expect(outcome.frames).toEqual([malformedFrame]);
   });
-
-  test("a rejected length drops the rest of that chunk, because boundary sync is lost", () => {
-    const outcome = new FrameDecoder().push(concatBytes([prefixOf(0), frameBytesOf({ ok: true })]));
-    expect(outcome.frames).toEqual([malformedFrame]);
-  });
-
-  test("a decoder recovers on the next chunk after a rejected length", () => {
-    const decoder = new FrameDecoder();
-    expect(decoder.push(prefixOf(0)).frames).toEqual([malformedFrame]);
-    expect(decoder.push(frameBytesOf({ ok: true })).frames).toEqual([
-      { kind: "payload", payload: { ok: true } },
-    ]);
-  });
-});
-
-describe("a body of exactly the cap", () => {
-  test("a body of exactly the cap decodes, since the cap is a legal size", () => {
-    const body = bodyOfExactly(MAX_BODY_BYTES);
-    const outcome = new FrameDecoder().push(concatBytes([prefixOf(body.byteLength), body]));
-    expect(outcome.frames).toHaveLength(1);
-    expect(outcome.frames[0]?.kind).toBe("payload");
-  });
 });
 
 describe("the per-push frame cap", () => {
-  test("a push stops at its cap and says the peer over-packed the chunk", () => {
-    const chunk = concatBytes([frameBytesOf({ ok: true }), frameBytesOf({ ok: false })]);
-    const outcome = new FrameDecoder({ maxFramesPerPush: 1 }).push(chunk);
-    expect(outcome).toEqual({ frames: [{ kind: "payload", payload: { ok: true } }], hasHitFrameCap: true });
-  });
-
-  test("exactly the cap with nothing left over is not a flood", () => {
-    const chunk = concatBytes([frameBytesOf({ ok: true }), frameBytesOf({ ok: false })]);
-    const outcome = new FrameDecoder({ maxFramesPerPush: 2 }).push(chunk);
-    expect(outcome.frames).toHaveLength(2);
-    expect(outcome.hasHitFrameCap).toBe(false);
-  });
-
-  test("a push that hit its cap drops the rest of the chunk, since the connection is about to die", () => {
-    const decoder = new FrameDecoder({ maxFramesPerPush: 1 });
-    const outcome = decoder.push(concatBytes([frameBytesOf({ seq: 1 }), frameBytesOf({ seq: 2 })]));
-    expect(outcome.frames).toEqual([{ kind: "payload", payload: { seq: 1 } }]);
-    expect(outcome.hasHitFrameCap).toBe(true);
-    expect(decoder.bufferedByteLength).toBe(0);
-  });
-
-  test("the cap counts frames per push, never per connection", () => {
-    const decoder = new FrameDecoder({ maxFramesPerPush: 1 });
-    expect(decoder.push(frameBytesOf({ seq: 1 })).hasHitFrameCap).toBe(false);
-    expect(decoder.push(frameBytesOf({ seq: 2 })).frames).toEqual([{ kind: "payload", payload: { seq: 2 } }]);
-  });
-
-  test("a decoder is unbounded by default, so a long attach burst keeps every frame", () => {
-    const burst = concatBytes(
-      Array.from({ length: BURST_FRAMES }, (_unused, index) => frameBytesOf({ seq: index })),
-    );
-    expect(new FrameDecoder().push(burst).frames).toHaveLength(BURST_FRAMES);
+  test("only a push over the cap reports a flood and drops the excess without buffering it", () => {
+    const burst = concatBytes(Array.from({ length: BURST_FRAMES }, (_, seq) => frameBytesOf({ seq })));
+    const all = new FrameDecoder().push(burst);
+    expect(all.frames).toHaveLength(BURST_FRAMES);
+    expect(all.hasHitFrameCap).toBe(false);
+    const last = frameBytesOf({ seq: BURST_FRAMES });
+    const bounded = new FrameDecoder({ maxFramesPerPush: BURST_FRAMES });
+    expect(bounded.push(burst)).toEqual(all);
+    expect(bounded.push(concatBytes([burst, last]))).toEqual({ frames: all.frames, hasHitFrameCap: true });
+    expect(bounded.bufferedByteLength).toBe(0);
+    expect(bounded.push(last)).toEqual({
+      frames: [{ kind: "payload", payload: { seq: BURST_FRAMES } }],
+      hasHitFrameCap: false,
+    });
   });
 });

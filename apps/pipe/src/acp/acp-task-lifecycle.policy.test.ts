@@ -113,6 +113,11 @@ const VERDICTS: readonly VerdictRow[] = [
     verdict: { kind: "adopt" },
   },
   {
+    title: "a workflow run leaves a task",
+    claimant: invocation({ kind: "workflow", owner: "none" }),
+    verdict: { kind: "bind" },
+  },
+  {
     title: "a tool that is no command leaves no task",
     claimant: invocation({ kind: "tool", owner: "none" }),
     verdict: { kind: "refuse", reason: "not_a_launch" },

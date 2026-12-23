@@ -10,8 +10,7 @@ import { sendKeysCommand, typeCommand } from "./keyboard.handler.ts";
 
 /**
  * `sendKeys` and `type` against a real client over a real unix socket: what reaches the seat's terminal is
- * what the stand-in daemon's `write` received. Only the daemon is a stand-in. Integration tests run side by
- * side, so every run starts its own daemon and ends it itself.
+ * what the stand-in daemon's `write` received. Each test keeps one keyboard stream across commands.
  */
 
 /** A seat or host token is 64 hex digits long. */
@@ -66,64 +65,60 @@ async function runAgainst(input: {
   }
 }
 
-/** Parses `argv` as a person would type it and runs the keyboard command it names against a daemon of its own. */
-async function run(argv: readonly string[], stdin = ""): Promise<Run> {
-  const line = parseCommandLine({ argv, cwd: "/" });
-  if (line.kind !== "run") {
-    throw new Error(`the line did not parse: ${JSON.stringify(line)}`);
-  }
+/** Each command opens its own client; the same seat sees the entire byte stream. */
+function keyboard(): {
+  run(argv: readonly string[], stdin?: string): Promise<Run>;
+  [Symbol.dispose](): void;
+} {
   const daemon = startKeyboardDaemon();
-  try {
-    return await runAgainst({ daemon, command: line.command, stdin });
-  } finally {
-    daemon.stop();
-  }
+  return {
+    run(argv: readonly string[], stdin = ""): Promise<Run> {
+      const line = parseCommandLine({ argv, cwd: "/" });
+      if (line.kind !== "run") {
+        throw new Error(`the line did not parse: ${JSON.stringify(line)}`);
+      }
+      return runAgainst({ daemon, command: line.command, stdin });
+    },
+    [Symbol.dispose]: daemon.stop,
+  };
 }
 
 describe("sendKeys", () => {
   test("types each key in order and nothing after them, so Escape alone reaches the seat alone", async () => {
-    const escaped = await run(["sendKeys", "builder-a", "Escape"]);
+    using seat = keyboard();
+    const escaped = await seat.run(["sendKeys", "builder-a", "Escape"]);
     expect(escaped.code).toBe(EXIT_CODE.ok);
     expect(escaped.typed).toEqual([ESCAPE]);
 
-    const walked = await run(["sendKeys", "builder-a", "Down", "Down", "Enter"]);
+    const walked = await seat.run(["sendKeys", "builder-a", "Down", "Down", "Enter"]);
     expect(walked.code).toBe(EXIT_CODE.ok);
-    expect(walked.typed).toEqual([`${ESCAPE}[B${ESCAPE}[B\r`]);
-  });
-
-  test("a line naming no key, or a word that is no key, is a usage failure", () => {
-    expect(parseCommandLine({ argv: ["sendKeys", "builder-a"], cwd: "/" })).toMatchObject({
-      kind: "usage",
-      command: "sendKeys",
-      reason: "missing <key>",
-    });
-    const unknown = parseCommandLine({ argv: ["sendKeys", "builder-a", "Escape", "Shout"], cwd: "/" });
-    if (unknown.kind !== "usage") {
-      throw new Error(`a word that is no key was accepted: ${JSON.stringify(unknown)}`);
-    }
-    expect(unknown.command).toBe("sendKeys");
-    expect(unknown.reason).toStartWith("unknown key Shout");
+    expect(walked.typed).toEqual([ESCAPE, `${ESCAPE}[B${ESCAPE}[B\r`]);
   });
 });
 
 describe("type", () => {
-  test("types the words as they are, with no Enter unless asked", async () => {
-    const typed = await run(["type", "builder-a", "/compact", "keep", "the", "plan"]);
+  test("only --enter submits words or a bracketed stdin paste, after all their bytes", async () => {
+    using seat = keyboard();
+    const typed = await seat.run(["type", "builder-a", "/compact", "keep", "the", "plan"]);
     expect(typed.code).toBe(EXIT_CODE.ok);
     expect(typed.typed).toEqual(["/compact keep the plan"]);
-
-    const entered = await run(["type", "builder-a", "--enter", "continue"]);
+    const entered = await seat.run(["type", "builder-a", "--enter", "continue"]);
     expect(entered.code).toBe(EXIT_CODE.ok);
-    expect(entered.typed).toEqual(["continue\r"]);
-  });
-
-  test("--paste wraps the text from stdin in one bracketed paste, and keeps text outside ASCII as it is", async () => {
-    const pasted = await run(["type", "builder-a", "--paste", "--enter", "-"], "first line\nsegunda linha é");
+    const pasted = await seat.run(
+      ["type", "builder-a", "--paste", "--enter", "-"],
+      "first line\nsegunda linha é",
+    );
     expect(pasted.code).toBe(EXIT_CODE.ok);
-    expect(pasted.typed).toEqual([`${ESCAPE}[200~first line\nsegunda linha é${ESCAPE}[201~\r`]);
+    expect(pasted.typed).toEqual([
+      "/compact keep the plan",
+      "continue\r",
+      `${ESCAPE}[200~first line\nsegunda linha é${ESCAPE}[201~\r`,
+    ]);
   });
 
   test("a paste holding the paste's end marker, or no text at all, is refused and types nothing", async () => {
+    using seat = keyboard();
+    const { run } = seat;
     const marked = await run(["type", "builder-a", "--paste", "-"], `early${ESCAPE}[201~rest`);
     expect(marked.code).toBe(EXIT_CODE.usage);
     expect(marked.typed).toEqual([]);
@@ -145,5 +140,6 @@ describe("type", () => {
     const empty = await run(["type", "builder-a", "-"], "");
     expect(empty.code).toBe(EXIT_CODE.usage);
     expect(empty.typed).toEqual([]);
+    expect(empty.err.join("\n")).toContain("empty");
   });
 });

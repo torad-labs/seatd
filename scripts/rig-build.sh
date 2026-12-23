@@ -113,7 +113,7 @@ case "$platform" in
     for binary in seatd libseatd_screen.dylib; do
       codesign -v "$proof/$full/$binary"
     done
-    for applet in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
+    for applet in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web seatd-workflows; do
       [ -L "$proof/$full/$applet" ] && [ "$(readlink "$proof/$full/$applet")" = seatd ]
     done
     codesign -v "$proof/slim/seatd-pipe"
@@ -195,7 +195,7 @@ check_tar_archive() {
         case "$line" in
           *" $full/seat -> seatd" | *" $full/seatd-daemon -> seatd" | *" $full/seatd-holder -> seatd" | \
           *" $full/seatd-attach -> seatd" | *" $full/seatd-send -> seatd" | *" $full/seatd-pipe -> seatd" | \
-          *" $full/seatd-web -> seatd") ;;
+          *" $full/seatd-web -> seatd" | *" $full/seatd-workflows -> seatd") ;;
           *)
             printf 'rig-build: disallowed symlink entry in %s: %s\n' "${archive##*/}" "$line" >&2
             return 1 ;;
@@ -233,7 +233,7 @@ for member in seatd "$library"; do
 done
 # One find(1) names every link in the folder whose target is exactly seatd, in place of a readlink(1) for each.
 linked=$'\n'$(CDPATH= cd -P -- "$full_tree" && find . -mindepth 1 -maxdepth 1 -type l -lname seatd)$'\n'
-for member in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
+for member in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web seatd-workflows; do
   case $linked in
     *$'\n'"./$member"$'\n'*) ;;
     *)
@@ -254,7 +254,7 @@ for artifact in "$full_tree/"* "${slim_members[@]}"; do
       if [ -f "$artifact" ] && [ ! -L "$artifact" ] && [ ! -x "$artifact" ]; then continue; fi
       printf 'rig-build: %s must be a non-executable regular file\n' "${artifact##*/}" >&2
       exit 1 ;;
-    seat | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web)
+    seat | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web | seatd-workflows)
       if [ "$artifact" != "$slim_tree/seatd-pipe" ]; then continue; fi ;;
   esac
   binaries+=("$artifact")

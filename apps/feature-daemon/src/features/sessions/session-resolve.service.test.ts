@@ -16,7 +16,7 @@ const SESSION = "5f2c9a1e-8b3d-4c6f-a7e2-1d9b0c8f3a64";
 const CLEARED = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const TMUX_SESSION = "c0ffee00-1111-4222-8333-444455556666";
 const RUN = 1_795_499_950_328;
-/** A second process Desktop started for its session, five seconds later. */
+/** A second process started five seconds later. */
 const NEWER_RUN = 1_795_499_955_328;
 
 function named(raw: string): SeatName {
@@ -53,9 +53,11 @@ function world(...seats: readonly ResolvableSeat[]): MemoryResolveSeats {
 }
 
 describe("each field resolves by what it is", () => {
-  test("a seat by the name it was launched under answers its socket and run", () => {
+  test("renaming changes only the display name; both addresses resolve to the same socket and run", () => {
     const seats = world(terminalSeat("eli"));
-    expect(createSessionResolver(seats).resolve({ seat: "eli" })).toEqual({
+    const resolver = createSessionResolver(seats);
+    const before = resolver.resolve({ seat: "eli" });
+    expect(before).toEqual({
       kind: "resolved",
       seat: "eli",
       name: "eli",
@@ -65,143 +67,100 @@ describe("each field resolves by what it is", () => {
       desktopId: undefined,
       sessionId: undefined,
     });
-  });
-
-  test("a renamed seat answers to its new name and its launched name, and reads as the same seat", () => {
-    const seats = world(terminalSeat("eli"));
     seats.rename(named("eli"), named("eli-lead"));
-    const resolver = createSessionResolver(seats);
     const byNew = resolver.resolve({ seat: "eli-lead" });
-    expect(byNew).toMatchObject({ kind: "resolved", seat: "eli", name: "eli-lead", run: RUN });
+    expect<unknown>(byNew).toEqual({ ...before, name: "eli-lead" });
     expect(resolver.resolve({ seat: "eli" })).toEqual(byNew);
   });
 });
 
-describe("a Desktop id and a session id resolve by what they are", () => {
-  test("a Desktop id answers the pipe seat that session started, with the id, its run and the session its evidence reads now", () => {
-    const seats = world(terminalSeat("eli"), pipeSeat("desk", DESKTOP));
-    seats.writes(named("desk"), { kind: "known", sessionId: SESSION });
-    const resolver = createSessionResolver(seats);
-    expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
-      kind: "resolved",
-      seat: "desk",
-      io: "pipe",
-      desktopId: DESKTOP,
-      run: RUN,
-      sessionId: SESSION,
-    });
-    seats.writes(named("desk"), { kind: "known", sessionId: CLEARED });
-    expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
-      seat: "desk",
-      run: RUN,
-      sessionId: CLEARED,
-    });
+test("a Desktop id follows its newest process; other names cannot redirect it", () => {
+  const seats = world(
+    terminalSeat("eli"),
+    pipeSeat("desk-new", DESKTOP, { run: NEWER_RUN }),
+    pipeSeat("desk-old", DESKTOP),
+  );
+  const resolver = createSessionResolver(seats);
+  expect(resolver.resolve({ desktopId: OTHER_DESKTOP })).toMatchObject({ reason: "no-such-desktop-session" });
+  expect(resolver.resolve({ seat: "eli", desktopId: DESKTOP })).toMatchObject({ reason: "ref-mismatch" });
+  expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
+    kind: "resolved",
+    seat: "desk-new",
+    io: "pipe",
+    desktopId: DESKTOP,
+    run: NEWER_RUN,
   });
-
-  test("when Desktop started a second process for its session, the newer seat answers", () => {
-    const seats = world(pipeSeat("desk-old", DESKTOP), pipeSeat("desk-new", DESKTOP, { run: NEWER_RUN }));
-    expect(createSessionResolver(seats).resolve({ desktopId: DESKTOP })).toMatchObject({ seat: "desk-new" });
-  });
-
-  test("a session id answers the one seat whose evidence says it writes it", () => {
-    const seats = world(terminalSeat("eli"), terminalSeat("other"));
-    seats.writes(named("eli"), { kind: "known", sessionId: SESSION });
-    seats.writes(named("other"), { kind: "known", sessionId: CLEARED });
-    expect(createSessionResolver(seats).resolve({ sessionId: SESSION })).toMatchObject({
-      kind: "resolved",
-      seat: "eli",
-      sessionId: SESSION,
-    });
-  });
-
-  test("a seat found by name carries the session it is known to write", () => {
-    const seats = world(terminalSeat("eli"));
-    seats.writes(named("eli"), { kind: "known", sessionId: SESSION });
-    expect(createSessionResolver(seats).resolve({ seat: "eli" })).toMatchObject({ sessionId: SESSION });
-  });
-
-  test("every field given, agreeing, answers the seat", () => {
-    const seats = world(pipeSeat("desk", DESKTOP));
-    seats.writes(named("desk"), { kind: "known", sessionId: SESSION });
-    expect(
-      createSessionResolver(seats).resolve({ seat: "desk", desktopId: DESKTOP, sessionId: SESSION }),
-    ).toMatchObject({ kind: "resolved", seat: "desk", desktopId: DESKTOP, sessionId: SESSION });
+  seats.end(named("desk-new"));
+  expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
+    kind: "resolved",
+    seat: "desk-old",
+    run: RUN,
   });
 });
 
-describe("a seat's conversation", () => {
-  test("after a /clear the seat holds a new conversation, and the old session id is refused ref-mismatch", () => {
-    const seats = world(terminalSeat("eli"));
-    seats.writes(named("eli"), { kind: "known", sessionId: SESSION });
-    const resolver = createSessionResolver(seats);
-    expect(resolver.resolve({ seat: "eli", sessionId: SESSION })).toMatchObject({ kind: "resolved" });
-    seats.writes(named("eli"), { kind: "known", sessionId: CLEARED });
-    expect(resolver.resolve({ seat: "eli", sessionId: SESSION })).toMatchObject({
-      kind: "refused",
-      reason: "ref-mismatch",
-    });
-    expect(resolver.resolve({ sessionId: SESSION })).toMatchObject({ reason: "session-not-held" });
-    expect(resolver.resolve({ sessionId: CLEARED })).toMatchObject({ seat: "eli", sessionId: CLEARED });
-  });
-
-  test("a seat whose conversation cannot be told is taken by its name, with no session", () => {
-    const seats = world(terminalSeat("eli"));
-    expect(createSessionResolver(seats).resolve({ seat: "eli", sessionId: SESSION })).toMatchObject({
-      kind: "resolved",
-      seat: "eli",
-      sessionId: undefined,
-    });
-  });
+test("a session reference becomes ambiguous with a second writer and usable again after it leaves", () => {
+  const seats = world(terminalSeat("a"), terminalSeat("b"));
+  const a = named("a");
+  const b = named("b");
+  const resolver = createSessionResolver(seats);
+  const reference = { sessionId: SESSION };
+  seats.writes(b, { kind: "ambiguous", candidates: [SESSION, CLEARED] });
+  expect(resolver.resolve(reference)).toMatchObject({ reason: "session-ambiguous" });
+  seats.writes(a, { kind: "known", ...reference });
+  expect(resolver.resolve(reference)).toMatchObject({ reason: "session-ambiguous" });
+  seats.writes(b, { kind: "known", ...reference });
+  expect(resolver.resolve(reference)).toMatchObject({ reason: "session-ambiguous" });
+  seats.writes(b, { kind: "known", sessionId: CLEARED });
+  const held = resolver.resolve(reference);
+  expect(held).toMatchObject({ kind: "resolved", seat: "a", sessionId: SESSION });
+  expect(resolver.resolve({ seat: "a" })).toEqual(held);
+  seats.end(a);
+  expect(resolver.resolve(reference)).toMatchObject({ reason: "session-not-held" });
 });
 
-describe("what it refuses for a session, by name", () => {
-  test("a session no live seat runs, a tmux pane's or one that ended, is session-not-held", () => {
-    const seats = world(terminalSeat("eli"));
-    seats.writes(named("eli"), { kind: "known", sessionId: SESSION });
-    const resolver = createSessionResolver(seats);
-    expect(resolver.resolve({ sessionId: TMUX_SESSION })).toEqual({
-      kind: "refused",
-      reason: "session-not-held",
-      detail: undefined,
-      seat: undefined,
-    });
-    seats.end(named("eli"));
-    expect(resolver.resolve({ sessionId: SESSION })).toMatchObject({ reason: "session-not-held" });
-  });
-
-  test("two seats that both say they write a session make it session-ambiguous", () => {
-    const seats = world(terminalSeat("a"), terminalSeat("b"));
-    seats.writes(named("a"), { kind: "known", sessionId: SESSION });
-    seats.writes(named("b"), { kind: "known", sessionId: SESSION });
-    expect(createSessionResolver(seats).resolve({ sessionId: SESSION })).toMatchObject({
-      reason: "session-ambiguous",
-    });
-  });
-
-  test("a seat whose evidence could be the session makes it session-ambiguous, alone or beside a known one", () => {
-    const seats = world(terminalSeat("a"), terminalSeat("b"));
-    seats.writes(named("b"), { kind: "ambiguous", candidates: [SESSION, CLEARED] });
-    const resolver = createSessionResolver(seats);
-    expect(resolver.resolve({ sessionId: SESSION })).toMatchObject({ reason: "session-ambiguous" });
-    seats.writes(named("a"), { kind: "known", sessionId: SESSION });
-    expect(resolver.resolve({ sessionId: SESSION })).toMatchObject({ reason: "session-ambiguous" });
-  });
+test("a model switch or clear replaces session evidence, not the Desktop seat or its run", () => {
+  const seats = world(pipeSeat("desk", DESKTOP));
+  const resolver = createSessionResolver(seats);
+  const reference = { seat: "desk", desktopId: DESKTOP, sessionId: SESSION };
+  seats.writes(named("desk"), { kind: "known", sessionId: SESSION });
+  const current = resolver.resolve({ desktopId: DESKTOP });
+  expect(current).toMatchObject({ kind: "resolved", name: "desk", run: RUN, ...reference });
+  expect(resolver.resolve(reference)).toEqual(current);
+  seats.writes(named("desk"), { kind: "known", sessionId: CLEARED });
+  expect<unknown>(resolver.resolve({ desktopId: DESKTOP })).toEqual({ ...current, sessionId: CLEARED });
+  expect(resolver.resolve(reference)).toMatchObject({ kind: "refused", reason: "ref-mismatch" });
+  expect(resolver.resolve({ sessionId: SESSION })).toMatchObject({ reason: "session-not-held" });
+  expect<unknown>(resolver.resolve({ sessionId: CLEARED })).toEqual({ ...current, sessionId: CLEARED });
 });
 
-describe("what it refuses when the fields name no seat or disagree", () => {
-  test("a name no live seat has is no-such-seat, and a Desktop id none started is no-such-desktop-session", () => {
-    const resolver = createSessionResolver(world(pipeSeat("desk", DESKTOP)));
-    expect(resolver.resolve({ seat: "nobody" })).toMatchObject({ reason: "no-such-seat" });
-    expect(resolver.resolve({ desktopId: OTHER_DESKTOP })).toMatchObject({
-      reason: "no-such-desktop-session",
-    });
+test("a reused terminal name never inherits the previous run's session", () => {
+  const seats = world(terminalSeat("eli"));
+  const resolver = createSessionResolver(seats);
+  const reference = { seat: "eli", sessionId: SESSION };
+  seats.writes(named("eli"), { kind: "known", sessionId: SESSION });
+  expect(resolver.resolve(reference)).toMatchObject({ kind: "resolved", run: RUN });
+  expect(resolver.resolve({ sessionId: TMUX_SESSION })).toEqual({
+    kind: "refused",
+    reason: "session-not-held",
+    detail: undefined,
+    seat: undefined,
   });
-
-  test("a seat and a Desktop id that name two seats are ref-mismatch", () => {
-    const resolver = createSessionResolver(world(terminalSeat("eli"), pipeSeat("desk", DESKTOP)));
-    expect(resolver.resolve({ seat: "eli", desktopId: DESKTOP })).toMatchObject({ reason: "ref-mismatch" });
+  seats.writes(named("eli"), { kind: "known", sessionId: CLEARED });
+  expect(resolver.resolve(reference)).toMatchObject({ kind: "refused", reason: "ref-mismatch" });
+  expect(resolver.resolve({ sessionId: CLEARED })).toMatchObject({ seat: "eli", sessionId: CLEARED });
+  seats.end(named("eli"));
+  expect(resolver.resolve({ seat: "eli" })).toMatchObject({ reason: "no-such-seat" });
+  seats.start(terminalSeat("eli", { run: NEWER_RUN }));
+  expect(resolver.resolve(reference)).toMatchObject({
+    kind: "resolved",
+    seat: "eli",
+    run: NEWER_RUN,
+    sessionId: undefined,
   });
+  expect(resolver.resolve({ sessionId: CLEARED })).toMatchObject({ reason: "session-not-held" });
+});
 
+describe("unaddressable seats", () => {
   test("a seat with no socket is no-inbox, which still names the seat and why", () => {
     const resolver = createSessionResolver(
       world(

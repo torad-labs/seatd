@@ -171,5 +171,14 @@ function outcomeViolations(history: History): readonly Violation[] {
   ]);
 }
 
+/** The turn Desktop has open: the last begun, until its result. One given back has none, and stays open. */
+function turnAtDesktop(turns: readonly Turn[]): Turn | undefined {
+  const last = turns.at(-1);
+  if (last?.closed !== undefined) {
+    return undefined;
+  }
+  return last;
+}
+
 export type { Turn };
-export { outcomeViolations };
+export { outcomeViolations, turnAtDesktop };

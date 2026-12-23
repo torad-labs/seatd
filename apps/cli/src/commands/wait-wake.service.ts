@@ -1,4 +1,6 @@
+import { ACTIVITY_WAIT_CAPABILITY } from "@seatd/protocol/verbs-messaging";
 import { startRealTimer } from "../cli/delivery-wait.service.ts";
+import type { SeatWaitCommand } from "../cli/wait-command.policy.ts";
 
 /*
  * What wakes `seatd wait` between two status reads: an event from the seat, the periodic recheck, or the deadline.
@@ -189,6 +191,31 @@ async function releasePump(pump: EventPump): Promise<void> {
   if (pump.pending === undefined && returning !== undefined) {
     await returning;
   }
+}
+
+const STATUS_RECHECK_MS = 2500;
+
+/** Only older daemons can change the assessment without notifying a subscriber. */
+export function wakePolicy(
+  command: SeatWaitCommand,
+  capabilities: readonly string[],
+): {
+  subscribeOptions: { shouldWatchActivity?: boolean; silentForMs?: number };
+  recheckMs: number | undefined;
+} {
+  const needsActivity = command.until.some((state) => state !== "dead" && state !== "silent");
+  const shouldWatchActivity = needsActivity && capabilities.includes(ACTIVITY_WAIT_CAPABILITY);
+  let recheckMs: number | undefined;
+  if (needsActivity && !shouldWatchActivity) {
+    recheckMs = STATUS_RECHECK_MS;
+  }
+  return {
+    recheckMs,
+    subscribeOptions: {
+      ...(command.silentForMs !== undefined && { silentForMs: command.silentForMs }),
+      ...(shouldWatchActivity && { shouldWatchActivity }),
+    },
+  };
 }
 
 export type { EventPump, WaitClock, WakeOptions, WakeSignal };

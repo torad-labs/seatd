@@ -33,19 +33,19 @@ function profilesPathInNewFolder(): AbsolutePath {
 }
 
 describe("the harness profiles file", () => {
-  test("no file there reads as absent", async () => {
-    const path = profilesPathInNewFolder();
-
-    expect(await createHarnessProfilesFile(path).read()).toEqual({ kind: "absent" });
-  });
-
-  test("a file there reads as its whole text, again after it changes", async () => {
+  test("a profile source sees creation and subsequent rewrites after an absent read", async () => {
     const path = profilesPathInNewFolder();
     const file = createHarnessProfilesFile(path);
+    expect(await file.read()).toEqual({ kind: "absent" });
     writeFileSync(path, '[{"provider":"quill","executable":"quill"}]');
 
     expect(await file.read()).toEqual({ kind: "read", text: '[{"provider":"quill","executable":"quill"}]' });
 
+    writeFileSync(path, "x".repeat(OVER_CAP_BYTES));
+    expect(await file.read()).toEqual({
+      kind: "unreadable",
+      reason: `is larger than ${OVER_CAP_BYTES - 1} bytes`,
+    });
     writeFileSync(path, "[]");
     expect(await file.read()).toEqual({ kind: "read", text: "[]" });
     expect(file.path).toBe(path);
@@ -53,16 +53,6 @@ describe("the harness profiles file", () => {
 });
 
 describe("the harness profiles file, unreadable", () => {
-  test("a file past the cap is unreadable, and says so", async () => {
-    const path = profilesPathInNewFolder();
-    writeFileSync(path, "x".repeat(OVER_CAP_BYTES));
-
-    const read = await createHarnessProfilesFile(path).read();
-
-    expect(read.kind).toBe("unreadable");
-    expect(read.kind === "unreadable" && read.reason.length > 0).toBe(true);
-  });
-
   test("a folder in the file's place is unreadable, and says so", async () => {
     const path = profilesPathInNewFolder();
     mkdirSync(path);

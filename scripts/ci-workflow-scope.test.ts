@@ -77,6 +77,9 @@ test("Desktop Stop product check files, _helpers, harness map, skipped-tests, la
   expect(isNonPackagedPath("fixtures/splice-harness-map/desktop-harnesses.v1.json")).toBe(false);
   expect(isNonPackagedPath("scripts/skipped-tests.ts")).toBe(false);
   expect(isNonPackagedPath("apps/pipe/src/main.ts")).toBe(false);
+  expect(isNonPackagedPath("apps/workflows/src/main.ts")).toBe(false);
+  expect(isNonPackagedPath("packages/workflow/src/plan.ts")).toBe(false);
+  expect(isNonPackagedPath("packaging/launchd/ai.torad.seatd-workflows.plist")).toBe(false);
   expect(isNonPackagedPath("packages/screen-engine/native/src/lib.rs")).toBe(false);
   expect(isNonPackagedPath("packaging/launchd/ai.torad.seatd.plist")).toBe(false);
   expect(isNonPackagedPath("scripts/build-pinned.sh")).toBe(false);

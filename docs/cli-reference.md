@@ -47,6 +47,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
   - [set-model, set-effort and answer](#set-model-set-effort-and-answer)
   - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
+- [Workflows](#workflows)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
@@ -62,10 +63,14 @@ This is the complete reference for seatd's command-line programs. For a guided f
 | `seatd-send` | Type a line into a seat, or post it to the seat's turn inbox. |
 | `seatd-pipe` | Run a program as a *pipe seat*: on the roster, but with its caller's stdin/stdout instead of a PTY. |
 | `seatd-web` | Optional loopback browser gateway. |
+| `seatd-workflows` | Optional workflow coordinator and the client behind `seatd workflow`. |
 | `seatd-daemon` | The daemon (a service, configured by environment). |
 | `seatd-holder` | The terminal holder that keeps PTYs alive across daemon restarts (a service). |
 
-In a compiled multi-call build, `seat`, `seatd-attach`, `seatd-send`, `seatd-pipe`, `seatd-web`, `seatd-daemon` and `seatd-holder` are symlinks to `seatd` (and `seatd daemon`, `seatd holder`, `seatd pipe` and `seatd web` dispatch the corresponding service or gateway subcommand directly). Installation and services are covered in [deployment.md](deployment.md).
+In a compiled multi-call build, `seat`, `seatd-attach`, `seatd-send`, `seatd-pipe`, `seatd-web`, `seatd-workflows`,
+`seatd-daemon` and `seatd-holder` are symlinks to `seatd`. The subcommands `seatd daemon`, `seatd holder`,
+`seatd pipe`, `seatd web` and `seatd workflows` run the corresponding programs directly. Installation and services
+are covered in [deployment.md](deployment.md).
 
 ## Conventions
 
@@ -133,7 +138,7 @@ see which socket was chosen.
 | `255` / other | With `--remote`: SSH could not be started (255, with no JSON envelope), otherwise the remote command's exit status as SSH reports it. |
 
 Some programs keep their own conventions; they are listed in their sections (`seatd-attach`, `seatd-send`,
-`seatd-pipe`, `seatd-web`).
+`seatd-pipe`, `seatd-web`, `seatd-workflows`).
 
 ### JSON output
 
@@ -332,6 +337,7 @@ before the process has exited.
 
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
+- A seat whose program is the daemon itself is refused: stop the daemon instead.
 - If the daemon restarts mid-command, `stop` reconnects and retries for up to 60 seconds. If an unguarded stop loses
   its reply and the retry finds the seat unknown, the result is `{"killed":true,"confirmed":false}`.
 
@@ -785,10 +791,11 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
 seatd subscribe --group GROUP [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 seatd subscribe --all [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
+seatd subscribe --memory-below SIZE [--memory-recovered SIZE] [--until-stdin-closes]
 ```
 
-Follows seat events so a program need not poll. Exactly one of `SEAT`, `--group GROUP` or `--all` is required;
-conflicting combinations exit 2. It prints an acknowledgement, then one line per event:
+Follows seat events, or the host's available memory, so a program need not poll. Exactly one of `SEAT`,
+`--group GROUP`, `--all` or `--memory-below SIZE` is required; conflicting combinations exit 2. It prints an acknowledgement, then one line per event:
 
 ```
 $ seatd --json subscribe worker-1
@@ -896,6 +903,45 @@ $ seatd --json subscribe --all --events activity --assessed
 - It needs the `subscribe-events-assessed` capability, and is refused the same way `--events` is without its own.
   `--assessed` with a single `SEAT` exits 2.
 
+**`--memory-below SIZE`** follows no seat: it says when the host's available memory drops below `SIZE`, and when it is
+back at `--memory-recovered SIZE`, so a program can start less, or move work elsewhere, before the machine runs out.
+seatd only reports; it stops and ranks nothing over memory.
+
+```
+$ seatd --json subscribe --memory-below 14G --memory-recovered 16G
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"memory","availableBytes":21474836480,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}}
+{"event":"memory-low","availableBytes":14992540672,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}
+{"event":"memory-recovered","availableBytes":17341349888,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}
+```
+
+- The figure is the Linux kernel's own estimate, `MemAvailable` in `/proc/meminfo`: what programs can still be given
+  without swapping. It is not free memory, which leaves out the cache the kernel would drop.
+- One line per crossing. After `memory-low` nothing comes until memory is back at the recovery level, which must be
+  above `SIZE` (exit 2 otherwise) and is a tenth above it when not given, so memory that hovers around one value is
+  told of once. When memory is low already, `memory-low` comes right after the acknowledgement.
+- `SIZE` is a number with an optional `K`, `M`, `G` or `T`, in units of 1024 (`14G`, `1.5G`, `512M`), or bytes.
+- The daemon reads the figure once a second however many callers wait, and not at all while none does. A dip shorter
+  than a second can pass unseen.
+- A read that fails while the daemon waits is made again the next second. One that fails just as the daemon has to
+  answer, at the start and then once a minute, ends the watch with exit 4 and the reason, never with an old figure.
+- As on a quiet seat's stream, a closed standard output is noticed only when the next line is printed, which may be
+  long after; `--until-stdin-closes` ends the watch as soon as the caller goes.
+- A host that gives no such figure is refused `BACKEND_DENIED`, exit 4, as is every macOS host: macOS has no equal of
+  `MemAvailable`, and seatd prints no figure of its own making. A recovery level above the host's whole memory is
+  refused `MALFORMED`, and a daemon without the `memory-wait` capability `BACKEND_DENIED`, both exit 4.
+- The watch ends like the other streams: exit 4 when the daemon goes away or quiesces for a restart. Subscribe again,
+  and memory that is still low is told at once. It takes none of the flags about seat events (exit 2).
+
+To put the notice in a seat's [inbox](#inbox) as a turn, send each event line there:
+
+```bash
+seatd --json subscribe --memory-below 14G | while IFS= read -r line; do
+  case $line in
+    '{"event":'*) printf '%s\n' "$line" | seatd inbox send worker-1 --program --from memory-watch - ;;
+  esac
+done
+```
+
 ### wait
 
 ```
@@ -904,8 +950,10 @@ seatd wait --capacity [--timeout DURATION]
 ```
 
 Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,dead`; any of
-`idle,waiting,working,dead`, with `exited` as an alias for `dead`). No timeout unless given. Event-driven, with a
-2.5-second status recheck while waiting for a live state. The timeout covers the daemon handshake, subscription,
+`idle,waiting,working,dead`, with `exited` as an alias for `dead`). No timeout unless given. The CLI subscribes before the initial status read.
+With `seat-activity-wait`, changes in the daemon's assessed activity wake the wait even without output.
+Quiet process changes are noticed on the daemon's activity sweep (normally within 7.5 seconds).
+Older daemons retain the 2.5-second status recheck for live states. The timeout covers the daemon handshake, subscription,
 waiting for events and all status reads together. A status arriving after the deadline cannot turn a timeout into a match.
 
 - `DURATION`: a positive integer with optional `ms`, `s`, `m` or `h` (bare number = milliseconds), up to `24h`.
@@ -1464,7 +1512,9 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
   message can still fail at the seat, and only `confirmed` is delivered. The text output says so and names the
   `delivery-status` command that reads the verdict.
-- `--wait` polls every 500 ms with a 210 s deadline and up to 500 ms for the final poll: `confirmed` exits 0 with the
+- `--wait` reads the outbox row once, then waits on a change to that message with a 210 s deadline.
+  Older daemons and managed receipts without an outbox row keep the 500 ms poll. Allow up to 500 ms
+  for the final answer: `confirmed` exits 0 with the
   row; failed, unverifiable or unsettled exits 5 (`DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`, `DELIVERY_UNSETTLED`).
   If no status row could be read, the CLI reports that read error with the acceptance receipt. A native-channel
   `unverifiable` can later become `confirmed`, and an unsettled message may still land — query the existing id with
@@ -1488,7 +1538,7 @@ leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unkn
 ### inbox
 
 ```
-seatd inbox send SEAT [--id KEY] [--from LABEL] [--now] [--wait] [TEXT... | -]
+seatd inbox send SEAT [--id KEY] [--from LABEL] [--program] [--now] [--wait] [TEXT... | -]
 seatd inbox pending SEAT
 seatd inbox cancel SEAT ID
 seatd inbox now SEAT ID
@@ -1501,7 +1551,8 @@ program). For a PTY it holds a whole prompt while a draft or a question on scree
 when the input box or turn state allows. It uses filesystem permissions, not a token. Help: `seatd inbox --help`.
 
 - **send**: `--id` defaults to a UUID, `--from` to `inbox` (both accept `=`). Words are joined; `-` or no words reads
-  stdin to EOF. Blank text is exit 2. The entire LF-delimited JSON request, including metadata, must fit in 65,536 UTF-8 bytes excluding the LF. Normally returns on `accepted`;
+  stdin to EOF. Blank text is exit 2. `--program` says a program wrote the message, not a person: a pipe seat's program
+  is told so where its profile says how, and a PTY seat is typed the same words either way. The entire LF-delimited JSON request, including metadata, must fit in 65,536 UTF-8 bytes excluding the LF. Normally returns on `accepted`;
   `--wait` returns on `entered` or an earlier final receipt (not on the agent's reply). `--now` requests promotion
   ahead of the running turn after acceptance; it can be refused while leaving the item queued.
 - **pending**: `count` counts non-final items; `messages` holds receipt records and can contain more entries.
@@ -1734,25 +1785,40 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 ## Pipe seats: seatd-pipe
 
 ```
-seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--events NEW_DIR] [--] PROGRAM [ARGS...]
+seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
+seatd-pipe --sources-v2
+seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]
+seatd-pipe --recover-v2 DIR
+seatd-pipe adapter test PROFILE RECORDING [--conformance]
+seatd-pipe adapter build ADAPTER.ts OUT.js
+seatd-pipe translator test PROFILE RECORDING
+seatd-pipe --check --v2 NEW_DIR --adapter NAME [--translator NAME] -- PROGRAM [ARGS...]
 ```
 
 Runs `PROGRAM` without a PTY while registering it on the roster as a *pipe seat*: listed, stoppable, and reachable
-through the turn inbox where supported. The launcher relays stdin, normally inherits stdout and stderr, and relays
-stdout for supported Desktop sessions.
+through the turn inbox where supported. The launcher relays standard streams and keeps an ordered,
+private [v2 journal](pipe-stream-v2.md) by default. Normal launches retain their original wire.
+Selecting an [adapter or translator](pipe-adapters-v2.md) explicitly starts a standalone driver.
+[Managed launches](managed-pipes.md) are a separate daemon operation and never fall back to unseated execution.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--name NAME` | generated | Full seat name. |
 | `--program WORD` | program name | The program part of a generated name (does not change what runs). |
-| `--group GROUP` | ungrouped | Resource group. |
+| `--group GROUP` | ungrouped | Resource group. In a seat, without `--adapter` or `--translator`, the program starts on the [CPUs named for the group](deployment.md#cgroup-limits-and-seat-groups), if any. |
 | `--kind interactive\|worker` | `interactive` | Classification kind stored with the seat and surfaced in `list`, `status`, and `seatInfo`. |
 | `--ephemeral` | off | Marks the seat as short-lived (`ephemeral: true`) so `seatd list --exclude-ephemeral` hides it. |
 | `--tag KEY=VALUE` | none | Repeatable metadata tag (later values override earlier keys). Bounded to 16 entries, key `[A-Za-z0-9._:/-]{1,64}`, value 1–128 Unicode code points with no control characters or lone surrogates, and 256 UTF-8 bytes after `JSON.stringify(tags)`. |
 | `--root PATH` | discovered | Daemon root. |
 | `--events NEW_DIR` | off | Publish [Pipe Events v1](pipe-events.md) in a new private directory. Raw I/O can contain secrets. |
 | `--subscribe DIR` | separate command | Stream that launcher's events as NDJSON. No input or control access. |
+| `--stream-v2 NEW_DIR` | automatic directory | Choose a new absolute directory instead. Mutually exclusive with `--events`. Keep journals, action payloads and owner tokens private. |
+| `--sources-v2` | separate command | List automatic launches by source, including after exit. |
+| `--recover-v2 DIR` | separate command | Take the abandoned writer lease, recover whole frames and mark any loss. Does not restart the child. |
+| `--adapter NAME`, `--pipe-profile FILE` | none | Select a built-in adapter or resolved JSON profile. |
+| `--translator NAME` | filter for a selected adapter | Select a consumer protocol. See [negotiation and replay](pipe-adapters-v2.md). |
+| `--read-v2 DIR` | separate command | Read v2 NDJSON live or after exit. Use `--after SEQ` for a cursor, `--range FROM:TO` for an inclusive range or `--snapshot [SEQ]` for state at a sequence. A last `--translator NAME` puts the frames in a consumer's words. Process coverage is partial. |
 
 Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
 containing `/` resolve from the working directory, and bare names use `PATH`. No shell is used; the daemon's launch
@@ -1760,8 +1826,11 @@ plan can wrap the command or add arguments. If `--kind`, `--ephemeral`, or `--ta
 does not advertise `seat-classification`, `seatd-pipe` logs a warning to stderr and omits those fields so the program
 still runs.
 
+- A generated name that another seat took in the same moment is replaced by the next free one. A `--name` is not.
 - If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
   **unseated**. If the start report is refused, the already-started child runs on unseated.
+- If the seat's scope could not be made, a warning goes to stderr and the program starts unseated. This happens only
+  on proof that the program has not run yet, so one that fails at once is never run a second time.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
   daemon's plan.
 - SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded. After a daemon restart, the launcher tries to re-register a
@@ -1801,6 +1870,9 @@ stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A launcher
 switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop still shows and restores its
 stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
 and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
+
+If Desktop started a fork at a rewind point, a switch or rollback resumes the fork once the running program
+has reported its new session ID. The replacement does not fork again or discard messages after the rewind.
 
 `set-effort` (also `setEffort`) sets the thinking effort the seat runs at. `EFFORT` is the level the program itself
 names (`low`, `medium`, `high`, `max`, whatever that program offers): seatd carries the word and holds no list of
@@ -1900,7 +1972,9 @@ the order, never the thought's length: the message is given within `givenMs`; th
 as the step after the one it was in, with no step it started after the handover before it; the read comes within
 `readAfterUpdateMs` of the last thought, text or command the agent streamed before it; and Desktop is shown the
 message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
-send to the read is printed as information, with the step it waited behind.
+send to the read is printed as information, with the step it waited behind. What the agent is only told, such as
+that a background command ended, is no step of its own: agy writes all that waited for its step to end together, in
+the order it came. The check data's `notice` names those records.
 
 `held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
@@ -2013,6 +2087,77 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
 | 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
 | 130 | A stop signal ended the run; its record was written and its lock given back, and no further check is run |
 
+## Workflows
+
+```
+seatd workflow build FILE [-o PLAN]
+seatd workflow check PLAN
+seatd workflow test PLAN [CASE]
+seatd workflow replay PLAN CASE [NEW_PLAN]
+seatd workflow run PLAN [--id ID]
+seatd workflow show ID
+seatd workflow list
+seatd workflow resolve ID CASE ANSWER_JSON
+seatd workflow steer ID EFFECT TEXT
+seatd workflow cancel ID
+seatd workflow migrate ID PLAN --from DIGEST
+```
+
+Start with `seatd help workflow` or `seatd workflow --help`. The singular `workflow` runs the **client**.
+The plural `seatd workflows` in a multi-call build runs the **coordinator**, as does `seatd-workflows`
+without arguments. The client uses the sibling `seatd-workflows client` from the same install. It inherits
+standard input, output and error, and `seatd` returns its exit status. Put `--remote DEST` **before**
+`workflow` to run on another machine; file names then refer to files on that machine.
+
+**Without a daemon.** Build a trusted workflow source file into a portable plan with the bundled
+`@seatd/workflow` SDK. Build prints the plan on stdout unless `-o` names a file. Check verifies the plan
+without running project code. Test simulates an embedded case or a case file against recorded events;
+omit `CASE` to run all embedded cases. Replay compares recorded decisions, optionally against a replacement
+plan. It does not run external activities to fill missing receipts. Build, test, replay and live runs may execute project
+code as your user; use only trusted sources and plans.
+
+```sh
+seatd workflow build workflow.ts -o plan.json
+seatd workflow check plan.json
+```
+
+**Live runs.** Start the [coordinator](deployment.md#workflow-coordinator) beside the daemon first. It
+stores runs in `workflows.sqlite` and listens on `workflows.sock` in the same root. Use a run's ID to
+inspect it, answer an open intervention, cancel it or migrate it to another plan at a quiescent boundary.
+Supply the exact plan digest you inspected with `--from`; a concurrent migration invalidates it. The new
+plan says [how renamed steps and changed results are carried over](workflow-sdk.md#changing-the-plan-of-a-running-workflow).
+`steer` adds text to the turn a step is running, by the effect ID `show` gives. The step's `steers`
+must allow the role; the host may steer any step that has `steers`. A steer that comes after the turn has ended is refused.
+Large requests and responses are split into ordered, bounded frames and put together again at the other end. A plan
+may be at most 1 MiB of JSON: `build`, `check`, `run`, `migrate` and the coordinator all refuse a larger one. A
+coordinator that was started before an upgrade may hang up on a plan over 256 KiB; restart it.
+For `resolve`, pass a JSON object as one argument, quoting it for your shell. The answer can give
+`outcome` and `output` explicitly, or an approval gate can take `'{"approved":true}'`.
+
+Use `--root DIR` for an explicit root and `--role ROLE` to act with a role's credential. Only the host
+may run, migrate or cancel workflows. A seat may only inspect runs it participates in. Live commands
+print the result as JSON, not the general CLI envelope. The workflow client exits 1 on errors.
+
+A host inspecting a managed run also sees open permission and question requests in each effect's
+`prompts`. Use the exact `prompt:…` ID as the case in `resolve`. A permission takes
+`{"decision":"allow"}` or `{"decision":"deny"}`; a question takes `{"answers":{...}}`. The coordinator
+stores that answer before sending it, and binds it to the originating action, generation, child,
+prompt and call. A definite refusal allows a corrected answer under a fresh action ID.
+An uncertain or accepted delivery does not. Neither a role nor the worker can answer a managed prompt through the coordinator.
+An expired workflow case stays visible for the host to reconcile.
+
+For [read-only observers and translator-enabled workers](workflow-sdk.md#observing-pipes),
+the host's `show` response includes `effects[].facts` in source sequence order. An observed
+prompt is evidence, not a pending `resolve` request. Cancelling a reader does not stop the pipe.
+
+```sh
+seatd workflow run plan.json --id demo
+seatd workflow list
+seatd workflow show demo
+```
+
+See [Pipes and workflows](pipes-and-workflows.md) for the plan model, gate receipts and replay.
+
 ## Maintenance
 
 ### doctor
@@ -2033,6 +2178,7 @@ Runs eight checks in order, then, for an installed `seatd`, the agent lines belo
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
 | `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared, and a daemon that lists `builds` but could not be asked is skipped with the reason, never taken for an older one. Commits are compared whole and shown by their first seven characters. |
+| `rosetta` | Only on a Mac with Apple silicon where Rosetta 2 translates some of seatd: whether this `seatd` is an Intel build, and which of your running seatd programs are, by pid. It names the step that changes each, and only warns. |
 | `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
@@ -2072,8 +2218,8 @@ unreachable daemon is
 `{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.build` and `daemon.holderBuild` are the builds its
 `builds` verb names, `null` where it names none; `daemon.version` is the version its build names, `null` for a daemon run from
 source or one older than build identities. `seat`, `seatd-daemon`, `seatd-holder`, `seatd-pipe`, `seatd-web`,
-`seatd-attach` and `seatd-send` also answer `--version` with their version on the first line and their build on the second; `seatd`
-itself has no `--version` and answers `seatd version`. Always exit 0.
+`seatd-workflows`, `seatd-attach` and `seatd-send` also answer `--version` with their version on the first line
+and their build on the second; `seatd` itself has no `--version` and answers `seatd version`. Always exit 0.
 
 ```json
 {"ok":true,"command":"version","result":{"version":"...","commit":"...","build":{"kind":"built","version":"...","commit":"...","dirty":false,"bun":"...","id":"..."},"platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":"...","protocol":1,"build":{"kind":"built","...":"..."},"holderBuild":{"kind":"built","...":"..."}}}}
@@ -2120,6 +2266,16 @@ macOS) beside it; a lone copy of `seatd` elsewhere, or a run from source, is `NO
 beside it. A folder another program installed and updates, marked with `.managed-by` (see
 [deployment.md](deployment.md#installing-seatd-on-its-own)), is `MANAGED_INSTALL` in every mode, `--check` included
 (which still reports the newest release in `result`): the message names that program and the command that updates it.
+
+**An Intel build on Apple silicon.** Rosetta 2 runs one there, more slowly, and a program in one of its seats that is
+built for both runs as Intel too. The archive fetched is the machine's own (`darwin-arm64`), whatever the build in
+place is of, so the version already installed is then a change and not "nothing to do". `--check`, and the change
+itself, say so under `platform` (`{"from":"darwin-x86_64","to":"darwin-arm64"}`), as does a `--rollback` that puts the
+Intel build back; it is there only in this case. An
+Intel build newer than the latest release stays until a release catches up with it. Then restart the daemon by hand, as
+with any upgrade on macOS. That makes the daemon native, but the holder starts the terminal seats' programs, so new
+seats still run as Intel until it is restarted too, which ends every seat it holds; do that when none is in use.
+`seatd doctor`'s `rosetta` line says what is still running as Intel.
 
 **One run at a time.** A run takes the folder's lock (`.seatd-upgrade.lock`, an empty SQLite file whose lock the
 system drops when the process ends, however it ends) before it fetches anything; a second run while one holds it is
@@ -2198,8 +2354,8 @@ In order:
    build becomes `<folder>/.seatd-previous`, which `--rollback` puts back the same way (a second `--rollback` undoes
    the first), and the journal is removed.
 6. Under `systemctl --user`, `seatd.service` is restarted if it is active and its `ExecStart` runs a program from this
-   folder, then `seatd-agy-mirror.service` and `seatd-web.service` likewise. **`seatd-holder.service` is never
-   restarted**: it holds every seat's terminal, so restarting it ends every seat. It keeps running the build it started
+   folder, then `seatd-agy-mirror.service`, `seatd-web.service` and `seatd-workflows.service` likewise.
+   **`seatd-holder.service` is never restarted**: it holds every seat's terminal, so restarting it ends every seat. It keeps running the build it started
    with until you choose to restart it (see
    [deployment.md](deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats)). Once a unit's restart fails,
    or the user manager cannot be asked, the units after it are not restarted. `systemctl` is looked for on `PATH`, then
@@ -2225,7 +2381,7 @@ Already on the latest release, or newer than it, prints so and changes nothing, 
   a program from another folder, which is named, and was not restarted). The full result rides along.
 
 ```json
-{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","notice":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
+{"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-workflows.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","notice":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}
 ```
 
 A unit's `outcome` is `restarted`, `notActive`, `failed`, `unreachable`, `elsewhere` (with the `program` it runs) or

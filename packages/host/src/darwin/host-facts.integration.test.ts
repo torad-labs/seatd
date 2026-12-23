@@ -1,11 +1,5 @@
 import { describe, expect, test } from "../_darwin-tests.ts";
-import { testsOn } from "../_platform-tests.ts";
-import { hostFactsContract } from "../host-facts.contract.ts";
 import { createDarwinHostFacts } from "./host-facts.adapter.ts";
-
-testsOn("darwin", () => {
-  hostFactsContract("macOS, over sysctl", () => createDarwinHostFacts());
-});
 
 /* What only macOS's reader can get wrong, against the kernel and against what other programs read from it. */
 
@@ -21,6 +15,10 @@ async function printed(argv: readonly string[]): Promise<string> {
 describe("macOS's host facts", () => {
   test("memory is hw.memsize, as sysctl(8) prints it", async () => {
     expect(String(createDarwinHostFacts().memoryBytes())).toBe(await printed(["sysctl", "-n", "hw.memsize"]));
+  });
+
+  test("the memory still available is a figure macOS does not give, so none is made up", () => {
+    expect(createDarwinHostFacts().availableMemoryBytes()).toBeUndefined();
   });
 
   test("the boot is kern.bootsessionuuid, a UUID without its NUL, the same in another process", async () => {

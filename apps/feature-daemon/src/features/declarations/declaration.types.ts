@@ -54,5 +54,12 @@ export interface CorruptDeclaration {
   readonly reason: string;
 }
 
+/** Which folder a row declares its seat in, and when it last changed: what a reader that only watches rows needs. */
+export interface DeclarationMark {
+  readonly seat: SeatName;
+  readonly workDir: string;
+  readonly updatedAt: number;
+}
+
 /** One stored row as read: the declaration, or why it cannot be used. */
 export type DeclarationRead = Result<StoredDeclaration, CorruptDeclaration>;

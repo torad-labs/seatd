@@ -3,6 +3,7 @@ import { awaitAlive } from "./_awaits.ts";
 import {
   bootWithWorkDir,
   CLI_FIRST_SIM_PID,
+  type CliScene,
   declareArgs,
   EXIT_FAILED,
   EXIT_UNKNOWN_SEAT,
@@ -13,7 +14,7 @@ import {
   startSeat,
   TOKEN_SHAPE,
 } from "./_cli.ts";
-import { createFleetWorld, type FleetDaemon, SLOW_TEST_TIMEOUT_MS, WAKE_TURN } from "./_fleet.ts";
+import { createFleetWorld, SLOW_TEST_TIMEOUT_MS, WAKE_TURN } from "./_fleet.ts";
 import { lastSpecOf, pinnedSessionOf, scriptOf } from "./_harness.ts";
 
 /**
@@ -43,18 +44,40 @@ const UNKNOWN_SEAT_COMMANDS: ReadonlyArray<readonly string[]> = [
 const world = createFleetWorld();
 afterEach(world.runAll);
 
-/** `builder-a` declared by command with a model and one extra argument, then started by command. */
-async function startByCommand(daemon: FleetDaemon, workDir: string): Promise<void> {
-  const extra = ["--model", "test-model", "--", "--flag-one"];
-  await seatd(daemon, declareArgs("builder-a", { workDir, extra }));
-  await seatd(daemon, ["start", "builder-a"]);
+async function expectLaunchedSeat({ daemon, workDir }: CliScene, pid: number): Promise<void> {
+  const listed = await seatd(daemon, ["list"]);
+  expect(listed.exitCode).toBe(0);
+  expect(listed.stdout.split("\n")[0]).toMatch(LIST_TOTALS);
+  expect(listed.stdout).toMatch(LIST_ROW);
+  const listedJson = jsonOf(await seatd(daemon, ["list", "--json"]));
+  expect(listedJson.result).toMatchObject({
+    seats: [{ seat: "builder-a", pid, exited: false }],
+  });
+
+  const status = await seatd(daemon, ["status", "builder-a"]);
+  expect(status.exitCode).toBe(0);
+  expect(status.stdout).toContain("[process]");
+  expect(status.stdout).toContain("claude");
+  expect(status.stdout).toContain("[declaration]");
+  expect(status.stdout).not.toMatch(AGENT_STATE_WORDS);
+  const statusJson = jsonOf(await seatd(daemon, ["status", "builder-a", "--json"]));
+  expect(statusJson.result).toMatchObject({
+    seat: "builder-a",
+    process: { pid },
+    processSource: "process",
+    screenSource: "screen",
+    declarationSource: "declaration",
+    declaration: { provider: "claude", workDir, model: "test-model", effort: "high" },
+    lastAssistant: { text: "ok", source: "screen" },
+  });
 }
 
 describe("declare and start by command", () => {
   test(
-    "a seat is declared and started, in words and in --json, and the declaration reaches the spawn",
+    "the declaration reaches the launch, and list and status report that same pid and model",
     async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(["ok\r\n"]) });
+      const scene = await bootWithWorkDir(world, { scriptFor: scriptOf(["ok\r\n"]) });
+      const { daemon, workDir } = scene;
       const extra = ["--model", "test-model", "--", "--flag-one"];
 
       const declared = await seatd(daemon, declareArgs("builder-a", { workDir, extra }));
@@ -92,15 +115,12 @@ describe("declare and start by command", () => {
       // pinned to a session of its own after them.
       const spec = lastSpecOf(daemon.recording, "builder-a");
       const declaredArgs = ["--model", "test-model", "--effort", "high", "--flag-one"];
-      expect(spec.args).toEqual([
-        ...declaredArgs,
-        "--session-id",
-        pinnedSessionOf(spec),
-        "--name",
-        "builder-a",
-      ]);
+      const session = pinnedSessionOf(spec);
+      expect(spec.args).toEqual([...declaredArgs, "--session-id", session, "--name", "builder-a"]);
       expect(spec.env.TORAD_SEAT_MODEL).toBe("test-model");
       expect(daemon.recording.typedInto("builder-a")).toEqual([WAKE_TURN]);
+
+      await expectLaunchedSeat(scene, Number(reply.result?.pid));
     },
     LONG_TEST_TIMEOUT_MS,
   );
@@ -122,40 +142,6 @@ describe("a live seat started again", () => {
       expect(againInWords.stderr).toContain("  SPAWN_FAILED · exit 4\n");
     },
     SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("list and status by command", () => {
-  test(
-    "a running seat is listed and its status names where each part came from",
-    async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(["ok\r\n"]) });
-      await startByCommand(daemon, workDir);
-
-      const listed = await seatd(daemon, ["list"]);
-      expect(listed.exitCode).toBe(0);
-      expect(listed.stdout.split("\n")[0]).toMatch(LIST_TOTALS);
-      expect(listed.stdout).toMatch(LIST_ROW);
-      const listedJson = jsonOf(await seatd(daemon, ["list", "--json"]));
-      expect(listedJson.result).toMatchObject({ seats: [{ seat: "builder-a", exited: false }] });
-
-      const status = await seatd(daemon, ["status", "builder-a"]);
-      expect(status.exitCode).toBe(0);
-      expect(status.stdout).toContain("[process]");
-      expect(status.stdout).toContain("claude");
-      expect(status.stdout).toContain("[declaration]");
-      expect(status.stdout).not.toMatch(AGENT_STATE_WORDS);
-      const statusJson = jsonOf(await seatd(daemon, ["status", "builder-a", "--json"]));
-      expect(statusJson.result).toMatchObject({
-        seat: "builder-a",
-        processSource: "process",
-        screenSource: "screen",
-        declarationSource: "declaration",
-        declaration: { provider: "claude", workDir, model: "test-model", effort: "high" },
-        lastAssistant: { text: "ok", source: "screen" },
-      });
-    },
-    LONG_TEST_TIMEOUT_MS,
   );
 });
 

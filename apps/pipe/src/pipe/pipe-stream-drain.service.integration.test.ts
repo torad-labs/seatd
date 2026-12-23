@@ -36,28 +36,19 @@ test("a consumer that fails closes the source, so a child still writing ends ins
 });
 
 test("after drain is triggered, input that arrived while the loop was held is still delivered", async () => {
-  const holder = Bun.spawn(["/bin/sh", "-c", "printf go; exec sleep 5"], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const child = Bun.spawn(["/bin/sh", "-c", "sleep 0.1; printf waiting; exec sleep 5"], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
+  const child = Bun.spawn(["/bin/cat", "-u"], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   try {
-    const drain = createDrainTrigger();
-    drain.trigger(DRAIN_GRACE_MS);
-    const received: string[] = [];
+    // Round-trip one byte before starting the grace, so neither pipe depends on process startup.
     const decoder = new TextDecoder();
-    const held = holder.stdout
-      .getReader()
-      .read()
-      .then(() => {
-        Bun.sleepSync(LOOP_HOLD_MS);
-      });
-    await readStreamWithDrain(child.stdout, {
+    const reader = child.stdout.getReader();
+    child.stdin.write("!");
+    await child.stdin.flush();
+    expect(decoder.decode((await reader.read()).value)).toBe("!");
+    reader.releaseLock();
+
+    const drain = createDrainTrigger();
+    const received: string[] = [];
+    const pump = readStreamWithDrain(child.stdout, {
       drain,
       onChunk: (chunk: Uint8Array): Promise<void> => {
         received.push(decoder.decode(chunk));
@@ -65,10 +56,16 @@ test("after drain is triggered, input that arrived while the loop was held is st
         return Promise.resolve();
       },
     });
-    await held;
+    drain.trigger(DRAIN_GRACE_MS);
+    // Let the pending read arm its grace timer without leaving this I/O turn. Flush synchronously so
+    // cat can echo while the loop is held, but Bun cannot deliver the echo until the grace has elapsed.
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    child.stdin.write("waiting");
+    expect(child.stdin.flush()).toBeNumber();
+    Bun.sleepSync(LOOP_HOLD_MS);
+    await pump;
     expect(received.join("")).toBe("waiting");
   } finally {
-    holder.kill();
     child.kill();
   }
 });

@@ -82,7 +82,7 @@ bun run build
    is missing or older than its sources. `CARGO_BUILD_JOBS` limits how many jobs cargo runs;
 2. compiles the programs into one self-contained multi-call `seatd` executable with `bun build --compile` and
    links the remaining entrypoints (`seatd-daemon`, `seatd-holder`, `seat`, `seatd-attach`, `seatd-send`,
-   `seatd-pipe`, `seatd-web`) to `seatd` so only one Bun runtime is shipped. Compiled programs never pick up a
+   `seatd-pipe`, `seatd-web`, `seatd-workflows`) to `seatd` so only one Bun runtime is shipped. Compiled programs never pick up a
    `.env` or `bunfig.toml` from the folder they run in;
 3. copies the platform's service files beside the programs.
 
@@ -111,7 +111,8 @@ Build variations:
 - `scripts/build-pinned.sh [--archive NAME] [PROGRAM ...]` fetches the pinned Bun and Rust into `.toolchain/`
   (git-ignored), changes nothing else on the machine, and builds into `dist/rig-build/`. With `--archive` it also
   writes `dist/rig-archive/NAME.tar.gz` and its `.sha256`. It builds on Linux x86_64, Linux aarch64 and macOS
-  arm64.
+  arm64. In a shell that Rosetta 2 translates, where `uname -m` says `x86_64`, it still builds for Apple silicon;
+  `--arch darwin-x86_64` asks for an Intel build.
 
 ### Running from the source tree
 
@@ -133,11 +134,11 @@ with links in `~/.local/bin`:
 cd dist
 install -d ~/.local/lib/seatd ~/.local/bin
 install -m 0755 seatd ~/.local/lib/seatd/
-for p in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
+for p in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
   ln -sf seatd ~/.local/lib/seatd/$p
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-for p in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do ln -sf ~/.local/lib/seatd/$p ~/.local/bin/; done
+for p in seat seatd seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do ln -sf ~/.local/lib/seatd/$p ~/.local/bin/; done
 ```
 
 Keep `libseatd_screen.*` beside `seatd-daemon`. The compiled daemon looks only there, unless

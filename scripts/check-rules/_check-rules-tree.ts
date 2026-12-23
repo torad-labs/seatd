@@ -131,11 +131,10 @@ export function dependencyViolations(
   });
 }
 
-/** Runs Biome's linter with the repository's config over a tree, and answers the files one category reports, sorted. */
+/** Read each category's files from the same run of Biome over the fixture tree. */
 export async function biomeReports(
   files: Readonly<Record<string, string>>,
-  category: string,
-): Promise<string[]> {
+): Promise<(category: string) => string[]> {
   const config = { "biome.jsonc": await Bun.file(`${REPO}biome.jsonc`).text() };
   return inTree({ ...files, ...config }, async (tree) => {
     await linkNodeModules(tree);
@@ -149,9 +148,11 @@ export async function biomeReports(
         readonly location: { readonly path: string };
       }>;
     } = JSON.parse(run.stdout);
-    const paths = report.diagnostics
-      .filter((diagnostic) => diagnostic.category === category)
-      .map((diagnostic) => diagnostic.location.path);
-    return [...new Set(paths)].sort();
+    return (category: string): string[] => {
+      const paths = report.diagnostics
+        .filter((diagnostic) => diagnostic.category === category)
+        .map((diagnostic) => diagnostic.location.path);
+      return [...new Set(paths)].sort();
+    };
   });
 }

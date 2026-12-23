@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -13,7 +14,6 @@ import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Stop for a message `agy` has not been given (#119), on the real translator with only its edges faked, at the last
@@ -106,7 +106,7 @@ test("a Stop while the message's line is written just before its prompt stops it
   const harness = createSessionHarness({ argv: [MODEL_ARG], agy });
   const transcript = heldTranscriptOf("u-1");
   const stdin = createLineStream();
-  const running = runAcpSession(transcript.wrap(harness.deps), stdin.iterable);
+  const running = runAgyDesktop(transcript.wrap(harness.deps), stdin.iterable);
   stdin.push(INITIALIZE);
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "agy opened");
   stdin.push(userLine("u-1", "first task"));

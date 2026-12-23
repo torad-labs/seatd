@@ -15,6 +15,7 @@ import type { SessionRegistryLayout } from "#features/harnesses/harness.types.ts
 import { DEFAULT_MAX_CLAIM_KEYS } from "#features/messaging/delivery.policy.ts";
 import type { MessageChannel } from "#features/messaging/message-channel.port.ts";
 import { createMessagingService, type MessagingService } from "#features/messaging/messaging.service.ts";
+import type { MessagingVerbPorts } from "#features/messaging/messaging-verbs.handler.ts";
 import type { TranscriptPort } from "#features/messaging/transcript.port.ts";
 import type { SeatSessionNames } from "#features/names/seat-session-names.port.ts";
 import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
@@ -186,8 +187,15 @@ function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingS
   });
 }
 
+/** What the server asks of managed sessions, and tells them. */
+interface ManagedSeam {
+  readonly message: NonNullable<MessagingVerbPorts["managedMessage"]>;
+  stopped(stop: { readonly seat: SeatName; readonly label: string | undefined }): void;
+}
+
 /** What the fleet is built from: the base and the seats beneath it, and where the daemon will be. */
 export interface FleetDeps {
+  readonly managed?: ManagedSeam | undefined;
   readonly onActivityReading?: StatusReadingsPort["noted"];
   readonly observer?:
     | (StatusReadingsPort & {
@@ -210,6 +218,7 @@ export interface FleetDeps {
 
 /** The features that read and write the fleet's declarations, messages and status. */
 export interface FleetGraph {
+  readonly managed?: ManagedSeam | undefined;
   readonly renamed?: ((seat: SeatName) => void) | undefined;
   readonly sessions?: SessionIdentity;
   /** Where each seat's transcript is, which a pipe seat's inbox reads (34-seat-inbox.md section 14). */
@@ -284,14 +293,14 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
       },
     },
   });
-  const seatSessions = seatSessionsOf(deps, transcripts);
   return {
     declarations,
+    managed: deps.managed,
     messaging,
     status,
     sessions: transcripts,
     transcripts,
-    seatSessions,
+    seatSessions: seatSessionsOf(deps, transcripts),
     renamed: deps.observer?.renamed,
     activityRecorder,
   };

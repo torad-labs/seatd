@@ -35,5 +35,7 @@ export interface ScreenStateRules {
    * `g` flags. Submit reads it only when it ends the frame, and never as an empty composer. No verdict comes from it.
    */
   readonly typedComposer: RegExp | undefined;
+  /** What the composer shows in place of a long paste, when the harness folds one. */
+  readonly echoPattern: RegExp | undefined;
   readonly rules: readonly ScreenStateRule[];
 }

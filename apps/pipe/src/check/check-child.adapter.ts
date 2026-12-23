@@ -1,4 +1,5 @@
 import { hostSignals } from "../composition/platform.ts";
+import type { ByteReader } from "../pipe/pipe-stream.types.ts";
 import { type CheckEnv, variablesOf } from "./check-env.policy.ts";
 
 /*
@@ -35,10 +36,7 @@ function codeOf(error: unknown): unknown {
   return undefined;
 }
 
-async function readAll(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  add: (bytes: Uint8Array) => void,
-): Promise<void> {
+async function readAll(reader: ByteReader, add: (bytes: Uint8Array) => void): Promise<void> {
   const read = await reader.read();
   if (read.done) {
     return;

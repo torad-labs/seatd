@@ -1,5 +1,6 @@
 import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { QUEUE_REGRESSIONS } from "./_acp-session-model-queue-regressions.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
@@ -14,6 +15,7 @@ const LATER: ModelOp = { kind: "user", priority: "later" };
 const USER: ModelOp = { kind: "user" };
 
 const SWEEP_REGRESSIONS: readonly Regression[] = [
+  ...QUEUE_REGRESSIONS,
   {
     name:
       "seed -192906748: a turn whose opening prompt agy answered with an error ends with that error's result, " +
@@ -159,6 +161,23 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
 ];
 
 const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
+  {
+    name:
+      "seed 1304813963: Send now is too late behind a message sent now that a stopped one stands behind, whose " +
+      "result comes before any message sent now",
+    ops: [
+      USER,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      USER,
+      LATER,
+      USER,
+      { kind: "send_now", pick: 0 },
+      { kind: "deliver" },
+      { kind: "interrupt" },
+      { kind: "send_now", pick: 1_751_289_113 },
+    ],
+    flags: { ...DEFAULT_FLAGS, agentVariant: "steer_done" },
+  },
   {
     name: "seed 1463779024: Send now pressed after a Stop's turn was lost with agy, its steer given again with the next message",
     ops: [

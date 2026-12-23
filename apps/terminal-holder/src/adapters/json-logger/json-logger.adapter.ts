@@ -91,11 +91,25 @@ export function createJsonLogger(deps: JsonLoggerDeps): Logger {
   const threshold = LEVEL_RANK[deps.level];
   let isSinkBroken = false;
 
-  function handleSinkFailure(error: unknown): void {
+  function onSinkFailure(error: unknown): void {
+    // Lines already on their way when the sink closed each fail with it; the first said so.
+    if (isSinkBroken) {
+      return;
+    }
     if (isClosedSinkError(error)) {
       isSinkBroken = true;
     }
     deps.onSinkError?.(error);
+  }
+
+  /**
+   * Hears the failure of a write or a flush that answers later. Each has its own promise, and one left unheard is an
+   * unhandled rejection, which the holder logs: a line that fails would write another, without end.
+   */
+  function hear(answered: number | Promise<number>): void {
+    if (answered instanceof Promise) {
+      void answered.catch(onSinkFailure);
+    }
   }
 
   function log(level: LogLevel, message: string, fields: LogFields | undefined): void {
@@ -103,15 +117,10 @@ export function createJsonLogger(deps: JsonLoggerDeps): Logger {
       return;
     }
     try {
-      writer.write(`${serialize({ level, message, fields })}\n`);
-      const flushed: number | Promise<number> = writer.flush();
-      if (flushed instanceof Promise) {
-        void flushed.catch((error: unknown): void => {
-          handleSinkFailure(error);
-        });
-      }
+      hear(writer.write(`${serialize({ level, message, fields })}\n`));
+      hear(writer.flush());
     } catch (error: unknown) {
-      handleSinkFailure(error);
+      onSinkFailure(error);
     }
   }
 

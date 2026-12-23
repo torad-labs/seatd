@@ -74,7 +74,7 @@ type ControlDecision =
 
 interface RelayOptions {
   readonly controlPrefixes: readonly string[];
-  onControlLine(line: string): ControlDecision;
+  onControlLine(line: string): ControlDecision | Promise<() => ControlDecision>;
   onHeldUnwritten?(line: string, isTerminal: boolean): void;
   /**
    * A write to the program's input failed. Called before the relay closes; true when the failure was taken over (a
@@ -106,17 +106,24 @@ interface RelayOptions {
   whyUserLinesWait?(): string | undefined;
 }
 
+type Admitter = (write: () => Promise<Insertion>) => Promise<Insertion>;
+
 interface Relay {
   /** Stops admission and settles held lines before the program's terminal stdout drain. */
   stop(): void;
   pump(source: AsyncIterable<Uint8Array>): Promise<void>;
   insert(line: string, isCurrent?: () => boolean): Promise<Insertion>;
+  /** Managed actions own their readiness but still wait for a clean line boundary. */
+  insertManaged(line: string, isCurrent?: () => boolean): Promise<Insertion>;
   /**
    * Routes a synthetic control line through `completeControlLine` (serialized at a line boundary). Like `insert`, a
    * line whose `isCurrent` says false when its turn to be written comes is dropped, `replaced`.
    */
   insertControl(line: string, isCurrent?: () => boolean): Promise<Insertion>;
   isOpen(): boolean;
+  hasPendingInput(): boolean;
+  /** Only a line ready for the physical writer can claim a daemon receipt. */
+  insertDaemon(line: string, options: { isCurrent(): boolean; admit: Admitter }): Promise<Insertion>;
   /** Whether the caller's first whole line has gone to the program; until then every caller line passes untouched. */
   hasFirstLine(): boolean;
   /** Resolves true once the caller's first whole line has gone to the program, or false if closed/aborted first. */
@@ -124,6 +131,7 @@ interface Relay {
 }
 
 export type {
+  Admitter,
   AttachOptions,
   ControlDecision,
   Insertion,

@@ -66,8 +66,8 @@ function createSeat(): Seat {
   watch = createOpenTurnWatch(stdout, {
     frames: pipeBindings.process.desktop.frames,
     uuid: () => "uuid-1",
-    onUsage: (_line: string, usage: { readonly isOpen: boolean }): void => {
-      openSaid.push(usage.isOpen);
+    onTurn: (isOpen: boolean): void => {
+      openSaid.push(isOpen);
     },
   });
   const lines = (): readonly string[] =>

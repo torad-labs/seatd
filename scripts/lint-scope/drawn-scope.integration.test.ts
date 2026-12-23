@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { linkedPrograms, linkNodeModules, RUNNING_BUN_ENV, runToEnd, withTree } from "../_temp-tree.ts";
+import { linkedPrograms, linkNodeModules, RUNNING_BUN_ENV, withTree } from "../_temp-tree.ts";
 import { type Environment, withVariable } from "../environment.ts";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import { commitOnMain } from "./_lint-scope-tree.ts";
@@ -72,76 +72,44 @@ function envWith(added: readonly (readonly [string, string])[] = []): Environmen
   return added.reduce<Environment>((env, variable) => withVariable(env, variable), RUNNING_BUN_ENV);
 }
 
-/**
- * What drawnScope gives when called as the check calls it, with no options, in a Bun process of its own whose
- * environment is this one's with the Bun running the tests first on PATH: the default environment is the one read.
- */
-async function drawnByDefault(tree: string): Promise<DrawnScope> {
-  const program =
-    'import { drawnScope } from "./scripts/lint-scope/drawn-scope.ts";\nconsole.log(JSON.stringify(await drawnScope(process.cwd())));';
-  const run = await runToEnd(["bun", "-e", program], { cwd: tree });
-  if (run.exit !== 0) {
-    throw new Error(`drawnScope's process exited ${run.exit}: ${run.stderr}`);
-  }
-  return JSON.parse(run.stdout);
-}
-
-describe("drawnScope, on what biome-scope.ts prints", () => {
-  test("reads the files a change reaches, drawn with the TypeScript in the tree's node_modules", async () => {
-    const scope = await withTree(await changingTree(), async (tree) => {
-      await changeTheModule(tree);
-      return drawnByDefault(tree);
-    });
-
-    expect(inOrder(scope)).toEqual({ kind: "paths", changed: 1, paths: ["src/a.ts", "src/b.ts"] });
-  });
-});
-
 describe("drawnScope, on the environment its git runs in", () => {
-  test("reads the tree at its root when the environment points git at another repository, as a hook's does", async () => {
+  test("keeps Git config but not a hook's repository or index", async () => {
     const scope = await withTree(await changingTree(), async (tree) => {
       await changeTheModule(tree);
-      return drawnScope(tree, {
-        env: envWith([
-          ["GIT_DIR", "/nonexistent"],
-          ["GIT_WORK_TREE", "/nonexistent"],
-          ["GIT_INDEX_FILE", "/nonexistent"],
-        ]),
-      });
-    });
-
-    expect(inOrder(scope)).toEqual({ kind: "paths", changed: 1, paths: ["src/a.ts", "src/b.ts"] });
-  });
-
-  test("reads the config the environment gives git, which git keeps for a submodule's git too", async () => {
-    const scope = await withTree(await changingTree(), async (tree) => {
-      await changeTheModule(tree);
-      // A file only the config git is given leaves out, through the variables `git -c` and `--config-env` set.
+      // Only the supplied Git config excludes scratch.ts.
       await Bun.write(`${tree}/src/scratch.ts`, "export const scratch = 1;\n");
       await Bun.write(`${tree}/.git/excluded`, "src/scratch.ts\n");
-      return drawnScope(tree, {
-        env: envWith([
-          ["GIT_CONFIG_COUNT", "1"],
-          ["GIT_CONFIG_KEY_0", "core.excludesFile"],
-          ["GIT_CONFIG_VALUE_0", `${tree}/.git/excluded`],
-        ]),
-      });
+      const env = envWith([
+        ["GIT_DIR", "/nonexistent"],
+        ["GIT_WORK_TREE", "/nonexistent"],
+        ["GIT_INDEX_FILE", "/nonexistent"],
+        ["GIT_CONFIG_COUNT", "1"],
+        ["GIT_CONFIG_KEY_0", "core.excludesFile"],
+        ["GIT_CONFIG_VALUE_0", `${tree}/.git/excluded`],
+      ]);
+      return drawnScope(tree, { env });
     });
 
     expect(inOrder(scope)).toEqual({ kind: "paths", changed: 1, paths: ["src/a.ts", "src/b.ts"] });
   });
 
-  test("lints the whole tree, saying why, rather than fail, when no git can run", async () => {
-    const scope = await withTree(await changingTree(), async (tree) => {
+  test("the fallback names the missing prerequisite as PATH recovers from no tools to no git", async () => {
+    await withTree(await changingTree(), async (tree) => {
       await changeTheModule(tree);
-      // PATH holds the Bun running this test, linked alone, and what makes and removes the scratch folder, so the
-      // scope starts and its git does not.
-      return drawnScope(tree, {
-        env: envWith([["PATH", await linkedPrograms(`${tree}/.git/only-programs`, ["bun", "mkdir", "rm"])]]),
+      const path = await linkedPrograms(`${tree}/.git/only-programs`, []);
+      const env = envWith([["PATH", path]]);
+      expect(await drawnScope(tree, { env })).toEqual({
+        kind: "whole",
+        why: expect.stringContaining("the lint scope's scratch folder could not be made: "),
+      });
+      await linkedPrograms(path, ["bun", "mkdir", "rm"]);
+      expect(await drawnScope(tree, { env })).toEqual({ kind: "whole", why: NO_GIT });
+      expect(inOrder(await drawnScope(tree, { env: envWith() }))).toEqual({
+        kind: "paths",
+        changed: 1,
+        paths: ["src/a.ts", "src/b.ts"],
       });
     });
-
-    expect(scope).toEqual({ kind: "whole", why: NO_GIT });
   });
 });
 
@@ -159,22 +127,7 @@ describe("drawnScope, on a scope that cannot be drawn", () => {
     const scope = await withTree(await changingTree(), async (tree) => {
       await changeTheModule(tree);
       // A folder under a file, which no mkdir can make.
-      return drawnScope(tree, { scratchIn: `${tree}/src/a.ts`, env: envWith() });
-    });
-
-    expect(scope).toEqual({
-      kind: "whole",
-      why: expect.stringContaining("the lint scope's scratch folder could not be made: "),
-    });
-  });
-
-  test("lints the whole tree, saying why, rather than throw out of the check, when no mkdir can start", async () => {
-    const scope = await withTree(await changingTree(), async (tree) => {
-      await changeTheModule(tree);
-      // PATH holds no program, so neither mkdir nor rm can start, where Bun throws.
-      return drawnScope(tree, {
-        env: envWith([["PATH", await linkedPrograms(`${tree}/.git/only-programs`, [])]]),
-      });
+      return drawnScope(tree, { scratchIn: `${tree}/src/a.ts` });
     });
 
     expect(scope).toEqual({

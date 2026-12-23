@@ -5,8 +5,14 @@ const HOST = "operator@isolated-transport";
 const TTY_DEADLINE_MS = 5000;
 const LINE_BREAK = /\r?\n/u;
 
-test("seat forwards literal argv to the remotely installed seat and leaves PATH remote", async () => {
+test("seat forwards literal argv and keeps remote PATH only when --remote is a selector, not a name", async () => {
   await using fixture = await sshFixture();
+  const local = await pipedRemote(fixture, "seat", {
+    args: ["--json", "--name", `--remote=${HOST}`, "claude"],
+  });
+  // Only the remote stand-in echoes its SSH arguments.
+  expect(local.out).not.toContain("isolated-transport");
+  expect(local.code).not.toBe(0);
   const argv = [
     "--json",
     "--name",
@@ -57,13 +63,8 @@ test("seatd JSON and stdin use pipes and retain the remote command's exact exit 
 });
 
 const LOCAL_ALIASES = [
-  [
-    ["send-message", "builder-a", "please", "test", "with", "--remote", HOST, "and", "report"],
-    "unknown option --remote",
-  ],
   [["send-keys", "builder-a", "Enter", "--remote", HOST], "unknown option --remote"],
   [["inbox", "send", "builder-a", "please", "deploy", "--remote", HOST], "--remote follows the message text"],
-  [["read-screen", "builder-a", "--since", "--remote", HOST], "--since needs a value"],
 ] as const;
 
 for (const [args, reason] of LOCAL_ALIASES) {
@@ -76,18 +77,12 @@ for (const [args, reason] of LOCAL_ALIASES) {
   });
 }
 
-test("seat does not start SSH for a seat name that reads as --remote", async () => {
+test("only a selector before the message text starts SSH, translating just the command name", async () => {
   await using fixture = await sshFixture();
-  const result = await pipedRemote(fixture, "seat", {
-    args: ["--json", "--name", `--remote=${HOST}`, "claude"],
+  const local = await pipedRemote(fixture, "seatd", {
+    args: ["send-message", "builder-a", "please", "test", "with", "--remote", HOST, "and", "report"],
   });
-  // The far side's stand-in answers on stdout with what SSH carried; nothing reached it.
-  expect(result.out).not.toContain("isolated-transport");
-  expect(result.code).not.toBe(0);
-});
-
-test("SSH forwards legacy names for older remote seatd without rewriting adjacent words", async () => {
-  await using fixture = await sshFixture();
+  expect(local).toMatchObject({ code: 2, out: "", err: expect.stringContaining("unknown option --remote") });
   const result = await pipedRemote(fixture, "seatd", {
     args: [
       "--color",
@@ -107,8 +102,12 @@ test("SSH forwards legacy names for older remote seatd without rewriting adjacen
   });
 });
 
-test("SSH also forwards command help topics in their legacy spelling", async () => {
+test("read-screen can be a remote help topic but --remote cannot supply its missing hash", async () => {
   await using fixture = await sshFixture();
+  const local = await pipedRemote(fixture, "seatd", {
+    args: ["read-screen", "builder-a", "--since", "--remote", HOST],
+  });
+  expect(local).toMatchObject({ code: 2, out: "", err: expect.stringContaining("--since needs a value") });
   const result = await pipedRemote(fixture, "seatd", {
     args: ["help", "--remote", HOST, "read-screen"],
   });

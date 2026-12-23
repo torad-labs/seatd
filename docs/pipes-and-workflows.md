@@ -1,7 +1,9 @@
 # Pipes and workflows
 
-Status: design and build plan. Step 1, interaction identity on the agy bridge, is built
-([pipe-interaction-identity.md](pipe-interaction-identity.md)); nothing after it is built yet.
+This document describes the design. For the implemented contracts see
+[interaction identity](pipe-interaction-identity.md), [managed pipes](managed-pipes.md),
+[the workflow SDK](workflow-sdk.md), and [the coordinator](architecture.md#workflow-coordinator).
+The [deployment guide](deployment.md#workflow-coordinator) covers service installation.
 
 seatd runs programs. This design makes it the place where those programs are understood and coordinated, in three
 layers that build on each other:
@@ -90,8 +92,9 @@ Pipe Events v1 stays as it is, so its readers keep working; they refuse unknown 
   the journal; retention is its own decision.
 - **Capture health** is tracked apart from the last frame written. A journal is sealed when the launcher closed it after
   every descriptor settled; until then it is incomplete, even if its tail looks well-formed. On a persistent append
-  failure the launcher stops admitting input and marks the pipe unhealthy wherever it still can (the daemon, its
-  socket), and no workflow accepts a result whose required evidence is missing.
+  failure a managed launcher stops admitting input and marks the pipe unhealthy wherever it still can (the daemon, its
+  socket), and no workflow accepts a result whose required evidence is missing. Any other program goes on, and the
+  journal says what it lacks.
 - The launcher's end is a `closed` frame. A child's exit is not the launcher's end, and a launcher lost without
   `closed` is recovered by a durable recheck, not assumed.
 - **Identities.** One durable mapping ties the source, each spawned child, each committed driver generation (a model
@@ -176,11 +179,12 @@ one adapter (for programs that speak ACP) and one translator (for editors that d
 
 ### Kinds of adapter
 
-- **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `acp` (agy and any ACP agent), `codex`, and
-  `jsonl` (one JSON object per line, named by a field the profile picks). `acp` and `codex` are extracted from today's
-  translators by responsibility, not rewritten: those translators already perform the real handshakes, hidden setup
-  turns, background-job turn ends and silent handoffs that a passive parser would get wrong.
-- **Declarative**, as profile data reloaded on `SIGHUP`: framing, the catalog with each fact's rules (a regular
+- **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `agy` and `codex`, `acp` (any other ACP
+  agent), and `jsonl` (one JSON object per line, named by a field the profile picks). `agy` and `codex` are not second
+  implementations: they run the agent behind the bridge Desktop's sessions use, which already performs the real
+  handshakes, background-job turn ends and inline history handoffs. `agy` reads the bridge's own record of what it did
+  and saw ([interaction identity](pipe-interaction-identity.md)); `codex` still reads what its bridge draws for Desktop.
+- **Declarative**, as profile data read at launch: framing, the catalog with each fact's rules (a regular
   expression or JSON field matches) and interfaces, and a template for each action (the profile's `pipeTurn` template
   is already one). A test runner's adapter can declare `tests` from `^(\d+) pass` and `^(\d+) fail` as `progress@1`.
 - **An executable** named by the profile, speaking the contract over stdio: its catalog first, then the program's
@@ -360,8 +364,10 @@ analyzes.
 const draft = agent("draft", { session: researcher, result: Draft, attempts: 2, deadline: "30m" });
 const panel = parallel("review", [review(astra, draft.output), review(carbon, draft.output)], { deadline: "1h" });
 const approval = human("approval", { role: "approver", protects: [draft.output, panel.output], deadline: "48h" });
-const lock = agent("lock", { session: researcher, requires: [approval.receipt], deadline: "15m" });
-const measure = agent("measure", { session: researcher, result: Measured, deadline: "6h" });
+const lock = agent("lock", { session: researcher, requires: [approval.receipt], reads: [draft.output], deadline: "15m" });
+const measure = agent("measure", {
+  session: researcher, requires: [approval.receipt], reads: [draft.output], result: Measured, deadline: "6h",
+});
 const receipt = activity("receipt", { reads: [measure.output.channel], run: readReceipt, deadline: "10m" });
 
 flow(
@@ -493,9 +499,9 @@ checked tree and the check's identity. The research project's loop engine goes a
 
 # Part 4: Build plan
 
-Each step lands as pull requests that keep the tree working, with checks that prove what they claim; where a step
-replaces a path, its check proves the old path is gone. The order tests the central premise first and gets one real
-workflow running end to end before anything is generalized.
+The sequence below describes the design dependencies, not release boundaries. Where a step replaces
+a path, its check must prove the old path is gone. See the [recorded example tests](../apps/workflows/e2e/recorded-examples.e2e.test.ts)
+and [managed workflow test](../apps/workflows/e2e/managed-workflow.e2e.test.ts) for the executable checks.
 
 1. **Interaction identity on the existing bridges**, without replacing them. Its first deliverable is the trace
    specification: identities, evidence, statuses and transitions, including mixed-input turns, steers, a replacement
@@ -506,11 +512,15 @@ workflow running end to end before anything is generalized.
 2. **The v2 stream and journal**: the envelope, lossless line framing per descriptor with the quiet-period flush, the
    stdio contract, process facts with each platform's coverage, catalogs and revisions, the identity mapping, the three
    reads, capture health and sealing, discoverability after exit, v1 untouched. *Check:* late subscription, restart, a
-   torn tail, a full disk, slow readers and explicit loss.
+   torn tail, a full disk, slow readers and explicit loss. *See [capture and coverage](pipe-stream-v2.md), `packages/protocol/src/pipe-stream-v2.ts`,
+   `packages/protocol/src/pipe-line-framer.ts`, and `apps/pipe/src/stream-v2/`.*
 3. **Actions and managed launch**: the two-way socket, capabilities from the owner's claim, the action ledger across
    both routes, the ordered queue with control classes, managed first input, managed launch, the typed action path,
    the three drain barriers, lineage, retirement. *Check:* daemon death at every boundary, a program that says nothing
-   until commanded, and one that asks permission while ordinary input is pending.
+   until commanded, and one that asks permission while ordinary input is pending. The launcher shares one
+   ledger across its action socket and existing daemon relay. [Managed launch, lineage and retirement](managed-pipes.md)
+   are capability-gated daemon operations. *Receiver and launch contracts:
+   `packages/protocol/src/pipe-actions.ts` and [apps/pipe/src/actions-v2/README.md](../apps/pipe/src/actions-v2/README.md).*
 4. **A thin vertical slice**: a minimal coordinator with durable ingress, one real workflow on the agy driver, one
    checker activity, one gate, bounded retry, durable decisions and effects, and no reporting call from the worker.
    *Check:* coordinator death at every boundary, ending in the same accepted results.
@@ -521,12 +531,16 @@ workflow running end to end before anything is generalized.
    *Check:* runs competing for the same resources, and recovery during verification and cancellation.
 7. **Adapters and translators generalized**: drivers and observers extracted from the ACP and Codex bridges by
    responsibility, declarative and executable adapters, interfaces with trace conformance, the `desktop`, `acp`,
-   `filter` and `passthrough` translators, fleet metering as its own consumer. Desktop moves to the new path only after
-   the live check and the scene tests from the ACP fixes in flight now pass on it, and the protocol corpus shows the
-   same traffic.
+   `filter` and `passthrough` translators, fleet metering as its own consumer. The
+   [launch contract](pipe-adapters-v2.md) describes where each adapter runs. A native stream keeps its
+   envelopes; AGY's interaction records feed the Desktop translator. Verify the installed route as well
+   as the explicit adapter command: the protocol corpus, live check and packaged Stop scenarios prove
+   different things.
 8. **The research loop** runs in observation mode beside its current engine, comparing decisions and receipts without
    duplicating effects; one run cuts over with a way back; then the old engine and interop pull request #36 go.
-   Campaign follows.
+   Campaign follows. The [research package](../integrations/research/README.md) and
+   [Campaign package](../integrations/campaign/README.md) provide reversible source migrations and isolated
+   rehearsals. Deployment to a running project and retirement of its old owner are distinct from installing seatd.
 
 ## Open questions
 

@@ -19,6 +19,7 @@ import {
   SYSTEM_WAIT_CLOCK,
   type WaitClock,
   type WakeOptions,
+  wakePolicy,
   wakeSignals,
 } from "./wait-wake.service.ts";
 
@@ -31,8 +32,6 @@ import {
  * the same burst, settles the wait.
  */
 
-/** How long a quiet stream goes before the status is read again (see `recheckMsFor`). */
-const STATUS_RECHECK_MS = 2500;
 /** How long a burst of output is absorbed before the status is read for it. */
 const BURST_COALESCE_MS = 75;
 const PREVIEW_LIMIT = 120;
@@ -126,17 +125,6 @@ function reportClosed(command: SeatWaitCommand, context: CommandContext, detail:
       reason,
     },
   });
-}
-
-/**
- * Whether the status is read again on a quiet stream. Only an exit is sure to arrive as an event:
- * a process sample or a pipe transcript can change the assessment without any new terminal output.
- */
-function recheckMsFor(until: readonly WaitTargetState[]): typeof STATUS_RECHECK_MS | undefined {
-  if (until.some((state) => state !== "dead" && state !== "silent")) {
-    return STATUS_RECHECK_MS;
-  }
-  return undefined;
 }
 
 /** The one budget `--timeout` gives the whole command: the clock it is read on and the instant it ends. */
@@ -279,10 +267,7 @@ async function waitCommand(
     return reportTimeout(command, context);
   }
   const budget: Budget = { clock, deadlineMs };
-  let subscribeOptions: { readonly silentForMs: number } | undefined;
-  if (command.silentForMs !== undefined) {
-    subscribeOptions = { silentForMs: command.silentForMs };
-  }
+  const { subscribeOptions, recheckMs } = wakePolicy(command, context.client.hello.capabilities);
   const subscription = await boundedBy(context.client.subscribe(command.seat, subscribeOptions), budget);
   if (subscription.kind === "timedOut") {
     return abandonExchange(context, command);
@@ -302,7 +287,7 @@ async function waitCommand(
   const options: WakeOptions = {
     clock,
     deadlineMs,
-    recheckMs: recheckMsFor(command.until),
+    recheckMs,
     coalesceMs: BURST_COALESCE_MS,
   };
   try {

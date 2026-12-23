@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import { workspaceWithSeatRenamed } from "./workspace-panes.service.ts";
 
@@ -32,20 +32,20 @@ const WORKSPACE: Workspace = {
   ],
 };
 
-describe("a workspace's panes after a seat's rename", () => {
-  test("every pane that showed the seat shows its new name, in its windows and its layouts, at the next revision", () => {
-    const renamed = workspaceWithSeatRenamed(WORKSPACE, { from: "eli-1", to: "seatd-dev-composer" });
-    expect(renamed?.revision).toBe(REVISION + 1);
-    expect(JSON.stringify(renamed)).not.toContain('"eli-1"');
-    expect(JSON.stringify(renamed?.windows)).toContain('"eli-2"');
-    expect(renamed?.layouts[0]?.windows[0]?.root).toEqual({
-      kind: "pane",
-      id: "p3",
-      seat: "seatd-dev-composer",
-    });
+test("renaming is idempotent across live and saved panes and leaves the input untouched", () => {
+  const before = structuredClone(WORKSPACE);
+  const rename = { from: "eli-1", to: "seatd-dev-composer" };
+  const updated = workspaceWithSeatRenamed(WORKSPACE, rename);
+  if (updated === undefined) {
+    throw new Error("a referenced seat was not renamed");
+  }
+  expect(updated.revision).toBe(REVISION + 1);
+  expect(updated.windows[0]?.root).toMatchObject({
+    kind: "split",
+    first: { kind: "pane", id: "p1", seat: rename.to },
+    second: { kind: "pane", id: "p2", seat: "eli-2" },
   });
-
-  test("a workspace that never showed the seat is left as it is", () => {
-    expect(workspaceWithSeatRenamed(WORKSPACE, { from: "ghost", to: "other" })).toBeUndefined();
-  });
+  expect(updated.layouts[0]?.windows[0]?.root).toEqual({ kind: "pane", id: "p3", seat: rename.to });
+  expect(workspaceWithSeatRenamed(updated, rename)).toBeUndefined();
+  expect(WORKSPACE).toEqual(before);
 });

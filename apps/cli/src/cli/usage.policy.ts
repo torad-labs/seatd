@@ -3,10 +3,10 @@ import { ATTEMPT_USAGE } from "./attempt-leases-help.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
 import { DONE_USAGE } from "./done-help.policy.ts";
-import { INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
+import { type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
 import { SIGNAL_USAGE } from "./signal-help.policy.ts";
+import { SUBSCRIBE_USAGE } from "./subscribe-help.policy.ts";
 import { WAIT_USAGE } from "./wait-help.policy.ts";
-import { WORKSPACE_USAGE_LINE } from "./workspace-usage.policy.ts";
 
 /** One line per command: its arguments, then what it does. */
 const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, summary: string]>> = {
@@ -131,10 +131,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "capture <seat> [--lines <count>]",
     "plain text from scrollback and screen; latest 1000 rows by default, bounded to 128 KiB",
   ],
-  subscribe: [
-    "subscribe (<seat> [--silent-for <duration>] | (--group <group> | --all) [--events <kinds>] [--requester <principal>] [--assessed]) [--until-stdin-closes]",
-    "print one line when the daemon accepts, then one line for each event as it comes (output, screen-hash-change, exit, diverged for a seat, and with --silent-for silent once it has printed nothing that long, with silentForMs, lastOutputAt, processCount and cpuDeltaTicks, and resumed when it prints again; spawned, activity, output, exit, diverged with seat, group, pid, io, activity and seq for --group or --all, and with --events only those kinds besides diverged, with --requester only seats that principal launched, with --assessed activity events also carry assessedActivity and one comes when it changes), until stopped; the lines name what happened and carry none of the seat's text; ends when its output is closed, and exits 4 when the connection ends; with --until-stdin-closes it also ends when its standard input ends, so a caller that hands it a pipe takes it along when the caller dies",
-  ],
+  ...SUBSCRIBE_USAGE,
   ...WAIT_USAGE,
   sendKey: ["send-key <seat> <key>", "type one named key, then Enter (Enter, Escape, Up, C-c, y, ...)"],
   sendKeys: [
@@ -207,6 +204,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "bypassOnFirstLaunch",
       "rename",
       "fleet",
+      "workflow",
       "isolate",
       "attemptLeases",
       "taskSignals",
@@ -249,15 +247,12 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
   ["Groups and workspaces", ["groupSet", "groupStatus", "workspace"]],
   ["Setup", ["whoami", "doctor", "version", "upgrade", "legacy"]],
 ];
-/** A command `seatd help` lists: one of the commands, or the workspace or inbox family. */
-export type HelpTopic = CommandName | "workspace" | "inbox";
+/** A command `seatd help` lists: one of the commands, or a family of actions. */
+export type HelpTopic = CommandName | HelpFamilyName;
 /** A command's synopsis, its name first, and what it does. */
 export function usageLineOf(topic: HelpTopic): readonly [synopsis: string, summary: string] {
-  if (topic === "workspace") {
-    return WORKSPACE_USAGE_LINE;
-  }
-  if (topic === "inbox") {
-    return INBOX_USAGE_LINE;
+  if (topic === "workspace" || topic === "inbox" || topic === "workflow") {
+    return helpFamilyOf(topic).usage;
   }
   return COMMAND_USAGE[topic];
 }

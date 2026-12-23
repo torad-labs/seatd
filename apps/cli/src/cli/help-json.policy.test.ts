@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
+import { parseInboxCommand } from "../inbox/inbox-command.policy.ts";
+import { parseWorkspaceCommand } from "../workspace/workspace-command.policy.ts";
+import { parse } from "./_command-line-fixtures.ts";
 import { CLI_VERSION } from "./cli-version.ts";
 import { aliasesOf, canonicalNameOf } from "./command-alias.policy.ts";
 import { COMMAND_SPECS, isCommandName } from "./command-spec.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
+import { examplesOf } from "./help-examples.policy.ts";
 import { helpFamilyOf } from "./help-family.policy.ts";
 import { helpCommandJson, helpFamilyJson, helpIndexJson } from "./help-json.policy.ts";
 
@@ -14,8 +18,9 @@ import { helpCommandJson, helpFamilyJson, helpIndexJson } from "./help-json.poli
 /** The examples every entry carries: common, modifier, and scripted. */
 const EXAMPLES_PER_COMMAND = 3;
 /** The command families the index lists after the commands. */
-const FAMILIES = ["workspace", "inbox"] as const;
+const FAMILIES = ["workspace", "inbox", "workflow"] as const;
 
+const ABSOLUTE_PATH = /^\//u;
 /** A flag spelled as one argv word: `--` and lower-case words joined by dashes. */
 const ONE_FLAG_WORD = /^--[a-z][a-z-]*$/u;
 
@@ -29,7 +34,10 @@ function recordsOf(value: unknown): readonly JsonRecord[] {
   if (!Array.isArray(value)) {
     throw new Error("expected an array in the help index");
   }
-  return value.filter(isRecord);
+  if (!value.every(isRecord)) {
+    throw new Error("non-object in the help index");
+  }
+  return value;
 }
 
 function isDescribed(rows: readonly JsonRecord[]): boolean {
@@ -64,28 +72,34 @@ test("the index carries the schema version, the CLI version, globals, exit codes
     "seatd-attach",
     "seatd-send",
     "seatd-pipe",
+    "seatd-workflows",
     "seatd-daemon",
     "seatd-holder",
   ]);
   expect(binaries.every((binary) => typeof binary.role === "string" && binary.role.length > 0)).toBe(true);
 });
 
-test("every command in COMMAND_SPECS has one generated entry, then each family has one", () => {
+function hasLaunchFolder(line: ReturnType<typeof parse>): boolean {
+  if (line.kind === "run" && (line.command.name === "start" || line.command.name === "declare")) {
+    const { provider, workDir } = line.command.request;
+    return provider === undefined || (workDir !== undefined && ABSOLUTE_PATH.test(workDir));
+  }
+  return true;
+}
+
+test("the index describes every command in order with runnable examples and absolute launch folders", () => {
   const entries = recordsOf(helpIndexJson().commands);
   const names = Object.keys(COMMAND_SPECS).filter(isCommandName);
   expect(entries.map((entry) => entry.internalName)).toEqual([...names, ...FAMILIES]);
-});
-
-test("every command's entry is fully described", () => {
-  const entries = recordsOf(helpIndexJson().commands);
-  const names = Object.keys(COMMAND_SPECS).filter(isCommandName);
-
+  const streams: Readonly<Record<string, string>> = { subscribe: "ndjson", attach: "tty", top: "tty" };
   for (const command of names) {
     const entry = entries.find((candidate) => candidate.internalName === command);
     if (entry === undefined) {
       throw new Error(`no help entry for ${command}`);
     }
     const spec = COMMAND_SPECS[command];
+    expect(entry).toEqual(helpCommandJson(command));
+    expect(entry.stdout, command).toBe(streams[command] ?? "json");
     expect(entry.name).toBe(canonicalNameOf(command));
     expect(entry.aliases).toEqual([...aliasesOf(command)]);
     expect(typeof entry.group).toBe("string");
@@ -101,31 +115,21 @@ test("every command's entry is fully described", () => {
     expect(operands.length).toBeGreaterThanOrEqual(spec.operands.length);
     expect(isDescribed(operands)).toBe(true);
 
-    const examples = recordsOf(entry.examples);
-    expect(examples.length).toBe(EXAMPLES_PER_COMMAND);
-    expect(examples.every((example) => Array.isArray(example.argv) && typeof example.text === "string")).toBe(
-      true,
-    );
+    const examples = examplesOf(command);
+    expect(entry.examples, command).toEqual(examples);
+    expect(examples, command).toHaveLength(EXAMPLES_PER_COMMAND);
+    for (const example of examples) {
+      expect(Array.isArray(example.argv), command).toBe(true);
+      const line = parse(...example.argv);
+      expect(typeof example.text, command).toBe("string");
+      expect(line, example.text).toMatchObject({ kind: "run", command: { name: command } });
+      expect(hasLaunchFolder(line), example.text).toBe(true);
+    }
   }
 });
 
-test("stdout kinds: subscribe streams, the terminals draw, the rest answer one JSON value", () => {
-  expect(helpCommandJson("subscribe").stdout).toBe("ndjson");
-  expect(helpCommandJson("attach").stdout).toBe("tty");
-  expect(helpCommandJson("top").stdout).toBe("tty");
-  expect(helpCommandJson("list").stdout).toBe("json");
-});
-
-test("one command's entry stands alone, the same object the index holds", () => {
-  const alone = helpCommandJson("sendMessage");
-  expect(alone.name).toBe("send-message");
-  expect(alone.aliases).toEqual(["sendMessage"]);
-  expect(alone.internalName).toBe("sendMessage");
-  const inIndex = recordsOf(helpIndexJson().commands).find((entry) => entry.internalName === "sendMessage");
-  expect(inIndex).toEqual(alone);
-});
-
-test("each family's entry lists every action its page lists, by name, synopsis and summary", () => {
+test("each family lists its page actions and the example argv selects the advertised action", () => {
+  const entries = recordsOf(helpIndexJson().commands);
   for (const family of FAMILIES) {
     const entry = helpFamilyJson(family);
     const { usage, actions } = helpFamilyOf(family);
@@ -135,10 +139,31 @@ test("each family's entry lists every action its page lists, by name, synopsis a
     expect(recordsOf(entry.actions)).toEqual(
       actions.map(([synopsis, summary]) => ({ name: synopsis.split(" ")[0], synopsis, summary })),
     );
-    expect(recordsOf(entry.examples).length).toBe(EXAMPLES_PER_COMMAND);
-    const inIndex = recordsOf(helpIndexJson().commands).find((candidate) => candidate.name === family);
+    const examples = examplesOf(family);
+    expect<unknown>(entry.examples, family).toEqual(examples);
+    expect(examples, family).toHaveLength(EXAMPLES_PER_COMMAND);
+    for (const { argv, text } of examples) {
+      expect(argv[0], text).toBe(family);
+      expect(
+        actions.map(([synopsis]) => synopsis.split(" ")[0]),
+        text,
+      ).toContain(argv[1]);
+    }
+    const inIndex = entries.find((candidate) => candidate.name === family);
     expect(inIndex).toEqual(entry);
   }
+  expect(recordsOf(helpFamilyJson("workflow").actions).map((action) => action.name)).toEqual([
+    "build",
+    "check",
+    "test",
+    "replay",
+    "run",
+    "show",
+    "list",
+    "resolve",
+    "cancel",
+    "migrate",
+  ]);
   expect(recordsOf(helpFamilyJson("workspace").actions).map((action) => action.name)).toContain("pane-split");
   expect(recordsOf(helpFamilyJson("inbox").actions).map((action) => action.name)).toEqual([
     "send",
@@ -147,4 +172,16 @@ test("each family's entry lists every action its page lists, by name, synopsis a
     "now",
     "stop",
   ]);
+});
+
+test("workspace and inbox examples select the advertised action", () => {
+  for (const { argv, text } of examplesOf("workspace")) {
+    expect(parseWorkspaceCommand(argv), text).toMatchObject({ ok: true, value: { action: argv[1] } });
+  }
+  for (const { argv, text } of examplesOf("inbox")) {
+    expect(parseInboxCommand(argv), text).toMatchObject({
+      ok: true,
+      value: { action: argv[1], seat: "agent" },
+    });
+  }
 });

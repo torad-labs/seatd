@@ -54,29 +54,21 @@ async function withHomes<const Names extends readonly string[]>(
 }
 
 describe("the client's root finder, in a home", () => {
-  test("a home where no daemon ran gets the standard root, under XDG_STATE_HOME when it is absolute", async () => {
-    await withHomes(["home"], async ([home]) => {
-      expect(await findRoot(envOf(["HOME", home]))).toEqual({
-        ok: true,
-        value: `${home}/.local/state/seatd`,
-      });
-      expect(await findRoot(envOf(["HOME", home], ["XDG_STATE_HOME", "/var/state/m"]))).toEqual({
-        ok: true,
-        value: "/var/state/m/seatd",
-      });
-    });
-  });
-
-  test("a ~/.torad holding a host token, or a link to one, stays the root", async () => {
+  test("a legacy token file or link selects ~/.torad, but search failure must not fall back", async () => {
     await withHomes(["home", "linked"], async ([home, linked]) => {
+      const env = envOf(["HOME", home], ["XDG_STATE_HOME", "/var/state/m"]);
+      expect(await findRoot(env)).toEqual({ ok: true, value: "/var/state/m/seatd" });
       await run("mkdir", "-p", `${home}/.torad`, `${linked}/.torad`);
       await Bun.write(`${home}/.torad/host.token`, "");
-      expect(await findRoot(envOf(["HOME", home], ["XDG_STATE_HOME", "/var/state/m"]))).toEqual({
+      expect(await findRoot(env)).toEqual({
         ok: true,
         value: `${home}/.torad`,
       });
       await run("ln", "-s", `${home}/.torad/host.token`, `${linked}/.torad/host.token`);
       expect(await findRoot(envOf(["HOME", linked]))).toEqual({ ok: true, value: `${linked}/.torad` });
+      await run("chmod", "000", `${home}/.torad`);
+      const found = await findRoot(envOf(["HOME", home]));
+      expect(found).toMatchObject(searchOutcome(home, process.getuid?.() === 0));
     });
   });
 
@@ -111,17 +103,7 @@ function searchOutcome(home: string, isRoot: boolean): FoundRoot | RefusedProof 
   return { ok: false, error: { kind: "unreadableProof", path: `${home}/.torad/host.token` } };
 }
 
-describe("the client's root finder, on a folder it cannot search and on named roots", () => {
-  test("a ~/.torad that cannot be searched is refused with its path, never guessed", async () => {
-    await withHomes(["home"], async ([home]) => {
-      await run("mkdir", "-p", `${home}/.torad`);
-      await Bun.write(`${home}/.torad/host.token`, "");
-      await run("chmod", "000", `${home}/.torad`);
-      const found = await findRoot(envOf(["HOME", home]));
-      expect(found).toMatchObject(searchOutcome(home, process.getuid?.() === 0));
-    });
-  });
-
+describe("the client's root finder, on named roots", () => {
   test("a named root is taken as it is, and two that disagree are returned as the conflict", async () => {
     await withHomes(["home"], async ([home]) => {
       await run("mkdir", "-p", `${home}/.torad`);
@@ -144,7 +126,7 @@ describe("the client's root finder, on a folder it cannot search and on named ro
 });
 
 describe("the installed client's root", () => {
-  test("an absolute XDG client config is read even when HOME is absent or not absolute", async () => {
+  test("an absolute XDG config needs no HOME but loses to environment roots and the root flag", async () => {
     await withHomes(["config"], async ([config]) => {
       const root = "/var/state/installed-seatd";
       await Bun.write(`${config}/seatd/client.json`, JSON.stringify({ root }));
@@ -152,34 +134,11 @@ describe("the installed client's root", () => {
       expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: root });
       const relativeHome = envOf(["XDG_CONFIG_HOME", config], ["HOME", "relative"]);
       expect(await placeRoot({ rootFlag: undefined, env: relativeHome })).toEqual({ ok: true, value: root });
-    });
-  });
-
-  test("a relative XDG_CONFIG_HOME is ignored in favor of the config in HOME", async () => {
-    await withHomes(["home", "config"], async ([home, config]) => {
-      const root = "/var/state/home-seatd";
-      await Bun.write(`${home}/.config/seatd/client.json`, JSON.stringify({ root }));
-      await Bun.write(`${config}/seatd/client.json`, JSON.stringify({ root: "/var/state/ignored-seatd" }));
-      // Reach the fixture from cwd without changing cwd for concurrent tests.
-      const relative = `${"../".repeat(process.cwd().split("/").length)}${config.slice(1)}`;
-      const env = envOf(["HOME", home], ["XDG_CONFIG_HOME", relative]);
-      expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: root });
-    });
-  });
-
-  test("a relative XDG_CONFIG_HOME without HOME does not supply a root", async () => {
-    const env = envOf(["XDG_CONFIG_HOME", "relative"]);
-    expect(await placeRoot({ rootFlag: undefined, env })).toEqual({
-      ok: false,
-      error: { kind: "noHome" },
-    });
-  });
-
-  test("the explicit environment root or conflict is resolved before client config", async () => {
-    await withHomes(["config"], async ([config]) => {
-      await Bun.write(`${config}/seatd/client.json`, JSON.stringify({ root: "/var/state/installed-seatd" }));
-      const env = envOf(["XDG_CONFIG_HOME", config], ["SEATD_ROOT", "/srv/seatd"]);
-      expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: "/srv/seatd" });
+      const explicit = envOf(["XDG_CONFIG_HOME", config], ["SEATD_ROOT", "/srv/seatd"]);
+      expect(await placeRoot({ rootFlag: undefined, env: explicit })).toEqual({
+        ok: true,
+        value: "/srv/seatd",
+      });
       const conflict = envOf(
         ["XDG_CONFIG_HOME", config],
         ["SEATD_ROOT", "/srv/seatd"],
@@ -192,6 +151,22 @@ describe("the installed client's root", () => {
       expect(await placeRoot({ rootFlag: "/srv/flag", env: conflict })).toEqual({
         ok: true,
         value: "/srv/flag",
+      });
+    });
+  });
+
+  test("a relative XDG_CONFIG_HOME is ignored with or without a fallback in HOME", async () => {
+    await withHomes(["home", "config"], async ([home, config]) => {
+      const root = "/var/state/home-seatd";
+      await Bun.write(`${home}/.config/seatd/client.json`, JSON.stringify({ root }));
+      await Bun.write(`${config}/seatd/client.json`, JSON.stringify({ root: "/var/state/ignored-seatd" }));
+      // Reach the fixture from cwd without changing cwd for concurrent tests.
+      const relative = `${"../".repeat(process.cwd().split("/").length)}${config.slice(1)}`;
+      const env = envOf(["HOME", home], ["XDG_CONFIG_HOME", relative]);
+      expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: root });
+      expect(await placeRoot({ rootFlag: undefined, env: envOf(["XDG_CONFIG_HOME", relative]) })).toEqual({
+        ok: false,
+        error: { kind: "noHome" },
       });
     });
   });

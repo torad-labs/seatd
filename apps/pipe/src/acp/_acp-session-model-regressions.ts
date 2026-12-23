@@ -236,6 +236,17 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "exit", isPromptFirst: false },
     ],
   },
+  {
+    name: "a message given back at a Stop, lost with an agy that cannot be reopened, leaves the session idle",
+    ops: [
+      { kind: "user" },
+      { kind: "start", canStart: false },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "exit", isPromptFirst: false },
+    ],
+  },
 ];
 
 export type { Regression };

@@ -46,6 +46,15 @@ interface PendingMcpCall {
   readonly timer?: (() => void) | undefined;
 }
 
+/** What `agy` asked the person while a turn's end was being written, and how it leaves (`acp-waiting-asks.service.ts`). */
+interface WaitingAsk {
+  /** The id `agy` gave its request, by which it may withdraw it. */
+  readonly requestId: JsonValue;
+  ask(): void;
+  /** Tells `agy` that nobody will answer. */
+  refuse(): void;
+}
+
 interface WakeupHooks {
   beforeUserTurn(): void;
   /** A person's turn ended and Desktop was told so: tells unread notice and drains post-turn ACP updates. */
@@ -66,6 +75,8 @@ interface WakeupHooks {
   /** Reads what `agy` has written of the transcript now; resolves once it has. */
   reconcileNow(): Promise<void>;
   onInterrupt(): void;
+  /** `agy` asks the person something in this session over ACP, which sends it after all `agy` said before. */
+  onAgentAsk(ask?: WaitingAsk): void;
 }
 
 /** The wakeup coordinator in full: the session's hooks, and what the live session and its updates give it. */
@@ -79,4 +90,4 @@ interface WakeupCoordinator extends WakeupHooks {
   close(): void;
 }
 
-export type { PendingMcpCall, PendingPermission, RelayedListing, WakeupCoordinator, WakeupHooks };
+export type { PendingMcpCall, PendingPermission, RelayedListing, WaitingAsk, WakeupCoordinator, WakeupHooks };

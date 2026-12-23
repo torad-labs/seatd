@@ -1,0 +1,82 @@
+import { expect, test } from "bun:test";
+import { CampaignWatchdog } from "../../src/loop/index.ts";
+import { readPrState, type PrTransportPort } from "../../src/pr/index.ts";
+import { SeatManager } from "../../src/seats/index.ts";
+import { CampaignWorkflow } from "../../src/workflow/index.ts";
+import { fixture, review, submit } from "./fixture.ts";
+
+for (const race of ["none", "uncertain", "post-merge base"] as const) {
+  test("PR watcher binds the checked live head and never repeats a merge: " + race, () =>
+    fixture(async ctx => {
+      const { git, ledger, repo, client } = ctx;
+      const candidate = await submit(ctx);
+      review(ctx);
+      const workflow = new CampaignWorkflow("seatd", ledger, git, client);
+      const head = repo.git("commit-tree", candidate.treeSha, "-p", repo.base, "-m", "Published head");
+      const parent = race === "post-merge base" ?
+        repo.git("commit-tree", repo.git("rev-parse", repo.base + "^{tree}"), "-p", repo.base, "-m", "Moved") : repo.base;
+      const mergeSha = repo.git("commit-tree", candidate.treeSha, "-p", parent, "-m", "Merged");
+      const mergedAt = "2026-12-01T00:00:00Z";
+      const prUrl = "https://github.com/example/test/pull/1";
+      let merges = 0;
+      let publications = 0;
+      let merged = false;
+      let ciHead = candidate.commitSha;
+      const transport: PrTransportPort = {
+        async publishFastForward({ branch }) {
+          publications++;
+          return { branch, headSha: head };
+        },
+        async ensurePr({ branch, baseRef }) {
+          return { branch, baseRef, headSha: head, prUrl, number: 1, created: true };
+        },
+        async fetchBaseSha() { return repo.base; },
+        async reconstructPriorPrBase() { throw Error("unexpected sync"); },
+        async inspectPr({ branch }) {
+          return { branch: branch!, baseRef: "main", baseSha: repo.base, prUrl, headSha: head,
+            state: merged ? "merged" : "open", mergeable: "clean",
+            ...(merged && { mergeSha, mergedAt }),
+            checks: [{ name: "ci", status: "success", headSha: ciHead, url: prUrl + "/checks/1" }] };
+        },
+        async mergePr(input) {
+          expect(input.expectedHeadSha).toBe(head);
+          expect(input.expectedBaseSha).toBe(repo.base);
+          input.authorize!();
+          merges++;
+          if (race === "uncertain") throw Error("lost reply");
+          return { mergeSha, mergedAt };
+        },
+      };
+      const make = () => {
+        const loop = new CampaignWatchdog(ledger, git, new SeatManager(async () => { throw Error("unexpected seat"); }),
+          { runDir: git.runDir, workflow, prTransport: transport });
+        // Both fixture seats were completed in-process without launching a child.
+        loop.dispatcher.retireSeat = async () => ({ stopped: true });
+        return loop;
+      };
+      const watcher = make();
+      expect(await watcher.tick()).toMatchObject({ prOpenedCards: ["price"], errors: [] });
+      await watcher.tick(); // CI on the original candidate is not CI on the PR commit.
+      expect(merges).toBe(0);
+      ciHead = head;
+      const result = await watcher.tick();
+      expect(merges).toBe(1);
+      expect(publications).toBe(1);
+      const proof = readPrState(git.runDir).cards.price.checked!;
+      expect(proof).toMatchObject({ commitSha: head, baseSha: repo.base, treeSha: candidate.treeSha });
+      expect(proof.checkId).not.toBe(candidate.checkId);
+      if (race === "post-merge base") {
+        expect(result.errors.join(" ")).toContain("actual merge base or tree");
+        expect(ledger.card("price").status).toBe("pr_open");
+        return;
+      }
+      if (race === "uncertain") {
+        expect(result.errors.join(" ")).toContain("lost reply");
+        expect((await make().tick()).errors.join(" ")).toContain("uncertain PR merge");
+        merged = true;
+        await make().tick();
+        expect(merges).toBe(1);
+      }
+      expect(ledger.card("price").receipt).toMatchObject({ checked: proof, outcome: "merged", mergeSha });
+    }, "pr"));
+}

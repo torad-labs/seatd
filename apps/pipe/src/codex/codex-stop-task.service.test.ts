@@ -10,8 +10,8 @@ import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
- * Desktop's `stop_task` on Codex. Codex's app-server stops a turn's work only as a whole, so a running Codex task is
- * refused as Claude Code refuses a request it does not serve, `unsupported_request` with why, and the task goes on;
+ * Desktop's `stop_task` on Codex. Codex's app-server stops a turn's work only as a whole, so a task of the
+ * running turn is refused as Claude Code refuses a request it does not serve, `unsupported_request` with why, and the task goes on;
  * a task that is not running is answered as not found. Codex's app-server is the fake at the edge.
  */
 
@@ -105,7 +105,7 @@ test("a running Codex task is refused as unsupported with why, and one not runni
   await running;
   const refusal = findControlReply(emitted, "stop-1");
   expect(refusal).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("stop_task is not offered on Codex") },
+    response: { subtype: "error", error: expect.stringContaining("interrupt the turn instead") },
   });
   expect(JSON.stringify(refusal)).toContain("unsupported_request");
   expect(findControlReply(emitted, "stop-2")).toMatchObject({

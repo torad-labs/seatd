@@ -10,7 +10,7 @@ export function unadvertisedFailure(capability: string): ClientFailure {
 }
 
 /**
- * Sends a declare or a start, unless it carries a field the daemon would not read: one that does not list
+ * Sends a spawn, a declare or a start, unless it carries a field the daemon would not read: one that does not list
  * `seat-groups` ignores a group, so the seat would start outside the group its caller put it in, and one that does
  * not list `work-label` ignores a work label or its clearing, so the seat would keep another. Such a call is refused
  * here and never sent.
@@ -19,8 +19,8 @@ export function whenLaunchRead<Value>(
   launch: {
     readonly connection: SeatdConnection;
     readonly group: string | undefined;
-    readonly work: string | undefined;
-    readonly shouldClearWork: boolean | undefined;
+    readonly work?: string | undefined;
+    readonly shouldClearWork?: boolean | undefined;
   },
   send: () => Promise<Result<Value, ClientFailure>>,
 ): Promise<Result<Value, ClientFailure>> {

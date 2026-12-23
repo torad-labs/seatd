@@ -90,9 +90,14 @@ function persistPeerRead(
     );
 }
 
-/** True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. */
+/**
+ * True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. A turn
+ * the backend dropped ends as `agy`'s own does, with no reply.
+ */
 function hasReplied(answer: AcpAnswer): boolean {
-  return answer.kind === "result" && answer.result.stopReason === "end_turn";
+  return (
+    answer.kind === "result" && answer.backendError === undefined && answer.result.stopReason === "end_turn"
+  );
 }
 
 /**
@@ -121,7 +126,7 @@ async function settlePeerHandoff(
   const hasRead = isTracked && !state.steer.isOpenerRefused && !state.steer.unreadPrompts.includes(sent.uuid);
   const hasCompleted = state.steer.activePrompt?.answer === sent.original && isNativeEndTurn(sent.answer);
   if (hasRead || hasCompleted) {
-    const isAnswered = hasCompleted || hasReplied(sent.answer);
+    const isAnswered = hasReplied(sent.answer);
     await Promise.all(ids.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
   }
 }

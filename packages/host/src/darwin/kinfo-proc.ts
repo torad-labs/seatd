@@ -1,7 +1,7 @@
 import type { ProcessIdentity, Read } from "../process-facts.port.ts";
 import type { ProcessStart } from "../process-start.ts";
 import { viewOf } from "./proc-info.ts";
-import { isEnded, STATUS_ZOMBIE, startFrom, terminalDeviceOf } from "./proc-values.ts";
+import { hasFlag, isEnded, STATUS_ZOMBIE, startFrom, terminalDeviceOf } from "./proc-values.ts";
 
 /*
  * The layout of `struct kinfo_proc` (sys/sysctl.h), which `sysctl {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid}` fills
@@ -30,6 +30,8 @@ const PARENT = 560;
 const DEVICE = 572;
 /** `P_WEXIT` (sys/proc.h), which the kernel sets in the `p_flag` it gives of a process whose exit has begun. */
 const EXIT_BEGUN = 0x20_00;
+/** `P_TRANSLATED` (sys/proc.h), set in the `p_flag` of an Intel process Rosetta 2 runs on Apple silicon. */
+const TRANSLATED = 0x2_00_00;
 
 /** What the reading process knows of itself, which its own `kinfo_proc` must agree with. */
 interface OwnIdentity {
@@ -92,6 +94,15 @@ function isExitedIn(pid: number, read: { readonly bytes: Uint8Array; readonly le
   return view.getUint8(STATUS) === STATUS_ZOMBIE && view.getInt32(PID, true) === pid;
 }
 
+/** Whether a `kinfo_proc` of `pid` shows Rosetta 2 runs it; a structure of another size or pid proves nothing. */
+function isTranslatedIn(pid: number, read: { readonly bytes: Uint8Array; readonly length: number }): boolean {
+  if (read.length !== KINFO_PROC_BYTES) {
+    return false;
+  }
+  const view = viewOf(read.bytes);
+  return view.getInt32(PID, true) === pid && hasFlag(view.getUint32(FLAGS, true), TRANSLATED);
+}
+
 /**
  * The first field of the reading process's own `kinfo_proc` that disagrees with what it knows of itself, named, or
  * undefined when the layout holds. A structure that moved reads garbage, and this is what refuses it.
@@ -117,4 +128,4 @@ function kinfoRefusal(
 }
 
 export type { OwnIdentity };
-export { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };
+export { identityIn, isExitedIn, isTranslatedIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };

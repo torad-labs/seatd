@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "start",
+        "status",
+        "history",
+        "sync_approval",
+        "resume",
+        "stop",
+        "observe"
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+      "description": "Stable label scoped to the calling session and checkout. Reuse on retry."
+    },
+    "protocol_path": {
+      "type": "string",
+      "description": "Pinned models/<model>/experiments/NNN-<slug>/PROTOCOL.md (required to start)."
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "observe: legacy generation, default current."
+    },
+    "execute": {
+      "type": "boolean",
+      "description": "Explicitly authorize a mutation. Defaults to preview."
+    }
+  },
+  "required": [
+    "action"
+  ],
+  "additionalProperties": false
+}

@@ -20,13 +20,15 @@ import type { DoneService } from "#features/done/done.service.ts";
 import type { EventService } from "#features/events/events.service.ts";
 import type { GroupsService } from "#features/groups/groups.service.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
+import type { HostMemoryService } from "#features/host-memory/host-memory.service.ts";
 import type {
   SendFailure,
   SendReceipt,
   StoredDelivery,
   WorkBoundSend,
 } from "#features/messaging/delivery.types.ts";
-import type { SendMessageRequest } from "#features/messaging/messaging.service.ts";
+import type { MessagingService, SendMessageRequest } from "#features/messaging/messaging.service.ts";
+import type { MessagingVerbPorts } from "#features/messaging/messaging-verbs.handler.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type { ScreenStateClassifier } from "#features/screen/screen-state.port.ts";
@@ -42,7 +44,7 @@ import type {
   SpawnedSeat,
   SpawnFailure,
 } from "#features/seats/seat.service.ts";
-import type { SeatGone, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
+import type { SeatGone, SeatRunsDaemon, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
 import type { CapacityWaitOutcome, CapacityWaitRequest } from "#features/seats/seat-capacity-wait.types.ts";
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
 import type { SeatWriteFailure, WriteOptions } from "#features/seats/seat-input.types.ts";
@@ -124,7 +126,7 @@ export interface ServerSeats {
   /** Sends `signal` to a live seat's leader by its recorded life, never its pid alone, and says what became of it. */
   signalLeader(seat: SeatName, signal: string): Result<Delivery, SeatGone>;
   /** With `episodeLabel`, only a seat whose current generation was spawned under it (`SeatService.kill`). */
-  kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
+  kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone | SeatRunsDaemon>>;
   killEpisode(episode: EpisodeId): Promise<EpisodeStop>;
   /**
    * Resolves once every spawn of this seat in flight when it was asked has answered; true when
@@ -178,6 +180,8 @@ export interface ServerSeats {
  * verbs); returns the unwatch.
  */
 export interface ServerSeatChanges {
+  /** A live fact was committed for this seat, not yet removed, including during normal cleanup. */
+  hasCommittedRun(seat: SeatName): boolean;
   watch(seat: SeatName, onChange: () => void): () => void;
 }
 
@@ -231,6 +235,7 @@ export interface ServerMessaging {
   /** With a work id, the message also makes it the running seat's current work (`seat-done`). */
   sendMessage(request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure>;
   deliveryStatus(messageId: string): StoredDelivery | undefined;
+  waitDelivery: MessagingService["waitDelivery"];
 }
 
 /** Whether the daemon knows a seat: it tracks the seat, live or exited, or holds a declaration for it. */
@@ -252,7 +257,7 @@ export interface ServerStatus {
  * Every feature capability the server and the blocks call, as the server declares it (05-ports.md). The
  * root builds each block's verbs over these, and each compiled-in extension over them too.
  */
-export interface FeatureServices {
+export interface FeatureServices extends Pick<MessagingVerbPorts, "managedMessage"> {
   readonly sessions?: SessionIdentity | undefined;
   /** Seat renames and everything that follows a seat's name (33-session-names.md); absent, `seatRename` refuses. */
   readonly names?: SeatRenaming | undefined;
@@ -276,6 +281,8 @@ export interface FeatureServices {
   readonly knownSeats: ServerKnownSeats;
   /** The daemon's named channels, which `waitFor` waits on and `signalChannel` signals. */
   readonly channels: ChannelService;
+  /** The host's available memory, which `waitMemory` waits on. */
+  readonly hostMemory: HostMemoryService;
   /** Seat groups' slices: their caps, their use and their seats (28-seat-groups.md). */
   readonly groups: GroupsService;
   /** The sessions whose first matching launch runs in bypass (32-pipe-seats.md section 3). */

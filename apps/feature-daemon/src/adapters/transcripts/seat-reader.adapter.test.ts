@@ -121,6 +121,37 @@ test("a seat whose files are slow is read by one reader at a time, from the firs
   await scene.close();
 });
 
+test("a handed-off transcript's late answer cannot take the next process or transcript read", async () => {
+  const scene = sceneOf();
+  const answers: string[] = [];
+  const observe = async (name: string, read: Promise<unknown>): Promise<void> => {
+    expect(await read).toBeDefined();
+    answers.push(name);
+  };
+  try {
+    // Two transcripts share a batch. The second is handed off while the first is still blocked.
+    const first = observe("first", scene.askSlow());
+    const handed = observe("handed", scene.askFastTranscript());
+    scene.advanceUntil(() => scene.readerOn(FAST) !== undefined, FAST_WITHIN_MS);
+    scene.answer(FAST);
+    await handed;
+
+    const processes = observe("processes", scene.askSlowProcesses());
+    const next = observe("next", scene.askSlow());
+    scene.settle();
+    scene.answer(SLOW);
+    scene.settle();
+    // The original reader now answers the transcript the other reader already delivered.
+    scene.answer(FAST);
+    scene.answer(SLOW);
+    scene.answer(SLOW);
+    await Promise.all([first, processes, next]);
+    expect(answers).toEqual(["handed", "first", "processes", "next"]);
+  } finally {
+    await scene.close();
+  }
+});
+
 test("a reader free again is sent the orders waiting for it at once, while starting another one keeps failing and backs off", async () => {
   const scene = sceneOf();
   const warm = scene.askFast();
@@ -242,5 +273,18 @@ test("a daemon whose own loop stood still is not taken for readers that did not 
   scene.answer(SLOW);
   expect(await slow).toBeDefined();
   expect(scene.pausedSeats()).toEqual([]);
+  await scene.close();
+});
+
+test("a batch's seat table is asked for with the seats whose transcripts the batch reads, and no other", async () => {
+  const scene = sceneOf();
+  const asks = [scene.askSlow(), scene.askFast()];
+  scene.settle();
+  const [reader] = scene.readers.started;
+  expect(new Set(reader?.received.map((order) => order.seat))).toEqual(new Set([FAST, SLOW]));
+  // The slow seat's transcript is read and only the fast seat's processes are, which need no row.
+  expect(reader?.tables.map((table) => Object.keys(table?.seats ?? {}))).toEqual([[SLOW]]);
+  scene.drain();
+  expect(await asksAnswered(asks)).toBe(true);
   await scene.close();
 });

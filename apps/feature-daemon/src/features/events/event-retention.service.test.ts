@@ -41,165 +41,108 @@ const detailed: SeatExitNotice = {
   labels: { episodeLabel: "ep-41" },
 };
 
-describe("after an exit the replay is the exit alone", () => {
-  test("after an exit only the exit is replayed, never the dead episode's output", () => {
-    harness.events.output(seat, encoder.encode("old work"));
-    harness.events.exited(seat, exitWith(PREDECESSOR_EXIT_CODE, undefined));
-    const observer = attachObserver();
-    harness.events.subscribe(seat, { observer, replay: "history" });
-    expect(kindsOf(observer.accepted)).toEqual(["exit"]);
-  });
-
-  test("a spawn for a name never seen before changes nothing", () => {
-    harness.events.started(seat);
-    const observer = attachObserver();
-    harness.events.subscribe(seat, { observer, replay: "history" });
-    harness.events.output(seat, encoder.encode("first"));
-    expect(outputEvents(observer)).toEqual(["first"]);
-  });
-});
-
 describe("retained terminals are bounded", () => {
-  test("retained terminals are bounded, so the oldest exit is eventually forgotten", () => {
+  test("evicted exits cannot be replayed, whether or not an observer was present when they aged out", () => {
     const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, maxRetainedExits: 1 };
-    const bounded = createHarness(limits);
-    const older = seatNamed("builder-older");
-    bounded.events.exited(older, exitWith(0, undefined));
-    bounded.events.exited(seatNamed("builder-newer"), exitWith(0, undefined));
-    const forgotten = attachObserver();
-    bounded.events.subscribe(older, { observer: forgotten, replay: "history" });
-    expect(forgotten.accepted).toHaveLength(0);
-    const remembered = attachObserver();
-    bounded.events.subscribe(seatNamed("builder-newer"), { observer: remembered, replay: "history" });
-    expect(kindsOf(remembered.accepted)).toEqual(["exit"]);
-  });
-
-  test("a reused name at the retention limit keeps its newest exit", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, maxRetainedExits: 1 };
-    const bounded = createHarness(limits);
-    bounded.events.exited(seat, exitWith(0, undefined));
-    bounded.events.output(seat, encoder.encode("new work"));
-    bounded.events.exited(seat, exitWith(PREDECESSOR_EXIT_CODE, undefined));
-    const late = attachObserver();
-    bounded.events.subscribe(seat, { observer: late, replay: "history" });
-    expect(kindsOf(late.accepted)).toEqual(["exit"]);
-  });
-
-  test("an evicted terminal goes away with its last observer", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, maxRetainedExits: 1 };
-    const bounded = createHarness(limits);
-    const older = seatNamed("builder-older");
-    const newer = seatNamed("builder-newer");
-    bounded.events.exited(older, exitWith(0, undefined));
+    const { events } = createHarness(limits);
+    const first = seatNamed("builder-first");
+    const watched = seatNamed("builder-watched");
+    const last = seatNamed("builder-last");
+    events.exited(first, exitWith(0, undefined));
+    events.exited(watched, exitWith(0, undefined));
     const watcher = attachObserver();
-    const watching = bounded.events.subscribe(older, { observer: watcher, replay: "history" });
-    expect(watching.ok).toBe(true);
-    bounded.events.exited(newer, exitWith(0, undefined));
-    if (watching.ok) {
-      watching.value.unsubscribe();
+    const subscription = events.subscribe(watched, { observer: watcher, replay: "history" });
+    if (!subscription.ok) {
+      throw new Error("observer refused");
     }
-    const late = attachObserver();
-    bounded.events.subscribe(older, { observer: late, replay: "history" });
-    expect(late.accepted).toHaveLength(0);
-    const kept = attachObserver();
-    bounded.events.subscribe(newer, { observer: kept, replay: "history" });
-    expect(kindsOf(kept.accepted)).toEqual(["exit"]);
+    expect(kindsOf(watcher.accepted)).toEqual(["exit"]);
+    events.exited(last, exitWith(0, undefined));
+    subscription.value.unsubscribe();
+    for (const evicted of [first, watched]) {
+      const forgotten = attachObserver();
+      const late = subscriberObserver();
+      events.subscribe(evicted, { observer: forgotten, replay: "history" });
+      events.subscribe(evicted, { observer: late, replay: "retainedExit" });
+      expect(events.hasRetainedExit(evicted)).toBe(false);
+      expect(forgotten.accepted).toEqual([]);
+      expect(late.accepted).toEqual([]);
+    }
+    const remembered = attachObserver();
+    events.subscribe(last, { observer: remembered, replay: "history" });
+    expect(kindsOf(remembered.accepted)).toEqual(["exit"]);
   });
 });
 
 describe("a seat name reused after an exit", () => {
-  test("a seat name reused after an exit replays nothing of its predecessor", () => {
+  test("output starts a fresh episode even without a start notice, replacing the retained exit", () => {
+    const bounded = createHarness({ ...DEFAULT_EVENT_LIMITS, maxRetainedExits: 1 });
     const watcher = attachObserver();
-    subscribed(harness, watcher);
-    harness.events.output(seat, encoder.encode("old work"));
-    harness.events.exited(seat, exitWith(0, undefined));
-    harness.events.output(seat, encoder.encode("new work"));
+    subscribed(bounded, watcher);
+    bounded.events.output(seat, encoder.encode("old work"));
+    bounded.events.exited(seat, exitWith(PREDECESSOR_EXIT_CODE, undefined));
+    bounded.events.output(seat, encoder.encode("new work"));
     const observer = attachObserver();
-    harness.events.subscribe(seat, { observer, replay: "history" });
-    expect(outputEvents(observer)).toEqual(["new work"]);
-  });
-
-  test("a raw attach to a respawned name before its first output stays on the new episode", () => {
-    harness.events.output(seat, encoder.encode("old work"));
-    harness.events.exited(seat, exitWith(PREDECESSOR_EXIT_CODE, undefined));
-    harness.events.started(seat);
-    const observer = attachObserver();
-    harness.events.subscribe(seat, { observer, replay: "history" });
-    expect(observer.accepted).toHaveLength(0);
-    harness.events.output(seat, encoder.encode("new work"));
-    expect(kindsOf(observer.accepted)).toEqual(["output"]);
-    expect(outputEvents(observer)).toEqual(["new work"]);
-  });
-
-  test("a respawned name's own exit is the one a late observer learns", () => {
-    harness.events.exited(seat, exitWith(PREDECESSOR_EXIT_CODE, undefined));
-    harness.events.started(seat);
-    harness.events.exited(seat, exitWith(RESPAWN_EXIT_CODE, undefined));
-    const late = attachObserver();
-    harness.events.subscribe(seat, { observer: late, replay: "history" });
-    expect(late.accepted).toEqual([{ kind: "exit", seat, exit: exitWith(RESPAWN_EXIT_CODE, undefined) }]);
-  });
-
-  test("a respawned name holds one place in the retention queue, not one per episode", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, maxRetainedExits: 2 };
-    const bounded = createHarness(limits);
-    const other = seatNamed("builder-other");
-    bounded.events.exited(seat, exitWith(0, undefined));
-    bounded.events.started(seat);
+    bounded.events.subscribe(seat, { observer, replay: "history" });
+    expect(observer.accepted).toEqual([{ kind: "output", seat, bytes: encoder.encode("new work") }]);
+    expect(outputEvents(watcher)).toEqual(["old work", "new work"]);
     bounded.events.exited(seat, exitWith(RESPAWN_EXIT_CODE, undefined));
-    bounded.events.exited(other, exitWith(OTHER_SEAT_EXIT_CODE, undefined));
     const late = attachObserver();
     bounded.events.subscribe(seat, { observer: late, replay: "history" });
     expect(late.accepted).toEqual([{ kind: "exit", seat, exit: exitWith(RESPAWN_EXIT_CODE, undefined) }]);
   });
+
+  test("a respawn clears its old history immediately and holds only one retention slot", () => {
+    const { events } = createHarness({ ...DEFAULT_EVENT_LIMITS, maxRetainedExits: 2 });
+    const other = seatNamed("builder-other");
+    events.exited(other, exitWith(OTHER_SEAT_EXIT_CODE, undefined));
+    events.output(seat, encoder.encode("old work"));
+    events.exited(seat, exitWith(PREDECESSOR_EXIT_CODE, undefined));
+    events.started(seat);
+    const observer = attachObserver();
+    events.subscribe(seat, { observer, replay: "history" });
+    const late = subscriberObserver();
+    events.subscribe(seat, { observer: late, replay: "retainedExit" });
+    expect(events.hasRetainedExit(seat)).toBe(false);
+    expect(late.accepted).toEqual([]);
+    expect(observer.accepted).toHaveLength(0);
+    events.output(seat, encoder.encode("new work"));
+    expect(kindsOf(observer.accepted)).toEqual(["output"]);
+    expect(outputEvents(observer)).toEqual(["new work"]);
+    events.exited(seat, exitWith(RESPAWN_EXIT_CODE, undefined));
+    const replay = attachObserver();
+    events.subscribe(seat, { observer: replay, replay: "history" });
+    expect(replay.accepted).toEqual([{ kind: "exit", seat, exit: exitWith(RESPAWN_EXIT_CODE, undefined) }]);
+    expect(events.hasRetainedExit(other)).toBe(true);
+    // A third exit now evicts the other seat, not the respawn.
+    events.exited(seatNamed("builder-c"), exitWith(0, undefined));
+    expect(events.hasRetainedExit(other)).toBe(false);
+    expect(events.hasRetainedExit(seat)).toBe(true);
+  });
 });
 
 describe("a detailed subscriber's retained exit", () => {
-  test("is the latest generation's exit with its detail, and nothing the episode printed", () => {
+  test("live and replaying observers see the same exit, without replaying stale output", () => {
+    expect(harness.events.hasRetainedExit(seat)).toBe(false);
+    harness.events.started(seat);
     harness.events.output(seat, encoder.encode("old work"));
     harness.events.hashChanged(seat, SCREEN_HASH);
-    harness.events.exited(seat, detailed);
-    const late = subscriberObserver();
-    harness.events.subscribe(seat, { observer: late, replay: "retainedExit" });
-    expect(harness.events.hasRetainedExit(seat)).toBe(true);
-    expect(late.accepted).toEqual([{ kind: "exit", seat, exit: detailed }]);
-  });
-
-  test("is nothing while the seat runs, and the live exit still arrives", () => {
-    harness.events.output(seat, encoder.encode("work"));
     const early = subscriberObserver();
     harness.events.subscribe(seat, { observer: early, replay: "retainedExit" });
     expect(harness.events.hasRetainedExit(seat)).toBe(false);
     expect(early.accepted).toEqual([]);
+
     harness.events.exited(seat, detailed);
+    expect(harness.events.hasRetainedExit(seat)).toBe(true);
     expect(early.accepted).toEqual([{ kind: "exit", seat, exit: detailed }]);
-  });
 
-  test("is nothing once a spawn under the name launched its process", () => {
-    harness.events.exited(seat, detailed);
-    harness.events.started(seat);
     const late = subscriberObserver();
-    harness.events.subscribe(seat, { observer: late, replay: "retainedExit" });
-    expect(harness.events.hasRetainedExit(seat)).toBe(false);
-    expect(late.accepted).toEqual([]);
-  });
-
-  test("is nothing once the exit falls out of retention", () => {
-    const bounded = createHarness({ ...DEFAULT_EVENT_LIMITS, maxRetainedExits: 1 });
-    bounded.events.exited(seat, detailed);
-    bounded.events.exited(seatNamed("builder-newer"), exitWith(0, undefined));
-    const late = subscriberObserver();
-    bounded.events.subscribe(seat, { observer: late, replay: "retainedExit" });
-    expect(bounded.events.hasRetainedExit(seat)).toBe(false);
-    expect(late.accepted).toEqual([]);
-  });
-});
-
-describe("a detailed subscriber's retained exit, held and withheld", () => {
-  test("is never handed to a plain subscriber", () => {
-    harness.events.exited(seat, detailed);
+    const history = attachObserver();
     const plain = subscriberObserver();
+    harness.events.subscribe(seat, { observer: late, replay: "retainedExit" });
+    harness.events.subscribe(seat, { observer: history, replay: "history" });
     harness.events.subscribe(seat, { observer: plain, replay: "none" });
+    expect(late.accepted).toEqual(early.accepted);
+    expect(history.accepted).toEqual(early.accepted);
     expect(plain.accepted).toEqual([]);
   });
 
@@ -226,9 +169,5 @@ describe("a detailed subscriber's retained exit, held and withheld", () => {
     const late = subscriberObserver();
     harness.events.subscribe(seat, { observer: late, replay: "retainedExit" });
     expect(late.accepted).toEqual([{ kind: "exit", seat, exit: detailed }]);
-  });
-
-  test("a name never seen has no retained exit", () => {
-    expect(harness.events.hasRetainedExit(seatNamed("builder-unknown"))).toBe(false);
   });
 });

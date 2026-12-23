@@ -1,16 +1,27 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
-import { inputKindOf } from "#features/harnesses/input-composer.policy.ts";
+import { inputComposerOf, inputKindOf } from "#features/harnesses/input-composer.policy.ts";
 import { isDialogHolding } from "#features/harnesses/pane-dialog.policy.ts";
 import type { SubmitPort } from "#features/messaging/submit.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
+import type { SnapshotRow } from "#features/screen/screen.types.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
-import { showsInputBox } from "#features/submit/input-line.policy.ts";
+import { INPUT_UNAVAILABLE, readInputLine, showsInputBox } from "#features/submit/input-line.policy.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
+import type { InputCells } from "#features/submit/submit.types.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { InputKind } from "#kernel/input-box.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { submitTo, takesPipeTurns } from "./pipe-turn-submit.ts";
+
+/** The cells of a seat's frame, or none for a screen that cannot be read. */
+function cellsOf(screens: ScreenService, seat: SeatName): readonly SnapshotRow[] {
+  const cells = screens.readCells(seat);
+  if (cells.ok) {
+    return cells.value;
+  }
+  return [];
+}
 
 /** What messaging's view of submit is built from. */
 export interface MessagingSubmitBridgeDeps {
@@ -66,21 +77,27 @@ export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): Su
       return frame.ok && isDialogHolding(frame.value.frame, profile);
     },
     isInputShown: (seat: SeatName): boolean => {
-      const box = deps.harnessOf(seat)?.inputBox;
-      if (box === undefined) {
+      const profile = deps.harnessOf(seat);
+      const frame = screens.readFrame(seat);
+      if (!frame.ok) {
         return true;
       }
-      const frame = screens.readFrame(seat);
-      return !frame.ok || showsInputBox(frame.value.frame, box);
+      if (profile?.inputBox !== undefined) {
+        return showsInputBox(frame.value.frame, profile.inputBox);
+      }
+      const composer = inputComposerOf(profile);
+      // Whether the text it holds is dim is asked by `holdsDraft`; here it only has to be drawn.
+      const drawn = { box: undefined, composer, readCells: (): InputCells => cellsOf(screens, seat) };
+      return composer === undefined || readInputLine(frame.value.frame, drawn) !== INPUT_UNAVAILABLE;
     },
     holdsDraft: (seat: SeatName): boolean => deps.submit.holdsDraft(seat),
     inputKind: (seat: SeatName): InputKind => inputKindOf(deps.harnessOf(seat)),
     screenHasStyles: (seat: SeatName): boolean | undefined => {
-      const cells = screens.readCells(seat);
-      if (!cells.ok || cells.value.length === 0 || cells.value.every((row) => row.length === 0)) {
+      const cells = cellsOf(screens, seat);
+      if (cells.every((row) => row.length === 0)) {
         return undefined;
       }
-      return cells.value.some((row) => row.some((cell) => !cell.style.isDefault));
+      return cells.some((row) => row.some((cell) => !cell.style.isDefault));
     },
     isPaused: (): boolean => !deps.isDaemonReady(),
   };

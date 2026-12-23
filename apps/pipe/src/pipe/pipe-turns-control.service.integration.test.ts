@@ -100,6 +100,44 @@ async function connected(scene: Scene): Promise<SeatdClient> {
   return made.value;
 }
 
+test("a registration refused during reconnect backoff never asks the returning daemon for a turn", async () => {
+  await inScene({}, async (scene) => {
+    const { daemon, deps, lines } = scene;
+    const seat = await program();
+    const registration = registrationOf(daemon.root, undefined);
+    const backoff = Promise.withResolvers<void>();
+    let socketRoot = `${daemon.root}/missing`;
+    const stop = carryTurns(
+      {
+        ...deps,
+        connect: () => deps.connect(socketRoot),
+        sleep: () => {
+          backoff.resolve();
+          socketRoot = daemon.root;
+          registration.isRefused = true;
+          return Promise.resolve();
+        },
+      },
+      {
+        registration,
+        relay: seat.relay,
+        program: { childId: () => "child-1", cancelScope: () => undefined },
+      },
+    );
+    try {
+      await backoff.promise;
+      // A round trip on a new connection proves that the daemon really is available again.
+      const probe = await connected(scene);
+      probe.close();
+      expect(daemon.sent("pipeInput")).toEqual([]);
+      expect(lines).toEqual([]);
+    } finally {
+      stop();
+      await seat.end();
+    }
+  });
+});
+
 test("to a seatd with pipe-control: says what it can do, runs what it is handed, reports on the registration connection", async () => {
   await inScene(
     { pipeInput: [{ ok: true, result: { control: SET_MODEL_COMMAND } }], hasPipeControl: true },

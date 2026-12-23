@@ -63,63 +63,40 @@ const OPEN_SEQUENCES: readonly OpenSequence[] = [
   },
 ];
 
-describe("CAN and SUB cancel the sequence that is open", () => {
-  for (const open of OPEN_SEQUENCES) {
-    for (const [cancelName, cancel] of [
-      ["CAN", CAN],
-      ["SUB", SUB],
-    ] as const) {
-      test(`${cancelName} cancels ${open.name}, and the text after it prints, in one chunk or in three`, () => {
-        const whole = new SafeRenderParser({ isSafe: true, ...open.limits });
-        expect(whole.render(`${open.opening}${cancel}prompt> `)).toBe("prompt> ");
-
-        const chunked = new SafeRenderParser({ isSafe: true, ...open.limits });
-        const middle = Math.floor(open.opening.length / 2);
-        expect(chunked.render(open.opening.slice(0, middle))).toBe("");
-        expect(chunked.render(open.opening.slice(middle))).toBe("");
-        expect(chunked.render(cancel)).toBe("");
-        expect(chunked.render("prompt> ")).toBe("prompt> ");
-      });
-    }
-  }
-});
-
-describe("after a CAN or SUB", () => {
-  test("a large graphics string cancelled before its terminator does not hide the prompt after it", () => {
-    const parser = new SafeRenderParser({ isSafe: true });
-    expect(parser.render(`${ESC}_G${"x".repeat(PAST_THE_DEFAULT_CONTROL_CAP)}${CAN}prompt> `)).toBe(
-      "prompt> ",
-    );
-    expect(parser.render("and the next line\n")).toBe("and the next line\n");
-  });
-
-  test("the parser reads fresh: what only draws passes and a hostile sequence is still dropped", () => {
+test("cancelling any open sequence is equivalent to starting fresh, even beyond its cap", () => {
+  const prompt = `prompt> ${CSI}31mred${CSI}0m`;
+  const clipboard = `${OSC}52;c;c2VjcmV0${BEL}`;
+  for (const { name, opening, limits } of OPEN_SEQUENCES) {
+    const options = { isSafe: true, ...limits };
+    const middle = Math.floor(opening.length / 2);
+    const parser = new SafeRenderParser(options);
     for (const cancel of [CAN, SUB]) {
-      const parser = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
-      const cancelled = `${OSC}52;c;${"c2VjcmV0".repeat(2)}${cancel}`;
-      expect(parser.render(`${cancelled}${CSI}1;31mred${CSI}0m`)).toBe(`${CSI}1;31mred${CSI}0m`);
-      expect(parser.render(`${cancelled}${OSC}52;c;c2VjcmV0${BEL}after`)).toBe("after");
-      expect(parser.render(`${OSC}0;title${cancel}${OSC}0;kept${BEL}after`)).toBe(`${OSC}0;kept${BEL}after`);
+      const context = `${name}: ${JSON.stringify(cancel)}`;
+      const suffix = `${prompt}${clipboard}after`;
+      expect(new SafeRenderParser(options).render(opening + cancel + suffix), context).toBe(`${prompt}after`);
+      // Reuse a live parser: neither the torn sequence nor its cancellation may poison the next read.
+      expect(parser.render(opening.slice(0, middle)), context).toBe("");
+      expect(parser.render(opening.slice(middle)), context).toBe("");
+      expect(parser.render(cancel), context).toBe("");
+      expect(parser.render(prompt), context).toBe(prompt);
+      expect(parser.render(`${clipboard}after`), context).toBe("after");
     }
-  });
-
-  test("a string that finished before it prints whole, as the cancel did not end it", () => {
-    const parser = new SafeRenderParser({ isSafe: true });
-    expect(parser.render(`${OSC}0;title${BEL}${CAN}after`)).toBe(`${OSC}0;title${BEL}after`);
-  });
-
-  test("outside a sequence CAN and SUB print nothing", () => {
-    const parser = new SafeRenderParser({ isSafe: true });
-    expect(parser.render(`a${CAN}b${SUB}c`)).toBe("abc");
-  });
+    parser.render(opening);
+    parser.reset();
+    expect(parser.render(prompt), name).toBe(prompt);
+  }
 });
 
 describe("the report of a cancelled control string", () => {
   test("comes once, with its whole length and never its payload", () => {
     const { parser, reports } = reportingParser();
     const cancelled = `${OSC}52;c;c2VjcmV0${CAN}`;
-    expect(parser.render(`before${cancelled}after`)).toBe("beforeafter");
+    const title = `${OSC}0;kept${BEL}`;
+    const stream = `a${CAN}${title}${SUB}b${cancelled}${title}c`;
+    expect(parser.render(stream)).toBe(`a${title}b${title}c`);
     expect(reports).toEqual([{ family: "OSC", length: cancelled.length }]);
+    expect(parser.render(`a${title}b${OSC}0;lost${CAN}${title}c`)).toBe(`a${title}b${title}c`);
+    expect(reports).toHaveLength(1);
   });
 
   test("came at the cap when one cancelled after it, and is not made again", () => {

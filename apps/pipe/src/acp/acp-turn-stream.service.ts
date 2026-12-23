@@ -1,133 +1,60 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import type { RunningTask } from "./acp-interaction-work.types.ts";
+import {
+  assistantMessageOf,
+  blockDeltaEvent,
+  blockStartEvent,
+  blockStopEvent,
+  messageEndEvents,
+  messageStartEvent,
+  toolUseEvents,
+  writtenBlockOf,
+} from "./acp-message-events.policy.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 import { createLifecycleLedger } from "./acp-task-lifecycle.service.ts";
-import { type TranscriptLineInput, transcriptLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
+import { recordTranscript } from "./acp-turn-transcript.service.ts";
 
 /*
  * Streaming message and content-block emission for `acp-turn.service.ts`: opens/closes Claude `message_start`,
  * `content_block_*`, `assistant`, `task_started`, `background_tasks_changed`, `thinking_tokens`, and live
- * subagent progress frames, and appends each completed turn or queue-operation line to the Claude JSONL transcript.
+ * subagent progress frames.
  */
 
 const THINKING_HEARTBEAT_MS = 1000;
-/** Last parent UUID committed by `queueTranscript` per drawer, so compaction jumps are preserved while failures never advance `parentUuid`. */
-const committedParentByDrawer = new WeakMap<DrawerState, string | null>();
-
-const ZERO_USAGE: JsonRecord = wireObject([
-  ["input_tokens", 0],
-  ["output_tokens", 0],
-]);
 
 /**
  * Lists the rows still running. The rows of commands that outlived an earlier connection are listed with this
  * connection's own (`acp-carried-launches.service.ts`): a list without them would tell Desktop they had ended.
  */
-function emitBackgroundTasksSnapshot(state: DrawerState): void {
+function emitBackgroundTasksSnapshot(state: DrawerState, shouldDraw = true): void {
   const tasks: ActiveTaskSummary[] = [...(state.deps.carriedRows?.() ?? [])];
+  const running: RunningTask[] = tasks.map(({ taskId, taskType, description }) => ({
+    task: taskId,
+    work: taskType,
+    title: description,
+  }));
   for (const task of state.trackedTasks.values()) {
-    if (task.taskType === "local_agent" || task.isBackgrounded) {
-      tasks.push({ taskId: task.rowId, taskType: task.taskType, description: task.description });
+    const { rowId, taskType, description } = task;
+    const tracked = { task: rowId, work: taskType, title: description };
+    if (taskType === "local_agent" || task.isBackgrounded) {
+      tasks.push({ taskId: rowId, taskType, description });
+      running.push(tracked);
+    } else {
+      // The drawer can stop a foreground command too. A displayed row alone cannot grant that authority.
+      running.push({ ...tracked, isForeground: true });
     }
   }
-  state.deps.writeLine(backgroundTasksChangedFrame(state.frameContext, tasks));
-}
-
-function queueRawTranscriptLine(
-  state: DrawerState,
-  line: string,
-  options?: { readonly isRequired: boolean },
-): Promise<void> {
-  const write = (): Promise<void> => state.deps.transcript.appendLine(line, options);
-  const queued = state.transcriptChain.then(write, write);
-  state.transcriptChain = queued.catch((error: unknown): void => {
-    state.deps.log?.(`seatd-pipe: transcript append failed: ${describeError(error)}`);
-  });
-  if (options?.isRequired === true) {
-    return queued;
+  state.deps.onTurnOutput?.({ kind: "tasks", running });
+  if (shouldDraw) {
+    state.deps.writeLine(backgroundTasksChangedFrame(state.frameContext, tasks));
   }
-  return state.transcriptChain;
-}
-
-function queueTranscript(
-  state: DrawerState,
-  input: { readonly kind: "user" | "assistant" } & Pick<
-    TranscriptLineInput,
-    "uuid" | "message" | "origin" | "isMeta"
-  >,
-): Promise<void> {
-  const timestamp = new Date(state.deps.now()).toISOString();
-  const options = { isRequired: input.origin?.kind === "peer" };
-  const capturedAtCall = state.parentUuid;
-  const write = async (): Promise<void> => {
-    const lastCommitted = committedParentByDrawer.get(state);
-    const hasExternalJump =
-      state.parentUuid !== capturedAtCall &&
-      (lastCommitted === undefined || state.parentUuid !== lastCommitted);
-    let { parentUuid } = state;
-    if (hasExternalJump) {
-      parentUuid = lastCommitted ?? capturedAtCall;
-    }
-    const line = transcriptLineOf({
-      owner: state.deps.owner,
-      parentUuid,
-      uuid: input.uuid,
-      type: input.kind,
-      message: input.message,
-      timestamp,
-      origin: input.origin,
-      isMeta: input.isMeta,
-    });
-    await state.deps.transcript.appendLine(line, options);
-    committedParentByDrawer.set(state, input.uuid);
-    if (!hasExternalJump) {
-      state.parentUuid = input.uuid;
-    }
-  };
-  const queued = state.transcriptChain.then(write, write);
-  state.transcriptChain = queued.catch((error: unknown): void => {
-    state.deps.log?.(`seatd-pipe: transcript append failed: ${describeError(error)}`);
-  });
-  if (options.isRequired) {
-    return queued;
-  }
-  return state.transcriptChain;
-}
-
-function recordTranscript(
-  state: DrawerState,
-  input: Parameters<typeof queueTranscript>[1],
-  label: string,
-): void {
-  void queueTranscript(state, input).catch((error: unknown): void => {
-    state.deps.log?.(`seatd-pipe: ${label} transcript write failed: ${describeError(error)}`);
-  });
 }
 
 function emitStream(state: DrawerState, event: JsonRecord): void {
   state.deps.writeLine(streamEventFrame(state.frameContext, event));
-}
-
-function assistantMessageOf(
-  id: string,
-  model: string,
-  content: readonly JsonRecord[],
-  stopReason: string | null,
-): JsonRecord {
-  return wireObject([
-    ["id", id],
-    ["type", "message"],
-    ["role", "assistant"],
-    ["model", model],
-    ["content", content],
-    ["stop_reason", stopReason],
-    ["stop_sequence", null],
-    ["usage", ZERO_USAGE],
-  ]);
 }
 
 function ensureMessage(state: DrawerState): void {
@@ -135,32 +62,42 @@ function ensureMessage(state: DrawerState): void {
     return;
   }
   state.messageId = `msg_${state.deps.uuid()}`;
+  state.writtenMessageId = state.messageId;
   state.messageOpenedAt = state.deps.now();
   state.blockIndex = 0;
   state.messageBlocks = [];
-  emitStream(state, {
-    type: "message_start",
-    message: assistantMessageOf(state.messageId, state.currentModel, [], null),
-  });
-}
-
-function chunkBlockOf(
-  kind: "text" | "thinking",
-  text: string,
-): { readonly block: JsonRecord; readonly delta: JsonRecord } {
-  if (kind === "text") {
-    return { block: { type: "text", text }, delta: { type: "text_delta", text } };
-  }
-  return { block: { type: "thinking", thinking: text }, delta: { type: "thinking_delta", thinking: text } };
+  state.writtenBlocks = 0;
+  state.messageLineUuid = undefined;
+  emitStream(state, messageStartEvent(state.messageId, state.currentModel));
 }
 
 function closeOpenBlock(state: DrawerState): void {
   if (state.openBlock === undefined) {
     return;
   }
-  emitStream(state, { type: "content_block_stop", index: state.openBlock.index });
-  state.messageBlocks.push(chunkBlockOf(state.openBlock.kind, state.openBlock.text).block);
+  emitStream(state, blockStopEvent(state.openBlock.index));
+  state.messageBlocks.push(writtenBlockOf(state.openBlock.kind, state.openBlock.text));
   state.openBlock = undefined;
+}
+
+/**
+ * Writes the open message's finished blocks to the transcript, a line for each under one message id, as Claude Code
+ * does. A block is written when it is finished and not when the message is: a message with a tool call ends only with
+ * the call's result, and whoever follows the transcript would see neither the call nor the words before it while the
+ * tool runs. `stopReason` is null while it isn't known yet why the message will stop.
+ */
+function writeFinishedBlocks(state: DrawerState, stopReason: string | null): void {
+  const { writtenMessageId: id, currentModel: model } = state;
+  if (id === undefined) {
+    return;
+  }
+  for (const block of state.messageBlocks.slice(state.writtenBlocks)) {
+    const uuid = state.deps.uuid();
+    const message = assistantMessageOf({ id, model, content: [block], stopReason });
+    recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
+    state.messageLineUuid = uuid;
+  }
+  state.writtenBlocks = state.messageBlocks.length;
 }
 
 function closeMessage(state: DrawerState, stopReason: string): void {
@@ -168,27 +105,19 @@ function closeMessage(state: DrawerState, stopReason: string): void {
     return;
   }
   closeOpenBlock(state);
+  writeFinishedBlocks(state, stopReason);
   const id = state.messageId;
   const blocks = state.messageBlocks;
+  // The message Desktop is given goes by its last line in the transcript.
+  const uuid = state.messageLineUuid ?? state.deps.uuid();
   state.messageId = undefined;
+  state.writtenMessageId = undefined;
   state.messageBlocks = [];
-  const delta = wireObject([
-    ["stop_reason", stopReason],
-    ["stop_sequence", null],
-  ]);
-  emitStream(
-    state,
-    wireObject([
-      ["type", "message_delta"],
-      ["delta", delta],
-      ["usage", wireObject([["output_tokens", 0]])],
-    ]),
-  );
-  emitStream(state, { type: "message_stop" });
-  const uuid = state.deps.uuid();
-  const message = assistantMessageOf(id, state.currentModel, blocks, stopReason);
+  for (const event of messageEndEvents(stopReason)) {
+    emitStream(state, event);
+  }
+  const message = assistantMessageOf({ id, model: state.currentModel, content: blocks, stopReason });
   state.deps.writeLine(assistantFrame(state.deps.owner.sessionId, message, { uuid }));
-  recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
 }
 
 function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: string): void {
@@ -198,27 +127,17 @@ function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: strin
   ensureMessage(state);
   if (state.openBlock !== undefined && state.openBlock.kind !== kind) {
     closeOpenBlock(state);
+    writeFinishedBlocks(state, null);
   }
   if (state.openBlock === undefined) {
     const index = state.blockIndex;
     state.blockIndex += 1;
     state.openBlock = { kind, index, text: "" };
-    emitStream(
-      state,
-      wireObject([
-        ["type", "content_block_start"],
-        ["index", index],
-        ["content_block", chunkBlockOf(kind, "").block],
-      ]),
-    );
+    emitStream(state, blockStartEvent(index, writtenBlockOf(kind, "")));
   }
   state.openBlock.text += chunk;
   state.deps.onTurnOutput?.({ kind, text: chunk });
-  emitStream(state, {
-    type: "content_block_delta",
-    index: state.openBlock.index,
-    delta: chunkBlockOf(kind, chunk).delta,
-  });
+  emitStream(state, blockDeltaEvent(state.openBlock.index, kind, chunk));
   if (kind === "thinking" && state.deps.now() - state.lastThinkingBeatAt >= THINKING_HEARTBEAT_MS) {
     state.lastThinkingBeatAt = state.deps.now();
     state.deps.writeLine(thinkingTokensFrame(state.frameContext));
@@ -231,28 +150,17 @@ function emitToolUse(state: DrawerState, toolCallId: string, card: ToolCard): bo
   }
   state.seenTools.add(toolCallId);
   state.unansweredToolUses.add(toolCallId);
+  const { name: tool, title, input } = card;
   ensureMessage(state);
+  state.deps.onTurnOutput?.({ kind: "tool", call: toolCallId, tool, title, input });
   closeOpenBlock(state);
   const index = state.blockIndex;
   state.blockIndex += 1;
-  emitStream(
-    state,
-    wireObject([
-      ["type", "content_block_start"],
-      ["index", index],
-      ["content_block", { type: "tool_use", id: toolCallId, name: card.name, input: {} }],
-    ]),
-  );
-  emitStream(state, {
-    type: "content_block_delta",
-    index,
-    delta: wireObject([
-      ["type", "input_json_delta"],
-      ["partial_json", JSON.stringify(card.input)],
-    ]),
-  });
-  emitStream(state, { type: "content_block_stop", index });
-  state.messageBlocks.push({ type: "tool_use", id: toolCallId, name: card.name, input: card.input });
+  for (const event of toolUseEvents(index, { id: toolCallId, name: tool, input })) {
+    emitStream(state, event);
+  }
+  state.messageBlocks.push({ type: "tool_use", id: toolCallId, name: tool, input });
+  writeFinishedBlocks(state, "tool_use");
   return true;
 }
 
@@ -288,9 +196,12 @@ function createDrawerState(
     isCompactingShown: false,
     currentModel: "",
     messageId: undefined,
+    writtenMessageId: undefined,
     blockIndex: 0,
     openBlock: undefined,
     messageBlocks: [],
+    writtenBlocks: 0,
+    messageLineUuid: undefined,
     lastThinkingBeatAt: 0,
   };
 }
@@ -301,7 +212,5 @@ export {
   createDrawerState,
   emitBackgroundTasksSnapshot,
   emitToolUse,
-  queueRawTranscriptLine,
-  queueTranscript,
-  recordTranscript,
+  writeFinishedBlocks,
 };

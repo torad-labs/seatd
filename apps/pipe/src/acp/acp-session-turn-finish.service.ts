@@ -2,7 +2,7 @@ import type { AcpAnswer } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
-import { recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
+import { finishInboxPrompt, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
@@ -63,9 +63,9 @@ async function finishPromptTurn(
   let hasClearedBusy = false;
   try {
     const settlement = settlePeerHandoff(state, live, { answer, original, uuid, handoff });
-    // An `agy` that ended lost its turn and every ask still open on it, before the cards close for Desktop.
+    // An `agy` that ended lost every ask still open on it, before the cards close for Desktop.
     if (answer.kind === "ended") {
-      state.interaction.retire(live.connection);
+      state.interaction.release(live.connection);
     }
     // Cards close while the turn is still open: Desktop is told it runs until the turn's result says it ended.
     dropCards(state);
@@ -75,7 +75,7 @@ async function finishPromptTurn(
     dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    const isAnswered = await endPromptTurn(state, live, { answer, uuid, durationMs });
+    const isAnswered = await endPromptTurn(state, live, { ...finished, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
@@ -136,6 +136,22 @@ async function reopenUnlessStopped(
   }
 }
 
+/** The turn of the lost `agy` ends with its messages given back: the `agy` opened in its place is given them again. */
+function giveBackLostTurn(
+  state: AcpSessionState,
+  lost: LiveSession,
+  given: { readonly entry: QueuedUserAction; readonly joined: readonly QueuedUserAction[] },
+): void {
+  for (const { uuid } of given.joined) {
+    state.interaction.requeue(uuid, "to be given again");
+  }
+  state.interaction.endTurn(lost.connection, {
+    opener: given.entry.uuid,
+    outcome: "requeued",
+    stopReason: undefined,
+  });
+}
+
 async function reviveAndResendPrompt(
   state: AcpSessionState,
   deadLive: LiveSession,
@@ -158,7 +174,9 @@ async function reviveAndResendPrompt(
   dropCards(state);
   endSteerableTurn(state);
   moveTurn(state, "lost");
+  giveBackLostTurn(state, deadLive, options);
   detachDeadAcpSession(state, deadLive.connection);
+  flushPendingDeadAcpSession(state);
   const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);
   if (revived === undefined || state.isClosed) {
@@ -186,27 +204,17 @@ async function reviveAndResendPrompt(
   return { live: revived, answered, answer };
 }
 
-function forwardInboxSettlement(
-  state: AcpSessionState,
-  target: PromiseWithResolvers<AcpAnswer>,
-  answered: Promise<AcpAnswer>,
-): void {
-  void answered.then(
-    (settled: AcpAnswer): void => target.resolve(settled),
-    (error: unknown): void => {
-      state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
-      target.resolve({ kind: "ended" });
-    },
-  );
-}
-
 async function cleanupAbortedTurn(
   state: AcpSessionState,
   live: LiveSession,
-  options: { readonly hasStartedTurn: boolean },
+  options: { readonly hasStartedTurn: boolean; readonly pending: InboxPrompt | undefined },
 ): Promise<void> {
   if (options.hasStartedTurn) {
+    if (options.pending !== undefined) {
+      finishInboxPrompt(state, options.pending, { live, isRejected: false });
+    }
     moveTurn(state, "ended");
+    flushPendingDeadAcpSession(state);
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {
@@ -286,7 +294,6 @@ export {
   canReviveEndedPrompt,
   cleanupAbortedTurn,
   finishPromptTurn,
-  forwardInboxSettlement,
   reviveAndResendPrompt,
   savedPromptContextOf,
   stoppedAnswerOf,

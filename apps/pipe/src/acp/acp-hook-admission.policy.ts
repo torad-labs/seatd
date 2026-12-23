@@ -28,6 +28,12 @@ function isHeldByHooks(hooks: HookSessionState, line: JsonRecord): boolean {
   return admission !== undefined && admission.verdict?.kind !== "allow";
 }
 
+/** Whether the queued `line`'s hooks, or the mode change they wait for, are still to decide it. */
+function isUndecidedByHooks(hooks: HookSessionState, line: JsonRecord): boolean {
+  const admission = hooks.admissions.get(line);
+  return admission !== undefined && admission.verdict === undefined;
+}
+
 /** What a line sent at priority "now" does to the work running: stops it, once its hooks admit it if they must. */
 function arrivalStopOf(
   hooks: HookSessionState,
@@ -63,4 +69,4 @@ function takeHookContextBlocks(hooks: HookSessionState, line: JsonRecord): JsonR
   return [hookContextBlockOf(parts)];
 }
 
-export { arrivalStopOf, isHeldByHooks, promptVerdictOf, takeHookContextBlocks };
+export { arrivalStopOf, isHeldByHooks, isUndecidedByHooks, promptVerdictOf, takeHookContextBlocks };

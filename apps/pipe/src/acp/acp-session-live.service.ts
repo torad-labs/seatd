@@ -7,7 +7,7 @@ import {
 } from "./acp-delivery.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
-import type { TurnOutput } from "./acp-interaction.types.ts";
+import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
@@ -15,9 +15,11 @@ import type { EffortRefusal } from "./acp-open.types.ts";
 import { adoptOrRollback, type OpenedSnapshot } from "./acp-session-adopt.service.ts";
 import { resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
+import { waitForFinalization } from "./acp-session-detach.service.ts";
 import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
 import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
 import { takeOpeningCommands } from "./acp-session-notices.service.ts";
+import { tellSettings } from "./acp-session-settings-told.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { mergeSlashCommands } from "./acp-skills.policy.ts";
 
@@ -193,6 +195,7 @@ async function openAndAdoptLiveSession(
   if (opened.live !== undefined) {
     // Bound before adoption, so what `agy` says while it is adopted is this connection's; a rollback retires it.
     state.interaction.bind(opened.live.connection, opened.live.connection.generation);
+    tellSettings(state);
     await adoptOrRollback(state, wakeup, {
       opened: { ...opened, live: opened.live },
       snapshot,
@@ -210,6 +213,11 @@ async function ensureLiveSession(
 ): Promise<LiveSession | undefined> {
   if (state.isClosed) {
     return undefined;
+  }
+  // A connection retained for its final transcript poll cannot serve another request.
+  if (state.pendingDeadConnection !== undefined) {
+    await waitForFinalization(state);
+    return await ensureLiveSession(state, wakeup, parsedMcp);
   }
   if (state.live !== undefined) {
     return state.live;

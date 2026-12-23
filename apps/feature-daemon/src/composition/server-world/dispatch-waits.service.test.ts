@@ -5,41 +5,26 @@ import { DEADLINE_MS, running, shows, waitingWorld } from "./_waits-world.ts";
 /** A compiled-in extension verb that waits on a seat's screen or its state, and is met (09-wire-protocol.md, Waiting verbs). */
 
 describe("a waiting verb that waits on a screen", () => {
-  test("answers once the screen shows what it waits for, and not before", async () => {
+  test("waiters from before and after spawn and an immediate repeat see the same ready screen", async () => {
     const { world } = waitingWorld();
+    const args = { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS };
+    const before = running(world.run("probeWaitScreen", args));
+    await settle();
+    expect(before.isAnswered()).toBe(false);
     await world.features.spawnSeat("builder-a");
-    const call = running(
-      world.run("probeWaitScreen", { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS }),
-    );
+    const call = running(world.run("probeWaitScreen", args));
     shows(world, "booting\r\n");
     await settle();
     expect(call.isAnswered()).toBe(false);
+    expect(before.isAnswered()).toBe(false);
 
     shows(world, "ready>");
     await settle();
+    expect(replyOf(await before.answer)).toEqual({ met: true });
     expect(replyOf(await call.answer)).toEqual({ met: true });
-  });
-
-  test("answers at once when the screen already shows it", async () => {
-    const { world } = waitingWorld();
-    await world.features.spawnSeat("builder-a");
-    shows(world, "ready>");
-    await settle();
     expect(replyOf(await world.run("probeWaitScreen", { seat: "builder-a", text: "ready>" }))).toEqual({
       met: true,
     });
-  });
-
-  test("on a seat that has no screen yet, watches the screen its spawn opens", async () => {
-    const { world } = waitingWorld();
-    const call = running(
-      world.run("probeWaitScreen", { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS }),
-    );
-    await settle();
-    await world.features.spawnSeat("builder-a");
-    shows(world, "ready>");
-    await settle();
-    expect(replyOf(await call.answer)).toEqual({ met: true });
   });
 });
 

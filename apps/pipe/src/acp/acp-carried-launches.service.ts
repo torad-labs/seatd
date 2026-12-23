@@ -7,6 +7,7 @@ import {
 } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
+import type { TaskEnding } from "./acp-interaction-work.types.ts";
 import type { CarriedFound, CarriedLaunches, CarriedRow } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
@@ -40,7 +41,7 @@ interface CarriedView {
   shownOn: string | undefined;
   isShown: boolean;
   isWatched: boolean;
-  /** A Stop signalled the command and its end is still to be seen. */
+  /** A Stop of this carried row is known to have signalled its command, even if a retry finds it gone. */
   isSignalled: boolean;
   /** A Stop of the row is being made: the row's end is the Stop's to tell, and the watch only notes what it saw. */
   isStopping: boolean;
@@ -109,26 +110,24 @@ const UNAVAILABLE_SUMMARY =
 const FAILED_AFTER_STOP_SUMMARY = "agy reported it failed after an earlier Stop signalled it.";
 
 /**
- * How a carried row ends: `stopped` after a Stop made in this session whose command was then seen gone; `gone` for a
- * command verified to have exited that nobody stopped here, which is told as its record keeps what an earlier Stop did
- * (`endOfGone`).
+ * A failure accepted before handoff stands. Otherwise a known signal here counts whichever sees the exit first:
+ * the original Stop's watch, a retry, or a new connection. The earlier connection's signal alone is not enough.
  */
-type CarriedEnd = "stopped" | "gone";
-
-/**
- * How a row whose command was seen gone, and that no Stop of this session ended, is told its end: as failed when the
- * connection that recorded it had accepted `agy`'s answer that its call failed after that connection's Stop had
- * signalled it; as a command whose outcome is not available here when that Stop's signal reached it and no result was
- * accepted; and otherwise as one whose outcome was not reported.
- */
-function endOfGone(row: CarriedRow): "failed" | "unavailable" | "unreported" {
+function endOfGone(row: CarriedRow, view: CarriedView): "failed" | "stopped" | "unavailable" | "unreported" {
   if (row.stop === "failed") {
     return "failed";
+  }
+  if (view.isSignalled) {
+    return "stopped";
   }
   if (row.stop === "signalled") {
     return "unavailable";
   }
   return "unreported";
+}
+
+function endTold(state: AcpSessionState, row: CarriedRow, end: Omit<TaskEnding, "task">): void {
+  state.interaction.endTask({ task: row.rowId, ...end });
 }
 
 /**
@@ -138,12 +137,7 @@ function endOfGone(row: CarriedRow): "failed" | "unavailable" | "unreported" {
  * whose command is merely gone is told no terminal status, which would be a claim of how it ended: it says that it is
  * no longer running, and the list of running rows that follows is without it.
  */
-function endRow(
-  state: AcpSessionState,
-  port: CarriedLaunches,
-  ended: { readonly row: CarriedRow; readonly how: CarriedEnd },
-): boolean {
-  const { row } = ended;
+function endRow(state: AcpSessionState, port: CarriedLaunches, row: CarriedRow): boolean {
   const view = viewOf(state, row.rowId);
   if (view.isEnded || state.isClosed) {
     return false;
@@ -156,16 +150,14 @@ function endRow(
   }
   view.isEnded = true;
   const named = { taskId: row.rowId, toolUseId: row.toolUseId, taskType: row.taskType, isBackgrounded: true };
-  let told: ReturnType<typeof endOfGone> | "stopped" = "stopped";
-  // A failure accepted before the handoff is how it ended, whichever Stop is credited with the signal it followed.
-  if (ended.how === "gone" || row.stop === "failed") {
-    told = endOfGone(row);
-  }
+  const told = endOfGone(row, view);
   if (told === "stopped") {
+    endTold(state, row, { outcome: "stopped", summary: STOPPED_SUMMARY });
     state.deps.writeLine(
       taskNotificationFrame(contextOf(state), { ...named, status: "stopped", summary: STOPPED_SUMMARY }),
     );
   } else if (told === "failed") {
+    endTold(state, row, { outcome: "failed", summary: FAILED_AFTER_STOP_SUMMARY });
     state.deps.writeLine(
       taskNotificationFrame(contextOf(state), {
         ...named,
@@ -178,6 +170,7 @@ function endRow(
     if (told === "unavailable") {
       summary = UNAVAILABLE_SUMMARY;
     }
+    endTold(state, row, { outcome: "unreported", summary });
     state.deps.writeLine(
       taskProgressFrame(contextOf(state), { ...named, description: descriptionOf(row), summary }),
     );
@@ -189,14 +182,6 @@ function endRow(
 /** Whether a row not ended just now is still one Desktop is shown: the session is open, and nothing ended the row. */
 function isShownStill(state: AcpSessionState, view: CarriedView): boolean {
   return !(view.isEnded || state.isClosed);
-}
-
-/** How the row of a command seen gone ends: as stopped only when a Stop of this session signalled it. */
-function seenGoneEndOf(view: CarriedView): CarriedEnd {
-  if (view.isSignalled) {
-    return "stopped";
-  }
-  return "gone";
 }
 
 /**
@@ -227,11 +212,7 @@ function watchRow(
         // A Stop being made watches the same command, or one made has seen it gone and answered: what it answers
         // decides the words of the row's end, and the watch adds none.
         view.isSeenGone = true;
-      } else if (
-        isGone &&
-        !endRow(state, port, { row, how: seenGoneEndOf(view) }) &&
-        isShownStill(state, view)
-      ) {
+      } else if (isGone && !endRow(state, port, row) && isShownStill(state, view)) {
         sayUnresolved(state, row, UNENDED_WORDS);
       }
     })
@@ -279,7 +260,7 @@ function draw(
       isBackgrounded: true,
     }),
   );
-  if (found.kind === "gone" && endRow(state, port, { row, how: "gone" })) {
+  if (found.kind === "gone" && endRow(state, port, row)) {
     return;
   }
   port.list({ taskId: row.rowId, taskType: row.taskType, description: descriptionOf(row) });

@@ -21,61 +21,6 @@ beforeEach(() => {
   harness = createHarness();
 });
 
-describe("output fan-out", () => {
-  test("output reaches every subscribed attach observer", () => {
-    const first = attachObserver();
-    const second = attachObserver();
-    subscribed(harness, first);
-    subscribed(harness, second);
-    harness.events.output(seat, encoder.encode("hello"));
-    expect(outputEvents(first)).toEqual(["hello"]);
-    expect(outputEvents(second)).toEqual(["hello"]);
-  });
-
-  test("a subscriber receives the output notification; the server encodes it payload-free", () => {
-    const subscriber = subscriberObserver();
-    subscribed(harness, subscriber);
-    harness.events.output(seat, encoder.encode("hello"));
-    // The service delivers the event itself. The payload-free wire shape lives one layer out: the
-    // server encodes this through `eventFrame` (`server/SocketServer.kt:1229-1244`, `:472-475`).
-    expect(kindsOf(subscriber.accepted)).toEqual(["output"]);
-  });
-
-  test("a subscriber still receives hash changes and the exit", () => {
-    const subscriber = subscriberObserver();
-    subscribed(harness, subscriber);
-    harness.events.hashChanged(seat, SCREEN_HASH);
-    harness.events.exited(seat, exitWith(0, undefined));
-    expect(kindsOf(subscriber.accepted)).toEqual(["screenHashChange", "exit"]);
-  });
-
-  test("an observer of one seat hears nothing of another", () => {
-    const observer = attachObserver();
-    subscribed(harness, observer);
-    harness.events.output(seatNamed("builder-b"), encoder.encode("elsewhere"));
-    expect(observer.accepted).toHaveLength(0);
-  });
-
-  test("unsubscribing stops delivery", () => {
-    const observer = attachObserver();
-    const subscription = subscribed(harness, observer);
-    harness.events.output(seat, encoder.encode("before"));
-    subscription.unsubscribe();
-    harness.events.output(seat, encoder.encode("after"));
-    harness.events.hashChanged(seat, SCREEN_HASH);
-    harness.events.exited(seat, exitWith(0, undefined));
-    expect(outputEvents(observer)).toEqual(["before"]);
-    expect(harness.events.observerCount(seat)).toBe(0);
-  });
-
-  test("unsubscribing twice is harmless", () => {
-    const observer = attachObserver();
-    const subscription = subscribed(harness, observer);
-    subscription.unsubscribe();
-    expect(() => subscription.unsubscribe()).not.toThrow();
-  });
-});
-
 describe("observer failure isolation", () => {
   test("an observer that throws during delivery is isolated and healthy observers still receive events", () => {
     const throwing = {
@@ -97,31 +42,49 @@ describe("observer failure isolation", () => {
   });
 });
 
-describe("the observer cap", () => {
-  test("the cap is refused, and the seat keeps the observers it has", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, maxObserversPerSeat: 2 };
-    const capped = createHarness(limits);
-    subscribed(capped, attachObserver());
-    subscribed(capped, attachObserver());
-    const refused = capped.events.subscribe(seat, { observer: attachObserver(), replay: "none" });
-    expect(refused.ok).toBe(false);
-    expect(!refused.ok && refused.error).toEqual({
-      kind: "observerCapReached",
-      seat,
-      limit: 2,
-    });
-    expect(capped.events.observerCount(seat)).toBe(2);
+test("the cap is per seat and unsubscribing twice releases only one observer's place", () => {
+  const capped = createHarness({ ...DEFAULT_EVENT_LIMITS, maxObserversPerSeat: 2 });
+  const first = attachObserver();
+  const second = attachObserver();
+  const extra = attachObserver();
+  const initial = subscribed(capped, extra);
+  initial.unsubscribe();
+  initial.unsubscribe();
+  expect(capped.events.observerCount(seat)).toBe(0);
+  const one = subscribed(capped, first);
+  const two = subscribed(capped, second);
+  expect(capped.events.subscribe(seat, { observer: extra, replay: "none" })).toEqual({
+    ok: false,
+    error: { kind: "observerCapReached", seat, limit: 2 },
   });
 
-  test("a refused observer receives nothing", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, maxObserversPerSeat: 1 };
-    const capped = createHarness(limits);
-    subscribed(capped, attachObserver());
-    const refusedObserver = attachObserver();
-    capped.events.subscribe(seat, { observer: refusedObserver, replay: "none" });
-    capped.events.output(seat, encoder.encode("hello"));
-    expect(refusedObserver.accepted).toHaveLength(0);
-  });
+  expect(capped.events.observerCount(seat)).toBe(2);
+  const other = seatNamed("builder-b");
+  const peer = attachObserver();
+  expect(capped.events.subscribe(other, { observer: peer, replay: "none" }).ok).toBe(true);
+  capped.events.output(other, encoder.encode("elsewhere"));
+  capped.events.output(seat, encoder.encode("hello"));
+  expect(outputEvents(first)).toEqual(["hello"]);
+  expect(outputEvents(second)).toEqual(["hello"]);
+  expect(extra.accepted).toHaveLength(0);
+  one.unsubscribe();
+  one.unsubscribe();
+  expect(capped.events.observerCount(seat)).toBe(1);
+  const subscriber = subscriberObserver();
+  const replacement = subscribed(capped, subscriber);
+  two.unsubscribe();
+  expect(capped.events.viewerCount(seat)).toBe(0);
+  capped.events.output(seat, encoder.encode("after"));
+  capped.events.hashChanged(seat, SCREEN_HASH);
+  capped.events.exited(seat, exitWith(0, undefined));
+  expect(kindsOf(subscriber.accepted)).toEqual(["output", "screenHashChange", "exit"]);
+  expect(outputEvents(subscriber)).toEqual(["after"]);
+  expect(kindsOf(first.accepted)).toEqual(["output"]);
+  expect(kindsOf(second.accepted)).toEqual(["output"]);
+  expect(extra.accepted).toEqual([]);
+  expect(outputEvents(peer)).toEqual(["elsewhere"]);
+  replacement.unsubscribe();
+  expect(capped.events.observerCount(seat)).toBe(0);
 });
 
 describe("the replay ring", () => {
@@ -129,29 +92,15 @@ describe("the replay ring", () => {
     harness.events.output(seat, encoder.encode("first"));
     harness.events.hashChanged(seat, SCREEN_HASH);
     const observer = attachObserver();
+    const liveOnly = attachObserver();
+    subscribed(harness, liveOnly);
     const subscription = harness.events.subscribe(seat, { observer, replay: "history" });
     expect(subscription.ok).toBe(true);
     harness.events.output(seat, encoder.encode("live"));
     expect(kindsOf(observer.accepted)).toEqual(["output", "screenHashChange", "output"]);
     expect(outputEvents(observer)).toEqual(["first", "live"]);
-  });
-
-  test("an observer that asks for no replay starts at the live edge", () => {
-    harness.events.output(seat, encoder.encode("before"));
-    const observer = attachObserver();
-    subscribed(harness, observer);
-    expect(observer.accepted).toHaveLength(0);
-  });
-
-  test("the ring evicts its oldest entries at the byte budget", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, replayBytes: 10 };
-    const small = createHarness(limits);
-    small.events.output(seat, encoder.encode("aaaaa"));
-    small.events.output(seat, encoder.encode("bbbbb"));
-    small.events.output(seat, encoder.encode("ccccc"));
-    const observer = attachObserver();
-    small.events.subscribe(seat, { observer, replay: "history" });
-    expect(outputEvents(observer)).toEqual(["bbbbb", "ccccc"]);
+    expect(kindsOf(liveOnly.accepted)).toEqual(["output"]);
+    expect(outputEvents(liveOnly)).toEqual(["live"]);
   });
 
   test("the ring evicts its oldest entries at the event budget", () => {
@@ -162,30 +111,33 @@ describe("the replay ring", () => {
     small.events.hashChanged(seat, 2);
     const observer = attachObserver();
     small.events.subscribe(seat, { observer, replay: "history" });
-    expect(kindsOf(observer.accepted)).toEqual(["screenHashChange", "screenHashChange"]);
+    expect(observer.accepted).toEqual([
+      { kind: "screenHashChange", seat, hash: 1 },
+      { kind: "screenHashChange", seat, hash: 2 },
+    ]);
   });
 });
 
 describe("the replay ring's budgets", () => {
-  test("a chunk larger than the whole budget is trimmed to its tail, so the budget holds", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, replayBytes: 4 };
-    const small = createHarness(limits);
-    small.events.output(seat, encoder.encode("aaaa"));
-    small.events.output(seat, encoder.encode("bbbbbbbbbb"));
-    const observer = attachObserver();
-    small.events.subscribe(seat, { observer, replay: "history" });
-    expect(outputEvents(observer)).toEqual(["bbbb"]);
-  });
-
-  test("a tiny chunk trims the oldest output's head instead of evicting a screenful", () => {
-    const limits: EventLimits = { ...DEFAULT_EVENT_LIMITS, replayBytes: 10 };
-    const small = createHarness(limits);
+  test("byte overflow evicts whole chunks then trims only the oldest tail, never the live stream", () => {
+    const small = createHarness({ ...DEFAULT_EVENT_LIMITS, replayBytes: 10 });
     small.events.output(seat, encoder.encode("aaaaa"));
-    small.events.output(seat, encoder.encode("bbbbb"));
+    small.events.output(seat, encoder.encode("bcdef"));
+    small.events.output(seat, encoder.encode("ghijk"));
+    const atLimit = attachObserver();
+    small.events.subscribe(seat, { observer: atLimit, replay: "history" });
+    expect(outputEvents(atLimit)).toEqual(["bcdef", "ghijk"]);
+
     small.events.output(seat, encoder.encode("X"));
-    const observer = attachObserver();
-    small.events.subscribe(seat, { observer, replay: "history" });
-    expect(outputEvents(observer)).toEqual(["aaaa", "bbbbb", "X"]);
+    const trimmed = attachObserver();
+    small.events.subscribe(seat, { observer: trimmed, replay: "history" });
+    expect(outputEvents(trimmed)).toEqual(["cdef", "ghijk", "X"]);
+
+    small.events.output(seat, encoder.encode("discard-0123456789"));
+    const tail = attachObserver();
+    small.events.subscribe(seat, { observer: tail, replay: "history" });
+    expect(outputEvents(tail)).toEqual(["0123456789"]);
+    expect(outputEvents(atLimit)).toEqual(["bcdef", "ghijk", "X", "discard-0123456789"]);
   });
 
   test("a trim cut lands on a UTF-8 boundary so the retained tail stays decodable", () => {

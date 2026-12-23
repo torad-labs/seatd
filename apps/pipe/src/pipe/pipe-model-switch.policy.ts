@@ -23,8 +23,7 @@ const CONTROL_PREFIXES = [
 const MODEL_FLAG = "--model";
 const RESUME_FLAG = "--resume";
 const SESSION_ID_FLAG = "--session-id";
-/** Flags that only mean something beside a resume: a fresh conversation drops them. */
-const RESUME_ONLY_FLAGS: ReadonlySet<string> = new Set(["--fork-session", "--continue"]);
+const REWIND_FLAGS = ["--resume-session-at", "--resume-drops-turn"];
 const FLAG_AND_VALUE_LEN = 2;
 
 /** What program the seat began on: plain, or already the translator standing in for `plainExecutable`. */
@@ -187,6 +186,15 @@ function sessionIdOf(args: readonly string[]): string | undefined {
   return selectors.resume ?? selectors.sessionId;
 }
 
+function withoutRewind(args: readonly string[]): string[] {
+  return args.filter((arg, index) => {
+    if (arg === "--fork-session" || REWIND_FLAGS.some((flag) => arg === flag || arg.startsWith(`${flag}=`))) {
+      return false;
+    }
+    return arg.startsWith("-") || !REWIND_FLAGS.includes(args[index - 1] ?? "");
+  });
+}
+
 function withSessionFlag(args: readonly string[], flag: string, session: string): string[] {
   const next: string[] = [];
   let hasFlag = false;
@@ -211,19 +219,19 @@ function withSessionFlag(args: readonly string[], flag: string, session: string)
 
 /** Ensures the swapped-in program resumes `session`, turning `--session-id` into `--resume` or appending it. */
 function withResume(args: readonly string[], session: string): string[] {
-  return withSessionFlag(args, RESUME_FLAG, session);
+  // Until the child reports a distinct id, dropping a requested fork would resume its parent.
+  // Once it does, replaying the checkpoint would discard the fork's turns.
+  const original = sessionSelectorsOf(args);
+  if (original.isFork && (original.resume ?? original.sessionId) === session) {
+    return withSessionFlag(args, RESUME_FLAG, session);
+  }
+  return withSessionFlag(withoutRewind(args), RESUME_FLAG, session);
 }
 
-/**
- * Pins a fresh swap to `session` via `--session-id`, so the program starts a new conversation under that id; a flag
- * that only qualifies a resume, such as Desktop's `--fork-session`, goes with the resume it qualified.
- */
+/** Pins a fresh swap to `session` without any previous conversation's rewind. */
 function withSessionId(args: readonly string[], session: string): string[] {
-  return withSessionFlag(
-    args.filter((arg) => !RESUME_ONLY_FLAGS.has(arg)),
-    SESSION_ID_FLAG,
-    session,
-  );
+  const fresh = withoutRewind(args).filter((arg) => arg !== "--continue");
+  return withSessionFlag(fresh, SESSION_ID_FLAG, session);
 }
 
 /** The arguments a swapped-in program starts by: model updated and, when known, resuming or pinning `session`. */

@@ -100,10 +100,18 @@ const DAMAGED = `${[
   said("e", "d", LATEST),
 ].join("\n")}\n`;
 
-test("a damaged transcript is mended in place and its original kept, private, under the state folder", async () => {
+test("a failed backup leaves the original intact; retry mends it with a private, non-clobbering backup", async () => {
   const place = await placeWithAgyCompaction();
   await Bun.write(place.transcriptPath, DAMAGED);
 
+  await Bun.write(`${place.root}/state/transcript-backups`, "a file where the backup folder should be");
+
+  const skipped = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
+
+  expect(skipped).toStartWith("transcript repair skipped, the file is as it was:");
+  expect(skipped).not.toContain("\n");
+  expect(await Bun.file(place.transcriptPath).text()).toBe(DAMAGED);
+  await Bun.file(`${place.root}/state/transcript-backups`).delete();
   const logged = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
 
   const backupPrefix = `${place.roots.backupRoot}/-work/claude-1-${NOW}-`;
@@ -123,13 +131,38 @@ test("a damaged transcript is mended in place and its original kept, private, un
   expect(JSON.stringify(contentOf(lineWithUuid(lines, "new-2")))).toContain(FULL_SUMMARY);
   expect(lineWithUuid(lines, "e")).toMatchObject({ parentUuid: "new-2" });
   expect(await Bun.$`ls -A ${place.root}/projects/-work`.text()).toBe("claude-1.jsonl\n");
+
+  // Even if damage recurs in the same millisecond the first private backup must survive.
+  await Bun.write(place.transcriptPath, DAMAGED);
+  const second = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
+  expect(second).toContain("transcript claude-1: mended");
+  expect(second).not.toBe(logged);
+  expect(await Bun.file(backup).text()).toBe(DAMAGED);
+  const backups = (await Bun.$`ls -A ${place.roots.backupRoot}/-work`.text())
+    .trim()
+    .split("\n")
+    .filter((entry) => entry.length > 0);
+  expect(backups).toHaveLength(2);
 });
 
-test("a transcript store's first read mends the transcript from the agy conversation its session map names", async () => {
+test("a store without a map fills failures only; reopening with the map restores the right compaction once", async () => {
   const place = await placeWithAgyCompaction();
   await Bun.write(place.transcriptPath, DAMAGED);
   const sessionsDir = `${place.root}/sessions`;
-  await Bun.write(`${sessionsDir}/acp-map-claude-1.json`, JSON.stringify({ agySessionId: AGY_ID }));
+  const beforeMap: string[] = [];
+  const unmapped = createTranscriptStore(place.transcriptPath, {
+    roots: place.roots,
+    sessionsDir,
+    log: (line: string): number => beforeMap.push(line),
+  });
+
+  const read = await unmapped.readExisting();
+
+  expect(beforeMap).toEqual([expect.stringContaining("1 empty failed tool results filled")]);
+  expect(read).not.toContain(FULL_SUMMARY);
+
+  const mapPath = `${sessionsDir}/acp-map-claude-1.json`;
+  await Bun.write(mapPath, JSON.stringify({ agySessionId: AGY_ID, lastSyncedUuid: "c" }));
   const logged: string[] = [];
   const store = createTranscriptStore(place.transcriptPath, {
     roots: place.roots,
@@ -141,43 +174,22 @@ test("a transcript store's first read mends the transcript from the agy conversa
   const again = await store.readExisting();
 
   expect(logged).toEqual([expect.stringContaining("ended where agy compacted")]);
-  expect(uuidsOf((mended ?? "").trimEnd().split("\n"))).toContain("e");
+  const ids = uuidsOf((mended ?? "").trimEnd().split("\n"));
+  expect(ids.at(-1)).toBe("e");
+  expect(ids.at(-2)).toBeString();
+  expect(await Bun.file(mapPath).json()).toMatchObject({ agySessionId: AGY_ID, lastSyncedUuid: ids.at(-2) });
+  expect((await Bun.file(mapPath).stat()).mode.toString(OCTAL).slice(-OWNER_ONLY.length)).toBe(OWNER_ONLY);
   expect(mended).toContain(FULL_SUMMARY);
   expect(again).toBe(mended);
   expect(await Bun.file(place.transcriptPath).text()).toBe(mended ?? "");
 });
 
-test("with no session map the store looks for the agy conversation of the session's own id", async () => {
+test("without a conversation, only damaged results trigger a write; missing and intact files need no backup", async () => {
   const place = await placeWithAgyCompaction();
-  await Bun.write(place.transcriptPath, DAMAGED);
-  const logged: string[] = [];
-  const store = createTranscriptStore(place.transcriptPath, {
-    roots: place.roots,
-    sessionsDir: `${place.root}/sessions`,
-    log: (line: string): number => logged.push(line),
-  });
-
-  const read = await store.readExisting();
-
-  expect(logged).toEqual([expect.stringContaining("1 empty failed tool results filled")]);
-  expect(read).not.toContain(FULL_SUMMARY);
-});
-
-test("without an agy conversation only the empty failed results are filled, as for a Codex transcript", async () => {
-  const place = await placeWithAgyCompaction();
-  await Bun.write(place.transcriptPath, DAMAGED);
-
-  const logged = await repairTranscriptFile({ ...place, agySessionId: undefined, now: NOW, uuid: uuids() });
-
-  expect(logged).toContain("1 empty failed tool results filled");
-  expect(logged).not.toContain("compacted");
-  const lines = await linesOf(place.transcriptPath);
-  expect(uuidsOf(lines)).toEqual(["a", "b", "c", "d", "e"]);
-  expect(resultContentOf(lineWithUuid(lines, "d"))).toBe("Tool failed");
-});
-
-test("a transcript that needs nothing is not written and no copy is made", async () => {
-  const place = await placeWithAgyCompaction();
+  expect(
+    await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() }),
+  ).toBeUndefined();
+  expect(await Bun.file(place.transcriptPath).exists()).toBe(false);
   await Bun.write(place.transcriptPath, `${[said("a", null, EARLY), said("b", "a", MIDWAY)].join("\n")}\n`);
   const before = await Bun.file(place.transcriptPath).stat();
 
@@ -187,55 +199,13 @@ test("a transcript that needs nothing is not written and no copy is made", async
   expect((await Bun.file(place.transcriptPath).stat()).ino).toBe(before.ino);
   const kept = (await Bun.$`ls -A ${place.root}`.text()).split("\n").filter((name) => name.length > 0);
   expect(kept).not.toContain("state");
-});
-
-test("a copy that cannot be written leaves the transcript as it was and says so in one line", async () => {
-  const place = await placeWithAgyCompaction();
-  await Bun.write(place.transcriptPath, DAMAGED);
-  await Bun.write(`${place.root}/state/transcript-backups`, "a file where the backup folder should be");
-
-  const logged = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
-
-  expect(logged).toStartWith("transcript repair skipped, the file is as it was:");
-  expect(logged).not.toContain("\n");
-  expect(await Bun.file(place.transcriptPath).text()).toBe(DAMAGED);
-});
-
-test("a missing transcript is nothing to do", async () => {
-  const place = await placeWithAgyCompaction();
-
-  expect(
-    await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() }),
-  ).toBeUndefined();
-});
-
-test("two repairs in the same millisecond create distinct backups and atomically update the session map", async () => {
-  const place = await placeWithAgyCompaction();
-  await Bun.write(place.transcriptPath, DAMAGED);
-  const first = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
-  await Bun.write(place.transcriptPath, DAMAGED);
-  const second = await repairTranscriptFile({ ...place, agySessionId: AGY_ID, now: NOW, uuid: uuids() });
-
-  expect(first).toContain("transcript claude-1: mended");
-  expect(second).toContain("transcript claude-1: mended");
-  expect(first).not.toBe(second);
-  const backups = (await Bun.$`ls -A ${place.roots.backupRoot}/-work`.text())
-    .trim()
-    .split("\n")
-    .filter((entry) => entry.length > 0);
-  expect(backups).toHaveLength(2);
 
   await Bun.write(place.transcriptPath, DAMAGED);
-  const sessionsDir = `${place.root}/sessions`;
-  const mapPath = `${sessionsDir}/acp-map-claude-1.json`;
-  await Bun.write(mapPath, JSON.stringify({ agySessionId: AGY_ID, lastSyncedUuid: "c" }));
-  const store = createTranscriptStore(place.transcriptPath, {
-    roots: place.roots,
-    sessionsDir,
-    log: (): void => undefined,
-  });
-  await store.readExisting();
-  expect((await Bun.file(mapPath).stat()).mode.toString(OCTAL).slice(-OWNER_ONLY.length)).toBe(OWNER_ONLY);
-  const updatedMap: unknown = await Bun.file(mapPath).json();
-  expect(updatedMap).toMatchObject({ agySessionId: AGY_ID, lastSyncedUuid: expect.any(String) });
+  const filled = await repairTranscriptFile({ ...place, agySessionId: undefined, now: NOW, uuid: uuids() });
+
+  expect(filled).toContain("1 empty failed tool results filled");
+  expect(filled).not.toContain("compacted");
+  const lines = await linesOf(place.transcriptPath);
+  expect(uuidsOf(lines)).toEqual(["a", "b", "c", "d", "e"]);
+  expect(resultContentOf(lineWithUuid(lines, "d"))).toBe("Tool failed");
 });

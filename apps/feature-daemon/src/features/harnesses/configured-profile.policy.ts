@@ -22,7 +22,7 @@ import { readTranscripts } from "./configured-transcript-layout.policy.ts";
 import defaults from "./default-profiles.json" with { type: "json" };
 import type { ExecutableRule, HarnessProfile, LaunchedCommand, TranscriptLayout } from "./harness.types.ts";
 import { workDirOfLaunch } from "./harness-launch.policy.ts";
-import { readPipeSections } from "./pipe-inbox.policy.ts";
+import { type PipeSection, readPipeSections } from "./pipe-inbox.policy.ts";
 import { PROFILE_KEYS } from "./profile-keys.policy.ts";
 import { profileWarnings } from "./profile-warnings.policy.ts";
 import { type SessionFlags, sessionsFromFlags } from "./session-flags.policy.ts";
@@ -30,19 +30,7 @@ import { readProfileNaming } from "./session-naming.policy.ts";
 
 type CoreProfile = Pick<
   HarnessProfile,
-  | "provider"
-  | "executable"
-  | "wakeText"
-  | "endpointEnvKey"
-  | "messageChannel"
-  | "messagePacing"
-  | "pipeTurn"
-  | "pipeUsage"
-  | "pipeInbox"
-  | "pipeModelSwitch"
-  | "pipeModelSwitches"
-  | "pipeHarnessMap"
-  | "bypassArgs"
+  "provider" | "executable" | "wakeText" | "endpointEnvKey" | "messageChannel" | "messagePacing" | PipeSection
 >;
 
 function readExecutable(raw: unknown): Result<ExecutableRule, string> {

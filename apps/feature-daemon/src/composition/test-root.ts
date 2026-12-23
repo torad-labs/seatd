@@ -1,4 +1,3 @@
-import { createHostServiceMemory } from "@seatd/host/host-service.memory";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createSimBackend, type SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
@@ -23,8 +22,8 @@ import type { DaemonConfig } from "./daemon-config.ts";
 import type { EndingRoot } from "./daemon-finish.ts";
 import { createDaemonRoot, type DaemonRoot, type DaemonRootParts, type RootExitCode } from "./daemon-root.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
-import { platformHost } from "./platform.ts";
 import { testHomeOf } from "./test-root-home.ts";
+import { type TestRootMachine, testRootHost } from "./test-root-host.ts";
 import { TEST_ROOT_REACH, testRootGroupCapCeilings, testRootSeatLimits } from "./test-root-limits.ts";
 import { rootStorageFor, type TestStorage } from "./test-root-storage.ts";
 
@@ -195,7 +194,7 @@ function partsFor(
   const scriptFor = options.scriptFor ?? greetingScript;
   const simLauncher = (): SeatLauncher => createSimBackend({ scriptFor, firstPid: FIRST_SIM_PID });
   return {
-    host: { ...platformHost(), service: createHostServiceMemory() },
+    host: testRootHost(options),
     clock,
     processObserver: options.processObserver,
     ...seatTerminalsPart(options, simLauncher),
@@ -248,7 +247,7 @@ export interface TestRoot extends EndingRoot {
   readRoleToken(role: string): Promise<string>;
 }
 
-export interface TestRootOptions extends Pick<DaemonConfig, "pasteConfirmWindowMs"> {
+export interface TestRootOptions extends TestRootMachine, Pick<DaemonConfig, "pasteConfirmWindowMs"> {
   readonly processObserver?: DaemonRootParts["processObserver"];
   readonly maxSeats?: number | undefined;
   /** Starting wall and monotonic time for a test; defaults to zero. */

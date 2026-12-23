@@ -94,8 +94,12 @@ async function deadSocketAt(path: string): Promise<void> {
 }
 
 describe("doctor with a daemon that answers and no holder", () => {
-  test("passes with the holder as a warning, as a daemon without one passed before", async () => {
+  test("the same dead holder socket changes from failure to warning when the daemon comes up", async () => {
     const root = await newRoot();
+    await deadSocketAt(`${root}/holder.sock`);
+    const offline = await doctorJson(root, {});
+    expect(offline.exitCode).toBe(DOCTOR_FAILED_EXIT);
+    expect(named(offline.checks, "holder")?.status).toBe("fail");
     const daemon = startDaemon({ ok: true, result: [] }, { root, capabilities: CAPABILITIES });
     try {
       const run = await doctorJson(root, Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]));
@@ -106,32 +110,6 @@ describe("doctor with a daemon that answers and no holder", () => {
     } finally {
       daemon.stop();
     }
-  });
-
-  test("a holder socket nothing listens on is not ok", async () => {
-    const root = await newRoot();
-    await deadSocketAt(`${root}/holder.sock`);
-    const daemon = startDaemon({ ok: true, result: [] }, { root, capabilities: CAPABILITIES });
-    try {
-      const run = await doctorJson(root, Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]));
-
-      expect(run.exitCode).toBe(0);
-      expect(named(run.checks, "holder")?.status).toBe("warn");
-    } finally {
-      daemon.stop();
-    }
-  });
-});
-
-describe("doctor with no daemon", () => {
-  test("a holder socket nothing listens on fails the holder check", async () => {
-    const root = await newRoot();
-    await deadSocketAt(`${root}/holder.sock`);
-
-    const run = await doctorJson(root, {});
-
-    expect(run.exitCode).toBe(DOCTOR_FAILED_EXIT);
-    expect(named(run.checks, "holder")?.status).toBe("fail");
   });
 });
 

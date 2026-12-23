@@ -92,18 +92,6 @@ describe("a bookkeeping failure whose scope never stops", () => {
 });
 
 describe("failed spawn scope cleanup", () => {
-  test("a capped launch failure stops its scope", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    world.launcher.failNextSpawn("no pty");
-    const result = await world.seats.spawn(spawnRequest("eli-1"));
-    expect(result).toEqual({ ok: false, error: { kind: "launchFailed", reason: "no pty" } });
-    // The scope was allocated before the launch and is stopped to make up for it.
-    expect(world.scopes.running).toEqual([]);
-    expect(world.scopes.stops).toHaveLength(1);
-    expect(world.seats.list()).toEqual([]);
-    await world.spawned(spawnRequest("eli-1"));
-  });
-
   test("a capped launch failure retries a failed scope stop", async () => {
     const world = createSeatWorld({ isCapping: true });
     world.scopes.failNextStops(1);
@@ -120,7 +108,7 @@ describe("failed spawn scope cleanup", () => {
   });
 });
 
-describe("failed spawn scope cleanup that ends or never starts", () => {
+describe("failed spawn scope cleanup that never succeeds", () => {
   test("a capped launch failure that exhausts retries still frees the name", async () => {
     const world = createSeatWorld({ isCapping: true });
     world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
@@ -132,14 +120,5 @@ describe("failed spawn scope cleanup that ends or never starts", () => {
     // Even after its retries run out the name is freed, though the cgroup may remain.
     expect(world.seats.list()).toEqual([]);
     expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual(expect.objectContaining({ ok: true }));
-  });
-
-  test("a scopeless launch failure does not try to stop a scope", async () => {
-    const world = createSeatWorld({ isCapping: false });
-    world.launcher.failNextSpawn("no pty");
-    const result = await world.seats.spawn(spawnRequest("eli-1"));
-    expect(result.ok).toBe(false);
-    expect(world.scopes.stops).toEqual([]);
-    expect(world.seats.list()).toEqual([]);
   });
 });

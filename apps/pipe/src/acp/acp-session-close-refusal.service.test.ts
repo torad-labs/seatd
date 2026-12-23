@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -13,7 +14,6 @@ import {
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpConnection, JsonRecord } from "./acp.types.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Desktop asks for an effort, the `agy` asked for it ends before it answers, the `agy` started in its place refuses
@@ -100,7 +100,7 @@ async function refusedWhileTakenIn(): Promise<Scene> {
   const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: ending, wakeupWatch: watch.port });
   const stdin = createLineStream();
   const clock = manualPipeTimer();
-  const running = runAcpSession(startingInTurn(harness, [ending, refusing], clock), stdin.iterable);
+  const running = runAgyDesktop(startingInTurn(harness, [ending, refusing], clock), stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   const release = watch.holdLooks();
@@ -172,7 +172,7 @@ test("an effort line sent again under its id, still unanswered at the close, is 
   const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: ending, wakeupWatch: watch.port });
   const stdin = createLineStream();
   const clock = manualPipeTimer();
-  const running = runAcpSession(startingInTurn(harness, [ending, refusing], clock), stdin.iterable);
+  const running = runAgyDesktop(startingInTurn(harness, [ending, refusing], clock), stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   const release = watch.holdLooks();

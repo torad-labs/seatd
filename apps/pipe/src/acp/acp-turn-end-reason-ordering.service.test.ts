@@ -59,6 +59,27 @@ test("Stop during a held final poll preserves pre-Stop ACP text and suppresses p
   expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
 });
 
+test("a question agy asks during a held final poll shows that what it says next is new, though the reply's end is owed and begins the same", async () => {
+  const world = await startHeldPollReply("");
+  emitPlannerReply(world.wakeup, "Suite started.");
+  await world.wakeup.pollStarted;
+
+  const toolCall = { toolCallId: "ask-1", title: "run_command", kind: "execute" };
+  const options = [{ optionId: "allow", kind: "allow_once", name: "Allow" }];
+  const method = "session/request_permission";
+  world.agy.emit({ jsonrpc: "2.0", id: 41, method, params: { toolCall, options } });
+  emitText(world.agy, "Suite ");
+  world.firstPrompt.resolve(END_TURN);
+  await waitQuiet(world.harness, world.agy);
+
+  world.wakeup.releasePoll();
+  await waitUntil(() => assistantTexts(world.harness.emitted).length === 2, "the new words drawn");
+  world.stdin.end();
+  await world.running;
+
+  expect(assistantTexts(world.harness.emitted)).toEqual(["Suite started.", "Suite "]);
+});
+
 test("Stop during a held final poll preserves pre-Stop text even while cancellingPrompt stays active past release", async () => {
   const world = await startHeldPollReply();
   emitPlannerReply(world.wakeup, "Suite started.");

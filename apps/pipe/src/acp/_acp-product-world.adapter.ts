@@ -1,10 +1,10 @@
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { BRAIN_VARIABLE, CONTROL_VARIABLE, FAKE_AGY_PROGRAM } from "./_acp-fake-agy.adapter.ts";
 import type { FakeAgyCue } from "./_acp-fake-agy-wire.adapter.ts";
 import { isPidAlive, ownGroup } from "./_acp-job-probe.adapter.ts";
 import { type End, own, ownFolder } from "./_acp-owned-processes.ts";
-import { packagedPipe, REPOSITORY } from "./_acp-product-build.adapter.ts";
+import { type LaunchOptions, launchOf } from "./_acp-product-argv.ts";
+import { packagedPipe } from "./_acp-product-build.adapter.ts";
 import {
   endReading,
   type FrameWait,
@@ -32,10 +32,8 @@ import { isJsonRecord } from "./acp-json.policy.ts";
  * `agy` starts lead groups of their own and run only while the tree's lease file exists.
  */
 
-const HARNESS_MAP = `${REPOSITORY}fixtures/splice-harness-map/desktop-harnesses.v1.json`;
 /** System tools only: the stand-in `agy` and `claude` come first, and nothing of the person's own PATH follows. */
 const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-const GEMINI_MODEL = "claude-antigravity--gem-4-neon";
 const ANNOUNCED = new Bun.Glob("agy-*.json");
 const TICK_MS = 25;
 
@@ -75,13 +73,9 @@ interface ProductWorld {
   killLauncher(): void;
 }
 
-interface WorldOptions {
-  /** Desktop's arguments after the ones every session has; `--resume` or `--session-id` among them. */
-  readonly sessionArgs?: readonly string[];
+interface WorldOptions extends LaunchOptions {
   /** A tree an earlier world of the same test left, to start a second launcher in (a restart). */
   readonly root?: string;
-  /** The launcher is asked for its events (`--events`), as one an observer watches is: it then holds its program's output. */
-  readonly isObserved?: boolean;
 }
 
 function fakeAgyScript(root: string): string {
@@ -126,45 +120,6 @@ function envOf(root: string): Record<string, string> {
     ["CLAUDE_CODE_ENTRYPOINT", "claude-desktop"],
     ["PATH", `${root}/bin:${SYSTEM_PATH}`],
   ]);
-}
-
-/**
- * The folder an observed launcher is to make for its events: new, in the tree, and named by the tree's real path,
- * since the launcher takes no folder that a link leads to.
- */
-async function eventsDirOf(root: string, options: WorldOptions): Promise<string | undefined> {
-  if (options.isObserved !== true) {
-    return undefined;
-  }
-  return `${(await realPathOf(root)) ?? root}/events`;
-}
-
-/** The launcher's command line as Desktop writes it for a Gemini session, its own options first. */
-function desktopArgv(
-  pipe: string,
-  root: string,
-  given: { readonly sessionArgs: readonly string[]; readonly eventsDir: string | undefined },
-): string[] {
-  const { sessionArgs } = given;
-  const claudeArgs = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"];
-  const permissionArgs = ["--permission-prompt-tool", "stdio", "--permission-mode", "default"];
-  let observed: string[] = [];
-  if (given.eventsDir !== undefined) {
-    observed = ["--events", given.eventsDir];
-  }
-  return [
-    pipe,
-    ...observed,
-    "--harness-map",
-    HARNESS_MAP,
-    "--",
-    `${root}/bin/claude`,
-    ...claudeArgs,
-    ...permissionArgs,
-    "--model",
-    GEMINI_MODEL,
-    ...sessionArgs,
-  ];
 }
 
 async function cueOf(port: number, cue: FakeAgyCue): Promise<JsonRecord> {
@@ -260,9 +215,8 @@ async function openWorld(ends: End[], options: WorldOptions = {}): Promise<Produ
     ends.push(ownFolder(root));
     await layTree(root);
   }
-  const sessionArgs = options.sessionArgs ?? ["--session-id", crypto.randomUUID()];
-  const eventsDir = await eventsDirOf(root, options);
-  const child = startLauncher(ends, desktopArgv(pipe, root, { sessionArgs, eventsDir }), root);
+  const { argv, eventsDir } = await launchOf(pipe, root, options);
+  const child = startLauncher(ends, argv, root);
   const reading = newReading();
   const read = Promise.all([
     readLines(child.stdout, (line: string): void => takeLine(reading, line)),

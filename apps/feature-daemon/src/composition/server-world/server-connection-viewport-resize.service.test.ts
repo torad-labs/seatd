@@ -22,31 +22,21 @@ import {
 } from "./_connection-world.ts";
 
 describe("a viewport resize", () => {
-  test("a larger viewport grows the canonical grid and the PTY, and repaints after the ack", async () => {
+  test("grows and shrinks both grids, each time acknowledging before repaint", async () => {
     const world = await startedWorld();
     const { seat, process } = await liveSeat(world, "agent-1");
     const { peer } = await viewportPeer(world, seat);
     peer.verb("resize", { seat, viewport: true, cols: 100, rows: 30 });
     await untilUnread(peer, 2);
     await settled();
-    const messages = peer.messages();
-    expect(messages).toHaveLength(2);
-    const ack = leadingResponse(messages, "the resize ack");
-    expect(resizeAckOf(ack)).toEqual({ isViewport: true, cols: 100, rows: 30 });
-    expect(onlyEvent(messages, 1).kind).toBe("output");
+    const grown = peer.messages();
+    expect(grown).toHaveLength(2);
+    const growAck = leadingResponse(grown, "the resize ack");
+    expect(resizeAckOf(growAck)).toEqual({ isViewport: true, cols: 100, rows: 30 });
+    expect(onlyEvent(grown, 1).kind).toBe("output");
     expect(canonicalOf(world, seat)).toEqual({ cols: 100, rows: 30 });
     expect(process.size).toEqual({ cols: 100, rows: 30 });
-    await world.server.close();
-  });
 
-  test("a smaller interactive window shrinks both the canonical grid and PTY", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1");
-    const { peer } = await viewportPeer(world, seat);
-    peer.verb("resize", { seat, viewport: true, cols: 100, rows: 30 });
-    await untilUnread(peer, 2);
-    await settled();
-    peer.messages();
     peer.verb("resize", { seat, viewport: true, cols: 40, rows: 10 });
     await untilUnread(peer, 2);
     await settled();
@@ -104,7 +94,7 @@ describe("a viewport resize for another seat, and a PTY that refuses it", () => 
   });
 });
 
-test("a refused smaller window preserves the whole prior screen, not just its dimensions", async () => {
+test("refused shrink and grow requests preserve the entire screen and leave the connection usable", async () => {
   const world = await startedWorld();
   try {
     const { seat, process } = await liveSeat(world, "agent-1");
@@ -118,12 +108,21 @@ test("a refused smaller window preserves the whole prior screen, not just its di
     expect(world.features.screens.readFrame(seat)).toEqual(before);
     expect(canonicalOf(world, seat)).toEqual(DEFAULT_GRID);
     expect(process.size).toEqual(DEFAULT_GRID);
+
+    // A rejected grow cannot commit dimensions or lose screen contents either.
+    peer.verb("resize", { seat, viewport: true, cols: 100, rows: 30 });
+    await untilUnread(peer, 1);
+    expect(errorOf(onlyResponse(peer.messages())).error).toBe("SPAWN_FAILED");
+    expect(canonicalOf(world, seat)).toEqual(DEFAULT_GRID);
+    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
+    expect(world.features.screens.readFrame(seat)).toEqual(before);
+    expect(process.size).toEqual(DEFAULT_GRID);
   } finally {
     await world.server.close();
   }
 });
 
-describe("a viewport resize whose repaint or PTY call throws", () => {
+describe("a viewport resize whose repaint throws", () => {
   test("a repaint that throws answers the resize itself, once, and nothing retargets", async () => {
     const world = await startedWorld();
     const { seat, process } = await liveSeat(world, "agent-1");
@@ -164,19 +163,6 @@ describe("a viewport resize whose repaint or PTY call throws", () => {
     );
     expect(atNewCrop.ok && outputChunk(onlyEvent(messages, 1)) === atNewCrop.value.bytes).toBe(true);
     expect(atNewCrop.ok && atOldCrop.ok && atNewCrop.value.bytes !== atOldCrop.value.bytes).toBe(true);
-    await world.server.close();
-  });
-
-  test("a thrown PTY resize leaves the model grid where it was and answers SPAWN_FAILED", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1");
-    world.features.launcher.breakResizes(process.pid);
-    const peer = await hostPeer(world);
-    peer.verb("resize", { seat, viewport: true, cols: 100, rows: 30 });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("SPAWN_FAILED");
-    expect(canonicalOf(world, seat)).toEqual(DEFAULT_GRID);
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
     await world.server.close();
   });
 });

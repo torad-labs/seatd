@@ -16,31 +16,30 @@ test("reads absolute and home-relative translators, ignoring unknown keys and el
   expect(readPipeModelSwitch(homeSwitch)).toEqual({ ok: true, value: homeSwitch });
 });
 
-test.each([
-  [
-    { ...SWITCH, translator: "splice/gemini/claude" },
-    "pipeModelSwitch.translator must be an absolute or ~/ path",
-  ],
-  [{ ...SWITCH, translator: "claude" }, "pipeModelSwitch.translator must be an absolute or ~/ path"],
-  [
-    { ...SWITCH, translator: "~/../bin/claude" },
-    "pipeModelSwitch.translator must be an absolute or ~/ path with no '..' segment",
-  ],
-  [
-    { ...SWITCH, standInFlag: "stands-in-for" },
-    "pipeModelSwitch.standInFlag must be a long flag, such as '--stands-in-for'",
-  ],
-  [
-    { ...SWITCH, standInFlag: "--stands-in-for=true" },
-    "pipeModelSwitch.standInFlag must be a long flag, such as '--stands-in-for'",
-  ],
-  [{ ...SWITCH, prefix: "" }, "pipeModelSwitch.prefix must be a non-empty string with no control characters"],
-  [
-    { ...SWITCH, translatorArgs: [""] },
-    "pipeModelSwitch.translatorArgs[0] must be a non-empty string with no control characters",
-  ],
-] as const)("rejects an invalid profile switch with its original diagnostic: %j", (raw, error) => {
-  expect(readPipeModelSwitch(raw)).toEqual({ ok: false, error });
+test("profile translators must be rooted without parent segments", () => {
+  const relative = { ok: false, error: "pipeModelSwitch.translator must be an absolute or ~/ path" } as const;
+  expect(readPipeModelSwitch({ ...SWITCH, translator: "splice/gemini/claude" })).toEqual(relative);
+  expect(readPipeModelSwitch({ ...SWITCH, translator: "claude" })).toEqual(relative);
+  expect(readPipeModelSwitch({ ...SWITCH, translator: "~/../bin/claude" })).toEqual({
+    ok: false,
+    error: "pipeModelSwitch.translator must be an absolute or ~/ path with no '..' segment",
+  });
+});
+
+test("a stand-in flag must be a long option without a value", () => {
+  const invalid = {
+    ok: false,
+    error: "pipeModelSwitch.standInFlag must be a long flag, such as '--stands-in-for'",
+  } as const;
+  expect(readPipeModelSwitch({ ...SWITCH, standInFlag: "stands-in-for" })).toEqual(invalid);
+  expect(readPipeModelSwitch({ ...SWITCH, standInFlag: "--stands-in-for=true" })).toEqual(invalid);
+});
+
+test("a bad translator argument identifies its own index", () => {
+  expect(readPipeModelSwitch({ ...SWITCH, translatorArgs: ["--acp", ""] })).toEqual({
+    ok: false,
+    error: "pipeModelSwitch.translatorArgs[1] must be a non-empty string with no control characters",
+  });
 });
 
 test("a profile list cannot be empty or keep a good entry when another entry is invalid", () => {

@@ -17,7 +17,7 @@ const ASKED_TASKS = 64;
 const DEFAULT_MEMORY_CAPS: readonly string[] = ["memoryHigh", "memoryMax", "memorySwapMax"];
 
 describe("a host whose containment holds no cap", () => {
-  test("refuses a spawn that asks a cap of its own seat, naming every such cap, before anything is minted", async () => {
+  test("refuses explicit caps before launch but omits defaults on retry, with just one warning", async () => {
     const world = createSeatWorld({ isCapping: true, capabilities: SESSION_CAPABILITIES });
     const refused = await world.seats.spawn(
       spawnRequest("eli-1", { limits: { memoryMax: ASKED_MEMORY_MAX, tasksMax: ASKED_TASKS } }),
@@ -29,19 +29,12 @@ describe("a host whose containment holds no cap", () => {
     expect(world.seats.isNameHeld(seatNamed("eli-1"))).toBe(false);
     expect(world.launcher.processes).toHaveLength(0);
     expect(world.scopes.running).toEqual([]);
-  });
 
-  test("starts a seat that asks no cap of its own, in a scope prepared without the daemon's caps", async () => {
-    const world = createSeatWorld({ isCapping: true, capabilities: SESSION_CAPABILITIES });
     await world.spawned(spawnRequest("eli-1"));
     expect(world.scopes.running).toHaveLength(1);
     expect(world.scopes.limitsPrepared).toEqual([{}]);
-  });
-
-  test("says once at start which of the daemon's caps it leaves out", async () => {
-    const world = createSeatWorld({ isCapping: true, capabilities: SESSION_CAPABILITIES });
-    await world.spawned(spawnRequest("eli-1"));
     await world.spawned(spawnRequest("eli-2"));
+    expect(world.scopes.limitsPrepared).toEqual([{}, {}]);
     const notices = world.logger.lines().filter((line) => line.message.includes("cannot hold these caps"));
     expect(notices).toEqual([
       { level: "warn", message: expect.any(String), fields: { caps: DEFAULT_MEMORY_CAPS } },

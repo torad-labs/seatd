@@ -159,6 +159,7 @@ function serverFeaturesOf(
     ),
     daemon: deps.daemon,
     clock: base.clock,
+    machine: base.host.machine,
     firstLaunchBypass: bypassFor(deps),
     harnessProfiles: deps.harnessProfiles,
     extensionVerbs: deps.extensionVerbs,

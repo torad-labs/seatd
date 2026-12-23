@@ -63,10 +63,16 @@ function capTests(makeWorld: () => GroupWorld): void {
 }
 
 function readTests(makeWorld: () => GroupWorld): void {
-  test("a read lists the scopes started in the group and in a group nested in it, and sums their use", () =>
+  test("a group keeps its identity as it starts and accounts for nested scopes but not siblings", () =>
     inWorld(makeWorld, async (world: GroupWorld) => {
       const outer = world.group();
       const inner = world.group(outer);
+      const sibling = world.group();
+      const name = world.groups.nameOf(outer);
+      expect(name).not.toBe(world.groups.nameOf(sibling));
+      expect(name).not.toBe(world.groups.nameOf(inner));
+      const unused = { isActive: false, memoryBytes: 0, tasks: 0, scopes: [] };
+      expect(readingOf(await world.groups.read(outer))).toMatchObject(unused);
       const outerScope = await world.place(outer);
       const innerScope = await world.place(inner);
       const reading = readingOf(await world.groups.read(outer));
@@ -78,25 +84,9 @@ function readTests(makeWorld: () => GroupWorld): void {
         ].sort((left, right) => left.scope.localeCompare(right.scope)),
       );
       expect(reading.tasks).toBeGreaterThanOrEqual(2);
-    }));
-
-  test("a group with nothing ever run in it reads inactive, using nothing and holding no scope", () =>
-    inWorld(makeWorld, async (world: GroupWorld) => {
-      const reading = readingOf(await world.groups.read(world.group()));
-      expect([reading.isActive, reading.memoryBytes, reading.tasks, reading.scopes]).toEqual([
-        false,
-        0,
-        0,
-        [],
-      ]);
-    }));
-
-  test("names a group's containment the same at every ask, and two groups apart", () =>
-    inWorld(makeWorld, (world: GroupWorld): Promise<void> => {
-      const [first, second] = [world.group(), world.group()];
-      expect(world.groups.nameOf(first)).toBe(world.groups.nameOf(first));
-      expect(world.groups.nameOf(first)).not.toBe(world.groups.nameOf(second));
-      return Promise.resolve();
+      expect(world.groups.nameOf(outer)).toBe(name);
+      expect(readingOf(await world.groups.read(inner)).scopes).toEqual([{ scope: innerScope, group: inner }]);
+      expect(readingOf(await world.groups.read(sibling))).toMatchObject(unused);
     }));
 }
 

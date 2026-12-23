@@ -1,3 +1,4 @@
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -11,7 +12,6 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 const SERVER = "ccd_session";
 const INPUT = { cwd: "/elsewhere", initiation: "user_asked", prompt: "Prepare the isolated checkout." };
@@ -110,7 +110,7 @@ async function openWorld(
   const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
   const { emitted } = harness;
   const stdin = createLineStream();
-  const running = runAcpSession(
+  const running = runAgyDesktop(
     {
       ...harness.deps,
       canSteerTurns: true,

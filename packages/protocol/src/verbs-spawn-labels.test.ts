@@ -1,14 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { type Args, accepts, type Row, refusal, runRows } from "./_verb-argument-rows.ts";
+import { type Args, accepts, refusal } from "./_verb-argument-rows.ts";
 import { VERB_TABLE } from "./verbs.ts";
 
 /** The limits a spawn's `labels` are held to, written out so this test pins them. */
 const MAX_LABELS = 32;
+const KEY_CHARACTER = /^[a-zA-Z0-9._:/-]$/u;
 const ONE_LABEL_TOO_MANY = 33;
 const MAX_LABEL_KEY_LENGTH = 64;
-const ONE_PAST_MAX_LABEL_KEY_LENGTH = 65;
 const MAX_LABEL_VALUE_LENGTH = 1024;
-const ONE_PAST_MAX_LABEL_VALUE_LENGTH = 1025;
 
 const bareSpawn = {
   seat: "builder-a",
@@ -33,202 +32,119 @@ function keyRefusal(key: string): unknown {
   );
 }
 
-const labelRows: readonly Row[] = [
-  {
-    name: "literal argv carries a relative executable, multiline brief and shell punctuation unchanged",
-    args: {
-      seat: "builder-a",
-      argv: ["./script.sh", "first\nsecond; > < & ` $(cat brief.md)", '{"settings":"a>b"}'],
-    },
-    expected: accepts({
-      ...bareSpawn,
-      provider: "./script.sh",
-      extraArgs: ["first\nsecond; > < & ` $(cat brief.md)", '{"settings":"a>b"}'],
-    }),
-  },
-  {
-    name: "argv needs an executable",
-    args: { seat: "builder-a", argv: [] },
-    expected: refusal("argv must contain an executable"),
-  },
+const spawn: typeof VERB_TABLE.spawn.parseArguments = VERB_TABLE.spawn.parseArguments;
+const parse = (fields: NonNullable<Args>): unknown => spawn(spawnWith(fields));
 
-  {
-    name: "labels as sent are carried through, opaque",
-    args: spawnWith({ labels: { run: "nightly-12", arm: "b", "team/grader:v2": "x" } }),
-    expected: accepts({ ...bareSpawn, labels: { run: "nightly-12", arm: "b", "team/grader:v2": "x" } }),
-  },
-  {
-    name: "null labels read as absent",
-    args: spawnWith({ labels: null }),
-    expected: accepts(bareSpawn),
-  },
-  {
-    name: "labels that are a string are refused",
-    args: spawnWith({ labels: "run=1" }),
-    expected: refusal("labels must be an object"),
-  },
-  {
-    name: "labels that are an array are refused",
-    args: spawnWith({ labels: ["run"] }),
-    expected: refusal("labels must be an object"),
-  },
-  {
-    name: "32 labels are accepted",
-    args: spawnWith({ labels: manyLabels(MAX_LABELS) }),
-    expected: accepts({ ...bareSpawn, labels: manyLabels(MAX_LABELS) }),
-  },
-  {
-    name: "33 labels are refused",
-    args: spawnWith({ labels: manyLabels(ONE_LABEL_TOO_MANY) }),
-    expected: refusal("labels holds 33 entries, more than 32"),
-  },
-  {
-    name: "a label key with a space is refused, named",
-    args: spawnWith({ labels: { "a b": "x" } }),
-    expected: keyRefusal("a b"),
-  },
-  {
-    name: "an empty label key is refused",
-    args: spawnWith({ labels: { "": "x" } }),
-    expected: keyRefusal(""),
-  },
-  {
-    name: "a 64-character label key is accepted",
-    args: spawnWith({ labels: { ["k".repeat(MAX_LABEL_KEY_LENGTH)]: "x" } }),
-    expected: accepts({ ...bareSpawn, labels: { ["k".repeat(MAX_LABEL_KEY_LENGTH)]: "x" } }),
-  },
-  {
-    name: "a 65-character label key is refused",
-    args: spawnWith({ labels: { ["k".repeat(ONE_PAST_MAX_LABEL_KEY_LENGTH)]: "x" } }),
-    expected: keyRefusal("k".repeat(ONE_PAST_MAX_LABEL_KEY_LENGTH)),
-  },
-  {
-    name: "a label value that is not a string is refused, named",
-    args: spawnWith({ labels: { seed: 7 } }),
-    expected: refusal("label seed must be a string of 1 to 1024 characters"),
-  },
-  {
-    name: "an empty label value is refused",
-    args: spawnWith({ labels: { run: "" } }),
-    expected: refusal("label run must be a string of 1 to 1024 characters"),
-  },
-  {
-    name: "a label value of 1025 characters is refused",
-    args: spawnWith({ labels: { run: "x".repeat(ONE_PAST_MAX_LABEL_VALUE_LENGTH) } }),
-    expected: refusal("label run must be a string of 1 to 1024 characters"),
-  },
-  {
-    name: "a label value of 1024 characters outside the BMP is accepted, counted in characters",
-    args: spawnWith({ labels: { run: "😀".repeat(MAX_LABEL_VALUE_LENGTH) } }),
-    expected: accepts({ ...bareSpawn, labels: { run: "😀".repeat(MAX_LABEL_VALUE_LENGTH) } }),
-  },
-  {
-    name: "labels.episodeLabel alone is the episode label",
-    args: spawnWith({ labels: { episodeLabel: "ep-1" } }),
-    expected: accepts({ ...bareSpawn, episodeLabel: "ep-1", labels: { episodeLabel: "ep-1" } }),
-  },
-  {
-    name: "episodeLabel and labels.episodeLabel may both be sent when they agree",
-    args: spawnWith({ episodeLabel: "ep-1", labels: { episodeLabel: "ep-1" } }),
-    expected: accepts({ ...bareSpawn, episodeLabel: "ep-1", labels: { episodeLabel: "ep-1" } }),
-  },
-  {
-    name: "episodeLabel and labels.episodeLabel that disagree are refused",
-    args: spawnWith({ episodeLabel: "ep-1", labels: { episodeLabel: "ep-2" } }),
-    expected: refusal("labels.episodeLabel disagrees with episodeLabel"),
-  },
-  {
-    name: "labels.episodeLabel satisfies the lineage's need for an episode label",
-    args: spawnWith({ labels: { episodeLabel: "ep-1" }, policyLineage: { seed: "7" } }),
-    expected: accepts({
-      ...bareSpawn,
-      episodeLabel: "ep-1",
-      labels: { episodeLabel: "ep-1", "policyLineage.seed": "7" },
-    }),
-  },
-  {
-    name: "a lineage field and its label that disagree are refused",
-    args: spawnWith({
-      episodeLabel: "ep-1",
-      labels: { "policyLineage.seed": "8" },
-      policyLineage: { seed: "7" },
-    }),
-    expected: refusal("labels.policyLineage.seed disagrees with policyLineage.seed"),
-  },
-  {
-    name: "a policyLineage.modelId sent only in labels is a label like any other and sets no model",
-    args: spawnWith({ labels: { "policyLineage.modelId": "claude-x" } }),
-    expected: accepts({ ...bareSpawn, labels: { "policyLineage.modelId": "claude-x" } }),
-  },
-  {
-    name: "the bound counts labels as sent, so 32 labels and a whole protocol 1 lineage merge to 39",
-    args: spawnWith({
-      episodeLabel: "ep-1",
-      labels: manyLabels(MAX_LABELS),
-      policyLineage: {
-        modelId: "opus",
-        baseSha: "abc",
-        gateHash: "def",
-        rulesHash: "ghi",
-        seatdHash: "jkl",
-        seed: "7",
-      },
-    }),
-    expected: accepts({
-      ...bareSpawn,
-      episodeLabel: "ep-1",
-      model: "opus",
-      labels: {
-        ...manyLabels(MAX_LABELS),
-        episodeLabel: "ep-1",
-        "policyLineage.modelId": "opus",
-        "policyLineage.baseSha": "abc",
-        "policyLineage.gateHash": "def",
-        "policyLineage.rulesHash": "ghi",
-        "policyLineage.seatdHash": "jkl",
-        "policyLineage.seed": "7",
-      },
-    }),
-  },
-  {
-    name: "labels are read before the lineage, so a frame wrong in both reports the labels",
-    args: spawnWith({ labels: "run=1", policyLineage: { seed: "7" } }),
-    expected: refusal("labels must be an object"),
-  },
-];
+test("literal argv needs an executable and passes even multiline or shell-like arguments verbatim", () => {
+  const seat = "builder-a";
+  const extraArgs = ["first\nsecond; > < & ` $(cat brief.md)", '{"settings":"a>b"}'];
+  expect<unknown>(spawn({ seat, argv: [] })).toEqual(refusal("argv must contain an executable"));
+  expect<unknown>(spawn({ seat, argv: ["./script.sh", ...extraArgs] })).toEqual(
+    accepts({ ...bareSpawn, provider: "./script.sh", extraArgs }),
+  );
+});
 
-// A new episode's label holds no lone surrogate, which the daemon's store would read back as three U+FFFD.
-const loneSurrogateRows: readonly Row[] = [
-  {
-    name: "a top-level episodeLabel holding a lone surrogate is refused, placed rather than echoed",
-    args: spawnWith({ episodeLabel: "ep-\ud800" }),
-    expected: refusal("episodeLabel holds a lone UTF-16 surrogate at index 3"),
-  },
-  {
-    name: "a top-level episodeLabel holding a surrogate pair is accepted",
-    args: spawnWith({ episodeLabel: "ep-🪑" }),
-    expected: accepts({ ...bareSpawn, episodeLabel: "ep-🪑", labels: { episodeLabel: "ep-🪑" } }),
-  },
-  {
-    name: "labels.episodeLabel holding a lone surrogate is refused",
-    args: spawnWith({ labels: { episodeLabel: "ep-\ud800" } }),
-    expected: refusal("label episodeLabel holds a lone UTF-16 surrogate at index 3"),
-  },
-  {
-    name: "any other label value holding a lone surrogate is refused, named",
-    args: spawnWith({ labels: { run: "\udc00x" } }),
-    expected: refusal("label run holds a lone UTF-16 surrogate at index 0"),
-  },
-  {
-    name: "the top-level episodeLabel is read before labels, so a frame wrong in both reports it",
-    args: spawnWith({ episodeLabel: "\ud800", labels: { run: "\ud800" } }),
-    expected: refusal("episodeLabel holds a lone UTF-16 surrogate at index 0"),
-  },
-];
+test("labels must be an object before a lineage can use them", () => {
+  const invalid = refusal("labels must be an object");
+  expect(parse({ labels: ["run"] })).toEqual(invalid);
+  expect(parse({ labels: "run=1", policyLineage: { seed: "7" } })).toEqual(invalid);
+});
+
+test("only the episode label bridges the two formats; other labels do not configure a launch", () => {
+  const episodeLabel = "ep-1";
+  const labels = {
+    run: "nightly-12",
+    arm: "b",
+    "team/grader:v2": "x",
+    "policyLineage.modelId": "claude-x",
+    episodeLabel,
+  };
+  expect(parse({ labels, policyLineage: { seed: "7" } })).toEqual(
+    accepts({ ...bareSpawn, episodeLabel, labels: { ...labels, "policyLineage.seed": "7" } }),
+  );
+  expect(parse({ episodeLabel, labels })).toEqual(accepts({ ...bareSpawn, episodeLabel, labels }));
+  expect(parse({ episodeLabel: "ep-2", labels })).toEqual(
+    refusal("labels.episodeLabel disagrees with episodeLabel"),
+  );
+});
+
+test("the label budget is checked before expanding lineage, whose fields must agree with any supplied label", () => {
+  const episodeLabel = "ep-1";
+  const policyLineage = {
+    modelId: "opus",
+    baseSha: "abc",
+    gateHash: "def",
+    rulesHash: "ghi",
+    seatdHash: "jkl",
+    seed: "7",
+  };
+  const labels = manyLabels(MAX_LABELS);
+  const expanded = Object.fromEntries(
+    Object.entries(policyLineage).map(([key, value]) => [`policyLineage.${key}`, value]),
+  );
+  const expected = accepts({
+    ...bareSpawn,
+    episodeLabel,
+    model: "opus",
+    labels: { ...labels, episodeLabel, ...expanded },
+  });
+  expect(parse({ episodeLabel, labels, policyLineage })).toEqual(expected);
+  expect(parse({ episodeLabel, labels: manyLabels(ONE_LABEL_TOO_MANY), policyLineage })).toEqual(
+    refusal("labels holds 33 entries, more than 32"),
+  );
+  for (const key of Object.keys(expanded)) {
+    expect(parse({ episodeLabel, policyLineage, labels: { [key]: "conflict" } })).toEqual(
+      refusal(`labels.${key} disagrees with ${key}`),
+    );
+  }
+});
+
+test("a new episode rejects either unpaired surrogate at its UTF-16 offset before looking at labels", () => {
+  const episodeLabel = "ep-🪑";
+  expect(parse({ episodeLabel })).toEqual(accepts({ ...bareSpawn, episodeLabel, labels: { episodeLabel } }));
+  for (const orphan of ["\ud800", "\udc00"]) {
+    const reason = "holds a lone UTF-16 surrogate at index 5";
+    const invalid = episodeLabel + orphan;
+    expect(parse({ episodeLabel: invalid, labels: { run: orphan } })).toEqual(
+      refusal(`episodeLabel ${reason}`),
+    );
+    expect(parse({ labels: { episodeLabel: invalid } })).toEqual(refusal(`label episodeLabel ${reason}`));
+    expect(parse({ labels: { run: `${orphan}x` } })).toEqual(
+      refusal("label run holds a lone UTF-16 surrogate at index 0"),
+    );
+  }
+});
 
 describe("spawn labels", () => {
-  runRows(VERB_TABLE.spawn.parseArguments, labelRows);
-  runRows(VERB_TABLE.spawn.parseArguments, loneSurrogateRows);
+  test("a label key accepts exactly the documented ASCII alphabet, from one to 64 characters", () => {
+    const read = VERB_TABLE.spawn.parseArguments;
+    const key = "k".repeat(MAX_LABEL_KEY_LENGTH);
+    const labels = { [key]: "x" };
+    expect<unknown>(read(spawnWith({ labels }))).toEqual(accepts({ ...bareSpawn, labels }));
+    const tooLong = `${key}k`;
+    expect<unknown>(read(spawnWith({ labels: { [tooLong]: "x" } }))).toEqual(keyRefusal(tooLong));
+    expect<unknown>(read(spawnWith({ labels: { "": "x" } }))).toEqual(keyRefusal(""));
+    const asciiSize = 128;
+    for (let code = 0; code < asciiSize; code += 1) {
+      const character = String.fromCharCode(code);
+      const single = { [character]: "x" };
+      let expected = keyRefusal(character);
+      if (KEY_CHARACTER.test(character)) {
+        expected = accepts({ ...bareSpawn, labels: single });
+      }
+      expect<unknown>(read(spawnWith({ labels: single })), String(code)).toEqual(expected);
+    }
+  });
+
+  test("label values are non-empty strings bounded in code points, not UTF-16 units", () => {
+    const read = VERB_TABLE.spawn.parseArguments;
+    const run = "😀".repeat(MAX_LABEL_VALUE_LENGTH);
+    expect<unknown>(read(spawnWith({ labels: { run } }))).toEqual(accepts({ ...bareSpawn, labels: { run } }));
+    const invalid = refusal("label run must be a string of 1 to 1024 characters");
+    expect<unknown>(read(spawnWith({ labels: { run: `${run}a` } }))).toEqual(invalid);
+    expect<unknown>(read(spawnWith({ labels: { run: "" } }))).toEqual(invalid);
+    expect<unknown>(read(spawnWith({ labels: { run: false } }))).toEqual(invalid);
+  });
 
   test("a kill naming a label that holds a lone surrogate still parses, since a kill makes no episode", () => {
     expect<unknown>(VERB_TABLE.kill.parseArguments({ seat: "builder-a", episodeLabel: "ep-\ud800" })).toEqual(

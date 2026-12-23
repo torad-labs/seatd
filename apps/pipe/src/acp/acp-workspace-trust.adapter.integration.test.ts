@@ -18,27 +18,34 @@ async function trustProject(home: string, project: string, isTrusted = true): Pr
   );
 }
 
-test("a symlink inside a trusted folder pointing to an untrusted folder never inherits parent trust", async () => {
+test("trust is not inherited through either a real non-git subfolder or a symlink to another workspace", async () => {
   const home = `${ROOT}/symlink-trust`;
   const trusted = `${home}/trusted`;
+  const extracted = `${trusted}/untrusted-archive`;
   const evil = `${home}/evil-outside/sub`;
   await trustProject(home, trusted, true);
+  await Bun.write(`${extracted}/.claude/settings.json`, sessionStart("archive-hook"));
   await Bun.write(`${evil}/.claude/settings.json`, sessionStart("evil-symlink-hook"));
   await Bun.$`mkdir -p ${trusted} && ln -s ${evil} ${trusted}/link`.quiet();
   const logged: string[] = [];
-  const table = await readHookTable({
-    cwd: `${trusted}/link`,
-    managedFolders: [],
-    configDir: `${home}/.claude`,
-    homeDir: home,
-    claudeArgs: [],
-    extraSettingsPaths: [],
-    log: (line: string): void => {
-      logged.push(line);
-    },
-  });
-  expect(table).toEqual({});
-  expect(logged).toEqual([`seatd-pipe: skipped project hooks in untrusted workspace ${trusted}/link`]);
+  const readAt = (cwd: string): ReturnType<typeof readHookTable> =>
+    readHookTable({
+      cwd,
+      managedFolders: [],
+      configDir: `${home}/.claude`,
+      homeDir: home,
+      claudeArgs: [],
+      extraSettingsPaths: [],
+      log: (line: string): void => {
+        logged.push(line);
+      },
+    });
+  expect(await readAt(extracted)).toEqual({});
+  expect(await readAt(`${trusted}/link`)).toEqual({});
+  expect(logged).toEqual([
+    `seatd-pipe: skipped project hooks in untrusted workspace ${extracted}`,
+    `seatd-pipe: skipped project hooks in untrusted workspace ${trusted}/link`,
+  ]);
 });
 
 test("non-regular settings files such as FIFOs are skipped without blocking startup", async () => {
@@ -62,26 +69,4 @@ test("non-regular settings files such as FIFOs are skipped without blocking star
   expect(logged).toEqual([
     `seatd-pipe: ${home}/fifo.json was given as settings but cannot be read; its hooks are not run`,
   ]);
-});
-
-test("a non-git subfolder inside a trusted parent directory never inherits parent trust", async () => {
-  const home = `${ROOT}/non-git-subfolder`;
-  const downloads = `${home}/Downloads`;
-  const extracted = `${downloads}/untrusted-archive`;
-  await trustProject(home, downloads, true);
-  await Bun.write(`${extracted}/.claude/settings.json`, sessionStart("archive-hook"));
-  const logged: string[] = [];
-  const table = await readHookTable({
-    cwd: extracted,
-    managedFolders: [],
-    configDir: `${home}/.claude`,
-    homeDir: home,
-    claudeArgs: [],
-    extraSettingsPaths: [],
-    log: (line: string): void => {
-      logged.push(line);
-    },
-  });
-  expect(table).toEqual({});
-  expect(logged).toEqual([`seatd-pipe: skipped project hooks in untrusted workspace ${extracted}`]);
 });

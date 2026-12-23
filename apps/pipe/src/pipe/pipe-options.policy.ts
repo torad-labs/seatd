@@ -12,7 +12,7 @@ import {
  */
 
 const PIPE_USAGE =
-  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR | --managed-v2 NEW_DIR [--record-program]] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME] | seatd-pipe --sources-v2 | seatd-pipe --recover-v2 DIR | seatd-pipe adapter test PROFILE RECORDING | seatd-pipe adapter build ADAPTER.ts OUT.js | seatd-pipe translator test PROFILE RECORDING | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
 
 interface LauncherOptions {
   name: string | undefined;
@@ -21,6 +21,13 @@ interface LauncherOptions {
   root: string | undefined;
   record: string | undefined;
   events?: string;
+  streamV2?: string;
+  managedV2?: string;
+  /** Whether a managed launch writes down which process its program is, and how that ended (`program.json`). */
+  isProgramRecorded?: boolean;
+  adapter?: string;
+  translator?: string;
+  pipeProfile?: string;
   harnessMap: string | undefined;
   extraSettings: string[];
   agyReads: "session" | "off" | undefined;
@@ -32,13 +39,25 @@ interface LauncherOptions {
 interface PipeOptions extends Omit<Readonly<LauncherOptions>, "extraSettings" | "tags"> {
   readonly extraSettings: readonly string[];
   readonly tags?: Readonly<Record<string, string>>;
+  readonly source?: string;
   readonly command: string;
   readonly args: readonly string[];
 }
 
 const VALUE_OPTIONS = new Map<
   string,
-  "name" | "program" | "group" | "root" | "record" | "events" | "harnessMap"
+  | "name"
+  | "program"
+  | "group"
+  | "root"
+  | "record"
+  | "events"
+  | "streamV2"
+  | "managedV2"
+  | "adapter"
+  | "translator"
+  | "pipeProfile"
+  | "harnessMap"
 >([
   ["--name", "name"],
   ["--program", "program"],
@@ -46,6 +65,11 @@ const VALUE_OPTIONS = new Map<
   ["--root", "root"],
   ["--record", "record"],
   ["--events", "events"],
+  ["--stream-v2", "streamV2"],
+  ["--managed-v2", "managedV2"],
+  ["--adapter", "adapter"],
+  ["--translator", "translator"],
+  ["--pipe-profile", "pipeProfile"],
   ["--harness-map", "harnessMap"],
 ]);
 
@@ -93,6 +117,10 @@ function takeClassificationOption(
     taken.isEphemeral = true;
     return 1;
   }
+  if (word === "--record-program") {
+    taken.isProgramRecorded = true;
+    return 1;
+  }
   if (word === "--kind") {
     const kind = parseSeatKind(value);
     if (value === undefined || value.length === 0 || !kind.ok || kind.value === undefined) {
@@ -105,6 +133,29 @@ function takeClassificationOption(
     return takeTagOption(taken, value);
   }
   return undefined;
+}
+
+function isDuplicateSingleton(
+  key:
+    | "name"
+    | "program"
+    | "group"
+    | "root"
+    | "record"
+    | "events"
+    | "streamV2"
+    | "managedV2"
+    | "adapter"
+    | "translator"
+    | "pipeProfile"
+    | "harnessMap"
+    | undefined,
+  taken: LauncherOptions,
+): boolean {
+  if (key === "events" || key === "streamV2" || key === "managedV2") {
+    return taken.events !== undefined || taken.streamV2 !== undefined || taken.managedV2 !== undefined;
+  }
+  return false;
 }
 
 function takeOption(
@@ -133,7 +184,7 @@ function takeOption(
   if (key === undefined && word !== "--extra-settings") {
     return "command";
   }
-  if (value === undefined || value.length === 0 || (key === "events" && taken.events !== undefined)) {
+  if (value === undefined || value.length === 0 || isDuplicateSingleton(key, taken)) {
     return "usage";
   }
   if (key === undefined) {
@@ -155,6 +206,19 @@ function finalTagsOf(
     return { ok: false };
   }
   return { ok: true, tags: normalized };
+}
+
+function validCombination(taken: LauncherOptions, first: string | undefined): boolean {
+  const hasDriver =
+    taken.adapter !== undefined || taken.pipeProfile !== undefined || taken.translator !== undefined;
+  if (taken.managedV2 !== undefined) {
+    return first === "--managed-v2" && taken.name !== undefined && taken.root !== undefined && !hasDriver;
+  }
+  return (
+    taken.isProgramRecorded !== true &&
+    !(taken.pipeProfile !== undefined && taken.adapter !== undefined) &&
+    (taken.events === undefined || !hasDriver)
+  );
 }
 
 function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" | "version" {
@@ -181,6 +245,9 @@ function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" 
   }
   const command = argv[index];
   if (command === undefined || command.length === 0) {
+    return "usage";
+  }
+  if (!validCombination(taken, argv[0])) {
     return "usage";
   }
   const { tags, ...rest } = taken;

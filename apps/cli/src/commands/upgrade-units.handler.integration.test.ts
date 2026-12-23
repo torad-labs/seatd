@@ -41,12 +41,17 @@ describe("the services an upgrade restarts", () => {
         { unit: "seatd.service", outcome: "restarted", reason: null },
         { unit: "seatd-agy-mirror.service", outcome: "notActive", reason: null },
         { unit: "seatd-web.service", outcome: "restarted", reason: null },
+        { unit: "seatd-workflows.service", outcome: "restarted", reason: null },
       ],
       holder: "not restarted",
     });
     // Database discovery also queries the manager. Only restarts change a unit.
     const asked = (await systemctlCalls(systemd.log)).filter((call) => call.startsWith("--user restart "));
-    expect(asked).toEqual(["--user restart seatd.service", "--user restart seatd-web.service"]);
+    expect(asked).toEqual([
+      "--user restart seatd.service",
+      "--user restart seatd-web.service",
+      "--user restart seatd-workflows.service",
+    ]);
   });
 
   test("with no systemctl, the files are replaced and no unit is named", async () => {
@@ -92,6 +97,7 @@ describe("a host systemd booted whose systemctl is not found", () => {
           { unit: "seatd.service", outcome: "unreachable" },
           { unit: "seatd-agy-mirror.service", outcome: "notAsked" },
           { unit: "seatd-web.service", outcome: "notAsked" },
+          { unit: "seatd-workflows.service", outcome: "notAsked" },
         ],
       },
     });
@@ -125,6 +131,7 @@ describe("a daemon restart that fails", () => {
           { unit: "seatd.service", outcome: "failed", reason: "Job for seatd.service failed." },
           { unit: "seatd-agy-mirror.service", outcome: "notAsked", reason: "seatd.service did not restart" },
           { unit: "seatd-web.service", outcome: "notAsked", reason: "seatd.service did not restart" },
+          { unit: "seatd-workflows.service", outcome: "notAsked", reason: "seatd.service did not restart" },
         ],
       },
     });
@@ -163,6 +170,7 @@ describe("a user manager that cannot be asked", () => {
           },
           { unit: "seatd-agy-mirror.service", outcome: "notAsked" },
           { unit: "seatd-web.service", outcome: "notAsked" },
+          { unit: "seatd-workflows.service", outcome: "notAsked" },
         ],
       },
     });

@@ -21,17 +21,6 @@ function typed(...reads: string[]): { readonly forwarded: string; readonly shoul
   return { forwarded: forwarded + gate.flushPending(), shouldDetach: false };
 }
 
-describe("the detach chord as the operator is told it", () => {
-  test("names the default prefix by its letter", () => {
-    expect(detachChordName(resolveDetachPrefix())).toBe("Ctrl-A d");
-  });
-
-  test("names a prefix the environment chose by the letter it was given", () => {
-    expect(detachChordName(resolveDetachPrefix("C-b"))).toBe("Ctrl-B d");
-    expect(detachChordName(resolveDetachPrefix("^Q"))).toBe("Ctrl-Q d");
-  });
-});
-
 describe("the prefix the environment names", () => {
   test("a single control character is the prefix as it is typed", () => {
     expect(resolveDetachPrefix("\u0002")).toBe("\u0002");
@@ -46,32 +35,33 @@ describe("the prefix the environment names", () => {
   });
 });
 
-describe("the detach chord typed while a program in the seat has the terminal report keys", () => {
-  test("Ctrl-A as kitty reports it, then d in a later read, detaches with nothing sent", () => {
-    expect(typed(KITTY_CTRL_A, "d")).toEqual({ forwarded: "", shouldDetach: true });
-  });
-
-  test("Ctrl-A as modifyOtherKeys reports it, then d, detaches", () => {
-    expect(typed(OTHER_KEYS_CTRL_A, "d")).toEqual({ forwarded: "", shouldDetach: true });
-  });
-
-  test("a d that kitty reports as a key detaches too, in the same read as the prefix", () => {
-    expect(typed(`${KITTY_CTRL_A}${KITTY_D}`)).toEqual({ forwarded: "", shouldDetach: true });
-  });
-
-  test("the releases and modifier keys reported between the two keys leave the chord whole", () => {
-    expect(typed(KITTY_CTRL_A, "\u001b[97;5:3u", "\u001b[57442;1:3u", `${KITTY_D}`)).toEqual({
-      forwarded: "",
-      shouldDetach: true,
-    });
-  });
-
-  test("Caps Lock or Num Lock on changes nothing", () => {
-    expect(typed("\u001b[97;69u", "d")).toEqual({ forwarded: "", shouldDetach: true });
-    expect(typed("\u001b[97;133u", "d")).toEqual({ forwarded: "", shouldDetach: true });
+describe("the detach chord as reported by the terminal", () => {
+  test("key protocol, lock modifiers and intervening releases do not change the chord", () => {
+    const prefixes = [KITTY_CTRL_A, OTHER_KEYS_CTRL_A, "\u001b[97;69u", "\u001b[97;133u"];
+    const releases = ["\u001b[97;5:3u", "\u001b[57442;1:3u"];
+    for (const prefix of prefixes) {
+      const one = { forwarded: prefix, shouldDetach: false };
+      expect(typed(prefix), prefix).toEqual(one);
+      expect(typed(prefix, prefix), prefix).toEqual(one);
+      const paste = "\u001b[200~d\u001b[201~";
+      expect(typed(prefix, paste), prefix).toEqual({ forwarded: prefix + paste, shouldDetach: false });
+      for (const key of ["d", KITTY_D]) {
+        const chord = prefix + key;
+        const expected = { forwarded: "", shouldDetach: true };
+        expect(typed(chord), chord).toEqual(expected);
+        expect(typed(prefix, ...releases, key), chord).toEqual(expected);
+      }
+      expect(typed(prefix, ...releases, "x"), prefix).toEqual({
+        forwarded: `${prefix}${releases.join("")}x`,
+        shouldDetach: false,
+      });
+    }
   });
 
   test("a prefix chosen by the environment is read in its reported form", () => {
+    expect(detachChordName(resolveDetachPrefix())).toBe("Ctrl-A d");
+    expect(detachChordName(resolveDetachPrefix("C-b"))).toBe("Ctrl-B d");
+    expect(detachChordName(resolveDetachPrefix("^Q"))).toBe("Ctrl-Q d");
     const gate = new DetachGate(resolveDetachPrefix("C-b"));
     expect(gate.accept("\u001b[98;5u").forwarded).toBe("");
     expect(gate.accept("d").shouldDetach).toBe(true);
@@ -79,34 +69,13 @@ describe("the detach chord typed while a program in the seat has the terminal re
 });
 
 describe("keys the gate passes on", () => {
-  test("a held prefix no detach key follows reaches the seat as the report it came as", () => {
-    expect(typed(KITTY_CTRL_A)).toEqual({ forwarded: KITTY_CTRL_A, shouldDetach: false });
-  });
-
-  test("a held prefix goes on with the key after it, the releases between them in their order", () => {
-    expect(typed(KITTY_CTRL_A, "\u001b[97;5:3u", "x")).toEqual({
-      forwarded: `${KITTY_CTRL_A}\u001b[97;5:3ux`,
-      shouldDetach: false,
-    });
-  });
-
-  test("the prefix reported twice sends one", () => {
-    expect(typed(KITTY_CTRL_A, KITTY_CTRL_A)).toEqual({ forwarded: KITTY_CTRL_A, shouldDetach: false });
-  });
-
-  test("Ctrl-Shift-A and a release of Ctrl-A alone are keys for the seat, never the prefix", () => {
-    expect(typed("\u001b[97;6ud")).toEqual({ forwarded: "\u001b[97;6ud", shouldDetach: false });
-    expect(typed("\u001b[97;5:3ud")).toEqual({ forwarded: "\u001b[97;5:3ud", shouldDetach: false });
-  });
-
-  test("a paste that starts while the prefix is held goes after it, and its d is pasted text", () => {
-    const paste = "\u001b[200~d\u001b[201~";
-    expect(typed(KITTY_CTRL_A, paste)).toEqual({ forwarded: `${KITTY_CTRL_A}${paste}`, shouldDetach: false });
-  });
-
-  test("a report a read ends inside goes to the seat as typed, and a lone Escape is never held", () => {
-    expect(typed("\u001b[97", ";5u", "d")).toEqual({ forwarded: "\u001b[97;5ud", shouldDetach: false });
+  test("only a complete prefix in one read can capture d; other reports and a lone Escape pass immediately", () => {
     const gate = new DetachGate(resolveDetachPrefix());
+    const otherKeys = "\u001b[97;6ud\u001b[97;5:3ud";
+    expect(gate.accept(otherKeys)).toMatchObject({ forwarded: otherKeys, shouldDetach: false });
+    expect(gate.accept("\u001b[97")).toMatchObject({ forwarded: "\u001b[97", shouldDetach: false });
+    expect(gate.accept(";5u").forwarded).toBe(";5u");
+    expect(gate.accept("d")).toMatchObject({ forwarded: "d", shouldDetach: false });
     expect(gate.accept("\u001b").forwarded).toBe("\u001b");
     expect(gate.hasPendingPrefix).toBe(false);
   });

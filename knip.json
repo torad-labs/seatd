@@ -5,6 +5,7 @@
       "entry": [
         "scripts/{check,build,build-native,parity,bench-screen,bench-fleet,bench-idle-daemon,upgrade-rollback-check,freeze-corpus,bump-version,product-check,agy-reply-law,desktop-requests,sweep-acp-model}.ts",
         "scripts/seatd-multicall.ts",
+        "scripts/_soak-holder.ts",
         "scripts/lint-scope/biome-scope.ts",
         "scripts/systemd-acceptance/accept-systemd-scopes.ts",
         "scripts/export-oss/export-oss.ts",
@@ -62,6 +63,10 @@
         "e2e/**/*.test.ts"
       ],
       "project": ["src/**/*.ts", "e2e/**/*.ts"]
+    },
+    "apps/workflows": {
+      "entry": ["src/**/*.test.ts", "e2e/**/*.test.ts", "e2e/_journal-peer.ts", "e2e/_claude-peer.ts"],
+      "project": ["src/**/*.ts!", "e2e/**/*.ts!"]
     },
     "packages/*": {
       "entry": [

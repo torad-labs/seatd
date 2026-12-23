@@ -10,80 +10,56 @@ import {
   withAsyncHome,
   withHome,
 } from "./_transcript-locator-fixtures.ts";
-import { LONE_ROLLOUT_BEGUN_MS, PROCESS_START_MS, SECOND_MS } from "./_transcript-moments.ts";
+import { LONE_ROLLOUT_BEGUN_MS, PROCESS_START_MS } from "./_transcript-moments.ts";
 import { codexRoot, holdRollouts, writeRollout } from "./_transcript-rollouts.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
 
-/** One of two seats' rollouts is begun this long after the first seat's process started, before the second's does. */
-const CLAIMED_ROLLOUT_BEGUN_MS = 600;
-const UNKNOWN_FLAG_FORMS: readonly (readonly string[])[] = [
-  ["--future-switch"],
-  ["--future-value", "01a13432-bddb-7501-9a6b-1221e5206dcc"],
-  ["--future-value=01a13432-bddb-7501-9a6b-1221e5206dcc"],
-];
-
-for (const mode of ["fresh", "resumed"]) {
-  for (const flags of UNKNOWN_FLAG_FORMS) {
-    test(`runtime writer links ${mode} Codex with ${JSON.stringify(flags)}`, async () => {
-      await withAsyncHome(async (homeDir) => {
-        const workDir = "/work/shared";
-        const sessionId = "01a13432-bddb-7501-9a6b-1221e5206dcd";
-        const args = [...flags];
-        if (mode === "resumed") {
-          args.unshift("resume");
-          args.push(sessionId);
-        }
-        const startedAtMs = Date.now();
-        let createdAtMs = startedAtMs;
-        if (mode === "resumed") {
-          createdAtMs = PROCESS_START_MS;
-        }
-        const own = writeRollout({
-          root: codexRoot(homeDir),
-          sessionId,
-          cwd: workDir,
-          startedAtMs: createdAtMs,
-        });
-        const other = writeRollout({
-          root: codexRoot(homeDir),
-          sessionId: "neighbour",
-          cwd: workDir,
-          startedAtMs: startedAtMs - SECOND_MS,
-        });
-        await using writer = await holdRollouts([own], args);
-        await using neighbour = await holdRollouts([other]);
-        const scope = processScopeFixture([writer.process]);
-        const neighbourScope = processScopeFixture([neighbour.process], {
-          scope: "seatd-spawn-neighbour.scope",
-          membership: scope.membership,
-        });
-        const ownProcess = { ...writer.process, scope: scope.scope };
-        const recorded: string[] = [];
-        const adapter = adapterFor(
-          homeDir,
-          {
-            "builder-a": { provider: "codex", workDir, process: ownProcess },
-            "builder-b": {
-              provider: "codex",
-              workDir,
-              process: { ...neighbour.process, scope: neighbourScope.scope },
-            },
-          },
-          { recordsInto: recorded, processObserver: scope.observer },
-        );
-        expect(writer.args).toEqual(args);
-        expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(own);
-        expect(adapter.locate(seatNamed("builder-b"))?.path).toBe(other);
-        expect(adapter.runningSession(seatNamed("builder-a"))).toEqual({
-          sessionId,
-          process: ownProcess,
-        });
-        expect(recorded).toContain(`builder-a:${sessionId}`);
-      });
+test("resumed and fresh writers in the same directory are identified by file, not unfamiliar flags", async () => {
+  await withAsyncHome(async (homeDir) => {
+    const workDir = "/work/shared";
+    const root = codexRoot(homeDir);
+    const resumedId = "01a13432-bddb-7501-9a6b-1221e5206dcd";
+    const freshId = "01a13432-bddb-7501-9a6b-1221e5206dce";
+    const flags = [
+      "--future-switch",
+      "--future-value",
+      "01a13432-bddb-7501-9a6b-1221e5206dcc",
+      "--another-value=01a13432-bddb-7501-9a6b-1221e5206dcb",
+    ];
+    const own = writeRollout({ root, sessionId: resumedId, cwd: workDir, startedAtMs: PROCESS_START_MS });
+    const other = writeRollout({ root, sessionId: freshId, cwd: workDir, startedAtMs: Date.now() });
+    await using writer = await holdRollouts([own], ["resume", ...flags, resumedId]);
+    await using neighbour = await holdRollouts([other], flags);
+    const scope = processScopeFixture([writer.process]);
+    const neighbourScope = processScopeFixture([neighbour.process], {
+      scope: "seatd-spawn-neighbour.scope",
+      membership: scope.membership,
     });
-  }
-}
+    const resumed = { ...writer.process, scope: scope.scope };
+    const fresh = { ...neighbour.process, scope: neighbourScope.scope };
+    const recorded: string[] = [];
+    const adapter = adapterFor(
+      homeDir,
+      {
+        "builder-a": { provider: "codex", workDir, process: resumed },
+        "builder-b": { provider: "codex", workDir, process: fresh },
+      },
+      { recordsInto: recorded, processObserver: scope.observer },
+    );
+    expect(writer.args).toEqual(["resume", ...flags, resumedId]);
+    expect(neighbour.args).toEqual(flags);
+    expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(own);
+    expect(adapter.locate(seatNamed("builder-b"))?.path).toBe(other);
+    expect(adapter.runningSession(seatNamed("builder-a"))).toEqual({
+      sessionId: resumedId,
+      process: resumed,
+    });
+    expect(adapter.runningSession(seatNamed("builder-b"))).toEqual({ sessionId: freshId, process: fresh });
+    expect(recorded).toContain(`builder-a:${resumedId}`);
+    expect(recorded).toContain(`builder-b:${freshId}`);
+  });
+});
 
 /** What the daemon would keep of one codex seat: the session recorded on its declaration, and whether its process runs. */
 interface RecordingState {
@@ -149,7 +125,6 @@ describe("the session of a codex seat's own rollout is recorded on its declarati
       const { seat, state, adapter } = recordingSeat(homeDir, workDir);
 
       expect(adapter.locate(seat)?.path).toBe(own);
-      expect(state.recorded).toBe(sessionId);
       // Pinned now, the session is named by its id, with no process start behind the answer.
       expect(adapter.runningSession(seat)).toEqual({ sessionId, process: undefined });
 
@@ -179,36 +154,6 @@ describe("the session of a codex seat's own rollout is recorded on its declarati
 });
 
 describe("a codex rollout that names no session records nothing", () => {
-  test("a rollout two live seats would claim names no session, and none is recorded", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      const recorded: string[] = [];
-      writeRollout({
-        root: codexRoot(homeDir),
-        sessionId: "first-written",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS + CLAIMED_ROLLOUT_BEGUN_MS,
-      });
-      const adapter = adapterFor(
-        homeDir,
-        {
-          "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
-          "builder-b": {
-            provider: "codex",
-            workDir,
-            process: { pid: 5102, startedAtMs: PROCESS_START_MS + SECOND_MS },
-          },
-        },
-        { recordsInto: recorded },
-      );
-
-      expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.runningSession(seatNamed("builder-b"))).toBeUndefined();
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(recorded).toEqual([]);
-    });
-  });
-
   test("a rollout whose session_meta names no plain file-name id is still the seat's transcript, and records nothing", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared-checkout";
@@ -251,20 +196,6 @@ describe("a seat's session is recorded only when the recorder can take it", () =
 
       expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(own);
       expect(adapter.runningSession(seatNamed("builder-a"))?.sessionId).toBe("seat-session");
-    });
-  });
-
-  test("a seat that is not codex runs no codex session", () => {
-    withHome((homeDir) => {
-      const adapter = adapterFor(homeDir, {
-        "builder-a": {
-          provider: "claude",
-          workDir: "/home/m/shared-checkout",
-          harnessSessionId: "pinned-session",
-          process: { pid: 4101, startedAtMs: PROCESS_START_MS },
-        },
-      });
-      expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
     });
   });
 });

@@ -16,6 +16,7 @@ import {
   only,
   rows,
   seatReference,
+  validUsage,
 } from "./fleet-fields.ts";
 import { isHostSession } from "./host-session.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
@@ -91,6 +92,9 @@ type FleetTask = Omit<Assignment, "action" | "dependsOn"> & {
   readonly updatedAt: number;
   readonly tokens?: number;
   readonly costUsd?: number;
+  readonly contextTokens?: number;
+  readonly meteredMs?: number;
+  readonly provenances?: readonly string[];
   readonly workingMs: number;
   readonly blockedMs: number;
   readonly corrections: number;
@@ -216,7 +220,7 @@ function task(row: JsonValue): row is JsonObject & FleetTask {
     (row.humanWaitMs === undefined || count(row.humanWaitMs)) &&
     (row.pendingOn === undefined || dependencies(row.pendingOn, row.id)) &&
     (row.tokens === undefined || count(row.tokens)) &&
-    (row.costUsd === undefined || cost(row.costUsd)) &&
+    validUsage(row) &&
     [row.artifact, row.reason, row.verifier].every((field) => field === undefined || label(field))
   );
 }

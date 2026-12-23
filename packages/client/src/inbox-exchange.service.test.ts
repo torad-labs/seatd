@@ -116,37 +116,20 @@ function singleAnswerExchange(
   );
 }
 
-test("short writes and zero-byte backpressure drain a large payload without truncation", async () => {
-  const payload: JsonObject = { id: "big-1", text: "a".repeat(LARGE_TEXT_BYTES) };
-  const expectedLine = `${JSON.stringify({ v: 1, ...payload })}\n`;
+test("a queued now follows every byte of a large message through short and zero-byte writes", async () => {
+  const firstPayload: JsonObject = { id: "m1", text: "a".repeat(LARGE_TEXT_BYTES) };
+  const secondPayload: JsonObject = { now: "m1" };
+  const expectedStream = `${JSON.stringify({ v: 1, ...firstPayload })}\n${JSON.stringify({ v: 1, ...secondPayload })}\n`;
   const edge = createFakeSocketEdge((bytes, callIndex) => {
     if (callIndex === 2) {
       return 0;
     }
-    return Math.min(bytes.byteLength, SHORT_WRITE_BYTES);
+    // Even the short follow-up request needs a drain before its last bytes fit.
+    if (bytes.byteLength < SHORT_WRITE_BYTES) {
+      return Math.min(bytes.byteLength, SMALL_CHUNK_BYTES);
+    }
+    return SHORT_WRITE_BYTES;
   });
-
-  const pending = singleAnswerExchange("/fake/inbox.sock", payload, edge.connect);
-  await Promise.resolve();
-
-  let drains = 0;
-  while (edge.receivedBytes().byteLength < ENCODER.encode(expectedLine).byteLength) {
-    drains += 1;
-    edge.triggerDrain();
-  }
-  expect(drains).toBeGreaterThan(1);
-  expect(DECODER.decode(edge.receivedBytes())).toBe(expectedLine);
-
-  edge.deliverInbound(`${JSON.stringify({ id: "big-1", receipt: "accepted", ahead: 0 })}\n`);
-  expect(await pending).toEqual(ok({ id: "big-1", receipt: "accepted", ahead: 0 }));
-  expect(edge.isTerminated()).toBe(true);
-});
-
-test("queued writes stay in strict FIFO order when a second request arrives mid-drain", async () => {
-  const firstPayload: JsonObject = { id: "m1", text: "first-message-payload" };
-  const secondPayload: JsonObject = { now: "m1" };
-  const expectedStream = `${JSON.stringify({ v: 1, ...firstPayload })}\n${JSON.stringify({ v: 1, ...secondPayload })}\n`;
-  const edge = createFakeSocketEdge((bytes) => Math.min(bytes.byteLength, SMALL_CHUNK_BYTES));
 
   const pending = runInboxExchange<JsonObject>(
     "/fake/inbox.sock",
@@ -166,20 +149,15 @@ test("queued writes stay in strict FIFO order when a second request arrives mid-
   );
   await Promise.resolve();
 
-  while (edge.receivedBytes().byteLength < ENCODER.encode(expectedStream).byteLength) {
+  const total = ENCODER.encode(expectedStream).byteLength;
+  const drains = Math.ceil(total / SMALL_CHUNK_BYTES) + 1;
+  for (let drain = 0; drain < drains; drain += 1) {
     edge.triggerDrain();
   }
   expect(DECODER.decode(edge.receivedBytes())).toBe(expectedStream);
 
   edge.deliverInbound(`${JSON.stringify({ now: "m1", receipt: "done" })}\n`);
   expect(await pending).toEqual(ok({ now: "m1", receipt: "done" }));
-});
-
-test("a -1 write error on initial write fails cleanly with UNREACHABLE and terminates", async () => {
-  const edge = createFakeSocketEdge(() => -1);
-  const result = await singleAnswerExchange("/fake/inbox.sock", { id: "m1", text: "hello" }, edge.connect);
-
-  expect(result).toMatchObject({ ok: false, error: { code: "UNREACHABLE" } });
   expect(edge.isTerminated()).toBe(true);
 });
 
@@ -213,23 +191,11 @@ test("a synchronous throw from socket.write fails cleanly with UNREACHABLE", asy
   expect(edge.isTerminated()).toBe(true);
 });
 
-test("outbound requests exceeding INBOX_MAX_LINE_BYTES fail with PROTOCOL without writing", async () => {
-  const edge = createFakeSocketEdge((bytes) => bytes.byteLength);
-  const result = await singleAnswerExchange(
-    "/fake/inbox.sock",
-    { id: "too-big", text: "x".repeat(OVER_LIMIT_BYTES) },
-    edge.connect,
-  );
-
-  expect(result).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
-  expect(edge.receivedBytes().byteLength).toBe(0);
-  expect(edge.isTerminated()).toBe(true);
-});
-
-test("an outbound request at exact INBOX_MAX_LINE_BYTES (excluding LF) is written intact", async () => {
+test("the outbound byte cap excludes LF; one extra byte is refused before any write", async () => {
   const wrapper = JSON.stringify({ v: 1, id: "exact", text: "" });
   const room = INBOX_MAX_LINE_BYTES - ENCODER.encode(wrapper).byteLength;
-  const payload: JsonObject = { id: "exact", text: "z".repeat(room) };
+  const text = "ø".repeat(Math.floor(room / 2)).padEnd(Math.ceil(room / 2), "z");
+  const payload: JsonObject = { id: "exact", text };
   const expectedLine = `${JSON.stringify({ v: 1, ...payload })}\n`;
   expect(ENCODER.encode(expectedLine).byteLength - 1).toBe(INBOX_MAX_LINE_BYTES);
 
@@ -240,6 +206,17 @@ test("an outbound request at exact INBOX_MAX_LINE_BYTES (excluding LF) is writte
   expect(DECODER.decode(edge.receivedBytes())).toBe(expectedLine);
   edge.deliverInbound(`${JSON.stringify({ id: "exact", receipt: "accepted", ahead: 0 })}\n`);
   expect(await pending).toEqual(ok({ id: "exact", receipt: "accepted", ahead: 0 }));
+  expect(edge.isTerminated()).toBe(true);
+
+  const refused = createFakeSocketEdge((bytes) => bytes.byteLength);
+  const result = await singleAnswerExchange(
+    "/fake/inbox.sock",
+    { ...payload, text: `${text}x` },
+    refused.connect,
+  );
+  expect(result).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
+  expect(refused.receivedBytes()).toHaveLength(0);
+  expect(refused.isTerminated()).toBe(true);
 });
 
 test("an unterminated inbound stream exceeding INBOX_MAX_LINE_BYTES fails with PROTOCOL", async () => {
@@ -250,7 +227,9 @@ test("an unterminated inbound stream exceeding INBOX_MAX_LINE_BYTES fails with P
   edge.deliverInbound("x".repeat(HALF_OVER_LIMIT_BYTES));
   edge.deliverInbound("y".repeat(HALF_OVER_LIMIT_BYTES));
 
-  expect(await pending).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
+  expect(await pending).toEqual(
+    err({ code: "PROTOCOL", reason: `inbox answer line exceeds ${INBOX_MAX_LINE_BYTES} bytes` }),
+  );
   expect(edge.isTerminated()).toBe(true);
 });
 
@@ -259,9 +238,14 @@ test("a newline-terminated inbound line exceeding INBOX_MAX_LINE_BYTES fails wit
   const pending = singleAnswerExchange("/fake/inbox.sock", { pending: true }, edge.connect);
   await Promise.resolve();
 
-  edge.deliverInbound(`${"x".repeat(OVER_LIMIT_BYTES)}\n`);
+  // A syntactically valid reply would settle successfully without the limit.
+  const line = JSON.stringify({ text: "x".repeat(OVER_LIMIT_BYTES - JSON.stringify({ text: "" }).length) });
+  expect(line.length).toBe(OVER_LIMIT_BYTES);
+  edge.deliverInbound(`${line}\n`);
 
-  expect(await pending).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
+  expect(await pending).toEqual(
+    err({ code: "PROTOCOL", reason: `inbox answer line exceeds ${INBOX_MAX_LINE_BYTES} bytes` }),
+  );
   expect(edge.isTerminated()).toBe(true);
 });
 

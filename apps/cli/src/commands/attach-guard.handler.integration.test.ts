@@ -60,18 +60,9 @@ describe("the terminal guard", () => {
         `setTimeout(() => { throw new Error("boom"); }, 5);`,
       );
       expect(stdout).toContain("restored");
-      expect(stderr).toContain("[attach lost: boom]");
-      expect(code).toBe(1);
-    },
-    CHILD_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "an uncaught error writes the terminal restore once, before the line that says why",
-    async () => {
-      const { stderr } = await guardedChild(`setTimeout(() => { throw new Error("boom"); }, 5);`);
       expect(restoresIn(stderr)).toBe(1);
       expect(stderr.indexOf(restoreWritten)).toBeLessThan(stderr.indexOf("[attach lost: boom]"));
+      expect(code).toBe(1);
     },
     CHILD_TEST_TIMEOUT_MS,
   );

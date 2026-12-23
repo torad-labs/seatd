@@ -6,6 +6,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import { resetAcpMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { refuseHeld } from "./acp-waiting-asks.service.ts";
 
 /*
  * Stopping and detaching an `agy` turn or dead process: cancels open Desktop permission questions and elicitations,
@@ -27,6 +28,10 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
       withdrawCard(state, questionId, by);
     }
   }
+  // What waits to be asked is asked under the new mode, or refused with the cards.
+  if (!isModeChange) {
+    refuseHeld(state);
+  }
   // A mode change is inside the turn, whose calls stay closed; a turn's end leaves no card and no call.
   if (isModeChange) {
     state.approvedSessionPlaces.drop();
@@ -40,6 +45,9 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
  * is answered with the cancellation ACP asks for. A request with no card open is already answered: nothing changes.
  */
 function withdrawAgentRequest(state: AcpSessionState, requestId: JsonValue): void {
+  if (refuseHeld(state, (ask) => ask.requestId === requestId)) {
+    return;
+  }
   for (const [questionId, pending] of state.pendingPermissions.entries()) {
     const isAgents = pending.kind === "permission" || pending.kind === "elicitation";
     if (isAgents && pending.agyRequestId === requestId) {
@@ -101,7 +109,7 @@ function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionS
   runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
   state.live = undefined;
   state.promptStop?.endBackoff?.();
-  state.interaction.retire(live.connection);
+  state.interaction.release(live.connection);
   state.steer.heldPrompt = undefined;
   state.steer.cancellingPrompt = undefined;
   state.commands = [];
@@ -133,16 +141,16 @@ function abandonOpenedAcpSession(state: AcpSessionState, live: NonNullable<AcpSe
   runDetachStep(state.deps.log, "close live agy", (): void => live.connection.close());
 }
 
-/** Lets go of a dead `agy`: refuses its open permission questions and MCP calls, resets live state and forgets it. */
-function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection): void {
+/**
+ * Lets go of an `agy`: refuses its open permission questions and MCP calls, resets live state and forgets it; at once,
+ * or with `isTurnKept` when the open turn has its result.
+ */
+function detachAcpSession(state: AcpSessionState, connection: AcpConnection, isTurnKept: boolean): void {
   const { live } = state;
-  if (state.isClosed || live?.connection !== connection) {
+  if (state.isClosed || live?.connection !== connection || state.pendingDeadConnection === connection) {
     return;
   }
-  if (state.isFinalizingTurn) {
-    state.pendingDeadConnection = connection;
-    return;
-  }
+  // Desktop is told immediately. Only teardown waits for the prompt's result.
   state.deps.writeLine(
     notificationFrame(live.sessionId, state.deps.uuid(), {
       subtype: "informational",
@@ -150,7 +158,37 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
       content: "The connection to the agent closed unexpectedly.",
     }),
   );
-  const lastWords = connection.lastWords().trim();
+  if (isTurnKept) {
+    state.pendingDeadConnection = connection;
+    state.steer.replied = undefined;
+    state.steer.nextOutput?.resolve();
+    state.promptStop?.endBackoff?.();
+    // Nobody waits for the answers any more, and Desktop would read a question from an `agy` that is gone.
+    refuseHeld(state);
+    return;
+  }
+  releaseDeadSession(state, live);
+}
+
+/**
+ * Lets go of a dead `agy`. EOF can win the race with the prompt answer. An open turn keeps its watcher through
+ * beforeTurnEnd, so a buffered read or cancelled planner is seen before retirement. The channel's end has answered its
+ * prompt.
+ */
+function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection): void {
+  detachAcpSession(state, connection, state.isTurnRunning || state.isFinalizingTurn);
+}
+
+/**
+ * Closes an `agy` that refused the permission mode the person chose. It still runs, so a turn begun on it is cut off
+ * here: kept as a dead one's is, that turn would go on to its end in the mode the person left.
+ */
+function closeRefusingAcpSession(state: AcpSessionState, connection: AcpConnection): void {
+  detachAcpSession(state, connection, state.isFinalizingTurn);
+}
+
+function releaseDeadSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
+  const lastWords = live.connection.lastWords().trim();
   if (lastWords.length > 0) {
     state.unusableReason = lastWords;
   }
@@ -173,8 +211,9 @@ function flushPendingDeadAcpSession(state: AcpSessionState): void {
   const done = state.finalizationDone;
   state.finalizationDone = undefined;
   try {
-    if (dead !== undefined) {
-      detachDeadAcpSession(state, dead);
+    const { live } = state;
+    if (!state.isClosed && live !== undefined && live.connection === dead) {
+      releaseDeadSession(state, live);
     }
   } finally {
     done?.resolve();
@@ -183,6 +222,7 @@ function flushPendingDeadAcpSession(state: AcpSessionState): void {
 
 export {
   abandonOpenedAcpSession,
+  closeRefusingAcpSession,
   detachDeadAcpSession,
   dropCards,
   dropPendingPermissions,

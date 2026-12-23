@@ -1,0 +1,230 @@
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { accepted, refused } from "./pipe-adapter.service.ts";
+import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
+import type { Evidence } from "./pipe-evidence.service.ts";
+import { framed } from "./pipe-lines.policy.ts";
+
+interface Request {
+  prompt: string;
+  native: string;
+  call: string;
+  kind: string;
+}
+interface Card {
+  writing?: { fallback?: "withdrawn" | "lost" } | undefined;
+  identity: Request;
+  input: Fields;
+  callFingerprint: string;
+  id: string;
+}
+function promptDetailsOf(request: Fields): {
+  readonly tool?: string;
+  readonly title?: string;
+  readonly callFingerprint: string;
+} {
+  let tool: string | undefined;
+  if (isName(request.tool_name)) {
+    tool = request.tool_name;
+  }
+  let input: Fields = {};
+  if (isObject(request.input)) {
+    ({ input } = request);
+  }
+  let title = tool;
+  if (tool !== undefined && isName(input.command)) {
+    title = `${tool}: ${input.command}`;
+  } else if (tool !== undefined && isName(input.description)) {
+    title = `${tool}: ${input.description}`;
+  }
+  const callFingerprint = Bun.CryptoHasher.hash(
+    "sha256",
+    JSON.stringify([tool ?? "", request.tool_use_id, input]),
+    "hex",
+  );
+  return {
+    ...(tool !== undefined && { tool }),
+    ...(title !== undefined && { title }),
+    callFingerprint,
+  };
+}
+/** A person's message, as the program reads one. */
+function messageLine(id: string, content: unknown): string {
+  return framed({
+    type: "user",
+    uuid: id,
+    message: { role: "user", content },
+    ...Object.fromEntries([["parent_tool_use_id", null]]),
+  });
+}
+function answerOf(card: Card, payload: Fields): Fields | undefined {
+  const tool = Object.fromEntries([["toolUseID", card.identity.call]]);
+  if (card.identity.kind === "question") {
+    if (!isObject(payload.answers)) {
+      return undefined;
+    }
+    return { ...tool, behavior: "allow", updatedInput: { ...card.input, answers: payload.answers } };
+  }
+  if (payload.decision === "deny") {
+    return { ...tool, behavior: "deny", message: "Permission denied" };
+  }
+  if (payload.decision === "allow") {
+    return { ...tool, behavior: "allow", updatedInput: card.input };
+  }
+  return undefined;
+}
+/** What an answer on the program's wire comes to. */
+function outcomeOf({ identity }: Card, reply: Fields): "allowed" | "answered" | "denied" {
+  if (reply.behavior !== "allow") {
+    return "denied";
+  }
+  if (identity.kind === "question") {
+    return "answered";
+  }
+  return "allowed";
+}
+class ClaudeRequests {
+  readonly cards = new Map<string, Card>();
+  // Cancellation carries only the native id, even after a request settles.
+  readonly issued = new Set<string>();
+  readonly source: Evidence;
+  readonly owner: string;
+  sequence = 0;
+  constructor(source: Evidence, owner: string) {
+    this.source = source;
+    this.owner = owner;
+  }
+  open(frame: Fields, parents: string[]): AdapterFact[] {
+    const { request, request_id: native } = frame;
+    if (
+      !(isName(native) && isObject(request)) ||
+      request.subtype !== "can_use_tool" ||
+      !isName(request.tool_name) ||
+      !isObject(request.input)
+    ) {
+      return [];
+    }
+    if (this.issued.has(native)) {
+      throw new Error("ambiguous reused request id");
+    }
+    this.issued.add(native);
+    this.sequence += 1;
+    let kind = "permission";
+    if (request.tool_name === "AskUserQuestion") {
+      kind = "question";
+    }
+    let call = native;
+    if (isName(request.tool_use_id)) {
+      call = request.tool_use_id;
+    }
+    const identity = {
+      native,
+      kind,
+      call,
+      prompt: `${this.source.generation}:prompt:${this.sequence}`,
+    };
+    const details = promptDetailsOf(request);
+    const clonedInput = structuredClone(request.input);
+    const fact = this.source.fact(
+      "promptOpened",
+      { ...identity, ...details, input: clonedInput, owner: this.owner },
+      { parents },
+    );
+    this.cards.set(native, {
+      identity,
+      input: clonedInput,
+      callFingerprint: details.callFingerprint,
+      id: fact.id,
+    });
+    return [fact];
+  }
+  settle(card: Card, settlement: Fields): AdapterFact {
+    this.cards.delete(card.identity.native);
+    return this.source.fact("promptSettled", { ...card.identity, ...settlement }, { parents: [card.id] });
+  }
+  cancel(native: unknown): AdapterFact[] {
+    if (!isName(native)) {
+      return [];
+    }
+    const card = this.cards.get(native);
+    if (card === undefined) {
+      return [];
+    }
+    return this.withdraw(card, "withdrawn");
+  }
+  withdraw(card: Card, outcome: "withdrawn" | "lost"): AdapterFact[] {
+    if (card.writing !== undefined) {
+      card.writing.fallback ??= outcome;
+      return [];
+    }
+    return [this.settle(card, { outcome })];
+  }
+  clear(outcome: "withdrawn" | "lost"): AdapterFact[] {
+    return [...this.cards.values()].flatMap((card) => this.withdraw(card, outcome));
+  }
+  // Output may withdraw a card before the OS completes its caller's write. Settle it exactly once, on the
+  // result of that write; never make the output reader wait for the input pipe to drain.
+  reserve(response: unknown): ((isWritten: boolean) => AdapterFact[]) | undefined {
+    if (!(isObject(response) && isName(response.request_id))) {
+      return undefined;
+    }
+    const card = this.cards.get(response.request_id);
+    if (card === undefined || card.writing !== undefined) {
+      return undefined;
+    }
+    let outcome = "withdrawn";
+    if (response.subtype === "success" && isObject(response.response)) {
+      const reply = response.response;
+      if (reply.toolUseID !== undefined && reply.toolUseID !== card.identity.call) {
+        return undefined;
+      }
+      outcome = outcomeOf(card, reply);
+    }
+    const pending: NonNullable<Card["writing"]> = {};
+    card.writing = pending;
+    return (isWritten: boolean): AdapterFact[] => {
+      if (card.writing !== pending || this.cards.get(card.identity.native) !== card) {
+        return [];
+      }
+      card.writing = undefined;
+      if (isWritten) {
+        return [this.settle(card, { outcome })];
+      }
+      if (pending.fallback === undefined) {
+        return [];
+      }
+      return this.withdraw(card, pending.fallback);
+    };
+  }
+  answer(action: DriverAction): DriverResult {
+    const { payload, actor, name } = action;
+    const card = this.cards.get(String(payload.native));
+    if (
+      card === undefined ||
+      card.writing !== undefined ||
+      actor !== this.owner ||
+      payload.prompt !== card.identity.prompt ||
+      payload.call !== card.identity.call ||
+      (payload.callFingerprint !== undefined && payload.callFingerprint !== card.callFingerprint) ||
+      name !== card.identity.kind
+    ) {
+      return refused("stale or unauthorized prompt answer");
+    }
+    const reply = answerOf(card, payload);
+    if (reply === undefined) {
+      return refused("invalid answer");
+    }
+    const wire = framed({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        ...Object.fromEntries([["request_id", card.identity.native]]),
+        response: reply,
+      },
+    });
+    return accepted([wire], [this.settle(card, { outcome: outcomeOf(card, reply), actor })]);
+  }
+}
+
+export { ClaudeRequests, messageLine };

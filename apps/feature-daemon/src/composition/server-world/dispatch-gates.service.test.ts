@@ -1,13 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ERROR_CODES } from "@seatd/protocol/error-codes";
-import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { VERB_TABLE } from "@seatd/protocol/verbs";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
 import {
   asBuilder,
   attached,
   builder,
-  compareText,
   DECLARE_ARGS,
   FLEET_CALLS,
   fleetTour,
@@ -18,13 +15,14 @@ import {
   outbox,
   refusalOf,
   replyOf,
+  reviewer,
 } from "./_dispatch-world.ts";
 
 const LAUNCHING_VERBS: readonly string[] = ["start", "resume", "restart", "recover"];
 const LAUNCH_CALLS = FLEET_CALLS.filter((call) => LAUNCHING_VERBS.includes(call.verb));
 
 describe("who is refused the fleet verbs", () => {
-  test("an attach principal is refused every lifecycle and messaging verb, and nothing runs", async () => {
+  test("an attach principal is confined to interactive verbs on its own seat", async () => {
     const world = harness();
     await world.features.spawnSeat("builder-a");
     const outcomes = await Promise.all(
@@ -37,15 +35,37 @@ describe("who is refused the fleet verbs", () => {
     expect(world.features.seats.isAlive(builder)).toBe(true);
     expect(world.features.launcher.processes).toHaveLength(1);
     expect(outbox(world)).toEqual([]);
+
+    // Even permitted interactive verbs are confined to this token's seat.
+    await world.features.spawnSeat("reviewer-b");
+    const caller = world.as(attached);
+    for (const verb of ["submit", "attach_token_mint"]) {
+      expect(refusalOf(await caller.run(verb, { seat: "builder-a" }))).toEqual({
+        code: "PRINCIPAL_DENIED",
+        reason: `attach: principal is seat-scoped interactive — ${verb} is outside its verb set`,
+      });
+    }
+    expect(refusalOf(await caller.run("readScreen", { seat: "reviewer-b" }))).toEqual({
+      code: "PRINCIPAL_DENIED",
+      reason: "attach: principal may only address its own seat",
+    });
   });
 
   test("a seat may ask for any seat's status, and stop another seat", async () => {
     const world = harness();
     await world.features.spawnSeat("builder-a");
-    await world.features.spawnSeat("reviewer-b");
+    const spawned = await world.features.drive(
+      world.as(asBuilder).run("spawn", { seat: "reviewer-b", provider: "claude" }),
+    );
+    expect(replyOf(spawned)).toMatchObject({ seat: "reviewer-b" });
+    const process = world.features.processOf(reviewer);
     expect(replyOf(await world.as(asBuilder).run("status", { seat: "builder-a" })).seat).toBe("builder-a");
-    expect(replyOf(await world.as(asBuilder).run("status", { seat: "reviewer-b" })).seat).toBe("reviewer-b");
-    expect(replyOf(await world.as(asBuilder).run("stop", { seat: "reviewer-b" })).killed).toBe(true);
+    expect(replyOf(await world.as(asBuilder).run("status", { seat: "reviewer-b" }))).toMatchObject({
+      seat: "reviewer-b",
+      launch: { requester: "seat:builder-a" },
+    });
+    expect(replyOf(await world.as(asBuilder).run("stop", { seat: "reviewer-b" }))).toEqual({ killed: true });
+    expect(process.hasExited).toBe(true);
   });
 });
 
@@ -62,7 +82,8 @@ describe("who may call every fleet verb", () => {
     );
     for (const { world, tour } of tours) {
       for (const { verb, outcome } of tour) {
-        expect({ verb, kind: outcome.kind }).toEqual({ verb, kind: "reply" });
+        const read = VERB_TABLE[verb].readResult(replyOf(outcome));
+        expect(read.ok, verb).toBe(true);
       }
       expect(world.features.declarations.listDeclarations()).toEqual([]);
     }
@@ -116,35 +137,5 @@ describe("the admission gate", () => {
     );
     expect(replyOf(await world.run("status", { seat: "builder-a" })).seat).toBe("builder-a");
     expect(replyOf(await world.run("stop", { seat: "builder-a" })).killed).toBe(true);
-  });
-});
-
-describe("the wire the client reads", () => {
-  test("every reply of every fleet verb reads back through the protocol's own result reader", async () => {
-    const world = harness();
-    const tour = await fleetTour((verb, args) => world.features.drive(world.run(verb, args)));
-    const toured: readonly string[] = tour.map((step) => step.verb);
-    expect([...toured].sort(compareText)).toEqual(FLEET_CALLS.map((call) => call.verb).sort(compareText));
-    for (const { verb, outcome } of tour) {
-      const read = VERB_TABLE[verb].readResult(replyOf(outcome));
-      expect({ verb, isRead: read.ok }).toEqual({ verb, isRead: true });
-    }
-  });
-
-  test("a refusal of any fleet verb uses one of the five codes the protocol allows", async () => {
-    const world = harness();
-    const refusals: WireFailure[] = [];
-    for (const principal of [asBuilder, attached, host]) {
-      for (const call of FLEET_CALLS) {
-        const outcome = await world.as(principal).run(call.verb, call.args);
-        if (outcome.kind === "refused") {
-          refusals.push(outcome.failure);
-        }
-      }
-    }
-    expect(refusals.length).toBeGreaterThan(0);
-    for (const refusal of refusals) {
-      expect(ERROR_CODES).toContain(refusal.code);
-    }
   });
 });

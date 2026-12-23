@@ -1,0 +1,15 @@
+{
+  "name": "@seatd/workflows",
+  "private": true,
+  "type": "module",
+  "version": "0.2.0",
+  "bin": {
+    "seatd-workflows": "./src/main.ts"
+  },
+  "dependencies": {
+    "@seatd/client": "workspace:*",
+    "@seatd/host": "workspace:*",
+    "@seatd/protocol": "workspace:*",
+    "@seatd/workflow": "workspace:*"
+  }
+}

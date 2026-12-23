@@ -115,70 +115,43 @@ async function inWorld(body: (world: LeaseWorld) => Promise<void>): Promise<void
   }
 }
 
-/** What an acquire met while another daemon held one of the two names: its refusal, and which names were free. */
-interface UnderOne {
-  readonly reason: string | undefined;
-  readonly isNamedInDetail: boolean;
-  readonly free: readonly boolean[];
-}
-
-/** Holds one of the daemon's names as another daemon would, and acquires the lease beside it. */
-async function acquiredUnderOne(world: LeaseWorld, which: "former" | "current"): Promise<UnderOne> {
-  const path = await world.path(which);
-  const names = daemonNamesFor(path);
-  const other = Bun.listen({ unix: names[which], socket: IDLE_SOCKET_HANDLER });
-  try {
-    const refused = refusalOf(await world.lease().acquire(path));
-    return {
-      reason: refused?.reason,
-      isNamedInDetail: refused?.detail.includes(`under @${names[which].slice(1)}`) ?? false,
-      free: [isNameFree(names.former), isNameFree(names.current)],
-    };
-  } finally {
-    other.stop();
-  }
-}
-
 describe("abstract socket lease: the daemon's two names", () => {
-  test.serial("a lease holds both names, drops any peer that connects to one, and gives both back", () =>
+  test.serial("neither daemon name can be taken alone; the holder's name stays independent", () =>
     inWorld(async (world) => {
       const path = await world.path("both");
       const names = daemonNamesFor(path);
-      const held = await world.lease().acquire(path);
+      const lease = world.lease();
+      const free = (): boolean[] => [isNameFree(names.former), isNameFree(names.current)];
+      const conflict = async (name: string): Promise<void> => {
+        const refused = refusalOf(await lease.acquire(path));
+        expect(refused?.reason).toBe("held");
+        expect(refused?.detail).toContain(`under @${name.slice(1)}`);
+      };
+
+      const former = Bun.listen({ unix: names.former, socket: IDLE_SOCKET_HANDLER });
+      try {
+        await conflict(names.former);
+        expect(free()).toEqual([false, true]);
+      } finally {
+        former.stop();
+      }
+      const current = Bun.listen({ unix: names.current, socket: IDLE_SOCKET_HANDLER });
+      try {
+        await conflict(names.current);
+        expect(free()).toEqual([true, false]);
+      } finally {
+        current.stop();
+      }
+
+      const held = await lease.acquire(path);
       expect(held.ok).toBe(true);
-      expect([isNameFree(names.former), isNameFree(names.current)]).toEqual([false, false]);
+      expect(free()).toEqual([false, false]);
+      const holder = await createAbstractSocketLease({ prefixes: ["seatd-holder-lease-"] }).acquire(path);
+      expect(holder.ok).toBe(true);
       expect(await connectAndAwaitClose(names.former)).toBe(true);
       expect(await connectAndAwaitClose(names.current)).toBe(true);
       await released(held);
-      expect([isNameFree(names.former), isNameFree(names.current)]).toEqual([true, true]);
-    }),
-  );
-
-  test.serial(
-    "a daemon before 10e, holding only the old name, keeps the lease, and the new one is not kept",
-    () =>
-      inWorld(async (world) => {
-        const met = await acquiredUnderOne(world, "former");
-        expect(met).toEqual({ reason: "held", isNamedInDetail: true, free: [false, true] });
-      }),
-  );
-
-  test.serial(
-    "a later daemon, holding only the new name, keeps the lease, and the old one is given back",
-    () =>
-      inWorld(async (world) => {
-        const met = await acquiredUnderOne(world, "current");
-        expect(met).toEqual({ reason: "held", isNamedInDetail: true, free: [true, false] });
-      }),
-  );
-
-  test.serial("the holder's prefix names a lease apart from the daemon's on the same path", () =>
-    inWorld(async (world) => {
-      const path = await world.path("apart");
-      const daemon = await world.lease().acquire(path);
-      const holder = await createAbstractSocketLease({ prefixes: ["seatd-holder-lease-"] }).acquire(path);
-      expect([daemon.ok, holder.ok]).toEqual([true, true]);
-      await released(daemon);
+      expect(free()).toEqual([true, true]);
       await released(holder);
     }),
   );

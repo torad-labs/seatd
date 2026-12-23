@@ -18,9 +18,13 @@ describe("daemon service: a crash that takes seats with it", () => {
     const { booted, exit } = await bootRunning(host);
     const { spawned, process } = await booted.features.spawnSeat("live-seat");
 
-    booted.signals.fail(new Error("boom"));
+    const uncaught = new TypeError("Cannot read properties of undefined");
+    booted.signals.fail(uncaught);
     expect(await exit).toBe(1);
     await settle();
+    const [line] = booted.features.logger.lines().filter((entry) => entry.level === "error");
+    expect(line?.message).toBe("uncaught error");
+    expect(line?.fields?.error).toBe(uncaught);
     expect(booted.features.endOf(spawned.episode)).toBe("faultTruncated");
     expect(process.signals).toContain("SIGKILL");
     expect(process.hasExited).toBe(true);
@@ -54,20 +58,7 @@ describe("daemon service: a crash that takes seats with it", () => {
 });
 
 describe("daemon service: what a crash logs and stops", () => {
-  test("an uncaught error is logged as the error itself, so its stack reaches the log", async () => {
-    const host = createHost();
-    const { booted, exit } = await bootRunning(host);
-    const uncaught = new TypeError("Cannot read properties of undefined");
-
-    booted.signals.fail(uncaught);
-    expect(await exit).toBe(1);
-
-    const [line] = booted.features.logger.lines().filter((entry) => entry.level === "error");
-    expect(line?.message).toBe("uncaught error");
-    expect(line?.fields?.error).toBe(uncaught);
-  });
-
-  test("an effect that throws is logged as the error itself, so its stack reaches the log", async () => {
+  test("a host token write failure crashes before readiness and logs the original error and stack", async () => {
     const host = createHost();
     const booted = bootDaemon(host);
     booted.features.clientTokens.refuseWrites({
@@ -77,6 +68,8 @@ describe("daemon service: what a crash logs and stops", () => {
     });
 
     expect(await booted.start()).toBe(1);
+    expect(booted.daemon.state().kind).toBe("crashed");
+    expect(messagesOf(booted.notifier)).toEqual([]);
 
     const [line] = booted.features.logger.lines().filter((entry) => entry.message === "daemon effect failed");
     const logged = line?.fields?.error;

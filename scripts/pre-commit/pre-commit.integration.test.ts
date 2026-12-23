@@ -23,28 +23,33 @@ import {
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 describe("the pre-commit hook, on the staged files", () => {
-  test("runs Biome and ast-grep on the staged file through the project's runner, which may not fetch them", async () => {
-    const hook = await runHook(LOGGING_TOOLS);
-
-    expect(hook.exit).toBe(0);
-    expect(hook.calls).toEqual([
-      "biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true apps/seat/seat.ts",
-      "ast-grep scan apps/seat/seat.ts",
-    ]);
-  });
-
-  test("hands each staged name to the tools whole, one holding a space or a letter outside ASCII included", async () => {
-    const named = ["apps/seat/a seat.ts", "apps/seat/caf\u00E9.ts"];
+  test("both offline tools receive every staged path intact, including non-TS files, spaces and Unicode", async () => {
+    const named = [
+      "apps/seat/a seat.ts",
+      "apps/seat/caf\u00E9.ts",
+      "apps/seat/notes.md",
+      "apps/seat/tool.mts",
+    ];
     const sources = Object.fromEntries(named.map((path) => [path, "export const named = 1;\n"]));
-    const hook = await runHook({
-      ...RUNNER_STAND_IN,
-      [BIOME]: eachArgumentTool("biome"),
-      [AST_GREP]: eachArgumentTool("ast-grep"),
-      ...sources,
-    });
-    const files = [...named, "apps/seat/seat.ts"];
+    const hook = await runHook(
+      {
+        ...RUNNER_STAND_IN,
+        [BIOME]: eachArgumentTool("biome"),
+        [AST_GREP]: eachArgumentTool("ast-grep"),
+        ...sources,
+      },
+      {
+        // Neither change affects what the tools read. Even refreshing a stat must use an index copy.
+        afterStaging: async (tree: string) => {
+          await setUp(["chmod", "+x", "apps/seat/tool.mts"], { cwd: tree });
+          await setUp(["touch", "-t", LONG_PAST, SEAT_SOURCE], { cwd: tree });
+        },
+      },
+    );
+    const files = [...named, SEAT_SOURCE].sort();
 
     expect(hook.exit).toBe(0);
+    expect(hook.isIndexChanged).toBe(false);
     expect(hook.calls).toEqual([
       "biome argument: check",
       "biome argument: --colors=off",
@@ -65,33 +70,9 @@ describe("the pre-commit hook, on the staged files", () => {
       `ast-grep scan ${SEAT_SOURCE}`,
     ]);
   });
-
-  test("passes on what ast-grep says when it holds bytes that are not UTF-8, as a staged name may, as text", async () => {
-    const saysLatinName = `#!/bin/sh\nprintf 'apps/seat/caf\\351.ts: an error\\n' >&2\nexit 1\n`;
-    const hook = await runHook({ ...LOGGING_TOOLS, [AST_GREP]: saysLatinName });
-
-    expect(hook.exit).toBe(1);
-    expect(hook.stderr).toContain("apps/seat/caf\uFFFD.ts: an error");
-    expect(hook.stderr).not.toContain("binary file matches");
-  });
 });
 
 describe("the pre-commit hook, on which tools a staged file reaches", () => {
-  test("hands both tools every staged file, TypeScript of any module kind or not", async () => {
-    const hook = await runHook({
-      ...LOGGING_TOOLS,
-      "apps/seat/notes.md": "# notes\n",
-      "apps/seat/tool.mts": "export const tool = 1;\n",
-    });
-    const files = "apps/seat/notes.md apps/seat/seat.ts apps/seat/tool.mts";
-
-    expect(hook.exit).toBe(0);
-    expect(hook.calls).toEqual([
-      `biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true ${files}`,
-      `ast-grep scan ${files}`,
-    ]);
-  });
-
   test("runs no tool and lets the commit through when only files outside the checked folders are staged", async () => {
     const hook = await runHook(
       { ...LOGGING_TOOLS, "docs/notes.md": "# notes\n" },
@@ -108,19 +89,31 @@ const changeTheSeatOnDisk = (tree: string): Promise<number> =>
   Bun.write(`${tree}${SEAT_SOURCE}`, "export const seat = 2;\n");
 
 describe("the pre-commit hook, on whether it checks what the commit holds", () => {
-  test("refuses a staged file whose copy on disk changed since, and names it whole, running no tool", async () => {
+  test("names every staged file changed on disk despite index flags or an unchanged timestamp", async () => {
     // dash's echo would split the first name at its line feed and stop printing at the second's `\c`.
-    const odd = ["apps/seat/line\nfeed.ts", "apps/seat/back\\cslash.ts"];
-    const files = { ...LOGGING_TOOLS, ...Object.fromEntries(odd.map((name) => [name, "export {};\n"])) };
-    const changeAllOnDisk = (tree: string): Promise<number[]> =>
-      Promise.all(
-        [SEAT_SOURCE, ...odd].map((name) => Bun.write(`${tree}${name}`, "export const seat = 2;\n")),
-      );
-    const hook = await runHook(files, { afterStaging: changeAllOnDisk });
+    const assumed = "apps/seat/line\nfeed.ts";
+    const skipped = "apps/seat/back\\cslash.ts";
+    const files = {
+      ...LOGGING_TOOLS,
+      [assumed]: "export const seat = 1;\n",
+      [skipped]: "export const seat = 1;\n",
+    };
+    const staged = [SEAT_SOURCE, assumed, skipped];
+    const hook = await runHook(files, {
+      afterStaging: async (tree: string) => {
+        await setUpGit(tree, "update-index", "--assume-unchanged", "--", assumed);
+        await setUpGit(tree, "update-index", "--skip-worktree", "--", skipped);
+        await Promise.all(
+          [assumed, skipped].map((name) => Bun.write(`${tree}${name}`, "export const seat = 2;\n")),
+        );
+        await rewriteInStagedSecond(tree, { path: SEAT_SOURCE, text: "export const seat = 2;\n" });
+      },
+    });
 
     expect(hook.exit).toBe(1);
     expect(hook.calls).toEqual([]);
-    for (const name of [SEAT_SOURCE, ...odd]) {
+    expect(hook.isIndexChanged).toBe(false);
+    for (const name of staged) {
       expect(hook.stderr).toContain(`pre-commit: ${name} changed on disk after it was staged`);
     }
   });
@@ -137,36 +130,6 @@ describe("the pre-commit hook, on whether it checks what the commit holds", () =
       `ast-grep scan ${SEAT_SOURCE}`,
     ]);
   });
-
-  test("checks a staged file whose mode alone changed on disk since, which the tools read the same", async () => {
-    const hook = await runHook(LOGGING_TOOLS, {
-      afterStaging: (tree: string) => setUp(["chmod", "+x", `${tree}${SEAT_SOURCE}`], { cwd: tree }),
-    });
-
-    expect(hook.exit).toBe(0);
-    expect(hook.calls).toEqual([
-      `biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true ${SEAT_SOURCE}`,
-      `ast-grep scan ${SEAT_SOURCE}`,
-    ]);
-  });
-});
-
-describe("the pre-commit hook, on marks that tell git to take a file on disk as staged", () => {
-  for (const mark of ["--assume-unchanged", "--skip-worktree"]) {
-    test(`refuses a staged file marked ${mark} whose copy on disk changed since, leaving the mark`, async () => {
-      const hook = await runHook(LOGGING_TOOLS, {
-        afterStaging: async (tree: string) => {
-          await setUpGit(tree, "update-index", mark, "--", SEAT_SOURCE);
-          await changeTheSeatOnDisk(tree);
-        },
-      });
-
-      expect(hook.exit).toBe(1);
-      expect(hook.calls).toEqual([]);
-      expect(hook.stderr).toContain(`pre-commit: ${SEAT_SOURCE} changed on disk after it was staged`);
-      expect(hook.isIndexChanged).toBe(false);
-    });
-  }
 });
 
 describe("the pre-commit hook, on the lines it drops from what ast-grep says", () => {
@@ -174,16 +137,8 @@ describe("the pre-commit hook, on the lines it drops from what ast-grep says", (
   const warning = "[warn] postinstall script did not run; falling back to runtime binary resolution.";
   /** A finding that holds the warning's words, which no whole line of the noise file is. */
   const finding = "apps/seat/seat.ts: an error, since the postinstall script did not run";
-  /** An ast-grep that prints its package's warning and the finding, then fails. */
-  const saysWarningAndFinding = `#!/bin/sh\nprintf '%s\\n' '${warning}' '${finding}' >&2\nexit 1\n`;
-
-  test("drops the warning's whole line and keeps a finding that holds its words", async () => {
-    const hook = await runHook({ ...LOGGING_TOOLS, [AST_GREP]: saysWarningAndFinding });
-
-    expect(hook.exit).toBe(1);
-    expect(hook.stderr).toContain(finding);
-    expect(hook.stderr).not.toContain(warning);
-  });
+  // An invalid UTF-8 name must still reach stderr as text rather than "binary file matches".
+  const saysWarningAndFinding = `#!/bin/sh\nprintf '%s\\n' '${warning}' '${finding}' >&2\nprintf 'apps/seat/caf\\351.ts: an error\\n' >&2\nexit 1\n`;
 
   test("drops only the noise when the noise file holds blank lines, which would match every line", async () => {
     const hook = await runHook({
@@ -195,6 +150,8 @@ describe("the pre-commit hook, on the lines it drops from what ast-grep says", (
     expect(hook.exit).toBe(1);
     expect(hook.stderr).toContain(finding);
     expect(hook.stderr).not.toContain(warning);
+    expect(hook.stderr).toContain("apps/seat/caf\uFFFD.ts: an error");
+    expect(hook.stderr).not.toContain("binary file matches");
   });
 
   test("keeps every line when the noise file is missing", async () => {
@@ -210,32 +167,6 @@ describe("the pre-commit hook, on the lines it drops from what ast-grep says", (
 });
 
 describe("the pre-commit hook, on the checkout's index", () => {
-  test("checks a staged file whose stat alone changed on disk since, and leaves the checkout's index as it was", async () => {
-    // git diff, finding the copy on disk the same as the staged one, would write the new stat into the index it read.
-    const hook = await runHook(LOGGING_TOOLS, {
-      afterStaging: (tree: string) =>
-        setUp(["touch", "-t", LONG_PAST, `${tree}${SEAT_SOURCE}`], { cwd: tree }),
-    });
-
-    expect(hook.exit).toBe(0);
-    expect(hook.isIndexChanged).toBe(false);
-    expect(hook.calls).toEqual([
-      `biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true ${SEAT_SOURCE}`,
-      `ast-grep scan ${SEAT_SOURCE}`,
-    ]);
-  });
-
-  test("refuses a staged file changed in the second it was staged, which only its content tells", async () => {
-    const hook = await runHook(LOGGING_TOOLS, {
-      afterStaging: (tree: string) =>
-        rewriteInStagedSecond(tree, { path: SEAT_SOURCE, text: "export const seat = 2;\n" }),
-    });
-
-    expect(hook.exit).toBe(1);
-    expect(hook.calls).toEqual([]);
-    expect(hook.stderr).toContain(`pre-commit: ${SEAT_SOURCE} changed on disk after it was staged`);
-  });
-
   test("refuses the commit, running no tool, when git cannot list the staged files", async () => {
     const hook = await runHook(LOGGING_TOOLS, {
       afterStaging: (tree: string) => Bun.write(`${tree}.git/index`, "not an index"),

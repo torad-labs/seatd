@@ -203,7 +203,7 @@ async function onClaudeSession(
   const on = options?.on ?? FABLE;
   let deliver: (signal: string) => void = (): void => undefined;
   await onSession(
-    launchArgsOn(on),
+    [...launchArgsOn(on), "--resume-session-at=checkpoint", "--resume-drops-turn=discarded"],
     async ({ host, daemon, running, first, seen }) => {
       endOnSignal(host, translators);
       if (first?.argv.includes("--acp") !== true) {

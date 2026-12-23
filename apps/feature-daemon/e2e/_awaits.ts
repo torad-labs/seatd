@@ -7,6 +7,8 @@ type WaitedDaemon = Pick<BootedDaemon, "root" | "host">;
 /** What an error says the daemon never showed. */
 interface AwaitOptions {
   readonly what: string;
+  /** Use a single millisecond per yield when a real child must answer within a daemon deadline. */
+  readonly clockSliceMs?: number | undefined;
 }
 
 /** The states a delivery is waited on to reach. */
@@ -19,8 +21,8 @@ interface AliveOptions {
   readonly isAlive: boolean;
 }
 
-/** How many slices a wait advances the manual clock before it gives up, and how far each slice moves it. */
-const MAX_SLICES = 5000;
+/** The same daemon-time budget at normal speed or while waiting on a real child. */
+const WAIT_BUDGET_MS = 100_000;
 const CLOCK_SLICE_MS = 20;
 
 /**
@@ -32,12 +34,13 @@ export async function awaitValue<T>(
   probe: () => Promise<T | undefined> | T | undefined,
   options: AwaitOptions,
 ): Promise<T> {
-  for (let slice = 0; slice < MAX_SLICES; slice += 1) {
+  const step = options.clockSliceMs ?? CLOCK_SLICE_MS;
+  for (let elapsed = 0; elapsed < WAIT_BUDGET_MS; elapsed += step) {
     const found = await probe();
     if (found !== undefined) {
       return found;
     }
-    daemon.root.clock.advance(CLOCK_SLICE_MS);
+    daemon.root.clock.advance(step);
     await Bun.sleep(1);
   }
   throw new Error(`the daemon never showed ${options.what}`);

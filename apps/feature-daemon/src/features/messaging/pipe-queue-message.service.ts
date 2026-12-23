@@ -24,6 +24,7 @@ function newMessage(
     phase: "waiting",
     status: "waiting",
     isNow: false,
+    isProgram: request.isProgram,
     unconfirmedUntil: undefined,
     isRestoredInSession: false,
     ownMark: undefined,
@@ -84,7 +85,13 @@ function restoreMessages(state: PipeState, rows: readonly StoredTurnMessage[]): 
       throw new Error("a pipe queue cannot restore a terminal row");
     }
     const message = newMessage(
-      { kind: "message", id: row.id, text: row.text, from: row.sender },
+      {
+        kind: "message",
+        id: row.id,
+        text: row.text,
+        from: row.sender,
+        isProgram: seam.isProgram,
+      },
       identityOf(row),
     );
     if (restoreAnswers(message, { row, logger: state.logger })) {

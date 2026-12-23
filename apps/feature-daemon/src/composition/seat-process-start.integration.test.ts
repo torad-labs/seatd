@@ -112,6 +112,11 @@ async function withScene(
 
 test("a seat registered hours after its process began finds its transcript from the record that process wrote", async () => {
   await withScene(0, (scene, homeDir) => {
+    for (const leaderStart of [scene.hostStart, leaderStartOfObserver(scene.fixture.observer)]) {
+      const startedAtMs = datedOf(scene, leaderStart) ?? Number.NaN;
+      expect(startedAtMs).toBeGreaterThan(scene.spawnedAtMs - DATED_EARLY_MS);
+      expect(startedAtMs).toBeLessThan(scene.spawnedAtMs + DATED_LATE_MS);
+    }
     expect(lookupOf(scene, homeDir, undefined).locate(SEAT)).not.toEqual({ path: scene.livePath });
     expect(lookupOf(scene, homeDir, scene.hostStart).locate(SEAT)).toEqual({ path: scene.livePath });
   });
@@ -130,27 +135,13 @@ function datedOf(scene: Scene, leaderStart: LeaderStart): number | undefined {
   return dated.startedAtMs;
 }
 
-test("the seat's process is dated by the kernel's start, not by its episode three hours on", async () => {
-  await withScene(0, (scene) => {
-    for (const leaderStart of [scene.hostStart, leaderStartOfObserver(scene.fixture.observer)]) {
-      const startedAtMs = datedOf(scene, leaderStart) ?? Number.NaN;
-      expect(startedAtMs).toBeGreaterThan(scene.spawnedAtMs - DATED_EARLY_MS);
-      expect(startedAtMs).toBeLessThan(scene.spawnedAtMs + DATED_LATE_MS);
-    }
-  });
-});
-
-test("a pid the host places outside the seat's scope is another process, and the seat keeps its episode's start", async () => {
+test("only membership in this scope dates the leader by its kernel start, even in a crowd", async () => {
   await withScene(0, (scene) => {
     scene.fixture.setMembers([]);
     expect(datedOf(scene, scene.hostStart) ?? Number.NaN).toBeGreaterThanOrEqual(
       scene.spawnedAtMs + REGISTERED_LATER_MS,
     );
-  });
-});
 
-test("the leader is dated from its own read even when its scope is too crowded to walk", async () => {
-  await withScene(0, (scene) => {
     // More members than any walk of the scope reads: only the leader's own read can date it.
     scene.fixture.setMembers([
       scene.pid,

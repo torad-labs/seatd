@@ -1,0 +1,157 @@
+import { expect, test } from "bun:test";
+import { cpSync, existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
+import { err, ok } from "@seatd/host/result";
+import { CHILD, inFolder, TEXT } from "./_journal-scene.ts";
+import { launchJournal } from "./pipe-action-ledger.adapter.ts";
+import { JournalRetention, type RetentionOptions } from "./pipe-journal-retention.adapter.ts";
+import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
+
+const SECOND_MS = 1000;
+const DAY_MS = 86_400_000;
+const THREE_DAYS_MS = 259_200_000;
+const PRIVATE = 0o700;
+const BUDGET = 3000;
+const REPEATS = 5;
+const NOW = Date.now();
+
+/** Leases as the kernel holds them: those named are held by a program that still runs. */
+function leasesHeldFor(live: ReadonlySet<string>): PathLease {
+  const take: PathLease["take"] = (path: string): ReturnType<PathLease["take"]> => {
+    if ([...live].some((directory) => path.startsWith(`${directory}/`))) {
+      return err({ reason: "held", detail: "in use" });
+    }
+    const held: HeldPathLease = { release: () => undefined, retire: () => undefined };
+    return ok(held);
+  };
+  return { take, begin: take };
+}
+
+/** What a launcher puts on record of the pipe a journal is of. */
+function register(directory: string, source: string, isDaemonKept: boolean): void {
+  const request = {
+    launchKey: source,
+    session: source,
+    declaration: "d",
+    cwd: "/",
+    argv: ["-"],
+    owner: "host",
+  };
+  launchJournal(directory).commit(0, {
+    request: { ...request, ...(isDaemonKept && { isDaemonKept }) },
+    status: "registered",
+    registration: { source, generation: 1, child: 1, episode: source, scope: directory },
+  });
+}
+
+/** Ends a journal in a folder of its own, some time ago. */
+function endedJournal(directory: string, agoMs: number, isDaemonKept = true): string {
+  const source = directory.slice(directory.lastIndexOf("/") + 1);
+  const opened = openPipeJournalFiles({ directory, source });
+  register(directory, source, isDaemonKept);
+  const text = `${TEXT.repeat(REPEATS)}\n`;
+  opened.journal.append({ kind: "output", descriptor: "stdout", text }, CHILD);
+  opened.journal.seal(0);
+  opened.close();
+  const at = new Date(NOW - agoMs);
+  for (const name of readdirSync(directory)) {
+    utimesSync(`${directory}/${name}`, at, at);
+  }
+  return directory;
+}
+
+function sweep(directory: string, folder: RetentionOptions["folder"], lease: PathLease): number {
+  const retention = new JournalRetention({
+    directory,
+    folder,
+    lease,
+    budget: String(BUDGET),
+    now: (): number => NOW,
+  });
+  return retention.sweep();
+}
+
+const FREE = leasesHeldFor(new Set());
+
+test("old journals go once all of them hold too much: the oldest ended first, never one in use", async () => {
+  await inFolder((root) => {
+    const [oldest = "", second = "", , , own = ""] = Array.from({ length: REPEATS }, (_, index) =>
+      endedJournal(`${root}/${crypto.randomUUID()}`, (REPEATS - index) * SECOND_MS),
+    );
+    expect(sweep(own, "sources", leasesHeldFor(new Set([oldest])))).toBeLessThanOrEqual(BUDGET);
+    expect(existsSync(oldest)).toBe(true);
+    expect(existsSync(own)).toBe(true);
+    expect(existsSync(second)).toBe(false);
+  });
+});
+
+test("only what this folder's keeper made can go, whatever else is in there", async () => {
+  await inFolder((root) => {
+    const old = 2 * DAY_MS;
+    // Named like a journal of the folder without being one, or a journal nobody made for this folder.
+    const [backup, foreign] = [`${root}/m-backup`, `${root}/${crypto.randomUUID()}`];
+    for (const directory of [backup, foreign]) {
+      mkdirSync(directory, { mode: PRIVATE });
+      writeFileSync(`${directory}/notes.txt`, TEXT.repeat(REPEATS * REPEATS));
+      utimesSync(`${directory}/notes.txt`, new Date(NOW - old), new Date(NOW - old));
+    }
+    const kept = endedJournal(`${root}/${crypto.randomUUID()}`, old);
+    const gone = endedJournal(`${root}/m-gone`, old);
+    for (const beside of [".seat", ".stderr"]) {
+      writeFileSync(gone + beside, "");
+    }
+    // A copy has the name, the receipt and the age, and is somebody's all the same.
+    const copy = `${root}/m-copy`;
+    cpSync(gone, copy, { recursive: true, preserveTimestamps: true });
+    // Somebody asked for this one, by a name of their own.
+    const asked = endedJournal(`${root}/m-asked`, old, false);
+    const recent = endedJournal(`${root}/m-recent`, SECOND_MS);
+    const own = endedJournal(`${root}/m-own`, 0);
+    sweep(own, "managed", FREE);
+    const left = readdirSync(root).map((name) => `${root}/${name}`);
+    expect(left.toSorted()).toEqual([asked, backup, copy, foreign, kept, own, recent].toSorted());
+  });
+});
+
+test("a folder somebody asked for is theirs, and nothing beside the journal in it is touched", async () => {
+  await inFolder((root) => {
+    const old = endedJournal(`${root}/${crypto.randomUUID()}`, 2 * DAY_MS);
+    expect(sweep(endedJournal(`${root}/${crypto.randomUUID()}`, 0), "asked", FREE)).toBe(BUDGET);
+    expect(existsSync(old)).toBe(true);
+  });
+});
+
+test("a journal that somebody took up again in the meantime stays", async () => {
+  await inFolder((root) => {
+    const old = endedJournal(`${root}/m-old`, 2 * DAY_MS);
+    const own = endedJournal(`${root}/m-own`, 0);
+    // By the time its lease is free, whoever had it has written to it.
+    const take: PathLease["take"] = (path: string): ReturnType<PathLease["take"]> => {
+      writeFileSync(`${old}/watermarks.json`, "{}");
+      return FREE.take(path);
+    };
+    sweep(own, "managed", { take, begin: take });
+    expect(existsSync(old)).toBe(true);
+  });
+});
+
+test("a damaged journal is passed over and free for others, and the ones after it still go", async () => {
+  await inFolder((root) => {
+    const own = endedJournal(`${root}/m-own`, 0);
+    const damaged = endedJournal(`${root}/m-damaged`, THREE_DAYS_MS);
+    const old = endedJournal(`${root}/m-old`, 2 * DAY_MS);
+    const ended: string[] = [];
+    const held: HeldPathLease = {
+      release: () => ended.push("released"),
+      retire: () => ended.push("retired"),
+    };
+    // It is damaged only once its lease is taken.
+    const take: PathLease["take"] = (): ReturnType<PathLease["take"]> => {
+      writeFileSync(`${damaged}/launch-1`, "{");
+      return ok(held);
+    };
+    sweep(own, "managed", { take, begin: take });
+    expect(ended).toEqual(["released", "retired"]);
+    expect([existsSync(damaged), existsSync(old)]).toEqual([true, false]);
+  });
+});

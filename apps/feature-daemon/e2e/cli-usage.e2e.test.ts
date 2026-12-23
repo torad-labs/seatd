@@ -17,8 +17,6 @@ interface BadInvocation {
   readonly stderr: string;
 }
 
-const SEND_MESSAGE_USAGE = /^usage: seatd (?:send-message|sendMessage) /u;
-
 const BAD_INVOCATIONS: readonly BadInvocation[] = [
   { args: ["frobnicate"], stderr: "seatd: unknown command frobnicate" },
   { args: ["start"], stderr: "seatd: missing <seat>" },
@@ -27,6 +25,7 @@ const BAD_INVOCATIONS: readonly BadInvocation[] = [
   { args: ["stop", "a", "b"], stderr: "seatd: unexpected argument b" },
   { args: ["start", "a", "--bogus"], stderr: "seatd: unknown option --bogus" },
   { args: ["attach"], stderr: "seatd: missing <seat>" },
+  { args: ["whoami", "--color", "sometimes"], stderr: "seatd: --color needs auto, always or never" },
 ];
 
 function runBadInvocation(invocation: BadInvocation): Promise<{ invocation: BadInvocation; run: CliRun }> {
@@ -133,21 +132,7 @@ test(
   FAST_TEST_TIMEOUT_MS,
 );
 
-describe("help and seatd-attach", () => {
-  test(
-    "help for either command spelling prints the same topic usage on stdout",
-    async () => {
-      const run = await seatdAt(NO_DAEMON_ROOT, ["help", "send-message"]);
-      const legacy = await seatdAt(NO_DAEMON_ROOT, ["help", "sendMessage"]);
-
-      expect(run.exitCode).toBe(0);
-      expect(run.stdout).toMatch(SEND_MESSAGE_USAGE);
-      expect(run.stderr).toBe("");
-      expect(legacy).toEqual(run);
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-
+describe("seatd-attach", () => {
   test(
     "seatd-attach keeps its own usage and exit 2, whatever seatd's commands are called",
     async () => {

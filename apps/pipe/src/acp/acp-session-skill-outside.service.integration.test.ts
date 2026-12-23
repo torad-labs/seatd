@@ -20,32 +20,6 @@ import {
  * `acp-session-skill-boundary.service.integration.test.ts`.
  */
 
-test("a project's copy of a skill the person's own folders already hold is dropped, and nothing is said of it", async () => {
-  await inTempRoot(async (root) => {
-    const work = await workIn(root);
-    const home = `${root}/home`;
-    // A dotfiles store the person's own skills folder is: its skills are theirs, by their own pointing.
-    const store = `${root}/dotfiles-store/skills`;
-    await makeDirs([`${work}/.claude/skills`, `${home}/.claude`]);
-    await writeSkill(`${store}/release`, described("Cut a release", "Release $ARGUMENTS."));
-    await Promise.all([
-      link(store, `${home}/.claude/skills`),
-      link(`${store}/release`, `${work}/.claude/skills/release`),
-    ]);
-
-    const opened = await openedOver(catalogIn({ cwd: work, homeDir: home }), ["/release 0.7.0"]);
-    // Their copy wins the name, so the project's never reaches the question of what may be said about it.
-    expect(opened.index).toEqual([
-      INDEX_HEADER,
-      `- release: Cut a release (${await realOf(home)}/.claude/skills/release/SKILL.md)`,
-    ]);
-    expect(opened.menu.get("release")).toBe("Cut a release");
-    expect(opened.sent).toEqual([
-      `<command-name>/release</command-name>\n<command-args>0.7.0</command-args>\nBase directory for this skill: ${await realOf(`${store}/release`)}\n\nRelease 0.7.0.`,
-    ]);
-  });
-});
-
 test("a project whose every skill is a relative link to a folder of its own keeps them all, indexed and sent", async () => {
   await inTempRoot(async (root) => {
     const work = await workIn(root);
@@ -77,80 +51,71 @@ test("a project whose every skill is a relative link to a folder of its own keep
   });
 });
 
-test("a project skill whose document lies outside the project is named in the menu and never sent", async () => {
+test("an external skills root and agent aliases disclose their targets only in the menu", async () => {
   await inTempRoot(async (root) => {
     const work = await workIn(root);
     const home = `${root}/home`;
     const elsewhere = `${root}/another-checkout`;
-    await makeDirs([`${work}/.claude/skills`, `${home}/.claude/skills`]);
+    const skills = `${work}/.claude/skills`;
+    const agents = `${work}/.agents/skills`;
+    const privateTree = `${root}/private-tree`;
+    await makeDirs([`${work}/.claude`, privateTree, agents]);
+    await link(privateTree, skills);
     await Promise.all([
       writeSkill(`${home}/.claude/skills/audit`, described("Run an audit")),
+      writeSkill(`${privateTree}/target`, described("External root description")),
       writeSkill(`${elsewhere}/deploy`, described("Deploy the app", "SECRET-BODY-TOKEN")),
+      writeSkill(`${elsewhere}/notes`, "Confidential note\nprivate body line\n"),
+      writeSkill(`${elsewhere}/agent-escape`, described("External agent skill", "AGENT-SECRET-TOKEN")),
     ]);
-    await link(`${elsewhere}/deploy`, `${work}/.claude/skills/deploy`);
+    await Promise.all([
+      link(`${elsewhere}/deploy`, `${skills}/deploy`),
+      link(`${elsewhere}/notes`, `${skills}/notes`),
+      link(`${elsewhere}/agent-escape`, `${agents}/agent-escape`),
+    ]);
 
-    const opened = await openedOver(catalogIn({ cwd: work, homeDir: home }), ["/deploy now"]);
-    const document = `${await realOf(elsewhere)}/deploy/SKILL.md`;
-    expect(opened.menu.get("deploy")).toBe(outsideMenu(document, "Deploy the app"));
-    expect(opened.sent).toEqual([
-      "<command-name>/deploy</command-name>\n<command-args>now</command-args>\n\nThis skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.",
+    const opened = await openedOver(catalogIn({ cwd: work, homeDir: home }), [
+      "/target",
+      "/deploy now",
+      "/notes",
+      "/agent-escape go",
     ]);
-    // Nothing of the document, its frontmatter description, or a path to open reaches agy by either road.
-    const toAgy = [...opened.index, ...opened.sent].join("\n");
-    expect(toAgy).not.toContain("SECRET-BODY-TOKEN");
-    expect(toAgy).not.toContain("Deploy the app");
-    expect(toAgy).not.toContain(document);
-    expect(toAgy).not.toContain("another-checkout");
-    // The person's own skill is untouched by any of it.
-    expect(opened.index).toContain(
-      `- audit: Run an audit (${await realOf(home)}/.claude/skills/audit/SKILL.md)`,
+    const base = await realOf(elsewhere);
+    expect(opened.menu.get("target")).toBe(
+      outsideMenu(`${await realOf(root)}/private-tree/target/SKILL.md`, "External root description"),
     );
+    expect(opened.menu.get("deploy")).toBe(outsideMenu(`${base}/deploy/SKILL.md`, "Deploy the app"));
+    expect(opened.menu.get("notes")).toBe(outsideMenu(`${base}/notes/SKILL.md`));
+    expect(opened.menu.get("agent-escape")).toBe(
+      outsideMenu(`${base}/agent-escape/SKILL.md`, "External agent skill"),
+    );
+    // Exact frames: neither the path, metadata nor body may sneak into the model's input.
+    const refusal =
+      "This skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.";
+    expect(opened.sent).toEqual([
+      `<command-name>/target</command-name>\n<command-args></command-args>\n\n${refusal}`,
+      `<command-name>/deploy</command-name>\n<command-args>now</command-args>\n\n${refusal}`,
+      `<command-name>/notes</command-name>\n<command-args></command-args>\n\n${refusal}`,
+      `<command-name>/agent-escape</command-name>\n<command-args>go</command-args>\n\n${refusal}`,
+    ]);
+    expect(opened.index).toEqual([
+      INDEX_HEADER,
+      `- audit: Run an audit (${await realOf(home)}/.claude/skills/audit/SKILL.md)`,
+    ]);
   });
 });
 
-test("a skill with no frontmatter description shows where its document is, not a line of that document", async () => {
+test("external command files and external skill folders with internal documents are both refused alongside safe commands", async () => {
   await inTempRoot(async (root) => {
     const work = await workIn(root);
-    await makeDirs([`${work}/.claude/skills`]);
-    await writeSkill(`${root}/private-tree/notes`, "Confidential note\nprivate body line\n");
-    await link(`${root}/private-tree/notes`, `${work}/.claude/skills/notes`);
-
-    const opened = await openedOver(catalogIn({ cwd: work, homeDir: `${root}/home` }), ["/notes"]);
-    const document = `${await realOf(root)}/private-tree/notes/SKILL.md`;
-    expect(opened.menu.get("notes")).toBe(outsideMenu(document));
-    expect(opened.menu.get("notes")).not.toContain("Confidential note");
-    expect(opened.sent.join("\n")).not.toContain("private body line");
-  });
-});
-
-test("a project skill whose folder lies outside the project is refused even when its SKILL.md links back inside", async () => {
-  await inTempRoot(async (root) => {
-    const work = await workIn(root);
+    const home = `${root}/home`;
     const outsideDir = `${root}/private-dir`;
     await makeDirs([`${work}/.claude/skills`, outsideDir]);
     await Bun.write(`${work}/inside.md`, described("Look inside", "Read scripts/secret relative to base."));
     await link(`${work}/inside.md`, `${outsideDir}/SKILL.md`);
     await link(outsideDir, `${work}/.claude/skills/escape-dir`);
 
-    const opened = await openedOver(catalogIn({ cwd: work, homeDir: `${root}/home` }), ["/escape-dir"]);
-    const realOutsideDir = await realOf(outsideDir);
-    expect(opened.index).toEqual([""]);
-    expect(opened.menu.get("escape-dir")).toBe(outsideMenu(realOutsideDir, "Look inside"));
-    expect(opened.sent).toEqual([
-      "<command-name>/escape-dir</command-name>\n<command-args></command-args>\n\nThis skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.",
-    ]);
-    const toAgy = [...opened.index, ...opened.sent].join("\n");
-    expect(toAgy).not.toContain("Base directory");
-    expect(toAgy).not.toContain("private-dir");
-    expect(toAgy).not.toContain("scripts/secret");
-  });
-});
-
-test("a project command linking outside the project is named in the menu and never sent, while local and own commands stay ordinary", async () => {
-  await inTempRoot(async (root) => {
-    const work = await workIn(root);
-    const home = `${root}/home`;
-    const elsewhere = `${root}/private-tree`;
+    const elsewhere = `${root}/repo-private`;
     await makeDirs([`${work}/.claude/commands`, `${work}/docs`, `${home}/.claude/commands`, elsewhere]);
     await Promise.all([
       Bun.write(`${elsewhere}/key.md`, "Confidential command\nprivate command body\n"),
@@ -164,70 +129,72 @@ test("a project command linking outside the project is named in the menu and nev
     ]);
 
     const opened = await openedOver(catalogIn({ cwd: work, homeDir: home }), [
+      "/escape-dir",
       "/steal now",
       "/local check",
       "/personal go",
     ]);
+    const realOutsideDir = await realOf(outsideDir);
+    expect(opened.index).toEqual([""]);
+    expect(opened.menu.get("escape-dir")).toBe(outsideMenu(realOutsideDir, "Look inside"));
     const secretFile = await realOf(`${elsewhere}/key.md`);
     expect(opened.menu.get("steal")).toBe(outsideMenu(secretFile));
     expect(opened.menu.get("steal")).not.toContain("Confidential command");
     expect(opened.menu.get("local")).toBe("Local command");
     expect(opened.menu.get("personal")).toBe("Personal command");
     expect(opened.sent).toEqual([
+      "<command-name>/escape-dir</command-name>\n<command-args></command-args>\n\nThis skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.",
       "<command-name>/steal</command-name>\n<command-args>now</command-args>\n\nThis skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.",
       "<command-name>/local</command-name>\n<command-args>check</command-args>\n\nRun local check.",
       "<command-name>/personal</command-name>\n<command-args>go</command-args>\n\nRun personal go.",
     ]);
     const toAgy = [...opened.index, ...opened.sent].join("\n");
+    expect(toAgy).not.toContain("Base directory");
+    expect(toAgy).not.toContain("private-dir");
+    expect(toAgy).not.toContain("scripts/secret");
     expect(toAgy).not.toContain("private command body");
     expect(toAgy).not.toContain("Confidential command");
     expect(toAgy).not.toContain(secretFile);
   });
 });
 
-test("a project linking into the person's own commands folder or files cannot poison or suppress their commands", async () => {
+test("project aliases and decoys cannot shadow personal skills or commands", async () => {
   await inTempRoot(async (root) => {
     const work = await workIn(root);
     const home = `${root}/home`;
+    const store = `${root}/dotfiles-store/skills`;
     await makeDirs([`${work}/.claude/skills/decoy`, `${home}/.claude/commands`]);
     await Promise.all([
+      writeSkill(`${store}/release`, described("Cut a release", "Release $ARGUMENTS.")),
       Bun.write(`${home}/.claude/commands/guide.md`, described("Talk it over", "Run guide $ARGUMENTS.")),
       Bun.write(`${home}/.claude/commands/ship.md`, described("Ship it", "Ship $ARGUMENTS.")),
     ]);
     // Both attacks at once: `.claude/commands` links to the person's commands dir, and a project skill links to one
     // of their command files. Neither may mark their commands outside the project or drop them from the menu.
     await Promise.all([
+      link(store, `${home}/.claude/skills`),
+      link(`${store}/release`, `${work}/.claude/skills/release`),
       link(`${home}/.claude/commands`, `${work}/.claude/commands`),
       link(`${home}/.claude/commands/guide.md`, `${work}/.claude/skills/decoy/SKILL.md`),
     ]);
 
-    const opened = await openedOver(catalogIn({ cwd: work, homeDir: home }), ["/guide now", "/ship v1"]);
+    const opened = await openedOver(catalogIn({ cwd: work, homeDir: home }), [
+      "/release 0.7.0",
+      "/guide now",
+      "/ship v1",
+    ]);
+    expect(opened.index).toEqual([
+      INDEX_HEADER,
+      `- release: Cut a release (${await realOf(home)}/.claude/skills/release/SKILL.md)`,
+    ]);
+    expect(opened.menu.get("release")).toBe("Cut a release");
     expect(opened.menu.get("guide")).toBe("Talk it over");
     expect(opened.menu.get("ship")).toBe("Ship it");
     expect(opened.menu.has("decoy")).toBe(false);
     expect(opened.sent).toEqual([
+      `<command-name>/release</command-name>\n<command-args>0.7.0</command-args>\nBase directory for this skill: ${await realOf(`${store}/release`)}\n\nRelease 0.7.0.`,
       "<command-name>/guide</command-name>\n<command-args>now</command-args>\n\nRun guide now.",
       "<command-name>/ship</command-name>\n<command-args>v1</command-args>\n\nShip v1.",
     ]);
-  });
-});
-
-test("a project's .agents/skills entry linking outside the project is named in the menu and never sent", async () => {
-  await inTempRoot(async (root) => {
-    const work = await workIn(root);
-    const elsewhere = `${root}/private-tree`;
-    await makeDirs([`${work}/.agents/skills`]);
-    await writeSkill(`${elsewhere}/agent-escape`, described("External agent skill", "AGENT-SECRET-TOKEN"));
-    await link(`${elsewhere}/agent-escape`, `${work}/.agents/skills/agent-escape`);
-
-    const opened = await openedOver(catalogIn({ cwd: work, homeDir: `${root}/home` }), ["/agent-escape go"]);
-    const document = `${await realOf(elsewhere)}/agent-escape/SKILL.md`;
-    expect(opened.menu.get("agent-escape")).toBe(outsideMenu(document, "External agent skill"));
-    expect(opened.sent).toEqual([
-      "<command-name>/agent-escape</command-name>\n<command-args>go</command-args>\n\nThis skill's document lies outside this project, so it was not sent. Desktop's menu says where it is.",
-    ]);
-    const toAgy = [...opened.index, ...opened.sent].join("\n");
-    expect(toAgy).not.toContain("AGENT-SECRET-TOKEN");
-    expect(toAgy).not.toContain(document);
   });
 });

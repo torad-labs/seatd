@@ -12,6 +12,7 @@ import { isTaskToolName, subagentKillTargetOf, taskCardOf } from "./acp-task-car
  * - a tool `agy` declared from an MCP server, called as `mcp_<server>_<tool>`, -> `mcp__<server>__<tool>` too, the
  *   server told apart by the session's own server names, since both names may hold underscores; an `mcp_` name no
  *   server explains keeps `agy`'s name and arguments, untouched by every heuristic below;
+ * - `run_workflow` -> agy's own name + `local_workflow` task tracking: its call stays open until the run ends;
  * - `run_command` / `kind: "execute"` -> `Bash` + `local_bash` task tracking (foreground and background);
  * - `manage_task`, `manage_subagents` and `send_message` -> the cards of `acp-task-cards.policy.ts`
  *   (`TaskOutput`, `TaskStop`, `ListAgents`, `SendMessage`), and `schedule` with them keeps `agy`'s name;
@@ -24,6 +25,7 @@ const PATTERN_KEYS = ["pattern", "query", "Query", "Pattern"] as const;
 const URL_KEYS = ["url", "Url"] as const;
 const DEFAULT_SUBAGENT_TYPE = "general-purpose";
 const FALLBACK_TOOL_NAME = "Tool";
+const WORKFLOW_TOOL_NAME = "run_workflow";
 
 function rawTextOf(raw: JsonRecord, keys: readonly string[]): string | undefined {
   for (const key of keys) {
@@ -144,11 +146,25 @@ function bashCardOf(raw: JsonRecord, title: string): ToolCard {
   };
 }
 
+/** A workflow run holds its turn, as a command does, until `agy` says it went to the background. */
+function workflowCardOf(raw: JsonRecord, title: string): ToolCard {
+  const description = stringField(raw, "Description") ?? stringField(raw, "ScriptPath") ?? title;
+  return {
+    name: WORKFLOW_TOOL_NAME,
+    input: raw,
+    title: description,
+    trackedTask: { taskType: "local_workflow", description, subagentType: undefined, isBackgrounded: false },
+  };
+}
+
 function namedToolCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCard | undefined {
   const name = stringField(call, "name");
   const path = firstLocationPath(call) ?? rawTextOf(raw, PATH_KEYS);
   if (name === "ask_question") {
     return askQuestionToolCardOf(raw);
+  }
+  if (name === WORKFLOW_TOOL_NAME) {
+    return workflowCardOf(raw, title);
   }
   if (name === "run_command") {
     return bashCardOf(raw, title);

@@ -16,6 +16,8 @@ describe("SSH is selected outside literal program arguments and message bodies",
     ["seatd", ["--unknown", "sendMessage", "worker", "deploy", "--remote", HOST]],
     ["seatd", ["start", "worker", "--provider", "--remote", "claude"]],
     ["seatd", ["start", "worker", "--", "--remote", HOST]],
+    ["seatd", ["workflow", "build", "--remote", "-o", "plan.json"]],
+    ["seatd", ["workflow", "show", `--remote=${HOST}`]],
     ["seatd", ["workspace", "attach", "desk", "--window", "--remote"]],
     ["seatd", ["workspace", "pane-launch", "desk", "pane", "new-seat", "--", "program", "--remote", HOST]],
   ] as const;
@@ -24,6 +26,19 @@ describe("SSH is selected outside literal program arguments and message bodies",
       expect(remoteInvocationOf({ program, argv, isStdinTty: true })).toEqual({ kind: "local" });
     });
   }
+
+  test("only a leading remote selector belongs to seatd, not the workflow client", () => {
+    const argv = ["workflow", "check", "--remote=plan"];
+    expect(
+      remoteInvocationOf({ program: "seatd", argv: ["--remote", HOST, ...argv], isStdinTty: true }),
+    ).toEqual({
+      kind: "remote",
+      program: "seatd",
+      destination: HOST,
+      argv,
+      isTty: false,
+    });
+  });
 
   test("only the transport selector is removed; every other word remains identical", () => {
     const args = [

@@ -8,7 +8,9 @@ import { sysctlByName } from "./libsystem.ts";
  * inside one boot would make the next daemon restore seats that nothing ended. The pid space is "darwin", the constant
  * Claude Code writes as `pidDomain` in its session records on a Mac (read by milestone 09 from Claude Code 2.1.328's
  * darwin build; Linux's form is `linux:<machine-id>:<pid namespace>`): a Mac has one pid space. A sysctl that cannot
- * be read is a fact the host did not give.
+ * be read is a fact the host did not give. Nor is the memory still available: macOS reports page counts by queue
+ * and how hard memory is pressed, not an estimate in bytes of what programs can still be given as Linux's
+ * `MemAvailable` is, so a figure made of those counts would be this adapter's guess, not the host's.
  */
 
 const PID_DOMAIN = "darwin";
@@ -55,6 +57,7 @@ export interface DarwinHostSysctls {
 export function createDarwinHostFacts(sysctls: DarwinHostSysctls = DARWIN_HOST_SYSCTLS): HostFacts {
   return {
     memoryBytes: (): number | undefined => memoryOf(sysctls.memory),
+    availableMemoryBytes: (): undefined => undefined,
     bootId: (): string | undefined => textOf(sysctls.boot),
     pidDomain: (): string | undefined => PID_DOMAIN,
   };

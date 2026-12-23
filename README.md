@@ -22,7 +22,7 @@ launchers keep their processes running and can re-register them, if admitted, wh
 | Daemon restart | Restarting the server kills every session | With the separate holder (`seatd-holder`) running, the PTYs it owns survive a daemon restart or crash. Pipe seats' launchers keep their processes running and can re-register if admitted |
 | Launching | A single command string goes through a shell; launch commands also accept direct argv | argv only, with zero shell evaluation. Programs on `PATH`, absolute paths and relative paths just work |
 | Program knowledge | None | Reloadable JSON harness profiles (`SIGHUP`, no restart) that describe how to resume, read and message each agent CLI |
-| Agent awareness | None | Per-seat `working` / `idle` / `waiting` / `dead` / `unknown` state, `seatd wait`, event streams, and a tracked message queue (`sendMessage`, turn inbox) |
+| Agent awareness | None | Per-seat `working` / `idle` / `waiting` / `dead` / `unknown` state, `seatd wait`, event streams, and a tracked message queue (`sendMessage`, turn inbox); [waits](docs/cli-reference.md#wait) follow activity and delivery changes on supporting daemons |
 
 You also get tmux-style workspaces (split panes, windows, saved layouts), a live roster (`seatd top`), remote use over
 SSH (`--remote user@host`), and a loopback browser gateway (`seatd-web`) for watching a seat from your phone.
@@ -67,11 +67,11 @@ everything before any service is enabled, without closing your terminal:
   # Multi-call seatd binary, its applet symlinks, and the screen library beside it
   install -d ~/.local/lib/seatd ~/.local/bin ~/.config/systemd/user
   install -m 0755 seatd ~/.local/lib/seatd/
-  for app in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
+  for app in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
     ln -sf seatd "$HOME/.local/lib/seatd/$app"
   done
   install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-  for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do
+  for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
     ln -sf "$HOME/.local/lib/seatd/$bin" "$HOME/.local/bin/$bin"
   done
   # The terminal holder and the daemon as user services
@@ -196,12 +196,42 @@ If the daemon knows it cannot queue a terminal write, it refuses the write rathe
 Pipe seats (`seatd-pipe`) keep their caller's stdin and stdout, with no PTY or screen. Their wrapper owns the program,
 keeps it running through a daemon restart and can re-register it, if admitted, when the daemon returns. They are listed and stoppable like any other seat,
 which is how Claude Desktop's Code sessions become seats. The target launcher handles messages, questions and
-model changes without borrowing another session. Desktop receives the program's task list together with any
-child seats launched from it.
+model changes without borrowing another session. After a rewind, switching from `agy` back to Claude Code
+continues the current conversation without repeating the rewind. Desktop receives the program's task list
+together with any child seats launched from it.
+Each launch uses one child stream. [Adapters and translators](docs/pipe-adapters-v2.md) preserve native
+Desktop messages byte for byte and translate AGY’s session records into Desktop replies. A model change
+transfers control only when the replacement is accepted. If AGY shuts down without confirming it read an
+inbox message, the message stays unconfirmed rather than being sent again.
+[Pipe Stream v2](docs/pipe-stream-v2.md) journals stdout, stderr, observed process events and action receipts
+for replay after exit. Keep the state directory private: it holds raw program data and a control token.
+Use `seatd-pipe --sources-v2` to discover recordings and `--stream-v2 NEW_DIR` to select a directory.
 For sessions using `agy`, see [Desktop permissions](docs/architecture.md#desktop-permissions)
 for the difference between a permission mode, a launch rule and a one-time approval.
 If the default `agy` reports a [temporary backend failure](docs/architecture.md#recovering-an-interrupted-agy-turn),
 the launcher keeps the turn open and asks the same conversation to continue. Stop cancels the wait.
+
+## Project workflows
+
+Build a TypeScript workflow into a portable plan, verify it without executing project code, and simulate
+its recorded cases before launching workers. The optional `seatd-workflows` service stores each live
+run in SQLite and uses the daemon's [managed pipes](docs/managed-pipes.md) for its sessions.
+It can also [watch a pipe it doesn't own](docs/workflow-sdk.md#observing-pipes) without sending input or
+claiming it. Each workflow chooses which extra facts reach its decisions.
+
+```sh
+seatd workflow build examples/workflows/closeout.ts -o closeout.json
+seatd workflow check closeout.json
+seatd workflow test closeout.json
+```
+
+Only build plans from trusted projects. Live activities execute as the coordinator user. See the
+[workflow SDK](docs/workflow-sdk.md) and [deployment guide](docs/deployment.md#workflow-coordinator).
+For unattended runs, the [optional resolver pool](docs/workflow-sdk.md#unattended-recovery)
+bounds recovery attempts. Use `recovery: "retry-only"` on a review that must produce its own verdict.
+Hosts can follow case openings and expirations with `seatd workflow case-event ID CURSOR`.
+The [research](integrations/research/README.md) and [Campaign](integrations/campaign/README.md)
+integrations include observation and rollback. Neither changes an existing project when seatd starts.
 
 ## Documentation
 
@@ -209,7 +239,7 @@ the launcher keeps the turn open and asks the same conversation to continue. Sto
 |---|---|
 | [Getting started](docs/getting-started.md) | Requirements, building, installing from a release, your first seats |
 | [Deployment](docs/deployment.md) | systemd and launchd services, configuration reference, state files, seat groups and limits, upgrades, reboot behavior, remote and browser access, security |
-| [CLI reference](docs/cli-reference.md) | Every `seat`, `seatd`, `seatd-send`, `seatd-attach`, `seatd-pipe` and `seatd-web` command, option and exit code |
+| [CLI reference](docs/cli-reference.md) | Every `seat`, `seatd`, `seatd-send`, `seatd-attach`, `seatd-pipe`, `seatd-web` and `seatd-workflows` command, option and exit code |
 | [Agent integration](docs/agent-integration.md) | Driving seats from programs: JSON output, events, `wait`, messaging, the turn inbox, the socket protocol |
 | [Harness profiles](docs/harness-profiles.md) | `harness-profiles.json`: teaching seatd about an agent CLI, field by field |
 | [Architecture](docs/architecture.md) | Processes, the wire protocol, the screen engine, the code layout, developing seatd |

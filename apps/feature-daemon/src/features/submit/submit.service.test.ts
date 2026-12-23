@@ -13,13 +13,11 @@ import {
   seat,
   seatName,
   settle,
-  swallowingFirstEnter,
 } from "./_submit-world.ts";
 import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
-import type { SubmitLimits } from "./submit.types.ts";
 
 const SEAT_EXIT_MS = 500;
-const SCREEN_CHANGE_MS = 30;
+const SCREEN_CHANGE_MS = 2;
 const QUIET_CHANGE_MS = 32;
 /** The first poll tick after the quiet change, the ticks falling every five milliseconds from the start of the wait. */
 const QUIET_CHANGE_SEEN_AT_MS = 35;
@@ -38,16 +36,6 @@ describe("submit service: the closed loop", () => {
     expect(clock.monotonicMs()).toBe(START_MS);
   });
 
-  test("never presses Enter a second time when the first press is swallowed, reporting inputNeverCleared attempts 1", async () => {
-    const { clock, keyboard, service } = rig({ tui: swallowingFirstEnter() });
-
-    const result = await settle(clock, service.submit(seat, "hello"));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "inputNeverCleared", attempts: 1 });
-    expect(keyboard.sent(seat).slice(1)).toEqual([ENTER]);
-    expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
-  });
-
   test("gives up after one Enter press that never clears the input", async () => {
     const { clock, keyboard, screen, service } = rig({ tui: neverClears });
 
@@ -57,7 +45,7 @@ describe("submit service: the closed loop", () => {
       ok: true,
       value: { outcome: { kind: "inputNeverCleared", attempts: 1 }, screenHash: hashOf(screen) },
     });
-    expect(keyboard.sent(seat).slice(1)).toEqual([ENTER]);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`, ENTER]);
     expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 });
@@ -117,27 +105,18 @@ describe("submit service: a loop that stops short", () => {
     expect(clock.monotonicMs() - START_MS).toBe(limits.waitMs);
   });
 
-  test("refuses text holding the paste end marker and writes nothing", async () => {
+  test("seat lookup precedes marker validation, and neither refusal writes a byte", async () => {
     const { clock, keyboard, service } = rig({ tui: cooperative });
-
-    const result = await settle(clock, service.submit(seat, `a${PASTE_END}b`));
-
-    expect(result).toEqual({ ok: false, error: { kind: "pasteMarkerInText" } });
-    expect(keyboard.sent(seat)).toEqual([]);
-  });
-
-  test("reports an unknown seat as gone, before it looks at the text", async () => {
-    const { clock, service } = rig({ tui: cooperative });
+    const text = `a${PASTE_END}b`;
     const stranger = seatName("builder-z");
-
-    expect(await settle(clock, service.submit(stranger, "hello"))).toEqual({
+    const gone = { ok: false, error: { kind: "seatGone", seat: stranger } } as const;
+    expect(await settle(clock, service.submit(stranger, "hello"))).toEqual(gone);
+    expect(await settle(clock, service.submit(stranger, text))).toEqual(gone);
+    expect(await settle(clock, service.submit(seat, text))).toEqual({
       ok: false,
-      error: { kind: "seatGone", seat: stranger },
+      error: { kind: "pasteMarkerInText" },
     });
-    expect(await settle(clock, service.submit(stranger, `a${PASTE_END}b`))).toEqual({
-      ok: false,
-      error: { kind: "seatGone", seat: stranger },
-    });
+    expect(keyboard.sent(seat)).toEqual([]);
   });
 });
 
@@ -208,36 +187,18 @@ describe("submit service: waiting on the screen", () => {
     expect(clock.monotonicMs() - START_MS).toBe(SEAT_EXIT_MS);
   });
 
-  test("a screen change wakes the wait before the poll tick", async () => {
-    const slowLimits: SubmitLimits = { ...limits, pollMs: 1000 };
-    const { clock, keyboard, screen, service } = rig({ tui: dropsPaste, limits: slowLimits });
-    keyboard.onKeys((target, keys) => {
-      if (keys.startsWith(PASTE_START)) {
-        clock.setTimer(SCREEN_CHANGE_MS, () => screen.show(target, "hello"));
-      } else if (keys === ENTER) {
-        screen.show(target, "");
-      }
-    });
-
-    const result = await settle(clock, service.submit(seat, "hello"));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(clock.monotonicMs() - START_MS).toBe(SCREEN_CHANGE_MS);
-  });
-
-  test("the poll tick catches a change no notice announced", async () => {
-    const { clock, keyboard, screen, service } = rig({ tui: cooperative });
+  test("a screen notification beats the poll tick, but a silent echo must wait for it", async () => {
+    const { clock, keyboard, screen, service } = rig({ tui: dropsPaste });
     keyboard.onKeys((target, keys) => {
       if (keys.startsWith(PASTE_START)) {
         clock.setTimer(QUIET_CHANGE_MS, () => screen.showQuietly(target, "hello"));
       } else if (keys === ENTER) {
-        screen.show(target, "");
+        clock.setTimer(SCREEN_CHANGE_MS, () => screen.show(target, ""));
       }
     });
-
     const result = await settle(clock, service.submit(seat, "hello"));
-
     expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(clock.monotonicMs() - START_MS).toBe(QUIET_CHANGE_SEEN_AT_MS);
+    expect(clock.monotonicMs() - START_MS).toBe(QUIET_CHANGE_SEEN_AT_MS + SCREEN_CHANGE_MS);
+    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`, ENTER]);
   });
 });

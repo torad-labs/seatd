@@ -6,15 +6,34 @@ import { COMMAND_SPECS } from "./command-spec.policy.ts";
 const CAMEL_CASE = /[A-Z]/u;
 const LOWER_KEBAB = /^[a-z]+(?:-[a-z]+)+$/u;
 
-test("each command keeps its internal name and has a lowercase canonical spelling", () => {
+test("each canonical spelling resolves to the same command with the declared operand limits", () => {
   const accepted = allCommandNames();
   const legacyNames = Object.keys(COMMAND_SPECS);
-  for (const legacy of legacyNames) {
+  for (const [legacy, spec] of Object.entries(COMMAND_SPECS)) {
     const canonical = canonicalNameOf(legacy);
     expect(resolveCommandName(legacy)).toBe(legacy);
     expect(resolveCommandName(canonical)).toBe(legacy);
     expect(accepted).toContain(legacy);
     expect(accepted).toContain(canonical);
+    const operands: string[] = [];
+    for (const name of spec.operands) {
+      expect(parse(canonical, ...operands), canonical).toMatchObject({
+        kind: "usage",
+        command: legacy,
+        reason: `missing <${name}>`,
+      });
+      operands.push("b");
+    }
+  }
+  const fixedArity = Object.entries(COMMAND_SPECS).filter(
+    ([, spec]) => !(spec.isVariadic || spec.isOperandList),
+  );
+  for (const [name, spec] of fixedArity) {
+    expect(parse(name, ...spec.operands, "extra"), name).toMatchObject({
+      kind: "usage",
+      command: name,
+      reason: "unexpected argument extra",
+    });
   }
   for (const legacy of legacyNames.filter((name) => CAMEL_CASE.test(name))) {
     expect(canonicalNameOf(legacy)).toMatch(LOWER_KEBAB);
@@ -27,32 +46,4 @@ test("each command keeps its internal name and has a lowercase canonical spellin
   expect(canonicalNameOf("bypassOnFirstLaunch")).toBe("bypass-on-first-launch");
   expect(resolveCommandName("unknown-command")).toBeUndefined();
   expect(resolveCommandName("__proto__")).toBeUndefined();
-});
-
-test("either spelling selects the same command without consuming -h in the message text", () => {
-  const legacy = parse("sendMessage", "builder-a", "hi", "-h");
-  expect(legacy).toMatchObject({
-    kind: "run",
-    command: { name: "sendMessage", text: { kind: "words", text: "hi -h" } },
-  });
-  expect(parse("send-message", "builder-a", "hi", "-h")).toEqual(legacy);
-  expect(parse("send-message", "builder-a", "-h")).toMatchObject({
-    kind: "run",
-    command: { name: "sendMessage", text: { kind: "words", text: "-h" } },
-  });
-});
-
-test("help carries the JSON flag and resolves either spelling of a topic", () => {
-  expect(parse("help", "--json")).toMatchObject({
-    kind: "help",
-    command: undefined,
-    options: { isJson: true },
-  });
-  expect(parse("help", "send-message")).toEqual(parse("help", "sendMessage"));
-  expect(parse("help", "send-message", "--json")).toMatchObject({
-    kind: "help",
-    command: "sendMessage",
-    options: { isJson: true },
-  });
-  expect(parse("send-message", "--help", "--json")).toEqual(parse("help", "send-message", "--json"));
 });

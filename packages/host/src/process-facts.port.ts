@@ -38,6 +38,8 @@ export interface ProcessFact extends ProcessIdentity {
   readonly group: number;
   /** That terminal's foreground process group, 0 when it has no terminal. */
   readonly foregroundGroup: number;
+  /** Whether it leads its session: the one process a terminal opened for a session belongs to, whatever its parent. */
+  readonly isSessionLeader: boolean;
   readonly run: RunState;
   /** CPU time it has used, user and system together, in units of 10 ms on every platform. */
   readonly cpuTicks: number;
@@ -62,13 +64,16 @@ export interface OpenFiles {
   readonly descriptors: number;
 }
 
-/** What one process uses now. */
-export interface ProcessUse {
-  /** Memory charged to this process alone, in bytes: its proportional share on Linux, its footprint on macOS. */
-  readonly memoryBytes: number;
-  /** CPU time it has used, in microseconds, in user mode and in the kernel. */
+/** CPU time one process has used, in microseconds, in user mode and in the kernel. */
+export interface ProcessCpu {
   readonly cpuUserUsec: number;
   readonly cpuSystemUsec: number;
+}
+
+/** What one process uses now. */
+export interface ProcessUse extends ProcessCpu {
+  /** Memory charged to this process alone, in bytes: its proportional share on Linux, its footprint on macOS. */
+  readonly memoryBytes: number;
 }
 
 export interface ProcessFacts {
@@ -85,6 +90,11 @@ export interface ProcessFacts {
    * thread still running, none, or a row the host would not show. A host that cannot tell leaves this out.
    */
   isExitedUnreaped?(pid: number): boolean;
+  /**
+   * True only where the host shows `pid` is a program for another processor that it translates: an Intel program on
+   * Apple silicon, under Rosetta 2. False proves nothing. A host that translates none leaves this out.
+   */
+  isTranslated?(pid: number): boolean;
   /** Its threads, each an opaque id, sorted: compared and counted, never read. A read of its own, as it costs more. */
   threads(pid: number): Read<readonly string[]>;
   /**
@@ -116,8 +126,13 @@ export interface ProcessFacts {
    * for. An environment longer than 65,536 bytes is `unreadable`: it is never read whole.
    */
   environment(pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>>;
-  /** What it uses now. */
+  /**
+   * What it uses now. On Linux the kernel walks the process's whole page table to answer, a millisecond for a process of
+   * ordinary size and tens for a large one, so a caller that reads often reads `cpu` and this rarely.
+   */
   use(pid: number): Read<ProcessUse>;
+  /** The CPU time `use` answers, without its memory: as cheap as its fact. */
+  cpu(pid: number): Read<ProcessCpu>;
   /** Every live process whose controlling terminal is this device, sorted. Device 0 is no terminal and lists none. */
   onTerminal(device: number): Read<readonly number[]>;
   /** Every live process of the user this process runs as, sorted. */

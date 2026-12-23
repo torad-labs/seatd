@@ -1,19 +1,21 @@
 import {
   answeredIdOf,
   echoedOf,
-  lastPromptsOf,
   resultOf,
   type Trace,
   type TraceEvent,
+  withdrawnOf,
 } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isLostGiveBackReopening,
   isNothingTaken,
-  isWaiting,
+  isStoppedIdle,
   onApplied,
+  onCancel,
   onTooLate,
+  onWithdrawalAnswered,
   type Pressed,
   report,
   type SendNowWalk,
@@ -26,7 +28,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * Send now table promises it (`acp-send-now.policy.ts`):
  * - the Desktop turn open as Desktop was answered, unless a Stop already reached it, is stopped: a `session/cancel`
  *   reaches `agy` while it is open, or its result says it was stopped, or `agy` took no prompt in it at all (it
- *   refused each at the door), so no work ran to stop. Followed by the turn, not by the `agy` holding it, so a turn
+ *   refused each at the door), so no work ran to stop, or the cancel reached an `agy` running nothing, each prompt of
+ *   the turn over by then or refused at the door. Followed by the turn, not by the `agy` holding it, so a turn
  *   whose `agy` was lost and is being opened again to be given its prompt owes the stop too. One exception, the
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
@@ -49,6 +52,17 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * left out, since they may hold it behind a change.
  */
 
+/** The last prompt that carried each Desktop message, over the whole run. */
+function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
+  const last = new Map<string, number>();
+  for (const event of trace) {
+    if (event.kind === "prompt" && event.message !== undefined) {
+      last.set(event.message, event.prompt);
+    }
+  }
+  return last;
+}
+
 function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resultOf>>): void {
   const { pressed, open } = walk;
   if (pressed !== undefined && result.uuid === pressed.uuid) {
@@ -69,7 +83,8 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
     return;
   }
   walk.pressed.owedStop = undefined;
-  if (!(isStopped || isNothingTaken(owed) || walk.deciding.has(walk.pressed.uuid))) {
+  const isNothingRun = isNothingTaken(owed) || isStoppedIdle(walk, owed);
+  if (!(isStopped || isNothingRun || walk.deciding.has(walk.pressed.uuid))) {
     report(walk, "the work it was pressed in was not stopped", walk.pressed.uuid);
   }
 }
@@ -92,6 +107,7 @@ function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
   const id = answeredIdOf(event.line) ?? "";
   walk.unanswered.delete(id);
   walk.barriers.delete(id);
+  onWithdrawalAnswered(walk, id, withdrawnOf(event.line) !== undefined);
   const uuid = walk.asked.get(id);
   const outcome = stringField(recordField(recordField(event.line, "response"), "response"), "outcome");
   if (uuid !== undefined && outcome === "applied") {
@@ -117,6 +133,7 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
     refusedOpener: undefined,
     prompts: new Set(),
     refused: new Set(),
+    endedAtIdleStop: undefined,
   };
   walk.open.prompts.add(event.prompt);
   if (message === walk.open.opener) {
@@ -183,7 +200,8 @@ function onStop(walk: SendNowWalk): void {
   if (walk.open !== undefined) {
     walk.open.isStopped = true;
   } else if (walk.agy.isIdle()) {
-    for (const message of walk.sent.filter((sent) => isWaiting(walk, sent))) {
+    // One Desktop asked to withdraw is reached as well, whatever its withdrawal is answered later.
+    for (const message of walk.sent.filter((sent) => !walk.given.has(sent))) {
       walk.settled.add(message);
     }
   }
@@ -193,6 +211,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
   const subtype = stringField(event.request, "subtype");
   const uuid = stringField(event.request, "message_uuid");
   if (subtype === "update_queued_message" && uuid !== undefined) {
+    walk.atPress = event.atPress;
     walk.asked.set(event.id, uuid);
     return;
   }
@@ -201,7 +220,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
   if (subtype === "interrupt") {
     onStop(walk);
   } else if (subtype === "cancel_async_message" && uuid !== undefined) {
-    walk.settled.add(uuid);
+    walk.withdrawing.set(event.id, uuid);
     if (uuid === walk.pressed?.uuid) {
       walk.pressed = undefined;
     }
@@ -218,8 +237,8 @@ function onHooks(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
 }
 
 function onAgyEvent(walk: SendNowWalk, event: TraceEvent): void {
-  if (event.kind === "cancel" && walk.open !== undefined) {
-    walk.open.isStopped = true;
+  if (event.kind === "cancel" || event.kind === "cancel_idle") {
+    onCancel(walk, event.kind === "cancel_idle");
   } else if (event.kind === "prompt_end") {
     walk.endings.set(event.prompt, event.ending);
     if (event.isAtDoor === true) {
@@ -277,6 +296,7 @@ function sendNowViolations(trace: Trace): readonly Violation[] {
     gives: new Map(),
     read: new Set(),
     settled: new Set(),
+    withdrawing: new Map(),
     unanswered: new Set(),
     isAgyOpen: false,
     hooked: new Set(),

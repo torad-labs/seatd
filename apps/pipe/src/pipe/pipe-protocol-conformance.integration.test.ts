@@ -41,12 +41,14 @@ const EXPECTED_MCP_SERVERS = 13;
 const DRIFT_CORPUS = parseRecordedCorpus(
   [
     '{"ts":"2026-11-29T00:00:00.000Z","dir":"app->cli","seat":"desk","frame":{"type":"control_request","request_id":"r-fut-1","request":{"subtype":"future_desktop_request"}}}',
-    '{"ts":"2026-11-29T00:00:00.010Z","dir":"cli->app","seat":"desk","frame":{"type":"control_response","response":{"subtype":"success","request_id":"r-fut-1","response":{}}}}',
+    '{"ts":"2026-11-29T00:00:00.010Z","dir":"cli->app","seat":"desk","frame":{"type":"control_response","response":{"subtype":"success","request_id":"r-fut-1","response":{"claude_code_version":"2.1.331"}}}}',
     '{"ts":"2026-11-29T00:00:00.020Z","dir":"app->cli","seat":"desk","frame":{"type":"future_app_event","payload":{"ok":true}}}',
     '{"ts":"2026-11-29T00:00:00.030Z","dir":"cli->app","seat":"desk","frame":{"type":"system","subtype":"future_notice","claude_code_version":"2.2.0"}}',
     '{"ts":"2026-11-29T00:00:00.040Z","dir":"cli->app","seat":"desk","frame":{"type":"future_cli_frame","detail":"untouched"}}',
     '{"ts":"2026-11-29T00:00:00.050Z","dir":"cli->app","seat":"desk","frame":{"type":"control_request","request_id":"c-fut-1","request":{"subtype":"future_cli_dialog"}}}',
     '{"ts":"2026-11-29T00:00:00.060Z","dir":"app->cli","seat":"desk","frame":{"type":"control_response","response":{"subtype":"success","request_id":"c-fut-1","response":{}}}}',
+    '{"ts":"2026-11-29T00:00:00.070Z","dir":"app->cli","seat":"desk","frame":{"type":"control_request","request_id":"r2","request":{"subtype":"brand_new_op"}}}',
+    '{"ts":"2026-11-29T00:00:00.080Z","dir":"cli->app","seat":"desk","frame":{"type":"control_request","request_id":"c2","request":{"subtype":"unmapped_cli_ask"}}}',
   ].join("\n"),
 );
 
@@ -262,15 +264,25 @@ test("relays unfamiliar future frames and subtypes untouched while checkCorpusCo
   const expectedCli = DRIFT_CORPUS.filter((entry) => entry.dir === "cli->app").map((entry) => entry.frame);
   expect(replayed.exitCode).toBe(0);
   expect(diffFrameStreams(expectedApp, replayed.childFrames)).toEqual([]);
-  expect(diffFrameStreams(expectedCli, replayed.desktopFrames)).toEqual([]);
+  // The relay forwards every frame, then closes both outstanding requests on program exit.
+  const onExit = parsedLinesOf([
+    '{"type":"control_response","response":{"subtype":"error","request_id":"r2","error":"The program exited before it answered this request."}}',
+    '{"type":"control_cancel_request","request_id":"c2"}',
+  ]);
+  expect(diffFrameStreams([...expectedCli, ...onExit], replayed.desktopFrames)).toEqual([]);
+
+  const pending = checkCorpusContract(DRIFT_CORPUS, contract);
+  expect(pending.missingAppResponses).toEqual(["r2:brand_new_op"]);
+  expect(pending.missingCliResponses).toEqual(["c2:unmapped_cli_ask"]);
 
   const report = checkCorpusContract(replayed.recorded, contract);
   expect(report.missingAppResponses).toEqual([]);
   expect(report.missingCliResponses).toEqual([]);
-  expect(report.unknownAppSubtypes).toEqual(["future_desktop_request"]);
+  expect(report.unknownAppSubtypes).toEqual(["future_desktop_request", "brand_new_op"]);
   expect(report.unknownCliFrames).toEqual(["system/future_notice", "future_cli_frame"]);
-  expect(report.unknownCliSubtypes).toEqual(["future_cli_dialog"]);
+  expect(report.unknownCliSubtypes).toEqual(["future_cli_dialog", "unmapped_cli_ask"]);
   expect(report.versionWarnings).toEqual([
+    `CLI version 2.1.331 is newer than contract baseline ${contract.cliVersion}`,
     `CLI version 2.2.0 is newer than contract baseline ${contract.cliVersion}`,
   ]);
 });

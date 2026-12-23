@@ -8,6 +8,8 @@ const ROOT = "/tmp/seatd-holder-root";
 const HOME = "/home/someone";
 const DEFAULT_REPLAY_BYTES = 1_048_576;
 const GIB = 1_073_741_824;
+const CURRENT = "SEATD_HOLDER_REPLAY_BYTES";
+const FORMER = "TORAD_SEATD_HOLDER_REPLAY_BYTES";
 const NOTHING_THERE: ProofFinding = { kind: "none" };
 const A_FILE_THERE: ProofFinding = { kind: "file" };
 const noProof = (): ProofFinding => NOTHING_THERE;
@@ -18,7 +20,8 @@ function envOf(pairs: readonly (readonly [string, string])[]): Readonly<Record<s
 }
 
 describe("the root", () => {
-  test("a named root holds the socket and the token", () => {
+  test("only an absolute named root can hold the socket and token", () => {
+    expect(loadHolderConfig(envOf([["SEATD_ROOT", "relative/root"]]), noProof)).toMatchObject({ ok: false });
     expect(loadHolderConfig(envOf([["SEATD_ROOT", ROOT]]), noProof)).toEqual({
       ok: true,
       value: {
@@ -30,84 +33,63 @@ describe("the root", () => {
     });
   });
 
-  test("with no root named, the legacy root is taken when its host token is there, as every reader does", () => {
-    const config = loadHolderConfig(envOf([["HOME", HOME]]), legacyProof);
-    expect(config).toMatchObject({ ok: true, value: { root: `${HOME}/.torad` } });
-  });
-
-  test("with no root named and no legacy token, the standard root is taken", () => {
-    const config = loadHolderConfig(envOf([["HOME", HOME]]), noProof);
-    expect(config).toMatchObject({ ok: true, value: { root: `${HOME}/.local/state/seatd` } });
-  });
-
-  test("a relative root is refused", () => {
-    expect(loadHolderConfig(envOf([["SEATD_ROOT", "relative/root"]]), noProof)).toMatchObject({ ok: false });
+  test("only proof of the legacy root displaces the standard default", () => {
+    const env = envOf([["HOME", HOME]]);
+    expect(loadHolderConfig(env, legacyProof)).toMatchObject({ ok: true, value: { root: `${HOME}/.torad` } });
+    expect(loadHolderConfig(env, noProof)).toMatchObject({
+      ok: true,
+      value: { root: `${HOME}/.local/state/seatd` },
+    });
   });
 });
 
+function replayUnder(name: string, value: string): ReturnType<typeof loadHolderConfig> {
+  return loadHolderConfig(
+    envOf([
+      ["SEATD_ROOT", ROOT],
+      [name, value],
+    ]),
+    noProof,
+  );
+}
+
 describe("the replay size", () => {
-  test("is read under its seatd name and its former name", () => {
-    const current = loadHolderConfig(
-      envOf([
-        ["SEATD_ROOT", ROOT],
-        ["SEATD_HOLDER_REPLAY_BYTES", "2048"],
-      ]),
-      noProof,
-    );
-    const former = loadHolderConfig(
-      envOf([
-        ["SEATD_ROOT", ROOT],
-        ["TORAD_SEATD_HOLDER_REPLAY_BYTES", "4096"],
-      ]),
-      noProof,
-    );
-    expect(current).toMatchObject({ ok: true, value: { replayBytes: 2048 } });
-    expect(former).toMatchObject({ ok: true, value: { replayBytes: 4096 } });
+  test("both replay settings have the same range and accept the same unsigned decimal spelling", () => {
+    for (let bytes = 1; bytes <= GIB; bytes *= 2) {
+      const current = replayUnder(CURRENT, String(bytes));
+      expect(current).toMatchObject({ ok: true, value: { replayBytes: bytes } });
+      expect(replayUnder(FORMER, String(bytes))).toEqual(current);
+      for (const name of [CURRENT, FORMER]) {
+        const refused = { ok: false, error: expect.stringMatching(new RegExp(`^${name} `, "u")) };
+        for (const raw of [`-${bytes}`, `+${bytes}`, `${bytes}.5`]) {
+          expect(replayUnder(name, raw), raw).toMatchObject(refused);
+        }
+      }
+    }
+    for (const name of [CURRENT, FORMER]) {
+      for (const raw of ["0", String(GIB + 1), "lots"]) {
+        expect(replayUnder(name, raw), raw).toMatchObject({
+          ok: false,
+          error: expect.stringContaining(name),
+        });
+      }
+    }
   });
 
   test("two names holding different values are refused, naming both and neither value", () => {
     const config = loadHolderConfig(
       envOf([
         ["SEATD_ROOT", ROOT],
-        ["SEATD_HOLDER_REPLAY_BYTES", "2048"],
-        ["TORAD_SEATD_HOLDER_REPLAY_BYTES", "4096"],
+        [CURRENT, "2048"],
+        [FORMER, "4096"],
       ]),
       noProof,
     );
     expect(config).toMatchObject({
       ok: false,
-      error: expect.stringContaining("TORAD_SEATD_HOLDER_REPLAY_BYTES"),
+      error: expect.stringContaining("SEATD_HOLDER_REPLAY_BYTES and TORAD_SEATD_HOLDER_REPLAY_BYTES"),
     });
+    expect(JSON.stringify(config)).not.toContain("2048");
     expect(JSON.stringify(config)).not.toContain("4096");
-  });
-});
-
-describe("a replay size that is not one", () => {
-  test.each(["0", "-1", "1.5", "lots", String(GIB + 1)])(
-    "%p is refused, under the name it was read",
-    (value: string) => {
-      const config = loadHolderConfig(
-        envOf([
-          ["SEATD_ROOT", ROOT],
-          ["SEATD_HOLDER_REPLAY_BYTES", value],
-        ]),
-        noProof,
-      );
-      expect(config).toMatchObject({
-        ok: false,
-        error: expect.stringContaining("SEATD_HOLDER_REPLAY_BYTES"),
-      });
-    },
-  );
-
-  test("a GiB is the most it takes", () => {
-    const config = loadHolderConfig(
-      envOf([
-        ["SEATD_ROOT", ROOT],
-        ["SEATD_HOLDER_REPLAY_BYTES", String(GIB)],
-      ]),
-      noProof,
-    );
-    expect(config).toMatchObject({ ok: true, value: { replayBytes: GIB } });
   });
 });
