@@ -49,9 +49,10 @@ function followUsage(
     { kind: "after", cursorSeq: 0 },
     {
       onFrame(frame: PipeStreamV2Frame): true {
-        const isForeign =
-          driver !== undefined && "generation" in frame && frame.generation !== driver.generation;
-        if (frame.kind !== "fact" || isForeign || !isMetered(frame.fact)) {
+        if (frame.kind !== "fact" || !isMetered(frame.fact)) {
+          return true;
+        }
+        if (driver !== undefined && frame.generation !== driver.generation) {
           return true;
         }
         const fact = adapterFactFromFrame(frame);

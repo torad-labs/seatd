@@ -112,8 +112,9 @@ false without complete containment evidence.
 ## Loss and recovery
 
 Frames are written to the file before they are published. Actions, their outcomes, facts, gaps and
-the end are synced to the disk first, since somebody decides by them; output and process frames are
-not, so a power cut can lose the last of those and nothing else. A full disk does not stop a program:
+the end are synced to the disk first, since somebody decides by them. Output and process frames are
+not, nor are the facts `said` and `progress`, which can come with every line; the next synced frame covers
+all before it. So a power cut can lose the last of those and nothing else. A full disk does not stop a program:
 live readers and its translator still get every frame, and the journal says what it lacks. A managed
 program is the exception and ends with the reason, since a workflow acts only on what is on record. Child exit is distinct from
 `closed`. The reader reports an unsealed or torn stream as incomplete (exit 2); a
