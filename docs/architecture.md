@@ -150,7 +150,7 @@ uncertain, not permission to switch again on a different connection.
 
 ### Recovering an interrupted agy turn
 
-When its backend drops a call, `agy` tries again by itself for two to three minutes. It then gives the
+When its backend drops a call, `agy` tries again by itself for some minutes. It then gives the
 turn up: it writes an error result on its pipe, says in an `AGY_ERROR:` line on stderr whether the same
 may work later, and its process exits (agy 1.6.3). The conversation outlives the process, and the next
 message starts another `agy` on it.

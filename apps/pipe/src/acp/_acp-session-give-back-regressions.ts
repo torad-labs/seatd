@@ -183,6 +183,21 @@ const GIVE_BACK_REGRESSIONS: readonly Regression[] = [
     ],
   },
   {
+    name:
+      "a message given with a turn's own, let go of unread as agy failed that turn and again as it was cancelled, is " +
+      "answered as stopped (seed -604617183 at 50000 runs, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "exit" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "failed" },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
     // Desktop was asked to allow a tool in the turn the message was first given in; it is the same turn when given again.
     name:
       "a message given again in a turn Desktop was shown work of is not resent when agy exits, though it drew " +
