@@ -244,3 +244,16 @@ test("a daemon whose own loop stood still is not taken for readers that did not 
   expect(scene.pausedSeats()).toEqual([]);
   await scene.close();
 });
+
+test("a batch's seat table is asked for with the seats whose transcripts the batch reads, and no other", async () => {
+  const scene = sceneOf();
+  const asks = [scene.askSlow(), scene.askFast()];
+  scene.settle();
+  const [reader] = scene.readers.started;
+  expect(new Set(reader?.received.map((order) => order.seat))).toEqual(new Set([FAST, SLOW]));
+  // The slow seat's transcript is read and only the fast seat's processes are, which need no row.
+  expect(reader?.tables.map((table) => Object.keys(table?.seats ?? {}))).toEqual([[SLOW]]);
+  scene.drain();
+  expect(await asksAnswered(asks)).toBe(true);
+  await scene.close();
+});

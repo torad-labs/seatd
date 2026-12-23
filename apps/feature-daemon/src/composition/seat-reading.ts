@@ -28,7 +28,7 @@ import { seatReaderLaunch } from "./own-build.ts";
  * lookup finds each seat's transcript where the daemon's would.
  */
 
-/** The seats the table describes: every seat the daemon holds, and every seat process it has a record of. */
+/** The seats the table has a row for: each one asked about, and each running one. */
 type SeatsOfTable = () => Iterable<SeatName>;
 
 function rowOf(deps: TranscriptAdapterDeps, seat: SeatName): SeatTableRow {
@@ -81,8 +81,8 @@ function buildSeatReader(
   deps: {
     readonly logger: Logger;
     readonly transcripts: TranscriptAdapterDeps;
-    /** The seat table the reader is told with each batch that reads a transcript. */
-    tableOf(): SeatTable;
+    /** The seat table the reader is told with each batch that reads a transcript, for the seats the batch asks about. */
+    tableOf(asked: readonly SeatName[]): SeatTable;
     /** The service manager's variables, which the reader does not inherit. */
     readonly managerVariables: readonly string[];
     /** Containment membership mode matching the daemon's own membership. */

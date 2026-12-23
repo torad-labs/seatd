@@ -35,7 +35,7 @@ interface TranscriptSources {
     readonly storage: Pick<RootBase["storage"], "declarations" | "sessionBindings">;
     readonly host: { readonly membership: Pick<RootBase["host"]["membership"], "canLeave"> };
   };
-  readonly seatsGraph: { readonly seats: Pick<SeatsGraph["seats"], "summary" | "executableOf" | "list"> };
+  readonly seatsGraph: { readonly seats: Pick<SeatsGraph["seats"], "summary" | "executableOf"> };
   readonly transcriptHomeDir: string | undefined;
   readonly stack: AsyncDisposableStack;
 }
@@ -205,20 +205,28 @@ function readerContainmentOf(canLeave: boolean): SeatReaderContainment {
 
 /**
  * The deps, the daemon's own lookup over them, the seat reader, and the seat table it is sent, read from the deps with
- * one read of the stores each table (seat-table-reads.ts).
+ * one read of the stores each table (seat-table-reads.ts). The log keeps an exited process while a running one started
+ * near it, thousands of them on a host that runs many short jobs, so a table has no row for a seat that is neither
+ * asked about nor running: nothing reads it. The exited processes themselves are all listed.
  */
 function fleetTranscriptsOf(
   sources: TranscriptSources,
   options: { readonly readDeclaration: ReadDeclaration; readonly record: Recorder },
-): { readonly lookup: TranscriptLookup; readonly reader: SeatReader; tableOf(): SeatTable } {
-  const { base, seatsGraph } = sources;
+): {
+  readonly lookup: TranscriptLookup;
+  readonly reader: SeatReader;
+  tableOf(asked: readonly SeatName[]): SeatTable;
+} {
+  const { base } = sources;
   const reads = createTableReads(base.seatProcesses);
   const deps = transcriptDepsOf(sources, options.readDeclaration, { record: options.record, reads });
-  const seats = (): SeatName[] => [
-    ...seatsGraph.seats.list().map((row) => row.seat),
-    ...reads.knownProcesses().map((known) => known.seat),
-  ];
-  const tableOf = (): SeatTable => reads.once(() => seatTableOf(deps, seats));
+  const running = (): SeatName[] =>
+    reads
+      .knownProcesses()
+      .filter((known) => known.isRunning)
+      .map((known) => known.seat);
+  const tableOf = (asked: readonly SeatName[]): SeatTable =>
+    reads.once(() => seatTableOf(deps, () => [...asked, ...running()]));
   const reader = buildSeatReader(
     {
       logger: base.logger,
