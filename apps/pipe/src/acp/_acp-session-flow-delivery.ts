@@ -30,7 +30,10 @@ interface FlowState {
   readonly turnOfPrompt: Map<number, Turn>;
   /** Prompts `agy` was lost holding after their turn's work had reached Desktop. */
   readonly lostAfterWork: Set<number>;
-  /** Steered messages `agy` let go of unread, at a Stop or an exit, and not given to it since (`noteLetGo`). */
+  /**
+   * Messages `agy` let go of unread, at a Stop or an exit, and not given to it since: steered ones (`noteLetGo`), and
+   * those whose turn ended with no result (`closeGivenBack`).
+   */
   readonly letGo: Set<string>;
   /** Messages `agy` read: its transcript showed it, or it finished a turn after it took it. */
   readonly read: Set<string>;
@@ -47,7 +50,10 @@ interface FlowState {
    */
   readonly watched: Set<number>;
   readonly unwatched: Set<string>;
-  /** The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each was stopped in. */
+  /**
+   * The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each had been given as a
+   * stop reached it, whether or not it still ran one.
+   */
   readonly launchOf: Map<number, number>;
   readonly exited: Set<number>;
   /** The `agy`s that exited or were closed, and the prompts given to one after it was gone, which no `agy` took. */
@@ -168,11 +174,11 @@ function isLetGoEnding(
 
 /**
  * The open turn's message was given again after `agy` let go of it unread, and `agy` let go of it unread once more: it
- * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`). Only a
- * let-go ending takes this route (`isLetGoEnding`); an opening prompt `agy` refused is an answer that settles the
- * turn with its refusal's result, so the turn stays open for it. Desktop was already shown as taken in (its echo
- * frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so the turn ends with its result as
- * any turn does.
+ * goes back to the queue, still handed over and owed to `agy`, and the turn ends with no result
+ * (`settleSteersAtTurnEnd`). Only a let-go ending takes this route (`isLetGoEnding`); an opening prompt `agy` refused
+ * is an answer that settles the turn with its refusal's result, so the turn stays open for it. A message Desktop was
+ * already shown as taken in (its echo frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so
+ * its turn ends with its result as any turn does.
  */
 function closeGivenBack(state: FlowState): void {
   const { open } = state;
@@ -192,6 +198,7 @@ function closeGivenBack(state: FlowState): void {
     isDropped(state, last)
   ) {
     state.open = undefined;
+    state.letGo.add(open.opener);
     state.stops.givenBack(open.opener);
   }
 }
