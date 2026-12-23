@@ -89,7 +89,7 @@ async function endedAhead(turn: HandedTurn, step: ShownStep): Promise<void> {
   turn.answers.at(-1)?.resolve(END_TURN);
 }
 
-/** As recorded live, the last piece of a reply can come after `agy`'s transcript shows its step: a blank one here. */
+/** The bridge reads ACP and `agy`'s transcript apart, so a reply's last piece, blank here, can come after its step. */
 async function repliedWithLateBlank(turn: HandedTurn): Promise<void> {
   say(turn.agy, "Cleared it.");
   await showStep(turn, { content: "Cleared it.\n" });
