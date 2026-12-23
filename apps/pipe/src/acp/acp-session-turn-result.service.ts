@@ -68,6 +68,9 @@ function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopRea
     return { outcome: "failed", stopReason: undefined, isOpenerRefused: isPromptNotAdmitted(answer) };
   }
   const stopReason = stopReasonOf(answer.result);
+  if (answer.backendError !== undefined) {
+    return { outcome: "failed", stopReason };
+  }
   let outcome: TurnOutcome = "incomplete";
   if (stopReason === "end_turn") {
     outcome = "succeeded";
@@ -99,11 +102,16 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
   }
 }
 
+function isStopped(answer: AcpAnswer): boolean {
+  return answer.kind === "result" && stopReasonOf(answer.result) === "cancelled";
+}
+
 /**
  * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, then records a cancelled planner step and
  * closes stdout, all within half a second. The answer alone cannot be told from a finished turn's, whatever of the
  * turn was read, so every bare finish gets the usual read-settle window. An ordinary finish carries usage and does
- * not wait. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment.
+ * not wait, and neither does a turn stopped after its finish, while it waited to go on past a backend drop. Neither
+ * missing usage, cancellation nor EOF alone overturns a native acknowledgment.
  */
 async function settledAnswer(
   state: AcpSessionState,
@@ -111,7 +119,7 @@ async function settledAnswer(
   answer: AcpAnswer,
 ): Promise<AcpAnswer> {
   const { steer } = state;
-  if (steer.nativeFinish !== "bare") {
+  if (steer.nativeFinish !== "bare" || isStopped(answer)) {
     return answer;
   }
   steer.nextOutput = Promise.withResolvers<void>();
@@ -155,9 +163,8 @@ async function settleInboxHandoffs(
   inboxAtEnd.clear();
   // A failed steer owns its own read window even when a different prompt finished with usage.
   // Join that window before the trace seals its contributors or the launcher flushes the transcript.
-  const isStopped = answer.kind === "result" && stopReasonOf(answer.result) === "cancelled";
   const reads = [...inboxByRead]
-    .filter((uuid) => uuid !== opener || !isStopped)
+    .filter((uuid) => uuid !== opener || !isStopped(answer))
     .flatMap((uuid) => inboxPrompts.get(uuid)?.settling ?? []);
   if (uncertain.length > 0) {
     reads.push(readSettled(state, answer));
@@ -207,7 +214,7 @@ async function endPromptTurn(
     live.drawer.endTurn({
       userMessageUuid: options.uuid,
       stopReason: stopReasonOf(answer.result),
-      error: undefined,
+      error: answer.backendError,
       durationMs,
       ...(await resolveTurnUsage(state, live, answer.result)),
       contextTokens: contextUsedOf(state),

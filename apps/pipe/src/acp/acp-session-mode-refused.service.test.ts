@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { letSessionRun, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
+import { emitText } from "./_acp-end-turn-helpers.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -9,7 +11,7 @@ import {
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -49,13 +51,24 @@ function refusingPlanAgy(): {
   return { agy: { ...agy, connection: { ...agy.connection, close } }, opened, refusal, answered };
 }
 
-test("a message begun on an agy that then refuses the mode chosen as it opened runs in that mode on the next one", async () => {
+interface Begun extends ReturnType<typeof refusingPlanAgy> {
+  readonly harness: ReturnType<typeof createSessionHarness>;
+  readonly stdin: ReturnType<typeof createLineStream>;
+  readonly running: Promise<void>;
+  /** The `agy` opened in place of the one that refuses. */
+  readonly next: ReturnType<typeof scriptedAgy>;
+}
+
+/** The message `begun` is on an `agy` that was asked to take `plan` and has not answered yet. */
+async function begunBeforeRefusal(edges: Partial<AcpSessionDeps> = {}): Promise<Begun> {
   const first = scriptedAgy();
-  const { agy, opened, refusal, answered } = refusingPlanAgy();
+  const refusing = refusingPlanAgy();
+  const { agy, opened } = refusing;
   const next = scriptedAgy();
   const harness = createSessionHarness({ argv: ["--permission-mode=bypassPermissions"], agy: first });
   const stdin = createLineStream();
-  const running = runAcpSession(startingInTurn(harness, [first, agy, next]), stdin.iterable);
+  const deps = { ...startingInTurn(harness, [first, agy, next]), ...edges };
+  const running = runAcpSession(deps, stdin.iterable);
   const isAsked = (method: string, modeId?: string): boolean =>
     agy.calls.some((call) => call.method === method && call.params.modeId === modeId);
   stdin.push(controlLine("init", { subtype: "initialize" }));
@@ -70,10 +83,20 @@ test("a message begun on an agy that then refuses the mode chosen as it opened r
   await waitUntil(() => isAsked("session/set_mode", "plan"), "the mode asked of agy");
   stdin.push(userLine("begun"));
   await waitUntil(() => isAsked("session/prompt"), "the message given");
+  return { ...refusing, harness, stdin, running, next };
+}
+
+const FINISHED: AcpAnswer = {
+  kind: "result",
+  result: { stopReason: "end_turn", usage: { inputTokens: 1 } },
+};
+
+test("a message begun on an agy that then refuses the mode chosen as it opened runs in that mode on the next one", async () => {
+  const { refusal, answered, harness, stdin, running, next } = await begunBeforeRefusal();
   refusal.resolve();
   await letSessionRun();
   // Left running, `agy` would finish the message now.
-  answered.resolve({ kind: "result", result: { stopReason: "end_turn", usage: { inputTokens: 1 } } });
+  answered.resolve(FINISHED);
   await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
   stdin.end();
   await running;
@@ -89,4 +112,21 @@ test("a message begun on an agy that then refuses the mode chosen as it opened r
   ]);
   const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
   expect(results).toEqual([["begun", false]]);
+});
+
+test("a turn waiting to go on past a backend drop ends when its agy refuses the mode, and never goes on in the old one", async () => {
+  const clock = manualPipeTimer();
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
+  const { agy, refusal, answered, harness, stdin, running } = scene;
+  emitText(agy, "\n⚠ UNAVAILABLE (code 503): no backend\n");
+  answered.resolve(FINISHED);
+  await waitUntil(() => clock.pending() > 0, "the wait");
+  refusal.resolve();
+  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
+  expect(clock.pending()).toBe(0);
+  expect(agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+  const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
+  expect(results).toEqual([["begun", true]]);
+  stdin.end();
+  await running;
 });

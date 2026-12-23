@@ -159,6 +159,10 @@ interface AcpSessionState {
     | {
         readonly uuid: string;
         isStopped: boolean;
+        /** `agy`'s notice that its backend dropped a call, kept back while the turn may go on past it. */
+        drop?: string | undefined;
+        /** Ends the wait before `agy` is asked to go on; none while nothing waits. */
+        endBackoff?: (() => void) | undefined;
         readonly steersFrom: number;
         steersUntil: number | undefined;
       }
@@ -180,7 +184,7 @@ interface AcpSessionState {
   lastUsage: TurnUsage;
   readonly context: AcpContextState;
   contextWindowOverride: number | undefined;
-  wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
+  wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive" | "onTurnAcpUpdate">) | undefined;
   /** True while a Desktop turn is open and drawing. Moved only by `moveTurn` (`acp-turn-phase.service.ts`). */
   readonly isTurnRunning: boolean;
   /**

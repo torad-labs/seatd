@@ -39,6 +39,7 @@ function agyEdgesOf(options: {
     subagentWatch: createSubagentWatchPort(agy, { canSeeWrites: canSeeWrites === true }),
     wakeupWatch: createWakeupWatchPort(agy),
     canSteerTurns: true,
+    canRetryAgyDrops: true,
   };
 }
 

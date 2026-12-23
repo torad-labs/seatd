@@ -75,7 +75,7 @@ function watchFinish(state: AcpSessionState, prompt: ActivePrompt): void {
 
 /**
  * `agy`'s transcript shows it read the message `uuid`. Desktop is shown it, and every one given before it that `agy`
- * has read, unless a foreground tool's result is still to come.
+ * has read, unless something that comes first is still to be drawn (`showSteered`).
  */
 function noteSteerRead(
   state: AcpSessionState,

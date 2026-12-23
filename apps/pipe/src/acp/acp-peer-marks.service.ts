@@ -91,9 +91,14 @@ function persistPeerRead(
     );
 }
 
-/** True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. */
+/**
+ * True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. A turn
+ * the backend dropped ends as `agy`'s own does, with no reply.
+ */
 function hasReplied(answer: AcpAnswer): boolean {
-  return answer.kind === "result" && answer.result.stopReason === "end_turn";
+  return (
+    answer.kind === "result" && answer.backendError === undefined && answer.result.stopReason === "end_turn"
+  );
 }
 
 /** The peer messages a turn's first prompt carried, and what showed that `agy` read that prompt as it answered. */
@@ -145,8 +150,10 @@ async function settlePeerHandoff(
 ): Promise<void> {
   const { peerUuids, uuid: opener, hasRead, hasFinished } = turn.carried;
   const isAnswered = hasReplied(turn.answer);
-  // A killed `agy`'s finish proves no read. Its transcript does, and may show it only after that answer.
-  const isReadByFinish = hasFinished && (isAnswered || !isAwaitingRead(state.steer.reads, opener));
+  // A killed `agy`'s finish proves no read. Its transcript does, and may show it only after that answer. A turn whose
+  // reply the backend dropped was read all the same.
+  const hasEnded = turn.answer.kind === "ended";
+  const isReadByFinish = hasFinished && !(hasEnded && isAwaitingRead(state.steer.reads, opener));
   if (hasRead || isReadByFinish) {
     await Promise.all(peerUuids.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
   }
