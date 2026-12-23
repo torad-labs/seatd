@@ -106,6 +106,22 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
     flags: { ...DEFAULT_FLAGS },
   },
   {
+    name:
+      "messages joined to one agy was never given run next, though no read of agy's can be seen " +
+      "(seeds 563432739, 104872771 and -279785109, shrunk)",
+    ops: [
+      USER,
+      USER,
+      USER,
+      USER,
+      USER,
+      USER,
+      USER,
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
     name: "a message agy let go of unread with no read of its own is given to the next agy with the joined ones behind it",
     ops: [
       { kind: "user" },

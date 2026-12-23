@@ -197,9 +197,9 @@ function unreadAtEnd(state: AcpSessionState): QueuedUserAction[] {
 function settleSteersAtTurnEnd(
   state: AcpSessionState,
   live: LiveSession,
-  turn: { readonly answer: AgentAnswer; readonly uuid: string; readonly isUngiven: boolean },
+  turn: { readonly answer: AgentAnswer; readonly uuid: string },
 ): boolean {
-  const { answer, uuid, isUngiven } = turn;
+  const { answer, uuid } = turn;
   const { steer } = state;
   const unread = unreadAtEnd(state);
   for (const entry of steer.unshown) {
@@ -216,12 +216,9 @@ function settleSteersAtTurnEnd(
   const isGivenBack =
     isLetGo(state, answer) &&
     unread.some((entry) => entry.uuid === uuid && !isGivenBackHere(state, { live, answer }, entry));
-  // What was joined to a message `agy` was never given was not given either: the turn says nothing of it.
-  const held = unread.filter((entry) => !isUngiven || entry.uuid === uuid);
   const again = unread.filter(
     (entry) =>
-      !held.includes(entry) ||
-      ((entry.isGivenAgain !== true || isGivenBack) && !isGivenBackHere(state, { live, answer }, entry)),
+      (entry.isGivenAgain !== true || isGivenBack) && !isGivenBackHere(state, { live, answer }, entry),
   );
   const own = unread.find((entry) => entry.uuid === uuid);
   if (own !== undefined && !isGivenBack) {
@@ -231,7 +228,7 @@ function settleSteersAtTurnEnd(
   const spent = unread.filter((entry) => entry.uuid !== uuid && !again.includes(entry));
   answerSpent(state, spent, answer);
   requeueHeld(state, again);
-  noteGivenBack(state, live, { unread: held, again });
+  noteGivenBack(state, live, { unread, again });
   if (again.length > 0) {
     state.deps.log(`seatd-pipe: ${again.length} message(s) agy had not read when its turn ended run next`);
   }
@@ -250,7 +247,7 @@ function takeHeldBehind(state: AcpSessionState, pending: InboxPrompt | undefined
   if (pending !== undefined) {
     return [];
   }
-  return takeQueuedWhere(state, isHeldMessage).filter(isHeldMessage);
+  return takeQueuedWhere(state, isHeldMessage).filter(isHeldMessage).map(asJoined);
 }
 
 function isHeldMessage(action: QueuedAction): action is QueuedUserAction {
@@ -268,9 +265,8 @@ function showAtRead(
   joined: readonly QueuedUserAction[],
 ): void {
   const held = [own].filter((entry) => entry.isGivenAgain === true && isReadWatchable(state));
-  const others = joined.map(asJoined);
-  state.steer.unshown.push(...held, ...others);
-  showUnlessReadWatched(state, others, isReadWatchable(state));
+  state.steer.unshown.push(...held, ...joined);
+  showUnlessReadWatched(state, joined, isReadWatchable(state));
 }
 
 /** A message given in a prompt after its first: shown at `agy`'s read, and given again if that turn lets go of it. */
@@ -288,20 +284,20 @@ function joinUnreadSteers(
   lost: { readonly entry: QueuedUserAction; readonly joined: readonly QueuedUserAction[] },
 ): QueuedUserAction[] {
   const { unshown, readSteers } = state.steer;
-  const unread = unshown.filter(
-    (entry) => entry.uuid !== lost.entry.uuid && !isInboxEntry(entry) && !readSteers.has(entry.uuid),
-  );
+  const steers: QueuedUserAction[] = [];
   for (const [at, entry] of unshown.entries()) {
-    if (unread.includes(entry)) {
-      unshown[at] = asJoined(entry);
+    if (entry.uuid !== lost.entry.uuid && !isInboxEntry(entry) && !readSteers.has(entry.uuid)) {
+      const steer = asJoined(entry);
+      unshown[at] = steer;
+      steers.push(steer);
     }
   }
   const isUnreadSteer = (given: QueuedUserAction): boolean =>
-    unread.some((entry) => entry.uuid === given.uuid);
+    steers.some((entry) => entry.uuid === given.uuid);
   const again = lost.joined.filter(
     (given) => isAwaitingRead(state.steer.reads, given.uuid) && !isUnreadSteer(given),
   );
-  return [...again, ...unread];
+  return [...again, ...steers];
 }
 
 export {

@@ -137,8 +137,6 @@ async function endPromptTurn(
   options: {
     readonly answer: AgentAnswer;
     readonly uuid: string;
-    /** The turn ended before `agy` was given its message. */
-    readonly isUngiven: boolean;
     readonly carried: CarriedPeers;
     readonly durationMs: number;
   },
@@ -155,7 +153,7 @@ async function endPromptTurn(
   confirmReadAtFinish(state, live);
   // What was given in the turn is shown, or run next, before the result says the turn ended. A message given again
   // that `agy` let go of unread once more is not answered: it is the next turn, and its result comes with that.
-  if (settleSteersAtTurnEnd(state, live, options)) {
+  if (settleSteersAtTurnEnd(state, live, { answer, uuid: options.uuid })) {
     state.interaction.endTurn(live.connection, {
       opener: options.uuid,
       outcome: "requeued",

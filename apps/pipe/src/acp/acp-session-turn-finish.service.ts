@@ -19,7 +19,7 @@ import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { isOpenerUngiven, turnAnswer } from "./acp-turn-end.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import { sendUserPrompt } from "./acp-turn-prompt.service.ts";
-import { endSteerableTurn } from "./acp-turn-steer.service.ts";
+import { endSteerableTurn, requeueUngiven } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /**
@@ -52,6 +52,8 @@ async function finishPromptTurn(
     readonly answer: AgentAnswer;
     readonly original: Promise<AgentAnswer>;
     readonly uuid: string;
+    /** The messages given in its prompt after its own. */
+    readonly joined: readonly QueuedUserAction[];
     readonly handoff: AcpSessionState["pendingHandoff"];
     readonly startedAt: number;
   },
@@ -71,8 +73,10 @@ async function finishPromptTurn(
     moveTurn(state, "answered");
     await state.wakeup?.beforeTurnEnd();
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    const isUngiven = await isOpenerUngiven(answer, finished.original);
-    const isAnswered = await endPromptTurn(state, live, { ...finished, isUngiven, carried, durationMs });
+    if (await isOpenerUngiven(answer, finished.original)) {
+      requeueUngiven(state, finished.joined);
+    }
+    const isAnswered = await endPromptTurn(state, live, { ...finished, carried, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
@@ -252,21 +256,22 @@ function stoppedAnswerOf(
 }
 
 /**
- * Whether a turn whose `agy` ended may resend `entry` to a fresh `agy`: always when the lost one was never given it
- * (`isUngiven`). Else only before any output was drawn, and never when a steer is still in the turn's prompt chain, or
- * when joined messages were read or sent before `agy`'s reads were seen (#87).
+ * Whether a turn whose `agy` ended may resend `entry` to a fresh `agy`: always when the lost one was never given it.
+ * Else only before any output was drawn, and never when a steer is still in the turn's prompt chain, or when joined
+ * messages were read or sent before `agy`'s reads were seen (#87).
  */
-function canReviveEndedPrompt(
+async function canReviveEndedPrompt(
   state: AcpSessionState,
   answer: AgentAnswer,
   options: {
     readonly entry: QueuedUserAction;
     readonly pending: InboxPrompt | undefined;
     readonly joined: readonly QueuedUserAction[];
-    readonly isUngiven: boolean;
+    readonly answered: Promise<AgentAnswer>;
   },
-): boolean {
-  const { entry, pending, joined, isUngiven } = options;
+): Promise<boolean> {
+  const { entry, pending, joined, answered } = options;
+  const isUngiven = await isOpenerUngiven(answer, answered);
   const isJoinedUnread =
     joined.length === 0 ||
     (state.steer.isAgyWatched && isJoinedPromptAwaitingRead(state.steer.reads, entry.uuid, joined));

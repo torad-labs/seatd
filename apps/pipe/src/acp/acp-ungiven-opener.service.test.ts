@@ -76,6 +76,37 @@ test.each([
   },
 );
 
+test("a message joined to one agy was never given is the next turn though no read of agy's can be seen", async () => {
+  const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" }, false);
+  const seen = agyAt(scene, 0);
+  seen.ungiven
+    .add(2)
+    .add(AGAIN - 1)
+    .add(AGAIN);
+  scene.send("u-2", "First aside");
+  await given(seen, 2);
+  scene.send("u-3", "Second aside");
+  await given(seen, AGAIN - 1);
+  await scene.control("stop-1", { subtype: "interrupt" });
+  await given(seen, AGAIN);
+  seen.finish(AGAIN, FAILED);
+  await given(seen, ALONE);
+  seen.finish(ALONE, END_TURN);
+  await results(scene, ALONE - 2);
+  await scene.end();
+
+  expect(promptTextOf(seen.agy, AGAIN)).toContain("Second aside");
+  expect(promptTextOf(seen.agy, ALONE)).toBe("Second aside");
+  expect(shownOf(scene)).toEqual([
+    "echo u-1",
+    "echo u-2",
+    "echo u-3",
+    "result u-1 cancelled",
+    "result u-2 error",
+    "result u-3 end_turn",
+  ]);
+});
+
 test("messages sent as agy worked on what it began itself are given to the next agy when that one is lost", async () => {
   const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
   const [lost, next] = [agyAt(scene, 0), agyAt(scene, 1)];

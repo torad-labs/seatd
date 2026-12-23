@@ -65,13 +65,17 @@ function createTurnSteerState(): TurnSteerState {
   };
 }
 
-/** The turn ended before `agy` was given the message: it is the next turn. One shown as it was sent is not again. */
-function requeueUngiven(state: AcpSessionState, entry: QueuedUserAction): void {
-  let held = entry;
-  if (!takeUnshownSteer(state.steer, entry)) {
-    held = { ...entry, isQueued: false, isReplayed: true };
-  }
-  requeueHeld(state, [held]);
+/** The turn ended before `agy` was given the messages: they are the next turn. One shown as it was sent is not again. */
+function requeueUngiven(state: AcpSessionState, entries: readonly QueuedUserAction[]): void {
+  requeueHeld(
+    state,
+    entries.map((entry) => {
+      if (takeUnshownSteer(state.steer, entry)) {
+        return entry;
+      }
+      return { ...entry, isQueued: false, isReplayed: true };
+    }),
+  );
   state.kickActions();
 }
 
@@ -123,7 +127,7 @@ function submitSteer(
       } else if (settled.kind === "refused" && isPromptOfTurn(state.steer, steered)) {
         retireSteer(state, { prompt: steered, entry: accepted, reason: settled.message });
       } else if (settled.isUngiven === true) {
-        requeueUngiven(state, accepted);
+        requeueUngiven(state, [accepted]);
       }
     },
     (error: unknown): void => {
@@ -287,5 +291,6 @@ export {
   endSteerableTurn,
   observeInputRead,
   observeTurnUpdate,
+  requeueUngiven,
   steerQueuedUser,
 };
