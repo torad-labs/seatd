@@ -143,6 +143,10 @@ beforeAll(async () => {
     ["WATCHDOG_USEC", String(WATCHDOG_USEC)],
   ]);
   daemon = await bootPlainDaemon(await plainPlace("private"), watchdog);
+  // The daemon starts its loop watch in the step that says it is ready: a stop before then would go unseen.
+  while (!receiver.readAll().some((message) => message.includes("READY=1"))) {
+    await Bun.sleep(POLL_MS);
+  }
 });
 
 afterAll(async () => {
