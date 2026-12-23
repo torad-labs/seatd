@@ -7,6 +7,8 @@ type WaitedDaemon = Pick<BootedDaemon, "root" | "host">;
 /** What an error says the daemon never showed. */
 interface AwaitOptions {
   readonly what: string;
+  /** Use a single millisecond per yield when a real child must answer within a daemon deadline. */
+  readonly clockSliceMs?: number | undefined;
 }
 
 /** The states a delivery is waited on to reach. */
@@ -37,7 +39,7 @@ export async function awaitValue<T>(
     if (found !== undefined) {
       return found;
     }
-    daemon.root.clock.advance(CLOCK_SLICE_MS);
+    daemon.root.clock.advance(options.clockSliceMs ?? CLOCK_SLICE_MS);
     await Bun.sleep(1);
   }
   throw new Error(`the daemon never showed ${options.what}`);
