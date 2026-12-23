@@ -68,7 +68,8 @@ function recordIn(scene: Scene, stops: WitnessLaunches, callId: string): string 
  * as a parent that has stopped looking after its children does. The shell stops itself before it runs anything, and the
  * program says its pid once it has stopped, so that the test reads the shell's life, and owns its group, from before
  * the shell can leave anything in it, or end: the life of a process that has ended and is not reaped cannot be read.
- * The test lets the shell go on (`ownedShellGroup`).
+ * It writes the pid to `<program>.pid` first, for a test that cannot wait for its output. The test lets the shell go
+ * on (`ownedShellGroup`, `ownedStoppedGroup`).
  */
 const NEVER_REAPS = `#!/usr/bin/env perl
 use POSIX ":sys_wait_h";
@@ -76,6 +77,10 @@ my $shell = fork();
 die unless defined $shell;
 if ($shell == 0) { setpgrp(0, 0); kill "STOP", $$; exec "bash", @ARGV; die }
 waitpid($shell, WUNTRACED);
+open(my $said, ">", "$0.pid.tmp") or die;
+print $said "$shell\n";
+close($said) or die;
+rename("$0.pid.tmp", "$0.pid") or die;
 $| = 1;
 print "$shell\n";
 sleep 600;
@@ -91,12 +96,11 @@ async function neverReapingShell(): Promise<string> {
 }
 
 /**
- * Takes the group of the shell a never-reaping program started as the test's own, from the pid it said: ended with the
- * test, by the life of that pid, so that nothing the shell leaves in the group outlasts it. The shell has stopped
- * itself, so its life is read before it runs; once the group is the test's, the shell goes on.
+ * Takes the group of the stopped shell `pgid` as the test's own: ended with the test, by the life of that pid, so that
+ * nothing the shell leaves in the group outlasts it. The shell has stopped itself, so its life is read before it runs;
+ * once the group is the test's, the shell goes on.
  */
-async function ownedShellGroup(said: Heard): Promise<{ readonly pgid: number; readonly end: End }> {
-  const pgid = Number((await said.until("\n")).split("\n")[0]);
+function ownedStoppedGroup(pgid: number): End {
   const life = hostSignals().lifeOf(pgid);
   if (life.kind !== "known") {
     throw new Error(`the shell ${pgid} the program said has no life to read`);
@@ -107,7 +111,21 @@ async function ownedShellGroup(said: Heard): Promise<{ readonly pgid: number; re
   if (delivery !== "sent") {
     throw new Error(`the shell ${pgid} could not be let go on: the host said ${delivery}`);
   }
-  return { pgid, end };
+  return end;
 }
 
-export { atHelperPath, begun, EARLIER_ARRIVAL, neverReapingShell, ownedShellGroup, recordIn };
+/** Takes the group of the shell a never-reaping program started as the test's own, from the pid it said. */
+async function ownedShellGroup(said: Heard): Promise<{ readonly pgid: number; readonly end: End }> {
+  const pgid = Number((await said.until("\n")).split("\n")[0]);
+  return { pgid, end: ownedStoppedGroup(pgid) };
+}
+
+export {
+  atHelperPath,
+  begun,
+  EARLIER_ARRIVAL,
+  neverReapingShell,
+  ownedShellGroup,
+  ownedStoppedGroup,
+  recordIn,
+};
