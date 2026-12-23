@@ -24,9 +24,12 @@ interface SeatTableRow {
 }
 
 /**
- * The daemon's seats as its transcript lookup sees them at one moment: each seat's declaration, launch environment,
- * process and session binding, every seat process it knows, and the transcript layout of every provider any of them
- * names. The reader's own lookup reads them from here, so it finds each seat's transcript as the daemon's would.
+ * The daemon's seats as its transcript lookup sees them at one moment: the declaration, launch environment, process
+ * and session binding of each seat asked about and each one known running (`KnownSeatProcess.isRunning`), every seat
+ * process it knows, and the transcript layout of every provider any of them names. The reader's own lookup reads them
+ * from here, so it finds each seat's transcript as the daemon's would: it reads the asked seat's row, and the binding of
+ * each seat known running that may hold the same session. Any other seat has no row, only its processes: one that has
+ * exited, or one whose launch the process log does not follow, as a pipe seat's or an isolated one's.
  */
 interface SeatTable {
   readonly seats: Readonly<Record<string, SeatTableRow>>;
@@ -127,8 +130,11 @@ interface SeatReaderDeps {
   /** Containment membership mode the reader should match; absent uses the host platform's default. */
   readonly containment?: SeatReaderContainment | undefined;
   readonly logger: Logger;
-  /** The daemon's seats as its transcript lookup sees them now, taken for each batch that reads a transcript. */
-  tableOf(): SeatTable;
+  /**
+   * The daemon's seats as its transcript lookup sees them now, taken for each batch that reads a transcript, with a
+   * row for each seat in `asked`, whose transcripts the batch reads.
+   */
+  tableOf(asked: readonly SeatName[]): SeatTable;
   /** Told the session a seat's process runs, found by the reader's lookup, for the daemon to record. */
   recordRunningSession(
     seat: SeatName,
