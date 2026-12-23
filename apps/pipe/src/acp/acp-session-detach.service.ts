@@ -142,9 +142,17 @@ function abandonOpenedAcpSession(state: AcpSessionState, live: NonNullable<AcpSe
 /** Lets go of a dead `agy`: refuses its open permission questions and MCP calls, resets live state and forgets it. */
 function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection): void {
   const { live } = state;
-  if (state.isClosed || live?.connection !== connection) {
+  if (state.isClosed || live?.connection !== connection || state.pendingDeadConnection === connection) {
     return;
   }
+  // Tell Desktop about EOF immediately. Only teardown waits for the prompt's result.
+  state.deps.writeLine(
+    notificationFrame(live.sessionId, state.deps.uuid(), {
+      subtype: "informational",
+      level: "warning",
+      content: "The connection to the agent closed unexpectedly.",
+    }),
+  );
   // EOF can win the race with the prompt answer. Keep this turn's watcher through
   // beforeTurnEnd so a buffered read or cancelled planner is seen before retirement.
   const { steer } = state;
@@ -161,14 +169,11 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
     refuseHeld(state);
     return;
   }
-  state.deps.writeLine(
-    notificationFrame(live.sessionId, state.deps.uuid(), {
-      subtype: "informational",
-      level: "warning",
-      content: "The connection to the agent closed unexpectedly.",
-    }),
-  );
-  const lastWords = connection.lastWords().trim();
+  releaseDeadSession(state, live);
+}
+
+function releaseDeadSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
+  const lastWords = live.connection.lastWords().trim();
   if (lastWords.length > 0) {
     state.unusableReason = lastWords;
   }
@@ -191,8 +196,9 @@ function flushPendingDeadAcpSession(state: AcpSessionState): void {
   const done = state.finalizationDone;
   state.finalizationDone = undefined;
   try {
-    if (dead !== undefined) {
-      detachDeadAcpSession(state, dead);
+    const { live } = state;
+    if (!state.isClosed && live !== undefined && live.connection === dead) {
+      releaseDeadSession(state, live);
     }
   } finally {
     done?.resolve();
