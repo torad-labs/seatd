@@ -2,6 +2,7 @@ import { createContainmentMembershipMemory } from "@seatd/host/containment-membe
 import { createProcessFactsMemory, type ProcessFactsMemory } from "@seatd/host/process-facts.memory";
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -75,6 +76,7 @@ function countedTable(): CountedTable {
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       readable(pid, () => table.environment(pid, names)),
     use: (pid: number): Read<ProcessUse> => readable(pid, () => table.use(pid)),
+    cpu: (pid: number): Read<ProcessCpu> => readable(pid, () => table.cpu(pid)),
     onTerminal: (device: number): Read<readonly number[]> => table.onTerminal(device),
     ofUser: (): Read<readonly number[]> => table.ofUser(),
     inGroup: (pgid: number): Read<readonly number[]> => table.inGroup(pgid),
