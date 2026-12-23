@@ -250,12 +250,13 @@ function isReadSteer(steer: TurnSteerState, entry: QueuedUserAction): boolean {
 
 /**
  * Shows Desktop each message given to `agy` that `agy` has read, in the order given: its `dequeue` record and its echo,
- * after the text `agy` said before it. None is shown ahead of an earlier one `agy` has not read, nor while a foreground
- * tool's result, which comes first, is still to be drawn.
+ * after the text `agy` said before it. None is shown ahead of an earlier one `agy` has not read, nor while what comes
+ * first is still to be drawn: a foreground tool's result, or a dropped call's notice while that is kept back.
  */
 function showSteered(state: AcpSessionState, live: LiveSession | undefined = state.live): void {
   const { steer } = state;
-  if (live === undefined || steer.openForegroundTools.size > 0) {
+  const isDropKept = state.promptStop?.drop !== undefined;
+  if (live === undefined || steer.openForegroundTools.size > 0 || isDropKept) {
     return;
   }
   let [next] = steer.unshown;

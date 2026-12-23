@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import { BARE_DONE, DONE, DROP, FIRST_DELAY, type Scene, startSession } from "./_acp-backend-drop-scene.ts";
 import { assistantTexts, emitPlannerReply, emitText } from "./_acp-end-turn-helpers.ts";
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { commandHook, fakeHooks, type HookRun, settingsOf } from "./_acp-hooks-scene.ts";
 import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import { hookTableOf } from "./acp-hook-settings.policy.ts";
 
 /*
  * What stays true around a turn whose reply the backend dropped: what `agy` had said of it, its background work, the
@@ -18,7 +20,9 @@ async function goOn(scene: Scene): Promise<void> {
 }
 
 test("what agy said before a drop is a message of its own, and the turn's reply is what it says after", async () => {
-  const scene = await startSession();
+  const runs: HookRun[] = [];
+  const stopHook = hookTableOf(settingsOf([["Stop", [commandHook("stop-hook")]]]));
+  const scene = await startSession({ hooks: fakeHooks(stopHook, { runs, removed: [], answers: {} }) });
   emitText(scene.agy, "I will look at it.");
   await scene.finish(DROP);
   await goOn(scene);
@@ -30,6 +34,7 @@ test("what agy said before a drop is a message of its own, and the turn's reply 
   expect(assistantTexts(scene.harness.emitted)).toEqual(["I will look at it.", "Fixed it."]);
   const ended = scene.facts.filter((fact) => fact.kind === "turn" && fact.status === "ended");
   expect(ended).toMatchObject([{ opener: "first", outcome: "succeeded", reply: { text: "Fixed it." } }]);
+  expect(runs.map((run) => run.payload.last_assistant_message)).toEqual(["Fixed it."]);
 });
 
 test("a background command's output during the wait does not end the retry as a finished turn", async () => {
@@ -105,6 +110,15 @@ test.each(["signal", "forced"] as const)("no retry outlives the session (%s end)
   await waitUntil(() => scene.clock.pending() === 0);
   await scene.close();
   expect(promptsOf(scene.agy)).toHaveLength(1);
+});
+
+test("a session that ends during the wait leaves in its transcript why its last turn stopped", async () => {
+  const scene = await startSession();
+  await scene.finish(DROP);
+  scene.ends.signal();
+  await scene.close();
+  expect(assistantTexts(scene.harness.emitted)).toEqual([DROP]);
+  expect(scene.harness.transcriptLines.filter((line) => line.includes("NOT_FOUND"))).toHaveLength(1);
 });
 
 const UNANSWERED = "Unanswered messages";

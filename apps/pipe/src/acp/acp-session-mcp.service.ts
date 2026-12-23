@@ -159,8 +159,9 @@ interface AcpSessionState {
     | {
         readonly uuid: string;
         isStopped: boolean;
-        /** A possible terminal backend warning and the wait before a same-session continuation. */
-        warning?: string | undefined;
+        /** `agy`'s notice that its backend dropped a call, kept back while the turn may go on past it. */
+        drop?: string | undefined;
+        /** Ends the wait before `agy` is asked to go on; none while nothing waits. */
         endBackoff?: (() => void) | undefined;
         readonly steersFrom: number;
         steersUntil: number | undefined;

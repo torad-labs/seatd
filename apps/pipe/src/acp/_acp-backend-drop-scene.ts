@@ -14,6 +14,7 @@ import {
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -51,6 +52,7 @@ interface SceneOptions {
   readonly canRetryAgyDrops?: boolean;
   readonly argv?: readonly string[];
   readonly existingTranscript?: string;
+  readonly hooks?: SettingsHooks;
 }
 
 /** The two ways the launcher ends a session before its input does, and what the session is given to hear them. */
@@ -107,6 +109,7 @@ async function startSession(options: SceneOptions = {}): Promise<Scene> {
     ...harness.deps,
     canSteerTurns: true,
     canRetryAgyDrops: options.canRetryAgyDrops ?? true,
+    hooks: options.hooks,
     turnTimer: clock,
     observeInteraction: (fact: SessionFact): void => {
       facts.push(fact);

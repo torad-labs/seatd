@@ -1,26 +1,22 @@
 import forms from "./acp-agy-recovery.json" with { type: "json" };
 
-/** Only agy's own short, standalone warning line can be a failed attempt. */
-const MAX_WARNING = 2048;
+const NOTICE = new RegExp(forms.notice, "u");
 const TRANSIENT = forms.transient.map((pattern) => new RegExp(pattern, "iu"));
 const PERMANENT = new RegExp(forms.permanent, "iu");
 
-function couldBeWarning(text: string): boolean {
-  const trimmed = text.trim();
-  return (
-    text.length <= MAX_WARNING &&
-    (trimmed.startsWith(forms.marker) || trimmed.length === 0) &&
-    !trimmed.includes("\n")
-  );
+/**
+ * What `agy` says when it could not go on, as when its quota is spent: text of the turn, which it then ends like any
+ * other. It sends the whole of it in one piece (agy 1.6.3): an empty line, the sign and one line. No reply of a model
+ * is that one line, or has a piece that is.
+ */
+function noticeIn(text: string): string | undefined {
+  return NOTICE.exec(text)?.[1];
 }
 
+/** Whether `agy` gave a call up because its backend dropped it, so that the same conversation can make it again. */
 function isBackendDrop(text: string): boolean {
-  const line = text.trim();
-  if (!line.startsWith(forms.marker) || PERMANENT.test(line)) {
-    return false;
-  }
-  const detail = line.slice(forms.marker.length).trimStart();
-  return TRANSIENT.some((pattern) => pattern.test(detail));
+  const notice = noticeIn(text);
+  return notice !== undefined && !PERMANENT.test(notice) && TRANSIENT.some((pattern) => pattern.test(notice));
 }
 
-export { couldBeWarning, isBackendDrop };
+export { isBackendDrop, noticeIn };

@@ -1,8 +1,10 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import { noticeIn } from "./acp-agy-recovery.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
+import { passDrop } from "./acp-session-notices.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import { discardUserTurnAttempt } from "./acp-turn-discard.service.ts";
 import {
@@ -46,6 +48,9 @@ function drawReplyTail(state: WakeupState, live: LiveSession, content: string, d
   if (tail.length === 0) {
     return;
   }
+  // The reply starts after a notice kept back, so it is told again that this step is it.
+  passDrop(state.session);
+  state.session.interaction.replyStep(live.connection, content);
   live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: tail } });
   state.userTurnText = drawn + tail;
   state.hasUserTurnTextOutput = true;
@@ -196,7 +201,8 @@ function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
   const kind = stringField(update, "sessionUpdate");
   if (kind === "agent_message_chunk") {
     const text = stringField(recordField(update, "content"), "text") ?? "";
-    if (text.length > 0) {
+    // `agy`'s own notice is in no step of its transcript, so it is no part of the text lined up with that.
+    if (text.length > 0 && noticeIn(text) === undefined) {
       handlePendingTextChunk(state, text);
       if (!state.hasUserTurnTextOutput) {
         state.turnStepText = "";

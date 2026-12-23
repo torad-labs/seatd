@@ -1,16 +1,16 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import forms from "./acp-agy-recovery.json" with { type: "json" };
-import { isBackendDrop } from "./acp-agy-recovery.policy.ts";
 import { stopReasonOf } from "./acp-control.policy.ts";
-import { notePromptSent } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { withPromptCopy } from "./acp-prompt-reads.policy.ts";
 import { noteOwnPrompt } from "./acp-read-table.service.ts";
 import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { flushWarning } from "./acp-session-notices.service.ts";
+import { drawDrop, startReply } from "./acp-session-notices.service.ts";
 import { watchFinish } from "./acp-steer-read.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import { isNativeEndTurn, turnAnswer } from "./acp-turn-end.service.ts";
+import { showSteered } from "./acp-turn-prompt.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /** Six waits total 126 seconds, enough for a two-minute routing outage even when failures are immediate. */
@@ -53,11 +53,12 @@ function canContinue(state: AcpSessionState, live: LiveSession): boolean {
 async function continuePrompt(state: AcpSessionState, live: LiveSession, uuid: string): Promise<AcpAnswer> {
   const prompt = [{ type: "text", text: forms.continuation }];
   state.wakeup?.beforeUserTurn();
-  // What agy said before the drop is a message of its own, and no part of the turn's reply.
-  live.drawer.flushOpenMessage("pause_turn");
-  state.interaction.restartReply(live.connection, "");
-  noteOwnPrompt(state.steer, prompt, { isPlanMode: state.permissionMode === "plan" });
-  notePromptSent(state, uuid, prompt);
+  startReply(state, live);
+  // A message `agy` read while the notice was kept back comes before what `agy` says next.
+  showSteered(state);
+  const isPlanMode = state.permissionMode === "plan";
+  noteOwnPrompt(state.steer, prompt, { isPlanMode });
+  state.steer.reads = withPromptCopy(state.steer.reads, uuid, prompt, { isPlanMode });
   const answer = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
   const active = { uuid, answer, isAnswered: false, previous: undefined };
   state.steer.activePrompt = active;
@@ -70,16 +71,13 @@ async function continuePrompt(state: AcpSessionState, live: LiveSession, uuid: s
 }
 
 function stopped(turn: Turn): AcpAnswer {
-  turn.warning = undefined;
+  turn.drop = undefined;
   return CANCELLED;
 }
 
-/** A synthetic reply, refusal or explicit cancellation is never evidence of a recoverable prompt end. */
-function endedWithDrop(answer: AcpAnswer, text: string): answer is Extract<AcpAnswer, { kind: "result" }> {
-  if (answer.kind !== "result" || !isBackendDrop(text)) {
-    return false;
-  }
-  return isNativeEndTurn(answer) || stopReasonOf(answer.result) === undefined;
+/** `agy` finished the prompt. A reply it gave with the prompt still open, a refusal and a cancel are other ends. */
+function isFinish(answer: AcpAnswer): answer is Extract<AcpAnswer, { kind: "result" }> {
+  return answer.kind === "result" && (isNativeEndTurn(answer) || stopReasonOf(answer.result) === undefined);
 }
 
 async function recoverBackendDrop(
@@ -89,19 +87,19 @@ async function recoverBackendDrop(
   attempt?: { readonly delay: number; readonly uuid: string },
 ): Promise<AcpAnswer> {
   const turn = state.promptStop;
-  if (turn?.warning === undefined || state.isClosed) {
+  if (turn?.drop === undefined || state.isClosed) {
     return answer;
   }
-  const text = turn.warning.trim();
-  if (!endedWithDrop(answer, text)) {
-    flushWarning(state);
+  const text = turn.drop.trim();
+  if (!isFinish(answer)) {
+    drawDrop(state);
     return answer;
   }
   if (turn.isStopped) {
     return stopped(turn);
   }
   const failed = (): AcpAnswer => {
-    flushWarning(state);
+    drawDrop(state);
     return { ...answer, backendError: text };
   };
   const delay = attempt?.delay ?? FIRST_DELAY_MS;
@@ -113,13 +111,13 @@ async function recoverBackendDrop(
   if (turn.isStopped) {
     return stopped(turn);
   }
-  if (turn.warning === undefined || state.isClosed) {
+  if (state.isClosed) {
     return answer;
   }
   if (!canContinue(state, live)) {
     return failed();
   }
-  turn.warning = undefined;
+  turn.drop = undefined;
   const uuid = attempt?.uuid ?? state.deps.uuid();
   const next = await continuePrompt(state, live, uuid);
   return await recoverBackendDrop(state, live, next, { delay: delay * MULTIPLIER, uuid });

@@ -30,6 +30,7 @@ test("a terminal agy 404 resumes in the same conversation without replay or a se
   expect(harness.transcriptLines.join("")).not.toContain("NOT_FOUND");
 });
 
+const UNAVAILABLE = "\n⚠ UNAVAILABLE (code 503): backend unavailable\n";
 const RETRIES = 6;
 const TWO_MINUTES = 120_000;
 const MULTIPLIER = 2;
@@ -37,7 +38,7 @@ const MULTIPLIER = 2;
 test("exponential waits span a two-minute outage, then report one failure and release the turn", async () => {
   const scene = await startSession();
   const exhaust = async (index: number): Promise<void> => {
-    await scene.finish("\n⚠ UNAVAILABLE (code 503): backend unavailable\n");
+    await scene.finish(UNAVAILABLE);
     if (index === RETRIES) {
       return;
     }
@@ -57,12 +58,12 @@ test("exponential waits span a two-minute outage, then report one failure and re
   expect(scene.results()[0]?.is_error).toBe(true);
   expect(scene.results()[0]?.result).toContain("UNAVAILABLE");
   expect(scene.facts.findLast((fact) => fact.kind === "turn")).toMatchObject({ outcome: "failed" });
-  expect(assistantTexts(scene.harness.emitted)).toHaveLength(1);
+  expect(assistantTexts(scene.harness.emitted)).toEqual([UNAVAILABLE]);
   expect(replayUuids(scene.harness.emitted)).toEqual(["first"]);
   expect(scene.harness.records.at(-1)?.isBusy).toBe(false);
 });
 
-test("a split 500 after a completed tool keeps the tool pair and original user entry exactly once", async () => {
+test("a 500 after a completed tool keeps the tool pair and original user entry exactly once", async () => {
   const scene = await startSession();
   const { agy, harness, clock } = scene;
   agy.emit(
@@ -70,8 +71,7 @@ test("a split 500 after a completed tool keeps the tool pair and original user e
   );
   agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "call", status: "completed" }));
   await waitUntil(() => JSON.stringify(harness.emitted).includes("tool_result"));
-  emitText(agy, "\n⚠ INTER");
-  await scene.finish("NAL (code 500): routing failed\n");
+  await scene.finish("\n⚠ INTERNAL (code 500): routing failed\n");
   expect(scene.results()).toEqual([]);
   clock.advance(FIRST_DELAY);
   await waitUntil(() => scene.answers.length === 2);
@@ -119,23 +119,22 @@ for (const message of [
     await scene.finish(`\n⚠ ${message}\n`);
     expect(scene.clock.pending()).toBe(0);
     await scene.close();
-    expect(assistantTexts(scene.harness.emitted).join("")).toContain(message);
+    expect(assistantTexts(scene.harness.emitted)).toEqual([`\n⚠ ${message}\n`]);
     expect(scene.results()).toHaveLength(1);
   });
 }
 
-test("a banner followed by normal text is preserved, and another ACP server's output is untouched", async () => {
+test("agy goes on past a notice by itself: both are kept; another ACP server's output is untouched", async () => {
   const scene = await startSession();
   emitText(scene.agy, DROP);
   await scene.finish("That was an example.");
   await scene.close();
-  expect(assistantTexts(scene.harness.emitted).join("")).toContain(DROP.trim());
-  expect(assistantTexts(scene.harness.emitted).join("")).toContain("That was an example.");
+  expect(assistantTexts(scene.harness.emitted)).toEqual([DROP, "That was an example."]);
   const other = await startSession({ canRetryAgyDrops: false });
   await other.finish(DROP);
   expect(other.clock.pending()).toBe(0);
   await other.close();
-  expect(assistantTexts(other.harness.emitted).join("")).toContain(DROP.trim());
+  expect(assistantTexts(other.harness.emitted)).toEqual([DROP]);
 });
 
 test("a cancelled native answer never retries and an unsettled call is never repeated", async () => {

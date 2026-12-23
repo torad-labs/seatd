@@ -118,7 +118,7 @@ test("a turn waiting to go on past a backend drop ends when its agy refuses the 
   const clock = manualPipeTimer();
   const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
   const { agy, refusal, answered, harness, stdin, running } = scene;
-  emitText(agy, "⚠ UNAVAILABLE (code 503): no backend\n");
+  emitText(agy, "\n⚠ UNAVAILABLE (code 503): no backend\n");
   answered.resolve(FINISHED);
   await waitUntil(() => clock.pending() > 0, "the wait");
   refusal.resolve();

@@ -193,7 +193,7 @@ async function executePromptTurn(
         ({ live: currentLive, answered, answer } = retried);
       }
     }
-    if (state.promptStop?.warning !== undefined) {
+    if (state.promptStop?.drop !== undefined) {
       answer = await recoverBackendDrop(state, currentLive, answer);
     }
     answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
