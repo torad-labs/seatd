@@ -22,12 +22,13 @@ import type { SeatServiceDeps, SpawnFailure } from "./seat-service-deps.port.ts"
 import type { TerminalReplay } from "./terminal-holder.port.ts";
 
 /**
- * What one generation's process was started as: the argv it was executed with, the profile's arguments included,
- * and when it started on the wall clock. An adopted seat's comes from its terminal's tag and the holder's spawn time,
- * so it survives a restart of the daemon (20-terminal-holder.md section 6.2).
+ * What one generation's process was started as: the argv it was executed with, the profile's arguments included, and
+ * when it started on the wall clock. An adopted seat's comes from its terminal's tag and the holder's spawn time, so
+ * it survives a restart of the daemon (20-terminal-holder.md section 6.2).
  */
 export interface SeatLaunched {
-  readonly argv: readonly string[];
+  /** The argv as the verbs show it (`shownArgvOf`), written once here as every read of the seat's row answers it. */
+  readonly shownArgv: readonly string[];
   /** Epoch milliseconds. */
   readonly startedAt: number;
 }
