@@ -136,6 +136,8 @@ interface TurnSteerState {
   readonly inboxPrompts: Map<string, InboxPrompt>;
   /** An end_turn on a steer may be a handoff. The turn's final evidence settles these receipts. */
   readonly inboxAtEnd: Set<InboxPrompt>;
+  /** These inbox requests did not end natively. Another request's finish cannot prove they were read. */
+  readonly inboxByRead: Set<string>;
   activePrompt: ActivePrompt | undefined;
   /**
    * The uuids of the turn's prompts whose read `agy`'s transcript has not shown, in the order they were given, which

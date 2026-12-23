@@ -145,8 +145,14 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   if (state.isClosed || live?.connection !== connection) {
     return;
   }
-  if (state.isFinalizingTurn) {
+  // EOF can win the race with the prompt answer. Keep this turn's watcher through
+  // beforeTurnEnd so a buffered read or cancelled planner is seen before retirement.
+  const { steer } = state;
+  const owesRead = steer.inboxPrompts.size > 0 || steer.inboxByRead.size > 0 || steer.unshown.length > 0;
+  if (state.isFinalizingTurn || (state.isTurnRunning && owesRead)) {
     state.pendingDeadConnection = connection;
+    steer.replied = undefined;
+    steer.nextOutput?.resolve();
     // Nobody waits for the answers any more, and Desktop would read a question from an `agy` that is gone.
     refuseHeld(state);
     return;

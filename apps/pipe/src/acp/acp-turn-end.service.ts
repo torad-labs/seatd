@@ -123,7 +123,18 @@ function omitPrompt(steer: TurnSteerState, prompt: ActivePrompt): void {
  */
 function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: AcpAnswer): void {
   prompt.isAnswered = true;
-  if (steer.activePrompt !== prompt || !isNativeEndTurn(answer)) {
+  if (!isPromptOfTurn(steer, prompt)) {
+    return;
+  }
+  if (!isNativeEndTurn(answer)) {
+    if (steer.inboxPrompts.has(prompt.uuid)) {
+      steer.inboxByRead.add(prompt.uuid);
+    }
+    return;
+  }
+  // A steer turned away at the door may have been admitted again within this turn.
+  steer.inboxByRead.delete(prompt.uuid);
+  if (steer.activePrompt !== prompt) {
     return;
   }
   let running = prompt.previous;
@@ -143,7 +154,9 @@ function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: A
     steer.nativeFinish = "with-usage";
   }
   const held = steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);
-  steer.readAtFinish = new Set(held.filter((uuid) => !steer.turnedAway.has(uuid)));
+  steer.readAtFinish = new Set(
+    held.filter((uuid) => !(steer.turnedAway.has(uuid) || steer.inboxByRead.has(uuid))),
+  );
 }
 
 /** A prompt superseded by a steer resolves silently. Keep waiting for the request agy still holds. */

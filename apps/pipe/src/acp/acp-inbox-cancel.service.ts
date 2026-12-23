@@ -205,7 +205,7 @@ function observePromptRead(
  * passed. An `agy` that is gone writes no more, and is looked at as it is.
  */
 async function readSettled(state: AcpSessionState, answer: AcpAnswer, until?: Promise<void>): Promise<void> {
-  if (answer.kind !== "ended" && !state.isClosed) {
+  if (answer.kind !== "ended" && !state.isClosed && state.pendingDeadConnection === undefined) {
     const wait = waitOnTimer(timerOf(state.deps), state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
     try {
       if (until === undefined) {
@@ -238,6 +238,7 @@ function finishInboxPrompt(
       );
       return;
     }
+    state.interaction.settleInput(pending.uuid, { status: "dropped", reason: "refused by agy" });
     recordInboxOutcome(outcome.live, pending.uuid, "inbox_rejected");
     return;
   }
@@ -258,7 +259,12 @@ async function settleOwnTurnPrompt(
   request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
 ): Promise<void> {
   const answer = await request.answered;
-  if (isNativeEndTurn(answer)) {
+  if (!stillAdmitted(state, pending)) {
+    return;
+  }
+  // The opener's handoff can resurface as the result after a later steer failed.
+  // Only the final native acknowledgment can confirm it, just as for a steer.
+  if (isNativeEndTurn(answer) && state.steer.readAtFinish.has(pending.uuid)) {
     confirmInboxPrompt(state, pending.uuid);
     return;
   }

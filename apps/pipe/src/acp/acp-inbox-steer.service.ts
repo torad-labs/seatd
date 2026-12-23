@@ -259,7 +259,8 @@ function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: Ac
     return;
   }
   if (settled.kind === "refused" && isPromptNotAdmitted(settled)) {
-    const canRetry = state.live === steer.live && !state.isClosed && steer.pending.cancels.length === 0;
+    const isLive = state.live === steer.live && state.pendingDeadConnection === undefined;
+    const canRetry = isLive && !state.isClosed && steer.pending.cancels.length === 0;
     if (canRetry) {
       state.steer.inboxPrompts.delete(steer.pending.uuid);
     } else {

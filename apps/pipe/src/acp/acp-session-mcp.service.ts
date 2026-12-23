@@ -185,7 +185,7 @@ interface AcpSessionState {
    * `moveTurn` (`acp-turn-phase.service.ts`).
    */
   readonly isFinalizingTurn: boolean;
-  /** Dead `agy` connection whose detachment waited for the finalizing turn to finish emitting its result. */
+  /** Dead connection retained until the owning turn has reconciled its transcript and emitted its result. */
   pendingDeadConnection?: AcpConnection | undefined;
   /** Controls waiting for the turn's result and any deferred detachment before deciding who owns them. */
   finalizationDone?: PromiseWithResolvers<void> | undefined;
@@ -302,4 +302,4 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
 }
 
 export type { AcpSessionState, QueuedAction, QueuedControlAction };
-export { mcpViewOf, queuedControlOf, storeManifests, trackImmediate };
+export { mcpViewOf, noteServing, queuedControlOf, storeManifests, trackImmediate };

@@ -177,6 +177,7 @@ async function reviveAndResendPrompt(
   moveTurn(state, "lost");
   giveBackLostTurn(state, deadLive, options);
   detachDeadAcpSession(state, deadLive.connection);
+  flushPendingDeadAcpSession(state);
   const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);
   if (revived === undefined || state.isClosed) {
@@ -211,6 +212,7 @@ async function cleanupAbortedTurn(
 ): Promise<void> {
   if (options.hasStartedTurn) {
     moveTurn(state, "ended");
+    flushPendingDeadAcpSession(state);
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {

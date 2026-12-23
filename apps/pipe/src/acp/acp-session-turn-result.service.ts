@@ -114,7 +114,7 @@ async function settledAnswer(
   const { steer } = state;
   // A positional read can consume a prompt without proving inbox entry. Use this turn's
   // outstanding receipts, not the remaining read queue, to decide whether to reconcile.
-  const owesInbox = steer.inboxPrompts.has(uuid) || steer.inboxAtEnd.size > 0;
+  const owesInbox = steer.inboxPrompts.has(uuid) || steer.inboxAtEnd.size > 0 || steer.inboxByRead.size > 0;
   if (
     steer.nativeFinish !== "bare" ||
     !(owesInbox || (steer.isAgyWatched && steer.unshown.some(isPersonsMessage)))
@@ -127,7 +127,7 @@ async function settledAnswer(
   } finally {
     steer.nextOutput = undefined;
   }
-  // EOF detaches directly before finalization, and defers detachment during it.
+  // EOF may have detached the connection or left it here for the final transcript poll.
   const lost = state.live?.connection !== live.connection || state.pendingDeadConnection === live.connection;
   if (!(lost && steer.isPlannerCancelled)) {
     return answer;

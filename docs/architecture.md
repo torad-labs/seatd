@@ -131,9 +131,10 @@ applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
 A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
-not proof of a read. This applies whether EOF comes before or during turn finalization.
-An unread inbox opener or steer stays unconfirmed and is not replayed. A refusal of the opener
-still rejects that message even if another prompt is outstanding when the launcher shuts down.
+not proof of a read. If EOF comes first, the turn keeps its watcher through the final transcript
+poll, so a buffered cancellation and any matching reads still count. An unread inbox opener or
+steer stays unconfirmed and is not replayed. A definitive refusal drops the opener in both the
+transcript and the interaction trace even if another prompt is outstanding at launcher shutdown.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so
@@ -281,8 +282,10 @@ reason; a request with nothing to do on agy is answered done. A line naming no r
 is a broken line: it is refused at once, like malformed input, with no `error_code`, and never
 queued. A control request never waits for a turn to end unless the person expects later messages to
 wait for it: a model, effort, MCP server or mode change still queued keeps its place ahead of later
-messages, and any other control left in the queue lets a later message join the running turn. Send
-now (`update_queued_message`, priority `now`), and a message sent at priority "now", is decided by
+messages, and any other control left in the queue lets a later message join the running turn.
+Repeating the same change under the same request ID while it is being served, including while
+the queue runner opens the agent, owes a reply but creates no new barrier for Send now.
+Send now (`update_queued_message`, priority `now`), and a message sent at priority "now", is decided by
 `acp-send-now.policy.ts` from whether a turn is in progress and where the message stands. Whether a
 turn is in progress is one definition, `isTurnInProgress` (`acp-turn-progress.service.ts`), that a
 Stop reads too: Desktop's turn, one `agy` began itself, a prompt it still holds, or a message given

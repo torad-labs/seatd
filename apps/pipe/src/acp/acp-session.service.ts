@@ -29,7 +29,7 @@ import {
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
-import type { AcpSessionState, QueuedControlAction } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, noteServing, type QueuedControlAction } from "./acp-session-mcp.service.ts";
 import { withPendingControls } from "./acp-session-pending-controls.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
@@ -120,7 +120,9 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
       state.dispatching = { entry: next, phase: "taken" };
       await runUserTurn(state, next);
     } else if (next.beginMode === undefined) {
-      await handleQueuedControl(state, next.requestId, next.request);
+      // A repeat while the runner is opening agy is the same change, just as when served in place.
+      const served = noteServing(state, next.requestId, next.request);
+      await handleQueuedControl(state, next.requestId, next.request).finally(served);
     } else {
       next.beginMode();
     }
