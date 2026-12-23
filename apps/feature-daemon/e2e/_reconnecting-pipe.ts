@@ -10,7 +10,7 @@ const PIPE_RUN_SERVICE = Bun.fileURLToPath(
 );
 
 /**
- * seatd-pipe itself, writing `marker` once the daemon has answered its second registration: the refresh of the
+ * A plain seatd-pipe launcher, writing `marker` once the daemon has answered its second registration: the refresh of the
  * seat it holds over the connection it made again, which nothing outside the two shows.
  */
 export async function makeReconnectingPipe(

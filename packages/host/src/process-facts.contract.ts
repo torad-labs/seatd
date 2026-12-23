@@ -12,6 +12,8 @@ import type { ProcessWorld, WorldFile } from "./process-world.types.ts";
 
 /** Long enough apart that two children's starts differ on a host that counts in 10 ms ticks. */
 const APART_MS = 50;
+/** Long enough for a busy child to use several 10 ms ticks, and a sleeping one to show it uses none. */
+const BUSY_MS = 300;
 /** How long passes between two looks at a child that has yet to reach the state awaited. */
 const LOOK_MS = 100;
 
@@ -89,6 +91,7 @@ function runTests(makeWorld: () => ProcessWorld): void {
       const sleptBefore = known(facts.fact(sleeping.pid));
       const busyBefore = known(facts.fact(busy.pid));
       const usedBefore = known(facts.use(busy.pid));
+      await run.world.pass(BUSY_MS);
       await until(
         run,
         () =>

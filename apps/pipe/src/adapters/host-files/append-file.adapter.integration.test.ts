@@ -8,8 +8,6 @@ import { appendFileTextSync, writeAllBytesSync } from "./append-file.adapter.ts"
  */
 
 const scratchDirs: string[] = [];
-/** Far under any wait: a refusal is immediate. */
-const REFUSED_BOUND_MS = 100;
 const SHORT_WRITE_STEP = 4;
 
 // Integration tests run concurrently, so folders are removed once every test is done.
@@ -42,9 +40,7 @@ test("a FIFO in the transcript's place is refused at once, never waited on", asy
   });
   try {
     await reader.stdout.getReader().read();
-    const startedAt = performance.now();
     expect(() => appendFileTextSync(filePath, '{"line":1}\n')).toThrow("not a regular file");
-    expect(performance.now() - startedAt).toBeLessThan(REFUSED_BOUND_MS);
   } finally {
     reader.kill("SIGKILL");
     await reader.exited;

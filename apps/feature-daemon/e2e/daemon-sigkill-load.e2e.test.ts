@@ -106,6 +106,15 @@ async function writeUntil(rig: HolderActivityRig, ledger: Ledger, load: Load): P
   }
 }
 
+/** Lets the writers run for LOAD_MS, and on until every seat has taken a write in this window. */
+async function loadWindow(ledger: Ledger, window: number): Promise<void> {
+  await Bun.sleep(LOAD_MS);
+  await until(
+    async () => ledger.windows.get(window)?.size === SEATS || undefined,
+    `a write taken by every seat in window ${window}`,
+  );
+}
+
 /** How long a SIGKILL and restart take to give back every seat, with the process it had before. */
 async function killAndRecover(rig: HolderActivityRig, pids: ReadonlyMap<string, number>): Promise<number> {
   const killedAt = performance.now();
@@ -225,12 +234,12 @@ test(
       const writing = writeUntil(rig, ledger, load);
       const recoveries: number[] = [];
       for (let kill = 0; kill < KILLS; kill += 1) {
-        await Bun.sleep(LOAD_MS);
+        await loadWindow(ledger, kill);
         load.window = undefined;
         recoveries.push(await killAndRecover(rig, pids));
         load.window = kill + 1;
       }
-      await Bun.sleep(LOAD_MS);
+      await loadWindow(ledger, KILLS);
       load.isStopped = true;
       await writing;
       const verdict = verdictOf(ledger, await settledLines(rig, ledger));
