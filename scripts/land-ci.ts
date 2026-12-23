@@ -4,9 +4,11 @@
 import { printedLine, programRun } from "./program-run.ts";
 
 const PLATFORMS = ["Check (ubuntu-latest)", "Check (macos-latest)"];
-const EVENTS = ["check_suite.status.changed", "head.changed", "state.changed", "merge_conflict"]
-  .map((kind) => `com.github.pull_request.${kind}.v1`)
-  .join(",");
+const EVENTS = ["check_suite.status.changed", "head.changed", "state.changed", "merge_conflict"].map(
+  (kind) => `com.github.pull_request.${kind}.v1`,
+);
+const CREATED = /^HTTP\/\S+ 201 /u;
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/u;
 
 interface Check {
@@ -66,13 +68,62 @@ function platformsPassed(url: string, sha: string): boolean {
   });
 }
 
-async function waitForPlatforms(url: string, sha: string): Promise<void> {
-  if (platformsPassed(url, sha)) {
-    return;
+interface Subscription {
+  readonly id: string;
+  readonly isOwn: boolean;
+}
+
+// Detached: a terminal's Ctrl-C goes to its whole process group, and one that cut off a create or a delete
+// halfway would leave the subscription behind.
+async function subscriptionRequest(
+  args: string[],
+): Promise<{ hasSucceeded: boolean; out: string; said: string }> {
+  const request = Bun.spawn(["gh", ...args], { detached: true, stdout: "pipe", stderr: "pipe" });
+  const [out, said, code] = await Promise.all([
+    new Response(request.stdout).text(),
+    new Response(request.stderr).text(),
+    request.exited,
+  ]);
+  return { hasSucceeded: code === 0, out, said: said.trim() };
+}
+
+// GitHub gives back the account's existing subscription for the same PR and events, which another session may be
+// listening on. Only the status tells the two apart, 201 for a new one and 200 for an existing one, and
+// `gh event subscription create` doesn't print it.
+async function subscribe(url: string, sha: string): Promise<Subscription> {
+  const types = EVENTS.flatMap((type) => ["-f", `event_types[]=${type}`]);
+  const made = await subscriptionRequest([
+    "api",
+    "--include",
+    "/event-subscriptions",
+    "-f",
+    `resource_url=${url}`,
+    ...types,
+  ]);
+  if (!made.hasSucceeded) {
+    throw new Error(
+      `No GitHub event subscription could be made, so CI was not judged on ${sha}: ${made.said}`,
+    );
   }
-  const listener = Bun.spawn(["gh", "event", "listen", "--resource", url, "--event", EVENTS, "--follow"], {
+  const { id }: { id: string } = JSON.parse(made.out.slice(made.out.indexOf("{")));
+  return { id, isOwn: CREATED.test(made.out) };
+}
+
+async function unsubscribe(id: string): Promise<void> {
+  const removed = await subscriptionRequest(["event", "subscription", "delete", id]);
+  if (!removed.hasSucceeded) {
+    console.error(`Event subscription ${id} was not deleted: ${removed.said}`);
+  }
+}
+
+async function listenForPlatforms(
+  id: string,
+  { url, sha, stop }: { url: string; sha: string; stop: AbortSignal },
+): Promise<void> {
+  const listener = Bun.spawn(["gh", "event", "listen", "--subscription", id, "--follow"], {
     stdout: "pipe",
     stderr: "pipe",
+    signal: stop,
   });
   let passed = false;
   // The stream is just a wake-up. A split or duplicate notice cannot provide evidence.
@@ -97,13 +148,35 @@ async function waitForPlatforms(url: string, sha: string): Promise<void> {
       ),
     ]);
     if (!passed) {
-      throw new Error(`GitHub event stream ended without both platform checks passing on ${sha}`);
+      throw new Error(`GitHub event stream ended before CI was judged on ${sha}`);
     }
   } finally {
     if (listener.exitCode === null) {
       listener.kill();
     }
     await listener.exited;
+  }
+}
+
+async function waitForPlatforms(url: string, sha: string): Promise<void> {
+  if (platformsPassed(url, sha)) {
+    return;
+  }
+  // From before the subscription exists until it is gone, a signal ends the wait, not this process.
+  const stop = new AbortController();
+  for (const name of STOP_SIGNALS) {
+    process.on(name, () => stop.abort(new Error(`Stopped by ${name} before CI was judged on ${sha}`)));
+  }
+  const { id, isOwn } = await subscribe(url, sha);
+  try {
+    await listenForPlatforms(id, { url, sha, stop: stop.signal });
+  } catch (error) {
+    stop.signal.throwIfAborted();
+    throw error;
+  } finally {
+    if (isOwn) {
+      await unsubscribe(id);
+    }
   }
 }
 

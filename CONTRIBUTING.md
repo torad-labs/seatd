@@ -771,8 +771,12 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
   (GitHub.com, `gh` with `event listen`). It reads current checks on attach,
   reconnect and events, and exits when both platform checks pass for the
   same head. It reports a changed head, conflict, failed CI job or lost
-  stream instead of treating missing checks as success. It does not push,
-  approve, check other workflows or merge.
+  stream instead of treating missing checks as success. When it has to wait,
+  it makes a GitHub event subscription and deletes it on the way out, also
+  when stopped by a signal; one that was already there for the same PR and
+  events is used and kept. An account holds at most 100. At that limit it
+  says that no subscription could be made and CI was not judged. It does not
+  push, approve, check other workflows or merge.
 - Resolve review findings and any required model sweep before merging the
   reviewed head. Don't wait for unrelated work. If a check fails, fix or
   diagnose that failure immediately; the budget never overrides a gate.
