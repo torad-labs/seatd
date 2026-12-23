@@ -20,6 +20,7 @@ import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 /** A `stop_task` of a carried row, and the connection the row's command was started on when the row was found. */
 interface CarriedAsk {
   readonly requestId: string;
+  readonly diagnosticId: string;
   readonly rowId: string;
   /** The generation of the row's own connection, not of the one open now; none for a row this translator lacks. */
   readonly generation?: string | undefined;
@@ -39,7 +40,7 @@ function answer(
   state.deps.log(
     stopDiagnosticOf({
       event: "answered",
-      requestId,
+      requestId: asked.diagnosticId,
       // The connection the row is of. The one open now, if any, never ran the row's command.
       generation: asked.generation,
       taskId: rowId,
@@ -106,10 +107,7 @@ const UNHELD: Readonly<Record<RowPlace, StopVerdict | undefined>> = {
  * folder was looked at, the folders held are a part of what there is, and a row found in them is not yet known to be
  * the one row of its id. The wait is on the take-over's own end and on no clock.
  */
-async function stopCarriedRow(
-  state: AcpSessionState,
-  asked: { readonly requestId: string; readonly rowId: string },
-): Promise<boolean> {
+async function stopCarriedRow(state: AcpSessionState, asked: CarriedAsk): Promise<boolean> {
   const port = state.deps.carriedLaunches;
   if (port === undefined) {
     return false;
@@ -143,7 +141,7 @@ async function stopCarriedRow(
 async function answerUnheld(
   state: AcpSessionState,
   port: CarriedLaunches,
-  asked: { readonly requestId: string; readonly rowId: string },
+  asked: CarriedAsk,
 ): Promise<boolean> {
   const verdict = UNHELD[await port.whereIs(asked.rowId)];
   if (verdict === undefined || state.isClosed) {
@@ -157,9 +155,7 @@ async function answerUnheld(
 function answerStop(
   state: AcpSessionState,
   port: CarriedLaunches,
-  made: {
-    readonly requestId: string;
-    readonly rowId: string;
+  made: CarriedAsk & {
     readonly row: CarriedRow;
     readonly result: CommandStopResult;
   },
@@ -185,7 +181,7 @@ function answerStop(
       view.isSignalled = true;
       how = "stopped";
     }
-    const { requestId } = made;
+    const { diagnosticId: requestId } = made;
     endOnceSeen(state, port, { requestId, row, ended: result.ended, how }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${describeError(error)})`);
     });
@@ -193,7 +189,7 @@ function answerStop(
     // Verified gone with nobody left to report how it ended: the row says so, and is told no terminal status.
     endRow(state, port, { row, how: "gone" });
   }
-  answer(state, port, { requestId: made.requestId, rowId: made.rowId, generation: row.generation, verdict });
+  answer(state, port, { ...made, generation: row.generation, verdict });
 }
 
 export { stopCarriedRow };

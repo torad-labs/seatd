@@ -3,11 +3,19 @@ import type { JsonRecord } from "./acp.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
 import type { InteractionTrace } from "./acp-interaction.service.ts";
 import type { InputOrigin } from "./acp-interaction.types.ts";
-import { readJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import { readJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
 import { queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /** The user lines this translator gave an id of its own, as they named none. */
 const mintedInputs = new WeakSet<JsonRecord>();
+
+// Replies follow the unique internal action. Diagnostics name Desktop's original
+// request, even if another Stop with that same id is already in flight.
+const desktopRequests = new WeakMap<JsonRecord, string>();
+
+function diagnosticIdOf(request: JsonRecord, action: string): string {
+  return desktopRequests.get(request) ?? action;
+}
 
 interface StdinOwner {
   identifyNext?: string | undefined;
@@ -44,6 +52,13 @@ function fromClient(state: StdinOwner, raw: string, original?: JsonRecord): Json
     (mintedInputs.has(original) || stringField(original, "uuid") === undefined)
   ) {
     mintedInputs.add(line);
+  }
+  if (line?.type === "control_request" && original?.type === "control_request") {
+    const request = recordField(line, "request");
+    const id = stringField(original, "request_id");
+    if (request?.subtype === "stop_task" && id !== undefined) {
+      desktopRequests.set(request, id);
+    }
   }
   return line;
 }
@@ -88,4 +103,4 @@ async function readAcpInput(
   }
 }
 
-export { admitToTrace, fromClient, readAcpInput, translatorInput };
+export { admitToTrace, diagnosticIdOf, fromClient, readAcpInput, translatorInput };
