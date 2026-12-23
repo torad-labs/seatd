@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { startOf } from "./_process-reads.ts";
 import { envOf, hasEscape, hasSgr, linesOf, type RichWorld, richWorld, stripEscapes } from "./_rich-cli.ts";
+import { untilScreenShows } from "./_rich-screen.ts";
 
 /*
  * seatInfo, seatProcessCheck, doctor, version, whoami and deliveryStatus as a person reads them, colored on a
@@ -14,7 +15,6 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const EXIT = { ok: 0 } as const;
 const ESC = "\u001b";
 const SGR = { green: `${ESC}[32m`, bold: `${ESC}[1m` } as const;
-const SETTLE_MS = 800;
 const JSON_COLUMNS = 40;
 const FIRST_NON_ASCII = 0x80;
 /** A panel row, or a row under a heading: its label, two spaces or more, and where its value begins. */
@@ -34,7 +34,7 @@ beforeAll(async () => {
   world = await richWorld();
   await world.spawnSh("busy", "while :; do echo tick; sleep 0.3; done");
   await world.spawnSh("inbox", "exec cat");
-  await Bun.sleep(SETTLE_MS);
+  await untilScreenShows(world, { seat: "busy", text: "tick" });
   // --wait answers once the message has settled, so every read of it below sees one row: read while it still
   // moves, its --json and its timeline can each show a different state.
   const sent = await world.pipe(["sendMessage", "inbox", "--json", "--wait", "hello there"]);

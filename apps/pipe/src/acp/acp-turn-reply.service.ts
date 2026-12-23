@@ -51,6 +51,7 @@ function drawReplyTail(state: WakeupState, live: LiveSession, content: string, d
   live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: tail } });
   state.userTurnText = drawn + tail;
   state.hasUserTurnTextOutput = true;
+  state.hasSaidReply ||= tail.trim().length > 0;
   oweReplyTail(state, tail);
 }
 
@@ -199,6 +200,8 @@ function onUserTurnUpdate(state: WakeupState, update: JsonRecord): void {
   if (kind === "agent_message_chunk") {
     const text = stringField(recordField(update, "content"), "text") ?? "";
     if (text.length > 0) {
+      // A blank piece says nothing, and takes no reply back.
+      state.hasSaidReply ||= text.trim().length > 0;
       handlePendingTextChunk(state, text);
       if (!state.hasUserTurnTextOutput) {
         state.turnStepText = "";
@@ -210,6 +213,7 @@ function onUserTurnUpdate(state: WakeupState, update: JsonRecord): void {
     flushPendingReply(state);
   } else if (kind === "tool_call") {
     state.isPendingReplyUnflushed = false;
+    state.hasSaidReply = false;
     state.userTurnText = "";
     state.turnStepText = "";
     state.hasUserTurnTextOutput = false;

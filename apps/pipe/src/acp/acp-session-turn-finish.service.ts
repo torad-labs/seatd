@@ -4,7 +4,6 @@ import { describeError } from "./acp-error.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
 import { finishInboxPrompt, recordInboxOutcome, watchInboxResult } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { carriedPeersOf } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
 import { advanceSessionCursor } from "./acp-session-cursor.service.ts";
@@ -54,7 +53,6 @@ async function finishPromptTurn(
     readonly uuid: string;
     /** The messages given in its prompt after its own. */
     readonly joined: readonly QueuedUserAction[];
-    readonly handoff: AcpSessionState["pendingHandoff"];
     readonly startedAt: number;
   },
 ): Promise<void> {
@@ -62,7 +60,6 @@ async function finishPromptTurn(
   let hasWrittenIdle = false;
   let hasClearedBusy = false;
   try {
-    const carried = carriedPeersOf(state, finished);
     // An `agy` that ended lost every ask still open on it, before the cards close for Desktop.
     if (answer.kind === "ended") {
       state.interaction.release(live.connection);
@@ -81,7 +78,7 @@ async function finishPromptTurn(
         finishInboxPrompt(state, pending, live);
       }
     }
-    const isAnswered = await endPromptTurn(state, live, { ...finished, carried, durationMs });
+    const isAnswered = await endPromptTurn(state, live, { ...finished, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
@@ -166,7 +163,11 @@ async function reviveAndResendPrompt(
     ): void;
   },
 ): Promise<
-  | { readonly live: LiveSession; readonly answered: Promise<AgentAnswer>; readonly answer: AgentAnswer }
+  | {
+      readonly live: LiveSession;
+      readonly answered: Promise<AgentAnswer>;
+      readonly answer: AgentAnswer;
+    }
   | undefined
 > {
   // The turn is still the person's while `agy` is reopened to be given its prompt again: Desktop is told so.

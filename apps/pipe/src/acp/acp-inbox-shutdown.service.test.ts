@@ -189,3 +189,16 @@ for (const { isRead, removal, status } of [
     expect(scene.statuses(STEER)).toEqual(["admitted", "dispatched", status]);
   });
 }
+
+test("a launcher that closes as agy is lost, before its last records are seen, leaves the inbox opener unconfirmed", async () => {
+  const scene = await inboxTurn();
+  const release = scene.wakeup.holdLooks();
+  const before = scene.looks();
+  scene.turn.resolve(LOST);
+  await waitUntil(() => scene.looks() > before, "the turn's last look");
+  scene.shutdown.resolve();
+  await scene.close();
+  release();
+  await waitUntil(() => scene.removals(OPENER).length > 0, "the opener settled");
+  expect(scene.removals(OPENER)).toEqual(["inbox_unconfirmed"]);
+});

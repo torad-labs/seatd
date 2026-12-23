@@ -90,10 +90,32 @@ test("the context of a message given again after a stop is told once", async () 
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
   agy.give("first");
-  agy.give("second", ["a hook's note"]);
+  agy.give("second", [{ text: "a hook's note" }]);
   await agy.pipe.stop();
-  agy.give("second", ["a hook's note"]);
+  agy.give("second", [{ text: "a hook's note" }]);
   await settled();
   const told = JSON.stringify((await agy.hook("PreInvocation")).reply);
   expect(told.split("a hook's note")).toHaveLength(2);
+});
+
+test("agy is told what came with a message once its model is called, though that is for a later message", async () => {
+  const agy = new AgyWorld();
+  await agy.pipe.open(undefined);
+  let told = 0;
+  const context = {
+    text: "earlier talk",
+    onTold: (): void => {
+      told += 1;
+    },
+  };
+  agy.give("first", [context]);
+  await settled();
+  await agy.pipe.stop();
+  expect(told).toBe(0);
+  agy.give("second");
+  await settled();
+  expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).toContain("earlier talk");
+  expect(told).toBe(1);
+  await agy.hook("PreInvocation");
+  expect(told).toBe(1);
 });

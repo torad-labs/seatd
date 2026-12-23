@@ -89,8 +89,8 @@ class AgyPipe {
 
   /** Gives `agy` a message; settled with the end of the turn it goes in. */
   async send(message: AgyMessage): Promise<AgyMessageAnswer> {
-    for (const text of message.context ?? []) {
-      this.intake.tell(text);
+    for (const context of message.context ?? []) {
+      this.intake.tell(context);
     }
     if (this.turn.current === undefined) {
       this.output.takeSpent();

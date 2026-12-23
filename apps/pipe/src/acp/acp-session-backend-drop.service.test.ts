@@ -148,7 +148,7 @@ test("a card still open when the wait is over ends the turn, and agy is not aske
   expect(scene.results()[0]?.is_error).toBe(true);
 });
 
-test("a command agy's transcript shows in the background only after the drop does not keep the turn from going on", async () => {
+test("a command the turn hears is in the background only after the drop does not keep it from going on", async () => {
   const scene = await droppedAfterCommand();
   scene.wakeup.emit({
     kind: "tool_result",

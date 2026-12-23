@@ -36,6 +36,8 @@ interface WakeupState {
   selfTurnStartedAt: number;
   userTurnText: string;
   hasUserTurnTextOutput: boolean;
+  /** `agy` has said words in the person's turn since its last call and any attempt it threw away. */
+  hasSaidReply: boolean;
   ownStepText: string;
   /**
    * All the driver told in the turn `agy` began on its own, across its steps, and what its recorded reply began with.
@@ -279,6 +281,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     selfTurnStartedAt: 0,
     userTurnText: "",
     hasUserTurnTextOutput: false,
+    hasSaidReply: false,
     ownStepText: "",
     ownTurnText: "",
     hasOwnText: false,

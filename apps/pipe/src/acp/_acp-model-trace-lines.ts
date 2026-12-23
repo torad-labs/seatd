@@ -1,4 +1,4 @@
-import { messageText, type TraceEvent } from "./_acp-model-trace.ts";
+import { messageText, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { userReplayFrame } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -64,6 +64,22 @@ function stop(id: string): readonly TraceEvent[] {
   return [{ kind: "control", id, request: { subtype: "interrupt" } }, answer(id)];
 }
 
+/**
+ * `trace` with the turn `opener` opened ending with no result: `agy` let go of its message unread, and is given it again
+ * joined behind `next`.
+ */
+function endedWithNone(trace: Trace, opener: string, next: string): Trace {
+  return trace.flatMap((event): Trace => {
+    if (event.kind === "frame" && resultOf(event.line)?.uuid === opener) {
+      return [];
+    }
+    if (event.kind === "prompt" && event.message === next) {
+      return [{ ...event, joined: [opener] }];
+    }
+    return [event];
+  });
+}
+
 function drawn(text: string): TraceEvent {
   return frame({
     type: "stream_event",
@@ -93,4 +109,4 @@ function withdrawal(id: string, uuid: string): readonly TraceEvent[] {
   return [{ kind: "control", id, request }, answer(id, body)];
 }
 
-export { answer, card, drawn, echo, frame, refusal, result, stop, stoppedResult, withdrawal };
+export { answer, card, drawn, echo, endedWithNone, frame, refusal, result, stop, stoppedResult, withdrawal };

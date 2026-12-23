@@ -1,5 +1,6 @@
 import type { TurnUsage } from "../../acp/acp.types.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import type { AgyContext } from "../../acp/agy-connection.types.ts";
 
 /*
  * What passes between seatd and an `agy` driven over its own pipe (`agy-pipe.service.ts`).
@@ -36,7 +37,7 @@ interface AgySettings {
 interface AgyMessage {
   readonly text: string;
   /** What `agy` is told with it that the person did not say. */
-  readonly context?: readonly string[] | undefined;
+  readonly context?: readonly AgyContext[] | undefined;
   /** `agy` is to plan and change nothing. */
   readonly isPlan?: boolean | undefined;
 }

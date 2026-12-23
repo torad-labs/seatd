@@ -25,11 +25,17 @@ type AgyOpened =
   /** `reason` in `agy`'s own words; none when it ended without giving one. */
   | { readonly kind: "failed"; readonly reason: string | undefined };
 
+interface AgyContext {
+  readonly text: string;
+  /** Called as `agy` takes it in: before its next model call, which can be a later message's. */
+  readonly onTold?: (() => void) | undefined;
+}
+
 interface AgyPrompt {
   /** The person's message, its text blocks joined with nothing between them. */
   readonly blocks: readonly JsonRecord[];
   /** What `agy` is told with it that the person did not say. */
-  readonly context: readonly string[];
+  readonly context: readonly AgyContext[];
   /** `agy` is to plan and change nothing. */
   readonly isPlan: boolean;
 }
@@ -97,4 +103,4 @@ interface AgyConnection {
   close(): void;
 }
 
-export type { AgentAnswer, AgyConnection, AgyNews, AgyOpened, AgyOpening, AgyPrompt };
+export type { AgentAnswer, AgyConnection, AgyContext, AgyNews, AgyOpened, AgyOpening, AgyPrompt };

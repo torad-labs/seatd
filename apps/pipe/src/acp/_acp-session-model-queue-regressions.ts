@@ -98,6 +98,20 @@ const QUEUE_REGRESSIONS: readonly Regression[] = [
       effort: "low",
     },
   },
+  {
+    name: "seed 538290480: a message withdrawn after agy let go of it unread is not owed an echo by a later turn agy finishes",
+    ops: [
+      { kind: "user" },
+      { kind: "slow_open", isSlow: true },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "interrupt" },
+      { kind: "exit" },
+      { kind: "cancel_message", pick: 2 },
+    ],
+  },
 ];
 
 export { QUEUE_REGRESSIONS };

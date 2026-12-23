@@ -20,9 +20,8 @@ describe("macOS ProcessFacts", () => {
 
 /** Long enough for a child to be in the state it was started for. */
 const SETTLE_MS = 150;
-/** When the zombie's process ends, after its shell has become sleep, and how long the test waits for it to. */
+/** When the zombie's process ends, after its shell has become sleep. */
 const ZOMBIE_AFTER_S = 0.2;
-const ZOMBIE_SETTLE_MS = 500;
 /** How long the CPU child burns, and how far the adapter's CPU time may be from the child's own count. */
 const BURN_MS = 600;
 const CPU_TOLERANCE = 0.2;
@@ -93,6 +92,13 @@ async function firstLine(child: Bun.Subprocess<"ignore", "pipe", "ignore">): Pro
   return written.slice(0, written.indexOf("\n"));
 }
 
+/** Until ps, which the adapter under test has no part in, shows the process as a zombie. */
+async function untilZombie(pid: number): Promise<void> {
+  while (!(await Bun.$`ps -o stat= -p ${pid}`.text()).trim().startsWith("Z")) {
+    await Bun.sleep(1);
+  }
+}
+
 /** A folder of its own for one test, removed once `body` ends. */
 async function inFolder(body: (folder: string) => Promise<void>): Promise<void> {
   const folder = `/tmp/seatd-darwin-facts-${crypto.randomUUID()}`;
@@ -138,7 +144,7 @@ describe("macOS's reads of a process's life", () => {
     // The child outlives the exec: a shell reaps a child that ends before it, and sleep, which replaces it, never does.
     withChild({ argv: ["sh", "-c", `sleep ${ZOMBIE_AFTER_S} & echo $!; exec sleep 600`] }, async (parent) => {
       const zombie = Number(await firstLine(parent));
-      await Bun.sleep(ZOMBIE_SETTLE_MS);
+      await untilZombie(zombie);
       // It is still in the process table: its parent, now sleep, never reaps it.
       expect(() => process.kill(zombie, 0)).not.toThrow();
       expect(darwinFacts().fact(zombie).kind).toBe("absent");
@@ -208,9 +214,9 @@ describe("macOS's reads of open files and commands", () => {
       await Bun.write(file, "");
       const opens = Array.from({ length: HELD_FILES }, (_, index) => `${index + FIRST_HELD}<"$1"`).join(" ");
       await withChild(
-        { argv: ["sh", "-c", `exec ${opens}; exec sleep 600`, "held", file] },
+        { argv: ["sh", "-c", `exec ${opens}; echo held; kill -STOP $$`, "held", file] },
         async (child) => {
-          await Bun.sleep(SETTLE_MS);
+          await firstLine(child);
           expect(darwinFacts().openFiles(child.pid, HELD_FILES - 1).kind).toBe("unreadable");
           const { ino } = await Bun.file(file).stat();
           const { files, descriptors } = known(darwinFacts().openFiles(child.pid, ROOMY));

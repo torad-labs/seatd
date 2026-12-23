@@ -12,21 +12,25 @@ import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
  * session's MCP servers as Connectors read them back, and the drawer that turns `agy`'s updates into Claude's frames.
  */
 
+/** Writes the session's `system init` frame, unless an `agy` it opened before had it written. */
 async function emitSystemInit(
   deps: AcpSessionDeps,
   options: {
     readonly sessionId: string;
     readonly model: string;
     readonly sessionOptions: OpenSessionOptions;
-    readonly watches: ReadonlyMap<string, McpWatch>;
-    readonly ownWatch: McpWatch;
+    readonly mcpWatches: ReadonlyMap<string, McpWatch>;
+    readonly ownMcpWatch: McpWatch;
   },
 ): Promise<void> {
   const { sessionOptions } = options;
+  if (sessionOptions.shouldSkipSystemInit === true) {
+    return;
+  }
   const mcp = await readMcpStatus(deps, {
     ...sessionOptions.mcp,
-    watches: options.watches,
-    ownWatch: options.ownWatch,
+    watches: options.mcpWatches,
+    ownWatch: options.ownMcpWatch,
     manifests: new Map(),
     isDescribed: false,
   });

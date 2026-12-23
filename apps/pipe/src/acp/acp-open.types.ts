@@ -29,6 +29,8 @@ interface LiveSession {
   /** When each MCP server was handed to this `agy` process; `agy`'s own servers are watched from its start. */
   readonly mcpWatches: Map<string, McpWatch>;
   readonly ownMcpWatch: McpWatch;
+  /** The peer messages the conversation holds and has not answered: its next reply answers them (`settleAnsweredPeers`). */
+  readonly unansweredPeers: Set<string>;
 }
 
 /** What `agy` said when it would not run at a level, and the level it refused. */

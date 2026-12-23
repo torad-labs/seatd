@@ -63,6 +63,7 @@ test.each([
   async (_how, hasNextPrompt) => {
     const opens = Promise.withResolvers<void>();
     const lost = scriptedAgy(() => LOST, { opened: WARM_ROSTER });
+    lost.modelCalls.isReached = false;
     const reopened = scriptedAgy(() => TURN_END, { opens: opens.promise, opened: WARM_ROSTER });
     const crashed = startReopenScene([lost, reopened], {
       first: INITIALIZE,

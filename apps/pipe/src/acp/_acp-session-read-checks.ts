@@ -71,16 +71,19 @@ function isTaken(walk: ReadWalk, message: string, prompts: readonly number[]): b
 }
 
 /**
- * `agy` finished the turn: every prompt it took is read, and with each every message it carried, those joined to it
- * included.
+ * `agy` finished the turn: every prompt it still held is read, and with each every message it carried, those joined to
+ * it included. It let go of one it was stopped with unread, and one an `agy` before it held went with that `agy`.
  */
 function onDone(walk: ReadWalk, prompt: number): void {
   const taken = walk.open?.prompts.filter((given) => walk.endings.get(given) !== "refused") ?? [];
   if (taken.at(-1) !== prompt) {
     return;
   }
-  for (const given of walk.messageOf.keys()) {
-    if (walk.endings.get(given) !== "refused" && !walk.lost.has(given)) {
+  for (const [given, launch] of walk.launchOf) {
+    const ending = walk.endings.get(given);
+    const isHeld =
+      launch === walk.launchOf.get(prompt) && ending !== "refused" && !UNREAD_ENDINGS.has(ending);
+    if (isHeld && !walk.lost.has(given)) {
       for (const message of carriedBy(walk, given)) {
         walk.read.add(message);
       }

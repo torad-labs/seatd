@@ -2,7 +2,7 @@ import { createAsyncQueue } from "./_acp-fake-queue.ts";
 import type { AgentAnswer, AgyConnection, AgyRoster, JsonRecord } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
-import type { AgyNews, AgyOpened, AgyOpening, AgyPrompt } from "./agy-connection.types.ts";
+import type { AgyContext, AgyNews, AgyOpened, AgyOpening, AgyPrompt } from "./agy-connection.types.ts";
 
 /* A session's `agy` that is only what the session asks of it and what it is told, for tests of the session. */
 
@@ -29,6 +29,8 @@ interface FakeAgy {
   readonly replies: AgentReply[];
   /** The session's instructions, each time they were given. */
   readonly briefs: (string | undefined)[];
+  /** Whether `agy` gets as far as a model call, which is when it takes in what it is told beside a message. */
+  readonly modelCalls: { isReached: boolean };
   emit(news: AgyNews): void;
   /** Whether the translator has taken in all that `agy` said. */
   isHeard(): boolean;
@@ -110,6 +112,7 @@ function connectionOf(
   const { ask, ...rest } = edges;
   const asked = async (method: string, params: JsonRecord): Promise<AgentAnswer> => await ask(method, params);
   let images = 0;
+  const untold = new Map<string, AgyContext>();
   return {
     ...rest,
     open: (opening: AgyOpening): Promise<AgyOpened> => openWith(asked, opening),
@@ -118,8 +121,18 @@ function connectionOf(
       images += 1;
       return `${IMAGES}/${images}.png`;
     },
-    prompt: ({ blocks, context, isPlan }: AgyPrompt): Promise<AgentAnswer> =>
-      asked("prompt", { prompt: [...blocks], context: [...context], isPlan }),
+    prompt: ({ blocks, context, isPlan }: AgyPrompt): Promise<AgentAnswer> => {
+      for (const told of context) {
+        untold.set(told.text, told);
+      }
+      if (fake.modelCalls.isReached) {
+        for (const told of untold.values()) {
+          told.onTold?.();
+        }
+        untold.clear();
+      }
+      return asked("prompt", { prompt: [...blocks], context: context.map(({ text }) => text), isPlan });
+    },
     stop: (): void => {
       fake.calls.push({ method: "stop", params: {} });
     },
@@ -151,6 +164,7 @@ function createFakeAgy(responder: Responder, launches?: ConnectionLaunches): Fak
     calls: [],
     replies: [],
     briefs: [],
+    modelCalls: { isReached: true },
     emit: channel.push,
     isHeard: channel.isRead,
     closeIncoming: channel.end,

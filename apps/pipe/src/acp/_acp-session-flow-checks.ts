@@ -170,6 +170,8 @@ function onResult(
     onReported(state, uuid);
     return;
   }
+  // Answered in place of being given again (`isGivenBackSpent`): what this says of the message is all there is to say.
+  state.letGo.delete(uuid);
   let subject = "a result naming a message that opened no turn";
   if (state.open !== undefined) {
     subject = "a result naming another message than the open turn's";

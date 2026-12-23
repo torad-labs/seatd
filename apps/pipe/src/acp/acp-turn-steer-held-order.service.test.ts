@@ -1,17 +1,18 @@
 import { expect, test } from "bun:test";
-import { controlLine } from "./_acp-fake.ts";
-import type { StartHold } from "./_acp-start-hold.ts";
 import {
-  END_TURN,
-  promptsOf,
-  promptTextOf,
-  type ReadScene,
-  type SeenAgy,
-  startReadScene,
-} from "./_acp-steer-read-scene.ts";
+  ASIDE,
+  choosePlan,
+  exited,
+  given,
+  holdingUnread,
+  type Reopening,
+  sendNow,
+  THIRD_PROMPT,
+  URGENT,
+} from "./_acp-held-order-scene.ts";
+import { END_TURN, promptsOf, type ReadScene } from "./_acp-steer-read-scene.ts";
 import { shownOf } from "./_acp-steer-read-shown.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * Where `u-2`, which `agy` let go of unread, waits to be given again: ahead of what was typed after it, behind the
@@ -19,49 +20,6 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
  * for later, which stays behind it. In the others one was reached by a Stop, and its answer comes before `u-2`, which is
  * one Desktop sent on its own: a Stop reaches only what the person typed.
  */
-
-const ASIDE = "An aside";
-const URGENT = "Count hexagons";
-const THIRD_PROMPT = 3;
-
-interface Reopening {
-  readonly scene: ReadScene;
-  /** The `agy` being opened. */
-  readonly next: SeenAgy;
-  readonly hold: StartHold;
-}
-
-/** The first of `count` `agy`s runs `u-1` and holds `u-2`, a message of this `origin`, unread. */
-async function holdingUnread(
-  count: number,
-  origin: "human" | "task-notification" = "human",
-): Promise<{ readonly scene: ReadScene; readonly first: SeenAgy }> {
-  const scene = await startReadScene(count, { uuid: "u-1", text: "Count tilings" });
-  const [first] = scene.agys;
-  if (first === undefined) {
-    throw new Error("the scene has no agy");
-  }
-  scene.sendLine({ uuid: "u-2", origin: { kind: origin }, message: { role: "user", content: ASIDE } });
-  await waitUntil(() => promptsOf(first.agy).length === 2, "u-2 given to agy");
-  return { scene, first };
-}
-
-/** `agy` exits, and the next one is being opened until the hold is released. */
-async function exited(scene: ReadScene, first: SeenAgy): Promise<Reopening> {
-  const [, next] = scene.agys;
-  if (next === undefined) {
-    throw new Error("the scene has no second agy");
-  }
-  const hold = scene.holdNextStart();
-  first.exit();
-  await waitUntil(hold.isBegun, "agy being opened again");
-  return { scene, next, hold };
-}
-
-async function choosePlan(scene: ReadScene): Promise<void> {
-  scene.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
-  await scene.quiet();
-}
 
 async function typeForLater(scene: ReadScene): Promise<void> {
   scene.sendLine({ uuid: "u-3", priority: "later", message: { role: "user", content: "Then push" } });
@@ -91,33 +49,6 @@ async function pastStopped(): Promise<Reopening> {
   opening.hold.release();
   await waitUntil(() => promptsOf(opening.next.agy).length === 1, "u-2 given again");
   return opening;
-}
-
-type Mode = "default" | "plan";
-
-/** The mode `agy` was given its `nth` prompt in, and that prompt. */
-async function given(scene: ReadScene, { agy }: SeenAgy, nth: number): Promise<readonly [Mode, string]> {
-  await waitUntil(() => promptsOf(agy).length === nth, `prompt ${nth} given to agy`);
-  await scene.quiet();
-  let mode: Mode = "default";
-  if (promptsOf(agy)[nth - 1]?.isPlan === true) {
-    mode = "plan";
-  }
-  return [mode, promptTextOf(agy, nth)];
-}
-
-/** The person sends `u-4` and presses Send now on it: what Desktop is answered. */
-async function sendNow(scene: ReadScene): Promise<string | undefined> {
-  scene.send("u-4", URGENT);
-  const reply = await scene.control(
-    "now-1",
-    wireObject([
-      ["subtype", "update_queued_message"],
-      ["message_uuid", "u-4"],
-      ["priority", "now"],
-    ]),
-  );
-  return stringField(recordField(recordField(reply, "response"), "response"), "outcome");
 }
 
 /** `agy` finishes its first prompt, then `u-3`'s, which goes last, and Desktop's input closes. */
@@ -174,28 +105,6 @@ test("a mode change goes ahead of a message agy let go of unread while a stopped
 
   expect(await given(scene, next, 2)).toEqual(["plan", ASIDE]);
   expect(shownOf(scene).slice(-1)).toEqual(["result u-3 cancelled"]);
-  next.finish(2, END_TURN);
-  await scene.end();
-});
-
-test("a stopped message is answered before one agy let go of unread runs, though that one was waiting first", async () => {
-  const { scene, first } = await holdingUnread(2, "task-notification");
-  const { next, hold } = await exited(scene, first);
-  scene.sendLine({
-    uuid: "i-1",
-    priority: "now",
-    seatdInbox: true,
-    message: { role: "user", content: "From the inbox" },
-  });
-  scene.send("u-3", "Then push");
-  await scene.quiet();
-  await scene.control("stop-1", { subtype: "interrupt" });
-  hold.release();
-  await waitUntil(() => promptsOf(next.agy).length === 1, "the inbox's message given");
-  next.finish(1, END_TURN);
-
-  expect(await given(scene, next, 2)).toEqual(["default", ASIDE]);
-  expect(shownOf(scene).slice(-2)).toEqual(["result i-1 end_turn", "result u-3 cancelled"]);
   next.finish(2, END_TURN);
   await scene.end();
 });

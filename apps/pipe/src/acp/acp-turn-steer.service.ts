@@ -1,7 +1,7 @@
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
-import { requeueInSendOrder, retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
+import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
@@ -9,6 +9,7 @@ import type { PeerDelivery } from "./acp-peer.types.ts";
 import { takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { readUnnamedPrompt, takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
+import { requeueUntaken } from "./acp-requeue.service.ts";
 import { releaseReadyHead, takeFromQueue, withdrawFromQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import {
@@ -75,7 +76,7 @@ function waitingAgain(state: AcpSessionState, entry: QueuedUserAction): QueuedUs
 
 /** Never given to `agy`, it waits in its place as one just sent does: it joins the running turn, or is the next. */
 function requeueUngiven(state: AcpSessionState, entry: QueuedUserAction): void {
-  requeueInSendOrder(state, waitingAgain(state, entry));
+  requeueUntaken(state, [waitingAgain(state, entry)]);
   state.kickActions();
 }
 

@@ -85,7 +85,7 @@ test("the instructions are given once, and again after a compaction, never as th
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
   agy.pipe.intake.instruct("# Session\n## Tools\nUse the tools.\n");
-  agy.give("hello", ["earlier talk"]);
+  agy.give("hello", [{ text: "earlier talk" }]);
   const first = await toldNext(agy);
   expect(first).toContain("Use the tools.");
   expect(first).toContain("earlier talk");

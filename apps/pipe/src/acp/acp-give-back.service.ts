@@ -1,7 +1,7 @@
 import type { AgentAnswer } from "./acp.types.ts";
-import { requeueInSendOrder } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
+import { requeueInSendOrder } from "./acp-requeue.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { recordUnshownGone } from "./acp-stop-unsent.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";

@@ -131,7 +131,8 @@ function memoryWorld(): ProcessWorld {
         const use = { memoryBytes: 0, cpuUserUsec: cpuTicks * USEC_PER_TICK, cpuSystemUsec: 0 };
         facts.put({ ...current(pid), cpuTicks }, { use });
       }
-      return Promise.resolve();
+      // A turn of the event loop, as time passing takes: the suite's waits stay ones a test timeout can end.
+      return Bun.sleep(0);
     },
     absentPid: (): number => NO_SUCH_PID,
   };

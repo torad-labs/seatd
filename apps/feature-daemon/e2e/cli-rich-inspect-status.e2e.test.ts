@@ -8,6 +8,7 @@ import {
   stripEscapes,
   widestCells,
 } from "./_rich-cli.ts";
+import { untilScreenShows } from "./_rich-screen.ts";
 
 /*
  * status as a person reads it, a panel colored on a terminal, the same content plain in a pipe, and --json as it
@@ -23,10 +24,10 @@ const ESC = "\u001b";
 const SGR = { green: `${ESC}[32m`, red: `${ESC}[31m`, bold: `${ESC}[1m` } as const;
 /** Include double-width glyphs at both the pipe and terminal truncation points. */
 const WIDE_RUN = 100;
+const POLL_MS = 20;
 const LAST_TEXT = `LASTTEXT ${"界".repeat(WIDE_RUN)} END`;
 const GRID = { narrow: 60, roomy: 200, json: 40 } as const;
 const PIPE_COLUMNS = 50;
-const SETTLE_MS = 800;
 /** A spawned seat's grid, wide enough that its one long line is one screen line. */
 const WIDE_SEAT = { cols: 250, rows: 24 } as const;
 /** A panel row, or a row under a heading: its label, two spaces or more, and where its value begins. */
@@ -47,8 +48,17 @@ beforeAll(async () => {
   await world.spawnSh("busy", "while :; do echo tick; sleep 0.3; done");
   await world.spawnSh("gone", "echo bye; exit 3");
   await world.spawnSh("talker", `printf '%s\\n' '${LAST_TEXT}'; exec sleep 600`, WIDE_SEAT);
-  await Bun.sleep(SETTLE_MS);
+  await untilScreenShows(world, { seat: "busy", text: "tick" });
+  await untilScreenShows(world, { seat: "talker", text: " END" });
+  await untilExited("gone");
 });
+
+/** Waits until status says the seat's program has exited. */
+async function untilExited(seat: string): Promise<void> {
+  while (!JSON.stringify(await world.json(["status", seat])).includes('"hasExited":true')) {
+    await Bun.sleep(POLL_MS);
+  }
+}
 
 afterAll(async () => {
   await world.close();

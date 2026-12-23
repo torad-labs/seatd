@@ -64,8 +64,8 @@ function isStillOpen(state: AcpSessionState, live: LiveSession): boolean {
 
 /**
  * No card waits on the person and no call on its answer: `agy` is never asked to go on past one, as it may make the
- * call again. Asked once the wait is over, not before: `agy`'s transcript can say that a command went to the
- * background after the call made on it was dropped.
+ * call again. Asked once the wait is over, not before: what `agy`'s transcript said as it exited, as that a command
+ * went to the background, can reach the turn after the failure did.
  */
 function isSettled(state: AcpSessionState, live: LiveSession): boolean {
   return (

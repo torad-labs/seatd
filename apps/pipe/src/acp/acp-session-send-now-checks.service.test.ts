@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, result } from "./_acp-model-trace-lines.ts";
+import { answer, endedWithNone, result } from "./_acp-model-trace-lines.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
 import { wireObject } from "./acp-json.policy.ts";
+import type { PressQueue } from "./acp-send-now.types.ts";
 
 /*
  * The Send now checker's own branches, each held by a hand-built trace that breaks it and one beside it that does not:
@@ -18,13 +19,22 @@ const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "u
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
 const CANCEL: TraceEvent = { kind: "cancel", launch: 0 };
 
-function sendNow(outcome: "applied" | "too_late", uuid = "user-2"): readonly TraceEvent[] {
+function sendNow(
+  outcome: "applied" | "too_late",
+  uuid = "user-2",
+  pressed: { readonly atPress?: PressQueue } = {},
+): readonly TraceEvent[] {
   const request = wireObject([
     ["subtype", "update_queued_message"],
     ["message_uuid", uuid],
     ["priority", "now"],
   ]);
-  return [{ kind: "control", id: "d-1", request }, answer("d-1", { outcome })];
+  return [{ kind: "control", id: "d-1", request, ...pressed }, answer("d-1", { outcome })];
+}
+
+/** The queue as Send now is pressed, no message in it stopped or withdrawn. */
+function waiting(queue: readonly string[], taken?: string): { readonly atPress: PressQueue } {
+  return { atPress: { queue, taken, stopped: [], withdrawn: [] } };
 }
 
 /** `agy` begins a turn of its own through the driver, with no Desktop turn open. */
@@ -88,9 +98,7 @@ test("the stop is owed to the turn, even while agy is opened again to be given t
   expect([
     subjectsOf(reopened([given, ended, result("user-1")])),
     subjectsOf(reopened([given, { kind: "cancel", launch: 1 }, ended, result("user-1")])),
-    // `agy` could not be opened for the turn, which ends with nothing of it run since the press.
-    subjectsOf(reopened([result("user-1", true)])),
-  ]).toEqual([["the work it was pressed in was not stopped"], [], []]);
+  ]).toEqual([["the work it was pressed in was not stopped"], []]);
 });
 
 test("too_late on the message next to run is reported, and on one waiting behind another message is not", () => {
@@ -107,10 +115,25 @@ test("too_late on the message next to run is reported, and on one waiting behind
     ...sendNow("too_late"),
     SETTLED,
   ];
-  expect([next, behind, behindUnread].map(subjectsOf)).toEqual([
-    ["it was answered too late while it was the next message to run"],
+  // Nothing runs and no `agy` is open, but the queue shows that the runner has not taken it.
+  const untaken: Trace = [USER_1, ...sendNow("too_late", "user-1", waiting(["user-1"])), SETTLED];
+  // `user-1` was given to an `agy` that is lost, and waits in the queue again.
+  const back: Trace = [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    { kind: "exited", launch: 0 },
+    { kind: "prompt_end", prompt: 1, ending: "ended" },
+    ...sendNow("too_late", "user-1", waiting(["user-1"])),
+    SETTLED,
+  ];
+  const tooLate = "it was answered too late while it was the next message to run";
+  expect([next, behind, behindUnread, untaken, back].map(subjectsOf)).toEqual([
+    [tooLate],
     [],
     [],
+    [tooLate],
+    [tooLate],
   ]);
 });
 
@@ -140,12 +163,12 @@ test("a Stop during a turn agy began itself leaves the messages waiting to run, 
   ]);
 });
 
-test("pressed with no turn open, a message on its way may go first only if its turn is stopped", () => {
-  const first = (isStopped: boolean): Trace => [
+test("a message the runner had taken may go first only if its turn is stopped, however that turn ends", () => {
+  const first = (isStopped: boolean, pressed = waiting(["user-2"], "user-1")): Trace => [
     OPENED,
     USER_1,
     LATER_2,
-    ...sendNow("applied"),
+    ...sendNow("applied", "user-2", pressed),
     PROMPT_1,
     ...[CANCEL].filter(() => isStopped),
     { kind: "prompt_end", prompt: 1, ending: "done" },
@@ -155,7 +178,13 @@ test("pressed with no turn open, a message on its way may go first only if its t
     result("user-2"),
     SETTLED,
   ];
-  expect([first(true), first(false)].map(subjectsOf)).toEqual([[], ["a waiting message went ahead of it"]]);
+  const wentAhead = ["a waiting message went ahead of it"];
+  const untaken = first(true, waiting(["user-1", "user-2"]));
+  const isItselfTaken = first(true, waiting(["user-1"], "user-2"));
+  const runs = [first(true), first(false), untaken, isItselfTaken];
+  const expected = [[], wentAhead, wentAhead, wentAhead];
+  expect(runs.map(subjectsOf)).toEqual(expected);
+  expect(runs.map((run) => subjectsOf(endedWithNone(run, "user-1", "user-2")))).toEqual(expected);
 });
 
 test("an opening message lost with agy is taken while its turn gives it again; a steer of a turn agy failed waits again", () => {
@@ -220,7 +249,7 @@ test("a message joined to the running turn's prompt is given, and waits again on
   ]).toEqual([[], ["it was answered too late while it was the next message to run"]]);
 });
 
-test("a joined opener does not stand for a stop, unless the lost launch is reopened for an unread give-back", () => {
+test("a joined opener does not stand for a stop", () => {
   const live: Trace = [
     OPENED,
     USER_1,
@@ -233,26 +262,26 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     result("user-1"),
     SETTLED,
   ];
-  const lostGiveBack: Trace = [
+  expect(subjectsOf(live)).toEqual(["the work it was pressed in was not stopped"]);
+});
+
+test("a turn a second Send now finds over is judged on the first: it was not stopped, or it was", () => {
+  const twice = (isStopped: boolean): Trace => [
     OPENED,
     USER_1,
     PROMPT_1,
-    { kind: "read", launch: 0, prompt: 1, isCut: false },
-    { kind: "user", uuid: "user-2" },
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    LATER_2,
+    ...sendNow("applied"),
+    ...[CANCEL].filter(() => isStopped),
     { kind: "prompt_end", prompt: 1, ending: "cancelled" },
-    { kind: "prompt_end", prompt: 2, ending: "cancelled" },
-    result("user-1", true),
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-    { kind: "exited", launch: 0 },
-    { kind: "prompt_end", prompt: 3, ending: "ended" },
-    { kind: "opened", launch: 1 },
-    { kind: "user", uuid: "user-3" },
-    ...sendNow("applied", "user-3"),
-    { kind: "prompt", launch: 1, prompt: 4, message: "user-3", joined: ["user-2"] },
-    { kind: "prompt_end", prompt: 4, ending: "done" },
-    result("user-3"),
+    ...sendNow("applied", "user-2", waiting(["user-1"], "user-2")),
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2", joined: ["user-1"] },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-2"),
     SETTLED,
   ];
-  expect([live, lostGiveBack].map(subjectsOf)).toEqual([["the work it was pressed in was not stopped"], []]);
+  expect([twice(false), twice(true)].map(subjectsOf)).toEqual([
+    ["the work it was pressed in was not stopped"],
+    [],
+  ]);
 });

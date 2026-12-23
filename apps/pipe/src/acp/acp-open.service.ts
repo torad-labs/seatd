@@ -6,7 +6,7 @@ import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenedAcpResult, OpenedAgy, OpenSessionOptions } from "./acp-open.types.ts";
-import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
+import { openHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
 import { drawerOf, emitSystemInit } from "./acp-open-init.service.ts";
 import { readTranscriptOf, resumedOf } from "./acp-open-transcript.service.ts";
 import { type AgyResume, agyResumeOf } from "./acp-pinned-servers.policy.ts";
@@ -89,10 +89,11 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
     userTitle: lastUserSessionTitle(existingTranscript, deps.now()),
   });
   const watched = watchesAtOpen(sessionOptions, opened.agyStartedAt);
-  if (sessionOptions.shouldSkipSystemInit !== true) {
-    const watches = { watches: watched.mcpWatches, ownWatch: watched.ownMcpWatch };
-    await emitSystemInit(deps, { sessionId, model: currentModel, sessionOptions, ...watches });
-  }
+  await emitSystemInit(deps, { sessionId, model: currentModel, ...watched, sessionOptions });
+  const { pendingHandoff, unansweredPeers } = openHandoffOf(existingTranscript, {
+    ...opened,
+    toGive: sessionOptions.toGive(),
+  });
   return {
     live: {
       connection,
@@ -103,9 +104,10 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
       drawer,
       roster: opened.roster,
       ...watched,
+      unansweredPeers: new Set(unansweredPeers),
     },
     currentModel,
-    pendingHandoff: pendingHandoffOf(existingTranscript, { ...opened, toGive: sessionOptions.toGive() }),
+    pendingHandoff,
     // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
     sessionMapEntry: { agySessionId, lastSyncedUuid: lastUuid, ...pinnedServersRecordOf(opened) },
     unusableReason: undefined,

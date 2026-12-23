@@ -2,11 +2,14 @@ import { expect, test } from "bun:test";
 import type { Trace } from "./_acp-model-trace.ts";
 import { stop, stoppedResult } from "./_acp-model-trace-lines.ts";
 import { flowViolations } from "./_acp-session-flow-checks.ts";
+import { runModel } from "./_acp-session-model-exceptions.ts";
+import type { ModelOp } from "./_acp-session-model-ops.ts";
 
 /*
  * A message the same `agy` let go of unread twice is not given to it a third time, and is answered in its place, from
  * the person's side: a result saying it was stopped is its answer, not a claim that `agy` read it. A message `agy` took
- * once and let go of unread is still owed to `agy` again: a stopped answer in its place is no answer.
+ * once and let go of unread is still owed to `agy` again: a stopped answer in its place is no answer. So is one whose own
+ * turn ended with no result, however that turn ended.
  */
 
 /** Two steered messages `agy` let go of unread at a Stop, given back to it in one prompt, and let go of at a second. */
@@ -65,3 +68,30 @@ test("a message agy took once and let go of unread, answered as stopped in place
     ]),
   );
 });
+
+const USER: ModelOp = { kind: "user" };
+/** A message sent "later", which waits unsteered for the running turn's end. */
+const LATER: ModelOp = { kind: "user", priority: "later" };
+const EXIT: ModelOp = { kind: "exit" };
+const SEND_NOW: ModelOp = { kind: "send_now", pick: 0 };
+/** `agy` exits before it reads the second message, which is given again as a turn of its own. */
+const GIVEN_AGAIN: readonly ModelOp[] = [USER, { kind: "read", isCut: false }, USER, EXIT];
+
+test.each([
+  ["stopped while agy ran it", [...GIVEN_AGAIN, LATER, SEND_NOW, { kind: "finish", end: "cancelled" }]],
+  ["lost with its agy", [...GIVEN_AGAIN, USER, { kind: "slow_open", isSlow: true }, EXIT, LATER, SEND_NOW]],
+] as const)(
+  "a message whose turn ended with no result, %s, is owed to agy until it is given again",
+  async (_how, ops) => {
+    const { trace } = await runModel(ops);
+    const next = trace.findLastIndex((event) => event.kind === "prompt" && event.joined?.includes("user-2"));
+    const prompt = trace[next];
+    if (prompt?.kind !== "prompt") {
+      throw new Error("user-2 was not given again behind another message");
+    }
+    expect(subjectsAbout(trace, "user-2")).toEqual([]);
+    expect(subjectsAbout(trace.with(next, { ...prompt, joined: [] }), "user-2")).toEqual([
+      "a message agy let go of unread, never given to it again",
+    ]);
+  },
+);

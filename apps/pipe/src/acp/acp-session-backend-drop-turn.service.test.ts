@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { DONE, DROP, FIRST_DELAY, gaveUp, type Scene, startSession } from "./_acp-backend-drop-scene.ts";
 import { assistantTexts, emitPlannerReply, emitText } from "./_acp-end-turn-helpers.ts";
 import { controlLine, findControlReply, parsedRecord } from "./_acp-fake.ts";
-import { updateOf } from "./_acp-fake-connection.ts";
 import { commandHook, fakeHooks, type HookRun, settingsOf } from "./_acp-hooks-scene.ts";
 import { CANCELLED, promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
 import { readStepOf } from "./_acp-steer-scene.ts";
@@ -11,7 +10,8 @@ import { hookTableOf } from "./acp-hook-settings.policy.ts";
 
 /*
  * What stays true around a turn `agy` gave up because its backend dropped a call: what `agy` had said of it, the
- * messages and Stop the person sends meanwhile, and the peer messages it was handed.
+ * messages and Stop the person sends meanwhile. What becomes of the peer messages it was handed is in
+ * `acp-session-backend-drop-peer.service.test.ts`.
  */
 
 const SECOND = "Then run the tests";
@@ -213,50 +213,4 @@ test("a session that ends during the wait leaves in its transcript why its last 
   await scene.close();
   expect(assistantTexts(scene.harness.emitted)).toEqual([DROP]);
   expect(scene.harness.transcriptLines.filter((line) => line.includes(DROP))).toHaveLength(1);
-});
-
-const UNANSWERED = "Unanswered messages";
-const PEER_WORDS = "the cache is stale";
-const OWED = [
-  { type: "user", uuid: "prior-u1", message: { role: "user", content: "We are debugging." } },
-  {
-    type: "queue-operation",
-    operation: "enqueue",
-    commandUuid: "p-1",
-    content: PEER_WORDS,
-    origin: { kind: "peer", from: "builder" },
-  },
-  { type: "queue-operation", operation: "dequeue", commandUuid: "p-1" },
-].map((line) => JSON.stringify(line));
-
-/** The first message, with what came before it. */
-function handedTo(scene: Scene): string {
-  return JSON.stringify(promptsOf(scene.agy)[0]);
-}
-
-test("a peer message handed to a turn that fails on a drop is read, and still unanswered", async () => {
-  const argv = ["--resume=claude-sess-99"];
-  const failed = await startSession({ argv, existingTranscript: OWED.join("\n") });
-  expect(handedTo(failed)).toContain(UNANSWERED);
-  failed.wakeup.emit(readStepOf(failed.agy, 1));
-  // A call still open after the wait can not be repeated, so the turn ends there.
-  failed.agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "open", title: "run_command" }));
-  await waitUntil(() => JSON.stringify(failed.harness.emitted).includes("tool_use"));
-  await failed.finish(gaveUp());
-  failed.clock.advance(FIRST_DELAY);
-  await waitUntil(() => failed.results().length === 1);
-  await failed.close();
-  expect(failed.results()[0]?.is_error).toBe(true);
-
-  const existingTranscript = [...OWED, ...failed.harness.transcriptLines].join("\n");
-  const next = await startSession({ argv, existingTranscript });
-  expect(handedTo(next)).toContain(UNANSWERED);
-  await next.reply("Cleared it.");
-  await next.close();
-
-  // The conversation it was handed to holds it, and is not handed it again.
-  const same = await startSession({ argv, existingTranscript, takenBack: failed.harness.sessionMappings });
-  expect(handedTo(same)).not.toContain(PEER_WORDS);
-  await same.reply("Cleared it.");
-  await same.close();
 });

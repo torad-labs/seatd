@@ -2,12 +2,13 @@ import type { AgentAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { answerSpent, isGivenBackHere, noteGivenBack } from "./acp-give-back.service.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
-import { requeueInSendOrder, withdrawReadSteer } from "./acp-inbox-steer.service.ts";
+import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { markPeerRead } from "./acp-peer-marks.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
-import { reorderQueue, takeQueuedWhere } from "./acp-scheduler.service.ts";
-import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
+import { isHeldMessage, requeueUntaken } from "./acp-requeue.service.ts";
+import { takeQueuedWhere } from "./acp-scheduler.service.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { recordUnshownGone } from "./acp-stop-unsent.service.ts";
 import { notePromptAnswer } from "./acp-turn-end.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
@@ -155,28 +156,12 @@ function isLetGo(state: AcpSessionState, answer: AgentAnswer): boolean {
   return answer.kind === "ended" || isCancelled || state.promptStop?.isStopped === true;
 }
 
-/**
- * Puts the messages `agy` let go of unread back in the queue as the next turn, in the order sent, but behind the
- * answers a Stop owes the messages of the turn it ended (`stoppedMessages`): those belong to that turn and come first,
- * also before a message waiting to be given again already. Each is placed as if the queue began behind those answers:
- * ahead of the first waiting message not sent now that `agy` was never given, or was given after it, and behind a mode
- * change or a message sent now that waits before that one.
- */
+/** Puts the messages `agy` let go of unread back in the queue as the next turn. */
 function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[]): void {
-  const { queuedActions } = state;
-  const lastAnswer = queuedActions.findLastIndex(
-    (action) => action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true,
+  requeueUntaken(
+    state,
+    entries.map((entry) => ({ ...entry, isGivenAgain: true })),
   );
-  const upToAnswers = queuedActions.slice(0, lastAnswer + 1);
-  const first = upToAnswers.filter((action) => !isHeldMessage(action));
-  reorderQueue(state, [
-    ...first,
-    ...upToAnswers.filter(isHeldMessage),
-    ...queuedActions.slice(lastAnswer + 1),
-  ]);
-  for (const entry of entries) {
-    requeueInSendOrder(state, { ...entry, isGivenAgain: true }, first.length);
-  }
 }
 
 /**
@@ -252,10 +237,6 @@ function takeHeldBehind(state: AcpSessionState, pending: InboxPrompt | undefined
     return [];
   }
   return takeQueuedWhere(state, isHeldMessage).filter(isHeldMessage).map(asJoined);
-}
-
-function isHeldMessage(action: QueuedAction): action is QueuedUserAction {
-  return action.kind === "user" && action.isGivenAgain === true;
 }
 
 /**

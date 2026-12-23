@@ -132,8 +132,7 @@ way keeps its watcher through one final transcript poll. A matching read confirm
 success of the turn. Read evidence
 for a joined retry is checked before any resend. A connection kept for this poll cannot serve
 an MCP refresh: reconnection waits for its replacement. An inbox message still unread when a turn is
-stopped, fails or loses `agy` stays unconfirmed and is not given again. A definitive refusal drops the opener in both the transcript
-and the interaction trace even if another prompt is outstanding at launcher shutdown.
+stopped, fails or loses `agy` stays unconfirmed and is not given again.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so
@@ -159,9 +158,9 @@ trigger it, whatever `agy` says of them.
 
 The translator waits 2, 4, 8, 16, 32 and 64 seconds before successive attempts. Each attempt gives a short
 continuation to a new `agy` on the same conversation, and is made only with every tool call and permission
-request settled: one still open once the wait is over ends the turn. The wait comes first because the
-transcript can say that a command went to the background after the call made on it has failed. The original
-input, tool results and Desktop turn stay in place. Text `agy` streamed before
+request settled: one still open once the wait is over ends the turn. The wait comes first because what the
+transcript said as `agy` exited, as that a command went to the background, can reach the turn after the
+failure did. The original input, tool results and Desktop turn stay in place. Text `agy` streamed before
 the failure stays a message of its own, and the turn's reply is what it says after going on. A message
 sent during a wait, or not yet read when `agy` gave up, joins the turn with the next attempt. Desktop sees
 one result and the session stays busy until success, Stop or final failure. A turn that cannot go on ends

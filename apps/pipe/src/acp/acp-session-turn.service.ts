@@ -201,7 +201,6 @@ async function executePromptTurn(
         original: answered,
         uuid: entry.uuid,
         joined,
-        handoff: saved.handoff,
         startedAt,
       });
     }

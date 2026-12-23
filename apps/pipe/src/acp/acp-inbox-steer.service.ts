@@ -5,9 +5,10 @@ import { finishInboxPrompt, isInboxEntry, readSettled, stillAdmitted } from "./a
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
-import { putBackInQueue, reviseQueued, withdrawFromQueue } from "./acp-scheduler.service.ts";
+import { isStoppedMessage, requeueUntaken } from "./acp-requeue.service.ts";
+import { putBackInQueue, reorderQueue, reviseQueued, withdrawFromQueue } from "./acp-scheduler.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
-import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, type QueuedAction, trackImmediate } from "./acp-session-mcp.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { isNativeEndTurn, isPromptOfTurn, omitPrompt } from "./acp-turn-end.service.ts";
 import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
@@ -21,32 +22,6 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-ste
  */
 
 const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
-
-/**
- * Puts a steered message `agy` did not read back ahead of waiting non-`now` user messages, behind a control queued
- * before them, keeping send order among them. One to run again stays behind a `priority: "now"` message; one a
- * Stop reached only needs its stopped answer, which belongs to the turn it was shown in, so it goes ahead of a `now`
- * message sent after that turn. It goes nowhere ahead of `from` in the queue.
- */
-function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction, from = 0): void {
-  state.interaction.requeue(entry.uuid, "given back");
-  const order = entry.steerOrder ?? 0;
-  const isStopped = state.stoppedMessages?.has(entry.uuid) === true;
-  const at = state.queuedActions.findIndex((queued, index) => {
-    if (index < from || queued.kind !== "user") {
-      return false;
-    }
-    if (stringField(queued.line, "priority") === "now" && !isStopped) {
-      return false;
-    }
-    return queued.steerOrder === undefined || queued.steerOrder > order;
-  });
-  if (at < 0) {
-    putBackInQueue(state, entry, { at: state.queuedActions.length });
-  } else {
-    putBackInQueue(state, entry, { at });
-  }
-}
 
 /**
  * During a self-turn, skip held prompts for other controls, never for a later mode change. While a card is open no
@@ -95,7 +70,9 @@ function holdsMessagesBehind(state: AcpSessionState, action: QueuedUserAction): 
 
 /**
  * If an admitted `priority: "now"` prompt arrived while this normal turn was still opening or awaiting hooks, yields
- * to it by placing this entry right behind the waiting `now` prompts so Send now runs first without interrupting.
+ * to it by placing this entry right behind the waiting `now` prompts so Send now runs first without interrupting. The
+ * messages waiting ahead of those would each yield in turn, so they go behind this one, in their order. One a Stop
+ * reached or its hooks refused is only answered, so it stays.
  */
 function yieldToWaitingNow(
   state: AcpSessionState,
@@ -109,7 +86,19 @@ function yieldToWaitingNow(
   if (pending !== undefined) {
     state.steer.inboxPrompts.delete(entry.uuid);
   }
-  putBackInQueue(state, entry, { at: lastNow + 1 });
+  const upToNow = state.queuedActions.slice(0, lastNow + 1);
+  const isYielding = (action: QueuedAction): boolean =>
+    action.kind === "user" &&
+    stringField(action.line, "priority") !== "now" &&
+    !isStoppedMessage(state, action) &&
+    state.hookState.admissions.get(action.line)?.verdict?.kind !== "block";
+  const staying = upToNow.filter((action) => !isYielding(action));
+  reorderQueue(state, [
+    ...staying,
+    ...upToNow.filter(isYielding),
+    ...state.queuedActions.slice(upToNow.length),
+  ]);
+  putBackInQueue(state, entry, { at: staying.length });
   return true;
 }
 
@@ -242,7 +231,7 @@ function retireSteer(
   if (!takeUnshownSteer(state.steer, failed.entry)) {
     requeued = { ...requeued, isQueued: false, isReplayed: true };
   }
-  requeueInSendOrder(state, requeued);
+  requeueUntaken(state, [requeued]);
   state.kickActions();
   state.deps.log(`seatd-pipe: agy failed the turn before it read a message (${failed.reason})`);
   state.wakeup
@@ -269,7 +258,6 @@ export {
   markWaitingEnqueued,
   nextRunnableActionIndex,
   observeQueuedPeerDrop,
-  requeueInSendOrder,
   retireSteer,
   settleInboxSteer,
   waitForCancellingPrompt,

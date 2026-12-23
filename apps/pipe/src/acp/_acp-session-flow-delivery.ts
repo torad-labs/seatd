@@ -10,6 +10,8 @@ import type { StopLedger } from "./_acp-session-stop-checks.ts";
 
 /** Endings after which a message may be given to `agy` again. */
 const RESENDABLE: ReadonlySet<PromptEnding | undefined> = new Set(["refused", "ended"]);
+/** Endings that leave a prompt with no `agy`: failed, stopped, or lost. */
+const NOT_HELD: ReadonlySet<PromptEnding | undefined> = new Set(["refused", "cancelled", "ended"]);
 
 interface FlowState {
   readonly sent: string[];
@@ -28,7 +30,10 @@ interface FlowState {
   readonly turnOfPrompt: Map<number, Turn>;
   /** Prompts `agy` was lost holding after their turn's work had reached Desktop. */
   readonly lostAfterWork: Set<number>;
-  /** Steered messages `agy` let go of unread, at a Stop or an exit, and not given to it since (`noteLetGo`). */
+  /**
+   * Messages `agy` let go of unread, at a Stop or an exit, and not given to it since: steered ones (`noteLetGo`), and
+   * those whose turn ended with no result (`closeGivenBack`).
+   */
   readonly letGo: Set<string>;
   /** Messages `agy` read: its transcript showed it, or it finished a turn after it took it. */
   readonly read: Set<string>;
@@ -45,7 +50,10 @@ interface FlowState {
   readonly unwatched: Set<string>;
   /** The prompts whose turn ended before `agy` was given them. */
   readonly ungiven: Set<number>;
-  /** The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each was stopped in. */
+  /**
+   * The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each had been given as a
+   * stop reached it.
+   */
   readonly launchOf: Map<number, number>;
   readonly exited: Set<number>;
   /** The `agy`s that exited or were closed, and the prompts given to one after it was gone, which no `agy` took. */
@@ -122,7 +130,7 @@ function noteLetGo(state: FlowState): void {
   }
   for (const [message, prompts] of state.prompts) {
     const last = prompts.at(-1) ?? -1;
-    // One whose prompt `agy` refused goes back as a refused steer does (`retireRefusedSteer`), by rules of its own.
+    // One whose prompt `agy` refused goes back as a refused steer does (`retireSteer`), by rules of its own.
     const isTaken = state.endings.get(last) !== "refused";
     const isSteer = state.turnOfPrompt.get(last)?.opener !== message;
     // One `agy` was never given is owed to it, shown as it was sent or not.
@@ -169,11 +177,11 @@ function isLetGoEnding(
 
 /**
  * The open turn's message was given again after `agy` let go of it unread, and `agy` let go of it unread once more: it
- * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`). Only a
- * let-go ending takes this route (`isLetGoEnding`); an opening prompt `agy` refused is an answer that settles the
- * turn with its refusal's result, so the turn stays open for it. Desktop was already shown as taken in (its echo
- * frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so the turn ends with its result as
- * any turn does.
+ * goes back to the queue, still handed over and owed to `agy`, and the turn ends with no result
+ * (`settleSteersAtTurnEnd`). Only a let-go ending takes this route (`isLetGoEnding`); an opening prompt `agy` refused
+ * is an answer that settles the turn with its refusal's result, so the turn stays open for it. A message Desktop was
+ * already shown as taken in (its echo frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so
+ * its turn ends with its result as any turn does.
  */
 function closeGivenBack(state: FlowState): void {
   const { open } = state;
@@ -193,6 +201,7 @@ function closeGivenBack(state: FlowState): void {
     isDropped(state, last)
   ) {
     state.open = undefined;
+    state.letGo.add(open.opener);
     state.stops.givenBack(open.opener);
   }
 }
@@ -271,8 +280,8 @@ function noteUngiven(state: FlowState, prompt: number): void {
 }
 
 /**
- * A prompt ended. `agy` finishing a turn has read every prompt of it, so their messages are read. One whose turn ended
- * before `agy` was given it is owed to `agy`, though it was shown as it was sent.
+ * A prompt ended. `agy` finishing a turn has read every prompt it still held, so their messages are read. One whose turn
+ * ended before `agy` was given it is owed to `agy`, though it was shown as it was sent.
  */
 function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   state.endings.set(event.prompt, event.ending);
@@ -290,7 +299,8 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
   for (const [message, prompts] of state.prompts) {
     const held = prompts.filter(
       (given) =>
-        state.endings.get(given) !== "refused" && !(state.lost.has(given) || state.ungiven.has(given)),
+        state.launchOf.get(given) === state.launchOf.get(event.prompt) &&
+        !(NOT_HELD.has(state.endings.get(given)) || state.lost.has(given) || state.ungiven.has(given)),
     );
     if (held.length > 0) {
       state.read.add(message);

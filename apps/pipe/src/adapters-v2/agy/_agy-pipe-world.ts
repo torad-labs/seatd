@@ -1,6 +1,7 @@
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
 import { wireObject } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import type { AgyContext } from "../../acp/agy-connection.types.ts";
 import { FakeProgram } from "./_agy-fake-program.ts";
 import { AgyPipe } from "./agy-pipe.service.ts";
 import type {
@@ -93,7 +94,7 @@ class AgyWorld {
   }
 
   /** Sends a message whose answer the test does not wait for; a rejection still fails the test. */
-  give(text: string, context: readonly string[] = []): void {
+  give(text: string, context: readonly AgyContext[] = []): void {
     this.pipe.send({ text, context }).catch((error: unknown): void => {
       queueMicrotask((): never => {
         throw error;

@@ -5,6 +5,7 @@ import { takeHookContext } from "./acp-hook-admission.policy.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { markPeersTold } from "./acp-peer-marks.service.ts";
 import { promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
 import { withPromptSent } from "./acp-prompt-reads.policy.ts";
 import { noteOwnPrompt, startReadsOf } from "./acp-read-table.service.ts";
@@ -15,6 +16,7 @@ import { messageTextOf, recordedOriginOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
+import type { AgyContext } from "./agy-connection.types.ts";
 
 /*
  * Turns one queued Desktop user message into what `agy` and Desktop see: the queue `dequeue` record, the user
@@ -44,23 +46,26 @@ function messageBlocksOf(state: AcpSessionState, live: LiveSession, entry: Queue
 }
 
 /** What `agy` is told with the person's message that the person did not say, each thing once. */
-function takeContext(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): string[] {
+function takeContext(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): AgyContext[] {
   const { pendingHandoff: handoff, pendingSkillsRefresh: skillsRefresh } = state;
   state.pendingHandoff = undefined;
   state.pendingSkillsRefresh = undefined;
-  const context: string[] = [];
+  const context: AgyContext[] = [];
   if (handoff !== undefined) {
     if (!live.isFreshAgySession && handoff.peerUuids.length > 0) {
       state.deps.log(
         `seatd-pipe: replaying ${handoff.peerUuids.length} peer message(s); no read recorded for this agy conversation`,
       );
     }
-    context.push(handoff.text);
+    context.push({
+      text: handoff.text,
+      onTold: (): void => markPeersTold(state, live, handoff.peerUuids),
+    });
   }
   if (skillsRefresh !== undefined) {
-    context.push(skillsRefresh);
+    context.push({ text: skillsRefresh });
   }
-  context.push(...takeHookContext(state.hookState, entry.line));
+  context.push(...takeHookContext(state.hookState, entry.line).map((text) => ({ text })));
   return context;
 }
 
@@ -119,7 +124,7 @@ function sendUserPrompt(
     ...joined.flatMap((held) => [JOIN_BLOCK, ...messageBlocksOf(state, live, held)]),
   ];
   const context = takeContext(state, live, entry);
-  noteFirstPrompt(state, live, [...context.map((text) => ({ type: "text", text })), ...blocks]);
+  noteFirstPrompt(state, live, [...context.map(({ text }) => ({ type: "text", text })), ...blocks]);
   if (state.dispatching?.entry === entry) {
     state.dispatching.phase = "given";
   }
