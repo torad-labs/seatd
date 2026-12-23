@@ -121,6 +121,37 @@ test("a seat whose files are slow is read by one reader at a time, from the firs
   await scene.close();
 });
 
+test("a handed-off transcript's late answer cannot take the next process or transcript read", async () => {
+  const scene = sceneOf();
+  const answers: string[] = [];
+  const observe = async (name: string, read: Promise<unknown>): Promise<void> => {
+    expect(await read).toBeDefined();
+    answers.push(name);
+  };
+  try {
+    // Two transcripts share a batch. The second is handed off while the first is still blocked.
+    const first = observe("first", scene.askSlow());
+    const handed = observe("handed", scene.askFastTranscript());
+    scene.advanceUntil(() => scene.readerOn(FAST) !== undefined, FAST_WITHIN_MS);
+    scene.answer(FAST);
+    await handed;
+
+    const processes = observe("processes", scene.askSlowProcesses());
+    const next = observe("next", scene.askSlow());
+    scene.settle();
+    scene.answer(SLOW);
+    scene.settle();
+    // The original reader now answers the transcript the other reader already delivered.
+    scene.answer(FAST);
+    scene.answer(SLOW);
+    scene.answer(SLOW);
+    await Promise.all([first, processes, next]);
+    expect(answers).toEqual(["handed", "first", "processes", "next"]);
+  } finally {
+    await scene.close();
+  }
+});
+
 test("a reader free again is sent the orders waiting for it at once, while starting another one keeps failing and backs off", async () => {
   const scene = sceneOf();
   const warm = scene.askFast();

@@ -12,4 +12,4 @@ const SESSION_TIMEOUT_MS = 30_000;
 
 setDefaultTimeout(SESSION_TIMEOUT_MS);
 
-seatScopesContract("session containment, over this host's processes", sessionScopeWorld);
+seatScopesContract("session containment, over this host's processes", sessionScopeWorld, "none");

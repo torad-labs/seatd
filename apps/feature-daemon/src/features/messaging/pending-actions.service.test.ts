@@ -44,10 +44,13 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe("pending inbox actions on rejection", () => {
-  test("a rejecting cancel, now, or stop logs the error and refuses the waiting follower instead of hanging", async () => {
+  test("a rejection refuses its own action once, even when another action is still pending at seat end", async () => {
     const { state, logger } = stateOf();
     const actions = createPendingActions(state);
     const follower = listenerOf();
+    const waiting = listenerOf();
+    const late = Promise.withResolvers<InboxActionAnswer>();
+    actions.answerLater({ follower: waiting, asked: { cancel: "other" }, answer: late.promise });
 
     actions.answerLater({
       follower,
@@ -72,23 +75,13 @@ describe("pending inbox actions on rejection", () => {
       { stop: true, receipt: "refused", reason: "action-failed", detail: "signal failed" },
     ]);
     expect(logger.errors()).toHaveLength(THREE_REJECTED_ACTIONS);
-  });
-
-  test("an action that rejects after the queue already ended sends no duplicate refusal", async () => {
-    const { state, logger } = stateOf();
-    const actions = createPendingActions(state);
-    const follower = listenerOf();
-    let rejectAction: (error: Error) => void = () => undefined;
-    const answer = new Promise<InboxActionAnswer>((_resolve, reject) => {
-      rejectAction = reject;
-    });
-
-    actions.answerLater({ follower, asked: { cancel: "m1" }, answer });
+    expect(waiting.heard).toEqual([]);
     actions.ended("seat-gone");
-    rejectAction(new Error("late failure"));
+    late.reject(new Error("late failure"));
     await flushMicrotasks();
 
-    expect(follower.heard).toEqual([{ cancel: "m1", receipt: "refused", reason: "seat-gone" }]);
-    expect(logger.errors()).toHaveLength(1);
+    expect(waiting.heard).toEqual([{ cancel: "other", receipt: "refused", reason: "seat-gone" }]);
+    expect(follower.heard).toHaveLength(THREE_REJECTED_ACTIONS);
+    expect(logger.errors()).toHaveLength(THREE_REJECTED_ACTIONS + 1);
   });
 });

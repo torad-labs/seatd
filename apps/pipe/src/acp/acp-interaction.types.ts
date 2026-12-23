@@ -98,6 +98,15 @@ interface InputFact extends FactHead {
   readonly isAnonymous?: boolean | undefined;
   /** Why it was withdrawn, dropped or requeued. */
   readonly reason?: string | undefined;
+  /** The local hook answered this input; the agent was not given it. */
+  readonly hookReply?: {
+    readonly text: string;
+    readonly error?: string;
+    readonly model: string;
+    readonly window: number;
+  };
+  /** The original turn ran but its replacement never opened. */
+  readonly failedAttempt?: { readonly durationMs: number; readonly model: string; readonly window: number };
 }
 
 interface TurnOpenedFact extends FactHead {

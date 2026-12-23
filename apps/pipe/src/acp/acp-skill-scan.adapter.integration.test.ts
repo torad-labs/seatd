@@ -10,7 +10,7 @@ import { createSkillCatalog } from "./acp-skills.adapter.ts";
  * `acp-skills.adapter.integration.test.ts`.
  */
 
-test("a body is truncated without breaking a UTF-8 character at the byte limit", async () => {
+test("a scan respects UTF-8 byte and frontmatter limits without losing wide or unclosed documents", async () => {
   await inTempRoot(async (root) => {
     const work = await workIn(root);
     const front = "---\ndescription: Large document\n---\n";
@@ -18,37 +18,28 @@ test("a body is truncated without breaking a UTF-8 character at the byte limit",
     const owlPrefixBytes = 2;
     const prefix = "a".repeat(bodyBound - owlPrefixBytes - front.length);
     const folder = `${work}/.agents/skills/large`;
-    await writeSkill(folder, `${front}${prefix}🦉 not retained`);
-    const found = await catalogIn({ cwd: work, homeDir: `${root}/home` }).load();
-    expect(found.commands).toHaveLength(1);
-    const file = await realPathOf(`${folder}/SKILL.md`);
-    expect(found.commands[0]?.description).toBe("Large document");
-    expect(found.commands[0]?.body).toBe(
-      `${prefix}\n\n[truncated: SKILL.md exceeds 1 MiB; read the full file at ${file}]`,
-    );
-  });
-});
-
-test("frontmatter that closes late still parses, and frontmatter that never closes leaves the folder's skill", async () => {
-  await inTempRoot(async (root) => {
-    const project = await workIn(root);
     const longLine = 20_000;
     const fillerLines = 2000;
+    const unclosed = `---\nname: lost\n${"filler line\n".repeat(fillerLines)}# Keep going\n`;
     await Promise.all([
+      writeSkill(folder, `${front}${prefix}🦉 not retained`),
       writeSkill(
-        `${project}/.claude/skills/wide-folder`,
+        `${work}/.claude/skills/wide-folder`,
         `---\nname: wide\ndescription: ${"x".repeat(longLine)}\n---\nBody of wide.\n`,
       ),
-      writeSkill(
-        `${project}/.claude/skills/never-closes`,
-        `---\nname: lost\n${"filler line\n".repeat(fillerLines)}# Keep going\n`,
-      ),
+      writeSkill(`${work}/.claude/skills/never-closes`, unclosed),
     ]);
-    const found = await catalogIn({ cwd: project, homeDir: `${root}/home` }).load();
+    const found = await catalogIn({ cwd: work, homeDir: `${root}/home` }).load();
     const byName = byNameOf(found);
-    expect(found.skillNames).toEqual(["never-closes", "wide"]);
+    expect(found.skillNames).toEqual(["never-closes", "wide", "large"]);
+    expect(found.commands.map((command) => command.name)).toEqual([...found.skillNames]);
     expect(byName.get("wide")?.body).toBe("Body of wide.\n");
-    expect(byName.get("never-closes")?.body).toContain("# Keep going\n");
+    expect(byName.get("never-closes")?.body).toBe(unclosed);
+    const file = await realPathOf(`${folder}/SKILL.md`);
+    expect(byName.get("large")?.description).toBe("Large document");
+    expect(byName.get("large")?.body).toBe(
+      `${prefix}\n\n[truncated: SKILL.md exceeds 1 MiB; read the full file at ${file}]`,
+    );
   });
 });
 

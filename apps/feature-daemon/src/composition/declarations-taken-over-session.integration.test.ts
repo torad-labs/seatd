@@ -163,8 +163,11 @@ function withRig(run: (rig: Rig, homeDir: string) => Promise<void> | void): Prom
 }
 
 describe("a Claude seat whose process the daemon took over after a restart", () => {
-  test("has the session its record names in its declaration, and a resume after it exits continues that one", async () => {
+  test("retains the launch session until the process record appears, then resumes the recorded one", async () => {
     await withRig(async (rig, homeDir) => {
+      rig.transcripts.locate(SEAT);
+      expect(rig.storedSession()).toBe(LAUNCHED);
+
       recordNames(homeDir, rig, RUNNING);
 
       rig.transcripts.locate(SEAT);
@@ -174,14 +177,6 @@ describe("a Claude seat whose process the daemon took over after a restart", () 
       const resumed = await rig.declarations.resume({ seat: SEAT });
       expect(resumed.ok).toBe(true);
       expect(rig.next.launcher.processes.at(-1)?.spec.args.slice(-2)).toEqual(["--resume", RUNNING]);
-    });
-  });
-
-  test("keeps the session its launch resumed while its record has not appeared", async () => {
-    await withRig((rig) => {
-      rig.transcripts.locate(SEAT);
-
-      expect(rig.storedSession()).toBe(LAUNCHED);
     });
   });
 });

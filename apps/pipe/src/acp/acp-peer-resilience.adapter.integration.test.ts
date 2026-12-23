@@ -2,29 +2,26 @@ import { afterAll, expect, test } from "bun:test";
 import {
   peerPathExists,
   preparePeerFolder,
-  sealPeerSocket,
   writePeerKey,
 } from "../adapters/host-files/peer-files.adapter.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { peerMessage, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
-import { awaiting, waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { isJsonRecord } from "./acp-json.policy.ts";
+import { peerMessage, receivePeerReceipt, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { PeerWireMessage } from "./acp-peer.types.ts";
 import { peerSocketHash, returnPeerReceipt } from "./acp-peer-return.adapter.ts";
 import { openAcpPeerSocket } from "./acp-peer-socket.adapter.ts";
 import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
 
 /*
  * Integration tests for peer socket & receipt resilience:
- * - `reapExistingPeerSocket` refuses to reap a live socket within its probe timeout and reaps a stale one;
+ * - `reapExistingPeerSocket` refuses a live socket and leaves an absent one alone;
  * - `returnPeerReceipt` retries once when a peer's key appears shortly after, and warns when no key is found;
- * - `openAcpPeerSocket` handles stale sockets and logs receipt errors cleanly.
+ * - `openAcpPeerSocket` keeps delivering after a competing probe and logs receipt failures.
  */
 
 const PROBE_TIMEOUT_MS = 100;
 const KEY_DELAY_MS = 10;
 const SHORT_ID_CHARS = 8;
-const PID_STALE = 999_001;
 const PID_SOCKET = 999_002;
 const roots: string[] = [];
 
@@ -45,66 +42,9 @@ function scratchPeerRoot(): string {
   return root;
 }
 
-function listenReceipt(root: string): { readonly receipt: Promise<JsonRecord>; close(): void } {
-  const path = `${root}/cc-socks/sender.sock`;
-  const first = Promise.withResolvers<JsonRecord>();
-  const listener = Bun.listen({
-    unix: path,
-    socket: {
-      open(socket: Bun.Socket<string>): void {
-        socket.data = "";
-      },
-      data(socket: Bun.Socket<string>, chunk: Uint8Array): void {
-        socket.data += new TextDecoder().decode(chunk);
-      },
-      close(socket: Bun.Socket<string>): void {
-        const line = socket.data.trim().split("\n").at(-1);
-        if (line !== undefined && line.length > 0) {
-          const parsed: unknown = JSON.parse(line);
-          if (isJsonRecord(parsed)) {
-            first.resolve(parsed);
-          }
-        }
-      },
-    },
-  });
-  sealPeerSocket(path);
-  return {
-    get receipt(): Promise<JsonRecord> {
-      return awaiting(first.promise, "the peer's receipt");
-    },
-    close: (): void => listener.stop(true),
-  };
-}
-
-test("reapExistingPeerSocket refuses a live socket and reaps a stale socket after its listener closes", async () => {
-  const root = scratchPeerRoot();
-  const socketPath = `${root}/cc-socks/${PID_STALE}.sock`;
-  const keyPath = `${root}/sessions/${PID_STALE}.${peerSocketHash(socketPath)}.key`;
-  const listener = Bun.listen({
-    unix: socketPath,
-    socket: {
-      data(): void {
-        /* Live socket kept open. */
-      },
-    },
-  });
-  sealPeerSocket(socketPath);
-  writePeerKey(keyPath, "stale-token");
-
-  await expect(
-    reapExistingPeerSocket(socketPath, keyPath, { probeTimeoutMs: PROBE_TIMEOUT_MS }),
-  ).rejects.toThrow("in use");
-  expect(peerPathExists(socketPath)).toBe(true);
-
-  listener.stop(true);
-  // Bun.listen.stop(true) removes the path; verify an absent path returns undefined cleanly.
-  expect(reapExistingPeerSocket(socketPath, keyPath, { probeTimeoutMs: PROBE_TIMEOUT_MS })).toBeUndefined();
-});
-
 test("returnPeerReceipt retries once when peer key appears after a brief tick, and warns when key stays absent", async () => {
   const root = scratchPeerRoot();
-  const sender = listenReceipt(root);
+  const sender = await receivePeerReceipt(root);
   const senderSock = `${root}/cc-socks/sender.sock`;
   const keyPath = `${root}/sessions/${process.pid}.${peerSocketHash(senderSock)}.key`;
   const logs: string[] = [];
@@ -153,29 +93,40 @@ test("returnPeerReceipt retries once when peer key appears after a brief tick, a
   }
 });
 
-test("openAcpPeerSocket delivers messages and logs receipt errors cleanly without unhandled rejections", async () => {
+test("a live inbox survives a competing probe, delivers despite missing receipts, then withdraws", async () => {
   const root = scratchPeerRoot();
   const logs: string[] = [];
+  const delivered: string[] = [];
   const inbox = await openAcpPeerSocket({
     runtimeDir: root,
     sessionsDir: `${root}/sessions`,
     pid: PID_SOCKET,
-    onMessage: () => Promise.resolve({ status: "delivered" }),
+    onMessage: (message: PeerWireMessage) => {
+      delivered.push(message.text);
+      return Promise.resolve({ status: "delivered" });
+    },
     log: (line: string): void => {
       logs.push(line);
     },
   });
-  expect(inbox).toBeDefined();
   if (inbox === undefined) {
-    return;
+    throw new Error("no peer inbox");
   }
   const keyPath = `${root}/sessions/${PID_SOCKET}.${peerSocketHash(inbox.socketPath)}.key`;
-  const auth = await validPeerAuth(keyPath);
+  const probe = (): Promise<void> | undefined =>
+    reapExistingPeerSocket(inbox.socketPath, keyPath, { probeTimeoutMs: PROBE_TIMEOUT_MS });
   try {
+    const auth = await validPeerAuth(keyPath);
+    await expect(probe()).rejects.toThrow("in use");
+    expect(peerPathExists(inbox.socketPath)).toBe(true);
+    expect(await validPeerAuth(keyPath)).toBe(auth);
     await sendPeerLines(inbox.socketPath, [auth, peerMessage(root, "m-no-listener", "hello"), ""]);
     await waitUntil(() => logs.some((line) => line.includes("peer receipt")));
+    expect(delivered).toEqual(["hello"]);
     expect(logs.some((line) => line.includes("peer receipt"))).toBe(true);
   } finally {
     await inbox.close();
   }
+  expect(probe()).toBeUndefined();
+  expect(peerPathExists(keyPath)).toBe(false);
 });

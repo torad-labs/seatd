@@ -21,6 +21,7 @@ const SOCKET = "/run/user/1000/cc-socks/41.sock";
 const NAMED_AT = 1_795_975_081_138;
 
 test.each([
+  ["an unseated session explicitly named by the launcher", { mode: "on", env: UNSEATED }],
   ["a session no daemon holds", { mode: undefined, env: UNSEATED }],
   ["a seat whose launcher says its daemon routes by the record", { mode: "on", env: SEATED }],
 ] as const)("the record of %s names the socket a peer must find", (_what, given) => {
@@ -46,42 +47,26 @@ test.each([
   expect(canNamePeerSocket(given)).toBe(false);
 });
 
-test("the fields a peer reads are the socket's path and the protocol it speaks, or neither", () => {
-  expect(peerRecordFields({ socketPath: SOCKET, procStart: "32713329", pidDomain: "boot-1" })).toEqual({
-    messagingSocketPath: SOCKET,
-    peerProtocol: 1,
-    procStart: "32713329",
-    pidDomain: "boot-1",
+test("a peer name is published with its socket and timestamp or not at all; process identity is independent", () => {
+  const identity = { procStart: "32713329", pidDomain: "boot-1" };
+  const named = { name: " qgre-lead ", since: NAMED_AT };
+  const endpoint = { messagingSocketPath: SOCKET, peerProtocol: 1 };
+  const reachable = { socketPath: SOCKET, ...identity };
+  expect(peerRecordFields({ ...identity, socketPath: undefined, named })).toEqual(identity);
+  expect(peerRecordFields(reachable)).toEqual({ ...identity, ...endpoint });
+  expect(peerRecordFields({ ...reachable, named: { name: "   ", since: NAMED_AT } })).toEqual({
+    ...identity,
+    ...endpoint,
   });
-  expect(peerRecordFields({ socketPath: undefined, procStart: "32713329", pidDomain: "boot-1" })).toEqual({
-    procStart: "32713329",
-    pidDomain: "boot-1",
+  expect(peerRecordFields({ ...reachable, named: { name: undefined, since: NAMED_AT } })).toEqual({
+    ...identity,
+    ...endpoint,
   });
-});
-
-test("a record that names a socket carries the name peers address the session by", () => {
-  const named = { name: "qgre-lead", since: NAMED_AT };
   expect(peerRecordFields({ socketPath: SOCKET, procStart: undefined, pidDomain: undefined, named })).toEqual(
     {
-      messagingSocketPath: SOCKET,
-      peerProtocol: 1,
+      ...endpoint,
       name: "qgre-lead",
       nameSince: NAMED_AT,
     },
   );
-});
-
-test.each([
-  ["no socket to reach it at", { socketPath: undefined, name: "qgre-lead" }],
-  ["no name", { socketPath: SOCKET, name: undefined }],
-  ["a blank name", { socketPath: SOCKET, name: "  " }],
-] as const)("a record with %s carries no name", (_what, given) => {
-  const fields = peerRecordFields({
-    socketPath: given.socketPath,
-    procStart: undefined,
-    pidDomain: undefined,
-    named: { name: given.name, since: NAMED_AT },
-  });
-  expect(fields.name).toBeUndefined();
-  expect(fields.nameSince).toBeUndefined();
 });

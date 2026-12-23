@@ -16,12 +16,14 @@ import {
   MEMORY,
   promptCallsOf,
   RESUME_ARGV,
+  reloadSkillsIn,
+  replyBodyOf,
   skillIndexIn,
   startSkillsWorld,
   userLine,
   userTurnIn,
 } from "./_acp-skills-scene.ts";
-import type { DiscoveredSkills, JsonRecord } from "./acp.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -33,13 +35,25 @@ import { arrayField, stringField } from "./acp-json.policy.ts";
 
 const OPEN_METHODS = new Set(["session/new", "session/resume"]);
 
-test("initialize and system/init offer agy's commands with the discovered ones, and a new session carries the index", async () => {
+test("a cold reload and initialization agree on local skills; only the agent sees their expansion", async () => {
   const agy = createSkillsAgy({ hello: helloWithAppend(true), rosterOnOpen: [GOAL_NATIVE] });
   const world = startSkillsWorld({ agy, discoveries: [AUDIT_DISCOVERY] });
+  const cold = await reloadSkillsIn(world);
+  expect(replyBodyOf(cold)?.skills).toContainEqual({
+    name: "audit",
+    description: "Run an audit in depth",
+    argumentHint: "[--mode skill]",
+  });
+  expect(agy.calls).toHaveLength(0);
   const reply = await initializeSkills(world);
+  await userTurnIn(world, userLine("u-1", "/audit src/a.kt"));
+  await userTurnIn(world, userLine("u-2", "/goal ship it"));
   await finishSkills(world);
 
-  const rows = new Map(commandRowsOf(reply).map((row) => [stringField(row, "name"), row]));
+  const commands = commandRowsOf(reply);
+  const names = ["goal", "audit", "harden", "eli"];
+  expect(commands.map((row) => stringField(row, "name"))).toEqual(names);
+  const rows = new Map(commands.map((row) => [stringField(row, "name"), row]));
   expect(stringField(rows.get("goal"), "description")).toBe("Agy native goal");
   expect(stringField(rows.get("audit"), "description")).toBe("Run an audit in depth");
   expect(stringField(rows.get("audit"), "argumentHint")).toBe("[--mode skill]");
@@ -48,9 +62,21 @@ test("initialize and system/init offer agy's commands with the discovered ones, 
   const init = world.harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
   const slash = arrayField(init, "slash_commands");
   const skills = arrayField(init, "skills");
-  expect(["goal", "audit", "harden", "eli"].every((name) => slash.includes(name))).toBe(true);
-  expect(["audit", "harden", "goal"].every((name) => skills.includes(name))).toBe(true);
-  expect(skills).not.toContain("eli");
+  expect(slash).toEqual(names);
+  expect(skills).toEqual(["audit", "harden", "goal"]);
+  expect(blocksOfPrompt(promptCallsOf(agy)[0])).toEqual([
+    {
+      type: "text",
+      text: "<command-name>/audit</command-name>\n<command-args>src/a.kt</command-args>\nBase directory for this skill: /home/user/.claude/skills/audit\n\nAudit src/a.kt carefully. AUDIT-BODY-TOKEN",
+    },
+  ]);
+  expect(blocksOfPrompt(promptCallsOf(agy)[1])).toEqual([{ type: "text", text: "/goal ship it" }]);
+  const replays = world.harness.emitted.filter((line) => line.type === "user" && line.isReplay === true);
+  expect(JSON.stringify(replays)).toContain("/audit src/a.kt");
+  expect(JSON.stringify(world.harness.emitted)).not.toContain("AUDIT-BODY-TOKEN");
+  expect(JSON.stringify(world.harness.transcriptLines)).toContain("/audit src/a.kt");
+  expect(JSON.stringify(world.harness.transcriptLines)).not.toContain("AUDIT-BODY-TOKEN");
+  expect(callsOf(agy, "session/new")).toHaveLength(1);
   // A new session is made with no append, which agy would keep for good, and is given the brief on a resume.
   expect(callsOf(agy, "session/new")[0]).not.toHaveProperty("_meta");
   expect(callsOf(agy, "session/resume")).toHaveLength(1);
@@ -115,20 +141,4 @@ test("when agy offers no native append, the index reaches it with its first prom
     expect(first).toContain("First question");
     expect(second).not.toContain(INDEX_HEADER);
   }
-});
-
-test("a skill only the model can choose rides the index but is not offered or expandable by typing", async () => {
-  const discovery: DiscoveredSkills = {
-    commands: [{ name: "audit", description: "Run an audit in depth", hint: "", body: "Audit." }],
-    skillNames: ["audit"],
-    index: `${INDEX_HEADER}\n- hidden: Hidden helper (/s/hidden/SKILL.md)`,
-  };
-  const agy = createSkillsAgy({ hello: helloWithAppend(true), rosterOnOpen: [] });
-  const world = startSkillsWorld({ agy, discoveries: [discovery] });
-  const reply = await initializeSkills(world);
-  await userTurnIn(world, userLine("u-1", "/hidden go"));
-  await finishSkills(world);
-  expect(briefGivenTo(agy)).toContain("- hidden: Hidden helper");
-  expect(commandRowsOf(reply).map((row) => stringField(row, "name"))).not.toContain("hidden");
-  expect(blocksOfPrompt(promptCallsOf(agy)[0])).toEqual([{ type: "text", text: "/hidden go" }]);
 });

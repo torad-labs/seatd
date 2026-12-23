@@ -1,169 +1,248 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import type { Environment } from "@seatd/protocol/variable-names";
 import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { CATALOG } from "../adapters-v2/claude-catalog.policy.ts";
 import { hostSessionOf } from "../pipe/pipe-host-session.policy.ts";
-import { openPipeObservation } from "../pipe/pipe-observation.adapter.ts";
+import { openPipeObservation, type PipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import type { PipeLaunchDeps, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { releaseEvents } from "../processes/observe-processes.service.ts";
-import { observeDesktop } from "./pipe-desktop-observer.service.ts";
-import { launchDriven } from "./pipe-driven-launch.service.ts";
+import { type Unopened, withProfile } from "./pipe-driven-launch.service.ts";
+import { drive, RAW } from "./pipe-driven-session.service.ts";
 import { catalogBody } from "./pipe-launch-profile.adapter.ts";
-import { mirrorLegacy } from "./pipe-legacy-events.service.ts";
-import { openPipeStreamV2 } from "./pipe-stream-v2.service.ts";
+import { nativeSession } from "./pipe-native-session.service.ts";
+import {
+  openPipeStreamV2,
+  openUnrecordedStream,
+  type PipeStreamV2Session,
+} from "./pipe-stream-v2.service.ts";
 import { withManagedActions } from "./pipe-stream-v2-actions.service.ts";
 
 const USAGE_EXIT = 2;
-
 type Launch = (asked: PipeOptions, deps: PipeRunDeps) => Promise<number>;
+interface Request {
+  readonly asked: PipeOptions;
+  readonly deps: PipeLaunchDeps;
+  readonly launch: Launch | undefined;
+  readonly events: PipeObservation | undefined;
+  readonly source: string;
+  readonly isDesktop: boolean;
+}
 
-/** The program's exit is the launcher's, whatever becomes of the record. */
-async function closed(deps: PipeRunDeps, close: () => Promise<void> | undefined): Promise<void> {
-  try {
-    await close();
-  } catch (error) {
-    deps.err(`seatd-pipe: the journal did not close: ${describeError(error)}`);
+/** Desktop and plain seats keep their supervisor across replacements. The stream, not a subscriber, starts each child. */
+async function relay(request: Request, stream?: PipeStreamV2Session): Promise<number> {
+  const { launch, asked, deps, source, events, isDesktop } = request;
+  if (launch === undefined) {
+    throw new Error("a live check needs an adapter or translator");
   }
-}
-
-function isDesktopLaunch(deps: PipeRunDeps): boolean {
-  return hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined;
-}
-
-/** What a Desktop session has used is counted whether or not it is recorded. */
-function withoutJournal(launch: Launch): Launch {
-  return (asked: PipeOptions, deps: PipeRunDeps): Promise<number> => {
-    if (!isDesktopLaunch(deps)) {
-      return launch(asked, deps);
-    }
-    return launch(asked, { ...deps, ...observeDesktop(deps.start) });
-  };
-}
-
-interface Launches {
-  readonly recorded: Launch;
-  readonly unrecorded: Launch;
-}
-
-async function launchWithStream(
-  asked: PipeOptions,
-  directory: string,
-  deps: PipeRunDeps,
-  launch: Launches,
-): Promise<number> {
-  const isDesktop = isDesktopLaunch(deps);
-  const processEvents = deps.openProcessEvents?.(asked.root);
-  let stream: ReturnType<typeof openPipeStreamV2>;
-  try {
-    if (deps.pathLease === undefined) {
-      throw new Error("host does not support an exclusive action writer");
-    }
-    const parentSource = deps.env[SEATD_VARIABLE.pipeParentSource.current];
-    stream = openPipeStreamV2({
-      ...(asked.source !== undefined && { source: asked.source }),
-      ...(parentSource !== undefined && { parentSource }),
-      directory,
-      folder: folderOf(asked),
-      ...(isDesktop && { catalog: catalogBody(CATALOG) }),
-      signals: deps.signals,
-      processes: deps.processes,
-      processEvents,
+  let children: Pick<PipeStreamV2Session, "start" | "drain"> | undefined = stream;
+  if (children === undefined && (events !== undefined || deps.start === undefined)) {
+    children = openUnrecordedStream({
+      events,
       timer: deps.timer,
-      cwd: deps.cwd,
-      argv: [asked.command, ...asked.args],
-      pathLease: deps.pathLease,
-      ...(asked.name !== undefined && { seat: asked.name }),
+      signals: deps.signals,
       callerInput: deps.callerInput,
-      parentPid: deps.launcher?.pid ?? null,
-      journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
-      err: deps.err,
     });
-  } catch (error) {
-    releaseEvents(processEvents).catch((failure: unknown) => {
-      deps.err(`seatd-pipe: the process events did not close: ${describeError(failure)}`);
-    });
-    if (asked.streamV2 === undefined) {
-      deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${describeError(error)}`);
-      return await launch.unrecorded(asked, deps);
-    }
-    deps.err(`seatd-pipe: --stream-v2 needs a new private absolute directory: ${describeError(error)}`);
-    return USAGE_EXIT;
   }
+  const start = children?.start ?? deps.start;
+  if (start === undefined) {
+    throw new Error("the pipe has no child stream");
+  }
+  let connected = { ...deps, start };
+  if (isDesktop) {
+    connected = { ...connected, ...nativeSession(start, stream, source) };
+  }
+  if (stream !== undefined) {
+    connected = withManagedActions(connected, stream.actions);
+  }
+  const startProgram: Launch = launch;
   let code: number | undefined;
-  let events: ReturnType<typeof openPipeObservation> | undefined;
-  const mirror = mirrorLegacy(stream);
   try {
-    if (asked.events !== undefined) {
-      events = openPipeObservation(asked.events, deps.signals, deps.timer, mirror);
-    }
-    let observed: PipeRunDeps = { ...deps, start: events?.start ?? stream.start };
-    if (isDesktop) {
-      observed = { ...observed, ...observeDesktop(observed.start, stream) };
-    }
-    await processEvents;
-    code = await launch.recorded(asked, withManagedActions(observed, stream.actions));
+    code = await startProgram({ ...asked, source }, connected);
     return code;
   } finally {
-    await closed(deps, () => events?.close(code));
-    await closed(deps, () => mirror.settled());
-    await closed(deps, () => stream.close(code));
+    if (stream === undefined) {
+      await children?.drain();
+    } else {
+      try {
+        await stream.close(code);
+      } catch (error) {
+        deps.err(`seatd-pipe: the journal did not close: ${describeError(error)}`);
+      }
+    }
   }
 }
 
-/** Whose folder a launch's journal is in: only its own kind of folder may be tidied up. */
-function folderOf(asked: PipeOptions): "sources" | "asked" {
-  if (asked.streamV2 === undefined) {
-    return "sources";
+function journalFolder(asked: PipeOptions): "sources" | "asked" {
+  if (asked.streamV2 !== undefined) {
+    return "asked";
   }
-  return "asked";
+  return "sources";
 }
 
-/** Where a launch is recorded: where it was asked to be, else a folder of its own among the user's journals. */
-function journalDirectoryOf(asked: PipeOptions, deps: PipeRunDeps, source: string): string | undefined {
-  if (asked.streamV2 !== undefined || deps.pathLease === undefined) {
-    return asked.streamV2;
+/** All launches use the same source identity, process watcher, child stream and action journal. */
+function open(
+  request: Request,
+  directory: string,
+  profile: Unopened | undefined,
+  opening: {
+    readonly processEvents: ReturnType<NonNullable<PipeRunDeps["openProcessEvents"]>> | undefined;
+    lost(reason: string): void;
+  },
+): PipeStreamV2Session {
+  const { processEvents, lost } = opening;
+  const { asked, deps, events, isDesktop } = request;
+  if (deps.pathLease === undefined) {
+    throw new Error("host does not support an exclusive action writer");
   }
-  const places: Environment[] = [deps.env];
-  if (isDriven(asked)) {
-    // It has to have a journal, so the system's temporary folder will do when the user's own takes none.
-    places.push({});
+  const parentSource = deps.env[SEATD_VARIABLE.pipeParentSource.current];
+  const source = profile?.source ?? request.source;
+  const isManaged = profile?.isManaged === true;
+  let catalog = profile?.adapter?.catalog ?? RAW;
+  if (profile === undefined && isDesktop) {
+    catalog = CATALOG;
   }
-  for (const env of places) {
+  const folder = profile?.folder ?? journalFolder(asked);
+  return openPipeStreamV2({
+    directory,
+    folder,
+    ...(asked.name !== undefined && { seat: asked.name }),
+    source,
+    events,
+    ...(profile !== undefined && { episode: profile.episode, seat: profile.owner }),
+    ...(parentSource !== undefined && { parentSource }),
+    ...((profile !== undefined || isDesktop) && { catalog: catalogBody(catalog) }),
+    cwd: deps.cwd,
+    argv: profile?.argv ?? [asked.command, ...asked.args],
+    pathLease: deps.pathLease,
+    signals: deps.signals,
+    processes: deps.processes,
+    processEvents,
+    timer: deps.timer,
+    parentPid: deps.launcher?.pid ?? null,
+    journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
+    isDriven: profile?.adapter !== undefined,
+    hasTranslator: profile?.opened !== undefined,
+    isManaged,
+    ...(isManaged && { onUnhealthy: lost }),
+    ...(!isManaged && { callerInput: deps.callerInput }),
+    err: deps.err,
+  });
+}
+
+async function run(request: Request, requested: string, profile?: Unopened): Promise<number> {
+  const { deps, asked } = request;
+  const lost = Promise.withResolvers<string>();
+  const processEvents = deps.openProcessEvents?.(asked.root);
+  let directory = requested;
+  let stream: PipeStreamV2Session | undefined;
+  try {
     try {
-      return `${sourceRoot(env)}/${source}`;
+      stream = open(request, directory, profile, { processEvents, lost: lost.resolve });
     } catch (error) {
-      deps.err(`seatd-pipe: no folder for a journal: ${describeError(error)}`);
+      if (profile?.folder !== "sources") {
+        throw error;
+      }
+      directory = `${sourceRoot({})}/${profile.source}`;
+      if (directory === requested) {
+        throw error;
+      }
+      deps.err(`seatd-pipe: the journal goes to ${directory}: ${describeError(error)}`);
+      stream = open(request, directory, profile, { processEvents, lost: lost.resolve });
     }
+    await processEvents;
+  } catch (error) {
+    if (stream !== undefined) {
+      await stream.close(undefined);
+      throw error;
+    }
+    await releaseEvents(processEvents);
+    if (profile !== undefined) {
+      throw error;
+    }
+    if (asked.streamV2 !== undefined) {
+      deps.err(`seatd-pipe: --stream-v2 needs a new private absolute directory: ${describeError(error)}`);
+      return USAGE_EXIT;
+    }
+    deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${describeError(error)}`);
+    return await relay(request);
   }
-  return undefined;
+  if (profile === undefined) {
+    return await relay(request, stream);
+  }
+  return await drive({ ...deps, start: stream.start }, stream, {
+    ...profile,
+    directory,
+    unrecorded: lost.promise,
+  });
 }
 
-/** Whether an adapter or a translator runs the program. What they say goes through a journal. */
-function isDriven(asked: PipeOptions): boolean {
-  return asked.adapter !== undefined || asked.pipeProfile !== undefined || asked.translator !== undefined;
+function directoryOf(request: Request, isRequired: boolean): string | undefined {
+  const { asked, deps, source } = request;
+  const named = asked.managedV2 ?? asked.streamV2;
+  if (named !== undefined || deps.pathLease === undefined) {
+    return named;
+  }
+  try {
+    return `${sourceRoot(deps.env)}/${source}`;
+  } catch (error) {
+    deps.err(`seatd-pipe: no folder for a journal: ${describeError(error)}`);
+    if (isRequired) {
+      return `${sourceRoot({})}/${source}`;
+    }
+  }
 }
 
-/** Runs the program with a journal. Only an adapter or translator cannot do without one: it is what they write to. */
-async function launchRecorded(
-  asked: PipeOptions,
-  deps: PipeRunDeps,
-  { recorded, unrecorded }: Launches,
-): Promise<number> {
-  const launch: Launches = { recorded, unrecorded: withoutJournal(unrecorded) };
-  const source = crypto.randomUUID();
-  const directory = journalDirectoryOf(asked, deps, source);
-  if (directory === undefined) {
-    if (isDriven(asked)) {
-      return 1;
+/** A failed recorder may not change an ordinary program's exit or discard any part of its protocol. */
+async function launchRecorded(asked: PipeOptions, deps: PipeLaunchDeps, launch?: Launch): Promise<number> {
+  let events: PipeObservation | undefined;
+  if (asked.events !== undefined) {
+    try {
+      events = openPipeObservation(asked.events, deps.timer);
+    } catch (error) {
+      deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
+      return USAGE_EXIT;
     }
-    return await launch.unrecorded(asked, deps);
   }
-  if (isDriven(asked)) {
-    return await launchDriven({ ...asked, source }, directory, deps);
+  const source = asked.source ?? crypto.randomUUID();
+  const request = {
+    asked,
+    deps,
+    launch,
+    events,
+    source,
+    isDesktop: hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined,
+  };
+  const profiled =
+    asked.adapter !== undefined ||
+    asked.pipeProfile !== undefined ||
+    asked.translator !== undefined ||
+    asked.managedV2 !== undefined;
+  let code: number | undefined;
+  try {
+    const directory = directoryOf(request, profiled);
+    if (profiled) {
+      if (directory === undefined) {
+        throw new Error("adapter requires a journal");
+      }
+      code = await withProfile({ ...asked, source }, deps, directory, (profile) =>
+        run(request, directory, profile),
+      );
+    } else if (directory === undefined) {
+      code = await relay(request);
+    } else {
+      code = await run(request, directory);
+    }
+    return code;
+  } catch (error) {
+    if (!profiled) {
+      throw error;
+    }
+    deps.err(`seatd-pipe: driven launch failed: ${describeError(error)}`);
+    return 1;
+  } finally {
+    await events?.close(code);
   }
-  return await launchWithStream({ ...asked, source }, directory, deps, launch);
 }
 
 export { launchRecorded };

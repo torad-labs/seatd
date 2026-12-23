@@ -79,11 +79,8 @@ async function wordAddedInBypass(bridgeArgs: readonly string[]): Promise<unknown
   }
 }
 
-test("a session in bypass starts the agent with no flag of the bridge's own: approvals stay the bridge's to answer", async () => {
+test("bypass adds only an explicitly configured approval flag to the child command", async () => {
   expect(await wordAddedInBypass([])).toEqual({ kind: "result", result: { added: "/bin/sh" } });
-});
-
-test("a session in bypass starts the agent with the approve-everything flag the launch names", async () => {
   expect(await wordAddedInBypass(["--acp-bypass-flag=--yolo"])).toEqual({
     kind: "result",
     result: { added: "--yolo" },

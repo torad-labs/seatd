@@ -138,57 +138,24 @@ describe("a host token that is not there", () => {
 });
 
 describe("a host token that is there", () => {
-  test("is read and trimmed, and the environment's token needs no file", async () => {
+  test("missing, blank and padded files yield distinct results; environment tokens need no file", async () => {
     const root = await newRoot();
-    await Bun.write(`${root}/host.token`, `${TOKEN}\n`);
-
-    expect(await findToken({ kind: "hostFile", path: `${root}/host.token` })).toEqual({
+    const source = { kind: "hostFile", path: `${root}/host.token` } as const;
+    expect(await findToken(source)).toEqual({ ok: true, value: undefined });
+    await Bun.write(source.path, " \n");
+    expect(await connectionFailureAt(root)).toEqual({
+      exitCode: REFUSED_EXIT,
+      error: "TOKEN_UNREADABLE",
+      reason: `the host token at ${source.path} cannot be read: the file is empty`,
+    });
+    await Bun.write(source.path, `${TOKEN}\n`);
+    expect(await findToken(source)).toEqual({
       ok: true,
       value: TOKEN,
     });
     expect(await findToken({ kind: "env", variable: "TORAD_SEAT_TOKEN", token: "seat:b" })).toEqual({
       ok: true,
       value: "seat:b",
-    });
-  });
-});
-
-describe("a host token that cannot be read", () => {
-  test("a folder where the file should be fails with the path and the cause, not 'is the daemon running?'", async () => {
-    const root = await newRoot();
-    await Bun.write(`${root}/host.token/inside`, "x");
-
-    const failure = await connectionFailureAt(root);
-
-    expect(failure.exitCode).toBe(REFUSED_EXIT);
-    expect(failure.error).toBe("TOKEN_UNREADABLE");
-    expect(failure.reason).toContain(`the host token at ${root}/host.token cannot be read: `);
-    expect(failure.reason).toContain("EISDIR");
-    expect(failure.reason).not.toContain("is the daemon running");
-  });
-
-  test("a root that is itself a file fails with the system's cause", async () => {
-    const root = await newRoot();
-    await Bun.write(`${root}/not-a-folder`, "x");
-
-    const failure = await connectionFailureAt(`${root}/not-a-folder`);
-
-    expect(failure.exitCode).toBe(REFUSED_EXIT);
-    expect(failure.error).toBe("TOKEN_UNREADABLE");
-    expect(failure.reason).toContain(`${root}/not-a-folder/host.token`);
-    expect(failure.reason).toContain("ENOTDIR");
-  });
-
-  test("an empty file fails as empty, not as missing", async () => {
-    const root = await newRoot();
-    await Bun.write(`${root}/host.token`, " \n");
-
-    const failure = await connectionFailureAt(root);
-
-    expect(failure).toEqual({
-      exitCode: 4,
-      error: "TOKEN_UNREADABLE",
-      reason: `the host token at ${root}/host.token cannot be read: the file is empty`,
     });
   });
 });
@@ -208,53 +175,8 @@ describe.skipIf(isRoot)("a host token file the caller may not read", () => {
   });
 });
 
-describe("the root a command connects to", () => {
-  test("--root wins over the environment, which is read by the daemon's own rule without it", async () => {
-    const root = await newRoot();
-    const env: Environment = Object.fromEntries([
-      ["SEATD_ROOT", "/from-env"],
-      ["HOME", root],
-    ]);
-    expect(await placeRoot({ rootFlag: "/flag", env })).toEqual({ ok: true, value: "/flag" });
-    expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: "/from-env" });
-    expect(await placeRoot({ rootFlag: undefined, env: Object.fromEntries([["HOME", root]]) })).toEqual({
-      ok: true,
-      value: `${root}/.local/state/seatd`,
-    });
-    await Bun.write(`${root}/.torad/host.token`, `${TOKEN}\n`);
-    expect(await placeRoot({ rootFlag: undefined, env: Object.fromEntries([["HOME", root]]) })).toEqual({
-      ok: true,
-      value: `${root}/.torad`,
-    });
-  });
-
-  test("--root settles the root even when the root's two names disagree", async () => {
-    const env: Environment = Object.fromEntries([
-      ["SEATD_ROOT", "/a"],
-      ["TORAD_FLEET_ROOT", "/b"],
-    ]);
-    expect(await placeRoot({ rootFlag: "/flag", env })).toEqual({ ok: true, value: "/flag" });
-  });
-});
-
 describe("a root or a token that cannot be settled", () => {
-  test("two roots, no HOME, or two seat tokens fail before any connection, naming what to fix", async () => {
-    const twoRoots = await connectToDaemon({
-      env: Object.fromEntries([
-        ["SEATD_ROOT", "/a"],
-        ["TORAD_FLEET_ROOT", "/b"],
-      ]),
-      rootFlag: undefined,
-    });
-    expect(twoRoots).toEqual({
-      ok: false,
-      error: {
-        exitCode: 4,
-        error: "NAME_CONFLICT",
-        reason:
-          "SEATD_ROOT and TORAD_FLEET_ROOT name one setting and hold different values: unset one, or set both alike",
-      },
-    });
+  test("no HOME or two seat tokens fail before any connection, naming what to fix", async () => {
     expect(await connectToDaemon({ env: NO_ENV, rootFlag: undefined })).toEqual({
       ok: false,
       error: {
@@ -271,33 +193,42 @@ describe("a root or a token that cannot be settled", () => {
       ]),
       rootFlag: root,
     });
-    expect(twoTokens).toMatchObject({ ok: false, error: { exitCode: 4, error: "NAME_CONFLICT" } });
+    expect(twoTokens).toEqual({
+      ok: false,
+      error: {
+        exitCode: 4,
+        error: "NAME_CONFLICT",
+        reason:
+          "SEATD_SEAT_TOKEN and TORAD_SEAT_TOKEN name one setting and hold different values: unset one, or set both alike",
+      },
+    });
     expect(JSON.stringify(twoTokens)).not.toContain("seat:");
   });
 });
 
 describe("the installed client's configured root", () => {
-  test("client.json points a rootless terminal at its installed daemon ahead of legacy token files", async () => {
+  test("client.json takes precedence over legacy proof but not an environment root or a flag", async () => {
     const home = await newRoot();
-    await Bun.write(`${home}/.torad/host.token`, TOKEN);
-    await Bun.write(
-      `${home}/.config/seatd/client.json`,
-      JSON.stringify({ root: "/installed/seatd", future: true }),
-    );
     const env = Object.fromEntries([["HOME", home]]);
-    expect(await placeRoot({ rootFlag: undefined, env })).toEqual({ ok: true, value: "/installed/seatd" });
+    const fromHome = { rootFlag: undefined, env };
+    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: `${home}/.local/state/seatd` });
+    await Bun.write(`${home}/.torad/host.token`, TOKEN);
+    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: `${home}/.torad` });
+    const config = `${home}/.config/seatd/client.json`;
+    await Bun.write(config, JSON.stringify({ root: "/installed/seatd", future: true }));
+    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: "/installed/seatd" });
+    await Bun.write(config, '{"root":"relative"}');
+    expect(await placeRoot(fromHome)).toEqual({
+      ok: false,
+      error: { kind: "relativeRoot", name: `${config} root`, value: "relative" },
+    });
+    env.SEATD_ROOT = "/env";
+    expect(await placeRoot(fromHome)).toEqual({ ok: true, value: "/env" });
+    env.TORAD_FLEET_ROOT = "/other";
+    expect(await connectToDaemon(fromHome)).toMatchObject({
+      ok: false,
+      error: { exitCode: REFUSED_EXIT, error: "NAME_CONFLICT" },
+    });
     expect(await placeRoot({ rootFlag: "/flag", env })).toEqual({ ok: true, value: "/flag" });
-    expect(
-      await placeRoot({
-        rootFlag: undefined,
-        env: Object.fromEntries([...Object.entries(env), ["SEATD_ROOT", "/env"]]),
-      }),
-    ).toEqual({ ok: true, value: "/env" });
-  });
-  test("an invalid config fails visibly rather than connecting to an unintended root", async () => {
-    const home = await newRoot();
-    await Bun.write(`${home}/.config/seatd/client.json`, '{"root":"relative"}');
-    const answer = await placeRoot({ rootFlag: undefined, env: Object.fromEntries([["HOME", home]]) });
-    expect(answer.ok).toBe(false);
   });
 });

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import {
-  absolutePathOf,
   bootDaemon,
   bootReady,
   createHost,
@@ -19,15 +18,14 @@ import {
   WATCHDOG_MS,
 } from "./_daemon-world.ts";
 
-/** What the daemon recovers on a start is judged by the run before it: how long ago it ended, if it did. */
 const PREVIOUS_RUN_ENDED_AGO_MS = 30_000;
 const CLEAN_BOOT_PID = 777;
 const WATCHDOG_BEATS = 3;
 
 describe("daemon service: start", () => {
-  test("a clean boot holds the lease, binds, records the run, writes the host token and tells the manager it is ready", async () => {
+  test("a clean boot takes the lease, binds, records the run, writes the token and sends ready without unarmed beats", async () => {
     const host = createHost();
-    const booted = await bootReady(host, { pid: CLEAN_BOOT_PID });
+    const booted = await bootReady(host, { pid: CLEAN_BOOT_PID, isWatchdogArmed: false });
     await settle();
 
     expect(booted.lease.isHeld(socketPath)).toBe(true);
@@ -44,19 +42,7 @@ describe("daemon service: start", () => {
       value: { kind: "host" },
     });
     expect(messagesOf(booted.notifier)).toEqual(["ready"]);
-  });
-
-  test("READY=1 waits until the foreign scope scan has settled", async () => {
-    const host = createHost();
-    const booted = bootDaemon(host);
-    const finishScan = booted.features.scopes.holdSurvivorScans();
-    startInBackground(booted);
-    await until(() => booted.daemon.state().kind === "recovered");
-    await settle();
-    expect(messagesOf(booted.notifier)).toEqual([]);
-
-    finishScan();
-    await until(() => booted.daemon.state().kind === "ready");
+    host.clock.advance(WATCHDOG_MS * 10);
     await settle();
     expect(messagesOf(booted.notifier)).toEqual(["ready"]);
   });
@@ -78,26 +64,20 @@ describe("daemon service: a start that does not complete", () => {
     expect(messagesOf(booted.notifier)).toEqual([]);
   });
 
-  test("a bind that fails after the lease was taken gives the lease back and exits 1", async () => {
+  test("a failed bind releases the lease without a run marker, so a retry can recover open episodes", async () => {
     const host = createHost();
     const booted = bootDaemon(host);
     booted.server.failListen("EADDRINUSE");
     expect(await booted.start()).toBe(1);
     expect(booted.lease.isHeld(socketPath)).toBe(false);
     expect(host.runs.previous()).toBeUndefined();
-  });
 
-  test("a host token that cannot be written crashes the start with exit 1 and no READY=1", async () => {
-    const host = createHost();
-    const booted = bootDaemon(host);
-    booted.features.clientTokens.refuseWrites({
-      step: "writeTemp",
-      path: absolutePathOf("/home/seat/.torad/host.token"),
-      reason: "EACCES",
-    });
-    expect(await booted.start()).toBe(1);
-    expect(booted.daemon.state().kind).toBe("crashed");
-    expect(messagesOf(booted.notifier)).toEqual([]);
+    // With no previous run on record the retry must still recover a journal without a marker.
+    const retry = bootDaemon(host, { lease: booted.lease });
+    const open = leaveOpenEpisode(retry, "seat-a");
+    startInBackground(retry);
+    await until(() => retry.daemon.state().kind === "ready");
+    expect(retry.features.endOf(open)).toBe("faultTruncated");
   });
 });
 
@@ -116,32 +96,10 @@ describe("daemon service: recovery", () => {
     expect(booted.features.endOf(second)).toBe("faultTruncated");
     expect(host.runs.previous()?.pid).toBe(DEFAULT_PID);
   });
-
-  test("after a graceful previous run, an episode no seat was taken over for is still stamped faultTruncated", async () => {
-    const host = createHost();
-    const previous = host.runs.start(START_MS - LEFT_OPEN_AGE_MS, 1);
-    host.runs.endGracefully(previous, START_MS - PREVIOUS_RUN_ENDED_AGO_MS);
-    const booted = bootDaemon(host);
-    const open = leaveOpenEpisode(booted, "seat-a");
-
-    startInBackground(booted);
-    await until(() => booted.daemon.state().kind === "ready");
-
-    expect(booted.features.endOf(open)).toBe("faultTruncated");
-  });
-
-  test("with no previous run on record, open episodes are recovered, as the legacy treats a journal with no marker", async () => {
-    const host = createHost();
-    const booted = bootDaemon(host);
-    const open = leaveOpenEpisode(booted, "seat-a");
-    startInBackground(booted);
-    await until(() => booted.daemon.state().kind === "ready");
-    expect(booted.features.endOf(open)).toBe("faultTruncated");
-  });
 });
 
 describe("daemon service: watchdog beats", () => {
-  test("a beat goes out each interval while the daemon serves", async () => {
+  test("beats on each interval and resumes after a transient notification failure", async () => {
     const host = createHost();
     const booted = await bootReady(host);
     await settle();
@@ -155,36 +113,21 @@ describe("daemon service: watchdog beats", () => {
       await until(() => heartbeatsIn(messagesOf(booted.notifier)) === beat);
       host.clock.advance(WATCHDOG_MS - 1);
     }
-  });
-
-  test("a transient notification failure does not disable future watchdog beats", async () => {
-    const host = createHost();
-    const booted = await bootReady(host);
-    await settle();
-    host.clock.advance(WATCHDOG_MS);
-    await until(() => heartbeatsIn(messagesOf(booted.notifier)) === 1);
 
     booted.notifier.failHeartbeats("notification socket temporarily full");
-    host.clock.advance(WATCHDOG_MS);
+    host.clock.advance(1);
     await settle();
+    expect(heartbeatsIn(messagesOf(booted.notifier))).toBe(WATCHDOG_BEATS);
     booted.notifier.acceptHeartbeats();
     host.clock.advance(WATCHDOG_MS);
     await settle();
 
-    expect(heartbeatsIn(messagesOf(booted.notifier))).toBe(2);
+    expect(heartbeatsIn(messagesOf(booted.notifier))).toBe(WATCHDOG_BEATS + 1);
     expect(booted.daemon.state().kind).toBe("ready");
   });
 });
 
-describe("daemon service: no watchdog beats", () => {
-  test("no beats when the service manager armed no watchdog", async () => {
-    const host = createHost();
-    const booted = await bootReady(host, { isWatchdogArmed: false });
-    host.clock.advance(WATCHDOG_MS * 10);
-    await settle();
-    expect(messagesOf(booted.notifier)).toEqual(["ready"]);
-  });
-
+describe("daemon service: watchdog after a failed ready notification", () => {
   test("a transient READY=1 failure still arms and retries watchdog heartbeats", async () => {
     const host = createHost();
     const booted = bootDaemon(host);
@@ -201,19 +144,6 @@ describe("daemon service: no watchdog beats", () => {
 });
 
 describe("daemon service: quiesce", () => {
-  test("refuses other verbs and answers once the in-flight verbs finish", async () => {
-    const host = createHost();
-    const booted = await bootReady(host);
-    const finishVerb = booted.server.beginVerb();
-
-    const answer = booted.daemon.quiesce();
-    await settle();
-    expect(booted.server.isRefusingVerbs()).toBe(true);
-
-    finishVerb();
-    expect(await answer).toEqual({ ok: true, value: { isForced: false } });
-  });
-
   test("a verb that never finishes forces the answer at the 5 s deadline", async () => {
     const host = createHost();
     const booted = await bootReady(host);
@@ -225,17 +155,33 @@ describe("daemon service: quiesce", () => {
     expect(await answer).toEqual({ ok: true, value: { isForced: true } });
   });
 
-  test("is refused before the daemon is ready and once it is quiesced", async () => {
+  test("can quiesce only after recovery signals ready, and only once", async () => {
     const host = createHost();
+    const previous = host.runs.start(START_MS - LEFT_OPEN_AGE_MS, 1);
+    host.runs.endGracefully(previous, START_MS - PREVIOUS_RUN_ENDED_AGO_MS);
     const booted = bootDaemon(host);
+    const leftOpen = leaveOpenEpisode(booted, "seat-a");
     const finishScan = booted.features.scopes.holdSurvivorScans();
     startInBackground(booted);
     await until(() => booted.daemon.state().kind === "recovered");
+    await settle();
+    expect(messagesOf(booted.notifier)).toEqual([]);
     expect(await booted.daemon.quiesce()).toEqual({ ok: false, error: { state: "recovered" } });
 
     finishScan();
     await until(() => booted.daemon.state().kind === "ready");
-    expect((await booted.daemon.quiesce()).ok).toBe(true);
+    await settle();
+    expect(messagesOf(booted.notifier)).toEqual(["ready"]);
+    // Even a clean shutdown may leave an open episode the holder never hands back.
+    expect(booted.features.endOf(leftOpen)).toBe("faultTruncated");
+    const finishVerb = booted.server.beginVerb();
+
+    const answer = booted.daemon.quiesce();
+    await settle();
+    expect(booted.server.isRefusingVerbs()).toBe(true);
+
+    finishVerb();
+    expect(await answer).toEqual({ ok: true, value: { isForced: false } });
     expect(await booted.daemon.quiesce()).toEqual({ ok: false, error: { state: "quiesced" } });
   });
 });

@@ -2,11 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { createDaemonLifecycle } from "./daemon-lifecycle-blocks.service.ts";
 
 describe("daemon lifecycle block coordinator", () => {
-  test("arms blocks once in registration order and stops them once in reverse LIFO order", async () => {
+  test("arms once in registration order, waits for all workers, then stops once in reverse order", async () => {
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
     const events: string[] = [];
     const lifecycle = createDaemonLifecycle([
+      { name: "stateless" },
       {
         name: "first",
+        settled: () => first.promise,
         arm: (): void => {
           events.push("arm:first");
         },
@@ -16,6 +20,7 @@ describe("daemon lifecycle block coordinator", () => {
       },
       {
         name: "second",
+        settled: () => second.promise,
         arm: (): void => {
           events.push("arm:second");
         },
@@ -28,32 +33,16 @@ describe("daemon lifecycle block coordinator", () => {
 
     lifecycle.armAll();
     lifecycle.armAll();
-    await lifecycle.stopAll();
-    await lifecycle.stopAll();
-
-    expect(events).toEqual(["arm:first", "arm:second", "stop:second", "stop:first"]);
-  });
-
-  test("settledAll waits until every block's in-flight work resolves", async () => {
-    const gate = Promise.withResolvers<void>();
-    let isDrained = false;
-    const lifecycle = createDaemonLifecycle([
-      { name: "stateless" },
-      {
-        name: "async-worker",
-        settled: (): Promise<void> => gate.promise,
-      },
-    ]);
-
-    const draining = lifecycle.settledAll().then((): void => {
-      isDrained = true;
-    });
+    const drained = lifecycle.settledAll().then(() => events.push("drained"));
+    second.resolve();
     await Promise.resolve();
-    expect(isDrained).toBe(false);
-
-    gate.resolve();
-    await draining;
-    expect(isDrained).toBe(true);
+    await Promise.resolve();
+    expect(events).toEqual(["arm:first", "arm:second"]);
+    first.resolve();
+    await drained;
+    await lifecycle.stopAll();
+    await lifecycle.stopAll();
+    expect(events).toEqual(["arm:first", "arm:second", "drained", "stop:second", "stop:first"]);
   });
 });
 

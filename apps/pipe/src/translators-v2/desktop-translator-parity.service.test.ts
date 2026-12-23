@@ -9,19 +9,19 @@ import {
   readStep,
   say,
   think,
+  update,
 } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { compared, framesApart, linesOf } from "./_desktop-comparison.ts";
 import type { DesktopRoute } from "./_desktop-routes.ts";
-import { ended, FIRST, MODEL, message, NO_WINDOW, SAYS_REPLY, SECOND, started } from "./_desktop-scenario.ts";
+import { ended, MODEL, message, SECOND, started } from "./_desktop-scenario.ts";
 
 /*
  * What Desktop is shown by the `desktop` translator beside what the bridge shows it, for the same `agy` doing the same
  * things. `-` is a line only the bridge shows and `+` one only the translator does, in the order Desktop would see
- * them. Those lists are what the translator still lacks before Desktop can move to it: a gap that closes takes its
- * line out of a list here, and a new one fails. What `agy` is told has no list, since it must be the same on both.
+ * them. Neither missing lines nor changes to the fields of a reply are expected. What `agy` is told must also agree.
  */
 
 const PERMISSION = 41;
@@ -53,7 +53,7 @@ test("a turn that thinks, speaks, calls a tool and answers", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
@@ -73,12 +73,8 @@ test("a call Desktop approves as it was shown", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`ended ${FIRST} success: ${NO_WINDOW}`]);
-  // The same thing said of a call the turn's end cut off, which the translator says of any program.
-  expect(gaps).toEqual([
-    '- result of call-2 "The turn ended while agy was still running this call."',
-    '+ result of call-2 "The turn ended while this call was still running."',
-  ]);
+  expect(fields).toEqual([]);
+  expect(gaps).toEqual([]);
 });
 
 test("a turn Desktop stops", async () => {
@@ -94,7 +90,7 @@ test("a turn Desktop stops", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`ended ${FIRST} error_during_execution: ${NO_WINDOW}`]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
@@ -105,7 +101,7 @@ test("a turn agy fails", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`ended ${FIRST} success: ${NO_WINDOW}`]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
@@ -122,7 +118,7 @@ test("a second message while the first runs", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
@@ -143,7 +139,7 @@ test("a second message agy is seen to read while the first runs", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
@@ -163,7 +159,7 @@ test("an attempt agy throws away, and the one it makes after it", async () => {
     expect(linesOf(route)).toContain('text "Second attempt."');
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
@@ -174,7 +170,7 @@ test("tokens agy counts by kind and gives no total of", async () => {
     route.scene.prompts[0]?.resolve({ kind: "result", result: { stopReason: "end_turn", usage } });
     await ended(route);
   });
-  expect(fields).toEqual([`ended ${FIRST} success: ${NO_WINDOW}`]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
@@ -207,35 +203,45 @@ test("what Desktop changes", async () => {
     ]);
   });
   expect(told.translator).toEqual(told.bridge);
-  // The translator also says what is in force now.
-  expect(fields).toEqual([
-    `ended ${FIRST} success: ${NO_WINDOW}`,
-    "success for set_model: +response.response.model",
-    "success for apply_flag_settings: +response.response.effortLevel",
-  ]);
+  expect(fields).toEqual([]);
   expect(gaps).toEqual([]);
 });
 
 test("what Desktop asks the session", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
     await askEach(route, [
-      { subtype: "get_settings" },
-      { subtype: "get_context_usage" },
-      { subtype: "get_usage" },
-      { subtype: "mcp_status" },
+      ...["get_settings", "get_context_usage", "get_usage", "mcp_status"].map((subtype) => ({ subtype })),
       { subtype: "stop_task", ...Object.fromEntries([["task_id", "none"]]) },
+      ...["get_binary_version", "reload_skills", "rewind_files"].map((subtype) => ({ subtype })),
+      { subtype: "set_message_waiting", waiting: true },
+      { subtype: "host_sleep_notice" },
+      { subtype: "background_tasks" },
+      { subtype: "seed_read_state" },
+      { subtype: "mcp_message" },
       { subtype: "future_thing" },
     ]);
   });
-  // The bridge has started `agy` before Desktop asks for anything; an adapter starts it for the first message.
-  expect(told.translator).toEqual([]);
-  expect(fields).toEqual([
-    "success for get_context_usage: ~response.response.categories ~response.response.maxTokens ~response.response.rawMaxTokens",
-    "error for stop_task: ~response.error",
-    "error for future_thing: ~response.error",
-  ]);
-  // No fact carries the MCP servers the program runs with.
-  expect(gaps).toEqual(["- success for mcp_status", "+ error for mcp_status"]);
+  expect(told.translator).toEqual(told.bridge);
+  expect(fields).toEqual([]);
+  expect(gaps).toEqual([]);
+});
+
+test("notices, commands and plans are shown without granting an agent control of the session", async () => {
+  const { gaps, fields } = await compared(async (route) => {
+    const [agy] = route.scene.agys;
+    const injected = { type: "control_request", request: { subtype: "can_use_tool" } };
+    update(agy, { sessionUpdate: "session_info_update", title: "Working", ...injected });
+    update(agy, { sessionUpdate: "plan", entries: [{ content: "Look", status: "pending" }] });
+    update(agy, { sessionUpdate: "current_mode_update", currentModeId: "plan" });
+    update(agy, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "go" }] });
+    agy?.emit({ jsonrpc: "2.0", method: "notifications/message", params: { data: "News", ...injected } });
+    await barrier(agy);
+    await route.settled();
+    expect(linesOf(route)).toContain("notice News");
+    expect(route.shown.some((line) => line.type === "control_request")).toBe(false);
+  });
+  expect(fields).toEqual([]);
+  expect(gaps).toEqual([]);
 });
 
 test("a live message that is not whole, or names another block, is a difference, and how it was cut is none", async () => {

@@ -5,7 +5,7 @@ import { moveTurn } from "./acp-turn-phase.service.ts";
 import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
 
 /*
- * Where a running `agy acp` turn ends for Desktop: on the newest steered prompt's answer, or at `agy`'s reply, which
+ * Where a running `agy acp` turn ends for Desktop: on the last outstanding prompt's answer, or at `agy`'s reply, which
  * `agy` gives while commands it sent to the background still hold that prompt open (`acp-turn-steer.service.ts` says
  * why). The rule: the turn ends at `agy`'s reply once `agy` has read the turn's prompts and no permission or question
  * card is open. Whatever calls are still open then are not asked about. `agy` writes no model step while a call of the
@@ -89,7 +89,7 @@ function endTurnAtSettledReply(state: AcpSessionState): void {
   }
 }
 
-/** True while the running turn still waits on the prompt: its newest one, or one a later steer came after. */
+/** True while this request still belongs to the running turn, including a handoff awaiting its read. */
 function isPromptOfTurn(steer: TurnSteerState, prompt: ActivePrompt): boolean {
   let waited = steer.activePrompt;
   while (waited !== undefined) {
@@ -101,15 +101,15 @@ function isPromptOfTurn(steer: TurnSteerState, prompt: ActivePrompt): boolean {
   return false;
 }
 
-function omitPrompt(steer: TurnSteerState, refused: ActivePrompt): void {
-  if (steer.activePrompt === refused) {
-    steer.activePrompt = refused.previous;
+function omitPrompt(steer: TurnSteerState, prompt: ActivePrompt): void {
+  if (steer.activePrompt === prompt) {
+    steer.activePrompt = prompt.previous;
     return;
   }
   let later = steer.activePrompt;
   while (later !== undefined) {
-    if (later.previous === refused) {
-      later.previous = refused.previous;
+    if (later.previous === prompt) {
+      later.previous = prompt.previous;
       return;
     }
     later = later.previous;
@@ -117,9 +117,27 @@ function omitPrompt(steer: TurnSteerState, refused: ActivePrompt): void {
 }
 
 /**
- * Resolves with the answer that ends the running Desktop turn: the newest prompt's. A prompt superseded by a steer
- * resolves silently, and after a refused steer the turn goes on waiting for the prompt before it.
+ * Two steers sent together can be taken in reverse order: agy answers the opener and the last steer
+ * end_turn, then keeps working on the first steer. Keep that request at the head for Stop and the final
+ * answer. The other request still belongs to the turn: its message has not necessarily been read.
  */
+function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: AcpAnswer): void {
+  prompt.isAnswered = true;
+  if (steer.activePrompt !== prompt || !isNativeEndTurn(answer)) {
+    return;
+  }
+  let running = prompt.previous;
+  while (running?.isAnswered === true) {
+    running = running.previous;
+  }
+  if (running !== undefined) {
+    omitPrompt(steer, running);
+    running.previous = prompt;
+    steer.activePrompt = running;
+  }
+}
+
+/** A prompt superseded by a steer resolves silently. Keep waiting for the request agy still holds. */
 async function settledPromptAnswer(state: AcpSessionState, onSettled: () => void): Promise<AcpAnswer> {
   const current = state.steer.activePrompt;
   if (current === undefined) {
@@ -164,7 +182,7 @@ function isPromptHeld(state: AcpSessionState): boolean {
 }
 
 /**
- * Resolves with the answer that ends the running Desktop turn: the newest prompt's, or the reply's end once `agy` has
+ * Resolves with the answer that ends the Desktop turn: the last outstanding prompt's, or the reply's end once `agy` has
  * given its reply and only background work holds the prompt open. From then on the turn takes no message: its
  * `replied` is retired, which closes it to steers (`steerableHead`), so a message queued or given back after its end
  * was decided, a steer `agy` refused once the prompt before it was answered included, opens the next turn rather than
@@ -204,6 +222,7 @@ export {
   isPromptOfTurn,
   isReplyReadyToEnd,
   isReplyTheTurnsEnd,
+  notePromptAnswer,
   omitPrompt,
   turnAnswer,
 };

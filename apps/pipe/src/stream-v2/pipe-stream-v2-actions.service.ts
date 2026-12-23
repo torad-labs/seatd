@@ -102,6 +102,7 @@ class StreamV2ManagedActions {
   readonly options: OpenManagedActionsOptions;
   readonly owner: string;
   readonly source: string;
+  candidate: LiveChild | undefined;
   receiver: Receiver | undefined;
   registration: Registration | undefined;
 
@@ -145,6 +146,7 @@ class StreamV2ManagedActions {
       canPublish(action: PipeAction, generation: number): boolean {
         // Admission is durable. Reserve room for the entire NDJSON envelope before committing it.
         return (
+          driver.child !== undefined &&
           journal.canAdmitInput() &&
           encodePipeStreamV2Frame({
             ...actionBody(action, generation, journal.identity().catalogRev),
@@ -170,6 +172,12 @@ class StreamV2ManagedActions {
   }
 
   attachChild(child: LiveChild, isCandidate = false): void {
+    // A proposed switch may talk to Desktop before it accepts. It does not own the action socket yet.
+    if (isCandidate) {
+      this.candidate = child;
+      return;
+    }
+    this.candidate = undefined;
     const { options, source, driver } = this;
     const { generation } = child;
     const registration = {
@@ -179,6 +187,7 @@ class StreamV2ManagedActions {
       episode: options.episode ?? source,
       scope: options.directory,
     };
+    const isReplacement = this.registration !== undefined;
     if (this.receiver === undefined || this.registration === undefined) {
       this.receiver = this.connect(registration);
     } else {
@@ -187,22 +196,28 @@ class StreamV2ManagedActions {
     this.registration = registration;
     driver.generation = generation;
     driver.child = child;
-    this.saveToken(this.receiver.server.ownerToken);
-    if (options.isDriven !== true && !isCandidate) {
+    this.saveToken(this.receiver.server.ownerToken, isReplacement);
+    if (options.isDriven !== true) {
       this.ready(generation);
     }
   }
 
-  /** Without it only callers from outside cannot act. */
-  saveToken(token: string): void {
+  /** A replacement cannot commit with its predecessor’s authority still published. */
+  saveToken(token: string, isReplacement: boolean): void {
     const { directory, isManaged } = this.options;
     try {
       writeActionOwnerToken(directory, token);
     } catch (error: unknown) {
-      if (isManaged === true || !(error instanceof Error)) {
+      if (isReplacement || isManaged === true || !(error instanceof Error)) {
         throw error;
       }
       this.options.err(`seatd-pipe: the action token was not saved: ${error.message}`);
+    }
+  }
+
+  commitCandidate(generation: number): void {
+    if (this.candidate?.generation === generation) {
+      this.attachChild(this.candidate);
     }
   }
 
@@ -216,17 +231,21 @@ class StreamV2ManagedActions {
     ) {
       return;
     }
-    receiver.ready(registration);
     options.journal.updateIdentity({ driverGeneration: generation, episode: registration.episode });
+    receiver.ready(registration);
   }
 
   detachChild(generation: number): void {
+    if (this.candidate?.generation === generation) {
+      this.candidate = undefined;
+    }
     if (this.driver.generation === generation) {
       this.driver.child = undefined;
     }
   }
 
-  bindRelayInsert(insert: RelayInserter): void {
+  bindRelayInsert(insert: RelayInserter, isIdle?: () => boolean): void {
+    this.driver.isRelayIdle = isIdle;
     this.driver.insert = insert;
   }
 
@@ -243,7 +262,7 @@ class StreamV2ManagedActions {
   }
 
   putDaemonLine(input: ManagedLine): Promise<Insertion> {
-    return this.driver.line(input, this.destination());
+    return this.driver.line(input, () => this.destination());
   }
 
   runDaemonControl(command: PipeControlCommand, runner: ControlExecutor): Promise<PipeControlOutcome> {

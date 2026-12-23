@@ -120,6 +120,41 @@ test("the session's answer to an action is told once, and what it draws for Desk
   ]);
 });
 
+test("a status read can neither change the operation nor introduce a card, and answers once", async () => {
+  const { asks, wire, written } = wired();
+  const payload = { subtype: "set_permission_mode", mode: "bypassPermissions" };
+  expect(await asks({ action: "read", name: "mcp_status", payload })).toEqual([
+    withId("read", { type: "control_request", request: { subtype: "mcp_status" } }),
+  ]);
+  wire.deps.writeLine(withId("read", { type: "control_request", request: { subtype: "can_use_tool" } }));
+  wire.deps.writeLine({ type: "system", subtype: "seatd_told", content: "private" });
+  const result = { mcpServers: [{ name: "desk", status: "pending" }] };
+  wire.deps.writeLine(reply("read", { subtype: "success", response: result }));
+  wire.deps.writeLine(reply("read", { subtype: "error", error: "too late" }));
+  expect(written).toEqual([{ kind: "answer", action: "read", status: "done", result }]);
+});
+
+test("an SDK reply addresses only a pending SDK request, never an approval, closed or answered call", async () => {
+  const { asks, wire } = wired();
+  const answer = {
+    action: "reply",
+    name: "reply_mcp",
+    payload: { id: "card", result: { id: 1, result: {} } },
+  };
+  const call = withId("card", { type: "control_request", request: { subtype: "can_use_tool" } });
+  wire.deps.writeLine(call);
+  expect(await asks(answer)).toEqual([]);
+  const fields = Object.fromEntries([["server_name", "desk"]]);
+  const request = { subtype: "mcp_message", ...fields, message: { id: 1, method: "tools/list" } };
+  wire.deps.writeLine({ ...call, request });
+  wire.deps.writeLine(withId("card", { type: "control_cancel_request" }));
+  expect(await asks(answer)).toEqual([]);
+  wire.deps.writeLine(withId("sdk", { type: "control_request", request }));
+  const accepted = { ...answer, payload: { ...answer.payload, id: "sdk", behavior: "allow" } };
+  const body = Object.fromEntries([["mcp_response", answer.payload.result]]);
+  expect(await asks(accepted, accepted)).toEqual([reply("sdk", { subtype: "success", response: body })]);
+});
+
 test("every fact of the trace is written as it is told", () => {
   const { wire, written } = wired();
   const head = { source: "session", seq: 4, generation: 1 };

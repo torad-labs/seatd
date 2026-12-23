@@ -81,13 +81,18 @@ async function screenWhen(daemon: BootedDaemon, seat: string, expected: string):
 
 describe("seatd-send: what it types", () => {
   test(
-    "types the text into the seat while the host client stays connected; the scripted answer reaches the screen",
+    "an unknown target gets exit 3 and writes nothing; the named seat receives only its own bytes",
     async () => {
       const recording = createRecording();
       const daemon = await cleanups.startDaemon({
         launcher: recordingLauncher(recording, { scriptFor: scriptOf(["the seat answered\r\n"]) }),
       });
       unwrap(await daemon.host.spawn({ seat: "alpha", provider: "claude" }));
+
+      const missing = await sendTo(daemon, ["ghost", "boo"]);
+      expect(missing.exitCode).toBe(EXIT_UNKNOWN_SEAT);
+      expect(missing.stderr).toContain("ghost");
+      expect(recording.typedInto("alpha")).toEqual([]);
 
       const sent = await sendTo(daemon, ["alpha", "hello", "seat"]);
       expect(sent.exitCode).toBe(0);
@@ -102,18 +107,6 @@ describe("seatd-send: what it types", () => {
 });
 
 describe("seatd-send: what it refuses", () => {
-  test(
-    "a seat that does not exist exits 3",
-    async () => {
-      const daemon = await cleanups.startDaemon();
-
-      const sent = await sendTo(daemon, ["ghost", "boo"]);
-      expect(sent.exitCode).toBe(EXIT_UNKNOWN_SEAT);
-      expect(sent.stderr).toContain("ghost");
-    },
-    SEND_TEST_TIMEOUT_MS,
-  );
-
   test(
     "a bad invocation prints usage to stderr and exits 2",
     async () => {

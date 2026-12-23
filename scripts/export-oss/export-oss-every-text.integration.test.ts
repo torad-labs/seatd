@@ -79,19 +79,11 @@ function expectedFor(paths: readonly string[]): string[] {
   return [found, []][Number(isWithoutGitleaks)] ?? found;
 }
 
-test("reports a credential in each kind of file gitleaks passes over by its name", async () => {
+test("credentials survive ignored file names, binary signatures and symlink targets in the same export", async () => {
   const keys = PASSED_OVER_BY_NAME.map(() => awsKey());
   const tracked = new Map(
     PASSED_OVER_BY_NAME.map((path, at): [string, string] => [path, `${LEAD}${keys[at]}\n`]),
   );
-  const result = await exportOf(tracked);
-  expect(credentialHitsOf(result.hits)).toEqual(expectedFor(PASSED_OVER_BY_NAME));
-  for (const key of keys) {
-    expect(result.printed).not.toContain(key.slice("AKIA".length));
-  }
-});
-
-test("reports a credential in a small file that begins as a binary format does, and in a link's target", async () => {
   const marked = new Map([
     ["notes/program.txt", markedText("MZ", { at: 0, key: awsKey() })],
     ["notes/paper.txt", markedText("%PDF-1.7", { at: 0, key: awsKey() })],
@@ -100,13 +92,17 @@ test("reports a credential in a small file that begins as a binary format does, 
     ["notes/scan.txt", markedText("DICM", { at: DICOM_MARK_AT, key: awsKey() })],
   ]);
   const linkKey = awsKey();
-  const result = await exportOf(marked, {
+  const result = await exportOf(new Map([...tracked, ...marked]), {
     async prepare(tree: string): Promise<void> {
       await committedLink(tree, { path: "docs/pointer", target: `../${LEAD}${linkKey}` });
     },
   });
-  expect(credentialHitsOf(result.hits)).toEqual(expectedFor([...marked.keys(), "docs/pointer"]));
-  expect(result.printed).not.toContain(linkKey.slice("AKIA".length));
+  expect(credentialHitsOf(result.hits)).toEqual(
+    expectedFor([...tracked.keys(), ...marked.keys(), "docs/pointer"]),
+  );
+  for (const key of [...keys, linkKey]) {
+    expect(result.printed).not.toContain(key.slice("AKIA".length));
+  }
 });
 
 /** A Kubernetes secret holding `value`, which gitleaks' rule for secrets reads only in a file named `.yaml` or `.yml`. */

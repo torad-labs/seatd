@@ -7,10 +7,10 @@ import {
   type Entry,
   type Evidence,
   fence,
-  initialLedger,
   type Ledger,
   lookup,
   reconcile,
+  recoveredLedger,
   replaceGeneration,
   retire,
 } from "./action-ledger.machine.ts";
@@ -53,16 +53,7 @@ class ActionServer {
     const launchIdentity = JSON.stringify([launchKey, session, declaration]);
     const prior = ports.journal.load();
     this.#revision = prior?.revision ?? 0;
-    this.#ledger = prior?.value ?? { ...initialLedger(pipe, owner), launchIdentity };
-    if (
-      this.#ledger.owner !== owner ||
-      this.#ledger.source !== pipe.source ||
-      this.#ledger.launchIdentity !== launchIdentity ||
-      this.#ledger.generation > pipe.generation ||
-      (this.#ledger.generation === pipe.generation && this.#ledger.child !== pipe.child)
-    ) {
-      throw new Error("managed owner or generation conflict");
-    }
+    this.#ledger = recoveredLedger(prior?.value, pipe, owner, launchIdentity);
     this.#authority = claim(pipe, { sender: owner, token: this.#ownerToken });
     this.#isReady = launch.status === "ready";
     // Claim the next durable revision before resuming any unactuated rows.
@@ -78,6 +69,7 @@ class ActionServer {
   get daemon(): DaemonBridge {
     return {
       pipeInput: (request: JsonValue): ActionReply => this.#receive(request, "ordinary"),
+      atBoundary: (request: JsonValue): ActionReply => this.#receive(request, "ordinary", true),
       pipeControl: (request: JsonValue): ActionReply => this.#receive(request, "control"),
     };
   }
@@ -164,7 +156,7 @@ class ActionServer {
     this.#commit(reconcile(this.#ledger, structuredClone(result)));
     this.#pump();
   }
-  #receive(value: JsonValue, lane?: PipeAction["class"]): ActionReply {
+  #receive(value: JsonValue, lane?: PipeAction["class"], isAtBoundary = false): ActionReply {
     if (this.#lifetime.signal.aborted) {
       return { error: "unavailable" };
     }
@@ -190,7 +182,13 @@ class ActionServer {
     if (!matchesGrant(grant, action)) {
       return { error: "forbidden" };
     }
-    if (this.#ports.canPublish?.(action, this.#ledger.generation) === false) {
+    return this.#admit(action, grant, isAtBoundary);
+  }
+  #admit(action: PipeAction, grant: Grant, isAtBoundary: boolean): ActionReply {
+    if (
+      lookup(this.#ledger, action) === undefined &&
+      this.#ports.canPublish?.(action, this.#ledger.generation) === false
+    ) {
       return { error: "invalid" };
     }
     const refusal = permits(this.#authority, action, {
@@ -206,6 +204,14 @@ class ActionServer {
       retirement: this.#retirement,
       ...(action.kind === "cancel_work" && { activity: this.#ports.driver.activity() }),
     });
+    // No callback can wait for a second writer while it is itself holding the physical input boundary.
+    if (
+      isAtBoundary &&
+      result.receipt.outcome === "accepted" &&
+      (result.ledger === this.#ledger || this.#next(result.ledger)?.receipt !== result.receipt)
+    ) {
+      return { error: "unavailable" };
+    }
     this.#commit(result.ledger);
     this.#pump();
     return structuredClone(result.receipt);
@@ -231,17 +237,16 @@ class ActionServer {
       throw error;
     }
   }
+  #next(ledger: Ledger): Entry | undefined {
+    return selectAction(ledger, this.#isReady, (action) => this.#ports.driver.holdsLane?.(action) !== false);
+  }
   #pump(): void {
-    if (this.#lifetime.signal.aborted) {
-      return;
-    }
-    const { driver } = this.#ports;
-    const next = (): Entry | undefined =>
-      selectAction(this.#ledger, this.#isReady, (action) => driver.holdsLane?.(action) !== false);
-    let row = next();
-    while (row !== undefined && !this.#lifetime.signal.aborted) {
+    while (!this.#lifetime.signal.aborted) {
+      const row = this.#next(this.#ledger);
+      if (row === undefined) {
+        return;
+      }
       this.#start(row);
-      row = next();
     }
   }
   #start(row: Entry): void {

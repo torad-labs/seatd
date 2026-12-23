@@ -20,10 +20,10 @@ const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
 const KIBIBYTE = 1024;
 const GIBIBYTE: number = KIBIBYTE * KIBIBYTE * KIBIBYTE;
 const MEMORY_HIGH_GIBIBYTES = 8;
+const MEMORY_MAX_GIBIBYTES = 12;
 const QUOTA_PERCENT = 400;
 const IO_WEIGHT = 40;
 const TASKS = 4096;
-const FEW_TASKS = 300;
 const MEMORY_CEILING_GIBIBYTES = 16;
 const CPU_WEIGHT_CEILING = 50;
 const HOST = { kind: "host" } as const;
@@ -96,8 +96,8 @@ function world(
 }
 
 describe("groupSet", () => {
-  test("sets the caps asked, in each cap's unit, and answers every cap the group holds, null for one never set", async () => {
-    const { set } = world();
+  test("a patch updates caps in their own units, preserves omitted values and removes only explicit none", async () => {
+    const { set, status } = world();
     expect(
       await set("space", {
         memoryHigh: `${MEMORY_HIGH_GIBIBYTES}G`,
@@ -117,20 +117,33 @@ describe("groupSet", () => {
         },
       },
     });
-  });
-
-  test("keeps a cap it was not asked about, and none removes one", async () => {
-    const { set } = world();
-    await set("space", { memoryMax: "12G", tasksMax: TASKS, cpuWeight: CPU_WEIGHT_CEILING });
-    expect(await set("space", { memoryMax: "none", cpuWeight: "none" })).toMatchObject({
-      result: { caps: { ...NO_CAPS, tasksMax: TASKS } },
+    const extended = await set("space", {
+      memoryMax: `${MEMORY_MAX_GIBIBYTES}G`,
+      tasksMax: TASKS,
+      cpuWeight: CPU_WEIGHT_CEILING,
     });
-  });
-
-  test("with no caps asked, changes nothing and answers the caps the group holds", async () => {
-    const { set } = world();
-    await set("space", { tasksMax: FEW_TASKS });
-    expect(await set("space", {})).toMatchObject({ result: { caps: { ...NO_CAPS, tasksMax: FEW_TASKS } } });
+    expect(extended).toMatchObject({
+      result: {
+        caps: {
+          memoryHigh: MEMORY_HIGH_GIBIBYTES * GIBIBYTE,
+          memoryMax: MEMORY_MAX_GIBIBYTES * GIBIBYTE,
+          cpuQuota: QUOTA_PERCENT,
+          ioWeight: IO_WEIGHT,
+          tasksMax: TASKS,
+          cpuWeight: CPU_WEIGHT_CEILING,
+        },
+      },
+    });
+    const remaining = await set("space", {
+      memoryMax: "none",
+      cpuWeight: "none",
+      memoryHigh: "none",
+      ioWeight: "none",
+      cpuQuota: "none",
+    });
+    expect(await status("space")).toMatchObject({ result: { caps: { ...NO_CAPS, tasksMax: TASKS } } });
+    expect(remaining).toMatchObject({ result: { caps: { ...NO_CAPS, tasksMax: TASKS } } });
+    expect(await set("space", {})).toEqual(remaining);
   });
 });
 
@@ -177,8 +190,8 @@ describe("groupSet refusals", () => {
     expect(await status("space")).toMatchObject({ result: { caps: NO_CAPS } });
   });
 
-  test("a name that is not a group's is malformed", async () => {
-    const { set } = world();
+  test("malformed names are rejected equally for setting and reading caps", async () => {
+    const { set, status } = world();
     for (const name of [
       "Upper",
       "a--b",
@@ -189,26 +202,34 @@ describe("groupSet refusals", () => {
       "",
       "a".repeat(SEAT_GROUP_MAX_LENGTH + 1),
     ]) {
-      expect(await set(name, { tasksMax: 1 })).toMatchObject({
-        kind: "refused",
-        failure: { code: "MALFORMED" },
-      });
+      const invalid = { kind: "refused", failure: { code: "MALFORMED" } };
+      expect(await set(name, { tasksMax: 1 })).toMatchObject(invalid);
+      expect(await status(name)).toMatchObject(invalid);
     }
   });
+});
 
-  test("caps the host will not set are refused with the host's reason", async () => {
-    const { set, groups } = world();
+describe("host group refusals", () => {
+  test("the backend's reason reaches both verbs and a failed write leaves no caps", async () => {
+    const { set, groups, status } = world();
     groups.refuse("Failed to connect to bus");
     expect(await set("space", { tasksMax: 1 })).toEqual({
       kind: "refused",
       failure: { code: "BACKEND_DENIED", reason: "Failed to connect to bus" },
     });
+    groups.refuse("memory.current cannot be read");
+    expect(await status("space")).toEqual({
+      kind: "refused",
+      failure: { code: "BACKEND_DENIED", reason: "memory.current cannot be read" },
+    });
+    groups.refuse(undefined);
+    expect(await status("space")).toMatchObject({ result: { caps: NO_CAPS } });
   });
 });
 
 describe("groupStatus", () => {
-  test("a group no seat ever ran in reads inactive, using nothing, with the caps set on it and no seats", async () => {
-    const { set, status } = world();
+  test("a never-used group is inactive; the last seat leaving keeps it active, empty and capped", async () => {
+    const { set, status, groups } = world();
     await set("idle", { memoryHigh: "1G" });
     expect(await status("idle")).toEqual({
       kind: "reply",
@@ -224,6 +245,11 @@ describe("groupStatus", () => {
         caps: { ...NO_CAPS, memoryHigh: GIBIBYTE },
         seats: [],
       },
+    });
+    groups.place("seatd-spawn-leaving-0000000d.scope", groupNamed("idle"));
+    groups.end("seatd-spawn-leaving-0000000d.scope");
+    expect(await status("idle")).toMatchObject({
+      result: { isActive: true, seats: [], caps: { ...NO_CAPS, memoryHigh: GIBIBYTE } },
     });
   });
 
@@ -243,23 +269,6 @@ describe("groupStatus", () => {
     });
     expect(await status("space-programs")).toMatchObject({
       result: { seats: [{ seat: "eli", group: "space-programs", scope: "seatd-spawn-eli-0000000a.scope" }] },
-    });
-  });
-
-  test("a group whose seats have all ended keeps running, with no seats", async () => {
-    const { groups, status } = world();
-    groups.place("seatd-spawn-leaving-0000000d.scope", groupNamed("emptied"));
-    groups.end("seatd-spawn-leaving-0000000d.scope");
-    expect(await status("emptied")).toMatchObject({ result: { isActive: true, seats: [] } });
-  });
-
-  test("a name that is not a group's is malformed, and a group that cannot be read is refused with the reason", async () => {
-    const { groups, status } = world();
-    expect(await status("a--b")).toMatchObject({ kind: "refused", failure: { code: "MALFORMED" } });
-    groups.refuse("memory.current cannot be read");
-    expect(await status("space")).toEqual({
-      kind: "refused",
-      failure: { code: "BACKEND_DENIED", reason: "memory.current cannot be read" },
     });
   });
 });

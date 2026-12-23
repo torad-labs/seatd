@@ -11,28 +11,24 @@ const PAYLOAD = btoa("evil");
 const CUT_WIDTH = 16;
 
 describe("paint", () => {
-  test("draws each tone in its color where color is on, and no escape where it is off", () => {
+  test("keeps tones through clipping, escaping hostile text in both color and plain output", () => {
     const line = [
-      "state ",
+      "label  ",
+      toned("accent", "a-very-long-value"),
+      " ",
+      toned("name", `x${ESC}]52;c;${PAYLOAD}${BEL}y`),
+      " state ",
       toned("good", "running"),
       " ",
       toned("bad", "dead"),
       " ",
       toned("warn", "waiting"),
     ];
+    const escaped = `x\\u001b]52;c;${PAYLOAD}\\u0007y`;
     expect(paint(line, COLOR)).toBe(
-      `state ${ESC}[32mrunning${ESC}[0m ${ESC}[31mdead${ESC}[0m ${ESC}[33mwaiting${ESC}[0m`,
+      `label  ${ESC}[36ma-very-long-value${ESC}[0m ${ESC}[1m${escaped}${ESC}[0m state ${ESC}[32mrunning${ESC}[0m ${ESC}[31mdead${ESC}[0m ${ESC}[33mwaiting${ESC}[0m`,
     );
-    expect(paint(line, PLAIN)).toBe("state running dead waiting");
-  });
-
-  test("escapes what a seat wrote inside a colored piece, so only the paint's own color reaches the terminal", () => {
-    const painted = paint([toned("name", `x${ESC}]52;c;${PAYLOAD}${BEL}y`)], COLOR);
-    expect(painted).toBe(`${ESC}[1mx\\u001b]52;c;${PAYLOAD}\\u0007y${ESC}[0m`);
-  });
-
-  test("cuts a line wider than the look with the ellipsis, keeping the tone of the piece it cuts", () => {
-    const line = ["label  ", toned("accent", "a-very-long-value-that-does-not-fit")];
+    expect(paint(line, PLAIN)).toBe(`label  a-very-long-value ${escaped} state running dead waiting`);
     expect(paint(line, { ...COLOR, width: CUT_WIDTH })).toBe(`label  ${ESC}[36ma-very-l…${ESC}[0m`);
     expect(paint(line, { ...PLAIN, isAscii: true, width: CUT_WIDTH })).toBe("label  a-very...");
   });

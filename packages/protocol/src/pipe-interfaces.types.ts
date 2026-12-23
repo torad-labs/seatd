@@ -104,7 +104,7 @@ interface CorePayloads {
   };
   taskStarted: {
     task: string;
-    kind: "background" | "subagent" | "workflow";
+    kind: "foreground" | "background" | "subagent" | "workflow";
     parent: string;
     owner: string;
     title?: string;
@@ -123,6 +123,8 @@ interface CorePayloads {
     model?: string;
     /** The most there can be, such as the size of the model's context. */
     limit?: number;
+    /** Model capacity, even when this measurement says nothing of how much context is filled. */
+    contextWindow?: number;
     /** Tokens by kind. A quantity may count more than these. */
     parts?: TokenParts;
   };

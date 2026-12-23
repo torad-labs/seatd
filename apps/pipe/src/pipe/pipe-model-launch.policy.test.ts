@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
-import { withLauncherFlags } from "./pipe-model-launch.policy.ts";
+import { nativeAdapterOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
 
 /*
  * Where a launcher puts what it says to an ACP translator (`acp/acp-launcher-identity.policy.ts`): among the
@@ -112,4 +112,11 @@ test("a launcher that succeeds nothing says only who it is", () => {
       launcher: LAUNCHER,
     }),
   ).toEqual([SELF.path, "--acp", "--acp-launcher=4141.9000001", STAND_IN]);
+});
+
+test("the Codex wire is selected by a translator mode, not by an argument of the program", () => {
+  expect(nativeAdapterOf([SELF.path, "--codex", STAND_IN], SELF, SWITCHES)).toBe("codex");
+  expect(nativeAdapterOf([MULTICALL.path, "pipe", "--codex", STAND_IN], MULTICALL, [])).toBe("codex");
+  expect(nativeAdapterOf(["/bin/echo", "--codex"], SELF, SWITCHES)).toBe("claude-stream");
+  expect(nativeAdapterOf([SELF.path, "--acp", STAND_IN, "--codex"], SELF, SWITCHES)).toBe("claude-stream");
 });

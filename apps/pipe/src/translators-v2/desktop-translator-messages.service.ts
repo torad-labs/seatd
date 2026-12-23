@@ -1,3 +1,10 @@
+import type { AdapterCatalog, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { INPUT_FLAGS, inputBlocksOf } from "../acp/acp-record-actions.policy.ts";
+import { desktopTextOf } from "./desktop-translator.policy.ts";
+import { wireObject } from "./translator-wire.policy.ts";
+
 /*
  * The messages Desktop is owed an answer to. A message is here from the moment Desktop sends it until it is answered,
  * and one that is not here is not answered again, whatever the program still says of it. It is answered by the result
@@ -30,6 +37,20 @@ interface OwedMessage extends DesktopMessage {
 
 class DesktopMessages {
   readonly #owed = new Map<string, OwedMessage>();
+
+  /** The action id for a new message. An anonymous one has no lifecycle to tell Desktop about. */
+  admit(line: string, record: Fields, fallback: string): string | undefined {
+    let uuid = fallback;
+    let isDesktops = false;
+    if (isName(record.uuid)) {
+      ({ uuid } = record);
+      isDesktops = record.seatdInbox !== true;
+    }
+    if (this.send({ uuid, line, isDesktops })) {
+      return uuid;
+    }
+    return undefined;
+  }
 
   /** Whether it is a new one: a message sent again while the first is on its way is the same message. */
   send(message: DesktopMessage): boolean {
@@ -128,5 +149,22 @@ class DesktopMessages {
   }
 }
 
+/** Only a program that takes blocks is given attachments. The original line stays here for the echo. */
+function inputOf(record: Fields, catalog: AdapterCatalog | undefined): Fields {
+  let content: unknown;
+  if (isObject(record.message)) {
+    ({ content } = record.message);
+  }
+  let payload: Fields = { text: desktopTextOf(content) };
+  if (catalog?.actions.input?.properties?.blocks?.type === "array") {
+    payload = {
+      ...payload,
+      ...wireObject(INPUT_FLAGS.map((key) => [key, record[key]] as const)),
+      ...(Array.isArray(content) && { blocks: inputBlocksOf(content) }),
+    };
+  }
+  return payload;
+}
+
 export type { DesktopMessage, OwedMessage };
-export { DesktopMessages };
+export { DesktopMessages, inputOf };

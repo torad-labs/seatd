@@ -7,6 +7,7 @@ import {
 } from "@seatd/holder-protocol/holder-encoders";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
 import { HOLDER_PROTOCOL_VERSION, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import type { MemoryLogLine } from "#kernel/logger.memory.ts";
 import {
   controller,
   type HolderWorld,
@@ -31,6 +32,12 @@ const THIRD_REQUEST = 3;
 const THIRD_TERMINAL_ID = 3;
 const EXITED_ZERO = { code: 0, signal: undefined };
 const textDecoder = new TextDecoder();
+
+function floodWarnings(world: HolderWorld): MemoryLogLine[] {
+  return world.logger
+    .lines()
+    .filter((line) => line.message === "a flooding terminal had unread output dropped");
+}
 
 function liveDataOf(messages: readonly HolderMessage[], id: number): string {
   return messages
@@ -136,9 +143,7 @@ describe("per-terminal flood isolation", () => {
     healthy.emit("healthy-after");
 
     expect(stalled.isDestroyed).toBe(false);
-    const warnings = world.logger
-      .lines()
-      .filter((line): boolean => line.message === "a flooding terminal had unread output dropped");
+    const warnings = floodWarnings(world);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.fields).toMatchObject({ terminalId: 1 });
     expect(Number(warnings[0]?.fields?.droppedBytes)).toBeGreaterThan(0);
@@ -203,96 +208,86 @@ describe("fair round-robin and control-frame priority under backpressure", () =>
   });
 });
 
-describe("cleanup on terminal exit and controller disconnect", () => {
-  test("drops a flooding terminal's pending queue on exit and delivers exited cleanly with no trailing data", async () => {
-    const world = holderWorld({
-      maxTerminalUnsentBytes: SMALL_TERMINAL_CAP_BYTES,
-      roundRobinQuantumBytes: SMALL_QUANTUM_BYTES,
-    });
-    const setup = controller(world);
-    const flooding = await spawnThrough(world, setup, { request: 1 });
-    const stalled = connectPeer(world.server, 0);
-    stalled.say(
-      encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [OUTPUT_GAP_CAPABILITY] }),
-    );
-
-    for (let index = 0; index < FLOOD_CHUNK_COUNT; index += 1) {
-      flooding.emit(floodPayload(index));
-    }
-    flooding.exit(EXITED_ZERO);
-    flooding.endOutput();
-    await nextTurn();
-
-    stalled.makeRoom(UNLIMITED_ROOM);
-    const frames = stalled.messages();
-    const after = frames.findIndex((frame) => frame.kind === "heldEnd") + 1;
-    expect(frames.slice(after)).toEqual([
-      { kind: "outputGap", id: 1 },
-      { kind: "exited", id: 1, code: 0, signal: undefined },
-    ]);
+test("drops a flooding terminal's pending queue on exit and delivers exited cleanly with no trailing data", async () => {
+  const world = holderWorld({
+    maxTerminalUnsentBytes: SMALL_TERMINAL_CAP_BYTES,
+    roundRobinQuantumBytes: SMALL_QUANTUM_BYTES,
   });
+  const setup = controller(world);
+  const flooding = await spawnThrough(world, setup, { request: 1 });
+  const stalled = connectPeer(world.server, 0);
+  stalled.say(
+    encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [OUTPUT_GAP_CAPABILITY] }),
+  );
 
-  test("settles flushed() immediately when a backpressured controller disconnects", async () => {
-    const world = holderWorld({
-      maxTerminalUnsentBytes: SMALL_TERMINAL_CAP_BYTES,
-      roundRobinQuantumBytes: SMALL_QUANTUM_BYTES,
-    });
-    const setup = controller(world);
-    const flooding = await spawnThrough(world, setup, { request: 1 });
-    const stalled = connectPeer(world.server, 0);
-    stalled.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
-    for (let index = 0; index < FLOOD_CHUNK_COUNT; index += 1) {
-      flooding.emit(floodPayload(index));
-    }
-    const flushed = world.server.flushed();
-    stalled.close();
-    await flushed;
-    expect(stalled.isDestroyed).toBe(false);
-  });
+  for (let index = 0; index < FLOOD_CHUNK_COUNT; index += 1) {
+    flooding.emit(floodPayload(index));
+  }
+  flooding.exit(EXITED_ZERO);
+  flooding.endOutput();
+  await nextTurn();
+
+  stalled.makeRoom(UNLIMITED_ROOM);
+  const frames = stalled.messages();
+  const after = frames.findIndex((frame) => frame.kind === "heldEnd") + 1;
+  expect(frames.slice(after)).toEqual([
+    { kind: "outputGap", id: 1 },
+    { kind: "exited", id: 1, code: 0, signal: undefined },
+  ]);
 });
 
-describe("a healthy terminal that exits under backpressure", () => {
-  test("a retained 80 KiB tail is not discarded at the old 64 KiB threshold", async () => {
-    const world = holderWorld();
-    const setup = controller(world);
-    const term = await spawnThrough(world, setup);
-    const other = await spawnThrough(world, setup, { request: SECOND_REQUEST });
-    const { peer, handoverCount } = connectBackpressuredAfterHandover(world);
-    const chunkBytes = 16_384;
-    const chunks = ["a", "b", "c", "d", "e"].map((value) => value.repeat(chunkBytes));
-    for (const chunk of chunks) {
-      term.emit(chunk);
-    }
-    other.emit("interactive");
-    term.exit(EXITED_ZERO);
-    term.endOutput();
-    await nextTurn();
-    peer.makeRoom(UNLIMITED_ROOM);
-    const tail = peer.messages().slice(handoverCount);
-    expect(liveDataOf(tail, 1) === chunks.join("")).toBe(true);
-    const ping = tail.findIndex((frame) => frame.kind === "data" && frame.id === 2);
-    expect(ping).toBeGreaterThan(0);
-    expect(ping).toBeLessThan(chunks.length);
-    expect(tail.at(-1)?.kind).toBe("exited");
-  });
-  test("a healthy terminal's last output, still unsent under backpressure when it exits, goes ahead of exited", async () => {
-    const world = holderWorld({
-      maxTerminalUnsentBytes: SMALL_TERMINAL_CAP_BYTES,
-      roundRobinQuantumBytes: SMALL_QUANTUM_BYTES,
-    });
-    const setup = controller(world);
-    const healthy = await spawnThrough(world, setup, { request: 1 });
-    const { peer: stalled, handoverCount } = connectBackpressuredAfterHandover(world);
+test("a retained 80 KiB tail is not discarded at the old 64 KiB threshold", async () => {
+  const world = holderWorld();
+  const setup = controller(world);
+  const term = await spawnThrough(world, setup);
+  const other = await spawnThrough(world, setup, { request: SECOND_REQUEST });
+  const { peer, handoverCount } = connectBackpressuredAfterHandover(world);
+  const chunkBytes = 16_384;
+  const chunks = ["a", "b", "c", "d", "e"].map((value) => value.repeat(chunkBytes));
+  for (const chunk of chunks) {
+    term.emit(chunk);
+  }
+  other.emit("interactive");
+  term.exit(EXITED_ZERO);
+  term.endOutput();
+  await nextTurn();
+  peer.makeRoom(UNLIMITED_ROOM);
+  const tail = peer.messages().slice(handoverCount);
+  expect(liveDataOf(tail, 1) === chunks.join("")).toBe(true);
+  const ping = tail.findIndex((frame) => frame.kind === "data" && frame.id === 2);
+  expect(ping).toBeGreaterThan(0);
+  expect(ping).toBeLessThan(chunks.length);
+  expect(tail.at(-1)?.kind).toBe("exited");
+});
 
-    healthy.emit("last ");
-    healthy.emit("words");
-    healthy.exit(EXITED_ZERO);
-    healthy.endOutput();
-    await nextTurn();
-
-    stalled.makeRoom(UNLIMITED_ROOM);
-    const delivered = stalled.messages().slice(handoverCount);
-    expect(liveDataOf(delivered, 1)).toBe("last words");
-    expect(delivered.at(-1)).toEqual({ kind: "exited", id: 1, code: 0, signal: undefined });
+test("concurrent exits drop only the flooding terminal's tail and deliver healthy bytes before exited", async () => {
+  const world = holderWorld({
+    maxTerminalUnsentBytes: SMALL_TERMINAL_CAP_BYTES,
+    roundRobinQuantumBytes: SMALL_QUANTUM_BYTES,
   });
+  const setup = controller(world);
+  const flooding = await spawnThrough(world, setup, { request: 1 });
+  const healthy = await spawnThrough(world, setup, { request: SECOND_REQUEST });
+  const { peer: stalled, handoverCount } = connectBackpressuredAfterHandover(world);
+
+  healthy.emit("last ");
+  for (let index = 0; index < FLOOD_CHUNK_COUNT; index += 1) {
+    flooding.emit(floodPayload(index));
+  }
+  healthy.emit("words");
+  flooding.exit(EXITED_ZERO);
+  flooding.endOutput();
+  healthy.exit(EXITED_ZERO);
+  healthy.endOutput();
+  await nextTurn();
+
+  stalled.makeRoom(UNLIMITED_ROOM);
+  const delivered = stalled.messages().slice(handoverCount);
+  expect(liveDataOf(delivered, 1)).toBe("");
+  expect(liveDataOf(delivered, 2)).toBe("last words");
+  expect(delivered.filter((message) => message.kind === "exited")).toEqual([
+    { kind: "exited", id: 1, ...EXITED_ZERO },
+    { kind: "exited", id: 2, ...EXITED_ZERO },
+  ]);
+  expect(delivered.at(-1)).toEqual({ kind: "exited", id: 2, ...EXITED_ZERO });
 });

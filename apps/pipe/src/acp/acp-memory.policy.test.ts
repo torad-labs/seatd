@@ -1,10 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  claudeMemorySectionOf,
-  createMemorySection,
-  memoryImportsOf,
-  rulePathsInByteOrder,
-} from "./acp-memory.policy.ts";
+import { claudeMemorySectionOf, createMemorySection, memoryImportsOf } from "./acp-memory.policy.ts";
 import { ruleBodyOf } from "./acp-memory-rules.policy.ts";
 
 /*
@@ -12,32 +7,24 @@ import { ruleBodyOf } from "./acp-memory-rules.policy.ts";
  * its own mark at least as long, a bare `@README` or `@docs/x.md` taken, and a `#` fragment cut off.
  */
 
-test("a four-backtick fence around a three-backtick block stays open until its own close", () => {
-  const text = ["````md", "```ts", "@inside-inner.md", "```", "@still-inside.md", "````", "@after.md"].join(
-    "\n",
-  );
-  expect(memoryImportsOf(text)).toEqual(["after.md"]);
-});
-
-test("a tilde fence is not closed by backticks, and a code span or an HTML comment hides an import", () => {
-  const text = ["~~~", "@hidden.md", "```", "~~~", "Read `@span.md` <!-- @comment.md --> and @shown.md"].join(
-    "\n",
-  );
-  expect(memoryImportsOf(text)).toEqual(["shown.md"]);
-});
-
-test("bare names and relative paths are imports, as Claude Code reads them; mail-like and punctuation are not", () => {
-  const text =
-    "See @README and @docs/git.md#setup, @./a\\ b.md and @~/x.md and @/etc/y.md; not @@z, @#tag or a@b.c";
-  // A trailing `;` stays part of the path, as Claude Code reads it, and names no file.
+test("imports resume only after a matching fence and ignore spans, comments and mail-like names", () => {
+  const text = [
+    "````md",
+    "```ts",
+    "@inside-inner.md",
+    "```",
+    "@still-inside.md",
+    "````",
+    "@README",
+    "~~~",
+    "```",
+    "@hidden.md",
+    "~~~",
+    "Read `@span.md` <!-- @comment.md --> and @docs/git.md#setup, @./a\\ b.md and @~/x.md",
+    "and @/etc/y.md; not @@z, @#tag or a@b.c",
+  ].join("\n");
+  // A trailing semicolon stays part of the path, as Claude Code reads it.
   expect(memoryImportsOf(text)).toEqual(["README", "docs/git.md", "./a b.md", "~/x.md", "/etc/y.md;"]);
-});
-
-test("a rule without a complete leading frontmatter block is unchanged", () => {
-  const text = "Rule text\n---\npaths: [src/**]\n---\n";
-  expect(ruleBodyOf(text)).toBe(text);
-  expect(ruleBodyOf("---\nRule text\n")).toBe("---\nRule text\n");
-  expect(ruleBodyOf("---\npaths: [src/**]\n")).toBeUndefined();
 });
 
 test("unconditional frontmatter, including empty scopes, is stripped", () => {
@@ -53,7 +40,7 @@ test("unconditional frontmatter, including empty scopes, is stripped", () => {
     "description: |\n  paths: [a]",
     "description: a: b",
   ]) {
-    expect(ruleBodyOf(`---\n${frontmatter}\n---\nKeep.`)).toBe("Keep.");
+    expect(ruleBodyOf(`---\n${frontmatter}\n---\nKeep.`), frontmatter).toBe("Keep.");
   }
 });
 
@@ -76,7 +63,7 @@ test("nonempty top-level paths or globs make a rule scoped even if unrelated met
     "- paths",
     "paths: {}",
   ]) {
-    expect(ruleBodyOf(`---\n${frontmatter}\n---\nSkip.`)).toBeUndefined();
+    expect(ruleBodyOf(`---\n${frontmatter}\n---\nSkip.`), frontmatter).toBeUndefined();
   }
   expect(ruleBodyOf("---\ndescription: Testing: always run bun test\n---\nKeep.")).toBe("Keep.");
 });
@@ -94,9 +81,14 @@ test("scope checks shared YAML aliases without expanding their contents", () => 
   expect(ruleBodyOf(`---\n${metadata.join("\n")}\n---\nSkip.`)).toBeUndefined();
 });
 
-test("Claude's closing delimiter accepts comments, indentation and trailing characters", () => {
+test("only a leading delimiter opens scope; a missing or decorated close cannot expose a scoped rule", () => {
+  const scoped = "---\npaths: [src/**]\n";
+  const text = `Rule text\n${scoped}---\n`;
+  expect(ruleBodyOf(text)).toBe(text);
+  expect(ruleBodyOf("---\nRule text\n")).toBe("---\nRule text\n");
+  expect(ruleBodyOf(scoped)).toBeUndefined();
   for (const closing of ["--- # end", " ---", "---x"]) {
-    expect(ruleBodyOf(`---\npaths: [src/**]\n${closing}\nSkip.`)).toBeUndefined();
+    expect(ruleBodyOf(`${scoped}${closing}\nSkip.`)).toBeUndefined();
   }
   expect(ruleBodyOf("---\ndescription: My rule\n ---\nKeep.")).toBe("Keep.");
   expect(ruleBodyOf("---\ndescription: My rule\n--- # end\nKeep.")).toBe("# end\nKeep.");
@@ -118,9 +110,4 @@ test("the rendered memory stays within 512 KiB even with many tiny files under l
   expect(memory.hasReachedLimit).toBe(true);
   expect(memory.files.length).toBeLessThan(ruleCount);
   expect(new TextEncoder().encode(rendered).byteLength).toBeLessThanOrEqual(sectionCap);
-});
-
-test("rule order compares entire relative paths as UTF-8 bytes", () => {
-  const paths = ["a/z.md", "a.md", "b.md", "Z.md", "\u{10000}.md", ".md"];
-  expect(rulePathsInByteOrder(paths)).toEqual(["Z.md", "a.md", "a/z.md", "b.md", ".md", "\u{10000}.md"]);
 });

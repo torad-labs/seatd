@@ -11,9 +11,6 @@ import { LOGGING_TOOLS, runHook, SEAT_SOURCE } from "./_pre-commit-rig.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-/** A commit's name as a submodule's entry holds it, which no object here need match. */
-const SUBMODULE_COMMIT = "1111111111111111111111111111111111111111";
-
 /** The symbolic link a test commits, then stages again as a file. */
 const LINK = "apps/seat/link.ts";
 
@@ -38,14 +35,25 @@ describe("the pre-commit hook, on a staged change of type", () => {
   });
 });
 
-describe("the pre-commit hook, on a staged symbolic link", () => {
-  test("leaves out a staged link, whose object is the path it points to, even a link to a folder", async () => {
+describe("the pre-commit hook, on entries with no source of their own", () => {
+  test("checks only regular files beside staged file and folder links, a retargeted link and a dirty submodule", async () => {
     const folderLink = "apps/seat/scripts";
+    const moved = "apps/seat/moved.ts";
     const hook = await runHook(LOGGING_TOOLS, {
       afterStaging: async (tree: string) => {
         await setUp(["ln", "-s", "seat.ts", `${tree}${LINK}`], { cwd: tree });
         await setUp(["ln", "-s", "../../scripts", `${tree}${folderLink}`], { cwd: tree });
-        await setUpGit(tree, "add", "--", LINK, folderLink);
+        await setUp(["ln", "-s", "seat.ts", `${tree}${moved}`], { cwd: tree });
+        await setUpGit(tree, "add", "--", LINK, folderLink, moved);
+        // The staged target, not the new destination on disk, is what this commit holds.
+        await setUp(["ln", "-sf", "elsewhere.ts", `${tree}${moved}`], { cwd: tree });
+        const submodule = "apps/vendor/lib";
+        await setUpGit(tree, "init", "-q", submodule);
+        await Bun.write(`${tree}${submodule}/vendored.ts`, "export const vendored = 1;\n");
+        await setUpGit(`${tree}${submodule}`, "add", "--", "vendored.ts");
+        await setUpGit(`${tree}${submodule}`, "commit", "-q", "-m", "vendored");
+        await setUpGit(tree, "add", "--", submodule);
+        await Bun.write(`${tree}${submodule}/vendored.ts`, "export const vendored = 2;\n");
       },
     });
 
@@ -67,66 +75,6 @@ describe("the pre-commit hook, on a staged symbolic link", () => {
 
     expect(hook.exit).toBe(0);
     expect(hook.calls).toEqual([]);
-  });
-});
-
-describe("the pre-commit hook, on a staged submodule, and a link that changed on disk", () => {
-  test("leaves out a staged submodule, a folder on disk whose files the commit does not hold", async () => {
-    const submodule = "apps/vendor/lib";
-    const hook = await runHook(LOGGING_TOOLS, {
-      afterStaging: async (tree: string) => {
-        await setUp(["mkdir", "-p", `${tree}${submodule}`], { cwd: tree });
-        await setUpGit(
-          tree,
-          "update-index",
-          "--add",
-          "--cacheinfo",
-          `160000,${SUBMODULE_COMMIT},${submodule}`,
-        );
-      },
-    });
-
-    expect(hook.exit).toBe(0);
-    expect(hook.calls).toEqual([
-      `biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true ${SEAT_SOURCE}`,
-      `ast-grep scan ${SEAT_SOURCE}`,
-    ]);
-  });
-
-  test("commits a staged submodule whose own files changed on disk, which the commit does not hold", async () => {
-    const submodule = "apps/vendor/lib";
-    const hook = await runHook(LOGGING_TOOLS, {
-      afterStaging: async (tree: string) => {
-        await setUpGit(tree, "init", "-q", submodule);
-        await Bun.write(`${tree}${submodule}/vendored.ts`, "export const vendored = 1;\n");
-        await setUpGit(`${tree}${submodule}`, "add", "--", "vendored.ts");
-        await setUpGit(`${tree}${submodule}`, "commit", "-q", "-m", "vendored");
-        await setUpGit(tree, "add", "--", submodule);
-        await Bun.write(`${tree}${submodule}/vendored.ts`, "export const vendored = 2;\n");
-      },
-    });
-
-    expect(hook.exit).toBe(0);
-    expect(hook.calls).toEqual([
-      `biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true ${SEAT_SOURCE}`,
-      `ast-grep scan ${SEAT_SOURCE}`,
-    ]);
-  });
-
-  test("commits a staged link that points elsewhere on disk, since the tools read neither", async () => {
-    const hook = await runHook(LOGGING_TOOLS, {
-      afterStaging: async (tree: string) => {
-        await setUp(["ln", "-s", "seat.ts", `${tree}${LINK}`], { cwd: tree });
-        await setUpGit(tree, "add", "--", LINK);
-        await setUp(["ln", "-sf", "elsewhere.ts", `${tree}${LINK}`], { cwd: tree });
-      },
-    });
-
-    expect(hook.exit).toBe(0);
-    expect(hook.calls).toEqual([
-      `biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true ${SEAT_SOURCE}`,
-      `ast-grep scan ${SEAT_SOURCE}`,
-    ]);
   });
 });
 

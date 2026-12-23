@@ -17,65 +17,33 @@ import { storedAnswerOf } from "./turn-inbox-answers.service.ts";
 import { defineOverTests } from "./turn-inbox-over.repository.contract.ts";
 
 function defineInsertTests(create: CreateTurnInboxRepository): void {
-  test("lists unfinished rows across seats in admission order", () => {
-    const repository = create();
-    const first = messageFor("d-one", { seat: OTHER_SEAT, admittedAt: LATER });
-    const finished = messageFor("d-two");
-    const third = messageFor("d-three");
-    repository.insert(first);
-    repository.insert(finished);
-    repository.insert(third);
-    repository.update(endedWith(finished, { answer: { id: finished.id, receipt: "settled" } }));
-
-    expect(idsOf(repository.listOpen())).toEqual(["d-one", "d-three"]);
-    expect(idsOf(repository.openOf(SEAT))).toEqual(["d-three"]);
-  });
-
-  test("an inserted message is found by its seat and id, by its message id, and among the seat's open messages", () => {
-    const repository = create();
-    const message = messageFor("m-1");
-    repository.insert(message);
-    expect(repository.find(SEAT, message.id)).toEqual(message);
-    expect(repository.findByMessageId("m-1")).toEqual(message);
-    expect(repository.openOf(SEAT)).toEqual([message]);
-  });
-
-  test("a second message under an id the seat already holds is refused, and the first stays", () => {
+  test("seat-local ids and global message ids remain independent after conflicts", () => {
     const repository = create();
     const first = messageFor("m-1", { id: "same" });
-    repository.insert(first);
-    expect(() => repository.insert({ ...messageFor("m-2", { id: "same" }), text: "other words" })).toThrow();
-    expect(repository.find(SEAT, "same")).toEqual(first);
-    expect(repository.findByMessageId("m-2")).toBeUndefined();
-  });
-
-  test("the same id on another seat is another message", () => {
-    const repository = create();
-    repository.insert(messageFor("m-1", { id: "same" }));
-    repository.insert(messageFor("m-2", { id: "same", seat: OTHER_SEAT }));
-    expect(repository.find(SEAT, "same")?.messageId).toBe("m-1");
-    expect(repository.find(OTHER_SEAT, "same")?.messageId).toBe("m-2");
-  });
-
-  test("a message id already stored is refused, on any seat", () => {
-    const repository = create();
-    repository.insert(messageFor("m-1"));
-    expect(() => repository.insert(messageFor("m-1", { seat: OTHER_SEAT, id: "another" }))).toThrow();
-    expect(repository.find(OTHER_SEAT, "another")).toBeUndefined();
-  });
-
-  test("a message nobody stored is found nowhere", () => {
-    const repository = create();
-    expect(repository.find(SEAT, "nope")).toBeUndefined();
-    expect(repository.findByMessageId("nope")).toBeUndefined();
+    const other = messageFor("m-2", { id: "same", seat: OTHER_SEAT });
+    expect(repository.find(SEAT, "same")).toBeUndefined();
+    expect(repository.findByMessageId("m-1")).toBeUndefined();
     expect(repository.openOf(SEAT)).toEqual([]);
+    repository.insert(first);
+    expect(() => repository.insert({ ...other, seat: SEAT, text: "other words" })).toThrow();
+    expect(repository.findByMessageId("m-2")).toBeUndefined();
+    expect(() => repository.insert({ ...other, messageId: "m-1" })).toThrow();
+    expect(repository.find(OTHER_SEAT, "same")).toBeUndefined();
+    repository.insert(other);
+    expect(repository.find(SEAT, "same")).toEqual(first);
+    expect(repository.find(OTHER_SEAT, "same")).toEqual(other);
+    expect(repository.findByMessageId("m-1")).toEqual(first);
+    expect(repository.openOf(SEAT)).toEqual([first]);
+    expect(repository.openOf(OTHER_SEAT)).toEqual([other]);
   });
 }
 
 function defineUpdateTests(create: CreateTurnInboxRepository): void {
-  test("an update rewrites the stage, the answers, the seam and the time, each as it was handed", () => {
+  test("only admitted messages advance; stage, answers and seam change without rewriting identity or admission", () => {
     const repository = create();
     const message = messageFor("m-1");
+    expect(() => repository.update(message)).toThrow();
+    expect(repository.findByMessageId(message.messageId)).toBeUndefined();
     repository.insert(message);
     const typing: StoredTurnMessage = {
       ...message,
@@ -93,7 +61,17 @@ function defineUpdateTests(create: CreateTurnInboxRepository): void {
       seam: { ...TERMINAL_WAITING, nowOrder: 2, isInterrupted: true, attempts: 1, typingAt: 1500 },
       updatedAt: 1500,
     };
-    repository.update(typing);
+    repository.update({
+      ...typing,
+      seat: OTHER_SEAT,
+      id: "replacement",
+      origin: "verb",
+      sender: "host",
+      textHash: "another-hash",
+      run: RUN + 1,
+      admittedAt: LATER,
+    });
+    expect(repository.find(OTHER_SEAT, "replacement")).toBeUndefined();
     expect(repository.find(SEAT, message.id)).toEqual(typing);
 
     const entered: StoredTurnMessage = {
@@ -144,55 +122,28 @@ function definePipeFactsTests(create: CreateTurnInboxRepository): void {
   });
 }
 
-function defineFixedFieldTests(create: CreateTurnInboxRepository): void {
-  test("an update leaves what the insert fixed: the seat, the id, the origin, the sender, the hash, the run and the admission", () => {
-    const repository = create();
-    const message = messageFor("m-1");
-    repository.insert(message);
-    repository.update({
-      ...message,
-      origin: "verb",
-      sender: "host",
-      textHash: "another-hash",
-      run: RUN + 1,
-      admittedAt: LATER,
-      stage: "entering",
-      updatedAt: LATER,
-    });
-    expect(repository.find(SEAT, message.id)).toEqual({ ...message, stage: "entering", updatedAt: LATER });
-  });
-
-  test("updating a message nobody stored throws", () => {
-    const repository = create();
-    expect(() => repository.update(messageFor("ghost"))).toThrow();
-    expect(repository.findByMessageId("ghost")).toBeUndefined();
-  });
-}
-
 function defineOpenTests(create: CreateTurnInboxRepository): void {
   test("a seat's open messages are its own, not over, in the order they came in", () => {
     const repository = create();
     // The admission times and the ids run the other way from the order they came in, so neither orders them.
-    repository.insert(messageFor("m-c", { admittedAt: 3000 }));
+    const first = messageFor("m-c", { admittedAt: 3000 });
+    const done = messageFor("m-done", { admittedAt: 500 });
+    repository.insert(first);
     repository.insert(messageFor("m-a", { admittedAt: 2000 }));
     repository.insert(messageFor("m-other", { seat: OTHER_SEAT }));
     repository.insert(messageFor("m-b", { admittedAt: 1000 }));
-    repository.insert(messageFor("m-done", { admittedAt: 500 }));
-    const done = repository.findByMessageId("m-done");
-    const first = repository.findByMessageId("m-c");
-    if (done === undefined || first === undefined) {
-      throw new Error("the contract's messages were not stored");
-    }
+    repository.insert(done);
     repository.update(endedWith(done, { answer: { id: done.id, receipt: "settled" } }));
     // An update rewrites a message in place: the first one keeps its place in line.
     repository.update({ ...first, stage: "entering", updatedAt: 4000 });
+    expect(idsOf(repository.listOpen())).toEqual(["m-c", "m-a", "m-other", "m-b"]);
     expect(idsOf(repository.openOf(SEAT))).toEqual(["m-c", "m-a", "m-b"]);
     expect(idsOf(repository.openOf(OTHER_SEAT))).toEqual(["m-other"]);
   });
 }
 
 function definePruneTests(create: CreateTurnInboxRepository): void {
-  test("pruning deletes what was over seven days ago or longer, keeps what was over since, and never an open message", () => {
+  test("pruning frees ids at the seven-day boundary but never prunes open messages", () => {
     const repository = create();
     const now = FINAL_AT + TURN_INBOX_KEPT_MS;
     const overSevenDays = messageFor("m-old");
@@ -214,23 +165,14 @@ function definePruneTests(create: CreateTurnInboxRepository): void {
     expect(repository.find(SEAT, overSevenDays.id)).toBeUndefined();
     expect(repository.findByMessageId("m-recent")?.finalAt).toBe(FINAL_AT + 1);
     expect(repository.openOf(SEAT)).toEqual([openLongAgo]);
-
-    // However far the cutoff runs past them, an open message is never pruned.
-    expect(repository.prune(now + TURN_INBOX_KEPT_MS)).toBe(1);
-    expect(repository.openOf(SEAT)).toEqual([openLongAgo]);
-    expect(repository.prune(now + TURN_INBOX_KEPT_MS)).toBe(0);
-  });
-
-  test("once a message is pruned its id is unknown, and a message sent under it is a new message", () => {
-    const repository = create();
-    const message = messageFor("m-1", { id: "reused" });
-    repository.insert(message);
-    repository.update(endedWith(message, { answer: { id: "reused", receipt: "settled" } }));
-    repository.prune(FINAL_AT);
-    const again = messageFor("m-2", { id: "reused", admittedAt: FINAL_AT + TURN_INBOX_KEPT_MS });
+    const again = messageFor("m-retry", { id: overSevenDays.id, admittedAt: now });
     repository.insert(again);
-    expect(repository.find(SEAT, "reused")).toEqual(again);
-    expect(repository.openOf(SEAT)).toEqual([again]);
+    expect(repository.find(SEAT, overSevenDays.id)).toEqual(again);
+    expect(repository.openOf(SEAT)).toEqual([openLongAgo, again]);
+
+    expect(repository.prune(now + TURN_INBOX_KEPT_MS)).toBe(1);
+    expect(repository.openOf(SEAT)).toEqual([openLongAgo, again]);
+    expect(repository.prune(now + TURN_INBOX_KEPT_MS)).toBe(0);
   });
 }
 
@@ -254,7 +196,6 @@ export function runTurnInboxRepositoryContract(name: string, create: CreateTurnI
     defineInsertTests(create);
     defineUpdateTests(create);
     definePipeFactsTests(create);
-    defineFixedFieldTests(create);
     defineAnswerTextTests(create);
     defineOverTests(create);
     defineOpenTests(create);

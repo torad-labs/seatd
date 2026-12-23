@@ -28,14 +28,14 @@ describe("protocol recording file paths", () => {
 });
 
 describe("protocol recording framing", () => {
-  test("reassembles split chunks per direction, stamps metadata, and learns cliSessionId from frames", () => {
+  test("independent streams share the learned session id, including raw CRLF and an unterminated last line", () => {
     let clock: number = START_MS;
     const written: { readonly filePath: string; readonly line: string }[] = [];
     const recorder = createProtocolRecorder({
       recordDir: "/tmp/captures",
       seat: "seatd-dev-claude",
       hostSession: HOST_SESSION,
-      initialCliSessionId: undefined,
+      initialCliSessionId: "resumed-99",
       now: (): number => {
         const current = clock;
         clock += STEP_MS;
@@ -47,73 +47,50 @@ describe("protocol recording framing", () => {
     });
 
     recorder.observe("app->cli", encode('{"type":"control_request","request_id":"req-1",'));
+    recorder.observe("cli->app", encode("not json line\r\n"));
     recorder.observe("cli->app", encode('{"type":"system","subtype":"init","session_id":"cli-sess-42"}\n'));
-    recorder.observe("app->cli", encode('"request":{"subtype":"initialize"}}\n'));
-
+    recorder.observe("app->cli", encode('"request":{"subtype":"initialize"}}'));
     expect(written).toHaveLength(2);
-    expect(written[0]?.filePath).toBe("/tmp/captures/seatd-dev-claude.jsonl");
-    expect(JSON.parse(written[0]?.line ?? "")).toEqual({
-      ts: new Date(START_MS).toISOString(),
-      dir: "cli->app",
-      seat: "seatd-dev-claude",
-      hostSession: HOST_SESSION,
-      cliSessionId: "cli-sess-42",
-      frame: wire([
-        ["type", "system"],
-        ["subtype", "init"],
-        ["session_id", "cli-sess-42"],
-      ]),
-    });
-    expect(JSON.parse(written[1]?.line ?? "")).toEqual({
-      ts: new Date(START_MS + STEP_MS).toISOString(),
-      dir: "app->cli",
-      seat: "seatd-dev-claude",
-      hostSession: HOST_SESSION,
-      cliSessionId: "cli-sess-42",
-      frame: wire([
-        ["type", "control_request"],
-        ["request_id", "req-1"],
-        ["request", { subtype: "initialize" }],
-      ]),
-    });
+    recorder.flush();
+
+    const metadata = { seat: "seatd-dev-claude", hostSession: HOST_SESSION };
+    const learned = { ...metadata, cliSessionId: "cli-sess-42" };
+    expect(new Set(written.map((record) => record.filePath))).toEqual(
+      new Set(["/tmp/captures/seatd-dev-claude.jsonl"]),
+    );
+    expect(written.map((record) => JSON.parse(record.line))).toEqual([
+      {
+        ...metadata,
+        ts: new Date(START_MS).toISOString(),
+        dir: "cli->app",
+        cliSessionId: "resumed-99",
+        raw: "not json line",
+      },
+      {
+        ...learned,
+        ts: new Date(START_MS + STEP_MS).toISOString(),
+        dir: "cli->app",
+        frame: wire([
+          ["type", "system"],
+          ["subtype", "init"],
+          ["session_id", "cli-sess-42"],
+        ]),
+      },
+      {
+        ...learned,
+        ts: new Date(START_MS + STEP_MS * 2).toISOString(),
+        dir: "app->cli",
+        frame: wire([
+          ["type", "control_request"],
+          ["request_id", "req-1"],
+          ["request", { subtype: "initialize" }],
+        ]),
+      },
+    ]);
   });
 });
 
 describe("protocol recording edge cases", () => {
-  test("preserves non-JSON lines as raw strings and flushes unterminated trailing lines on exit", () => {
-    const written: string[] = [];
-    const recorder = createProtocolRecorder({
-      recordDir: "/tmp/captures",
-      seat: "plain-seat",
-      hostSession: undefined,
-      initialCliSessionId: "resumed-99",
-      now: (): number => START_MS,
-      writeLine: (_filePath: string, line: string): void => {
-        written.push(line);
-      },
-    });
-
-    recorder.observe("cli->app", encode("not json line\r\n"));
-    recorder.observe("app->cli", encode('{"type":"user"}'));
-    expect(written).toHaveLength(1);
-    recorder.flush();
-    expect(written).toHaveLength(2);
-    expect(JSON.parse(written[0] ?? "")).toEqual({
-      ts: new Date(START_MS).toISOString(),
-      dir: "cli->app",
-      seat: "plain-seat",
-      cliSessionId: "resumed-99",
-      raw: "not json line",
-    });
-    expect(JSON.parse(written[1] ?? "")).toEqual({
-      ts: new Date(START_MS).toISOString(),
-      dir: "app->cli",
-      seat: "plain-seat",
-      cliSessionId: "resumed-99",
-      frame: { type: "user" },
-    });
-  });
-
   test("never throws into the relay if writing the recording fails", () => {
     const recorder = createProtocolRecorder({
       recordDir: "/readonly",

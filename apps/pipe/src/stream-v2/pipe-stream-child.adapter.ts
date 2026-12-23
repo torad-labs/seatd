@@ -1,5 +1,8 @@
+import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import type { PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream-v2.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { ChildCapture, type ChildSubscriber } from "../pipe/pipe-child-capture.adapter.ts";
+import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import {
   forwardToStderr,
   forwardToStdout,
@@ -11,10 +14,16 @@ import { ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
-import { ChildV2Capture, type StreamV2CaptureRun } from "./pipe-stream-v2-capture.adapter.ts";
+import { recordStreamChild, type StreamV2CaptureRun } from "./pipe-stream-v2-capture.adapter.ts";
+
+interface StreamRun extends Omit<StreamV2CaptureRun, "journal"> {
+  readonly events?: PipeObservation | undefined;
+  readonly pending: Set<ChildCapture>;
+  generation: number;
+}
 
 function forwardDescriptors(
-  capture: ChildV2Capture,
+  capture: ChildCapture,
   isManaged: boolean,
   isRelayed: boolean,
 ): AsyncIterable<Uint8Array> | undefined {
@@ -45,7 +54,7 @@ async function reportStdoutForwardError(): Promise<void> {
 }
 
 function forwardStream(
-  capture: ChildV2Capture,
+  capture: ChildCapture,
   descriptor: PipeStreamV2Descriptor,
   pumping: Promise<void>,
 ): void {
@@ -65,10 +74,13 @@ function forwardStream(
   });
 }
 
-function createGuardedInput(run: StreamV2CaptureRun, rawInput: RelaySink): RelaySink {
+function createGuardedInput(actions: StreamV2ManagedActions | undefined, rawInput: RelaySink): RelaySink {
+  if (actions === undefined) {
+    return rawInput;
+  }
   return {
     write: async (bytes: Uint8Array): Promise<void> => {
-      if (!run.journal.canAdmitInput()) {
+      if (!actions.options.journal.canAdmitInput()) {
         throw new Error("pipe capture is unhealthy; refusing new input admission");
       }
       await rawInput.write(bytes);
@@ -93,28 +105,41 @@ async function endQuietly(input: RelaySink): Promise<void> {
 }
 
 function pumpCallerInput(
-  run: StreamV2CaptureRun,
+  capture: ChildCapture,
   call: { readonly relay: Relay; readonly input: RelaySink; readonly source: AsyncIterable<Uint8Array> },
 ): void {
-  const { generation } = run;
   const { relay, input, source } = call;
   void relay.pump(source).catch(async (error: unknown) => {
     if (error instanceof ProgramEnded) {
       return;
     }
-    run.journal.append(
-      { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail: messageOf(error) },
-      { child: generation, at: run.timer.now() },
-    );
+    capture.incompleteInput(messageOf(error));
     // Nothing more reaches the program, so it is told so rather than left to wait.
     await endQuietly(input);
   });
 }
 
-function startObservedV2Child(
+function subscribersOf(
+  run: StreamRun,
+  actions: StreamV2ManagedActions | undefined,
+  program: { readonly pid: number; readonly command: string; readonly cwd: string },
+): ChildSubscriber[] {
+  const subscribers: ChildSubscriber[] = [];
+  if (run.events !== undefined) {
+    subscribers.push(run.events.observe(run.generation, program.pid));
+  }
+  if (actions !== undefined) {
+    subscribers.push(
+      recordStreamChild({ ...run, journal: actions.options.journal }, run.generation, program),
+    );
+  }
+  return subscribers;
+}
+
+function startStreamChild(
   session: {
-    readonly run: StreamV2CaptureRun;
-    readonly actions: StreamV2ManagedActions;
+    readonly run: StreamRun;
+    readonly actions: StreamV2ManagedActions | undefined;
     readonly isDriven: boolean;
     readonly isManaged: boolean;
     readonly callerInput: (() => AsyncIterable<Uint8Array>) | undefined;
@@ -129,44 +154,44 @@ function startObservedV2Child(
   const proc = Bun.spawn({
     cmd: [...argv],
     cwd: options.cwd,
-    env: { ...options.env, [SEATD_VARIABLE.pipeParentSource.current]: run.journal.identity().source },
+    env: {
+      ...options.env,
+      ...Object.fromEntries([starterBuildEntry(ownBuildIdentity(Bun.version))]),
+      ...(actions !== undefined && { [SEATD_VARIABLE.pipeParentSource.current]: actions.source }),
+    },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
-  const capture = new ChildV2Capture(
-    run,
-    { pid: proc.pid, stdout: proc.stdout, stderr: proc.stderr, command: argv[0] ?? "", cwd: options.cwd },
-    options.isStdoutRelayed === true && !session.isDriven,
-  );
+  run.generation += 1;
   const childGeneration = run.generation;
-  const guardedInput = createGuardedInput(run, sinkOf(proc));
+  const capture = new ChildCapture(
+    run,
+    proc,
+    options.isStdoutRelayed === true && !session.isDriven,
+    subscribersOf(run, actions, { pid: proc.pid, command: argv[0] ?? "", cwd: options.cwd }),
+  );
+  const guardedInput = createGuardedInput(actions, capture.input(sinkOf(proc)));
   // Registered launches bind the relay that also handles swaps. A standalone
   // launch needs the same single boundary-aware writer, without control hooks.
   let standalone: Relay | undefined;
   if (options.isRelayed !== true) {
     standalone = createRelay(guardedInput);
-    actions.bindRelayInsert(standalone.insertManaged);
+    actions?.bindRelayInsert(standalone.insertManaged);
     if (callerInput !== undefined) {
-      pumpCallerInput(run, { relay: standalone, input: guardedInput, source: callerInput() });
+      pumpCallerInput(capture, { relay: standalone, input: guardedInput, source: callerInput() });
     }
   }
   const output = forwardDescriptors(capture, session.isManaged, options.isStdoutRelayed === true);
   const wrapped = childOf(proc, { input: guardedInput, output, signals: run.signals });
   const exited = wrapped.exited.then((result): ChildExit => {
     standalone?.stop();
-    actions.detachChild(childGeneration);
+    actions?.detachChild(childGeneration);
     capture.died(result);
     return result;
   });
   try {
-    actions.attachChild(
-      {
-        generation: childGeneration,
-        signal: wrapped.signal.bind(wrapped),
-      },
-      options.isCandidate,
-    );
+    actions?.attachChild({ generation: childGeneration, signal: wrapped.signal }, options.isCandidate);
   } catch (error) {
     if (session.isManaged) {
       proc.kill("SIGKILL");
@@ -178,9 +203,10 @@ function startObservedV2Child(
   return {
     ...wrapped,
     exited,
-    commitDriver: () => actions.ready(childGeneration),
-    abandonOutput: (): void => capture.incomplete("stdout"),
+    ...(actions !== undefined && { commitDriver: () => actions.commitCandidate(childGeneration) }),
+    ...(options.isStdoutRelayed === true && { abandonOutput: (): void => capture.incomplete("stdout") }),
   };
 }
 
-export { startObservedV2Child };
+export type { StreamRun };
+export { startStreamChild };

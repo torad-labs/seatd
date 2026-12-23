@@ -72,24 +72,14 @@ describe("scripts", () => {
     expect(filesReportedBy(findings, ["no-runtime-load"])).toEqual(["scripts/loader.ts"]);
   });
 
-  test("a script may not import Node's modules", async () => {
-    const violations = await dependencyViolations(
-      {
-        "scripts/runner.ts": 'import { execSync } from "node:child_process";\nexport const run = execSync;\n',
-        "scripts/plain.ts": 'import { file } from "bun";\nexport const read = file;\n',
-      },
-      "scripts",
-    );
-
-    expect(violations).toEqual([["scripts/runner.ts", "node-only-in-host-files"]]);
-  });
-
-  test("the native build reads the host's load through node:os, and no other Node module (macOS plan, milestone 08)", async () => {
+  test("only the native build may use node:os, and other Node imports stay forbidden", async () => {
     const loads = 'import { loadavg } from "node:os";\nexport const load = loadavg;\n';
     const violations = await dependencyViolations(
       {
         "scripts/build-native.ts": `${loads}import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n`,
         "scripts/build.ts": loads,
+        "scripts/runner.ts": 'import { execSync } from "node:child_process";\nexport const run = execSync;\n',
+        "scripts/plain.ts": 'import { file } from "bun";\nexport const read = file;\n',
       },
       "scripts",
     );
@@ -97,6 +87,7 @@ describe("scripts", () => {
     expect(violations).toEqual([
       ["scripts/build-native.ts", "node-os-only-for-the-build-load"],
       ["scripts/build.ts", "node-only-in-host-files"],
+      ["scripts/runner.ts", "node-only-in-host-files"],
     ]);
   });
 });
@@ -140,50 +131,65 @@ describe("the platform seam (macOS plan, milestone 01)", () => {
     ]);
   });
 
-  test("only a composition root, an entry and a test reach a platform's adapters in @seatd/host", async () => {
-    const adapter = "packages/host/src/linux/process-facts.adapter.ts";
-    /** A file `levels` folders below the root that imports the Linux adapter. */
-    const importsAdapter = (levels: number): string =>
-      `import { createLinuxProcessFacts } from "${"../".repeat(levels)}${adapter}";\nexport const facts = createLinuxProcessFacts;\n`;
+  test("only composition reaches host adapters, including shared POSIX code", async () => {
+    const linux = "packages/host/src/linux/process-facts.adapter.ts";
+    const posix = "packages/host/src/posix/socket-settle.ts";
+    const imports = (folder: string, adapter: string): string =>
+      valueImport("read", "../".repeat(folder.split("/").length) + adapter);
+    const widgets = `${SRC}/adapters/widgets`;
+    const root = `${SRC}/composition`;
     const violations = await dependencyViolations(
       {
-        [adapter]: "export const createLinuxProcessFacts = (): number => 1;\n",
-        [`${FEATURE}/widget.service.ts`]: importsAdapter(FEATURE.split("/").length),
-        "apps/feature-daemon/src/adapters/widgets/widget.adapter.ts": importsAdapter(
-          "apps/feature-daemon/src/adapters/widgets".split("/").length,
-        ),
-        "apps/feature-daemon/src/composition/platform.ts": importsAdapter(
-          "apps/feature-daemon/src/composition".split("/").length,
-        ),
+        [linux]: "export const read = (): number => 1;\n",
+        [posix]: "export const read = (): number => 1;\n",
+        [`${FEATURE}/widget.service.ts`]: imports(FEATURE, linux),
+        [`${FEATURE}/settle.service.ts`]: imports(FEATURE, posix),
+        [`${widgets}/widget.adapter.ts`]: imports(widgets, linux),
+        [`${root}/platform.ts`]: imports(root, linux),
+        [`${root}/shared-platform.ts`]: imports(root, posix),
       },
       "apps",
     );
 
-    expect(violations.filter(([, rule]) => rule === "host-adapters-from-composition-only")).toEqual([
-      ["apps/feature-daemon/src/adapters/widgets/widget.adapter.ts", "host-adapters-from-composition-only"],
-      [`${FEATURE}/widget.service.ts`, "host-adapters-from-composition-only"],
+    const boundary = "host-adapters-from-composition-only";
+    expect(violations.filter(([, rule]) => rule === boundary)).toEqual([
+      [`${widgets}/widget.adapter.ts`, boundary],
+      [`${FEATURE}/settle.service.ts`, boundary],
+      [`${FEATURE}/widget.service.ts`, boundary],
     ]);
   });
+});
 
-  test("a contract or memory implementation in @seatd/host does no I/O; a test beside it may", async () => {
+describe("the host service contracts (macOS plan, milestone 05)", () => {
+  test("@seatd/host keeps I/O out of memory implementations and FFI inside platform folders", async () => {
     const reads = 'import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n';
+    const opens = 'import { dlopen } from "bun:ffi";\nexport const open = dlopen;\n';
     const violations = await dependencyViolations(
       {
         "packages/host/src/process-facts.memory.ts": reads,
         "packages/host/src/process-facts.contract.test.ts": reads,
         "packages/host/src/host-platform.ts": "export const plain = 1;\n",
+        "packages/host/src/linux/sd-notify.adapter.ts": opens,
+        "packages/host/src/darwin/libsystem.ts": opens,
+        "packages/host/src/host-service.memory.ts": opens,
       },
       "packages",
     );
 
     expect(violations.filter(([, rule]) => rule === "host-contracts-have-no-io")).toEqual([
+      ["packages/host/src/host-service.memory.ts", "host-contracts-have-no-io"],
       ["packages/host/src/process-facts.memory.ts", "host-contracts-have-no-io"],
+    ]);
+    expect(violations.filter(([, rule]) => rule === "bun-ffi-only-in-native-adapters")).toEqual([
+      ["packages/host/src/host-service.memory.ts", "bun-ffi-only-in-native-adapters"],
     ]);
   });
 });
 
-describe("the process global in the attach app and the client", () => {
-  test("an entry file or an adapter may reach the process; a command, a service or a unit test may not", async () => {
+describe("runtime globals in the CLI, client and daemon", () => {
+  test("only entry points, adapters and composition may use restricted globals", async () => {
+    const stamps = "export const stamp = (): number => Date.now();\n";
+    const reads = "export const level = (): string | undefined => process.env.SEATD_LOG_LEVEL;\n";
     const exits = "export const leave = (): void => process.exit(1);\n";
     const attach = "apps/cli/src";
     const files = {
@@ -197,15 +203,22 @@ describe("the process global in the attach app and the client", () => {
       [`${attach}/main.ts`]: exits,
       [`${attach}/send/main.ts`]: exits,
       [`${attach}/cli/seatd-entry.ts`]: exits,
+      [`${PROBE}/stamp.ts`]: stamps,
+      [`${PROBE}/level.ts`]: reads,
+      [`${SRC}/composition/stamp.ts`]: stamps,
+      [`${SRC}/composition/level.ts`]: reads,
     };
-    const reported = await biomeReports(files, "lint/style/noRestrictedGlobals");
+    const reported = await biomeReports(files);
 
-    expect(reported).toEqual([
+    expect(reported("lint/style/noRestrictedGlobals")).toEqual([
       `${attach}/commands/leave.handler.test.ts`,
       `${attach}/commands/leave.handler.ts`,
       `${attach}/session/leave.service.ts`,
+      `${PROBE}/level.ts`,
+      `${PROBE}/stamp.ts`,
       "packages/client/src/leave.ts",
     ]);
+    expect(reported("lint/style/noProcessEnv")).toEqual([`${PROBE}/level.ts`]);
   });
 });
 
@@ -225,61 +238,6 @@ describe("an extension's place in the layers", () => {
       [`${SRC}/kernel/uses-probe.ts`, "core-to-extension"],
       [`${SRC}/kernel/uses-probe.ts`, "kernel-imports-only-kernel"],
       [`${SRC}/server/uses-probe.ts`, "core-to-extension"],
-    ]);
-  });
-
-  test("an extension is denied the globals a feature is, and the root is not", async () => {
-    const stamps = "export const stamp = (): number => Date.now();\n";
-    const reads = "export const level = (): string | undefined => process.env.SEATD_LOG_LEVEL;\n";
-    const files = {
-      [`${PROBE}/stamp.ts`]: stamps,
-      [`${PROBE}/level.ts`]: reads,
-      [`${SRC}/composition/stamp.ts`]: stamps,
-      [`${SRC}/composition/level.ts`]: reads,
-    };
-
-    expect(await biomeReports(files, "lint/style/noRestrictedGlobals")).toEqual([
-      `${PROBE}/level.ts`,
-      `${PROBE}/stamp.ts`,
-    ]);
-    expect(await biomeReports(files, "lint/style/noProcessEnv")).toEqual([`${PROBE}/level.ts`]);
-  });
-});
-
-describe("the host service contracts (macOS plan, milestone 05)", () => {
-  test("posix/, the code Linux and macOS share, is a platform folder: a feature that imports it is refused", async () => {
-    const settle = "packages/host/src/posix/socket-settle.ts";
-    const importsSettle = (levels: number): string =>
-      `import { settle } from "${"../".repeat(levels)}${settle}";\nexport const settled = settle;\n`;
-    const violations = await dependencyViolations(
-      {
-        [settle]: "export const settle = (): number => 1;\n",
-        [`${FEATURE}/widget.service.ts`]: importsSettle(FEATURE.split("/").length),
-        "apps/feature-daemon/src/composition/platform.ts": importsSettle(
-          "apps/feature-daemon/src/composition".split("/").length,
-        ),
-      },
-      "apps",
-    );
-
-    expect(violations.filter(([, rule]) => rule === "host-adapters-from-composition-only")).toEqual([
-      [`${FEATURE}/widget.service.ts`, "host-adapters-from-composition-only"],
-    ]);
-  });
-
-  test("bun:ffi is allowed in @seatd/host's Linux and macOS folders, and refused beside its contracts", async () => {
-    const opens = 'import { dlopen } from "bun:ffi";\nexport const open = dlopen;\n';
-    const violations = await dependencyViolations(
-      {
-        "packages/host/src/linux/sd-notify.adapter.ts": opens,
-        "packages/host/src/darwin/libsystem.ts": opens,
-        "packages/host/src/host-service.memory.ts": opens,
-      },
-      "packages",
-    );
-
-    expect(violations.filter(([, rule]) => rule === "bun-ffi-only-in-native-adapters")).toEqual([
-      ["packages/host/src/host-service.memory.ts", "bun-ffi-only-in-native-adapters"],
     ]);
   });
 });

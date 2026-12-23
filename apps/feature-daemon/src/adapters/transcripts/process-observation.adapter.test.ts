@@ -100,7 +100,8 @@ function pidsOf(observation: ReturnType<ProcessObserver["observe"]>): readonly n
 
 function coverageTests(): void {
   test("a seat's scope holds a process outside its leader's tree; a seat without one reads only the tree", () => {
-    const { observer, membership } = world();
+    const { observer, membership, put } = world();
+    put(LEADER, { parent: INIT, isReadingTerminal: true });
     const inScope = observer.observe(scoped, { isFresh: true });
     expect(inScope).toMatchObject({ kind: "known", coverage: "scope" });
     expect(pidsOf(inScope)).toEqual([LEADER, CHILD, DETACHED]);
@@ -109,7 +110,15 @@ function coverageTests(): void {
       inScope.kind === "known" && mark.kind === "known" && inScope.scopeIdentity === mark.value.mark,
     ).toBe(true);
     const tree = observer.observe(unscoped, { isFresh: true });
-    expect(tree).toMatchObject({ kind: "known", coverage: "tree", scopeIdentity: undefined });
+    expect(tree).toMatchObject({
+      kind: "known",
+      coverage: "tree",
+      scopeIdentity: undefined,
+      processes: [
+        { pid: LEADER, hasTerminalInputWait: true },
+        { pid: CHILD, hasTerminalInputWait: false },
+      ],
+    });
     expect(pidsOf(tree)).toEqual([LEADER, CHILD]);
   });
 
@@ -140,19 +149,6 @@ function coverageTests(): void {
     expect(observer.observe(scoped, { isFresh: true }).kind).toBe("unknown");
     membership.end(SCOPE);
     expect(observer.observe(scoped, { isFresh: true }).kind).toBe("unknown");
-  });
-
-  test("a process the host proves reading its terminal is observed waiting for input, and no other", () => {
-    const { observer, put } = world();
-    put(LEADER, { parent: INIT, isReadingTerminal: true });
-    const observation = observer.observe(unscoped, { isFresh: true });
-    expect(observation).toMatchObject({
-      kind: "known",
-      processes: [
-        { pid: LEADER, hasTerminalInputWait: true },
-        { pid: CHILD, hasTerminalInputWait: false },
-      ],
-    });
   });
 }
 
@@ -200,21 +196,16 @@ function budgetTests(): void {
 }
 
 function cacheTests(): void {
-  test("a snapshot is answered again for a moment, and a fresh read reads the host again", () => {
-    const { observer, facts } = world();
+  test("a cached reading can lag CPU use, but not a change of membership or leader", () => {
+    const { observer, facts, membership, put } = world();
     const first = observer.observe(scoped, { isFresh: true });
     facts.put({ ...factOf(CHILD, { parent: LEADER, start: FIRST_START + CHILD }), cpuTicks: LATER_TICKS });
     expect(observer.observe(scoped)).toBe(first);
-    expect(observer.observe(scoped, { isFresh: true })).toMatchObject({
+    const before = observer.observe(scoped, { isFresh: true });
+    expect(before).toMatchObject({
       kind: "known",
       processes: [{ pid: LEADER }, { pid: CHILD, cpuTicks: LATER_TICKS }, { pid: DETACHED }],
     });
-  });
-
-  test("a cached snapshot cannot survive a change of its scope's members or its leader's replacement", () => {
-    const { observer, membership, put } = world();
-    const before = observer.observe(scoped, { isFresh: true });
-    expect(before.kind).toBe("known");
     for (let index = 0; index < OWNER_CHURN; index += 1) {
       observer.observe({ ...scoped, startedAtMs: index + 1 }, { isFresh: true });
     }

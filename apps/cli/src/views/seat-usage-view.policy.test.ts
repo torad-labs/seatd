@@ -2,10 +2,7 @@ import { expect, test } from "bun:test";
 import type { SeatUsageResult } from "@seatd/protocol/verb-seat-usage";
 import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
-import type { Block } from "../style/rich-line.types.ts";
 import { seatUsageBlock, seatUsageWire } from "./seat-usage-view.policy.ts";
-
-/** `seat usage`'s table: its CPU column says when the host sums CPU time over the processes alive now. */
 
 const PLAIN: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const FIGURES: SeatUsageResult["seats"][number] = {
@@ -20,23 +17,31 @@ const FIGURES: SeatUsageResult["seats"][number] = {
   memoryMax: null,
 };
 
-function headOf(block: Block): string {
-  return plainText(block[0] ?? []);
-}
-
-test("a host that sums a seat's use labels the CPU column live, and one that keeps the account does not", () => {
-  const summed = headOf(seatUsageBlock({ seats: [FIGURES], accounting: "summed" }, PLAIN));
-  const accounted = headOf(seatUsageBlock({ seats: [FIGURES] }, PLAIN));
-  expect([
-    summed.includes("CPU (LIVE)"),
-    accounted.includes("CPU (LIVE)"),
-    accounted.includes("CPU"),
-  ]).toEqual([true, false, true]);
-});
-
-test("--json prints the reply as the daemon gave it: accounting summed where it says so, and no key where it does not", () => {
-  expect([
-    seatUsageWire({ seats: [FIGURES], accounting: "summed" }),
-    seatUsageWire({ seats: [FIGURES] }),
-  ]).toEqual([{ seats: [{ ...FIGURES }], accounting: "summed" }, { seats: [{ ...FIGURES }] }]);
+test("seat usage formats bytes and CPU time without changing the figures or hiding live accounting", () => {
+  const seats = [
+    FIGURES,
+    { ...FIGURES, seat: "empty", memoryBytes: 0, memoryMax: 512 },
+    {
+      ...FIGURES,
+      seat: "builder",
+      memoryBytes: 536_870_912,
+      memoryHigh: 5_583_457_485,
+      memoryMax: 8_589_934_592,
+      cpuUsec: 7_500_000_000,
+      cpuUserUsec: 7_410_000_000,
+      cpuSystemUsec: 90_000_000,
+    },
+  ];
+  const summed = { seats, accounting: "summed" } as const;
+  const [header, files, empty, builder] = seatUsageBlock({ seats }, PLAIN).map(plainText);
+  expect(header).toContain("CPU");
+  expect(header).not.toContain("CPU (LIVE)");
+  expect(files).toContain("96M");
+  expect(files).toContain("4.5s user 4.1s · system 0.4s");
+  expect(empty).toContain("0B · max 512B");
+  expect(builder).toContain("512M of 5.2G high · max 8G");
+  expect(builder).toContain("2h05m user 2h03m · system 1m30s");
+  expect(plainText(seatUsageBlock(summed, PLAIN)[0] ?? [])).toContain("CPU (LIVE)");
+  expect<unknown>(seatUsageWire(summed)).toStrictEqual(summed);
+  expect<unknown>(seatUsageWire({ seats })).toStrictEqual({ seats });
 });

@@ -50,20 +50,20 @@ const UNWRAPPED_PLAN: JsonValue = {
     scope: SCOPE,
   },
 };
-/** Exits a program may meet at once: success, the code a wrapper fails with, and the program's own. */
 const AT_ONCE_EXITS: readonly { readonly code: number }[] = [
   { code: 0 },
   { code: SCOPE_FAILED_EXIT },
   { code: PROGRAM_EXIT },
 ];
-/** Every signal of each platform's table, with the platform, so each exit is checked against its own number. */
-const PLATFORM_SIGNALS: readonly {
-  readonly platform: "linux" | "darwin";
-  readonly signal: string;
-  readonly number: number;
-}[] = (["linux", "darwin"] as const).flatMap((platform) =>
-  [...signalNumbersOf(platform)].map(([signal, number]) => ({ platform, signal, number })),
-);
+
+// The host package verifies the full tables against the OS. Exercise the launcher's exit and report
+// with a differently numbered signal, a Linux alias and a macOS-only signal.
+const PLATFORM_SIGNALS = [
+  { platform: "linux", signal: "SIGUSR1", exit: 138 },
+  { platform: "darwin", signal: "SIGUSR1", exit: 158 },
+  { platform: "linux", signal: "SIGUNUSED", exit: 159 },
+  { platform: "darwin", signal: "SIGINFO", exit: 157 },
+] as const;
 
 describe("a program started through a wrapper", () => {
   test("is reported started only once the scope holds it, and its exit is its caller's", async () => {
@@ -225,13 +225,13 @@ describe("a program started with no wrapper", () => {
 
 describe("a program a signal ended", () => {
   test.each(PLATFORM_SIGNALS)(
-    "by $signal on $platform exits the launcher with 128 and $number",
-    async ({ platform, signal, number }) => {
+    "by $signal on $platform exits the launcher with $exit",
+    async ({ platform, signal, exit }) => {
       await inScene({ pipeSpawn: UNWRAPPED_PLAN }, async ({ daemon, host, deps }) => {
         const running = runPipe(argvFor(daemon.root), { ...deps, signals: signalNumbersOf(platform) });
         await until(() => daemon.reports().length === 1, "the start report");
         host.started[0]?.end({ code: undefined, signal });
-        expect(await running).toBe(SIGNAL_EXIT_BASE + number);
+        expect(await running).toBe(exit);
         expect(daemon.reports().at(-1)).toEqual({ kind: "exited", code: undefined, signal });
       });
     },

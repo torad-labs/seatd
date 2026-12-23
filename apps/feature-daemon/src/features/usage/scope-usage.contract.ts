@@ -47,26 +47,20 @@ function used(read: Result<ScopeUse, string>): ScopeUse {
 /** Registers the contract's tests for one implementation; each test makes a fresh world with `makeWorld`. */
 function scopeUsageContract(name: string, makeWorld: () => UsageWorld): void {
   describe(`ScopeUsage: ${name}`, () => {
-    test("a scope whose program holds 64 MiB reports at least that much memory", () =>
+    test("CPU, resident memory and child counts follow their own live scope across interleaved reads", () =>
       inWorld(makeWorld, async (world: UsageWorld) => {
-        const leader = await world.start("holds");
-        expect(used(await world.usage.read(leader)).memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
-      }));
-
-    test("a busy scope reports CPU time that rises, its user and system parts within it", () =>
-      inWorld(makeWorld, async (world: UsageWorld) => {
-        const leader = await world.start("busy");
-        const before = used(await world.usage.read(leader));
+        const holder = await world.start("holds");
+        const family = await world.start("withChild");
+        const busy = await world.start("busy");
+        const before = used(await world.usage.read(busy));
+        const memory = used(await world.usage.read(holder));
+        expect(memory.memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
         await world.pass();
-        const after = used(await world.usage.read(leader));
+        expect(used(await world.usage.read(family)).tasks).toBeGreaterThanOrEqual(2);
+        const after = used(await world.usage.read(busy));
         expect(after.cpuUsec).toBeGreaterThan(before.cpuUsec);
         expect(after.cpuUserUsec + after.cpuSystemUsec).toBeLessThanOrEqual(after.cpuUsec + 1);
-      }));
-
-    test("tasks counts the child a program started beside the program", () =>
-      inWorld(makeWorld, async (world: UsageWorld) => {
-        const leader = await world.start("withChild");
-        expect(used(await world.usage.read(leader)).tasks).toBeGreaterThanOrEqual(2);
+        expect(used(await world.usage.read(holder)).memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
       }));
 
     test("a leader that is not in its scope is an error with a reason, never another process's figures", () =>

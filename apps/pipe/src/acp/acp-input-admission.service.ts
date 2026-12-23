@@ -35,6 +35,19 @@ function translatorInput(state: StdinOwner, rawLine: string, malformed?: () => v
   return line;
 }
 
+/** The record's action id names even an anonymous line. Keep the physical sender's identity over that conversion. */
+function fromClient(state: StdinOwner, raw: string, original?: JsonRecord): JsonRecord | undefined {
+  const line = translatorInput(state, raw);
+  if (
+    line?.type === "user" &&
+    original?.type === "user" &&
+    (mintedInputs.has(original) || stringField(original, "uuid") === undefined)
+  ) {
+    mintedInputs.add(line);
+  }
+  return line;
+}
+
 /** Who sent a message: a peer's socket, an agent through the `seatd` inbox, or the person in Desktop. */
 function inputOriginOf(line: JsonRecord, isPeer: boolean): InputOrigin {
   if (isPeer || queuedOriginOf(line)?.kind === "peer") {
@@ -61,4 +74,18 @@ function admitToTrace(
   });
 }
 
-export { admitToTrace, translatorInput };
+/** Read and dispatch each physical line before fetching the next. No second input queue can reorder Send Now. */
+async function readAcpInput(
+  state: { readonly isClosed: boolean },
+  inputLines: AsyncIterable<string>,
+  accept: (line: string) => void,
+): Promise<void> {
+  for await (const rawLine of inputLines) {
+    if (state.isClosed) {
+      return;
+    }
+    accept(rawLine);
+  }
+}
+
+export { admitToTrace, fromClient, readAcpInput, translatorInput };

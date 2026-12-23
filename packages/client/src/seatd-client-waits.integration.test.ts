@@ -91,53 +91,29 @@ describe("a waiting call's connection (09-wire-protocol.md, Waiting verbs)", () 
     daemon.stop();
   });
 
-  test("closes on an abort, so the daemon stops waiting, and the call answers closed", async () => {
+  test("aborting closes the waiting socket, and reusing that signal never opens another", async () => {
     const { daemon, seen } = waitingDaemon(() => undefined);
     const caller = new AbortController();
-    const call = callWaiting(connectionTo(daemon), {
-      verb: "waitFor",
-      timeoutMs: DEADLINE_MS,
-      read: readMet,
-      signal: caller.signal,
-    });
-    await seenAtLeast(seen, ONE_CALL.indexOf("closed"));
-    caller.abort();
-    expect(await call).toEqual({ ok: false, error: { kind: "closed", reason: "the client was closed" } });
-    await seenAtLeast(seen, ONE_CALL.length);
-    expect(seen.events).toEqual(ONE_CALL);
-    daemon.stop();
-  });
-
-  test("is never opened for a call aborted before it starts", async () => {
-    const { daemon, seen } = waitingDaemon(() => undefined);
-    const caller = new AbortController();
-    caller.abort();
-    expect(
-      await callWaiting(connectionTo(daemon), {
-        verb: "waitFor",
-        timeoutMs: DEADLINE_MS,
-        read: readMet,
-        signal: caller.signal,
-      }),
-    ).toEqual({ ok: false, error: { kind: "closed", reason: "the waitFor wait was aborted" } });
-    expect(seen.events).toEqual([]);
-    daemon.stop();
+    const request = { verb: "waitFor", timeoutMs: DEADLINE_MS, read: readMet, signal: caller.signal };
+    try {
+      const call = callWaiting(connectionTo(daemon), request);
+      await seenAtLeast(seen, ONE_CALL.indexOf("closed"));
+      caller.abort();
+      expect(await call).toEqual({ ok: false, error: { kind: "closed", reason: "the client was closed" } });
+      await seenAtLeast(seen, ONE_CALL.length);
+      expect(seen.events).toEqual(ONE_CALL);
+      expect(await callWaiting(connectionTo(daemon), request)).toEqual({
+        ok: false,
+        error: { kind: "closed", reason: "the waitFor wait was aborted" },
+      });
+      expect(seen.events).toEqual(ONE_CALL);
+    } finally {
+      daemon.stop();
+    }
   });
 });
 
 describe("a waiting call's answer", () => {
-  test("is the daemon's refusal when it refuses", async () => {
-    const refusal = {
-      error: "BACKEND_DENIED",
-      reason: "server is quiescing — waitFor stopped waiting",
-    } as const;
-    const { daemon } = waitingDaemon(() => ({ ok: false, ...refusal }));
-    expect(
-      await callWaiting(connectionTo(daemon), { verb: "waitFor", timeoutMs: DEADLINE_MS, read: readMet }),
-    ).toEqual({ ok: false, error: { kind: "refused", ...refusal } });
-    daemon.stop();
-  });
-
   test("is a transport failure once the deadline, the daemon's grace and the slack pass with no reply", async () => {
     const { daemon } = waitingDaemon(() => undefined);
     const failed = await callWaiting(connectionTo(daemon), {

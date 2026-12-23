@@ -13,10 +13,11 @@ import {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
   ACP_MODE_FLAG,
+  CODEX_MODE_FLAG,
 } from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
-import { CODEX_MODE_FLAG, starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
+import { starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
 import { checkLivePipe } from "./stream-v2/pipe-live-check.service.ts";
 import { testRecording } from "./stream-v2/pipe-recording-test.adapter.ts";

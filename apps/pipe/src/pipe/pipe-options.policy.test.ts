@@ -22,14 +22,6 @@ const CLAUDE_ARGS = [
   "x",
 ];
 
-test.each(["session", "off"])("take --agy-reads %s without consuming the command", (mode) => {
-  expect(pipeOptionsOf(["--agy-reads", mode, CLAUDE, ...CLAUDE_ARGS])).toMatchObject({
-    agyReads: mode,
-    command: CLAUDE,
-    args: CLAUDE_ARGS,
-  });
-});
-
 test("only a managed launch records its program", () => {
   const managed = ["--managed-v2", "/tmp/run", "--name", "writer", "--root", "/tmp"];
   expect(pipeOptionsOf([...managed, "--record-program", "--", "cat"])).toMatchObject({
@@ -47,21 +39,6 @@ describe("seatd-pipe's launcher options and program arguments", () => {
       group: "desktop",
       root: undefined,
       record: undefined,
-      harnessMap: undefined,
-      extraSettings: [],
-      agyReads: undefined,
-      command: CLAUDE,
-      args: CLAUDE_ARGS,
-    });
-  });
-
-  test("take --record when given, leaving it off by default", () => {
-    expect(pipeOptionsOf(["--record", "/tmp/proto-captures", CLAUDE, ...CLAUDE_ARGS])).toEqual({
-      name: undefined,
-      program: undefined,
-      group: undefined,
-      root: undefined,
-      record: "/tmp/proto-captures",
       harnessMap: undefined,
       extraSettings: [],
       agyReads: undefined,
@@ -89,6 +66,61 @@ describe("seatd-pipe's launcher options and program arguments", () => {
       args: ["a"],
     });
   });
+});
+
+test("value options cannot consume the command through a missing or empty argument", () => {
+  const argv = [
+    "--name",
+    "desk",
+    "--program",
+    "desktop",
+    "--group",
+    "workers",
+    "--root",
+    "/run/seatd",
+    "--record",
+    "/tmp/captures",
+    "--harness-map",
+    "/tmp/map",
+    "--extra-settings",
+    "/tmp/a",
+    "--extra-settings",
+    "/tmp/b",
+    "--agy-reads",
+    "off",
+  ];
+  expect(pipeOptionsOf([...argv, CLAUDE, ...CLAUDE_ARGS])).toEqual({
+    name: "desk",
+    program: "desktop",
+    group: "workers",
+    root: "/run/seatd",
+    record: "/tmp/captures",
+    harnessMap: "/tmp/map",
+    extraSettings: ["/tmp/a", "/tmp/b"],
+    agyReads: "off",
+    command: CLAUDE,
+    args: CLAUDE_ARGS,
+  });
+  // Every proper prefix either ends inside an option or lacks a program.
+  for (const at of argv.keys()) {
+    const prefix = argv.slice(0, at + 1);
+    expect(pipeOptionsOf(prefix), prefix.join(" ")).toBe("usage");
+    expect(pipeOptionsOf([...prefix, "", CLAUDE]), `empty word after ${prefix.join(" ")}`).toBe("usage");
+  }
+});
+
+test("joined and separate agy read modes agree and reject unknown values", () => {
+  const launch = [CLAUDE, ...CLAUDE_ARGS];
+  expect(pipeOptionsOf(["--agy-reads", "session", ...launch])).toMatchObject({
+    agyReads: "session",
+    command: CLAUDE,
+    args: CLAUDE_ARGS,
+  });
+  expect(pipeOptionsOf(["--agy-reads=session", ...launch])).toEqual(
+    pipeOptionsOf(["--agy-reads", "session", ...launch]),
+  );
+  expect(pipeOptionsOf(["--agy-reads=unknown", CLAUDE])).toBe("usage");
+  expect(pipeOptionsOf(["--agy-reads", "unknown", CLAUDE])).toBe("usage");
 });
 
 describe("seatd-pipe classification options", () => {
@@ -144,19 +176,11 @@ describe("seatd-pipe classification options", () => {
 
 describe("invalid seatd-pipe invocations", () => {
   test.each([
-    ["no program", ["--program", "desktop"]],
-    ["an option with no value", ["--name"]],
-    ["--record with no value", ["--record"]],
     ["--events with no value", ["--events"]],
     ["v1 then v2", ["--events", "/one", "--stream-v2", "/two", CLAUDE]],
     ["v2 then v1", ["--stream-v2", "/one", "--events", "/two", CLAUDE]],
     ["duplicate v2", ["--stream-v2", "/one", "--stream-v2", "/two", CLAUDE]],
     ["two subscription directories", ["--events", "/one", "--events", "/two", CLAUDE]],
-    ["--harness-map with no value", ["--harness-map"]],
-    ["--extra-settings with no value", ["--extra-settings"]],
-    ["unknown joined AGY read mode", ["--agy-reads=unknown", CLAUDE]],
-    ["unknown separate AGY read mode", ["--agy-reads", "unknown", CLAUDE]],
-    ["--agy-reads with no value", ["--agy-reads"]],
     ["--kind with no value", ["--kind"]],
     ["invalid --kind", ["--kind", "batch", CLAUDE]],
     ["--tag with no value", ["--tag"]],
@@ -169,8 +193,6 @@ describe("invalid seatd-pipe invocations", () => {
     ],
     ["--tag exceeding serialized UTF-8 byte cap", ["--tag", `k=${"😀".repeat(OVER_EMOJI_BYTES)}`, CLAUDE]],
     ["--tag exceeding JSON-escaped byte cap", ["--tag", `k=${'"'.repeat(OVER_ESCAPE_BYTES)}`, CLAUDE]],
-    ["an empty --record value", ["--record", "", CLAUDE]],
-    ["an empty value", ["--group", "", CLAUDE]],
   ])("refuse %s", (_case, argv) => {
     expect(pipeOptionsOf(argv)).toBe("usage");
   });

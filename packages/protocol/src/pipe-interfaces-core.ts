@@ -58,6 +58,7 @@ function measured(p: Fields): boolean {
     amount(p.quantity) &&
     optional(p.model) &&
     (p.limit === undefined || amount(p.limit)) &&
+    (p.contextWindow === undefined || (amount(p.contextWindow) && Number.isSafeInteger(p.contextWindow))) &&
     (p.parts === undefined || parted(p.parts)) &&
     isName(p.scope) &&
     isName(p.unit) &&
@@ -115,7 +116,7 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     isName(p.task) &&
     isName(p.owner) &&
     isName(p.parent) &&
-    one(p.kind, "background", "subagent", "workflow") &&
+    one(p.kind, "foreground", "background", "subagent", "workflow") &&
     optional(p.title) &&
     optional(p.stop),
   taskEnded: (p: Fields): boolean =>

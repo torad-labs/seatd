@@ -24,7 +24,7 @@ interface OpenTranslatorOptions {
 type OpenTranslatorResult =
   | {
       readonly ok: true;
-      readonly session: TranslatorSession;
+      readonly session: ManagedTranslatorSession;
       readonly initial: TranslatorOutput;
     }
   | {
@@ -57,6 +57,11 @@ class ManagedTranslatorSession implements TranslatorSession {
   }
 
   async onStream(event: TranslatorStreamEvent): Promise<TranslatorOutput> {
+    return await this.translate(event);
+  }
+
+  /** A built-in translator can deliver in the same call as the record, without a second event queue. */
+  translate(event: TranslatorStreamEvent): ReturnType<PipeTranslator["onStream"]> {
     if (this.lifetime.signal.aborted || !isTranslatorStreamEvent(event)) {
       return emptyTranslatorOutput();
     }
@@ -66,14 +71,18 @@ class ManagedTranslatorSession implements TranslatorSession {
     if (event.kind === "outcome" && event.receipt.generation !== this.generation) {
       return emptyTranslatorOutput();
     }
-    return await this.translator.onStream(event);
+    return this.translator.onStream(event);
   }
 
   async onClient(line: string): Promise<TranslatorOutput> {
+    return await this.accept(line);
+  }
+
+  accept(line: string): ReturnType<PipeTranslator["onClient"]> {
     if (this.lifetime.signal.aborted) {
       return emptyTranslatorOutput();
     }
-    return await this.translator.onClient(line);
+    return this.translator.onClient(line);
   }
 
   onRefused(refusal: ClientRefusal): TranslatorOutput | undefined {

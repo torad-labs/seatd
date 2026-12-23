@@ -56,9 +56,11 @@ async function survivorsOf(scopes: SeatScopes): Promise<readonly ScopeName[]> {
   return scan.scopes;
 }
 
-function prepareTests(makeWorld: () => ScopeWorld): void {
-  test("1. prepare answers a seat scope's id, another for another seat and for a second call for one seat", () =>
+function prepareTests(makeWorld: () => ScopeWorld, caps: "none" | "memory-and-tasks"): void {
+  test("1, 8. scope ids are fresh across launches of the same or another seat; capabilities remain stable", () =>
     inWorld(makeWorld, async (world: ScopeWorld) => {
+      const before = structuredClone(world.scopes.capabilities);
+      expect(before.enforcedCaps.length === 0).toBe(caps === "none");
       const ids = [
         prepared(world, "contract-a"),
         prepared(world, "contract-a"),
@@ -67,48 +69,26 @@ function prepareTests(makeWorld: () => ScopeWorld): void {
       expect(ids.map((id) => parseScopeName(id).ok)).toEqual([true, true, true]);
       expect(new Set(ids).size).toBe(ids.length);
       await Promise.all(ids.map((id) => world.scopes.stop(id)));
-    }));
-
-  test("2. a program started with the launch is inside its scope, and so is the child it starts", () =>
-    inWorld(makeWorld, async (world: ScopeWorld) => {
-      const launch = prepared(world, "contract-inside");
-      const started = await world.start(launch, { kind: "idle" });
-      const key = { id: launch.scope, leader: started.leader };
-      expect(world.membership.membership(key, started.leader)).toBe("inside");
-      expect(world.membership.membership(key, started.child)).toBe("inside");
-    }));
-
-  test("8. capabilities are the same value at every read", () =>
-    inWorld(makeWorld, async (world: ScopeWorld) => {
-      const before = world.scopes.capabilities;
-      const launch = prepared(world, "contract-capabilities");
-      await world.scopes.stop(launch.scope);
       expect(world.scopes.capabilities).toEqual(before);
     }));
 }
 
 function stopTests(makeWorld: () => ScopeWorld): void {
-  test("3. a stop of a running scope answers stopped, and its program and child are gone", () =>
+  test("2–4. stop removes the leader and child of a running scope; unknown and repeated stops are gone", () =>
     inWorld(makeWorld, async (world: ScopeWorld) => {
       const launch = prepared(world, "contract-stop");
       const started = await world.start(launch, { kind: "idle" });
-      expect(await world.scopes.stop(launch.scope)).toBe("stopped");
-      expect([await world.isGone(started.leader), await world.isGone(started.child)]).toEqual([true, true]);
-    }));
-
-  test("4. a stop of an id that never ran answers gone, and a second stop of a stopped scope too", () =>
-    inWorld(makeWorld, async (world: ScopeWorld) => {
-      const launch = prepared(world, "contract-twice");
-      await world.start(launch, { kind: "idle" });
       const never = parseScopeName("seatd-spawn-contract-never-00000000.scope");
       if (!never.ok) {
         throw new Error("the never-run scope's id is not a seat scope's");
       }
       expect(await world.scopes.stop(never.value)).toBe("gone");
-      expect([await world.scopes.stop(launch.scope), await world.scopes.stop(launch.scope)]).toEqual([
-        "stopped",
-        "gone",
-      ]);
+      const key = { id: launch.scope, leader: started.leader };
+      expect(world.membership.membership(key, started.leader)).toBe("inside");
+      expect(world.membership.membership(key, started.child)).toBe("inside");
+      expect(await world.scopes.stop(launch.scope)).toBe("stopped");
+      expect([await world.isGone(started.leader), await world.isGone(started.child)]).toEqual([true, true]);
+      expect(await world.scopes.stop(launch.scope)).toBe("gone");
     }));
 
   test("5. a program that ignores the stop's signal is ended within the stop timeout and a margin", () =>
@@ -124,21 +104,27 @@ function stopTests(makeWorld: () => ScopeWorld): void {
 }
 
 function survivorTests(makeWorld: () => ScopeWorld): void {
-  test("6. a scan lists a running scope of its root and none of another's, and none once stopped", () =>
+  test("6, 12. a replacement adapter sees only this root's survivors and stops them; a failed scan is not an empty one", () =>
     inWorld(makeWorld, async (world: ScopeWorld) => {
       const ours = prepared(world, "contract-ours");
       const theirs = prepared(world, "contract-theirs", world.otherRoot);
-      await Promise.all([world.start(ours, { kind: "idle" }), world.start(theirs, { kind: "idle" })]);
-      const listed = await survivorsOf(world.scopes);
-      expect([listed.includes(ours.scope), listed.includes(theirs.scope)]).toEqual([true, false]);
-      await world.scopes.stop(ours.scope);
-      await world.otherRoot.stop(theirs.scope);
-      expect(await survivorsOf(world.scopes)).not.toContain(ours.scope);
-    }));
-
-  test("6. a scan that cannot answer is unknown, never an empty known", () =>
-    inWorld(makeWorld, async (world: ScopeWorld) => {
+      const [started] = await Promise.all([
+        world.start(ours, { kind: "idle" }),
+        world.start(theirs, { kind: "idle" }),
+      ]);
+      const again = world.again();
+      for (const reader of [world.scopes, again]) {
+        const live = await survivorsOf(reader);
+        expect(live).toContain(ours.scope);
+        expect(live).not.toContain(theirs.scope);
+      }
       expect(await world.unanswerable.listSurvivors(MILLIS_PER_SECOND)).toEqual({ kind: "unknown" });
+      expect(await again.stop(ours.scope)).toBe("stopped");
+      expect([await world.isGone(started.leader), await world.isGone(started.child)]).toEqual([true, true]);
+      expect(await survivorsOf(again)).not.toContain(ours.scope);
+      expect(await survivorsOf(world.scopes)).not.toContain(ours.scope);
+      expect(await survivorsOf(world.otherRoot)).toContain(theirs.scope);
+      await world.otherRoot.stop(theirs.scope);
     }));
 }
 
@@ -174,17 +160,6 @@ function strayTests(makeWorld: () => ScopeWorld): void {
       expect(await survivorsOf(world.scopes)).not.toContain(launch.scope);
     }));
 
-  test("12. a second adapter built after the first is discarded lists and stops the first one's scope", () =>
-    inWorld(makeWorld, async (world: ScopeWorld) => {
-      const launch = prepared(world, "contract-again");
-      const started = await world.start(launch, { kind: "idle" });
-      const again = world.again();
-      expect(await survivorsOf(again)).toContain(launch.scope);
-      expect(await again.stop(launch.scope)).toBe("stopped");
-      expect([await world.isGone(started.leader), await world.isGone(started.child)]).toEqual([true, true]);
-      expect(await survivorsOf(again)).not.toContain(launch.scope);
-    }));
-
   test("13. a stop that names its leader ends the host's own shell and what it left under nohup", () =>
     inWorld(makeWorld, async (world: ScopeWorld) => {
       const launch = prepared(world, "contract-system");
@@ -213,9 +188,7 @@ function memberCount(
 function capTests(makeWorld: () => ScopeWorld): void {
   test("7. a program past the memory cap is ended by the host, and one under it runs on, where memory is held", () =>
     inWorld(makeWorld, async (world: ScopeWorld) => {
-      if (!world.scopes.capabilities.enforcedCaps.includes("memoryMax")) {
-        return;
-      }
+      expect(world.scopes.capabilities.enforcedCaps).toContain("memoryMax");
       const over = await world.start(prepared(world, "contract-over"), {
         kind: "holds",
         mebibytes: world.overMebibytes,
@@ -233,9 +206,7 @@ function capTests(makeWorld: () => ScopeWorld): void {
 
   test("7. a program forking past the tasks cap is refused its forks, and one under it gets them all", () =>
     inWorld(makeWorld, async (world: ScopeWorld) => {
-      if (!world.scopes.capabilities.enforcedCaps.includes("tasksMax")) {
-        return;
-      }
+      expect(world.scopes.capabilities.enforcedCaps).toContain("tasksMax");
       const cap = world.limits.tasksMax;
       const past = prepared(world, "contract-forks-past");
       const pastStarted = await world.start(past, { kind: "forks", count: cap * 2 });
@@ -247,13 +218,19 @@ function capTests(makeWorld: () => ScopeWorld): void {
 }
 
 /** Registers the contract's tests for one implementation; each test makes a fresh world with `makeWorld`. */
-function seatScopesContract(name: string, makeWorld: () => ScopeWorld): void {
+function seatScopesContract(
+  name: string,
+  makeWorld: () => ScopeWorld,
+  caps: "none" | "memory-and-tasks",
+): void {
   describe(`SeatScopes: ${name}`, () => {
-    prepareTests(makeWorld);
+    prepareTests(makeWorld, caps);
     stopTests(makeWorld);
     survivorTests(makeWorld);
     strayTests(makeWorld);
-    capTests(makeWorld);
+    if (caps === "memory-and-tasks") {
+      capTests(makeWorld);
+    }
   });
 }
 

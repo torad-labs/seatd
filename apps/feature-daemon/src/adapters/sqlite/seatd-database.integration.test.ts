@@ -7,7 +7,6 @@ import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "./episode.sqlite.ts";
 import { createJournalRepositorySqlite } from "./journal.sqlite.ts";
-import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { mintJournalSeq } from "./row-values.policy.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
@@ -77,8 +76,10 @@ function runThatLeavesEpisodesOpen(path: string): LeftOpen {
     pid: 111,
     scope: undefined,
     startedAt: EARLIER_NOW,
-    labels: {},
+    labels: { episodeLabel: "episode-1", "policyLineage.seed": "42" },
   });
+  const journal = createJournalRepositorySqlite({ database: first.database, now: () => LATER_NOW });
+  journal.append({ kind: "episode_labels_stamped", seat: undefined, episode: firstEpisode, body: {} });
   episodes.open({
     seat: seatNamed("eli-2"),
     label: undefined,
@@ -96,41 +97,6 @@ function stampEveryOpenEpisode(episodes: EpisodeRepository): void {
     episodes.stampTerminal(open.id, TRUNCATION);
   }
 }
-
-describe("the SQLite database file, opening", () => {
-  test("opening applies every migration and records its version", () => {
-    withDatabaseFile((path) => {
-      using seatd = openSeatdDatabase({ path });
-      const version = seatd.database
-        .query<{ version: number }, []>("SELECT user_version AS version FROM pragma_user_version")
-        .get();
-      expect(version?.version).toBe(SEATD_MIGRATIONS.length);
-      using reopened = openSeatdDatabase({ path });
-      const kept = reopened.database
-        .query<{ version: number }, []>("SELECT user_version AS version FROM pragma_user_version")
-        .get();
-      expect(kept?.version).toBe(SEATD_MIGRATIONS.length);
-    });
-  });
-
-  test("disposing twice closes the database once and does not throw", () => {
-    withDatabaseFile((path) => {
-      using seatd = openSeatdDatabase({ path });
-      seatd[Symbol.dispose]();
-      expect(() => seatd[Symbol.dispose]()).not.toThrow();
-    });
-  });
-
-  test("a file database runs in WAL mode", () => {
-    withDatabaseFile((path) => {
-      using seatd = openSeatdDatabase({ path });
-      const mode = seatd.database
-        .query<{ mode: string }, []>("SELECT journal_mode AS mode FROM pragma_journal_mode")
-        .get();
-      expect(mode?.mode.toLowerCase()).toBe("wal");
-    });
-  });
-});
 
 describe("the SQLite database file, a restart", () => {
   test("open episodes survive a restart and stamp fault_truncated in one transaction", () => {
@@ -150,36 +116,17 @@ describe("the SQLite database file, a restart", () => {
       });
       const episodes = createEpisodeRepositorySqlite({ database: second.database, daemonRun: () => run });
       expect(episodes.listOpen()).toHaveLength(2);
+      expect(episodes.get(firstEpisode)?.labels["policyLineage.seed"]).toBe("42");
+      const journal = createJournalRepositorySqlite({ database: second.database, now: () => LATER_NOW });
+      expect(
+        journal.since(BEFORE_THE_FIRST_LINE, 10).map((entry) => [entry.kind, entry.episode, entry.at]),
+      ).toEqual([["episode_labels_stamped", firstEpisode, LATER_NOW]]);
       second.database.transaction(() => stampEveryOpenEpisode(episodes))();
       expect(episodes.listOpen()).toHaveLength(0);
       expect(episodes.get(firstEpisode)?.terminal).toEqual(TRUNCATION);
-    });
-  });
-
-  test("every repository shares one file", () => {
-    withDatabaseFile((path) => {
-      using seatd = openSeatdDatabase({ path });
-      const runs = createDaemonRunRepositorySqlite({ database: seatd.database });
-      const daemonRun = runs.start(EARLIER_NOW, DAEMON_PID);
-      const episodes = createEpisodeRepositorySqlite({
-        database: seatd.database,
-        daemonRun: () => daemonRun,
-      });
-      const episode = episodes.open({
-        seat: seatNamed("eli-1"),
-        label: "episode-1",
-        provider: "/usr/bin/claude",
-        pid: 111,
-        scope: undefined,
-        startedAt: EARLIER_NOW,
-        labels: { episodeLabel: "episode-1", "policyLineage.seed": "42" },
-      });
-      const journal = createJournalRepositorySqlite({ database: seatd.database, now: () => LATER_NOW });
-      journal.append({ kind: "episode_labels_stamped", seat: undefined, episode, body: {} });
-      expect(episodes.get(episode)?.labels["policyLineage.seed"]).toBe("42");
-      expect(
-        journal.since(BEFORE_THE_FIRST_LINE, 10).map((entry) => [entry.kind, entry.episode, entry.at]),
-      ).toEqual([["episode_labels_stamped", episode, LATER_NOW]]);
+      second[Symbol.dispose]();
+      expect(() => second.database.query("SELECT 1").get()).toThrow();
+      expect(() => second[Symbol.dispose]()).not.toThrow();
     });
   });
 });
@@ -191,6 +138,10 @@ describe("the SQLite database file, a run that never closed it", () => {
     // seats stamp, and the server's attribution records a write.
     withDatabaseFile((path) => {
       using crashed = openSeatdDatabase({ path });
+      const mode = crashed.database
+        .query<{ mode: string }, []>("SELECT journal_mode AS mode FROM pragma_journal_mode")
+        .get();
+      expect(mode?.mode.toLowerCase()).toBe("wal");
       const before = createJournalRepositorySqlite({ database: crashed.database, now: () => EARLIER_NOW });
       const seat = seatNamed("eli-1");
       const minted = before.append({

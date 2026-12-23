@@ -1,6 +1,13 @@
 import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "../acp/acp-frames.policy.ts";
+import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
+import {
+  assistantFrame,
+  resultFrame,
+  streamEventFrame,
+  thinkingTokensFrame,
+} from "../acp/acp-frames.policy.ts";
 import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import {
   assistantMessageOf,
@@ -13,6 +20,8 @@ import {
   writtenBlockOf,
 } from "../acp/acp-message-events.policy.ts";
 import type { DesktopHost, LiveMessage, OpenTurn } from "./desktop-translator.types.ts";
+import type { OwedMessage } from "./desktop-translator-messages.service.ts";
+import { userEchoFrame } from "./desktop-translator-turn.policy.ts";
 import { framedWire } from "./translator-wire.policy.ts";
 
 /*
@@ -41,9 +50,9 @@ function isLiveProgram(host: LiveHost): boolean {
   return host.context?.catalog.facts.said !== undefined;
 }
 
-function openMessage(host: LiveHost, events: JsonRecord[]): LiveMessage {
+function openMessage(host: LiveHost, events: JsonRecord[], id?: string): LiveMessage {
   if (host.live === undefined) {
-    host.live = { id: `msg_${host.nextUuid()}`, blocks: [], open: undefined };
+    host.live = { id: id ?? `msg_${host.nextUuid()}`, blocks: [], open: undefined };
     events.push(messageStartEvent(host.live.id, host.model));
   }
   return host.live;
@@ -58,7 +67,7 @@ function closeBlock(live: LiveMessage, events: JsonRecord[]): void {
 }
 
 /** Closes the open message, if there is one: Desktop gets the whole of it, and why the model stopped there. */
-function closeLive(host: LiveHost, stopReason: string): string[] {
+function closeLive(host: LiveHost, stopReason: string, uuid?: string): string[] {
   const { live, sessionId, model } = host;
   if (live === undefined) {
     return [];
@@ -70,7 +79,7 @@ function closeLive(host: LiveHost, stopReason: string): string[] {
   const message = assistantMessageOf({ id: live.id, model, content: live.blocks, stopReason });
   return [
     ...streamed(host, events),
-    framedWire(assistantFrame(sessionId, message, { uuid: host.nextUuid() })),
+    framedWire(assistantFrame(sessionId, message, { uuid: uuid ?? host.nextUuid() })),
   ];
 }
 
@@ -99,7 +108,7 @@ function handleSaidFact(
 
 function write(
   host: LiveHost,
-  turn: OpenTurn,
+  turn: Pick<OpenTurn, "spoken">,
   { kind, text }: { readonly kind: "text" | "thinking"; readonly text: string },
 ): string[] {
   if (text.length === 0) {
@@ -142,4 +151,58 @@ function liveCall(
   return streamed(host, events);
 }
 
-export { closeLive, handleSaidFact, isLiveProgram, liveCall };
+/** The agent can identify a message, but all its blocks still come from the turn's own facts. */
+function messageBoundary(host: DesktopHost, { id, status, uuid, reason }: Fields): string[] {
+  const hook = host.hookReply;
+  if ((host.activeTurn === undefined && hook === undefined) || !isName(id)) {
+    return [];
+  }
+  if (status === "opened" && host.live === undefined) {
+    const events: JsonRecord[] = [];
+    openMessage(host, events, id);
+    const frames = streamed(host, events);
+    if (hook !== undefined) {
+      frames.push(...write(host, { spoken: "" }, { kind: "text", text: hook.text }));
+    }
+    return frames;
+  }
+  if (status === "closed" && host.live?.id === id && isName(uuid) && isName(reason)) {
+    const frames = closeLive(host, reason, uuid);
+    if (hook !== undefined) {
+      host.hookReply = undefined;
+      const { input, model, window, error } = hook;
+      frames.push(
+        framedWire(
+          resultFrame(framesOf(host), {
+            userMessageUuid: input,
+            stopReason: reason,
+            error,
+            durationMs: 0,
+            usage: EMPTY_USAGE,
+            model,
+            window,
+          }),
+        ),
+      );
+    }
+    return frames;
+  }
+  return [];
+}
+
+/** A steer can be shown before its receipt. Showing the original message never proves the program read it. */
+function echoOf(host: DesktopHost, message: OwedMessage | undefined, isShown = false): string[] {
+  if (!isShown && host.context?.catalog.facts.inputShown !== undefined) {
+    return [];
+  }
+  if (message === undefined || message.isEchoed) {
+    return [];
+  }
+  message.isEchoed = true;
+  return [
+    ...closeLive(host, "pause_turn"),
+    userEchoFrame(host.sessionId, message.line, { uuid: message.uuid }),
+  ];
+}
+
+export { closeLive, echoOf, handleSaidFact, isLiveProgram, liveCall, messageBoundary };

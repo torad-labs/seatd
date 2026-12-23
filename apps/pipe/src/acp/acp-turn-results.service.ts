@@ -20,8 +20,13 @@ function emitToolResultFrame(
     return;
   }
   state.settledToolUses.add(toolCallId);
-  state.deps.onTurnOutput?.({ kind: "tool-result", call: toolCallId, ...options });
   closeMessage(state, "tool_use");
+  state.deps.onTurnOutput?.({
+    kind: "tool-result",
+    call: toolCallId,
+    ...options,
+    isUnpaired: !state.unansweredToolUses.has(toolCallId),
+  });
   const content: readonly JsonValue[] = [toolResultBlockOf(toolCallId, options)];
   const uuid = state.deps.uuid();
   state.deps.writeLine(toolResultFrame(state.deps.owner.sessionId, content, { uuid }));
@@ -77,9 +82,9 @@ function flushOpenMessage(state: DrawerState, stopReason: "pause_turn" | "tool_u
     resolvedReason = "tool_use";
   }
   if (state.messageId !== undefined) {
+    closeMessage(state, resolvedReason);
     state.deps.onTurnOutput?.({ kind: "message-end" });
   }
-  closeMessage(state, resolvedReason);
 }
 
 export { emitToolResultFrame, flushOpenMessage, keepLocalAgentAlive };

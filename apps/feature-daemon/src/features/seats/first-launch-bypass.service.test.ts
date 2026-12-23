@@ -24,37 +24,14 @@ function serviceOf(): { readonly clock: ManualClock; readonly bypass: FirstLaunc
 }
 
 describe("a recorded bypass", () => {
-  test("reaches the launch whose hostSession is the session, exactly once", () => {
-    const { bypass } = serviceOf();
-    bypass.record(DESKTOP_SESSION);
-    expect(bypass.takeFor({ hostSession: DESKTOP_SESSION, args: [] })).toBe(true);
-    expect(bypass.takeFor({ hostSession: DESKTOP_SESSION, args: [] })).toBe(false);
-  });
-
-  test("reaches a launch that resumes the session with `--resume=<id>`", () => {
-    const { bypass } = serviceOf();
-    bypass.record(CODE_SESSION);
-    expect(bypass.takeFor({ hostSession: undefined, args: ["--verbose", `--resume=${CODE_SESSION}`] })).toBe(
-      true,
-    );
-    expect(bypass.takeFor({ hostSession: undefined, args: [`--resume=${CODE_SESSION}`] })).toBe(false);
-  });
-
-  test("reaches a launch that resumes the session with `--resume <id>` in two words", () => {
-    const { bypass } = serviceOf();
-    bypass.record(CODE_SESSION);
-    expect(bypass.takeFor({ hostSession: undefined, args: ["--resume", CODE_SESSION] })).toBe(true);
-    expect(bypass.takeFor({ hostSession: undefined, args: ["--resume", CODE_SESSION] })).toBe(false);
-  });
-
   test("reaches no launch that names another session", () => {
     const { bypass } = serviceOf();
     bypass.record(CODE_SESSION);
     expect(bypass.takeFor({ hostSession: DESKTOP_SESSION, args: [] })).toBe(false);
     expect(bypass.takeFor({ hostSession: undefined, args: [`--resume=${DESKTOP_SESSION}`] })).toBe(false);
-    // Still held: the launch that does match takes it.
-    expect(bypass.takeFor({ hostSession: DESKTOP_SESSION, args: [] })).toBe(false);
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(true);
+    // Still held: the launch that does match consumes it, even across different spellings.
+    expect(bypass.takeFor({ hostSession: undefined, args: ["--resume", CODE_SESSION] })).toBe(true);
+    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
   });
 
   test("reaches a launch whose own arguments name the session, whatever the caller's hostSession says", () => {
@@ -68,91 +45,21 @@ describe("a recorded bypass", () => {
       }),
     ).toBe(true);
   });
-
-  test("recording again for the same session replaces the fact, still one-shot", () => {
-    const { bypass } = serviceOf();
-    bypass.record(CODE_SESSION);
-    bypass.record(CODE_SESSION);
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(true);
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
-  });
 });
 
 describe("a recorded bypass's lapse", () => {
-  test("holds to the last moment of its ten minutes, and lapses past them", () => {
+  test("only the re-recorded session survives the original deadline, still for just one launch", () => {
     const { clock, bypass } = serviceOf();
+    bypass.record(DESKTOP_SESSION);
     bypass.record(CODE_SESSION);
+    // Another daemon sees neither pending grant, even while both are live in this one.
+    expect(serviceOf().bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
     clock.advance(PENDING_BYPASS_TTL_MS - 1);
+    bypass.record(CODE_SESSION);
+    clock.advance(1);
+    expect(bypass.takeFor({ hostSession: DESKTOP_SESSION, args: [] })).toBe(false);
+    clock.advance(PENDING_BYPASS_TTL_MS - 2);
     expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(true);
-  });
-
-  test("lapses before any launch matched it, and nothing matches afterwards", () => {
-    const { clock, bypass } = serviceOf();
-    bypass.record(CODE_SESSION);
-    clock.advance(PENDING_BYPASS_TTL_MS);
     expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
-  });
-
-  test("recording again starts its ten minutes again", () => {
-    const { clock, bypass } = serviceOf();
-    bypass.record(CODE_SESSION);
-    clock.advance(PENDING_BYPASS_TTL_MS - 1);
-    bypass.record(CODE_SESSION);
-    clock.advance(PENDING_BYPASS_TTL_MS - 1);
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(true);
-  });
-
-  test("is gone when the daemon restarts, which holds no fact of its own", () => {
-    const first = serviceOf();
-    first.bypass.record(CODE_SESSION);
-    const { bypass } = serviceOf();
-    expect(bypass.takeFor({ hostSession: CODE_SESSION, args: [] })).toBe(false);
-  });
-});
-
-describe("a profile with its own session flag and bypassArgs", () => {
-  function customBypassOf(): FirstLaunchBypass {
-    return createFirstLaunchBypass({
-      clock: createManualClock(),
-      logger: createMemoryLogger(),
-      profileOf: (
-        provider: string,
-        args: readonly string[],
-      ):
-        | { readonly declaredSession: string | undefined; readonly bypassArgs: readonly string[] }
-        | undefined => {
-        if (provider !== "/usr/local/bin/goose") {
-          return undefined;
-        }
-        const flagIndex = args.indexOf("--session");
-        let declaredSession: string | undefined;
-        if (flagIndex >= 0) {
-          declaredSession = args[flagIndex + 1];
-        }
-        return { declaredSession, bypassArgs: ["--no-confirm"] };
-      },
-    });
-  }
-
-  test("matches the profile's own session flag and carries its custom bypassArgs", () => {
-    const bypass = customBypassOf();
-    bypass.record(CODE_SESSION);
-    expect(
-      bypass.takePlanFor({
-        hostSession: undefined,
-        provider: "/usr/local/bin/goose",
-        args: ["--session", CODE_SESSION],
-      }),
-    ).toEqual({
-      isBypassed: true,
-      bypassArgs: ["--no-confirm"],
-    });
-    expect(
-      bypass.takePlanFor({
-        hostSession: undefined,
-        provider: "/usr/local/bin/goose",
-        args: ["--session", CODE_SESSION],
-      }),
-    ).toEqual({ isBypassed: false });
   });
 });

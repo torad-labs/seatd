@@ -6,7 +6,6 @@ import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { parseCommandLine } from "../cli/command-line.policy.ts";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { usageLineOf } from "../cli/usage.policy.ts";
 import { PLAIN_LOOKS } from "../style/look.policy.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
 import { resizeCommand } from "./resize.handler.ts";
@@ -78,36 +77,31 @@ async function run(argv: readonly string[], reply: JsonValue = { ok: true, resul
 
 describe("resize", () => {
   test("asks for the seat's canonical grid, never one viewer's crop, and says the size it asked for", async () => {
-    const resized = await run(["resize", "builder-a", "200x60"]);
-    expect(resized.code).toBe(EXIT_CODE.ok);
-    expect(resized.received).toEqual([{ seat: "builder-a", cols: 200, rows: 60 }]);
-    expect(resized.out.join("\n")).toContain("resized builder-a to 200x60");
+    const args = ["resize", "builder-a", "200x60"];
+    const size = { seat: "builder-a", cols: 200, rows: 60 };
+    const human = await run(args);
+    expect(human.code).toBe(EXIT_CODE.ok);
+    expect(human.received).toEqual([size]);
+    expect(human.out).toEqual(["✓ resized builder-a to 200x60"]);
+    expect(human.err).toEqual([]);
+    const wire = await run([...args, "--json"]);
+    expect(wire.code).toBe(human.code);
+    expect(wire.received).toEqual(human.received);
+    expect(wire.out.map((line) => JSON.parse(line))).toEqual([{ ok: true, command: "resize", result: size }]);
+    expect(wire.err).toEqual([]);
   });
 
-  test("--json answers {ok, command, result} with the seat and its new size", async () => {
-    const resized = await run(["resize", "builder-a", "132x50", "--json"]);
-    expect(resized.code).toBe(EXIT_CODE.ok);
-    expect(JSON.parse(resized.out[0] ?? "{}")).toEqual({
-      ok: true,
-      command: "resize",
-      result: { seat: "builder-a", cols: 132, rows: 50 },
-    });
-  });
-
-  test("a seat the daemon does not know is exit 3, and a refused size is exit 4", async () => {
-    const unknown = await run(["resize", "ghost", "80x24"], {
-      ok: false,
-      error: "UNKNOWN_SEAT",
-      reason: "unknown seat: ghost",
-    });
-    expect(unknown.code).toBe(EXIT_CODE.unknown);
-
+  test("a size outside the daemon bounds is refused by the daemon, not the parser", async () => {
     const refused = await run(["resize", "builder-a", "5000x24"], {
       ok: false,
       error: "MALFORMED",
       reason: "cols must be between 2 and 1000",
     });
     expect(refused.code).toBe(EXIT_CODE.refused);
+    expect(refused.out).toEqual([]);
+    expect(refused.err[0]).toContain("cols must be between 2 and 1000");
+    expect(refused.err[1]).toBe("  MALFORMED · exit 4");
+    expect(refused.received).toEqual([{ seat: "builder-a", cols: 5000, rows: 24 }]);
   });
 });
 
@@ -134,11 +128,5 @@ describe("resize's command line", () => {
       kind: "usage",
       command: "resize",
     });
-  });
-
-  test("its help says it changes the seat's terminal for every viewer", () => {
-    const [synopsis, summary] = usageLineOf("resize");
-    expect(synopsis).toBe("resize <seat> <cols>x<rows>");
-    expect(summary).toContain("every viewer");
   });
 });

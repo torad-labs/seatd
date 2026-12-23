@@ -1,13 +1,10 @@
 import { type BuildIdentity, starterMismatch } from "@seatd/protocol/build-identity";
-import { ACP_MODE_FLAG } from "./pipe-model-launch.policy.ts";
+import { ACP_MODE_FLAG, CODEX_MODE_FLAG } from "./pipe-model-launch.policy.ts";
 
 /*
  * When `seatd-pipe` says that the seatd program that started it is another build (build-identity.ts). It says so once
  * for each translator its launcher starts, and never from a mode an agent runs on every call.
  */
-
-/** The flag a launcher starts its Codex translator with. */
-const CODEX_MODE_FLAG = "--codex";
 
 /**
  * The modes that say it, each run once for each translator start: `--acp`, the translator a launcher starts for an
@@ -35,4 +32,4 @@ function starterMismatchLine(input: {
   return `seatd-pipe: ${mismatch}`;
 }
 
-export { CODEX_MODE_FLAG, starterMismatchLine };
+export { starterMismatchLine };

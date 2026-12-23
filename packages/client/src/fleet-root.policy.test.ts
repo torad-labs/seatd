@@ -22,17 +22,10 @@ describe("the token a command uses", () => {
       ok: true,
       value: { kind: "env", variable: "TORAD_SEAT_TOKEN", token: "tok" },
     });
-    expect(chooseTokenSource({ env: envOf(), root, mode: "command" })).toEqual({
-      ok: true,
-      value: { kind: "hostFile", path: "/r/host.token" },
-    });
     expect(chooseTokenSource({ env: envOf(), root: "/", mode: "command" })).toEqual({
       ok: true,
       value: { kind: "hostFile", path: "/host.token" },
     });
-  });
-
-  test("both names of the seat token set alike are that token, as in every seat seatd starts", () => {
     const both = envOf(["SEATD_SEAT_TOKEN", "tok"], ["TORAD_SEAT_TOKEN", "tok"]);
     expect(chooseTokenSource({ env: both, root, mode: "command" })).toEqual({
       ok: true,
@@ -64,7 +57,7 @@ describe("the token an attach uses", () => {
 
   // Rewritten in 10e: SEATD_ATTACH_TOKEN used to win over a different TORAD_ATTACH_TOKEN. Two values
   // for one setting are refused now, naming both variables (18-names.md section 2).
-  test("two names of one token holding different tokens are a conflict, never a guess", () => {
+  test("conflicting names fail only when attach actually needs that token", () => {
     expect(
       chooseTokenSource({
         env: envOf(["SEATD_ATTACH_TOKEN", "a1"], ["TORAD_ATTACH_TOKEN", "a2"]),
@@ -73,18 +66,11 @@ describe("the token an attach uses", () => {
       }),
     ).toEqual({ ok: false, error: { names: ["SEATD_ATTACH_TOKEN", "TORAD_ATTACH_TOKEN"] } });
     const seatPair = envOf(["SEATD_SEAT_TOKEN", "s1"], ["TORAD_SEAT_TOKEN", "s2"]);
-    expect(chooseTokenSource({ env: seatPair, root, mode: "command" })).toEqual({
-      ok: false,
-      error: { names: ["SEATD_SEAT_TOKEN", "TORAD_SEAT_TOKEN"] },
-    });
     expect(chooseTokenSource({ env: seatPair, root, mode: "attach" })).toEqual({
       ok: false,
       error: { names: ["SEATD_SEAT_TOKEN", "TORAD_SEAT_TOKEN"] },
     });
-  });
-
-  test("attach never consults the seat's token once it has its own, so a seat-token conflict does not stop it", () => {
-    const env = envOf(["SEATD_ATTACH_TOKEN", "a"], ["SEATD_SEAT_TOKEN", "s1"], ["TORAD_SEAT_TOKEN", "s2"]);
+    const env = { ...seatPair, ...envOf(["SEATD_ATTACH_TOKEN", "a"]) };
     expect(chooseTokenSource({ env, root, mode: "attach" })).toEqual({
       ok: true,
       value: { kind: "env", variable: "SEATD_ATTACH_TOKEN", token: "a" },

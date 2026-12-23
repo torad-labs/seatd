@@ -25,6 +25,10 @@ const UNDELIVERED_ENDPOINT_VARIABLES: readonly string[] = [
 describe("harness profiles", () => {
   test("with none configured, the built-in profiles give trust its allowlist and local harness", () => {
     const config = load();
+    const blank = load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", "  "]);
+    expect(blank.harnesses.profiles).toHaveLength(BUILT_IN_PROFILES);
+    expect(config.trustSettings.allowlist).toEqual(["claude", "codex"]);
+    expect(blank.trustSettings.allowlist).toEqual(config.trustSettings.allowlist);
     expect(config.harnesses.profiles.map((profile) => profile.provider)).toEqual([
       "claude",
       "codex",
@@ -33,16 +37,34 @@ describe("harness profiles", () => {
     expect(config.trustSettings.localHarnessBasename).toBe("openclaw");
   });
 
-  test("TORAD_SEATD_HARNESS_PROFILES adds profiles, whose executables join trust's allowlist", () => {
-    const config = load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", QUILL_PROFILE]);
-    expect(config.harnesses.profileOf("quill")?.endpointEnvKey).toBe("QUILL_BASE_URL");
-    expect(config.trustSettings.allowlist).toEqual(["claude", "codex", "quill"]);
+  test("adding a profile updates trust even with an unknown field, without losing built-in session data", () => {
+    const raw = JSON.stringify([
+      { provider: "quill", executable: "quill", endpointEnv: "QUILL_BASE_URL", shell: true },
+      { provider: "codex", executable: "codex2" },
+    ]);
+    const { harnesses, trustSettings } = load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", raw]);
+    const quill = harnesses.profileOf("quill");
+    expect(quill?.endpointEnvKey).toBe("QUILL_BASE_URL");
+    expect(quill?.warnings).toContain("the profile has an unknown key 'shell'; ignored");
+    expect(trustSettings.allowlist).toEqual(["claude", "codex2", "quill"]);
+    expect(harnesses.profileOf("codex")?.executable).toEqual({ kind: "bareName", name: "codex2" });
+    expect(harnesses.profileOf("codex")?.sessions.resume).toBeDefined();
   });
 
-  test("a blank value adds none", () => {
-    expect(load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", "  "]).harnesses.profiles).toHaveLength(
-      BUILT_IN_PROFILES,
+  test("shell profiles can coexist with endpoints inherited from the caller's tooling", () => {
+    const shells = ["bash", "sh", "zsh", "fish", "dash", "ksh"];
+    const profiles = shells.map((shell) => ({ provider: `agent-${shell}`, executable: shell }));
+    const raw = JSON.stringify([
+      ...profiles,
+      { provider: "quill", executable: "quill", endpointEnv: "NODE_OPTIONS" },
+      { provider: "ink", executable: "ink", endpointEnv: "BASH_ENV" },
+    ]);
+    const { harnesses } = load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", raw]);
+    expect(profiles.map(({ provider }) => harnesses.profileOf(provider)?.executable)).toEqual(
+      shells.map((name) => ({ kind: "bareName", name })),
     );
+    expect(harnesses.profileOf("quill")?.endpointEnvKey).toBe("NODE_OPTIONS");
+    expect(harnesses.profileOf("ink")?.endpointEnvKey).toBe("BASH_ENV");
   });
 });
 
@@ -58,57 +80,14 @@ describe("harness profiles the daemon cannot use", () => {
     }
   });
 
-  test("profiles may describe a shell executable", () => {
-    for (const shell of ["bash", "sh", "zsh", "fish", "dash", "ksh"]) {
-      const raw = JSON.stringify([{ provider: "shell-agent", executable: shell }]);
-      const config = load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", raw]);
-      expect(config.harnesses.profileOf("shell-agent")?.executable).toEqual({
-        kind: "bareName",
-        name: shell,
-      });
-    }
-  });
-
-  test("future fields warn and built-in profile fields can be replaced", () => {
-    const raw = JSON.stringify([
-      { provider: "quill", executable: "quill", shell: true },
-      { provider: "codex", executable: "codex2" },
-    ]);
-    const { harnesses } = load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", raw]);
-    expect(harnesses.profileOf("quill")?.warnings).toContain(
-      "the profile has an unknown key 'shell'; ignored",
-    );
-    expect(harnesses.profileOf("codex")?.executable).toEqual({ kind: "bareName", name: "codex2" });
-    expect(harnesses.profileOf("codex")?.sessions.resume).toBeDefined();
-  });
-
-  test("an endpoint may use an inherited tooling variable", () => {
-    for (const endpointEnv of ["NODE_OPTIONS", "BASH_ENV"]) {
-      const raw = JSON.stringify([{ provider: "quill", executable: "quill", endpointEnv }]);
-      expect(
-        load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", raw]).harnesses.profileOf("quill")
-          ?.endpointEnvKey,
-      ).toBe(endpointEnv);
-    }
-  });
-
-  test("a profile whose endpoint variable a seat's start strips or sets itself stops the daemon", () => {
-    for (const key of UNDELIVERED_ENDPOINT_VARIABLES) {
-      const raw = JSON.stringify([{ provider: "quill", executable: "quill", endpointEnv: key }]);
+  test("an endpoint the seat cannot inherit is refused at the offending index even after a valid profile", () => {
+    const allowed = { provider: "quill", executable: "quill", endpointEnv: "QUILL_BASE_URL" };
+    for (const endpointEnv of UNDELIVERED_ENDPOINT_VARIABLES) {
+      const raw = JSON.stringify([allowed, { provider: "ink", executable: "ink", endpointEnv }]);
       expect(() => load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", raw])).toThrow(
-        `TORAD_SEATD_HARNESS_PROFILES profile 1 (quill): endpointEnv '${key}' is a variable a seat's start strips or sets itself, so it would never carry the endpoint`,
+        `TORAD_SEATD_HARNESS_PROFILES profile 2 (ink): endpointEnv '${endpointEnv}' is a variable a seat's start strips or sets itself, so it would never carry the endpoint`,
       );
     }
-  });
-
-  test("a refusal names the profile's place in the list", () => {
-    const raw = JSON.stringify([
-      { provider: "quill", executable: "quill", endpointEnv: "QUILL_BASE_URL" },
-      { provider: "ink", executable: "ink", endpointEnv: "PATH" },
-    ]);
-    expect(() => load(["HOME", "/h"], ["TORAD_SEATD_HARNESS_PROFILES", raw])).toThrow(
-      "TORAD_SEATD_HARNESS_PROFILES profile 2 (ink): endpointEnv 'PATH'",
-    );
   });
 });
 
@@ -122,13 +101,13 @@ test("endpoint validation uses the configured exact and prefix denylist", () => 
       ),
     ).toThrow("endpointEnv 'QUILL_BASE_URL'");
   }
-  expect(
-    load(
-      ["HOME", "/h"],
-      ["SEATD_HARNESS_PROFILES", QUILL_PROFILE],
-      ["SEATD_ENV_DENYLIST", JSON.stringify(["OTHER_*"])],
-    ).harnesses.profileOf("quill")?.endpointEnvKey,
-  ).toBe("QUILL_BASE_URL");
+  const allowed = load(
+    ["HOME", "/h"],
+    ["SEATD_HARNESS_PROFILES", QUILL_PROFILE],
+    ["SEATD_ENV_DENYLIST", JSON.stringify(["OTHER_*"])],
+  );
+  expect(allowed.harnesses.profileOf("quill")?.endpointEnvKey).toBe("QUILL_BASE_URL");
+  expect(allowed.trustSettings.allowlist).toEqual(["claude", "codex", "quill"]);
 });
 
 describe("an environment denylist the daemon refuses", () => {

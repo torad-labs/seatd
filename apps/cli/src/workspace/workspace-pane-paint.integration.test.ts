@@ -37,8 +37,11 @@ test("two styled panes keep their neighbors and the workspace controls intact", 
   for (let row = 0; row < terminal.rows; row += 1) {
     feed(outer, `\u001b[${row + 1};1H${"x".repeat(terminal.cols)}`);
   }
+  feed(left, `${csi}?1h${csi}?1000h${csi}?1006h${csi}?2004h${csi}?1004h\u001b]52;c;YQ==\u0007${csi}6n`);
+  expect(left.mode().isBracketedPaste).toBe(true);
+  expect(left.takeReplies().byteLength).toBeGreaterThan(0);
   feed(left, "\u001b[1;31;44mA界B");
-  feed(right, `${csi}32mRIGHT!`);
+  feed(right, `${csi}32mR${csi}38;2;17;93;201;48;2;229;41;73m${csi}4:3m${csi}58;2;109;43;19mIGHT!`);
   feed(outer, paint(left, { col: 1, row: 1, cols: 8, rows: 2 }).bytes);
   feed(outer, paint(right, { col: 10, row: 1, cols: 6, rows: 2 }).bytes);
   const rows = outer.frame().split("\n");
@@ -52,6 +55,12 @@ test("two styled panes keep their neighbors and the workspace controls intact", 
   expect(styled?.style.isBold).toBe(true);
   expect(outer.cells()[1]?.[2]?.width).toBe(2);
   expect(outer.cells()[1]?.[3]?.width).toBe(0);
+  expect(outer.cells()[1]?.[11]?.style).toEqual(right.cells()[0]?.[1]?.style);
+  expect(outer.mode().isBracketedPaste).toBe(false);
+  expect(outer.takeReplies().byteLength).toBe(0);
+  expect(outer.inputModes()).not.toContain("\u001b[?1h");
+  expect(outer.inputModes()).not.toContain("\u001b[?1000h");
+  expect(outer.inputModes()).not.toContain("\u001b[?1004h");
 });
 
 test("a wide glyph cut by a pane edge and an orphan continuation become blanks", () => {
@@ -80,29 +89,6 @@ test("a wide glyph cut by a pane edge and an orphan continuation become blanks",
     }).bytes,
   );
   expect(outer.frame().split("\n")[0]).toBe("abc xx  xxxxxxxxxxxx");
-});
-
-test("pane composition retains RGB and underline colors", () => {
-  using source = new RioScreen({ cols: 5, rows: 2 });
-  using outer = new RioScreen(terminal);
-  feed(source, `${csi}38;2;17;93;201;48;2;229;41;73m${csi}4:3m${csi}58;2;109;43;19mRGB`);
-  feed(outer, paint(source, { col: 1, row: 1, cols: 5, rows: 2 }).bytes);
-  expect(outer.cells()[1]?.[1]?.style).toEqual(source.cells()[0]?.[0]?.style);
-});
-
-test("pane composition does not replay program queries or input-mode setters", () => {
-  using source = new RioScreen({ cols: 8, rows: 2 });
-  using outer = new RioScreen(terminal);
-  feed(source, `${csi}?1h${csi}?1000h${csi}?1006h${csi}?2004h${csi}?1004h\u001b]52;c;YQ==\u0007${csi}6nA`);
-  expect(source.mode().isBracketedPaste).toBe(true);
-  expect(source.takeReplies().byteLength).toBeGreaterThan(0);
-  feed(outer, paint(source, { col: 1, row: 1, cols: 8, rows: 2 }).bytes);
-  expect(outer.frame().split("\n")[1]?.trim()).toBe("A");
-  expect(outer.mode().isBracketedPaste).toBe(false);
-  expect(outer.takeReplies().byteLength).toBe(0);
-  expect(outer.inputModes()).not.toContain("\u001b[?1h");
-  expect(outer.inputModes()).not.toContain("\u001b[?1000h");
-  expect(outer.inputModes()).not.toContain("\u001b[?1004h");
 });
 
 test("the focused pane owns the cursor after a later inactive pane paint", () => {

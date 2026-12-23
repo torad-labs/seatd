@@ -64,24 +64,6 @@ const firstDifference = (got: string, expected: string): string => {
   return "no differing row";
 };
 
-/** What is wrong with the hash after the first chunk that breaks it, or nothing when it holds throughout. */
-const hashFaultsOf = (name: string, { chunks, frozen }: Replay): string[] => {
-  using screen = openScreen(frozen);
-  let previous = screen.hash();
-  for (const [index, chunk] of chunks.entries()) {
-    const isDamaged = screen.feed(chunk);
-    const hash = screen.hash();
-    if (hash !== fnv1a(screen.frame())) {
-      return [`${name}, after chunk ${index}, the hash is not the FNV-1a of the frame`];
-    }
-    if (!isDamaged && hash !== previous) {
-      return [`${name}, after chunk ${index}, the hash changed without damage`];
-    }
-    previous = hash;
-  }
-  return [];
-};
-
 const recordings = listRecordings();
 
 describe("the screen engine on the recorded sessions", () => {
@@ -90,22 +72,26 @@ describe("the screen engine on the recorded sessions", () => {
   });
 
   for (const name of recordings) {
-    test(`${name}: each frame equals the one @xterm/headless showed`, async () => {
+    test(`${name}: frames match @xterm/headless and FNV-1a only changes on damage`, async () => {
       const { chunks, frozen } = await loadReplay(name);
       expect(frozen.frames.length).toBe(chunks.length);
       using screen = openScreen(frozen);
+      let previous = screen.hash();
       for (const [index, chunk] of chunks.entries()) {
-        screen.feed(chunk);
-        const got = trimRows(screen.frame());
+        const isDamaged = screen.feed(chunk);
+        const hash = screen.hash();
+        const frame = screen.frame();
+        expect(hash, `${name} after chunk ${index}`).toBe(fnv1a(frame));
+        expect(isDamaged || hash === previous, `${name} changed without damage after chunk ${index}`).toBe(
+          true,
+        );
+        previous = hash;
+        const got = trimRows(frame);
         const expected = frozen.frames[index] ?? "";
         if (got !== expected) {
           throw new Error(`${name}, after chunk ${index}, ${firstDifference(got, expected)}`);
         }
       }
-    });
-
-    test(`${name}: the hash is the legacy FNV-1a and holds when a feed reports no damage`, async () => {
-      expect(hashFaultsOf(name, await loadReplay(name))).toEqual([]);
     });
   }
 });

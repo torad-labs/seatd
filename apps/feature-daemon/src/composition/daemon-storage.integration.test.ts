@@ -146,17 +146,21 @@ function envCellOf(folder: string, seat: string): string | null | undefined {
 }
 
 describe("the declarations an earlier daemon stored", () => {
-  test("a row that kept a caller's tokens holds none at rest once the daemon has opened the database, and keeps its own variables", async () => {
+  test("a damaged env is untouched and cannot prevent token removal from the next row", async () => {
     const folder = newFolder();
+    storeRow(folder, "damaged", DAMAGED_ENV);
     storeRow(folder, "builder-a", DIRTY_ENV);
 
     await using stack = new AsyncDisposableStack();
     const storage = openDaemonStorage(folder, stack);
+    const damaged = storage.declarations.get(seatNamed("damaged"));
     const read = storage.declarations.get(seatNamed("builder-a"));
     await stack.disposeAsync();
 
     expect(read?.ok === true && read.value.env).toEqual(OWN_ENV);
     expect(JSON.parse(envCellOf(folder, "builder-a") ?? "null")).toEqual(OWN_ENV);
+    expect(damaged?.ok).toBe(false);
+    expect(envCellOf(folder, "damaged")).toBe(DAMAGED_ENV);
   });
 
   test("a row holding only what is no authority, the role token's former name among it, stays byte for byte", async () => {
@@ -172,18 +176,5 @@ describe("the declarations an earlier daemon stored", () => {
 
     expect(read?.ok === true && read.value.env).toEqual(JSON.parse(kept));
     expect(envCellOf(folder, "builder-a")).toBe(kept);
-  });
-
-  test("a row whose env cell is damaged stays as it was stored", async () => {
-    const folder = newFolder();
-    storeRow(folder, "builder-a", DAMAGED_ENV);
-
-    await using stack = new AsyncDisposableStack();
-    const storage = openDaemonStorage(folder, stack);
-    const read = storage.declarations.get(seatNamed("builder-a"));
-    await stack.disposeAsync();
-
-    expect(read?.ok).toBe(false);
-    expect(envCellOf(folder, "builder-a")).toBe(DAMAGED_ENV);
   });
 });

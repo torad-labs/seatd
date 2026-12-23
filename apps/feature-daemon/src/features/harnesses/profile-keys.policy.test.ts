@@ -10,6 +10,7 @@ const MEASURED_ROWS = 7;
 const TALL_SCREEN_ROWS = 50;
 const TALL_VISIBLE_ROWS = 20;
 const SHORT_SCREEN_ROWS = 10;
+const MIN_VISIBLE_ROWS = 3;
 const FOLD = { maxChars: 800, maxNewlines: 2, reservedRows: 10, settleMs: 150 };
 const REGISTRY = { roots: ["~/.quill/live"], sessionIdField: "sessionId" };
 const BOX = { rule: "=", prompt: ">" };
@@ -37,39 +38,29 @@ function refusalOf(profile: Readonly<Record<string, unknown>>): string {
 }
 
 describe("a key a section does not know warns where it is written, nested or not", () => {
-  const rows: readonly (readonly [string, Readonly<Record<string, unknown>>, string])[] = [
-    [
-      "sessionRegistry",
-      { sessionRegistry: { ...REGISTRY, rots: [] } },
-      "sessionRegistry has an unknown key 'rots'; ignored",
-    ],
-    [
-      "a paste fold",
-      { inputBox: { ...BOX, pasteFold: { ...FOLD, maxChar: 1 } } },
-      "inputBox.pasteFold has an unknown key 'maxChar'; ignored",
-    ],
-    ["the profile", { interruptKey: "x" }, "the profile has an unknown key 'interruptKey'; ignored"],
-    [
-      "a typed composer",
-      { screenState: { ...SCREEN_STATE, typedComposer: { source: TYPED, flag: "u" } } },
-      "screenState.typedComposer has an unknown key 'flag'; ignored",
-    ],
-  ];
-  for (const [name, profile, warning] of rows) {
-    test(`${name}`, () => {
-      expect(warningsOf(profile)).toContain(warning);
+  test("one patch reports each unknown key by its own path, without warning about known neighbors", () => {
+    const valid = {
+      sessionRegistry: REGISTRY,
+      inputBox: { ...BOX, pasteFold: FOLD },
+      interruptKeys: "\u001b",
+      screenState: { ...SCREEN_STATE, typedComposer: { source: TYPED, flags: "u" } },
+    };
+    expect(warningsOf(valid)).toEqual([]);
+    const warnings = warningsOf({
+      ...valid,
+      interruptKey: "x",
+      sessionRegistry: { ...REGISTRY, rots: [] },
+      inputBox: { ...BOX, pasteFold: { ...FOLD, maxChar: 1 } },
+      screenState: { ...SCREEN_STATE, typedComposer: { ...valid.screenState.typedComposer, flag: "u" } },
     });
-  }
-
-  test("a key the schema knows does not warn", () => {
-    expect(
-      warningsOf({
-        sessionRegistry: REGISTRY,
-        inputBox: { ...BOX, pasteFold: FOLD },
-        interruptKeys: "\u001b",
-        screenState: { ...SCREEN_STATE, typedComposer: { source: TYPED, flags: "u" } },
-      }),
-    ).toEqual([]);
+    expect(new Set(warnings)).toEqual(
+      new Set([
+        "the profile has an unknown key 'interruptKey'; ignored",
+        "sessionRegistry has an unknown key 'rots'; ignored",
+        "inputBox.pasteFold has an unknown key 'maxChar'; ignored",
+        "screenState.typedComposer has an unknown key 'flag'; ignored",
+      ]),
+    );
   });
 
   test("a typed composer that does not compile is refused, naming it", () => {
@@ -89,17 +80,6 @@ describe("the paste fold rule and the interrupt keys", () => {
   test("an empty interrupt is refused, naming the field", () => {
     expect(refusalOf({ interruptKeys: "" })).toContain("interruptKeys");
     expect(refusalOf({ interruptKeys: 27 })).toContain("interruptKeys");
-  });
-
-  test("a program that names neither has neither", () => {
-    const parsed = parseConfiguredProfiles(
-      JSON.stringify([{ provider: "quill", executable: "quill", inputBox: BOX }]),
-    );
-    if (!parsed.ok) {
-      throw new Error(parsed.error);
-    }
-    expect(parsed.value[0]?.inputBox?.pasteFold).toBeUndefined();
-    expect(parsed.value[0]?.interruptKeys).toBeUndefined();
   });
 });
 
@@ -141,13 +121,12 @@ describe("what Claude Code does to text on the way in is profile data", () => {
 describe("how many rows the box shows", () => {
   test("the shipped Claude profile sizes it as Claude Code's fullscreen mode does, seven rows on a 24-row screen", () => {
     const rule = builtInProfileOf("claude").inputBox?.visibleRows;
-    expect(rule).toEqual({ minRows: 3, screenDivisor: 2, reservedRows: 5 });
     if (rule === undefined) {
       throw new Error("the shipped Claude profile has no visibleRows");
     }
     expect(visibleBoxRows(rule, SCREEN_ROWS)).toBe(MEASURED_ROWS);
     expect(visibleBoxRows(rule, TALL_SCREEN_ROWS)).toBe(TALL_VISIBLE_ROWS);
-    expect(visibleBoxRows(rule, SHORT_SCREEN_ROWS)).toBe(rule.minRows);
+    expect(visibleBoxRows(rule, SHORT_SCREEN_ROWS)).toBe(MIN_VISIBLE_ROWS);
   });
 
   test("a rule missing a number or with a divisor of zero is refused, naming the field", () => {

@@ -16,16 +16,14 @@ const REPORT = [
 ].join("\n");
 const MORE_THAN_THERE_ARE = 5;
 
-test("each file is timed by the suite named for it, never by a describe inside it, the slowest first", () => {
-  expect(fileTimes(REPORT)).toEqual([
+test("the slowest are named on one line, as many as asked for", () => {
+  const times = fileTimes(REPORT);
+  expect(times).toEqual([
     { file: "apps/e2e/slow.e2e.test.ts", seconds: 11.75 },
     { file: "scripts/quick.test.ts", seconds: 0.25 },
   ]);
-});
-
-test("the slowest are named on one line, as many as asked for", () => {
-  expect(describeSlowest(fileTimes(REPORT), 1)).toBe("11.8s apps/e2e/slow.e2e.test.ts");
-  expect(describeSlowest(fileTimes(REPORT), MORE_THAN_THERE_ARE)).toBe(
+  expect(describeSlowest(times, 1)).toBe("11.8s apps/e2e/slow.e2e.test.ts");
+  expect(describeSlowest(times, MORE_THAN_THERE_ARE)).toBe(
     "11.8s apps/e2e/slow.e2e.test.ts, 0.3s scripts/quick.test.ts",
   );
 });

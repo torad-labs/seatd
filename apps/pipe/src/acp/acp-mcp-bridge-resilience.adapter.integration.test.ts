@@ -75,37 +75,9 @@ test("returns JSON-RPC -32603 instead of empty result when forward resolves unde
   }
 });
 
-test("catches unexpected errors in POST handling and returns JSON-RPC -32603 instead of HTTP 500", async () => {
+test("a corrupt manifest returns a JSON-RPC error; recovery reuses the session ID until reconnect", async () => {
   const logs: string[] = [];
-  const bridge = await startSdkMcpBridge({
-    forward: () => Promise.resolve({ jsonrpc: "2.0", id: ID_FIRST, result: {} }),
-    manifestOf: () => {
-      throw new Error("corrupt manifest store");
-    },
-    log: (line: string): void => {
-      logs.push(line);
-    },
-  });
-  try {
-    const response = await postJson(`${bridge.urlPrefix}/ccd_session`, bridge.token, {
-      jsonrpc: "2.0",
-      id: ID_UNEXPECTED_THROW,
-      method: "initialize",
-      params: {},
-    });
-    expect(response.status).toBe(HTTP_OK);
-    expect(await response.json()).toEqual({
-      jsonrpc: "2.0",
-      id: null,
-      error: { code: JSONRPC_INTERNAL_ERROR, message: expect.stringContaining("corrupt manifest store") },
-    });
-    expect(logs.some((line) => line.includes("corrupt manifest store"))).toBe(true);
-  } finally {
-    bridge.close();
-  }
-});
-
-test("resetSessions clears cached session ids so reconnected agy receives a fresh mcp-session-id", async () => {
+  let isBroken = true;
   const manifest: SdkMcpManifest = {
     initializeResult: { protocolVersion: "2025-11-25" },
     toolsListResult: { tools: [] },
@@ -113,39 +85,43 @@ test("resetSessions clears cached session ids so reconnected agy receives a fres
   const bridge = await startSdkMcpBridge({
     forward: () => Promise.resolve({ jsonrpc: "2.0", id: ID_FIRST, result: {} }),
     manifestOf: (serverName: string): SdkMcpManifest | undefined => {
+      if (isBroken) {
+        throw new Error("corrupt manifest store");
+      }
       if (serverName === "ccd_session") {
         return manifest;
       }
       return undefined;
     },
+    log: (line: string): void => {
+      logs.push(line);
+    },
   });
+  const initialize = (id: number): Promise<Response> =>
+    postJson(`${bridge.urlPrefix}/ccd_session`, bridge.token, {
+      jsonrpc: "2.0",
+      id,
+      method: "initialize",
+      params: {},
+    });
   try {
-    const target = `${bridge.urlPrefix}/ccd_session`;
-    const first = await postJson(target, bridge.token, {
+    const response = await initialize(ID_UNEXPECTED_THROW);
+    expect(response.status).toBe(HTTP_OK);
+    expect(await response.json()).toEqual({
       jsonrpc: "2.0",
-      id: ID_FIRST,
-      method: "initialize",
-      params: {},
+      id: null,
+      error: { code: JSONRPC_INTERNAL_ERROR, message: expect.stringContaining("corrupt manifest store") },
     });
-    const second = await postJson(target, bridge.token, {
-      jsonrpc: "2.0",
-      id: ID_SECOND,
-      method: "initialize",
-      params: {},
-    });
+    expect(logs.some((line) => line.includes("corrupt manifest store"))).toBe(true);
+
+    isBroken = false;
+    const first = await initialize(ID_FIRST);
+    expect(first.status).toBe(HTTP_OK);
     const firstId = first.headers.get("mcp-session-id");
     expect(firstId).toBeTruthy();
-    expect(second.headers.get("mcp-session-id")).toBe(firstId);
-
+    expect((await initialize(ID_SECOND)).headers.get("mcp-session-id")).toBe(firstId);
     bridge.resetSessions?.();
-
-    const third = await postJson(target, bridge.token, {
-      jsonrpc: "2.0",
-      id: ID_THIRD,
-      method: "initialize",
-      params: {},
-    });
-    const thirdId = third.headers.get("mcp-session-id");
+    const thirdId = (await initialize(ID_THIRD)).headers.get("mcp-session-id");
     expect(thirdId).toBeTruthy();
     expect(thirdId).not.toBe(firstId);
   } finally {

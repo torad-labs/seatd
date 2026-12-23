@@ -71,36 +71,6 @@ test("tails newly appended wakeup lines after resumeFromEnd and skips lines writ
   }
 });
 
-test("pollNow immediately flushes newly appended transcript steps without waiting for interval", async () => {
-  const root = `/tmp/seatd-wakeup-pollnow-${crypto.randomUUID()}`;
-  const transcriptPath = `${fixtureBrainOf(root)}/conv-pollnow/.system_generated/logs/transcript.jsonl`;
-  await Bun.write(transcriptPath, `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Old" })}\n`);
-
-  const steps: WakeupTranscriptStep[] = [];
-  const watcher = createWakeupWatchPort(createTranslatorAgyState(root, "session"), {
-    pollMs: LONG_POLL_MS,
-  }).watch({
-    agySessionId: "conv-pollnow",
-    onStep: (step: WakeupTranscriptStep): void => {
-      steps.push(step);
-    },
-  });
-  try {
-    await watcher.resumeFromEnd();
-    await Bun.write(
-      transcriptPath,
-      `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Old" })}\n${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Caught immediately" })}\n`,
-    );
-    await watcher.pollNow?.();
-    expect(steps).toEqual([
-      { kind: "planner", thinking: "", content: "Caught immediately", toolCalls: [], usage: undefined },
-    ]);
-  } finally {
-    watcher.stop();
-    await removeTempDir(root);
-  }
-});
-
 test("attaches watcher cleanly when transcript directory appears after initial resumeFromEnd", async () => {
   const root = `/tmp/seatd-wakeup-late-dir-${crypto.randomUUID()}`;
   await Bun.$`mkdir -p ${root}`.quiet();
@@ -173,7 +143,7 @@ test("a read agy writes is delivered by a look that passes over the turn's own r
   }
 });
 
-test("a read agy cut short is delivered whole from the full transcript, and as cut when it is not there", async () => {
+test("pollNow flushes a planner immediately and restores truncated reads only for matching full steps", async () => {
   const root = `/tmp/seatd-wakeup-cut-read-${crypto.randomUUID()}`;
   const logs = `${fixtureBrainOf(root)}/conv-cut/.system_generated/logs`;
   const base = `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Initial" })}\n`;
@@ -183,7 +153,7 @@ test("a read agy cut short is delivered whole from the full transcript, and as c
   await Bun.write(`${logs}/transcript_full.jsonl`, readLine({ stepIndex: READ_STEP, content: whole }));
 
   const steps: WakeupTranscriptStep[] = [];
-  const watcher = createWakeupWatchPort(createTranslatorAgyState(root, "session"), {
+  const watcher = createWakeupWatchPort(drivenWatchOf(root).agy, {
     pollMs: LONG_POLL_MS,
     fullWaitMs: SHORT_FULL_WAIT_MS,
   }).watch({
@@ -194,12 +164,25 @@ test("a read agy cut short is delivered whole from the full transcript, and as c
   });
   try {
     await watcher.resumeFromEnd();
+    const active = `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Caught immediately" })}\n`;
+    await appendTo(`${logs}/transcript.jsonl`, active);
+    await watcher.pollNow?.();
+    const planner: WakeupTranscriptStep = {
+      kind: "planner",
+      thinking: "",
+      content: "Caught immediately",
+      toolCalls: [],
+      usage: undefined,
+    };
+    expect(steps).toEqual([planner]);
+
     const inFull = readLine({ stepIndex: READ_STEP, content: cut, isCut: true });
     const notInFull = readLine({ stepIndex: READ_STEP + 1, content: cut, isCut: true });
-    await Bun.write(`${logs}/transcript.jsonl`, `${base}${inFull}${notInFull}`);
+    await appendTo(`${logs}/transcript.jsonl`, `${inFull}${notInFull}`);
     await watcher.pollNow?.();
 
     expect(steps).toEqual([
+      planner,
       { kind: "user_input", stepIndex: READ_STEP, content: whole, isTruncated: false },
       { kind: "user_input", stepIndex: READ_STEP + 1, content: cut, isTruncated: true },
     ]);

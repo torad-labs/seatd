@@ -21,7 +21,6 @@ const SEATS_GROUP = 'seats & <their> "names"';
 const NEEDS_A_READER = "needs a reader";
 const RUNS_WHEN_FALSE = "runs when the condition is false";
 const SCOPE_GROUP = "a real scope (needs systemd-run)";
-const SKIPPED_TEST_COUNT = 3;
 
 /** The tests in the seats file, one line each, numbered by the comments. */
 const SEAT_TEST = [
@@ -106,31 +105,19 @@ const placesOf = (report: string): Place[] =>
   skippedTests(report).map((left) => ({ file: left.file, line: left.line, reason: left.reason }));
 
 describe("tests a green bun test left out", () => {
-  test("a skipped, a conditionally skipped and a todo test are each named with their place", async () => {
-    const { report, exit } = await bunTestReport({ "seat.test.ts": SEAT_TEST });
-
+  test("skips and todos retain their group, file, line and reason across suites", async () => {
+    const { report, exit } = await bunTestReport({ "seat.test.ts": SEAT_TEST, "scope.test.ts": SCOPE_TEST });
     expect(exit).toBe(0);
     const skipped = skippedTests(report);
-    expect(placesOf(report)).toEqual([
-      { file: "seat.test.ts", line: 4, reason: "skipped" },
-      { file: "seat.test.ts", line: 6, reason: "skipped" },
-      { file: "seat.test.ts", line: 9, reason: "todo" },
+    // Bun writes nested groups inside out. Order the suites by file without reordering their cases.
+    const lines = describeSkipped(skipped.toSorted((a, b) => a.file.localeCompare(b.file))).split("\n");
+    expect(lines).toEqual([
+      `skipped  scope.test.ts:5  ${SCOPE_GROUP} > scopes > holds the seat`,
+      `skipped  scope.test.ts:6  ${SCOPE_GROUP} > scopes > stops it`,
+      `skipped  seat.test.ts:4  ${SEATS_GROUP} > skipped`,
+      `skipped  seat.test.ts:6  as root > ${SEATS_GROUP} > ${NEEDS_A_READER}`,
+      `todo  seat.test.ts:9  ${SEATS_GROUP} > later`,
     ]);
-    expect(skipped[0]?.name).toContain(SEATS_GROUP);
-    expect(skipped[1]?.name).toEndWith(NEEDS_A_READER);
-    expect(describeSkipped(skipped).split("\n")).toHaveLength(SKIPPED_TEST_COUNT);
-    expect(describeSkipped(skipped)).toContain("seat.test.ts:6");
-  });
-
-  test("a group left out by its condition names each test in it, and its name carries the reason", async () => {
-    const { report, exit } = await bunTestReport({ "scope.test.ts": SCOPE_TEST });
-
-    expect(exit).toBe(0);
-    expect(placesOf(report)).toEqual([
-      { file: "scope.test.ts", line: 5, reason: "skipped" },
-      { file: "scope.test.ts", line: 6, reason: "skipped" },
-    ]);
-    expect(skippedTests(report).every((left) => left.name.includes(SCOPE_GROUP))).toBe(true);
   });
 
   test("a run where every test ran leaves nothing out", async () => {
@@ -138,6 +125,7 @@ describe("tests a green bun test left out", () => {
 
     expect(exit).toBe(0);
     expect(skippedTests(report)).toEqual([]);
+    expect(failedTests(report)).toEqual([]);
   });
 });
 
@@ -160,13 +148,6 @@ describe("tests a red bun test failed", () => {
     expect(printed.split("\n").filter((line) => line.includes("screen line"))).toHaveLength(
       SHOWN_ERROR_LINES - 1,
     );
-  });
-
-  test("a run where every test passed has no failure", async () => {
-    const { report, exit } = await bunTestReport({ "seat.test.ts": ALL_RAN_TEST });
-
-    expect(exit).toBe(0);
-    expect(failedTests(report)).toEqual([]);
   });
 });
 

@@ -26,7 +26,7 @@ import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
  * read and the pipe inbox are the daemon's own; the files are on disk, and the clock is the world's.
  */
 
-test("a busy session whose record and transcript predate the restart reads working once it is registered again", async () => {
+test("the pre-restart transcript still marks the seat working and the inbox holds a new message until its turn", async () => {
   await withRig(async (rig) => {
     const { next } = rig.again;
     const read = createStatusActivityBridge({
@@ -45,11 +45,7 @@ test("a busy session whose record and transcript predate the restart reads worki
     );
     expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.livePath });
     expect(activityOf(false, await read.read(SEAT)).state).toBe("working");
-  });
-});
 
-test("a message the session queues mid-turn is held, then entered and settled when a turn of its own takes it", async () => {
-  await withRig(async (rig) => {
     const { inputs } = rig.again.next.seats.pipes;
     const inbox = pipeInboxOf(rig);
     const caller = listenerOf();

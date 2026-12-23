@@ -69,23 +69,6 @@ async function afterClawStopped(added: {
 
 describe("after a graceful stop with the resume off", () => {
   test(
-    "no conversation resumes, and the log names the seats left stopped",
-    async () => {
-      const machine = await builderStopped();
-
-      const after = await machine.boot({ resumeAfterDrain: "off" });
-      const line = await awaitLine(after, { logger: machine.logger, message: LEFT_OFF });
-      await waitQuietly(after);
-
-      expect(line.fields).toEqual({ seats: [BUILDER] });
-      expect(unwrap(await after.host.alive(BUILDER)).isAlive).toBe(false);
-      expect(specsOf(machine.recording, BUILDER)).toBe(1);
-      expect(linesSaying(machine.logger, RESUMED)).toEqual([]);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-
-  test(
     "a shell, which has no conversation, restarts beside a conversation that stays stopped",
     async () => {
       const machine = await newMachine();
@@ -160,6 +143,9 @@ describe("with the resume off, a conversation left stopped", () => {
       const left = await awaitLine(off, { logger: machine.logger, message: LEFT_OFF });
       await waitQuietly(off);
       expect(left.fields).toEqual({ seats: [BUILDER] });
+      expect(unwrap(await off.host.alive(BUILDER)).isAlive).toBe(false);
+      expect(specsOf(machine.recording, BUILDER)).toBe(1);
+      expect(linesSaying(machine.logger, RESUMED)).toEqual([]);
       expect(await pendingRecovery(machine.home)).toEqual([]);
       expect(await off.stop()).toBe(0);
       expect(await recoveryCancellation(machine.home, BUILDER)).toBeGreaterThan(0);

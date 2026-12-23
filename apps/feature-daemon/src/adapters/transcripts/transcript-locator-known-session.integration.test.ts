@@ -69,7 +69,7 @@ describe("a session a process bound to is shared with no one, while it ran or af
     });
   });
 
-  test("B, pinned to the session A's own look found A in, has no rollout while A runs, and has it once A has exited", () => {
+  test("B, pinned to the session A's own look found A in, has it only between A exiting and resuming", () => {
     withHome((homeDir) => {
       const world = knownSessionWorld(homeDir, { isRecorded: false, launch: "fresh" });
       expect(world.lookAt(EARLIER_SEAT)).toBe(world.rolloutA);
@@ -79,12 +79,17 @@ describe("a session a process bound to is shared with no one, while it ran or af
       expect(world.lookAt(LATER_SEAT)).toBeUndefined();
       world.exitEarlier();
       expect(world.lookAt(LATER_SEAT)).toBe(world.rolloutA);
+
+      // Resuming A back into ra claims it again; B was launched fresh despite its current pin.
+      world.resumeEarlier();
+      expect(world.lookAt(EARLIER_SEAT)).toBe(world.rolloutA);
+      expect(world.lookAt(LATER_SEAT)).toBeUndefined();
     });
   });
 });
 
 describe("a seat's declaration binds no process to the session it pins, whichever way it was started", () => {
-  test("A, started fresh under its seat's pin, has the pinned rollout as its transcript, and contends by its start for QA and RB, after its exit as while it runs", () => {
+  test("A, started fresh under its seat's pin, has the pinned rollout as its transcript, and still contends after undeclaration and exit", () => {
     withHome((homeDir) => {
       const world = knownSessionWorld(homeDir, { isRecorded: true, launch: "fresh under a pin of RA" });
       expect(world.lookAt(EARLIER_SEAT)).toBe(world.rolloutA);
@@ -92,35 +97,12 @@ describe("a seat's declaration binds no process to the session it pins, whicheve
       world.writeEarlierOwn();
 
       expect(world.lookAt(LATER_SEAT)).toBeUndefined();
+      world.undeclareEarlier();
+      expect(world.lookAt(LATER_SEAT)).toBeUndefined();
+      expect(world.pins.has(LATER_SEAT)).toBe(false);
       world.exitEarlier();
       expect(world.lookAt(LATER_SEAT)).toBeUndefined();
       expect(world.pins.has(LATER_SEAT)).toBe(false);
-    });
-  });
-
-  test("A, started fresh under its seat's pin, runs on after its seat is undeclared: B has no rollout and records none", () => {
-    withHome((homeDir) => {
-      const world = knownSessionWorld(homeDir, { isRecorded: true, launch: "fresh under a pin of RA" });
-      expect(world.lookAt(EARLIER_SEAT)).toBe(world.rolloutA);
-      world.startLater();
-      world.writeEarlierOwn();
-      world.undeclareEarlier();
-
-      expect(world.lookAt(LATER_SEAT)).toBeUndefined();
-      expect(world.pins.has(LATER_SEAT)).toBe(false);
-    });
-  });
-});
-
-describe("a process launched resuming the session its seat pins keeps it from a neighbour pinned to it", () => {
-  test("A, launched resuming the session its seat pins, never shares it with B, which was started fresh under a pin of it: A has the rollout and B has none", () => {
-    withHome((homeDir) => {
-      const world = knownSessionWorld(homeDir, { isRecorded: false, launch: "resuming RA" });
-      world.startLater();
-      world.pins.set(LATER_SEAT, "ra");
-
-      expect(world.lookAt(EARLIER_SEAT)).toBe(world.rolloutA);
-      expect(world.lookAt(LATER_SEAT)).toBeUndefined();
     });
   });
 });

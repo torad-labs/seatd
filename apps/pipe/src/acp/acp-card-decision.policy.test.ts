@@ -60,6 +60,11 @@ test.each<[string, JsonRecord, CardOutcome]>([
     { kind: "denied", reason: "No" },
   ],
   [
+    "a denial cannot approve even if a refusal label claims otherwise",
+    { subtype: "success", response: { behavior: "deny", refusalKind: "approved", updatedInput: SHOWN } },
+    { kind: "denied", reason: undefined },
+  ],
+  [
     "a deny without one",
     { subtype: "success", response: { behavior: "deny", message: "" } },
     { kind: "denied", reason: undefined },

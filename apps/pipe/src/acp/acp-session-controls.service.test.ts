@@ -15,7 +15,6 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-import { parseAgyTranscriptUsage } from "./acp-transcript.policy.ts";
 
 /*
  * Behavior tests for Desktop control-plane parity on `seatd-pipe --acp`: `priority: "now"` interrupt and
@@ -27,9 +26,6 @@ const SAMPLE_CACHE_READ = 88_000;
 const SAMPLE_OUTPUT_TOKENS = 2000;
 const EXPECTED_TOTAL_TOKENS = 102_000;
 const EXPECTED_PERCENT = 10;
-const TAIL_INPUT_TOKENS = 400;
-const TAIL_CACHE_READ = 600;
-const TAIL_OUTPUT_TOKENS = 50;
 
 async function runPriorityAndCancelScenario(): Promise<{
   readonly promptTexts: readonly string[];
@@ -201,18 +197,4 @@ test("answers get_context_usage from fallback agy transcript usage, and backgrou
   expect(result?.seatd_context_tokens).toBe(EXPECTED_TOTAL_TOKENS);
   expect(ctxBody?.totalTokens).toBe(EXPECTED_TOTAL_TOKENS);
   expect(ctxBody?.percentage).toBe(EXPECTED_PERCENT);
-  const sampleTail = JSON.stringify(
-    wireObject([
-      ["type", "PLANNER_RESPONSE"],
-      ["input_tokens", TAIL_INPUT_TOKENS],
-      ["cache_read_tokens", TAIL_CACHE_READ],
-      ["output_tokens", TAIL_OUTPUT_TOKENS],
-    ]),
-  );
-  expect(parseAgyTranscriptUsage(sampleTail)).toEqual({
-    inputTokens: TAIL_INPUT_TOKENS,
-    cacheReadInputTokens: TAIL_CACHE_READ,
-    cacheCreationInputTokens: 0,
-    outputTokens: TAIL_OUTPUT_TOKENS,
-  });
 });

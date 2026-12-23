@@ -13,10 +13,14 @@ const SWITCH: PipeModelSwitch = {
 };
 
 test("selects the first matching switch, with no switch for a plain model or no model", () => {
-  const specific: PipeModelSwitch = { ...SWITCH, prefix: "claude-antigravity--gem-" };
+  const specific: PipeModelSwitch = {
+    ...SWITCH,
+    prefix: "claude-antigravity--gem-",
+    translator: "/bin/gem",
+  };
   const model = "claude-antigravity--gem-4-neon";
-  expect(switchForModel([SWITCH, specific], model)).toBe(SWITCH);
-  expect(switchForModel([specific, SWITCH], model)).toBe(specific);
+  expect(switchForModel([SWITCH, specific], model)).toEqual(SWITCH);
+  expect(switchForModel([specific, SWITCH], model)).toEqual(specific);
   expect(switchForModel([SWITCH], "claude-sonnet-4-6")).toBeUndefined();
   expect(switchForModel([SWITCH], undefined)).toBeUndefined();
 });
@@ -34,15 +38,18 @@ test("reads the legacy wire form without enforcing profile-only rules", () => {
   expect(readWireModelSwitch({ ...SWITCH, translatorArgs: [] })).toEqual(SWITCH);
 });
 
-test.each([
-  [null],
-  [[]],
-  [{ ...SWITCH, prefix: "" }],
-  [{ ...SWITCH, translator: undefined }],
-  [{ ...SWITCH, translator: "~/bin/seatd-pipe" }],
-  [{ ...SWITCH, standInFlag: "stand-in" }],
-  [{ ...SWITCH, translatorArgs: null }],
-  [{ ...SWITCH, translatorArgs: ["--acp", 1] }],
-] as const)("ignores an incomplete or malformed wire entry: %j", (raw) => {
-  expect(readWireModelSwitch(raw)).toBeUndefined();
+test("wire switches need a non-empty prefix, absolute translator and flag", () => {
+  for (const key of ["prefix", "translator", "standInFlag"]) {
+    const incomplete = Object.fromEntries(Object.entries(SWITCH).filter(([name]) => name !== key));
+    expect(readWireModelSwitch(incomplete), key).toBeUndefined();
+    expect(readWireModelSwitch({ ...SWITCH, [key]: "" }), key).toBeUndefined();
+  }
+  expect(readWireModelSwitch({ ...SWITCH, translator: "~/bin/seatd-pipe" })).toBeUndefined();
+  expect(readWireModelSwitch({ ...SWITCH, standInFlag: "stand-in" })).toBeUndefined();
+});
+
+test("a malformed wire entry cannot fall back to a switch with its arguments stripped", () => {
+  expect(readWireModelSwitch(null)).toBeUndefined();
+  expect(readWireModelSwitch({ ...SWITCH, translatorArgs: null })).toBeUndefined();
+  expect(readWireModelSwitch({ ...SWITCH, translatorArgs: ["--acp", 1] })).toBeUndefined();
 });

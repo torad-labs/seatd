@@ -40,10 +40,12 @@ flowchart LR
   the daemon socket on the network. Local invitation and revoke commands use `web.sock`.
 - **`seatd-pipe`** connects to `seatd.sock` as a wire-protocol-1 client. For a registered seat,
   it gets the launch plan with `pipeSpawn`, relays caller input and seatd's `pipeInput` lines
-  to the child's stdin pipe, and reports its PID and exit with `pipeReport`. Normally the child
-  inherits stdout and stderr directly. When Claude Desktop launched the wrapper
-  (`CLAUDE_CODE_HOST_SESSION_ID` set), it relays stdout instead so it can add its own
-  stream-JSON events. The wrapper can re-register a live child after daemon restart.
+  to the child's stdin pipe, and reports its PID and exit with `pipeReport`. One child capture owns
+  stdin, stdout, stderr and exit. It feeds the journal and any Pipe Events subscriber from the same
+  physical reads and completed writes. If the journal is unavailable, an ordinary program still runs
+  through the same stream. A managed program needs its journal.
+  For Desktop, the launcher binds the [adapter and translator](pipe-adapters-v2.md) to each new child,
+  including a replacement. It can re-register a live child after daemon restart.
   A caller may rename the seat while it runs (capability `pipe-seat-rename`). The wrapper still registers and
   reports under the launch name, which stays the seat's key: a re-registration of a process the daemon still holds,
   under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks a new pid in the

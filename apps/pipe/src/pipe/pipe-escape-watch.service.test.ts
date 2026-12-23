@@ -144,16 +144,9 @@ describe("the runner ends without a claimed launch", () => {
     await edge.gate.whenSpawned;
     edge.gate.releaseSpawn();
     expect(await running).toBeUndefined();
-    expect(edge.lines).toHaveLength(1);
+    expect(edge.lines).toEqual([expect.stringContaining("runs in place")]);
+    expect(edge.files.size).toBe(0);
     expect(await lateRunOf(edge)).toEqual(REFUSED_LATE_RUN);
-  });
-
-  test("the guard handles stops when the watch lets a run start in place", async () => {
-    const edge = edgeOf({ isReadyAtSpawn: false, exitCode: CHILD_FAILURE_EXIT });
-    expect(await createPipeEscape(edge.deps).run(ARGS)).toBeUndefined();
-    expect(edge.signalEvents).toEqual(["guard", "release"]);
-    edge.send("SIGTERM");
-    expect(edge.killed).toEqual([]);
   });
 
   test("a ready file alone does not prevent a run in place", async () => {
@@ -165,6 +158,12 @@ describe("the runner ends without a claimed launch", () => {
     edge.childEnds();
     edge.gate.releaseSpawn();
     expect(await running).toBeUndefined();
+    expect(edge.spawned).toHaveLength(1);
+    expect(edge.removedDirs).toEqual([HANDOFF_DIR]);
+    expect(edge.lines).toEqual([expect.stringContaining(`exit ${CHILD_FAILURE_EXIT}`)]);
+    expect(edge.lines[0]).toContain("runs in place");
+    expect(edge.signalEvents).toEqual(["guard", "release"]);
+    edge.send("SIGTERM");
     expect(edge.killed).toEqual([]);
     expect(edge.files.size).toBe(0);
     expect(await lateRunOf(edge)).toEqual(REFUSED_LATE_RUN);
@@ -190,7 +189,7 @@ describe("the runner ends without a claimed launch", () => {
 });
 
 describe("the runner ends after the run inside won the claim", () => {
-  test("a killed runner has its run terminated and waited for, and answers with the runner's signal", async () => {
+  test("a killed runner waits for its child, escalates only at the TERM deadline and returns its own signal", async () => {
     const edge = edgeOf({
       isSpawnHeld: true,
       exitCode: SIGKILL_EXIT,
@@ -202,6 +201,11 @@ describe("the runner ends after the run inside won the claim", () => {
     edge.gate.releaseSpawn();
     expect(await Promise.race([running, nextTurn()])).toBe("waiting");
     expect(edge.killed).toEqual([TERM_TO_CHILD]);
+    await wakeTicks(edge, TERM_ESCALATE_TICKS - 1);
+    expect(edge.killed).toEqual([TERM_TO_CHILD]);
+    edge.gate.wakeTicks();
+    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
+    expect(edge.killed).toEqual([TERM_TO_CHILD, { pid: CHILD_PID, signal: "SIGKILL" }]);
     edge.childEnds();
     expect(await running).toBe(SIGKILL_EXIT);
     expect(edge.removedDirs).toEqual([HANDOFF_DIR]);
@@ -255,21 +259,6 @@ describe("a claimed run's normal exit", () => {
     expect(await running).toBe(PROGRAM_EXIT_255);
   });
 
-  test("escalates SIGTERM to SIGKILL and settles when an escaped child ignores SIGTERM", async () => {
-    const edge = edgeOf({ isSpawnHeld: true, exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    startChild(edge);
-    edge.gate.releaseSpawn();
-    await nextTurn();
-    expect(edge.killed).toEqual([TERM_TO_CHILD]);
-
-    await wakeTicks(edge, TERM_ESCALATE_TICKS);
-    expect(edge.killed).toEqual([TERM_TO_CHILD, { pid: CHILD_PID, signal: "SIGKILL" }]);
-    edge.childEnds();
-    expect(await running).toBe(SIGKILL_EXIT);
-  });
-
   test("gives up cleanly after SIGKILL grace ticks if a wedged process still appears alive", async () => {
     const edge = edgeOf({ isSpawnHeld: true, exitCode: CHILD_FAILURE_EXIT });
     const running = createPipeEscape(edge.deps).run(ARGS);
@@ -278,7 +267,10 @@ describe("a claimed run's normal exit", () => {
     edge.gate.releaseSpawn();
     await nextTurn();
 
-    await wakeTicks(edge, TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS);
+    await wakeTicks(edge, TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS - 1);
+    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
+    expect(edge.lines).toEqual([]);
+    edge.gate.wakeTicks();
     expect(await running).toBe(CHILD_FAILURE_EXIT);
     expect(edge.lines.some((line) => line.includes("SIGKILL"))).toBe(true);
   });

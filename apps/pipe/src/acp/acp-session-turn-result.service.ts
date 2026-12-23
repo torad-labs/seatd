@@ -9,12 +9,19 @@ import {
 } from "./acp-control.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
-import { isPromptNotAdmitted, persistInboxDrop, readSettled } from "./acp-inbox-cancel.service.ts";
+import {
+  confirmInboxPrompt,
+  finishInboxPrompt,
+  isPromptNotAdmitted,
+  persistInboxDrop,
+  readSettled,
+  stillAdmitted,
+} from "./acp-inbox-cancel.service.ts";
 import type { TurnEnding } from "./acp-interaction.service.ts";
 import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
 import { isPersonsMessage } from "./acp-stop-unsent.service.ts";
 import { isNativeEndTurn } from "./acp-turn-end.service.ts";
@@ -128,6 +135,54 @@ async function settledAnswer(
   return { kind: "ended" };
 }
 
+/** The opener's refusal stands. Its end_turn may only be a handoff, so use the turn's actual ending. */
+function forwardInboxSettlement(
+  state: AcpSessionState,
+  target: PromiseWithResolvers<AcpAnswer>,
+  answered: Promise<AcpAnswer>,
+  ending: AcpAnswer,
+): void {
+  void answered.then(
+    (settled: AcpAnswer): void => {
+      if (isNativeEndTurn(settled)) {
+        target.resolve(ending);
+      } else {
+        target.resolve(settled);
+      }
+    },
+    (error: unknown): void => {
+      state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
+      target.resolve({ kind: "ended" });
+    },
+  );
+}
+
+/** A handoff is not a read. Give the transcript its normal late-read window after a Stop or loss. */
+function settleInboxHandoffs(state: AcpSessionState, live: LiveSession, answer: AcpAnswer): void {
+  const { inboxAtEnd, isFinishedByAgy, readAtFinish } = state.steer;
+  const uncertain: InboxPrompt[] = [];
+  for (const pending of inboxAtEnd) {
+    if (stillAdmitted(state, pending)) {
+      if (isFinishedByAgy && readAtFinish.has(pending.uuid)) {
+        confirmInboxPrompt(state, pending.uuid);
+      } else {
+        uncertain.push(pending);
+      }
+    }
+  }
+  inboxAtEnd.clear();
+  if (uncertain.length > 0) {
+    trackImmediate(
+      state,
+      readSettled(state, answer).then(() => {
+        for (const pending of uncertain) {
+          finishInboxPrompt(state, pending, { live, isRejected: false });
+        }
+      }),
+    );
+  }
+}
+
 /** Ends the turn: its result, unless its message is the next turn again (`settleSteersAtTurnEnd`); false then. */
 async function endPromptTurn(
   state: AcpSessionState,
@@ -137,6 +192,7 @@ async function endPromptTurn(
   const { durationMs } = options;
   const answer = await settledAnswer(state, { live, answer: options.answer });
   confirmReadAtFinish(state, live);
+  settleInboxHandoffs(state, live, answer);
   // What was given in the turn is shown, or run next, before the result says the turn ended. A message given again
   // that `agy` let go of unread once more is not answered: it is the next turn, and its result comes with that.
   if (settleSteersAtTurnEnd(state, live, { answer, uuid: options.uuid })) {
@@ -172,15 +228,14 @@ async function endPromptTurn(
   }
   const error = unusableReasonOf(answer, detail);
   // Given back by an `agy` that was lost, with none opened in its place, it is in no turn that ends with this.
-  state.interaction.settleInput(options.uuid, { status: "dropped", reason: error });
+  const failedAttempt = { durationMs, model: state.currentModel, window };
+  state.interaction.settleInput(options.uuid, { status: "dropped", reason: error, failedAttempt });
   live.drawer.endTurn({
     userMessageUuid: options.uuid,
     stopReason: undefined,
     error,
-    durationMs,
     usage: EMPTY_USAGE,
-    model: state.currentModel,
-    window,
+    ...failedAttempt,
   });
   noteAnswered(state, options.uuid);
   return true;
@@ -215,4 +270,4 @@ async function reportUnavailableTurn(
   }
 }
 
-export { endPromptTurn, reportUnavailableTurn };
+export { endPromptTurn, forwardInboxSettlement, reportUnavailableTurn };

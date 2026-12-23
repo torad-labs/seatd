@@ -11,7 +11,7 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, JsonValue, SdkMessageForwarder } from "./acp.types.ts";
+import type { AcpAnswer, JsonValue, SdkMessageForwarder } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -28,8 +28,9 @@ const SHORT_MCP_TIMEOUT_MS = 25;
 const UNKNOWN_REQ_ID = 77;
 const MCP_RPC_ID = 19;
 
-test("refuses unknown incoming ACP requests immediately with -32601 so newer agy versions never block", async () => {
+test("a hung MCP forward does not block ACP refusals and times out with a Desktop cancel", async () => {
   const refused: { readonly id: JsonValue; readonly code: number; readonly message: string }[] = [];
+  let forward: SdkMessageForwarder | undefined;
   const agy = createFakeAgy((method) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -47,13 +48,27 @@ test("refuses unknown incoming ACP requests immediately with -32601 so newer agy
       },
     },
   };
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy: wrapped });
+  const harness = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy: wrapped,
+    onBridgeForward: (fn: SdkMessageForwarder): void => {
+      forward = fn;
+    },
+  });
   const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  const running = runAcpSession({ ...harness.deps, mcpCallTimeoutMs: SHORT_MCP_TIMEOUT_MS }, stdin.iterable);
+  stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_turn"] }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined && forward !== undefined);
+  const pending = forward?.("ccd_turn", {
+    jsonrpc: "2.0",
+    id: MCP_RPC_ID,
+    method: "tools/call",
+    params: {},
+  });
   agy.emit({ jsonrpc: "2.0", id: UNKNOWN_REQ_ID, method: "future/new_request", params: {} });
   await waitUntil(() => refused.length === 1);
+  const reply = await pending;
+  const forwardedId = findMcpRequestId(harness.emitted);
   stdin.end();
   await running;
 
@@ -64,37 +79,6 @@ test("refuses unknown incoming ACP requests immediately with -32601 so newer agy
       message: "Unsupported ACP request method: future/new_request",
     },
   ]);
-});
-
-test("times out hung SDK MCP forward calls, cancels Desktop request, and returns JSON-RPC -32603", async () => {
-  let forward: SdkMessageForwarder | undefined;
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: {} };
-  });
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy,
-    onBridgeForward: (fn: SdkMessageForwarder): void => {
-      forward = fn;
-    },
-  });
-  const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, mcpCallTimeoutMs: SHORT_MCP_TIMEOUT_MS }, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_turn"] }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined && forward !== undefined);
-  const reply = await forward?.("ccd_turn", {
-    jsonrpc: "2.0",
-    id: MCP_RPC_ID,
-    method: "tools/call",
-    params: {},
-  });
-  const forwardedId = findMcpRequestId(harness.emitted);
-  stdin.end();
-  await running;
-
   expect(reply).toMatchObject({
     jsonrpc: "2.0",
     id: MCP_RPC_ID,
@@ -108,25 +92,18 @@ test("times out hung SDK MCP forward calls, cancels Desktop request, and returns
   );
 });
 
-test("auto-revives dead agy once when session/prompt ends before any output and preserves guidance context", async () => {
-  const firstPrompts: JsonRecord[] = [];
-  const secondPrompts: JsonRecord[] = [];
-  const firstAgy = createFakeAgy((method, params) => {
-    if (method === "session/new") {
+function recoveringAgent(failure: "prompt" | "model" | "none"): ReturnType<typeof createFakeAgy> {
+  return createFakeAgy((method, params, self) => {
+    if (method === "session/new" || method === "session/resume") {
       return { kind: "result", result: ROSTER_RESULT };
     }
-    if (method === "session/prompt") {
-      firstPrompts.push(params);
+    if (failure === "model" && method === "session/set_config_option" && params.value === "gemini-4-argon") {
       return { kind: "ended" };
     }
-    return { kind: "result", result: {} };
-  });
-  const secondAgy = createFakeAgy((method, params, self) => {
-    if (method === "session/resume" || method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
     if (method === "session/prompt") {
-      secondPrompts.push(params);
+      if (failure === "prompt") {
+        return { kind: "ended" };
+      }
       self.emit(
         updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "revived" } }),
       );
@@ -134,71 +111,21 @@ test("auto-revives dead agy once when session/prompt ends before any output and 
     }
     return { kind: "result", result: {} };
   });
-  let spawns = 0;
+}
+
+test("revival retries the unanswered prompt with its guidance, then restores model and effort on a second exit", async () => {
+  const first = recoveringAgent("prompt");
+  const retry = recoveringAgent("model");
+  const replacement = recoveringAgent("none");
+  const connections = [first.connection, retry.connection, replacement.connection];
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy: firstAgy,
+    agy: first,
     claudeMemory: [{ path: "/home/u/.claude/CLAUDE.md", type: "User", text: "Keep calm." }],
   });
   const deps = {
     ...harness.deps,
-    startAgy: () => {
-      spawns += 1;
-      let target = secondAgy;
-      if (spawns === 1) {
-        target = firstAgy;
-      }
-      return Promise.resolve({ connection: target.connection, reason: "" });
-    },
-  };
-  const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
-  stdin.end();
-  await running;
-
-  expect(spawns).toBe(2);
-  expect(firstPrompts).toHaveLength(1);
-  expect(secondPrompts).toHaveLength(1);
-  expect(JSON.stringify(secondPrompts[0])).toContain("Keep calm.");
-  const results = harness.emitted.filter((line) => line.type === "result");
-  expect(results).toHaveLength(1);
-  expect(results[0]?.is_error).toBe(false);
-});
-
-test("auto-revives dead agy on set_model and preserves pre-open apply_flag_settings effort", async () => {
-  let configCalls = 0;
-  const firstAgy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/set_config_option") {
-      configCalls += 1;
-      if (configCalls > 2) {
-        return { kind: "ended" };
-      }
-    }
-    return { kind: "result", result: {} };
-  });
-  const secondAgy = createFakeAgy((method) => {
-    if (method === "session/resume" || method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: {} };
-  });
-  let spawns = 0;
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy: firstAgy });
-  const deps = {
-    ...harness.deps,
-    startAgy: () => {
-      spawns += 1;
-      let target = secondAgy;
-      if (spawns === 1) {
-        target = firstAgy;
-      }
-      return Promise.resolve({ connection: target.connection, reason: "" });
-    },
+    startAgy: () => Promise.resolve({ connection: connections.shift(), reason: "no more children" }),
   };
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
@@ -206,18 +133,28 @@ test("auto-revives dead agy on set_model and preserves pre-open apply_flag_setti
     controlLine("effort-pre", { subtype: "apply_flag_settings", settings: { effortLevel: "high" } }),
   );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
   stdin.push(controlLine("model-1", { subtype: "set_model", model: "claude-antigravity--gem-4-argon" }));
   stdin.end();
   await running;
 
-  expect(spawns).toBe(2);
   expect(findControlReply(harness.emitted, "effort-pre")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject({ response: { subtype: "success" } });
-  expect(secondAgy.calls).toContainEqual({
+  const prompts = first.calls.filter((call) => call.method === "session/prompt");
+  expect(prompts).toHaveLength(1);
+  const retried = retry.calls.filter((call) => call.method === "session/prompt");
+  expect(retried).toHaveLength(1);
+  expect(JSON.stringify(retried[0]?.params.prompt)).toContain("Keep calm.");
+  expect(JSON.stringify(retried[0]?.params.prompt)).toContain("Hello");
+  expect(replacement.calls.some((call) => call.method === "session/prompt")).toBe(false);
+  const results = harness.emitted.filter((line) => line.type === "result");
+  expect(results.map((line) => line.is_error)).toEqual([false]);
+  expect(replacement.calls).toContainEqual({
     method: "session/set_config_option",
     params: { sessionId: "agy-sess-1", configId: "thought_level", value: "high" },
   });
-  expect(secondAgy.calls).toContainEqual({
+  expect(replacement.calls).toContainEqual({
     method: "session/set_config_option",
     params: { sessionId: "agy-sess-1", configId: "model", value: "gemini-4-argon" },
   });

@@ -32,41 +32,14 @@ async function operatorLoop(world: MessagingWorld, raw: string): Promise<Operato
   return { release, loop };
 }
 
-describe("messaging service seat input", () => {
-  test("a pump paste waits for the operator's closed loop already in progress on that seat, its row still queued", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    const operator = await operatorLoop(world, "builder-a");
-
-    const pumped = world.pump();
-    await settle();
-    // Nothing is written before the row's turn, so a stop here would leave it for the next daemon to paste.
-    expect(world.outbox.get(sent.messageId)?.state).toBe("queued");
-
-    operator.release();
-    expect((await operator.loop).ok).toBe(true);
-    await pumped;
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-    expect(pastes(world)).toEqual(["builder-a: the operator's own words", "builder-a: host: hello world"]);
-  });
-
-  test("another seat's closed loop does not hold a seat's paste back", async () => {
-    const world = await createMessagingWorld(["builder-a", "builder-b"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    const operator = await operatorLoop(world, "builder-b");
-
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-
-    operator.release();
-    expect((await operator.loop).ok).toBe(true);
-  });
-});
-
 describe("messaging service seat input held by a closed loop", () => {
   test("a seat held by a closed loop holds back only its own messages: another seat's is pasted at once, and the held seat's keep their order", async () => {
     const world = await createMessagingWorld(["builder-a", "builder-b"]);
+    const earlier = accepted(world.messaging, { recipient: "builder-b", text: "earlier" });
     const operator = await operatorLoop(world, "builder-a");
+    // With no work for the busy seat, the whole cycle can finish before the operator releases it.
+    await world.pump();
+    expect(world.outbox.get(earlier.messageId)?.state).toBe("actuated");
 
     const firstToA = accepted(world.messaging, { recipient: "builder-a", text: "first for a" });
     world.clock.advance(1);
@@ -79,7 +52,12 @@ describe("messaging service seat input held by a closed loop", () => {
     });
     await settle();
 
-    expect(pastes(world)).toEqual(["builder-a: the operator's own words", "builder-b: host: only for b"]);
+    const beforeRelease = [
+      "builder-a: the operator's own words",
+      "builder-b: host: earlier",
+      "builder-b: host: only for b",
+    ];
+    expect(pastes(world)).toEqual(beforeRelease);
     expect(world.outbox.get(toB.messageId)?.state).toBe("actuated");
     expect(world.outbox.get(firstToA.messageId)?.state).toBe("queued");
     expect(world.outbox.get(secondToA.messageId)?.state).toBe("queued");
@@ -87,11 +65,10 @@ describe("messaging service seat input held by a closed loop", () => {
     expect(isCycleDone).toBe(false);
 
     operator.release();
-    await operator.loop;
+    expect((await operator.loop).ok).toBe(true);
     await pumped;
     expect(pastes(world)).toEqual([
-      "builder-a: the operator's own words",
-      "builder-b: host: only for b",
+      ...beforeRelease,
       "builder-a: host: first for a",
       "builder-a: host: second for a",
     ]);
@@ -175,42 +152,32 @@ describe("messaging service seat input over a quiesce", () => {
 });
 
 describe("messaging service seat input over a failing outbox", () => {
-  test("a row that cannot advance on one seat does not stop another seat's, and the cycle reports it once every seat is done", async () => {
+  test("a failing write holds back only its own seat, whose rows retry in order without replaying the other seat", async () => {
+    const disk: { isFailing: boolean } = { isFailing: true };
     const { outbox } = outboxOnDisk((row) => {
-      if (row.recipient === builderA) {
+      if (disk.isFailing && row.recipient === builderA) {
         throw new Error("the outbox cannot write builder-a's row");
       }
     });
     const world = await createMessagingWorld(["builder-a", "builder-b"], { openOutbox: () => outbox });
-    const toA = accepted(world.messaging, { recipient: "builder-a", text: "for a" });
-    const toB = accepted(world.messaging, { recipient: "builder-b", text: "for b" });
-
-    expect(await cycleFailures(world.pump())).toEqual(["the outbox cannot write builder-a's row"]);
-    expect(pastes(world)).toEqual(["builder-b: host: for b"]);
-    expect(world.outbox.get(toB.messageId)?.state).toBe("actuated");
-    expect(world.outbox.get(toA.messageId)?.state).toBe("queued");
-  });
-
-  test("a row whose turn fails before its paste is never settled as pasted: it and the rows behind it stay queued, and the next cycle pastes them in order", async () => {
-    const disk: { isFailing: boolean } = { isFailing: true };
-    const { outbox } = outboxOnDisk(() => {
-      if (disk.isFailing) {
-        throw new Error("the outbox cannot be written");
-      }
-    });
-    const world = await createMessagingWorld(["builder-a"], { openOutbox: () => outbox });
     const first = accepted(world.messaging, { recipient: "builder-a", text: "first" });
+    const toB = accepted(world.messaging, { recipient: "builder-b", text: "for b" });
     world.clock.advance(1);
     const second = accepted(world.messaging, { recipient: "builder-a", text: "second" });
 
-    expect(await cycleFailures(world.pump())).toEqual(["the outbox cannot be written"]);
+    expect(await cycleFailures(world.pump())).toEqual(["the outbox cannot write builder-a's row"]);
     expect(world.outbox.get(first.messageId)?.state).toBe("queued");
     expect(world.outbox.get(second.messageId)?.state).toBe("queued");
-    expect(pastes(world)).toEqual([]);
+    expect(world.outbox.get(toB.messageId)?.state).toBe("actuated");
+    expect(pastes(world)).toEqual(["builder-b: host: for b"]);
 
     disk.isFailing = false;
     await world.pump();
-    expect(pastes(world)).toEqual(["builder-a: host: first", "builder-a: host: second"]);
+    expect(pastes(world)).toEqual([
+      "builder-b: host: for b",
+      "builder-a: host: first",
+      "builder-a: host: second",
+    ]);
     expect(world.outbox.get(first.messageId)?.state).toBe("actuated");
     expect(world.outbox.get(second.messageId)?.state).toBe("actuated");
   });

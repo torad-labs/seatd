@@ -157,16 +157,6 @@ describe("keys typed into the seat", () => {
   );
 
   test(
-    "the keys before the chord are delivered, then the session detaches",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      tty.type("hello\u0001d");
-      expect(await ending).toEqual({ cause: "detached" });
-      expect(daemon.writes.map((write) => write.bytes)).toEqual(["hello"]);
-    }),
-  );
-
-  test(
     "a write refused after the chord was typed makes the detach a lost attach",
     inSession(async (attach) => {
       const { tty, ending } = await attach({

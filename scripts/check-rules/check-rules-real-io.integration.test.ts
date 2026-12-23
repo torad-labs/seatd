@@ -1,4 +1,4 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import {
   astGrepFindings,
@@ -68,47 +68,25 @@ const SAVED_THEN_STORED: readonly SourceLine[] = [
   { code: "Bun.listen = listen;" },
 ];
 
-describe("real I/O in a unit test", () => {
-  test("a *.test.ts that calls Bun's I/O is refused, and putting a fake in Bun's place is not", async () => {
-    const io = sourceOf(CALLS);
-    const findings = await astGrepFindings({ [UNIT]: io, [INTEGRATION]: io, [END_TO_END]: io });
-
-    expect(filesReportedBy(findings, ["unit-test-real-io"])).toEqual([UNIT]);
-    expect(linesReportedBy(findings, { ruleId: "unit-test-real-io", file: UNIT })).toEqual(
-      expectedLinesOf(CALLS),
-    );
+test("unit-test-real-io flags calls and escaped handles, not restored fakes or real-edge suites", async () => {
+  const io = [...CALLS, ...ESCAPES];
+  const sample = sourceOf(io);
+  const used = `${FEATURE}/used.service.test.ts`;
+  const stored = `${FEATURE}/stored.service.test.ts`;
+  const findings = await astGrepFindings({
+    [UNIT]: sample,
+    [INTEGRATION]: sample,
+    [END_TO_END]: sample,
+    [`${FEATURE}/fake.service.test.ts`]: sourceOf(FAKE),
+    [used]: sourceOf(SAVED_THEN_USED),
+    [stored]: sourceOf(SAVED_THEN_STORED),
   });
 
-  test("an I/O function taken as a value is refused as a call is, however it is spelled", async () => {
-    const escaped = sourceOf(ESCAPES);
-    const findings = await astGrepFindings({
-      [UNIT]: escaped,
-      [INTEGRATION]: escaped,
-      [END_TO_END]: escaped,
-    });
-
-    expect(filesReportedBy(findings, ["unit-test-real-io"])).toEqual([UNIT]);
-    expect(linesReportedBy(findings, { ruleId: "unit-test-real-io", file: UNIT })).toEqual(
-      expectedLinesOf(ESCAPES),
-    );
-  });
-
-  test("a fake may replace an I/O function, or save it and put it back, and a saved copy used otherwise is refused", async () => {
-    const faked = `${FEATURE}/widget.service.test.ts`;
-    const used = `${FEATURE}/gadget.service.test.ts`;
-    const stored = `${FEATURE}/gizmo.service.test.ts`;
-    const findings = await astGrepFindings({
-      [faked]: sourceOf(FAKE),
-      [used]: sourceOf(SAVED_THEN_USED),
-      [stored]: sourceOf(SAVED_THEN_STORED),
-    });
-
-    expect(filesReportedBy(findings, ["unit-test-real-io"])).toEqual([used, stored].toSorted());
-    expect(linesReportedBy(findings, { ruleId: "unit-test-real-io", file: used })).toEqual(
-      expectedLinesOf(SAVED_THEN_USED),
-    );
-    expect(linesReportedBy(findings, { ruleId: "unit-test-real-io", file: stored })).toEqual(
-      expectedLinesOf(SAVED_THEN_STORED),
-    );
-  });
+  const ruleId = "unit-test-real-io";
+  expect(filesReportedBy(findings, [ruleId])).toEqual([stored, used, UNIT]);
+  expect(linesReportedBy(findings, { ruleId, file: UNIT }), UNIT).toEqual(expectedLinesOf(io));
+  expect(linesReportedBy(findings, { ruleId, file: used }), used).toEqual(expectedLinesOf(SAVED_THEN_USED));
+  expect(linesReportedBy(findings, { ruleId, file: stored }), stored).toEqual(
+    expectedLinesOf(SAVED_THEN_STORED),
+  );
 });

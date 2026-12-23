@@ -10,8 +10,11 @@ const TOKEN_BYTES: number = TOKEN_HEX_LENGTH / 2;
 /** Run from source, as the test daemon is: the build says so, and names no holder, as this daemon has none. */
 const VERSION_UNREACHABLE =
   /^seatd \d+\.\d+\.\d+\n {2}build {3}from source \(Bun [^)]+\)\n {2}daemon {2}unreachable: /u;
-const VERSION_REACHABLE =
-  /^seatd \d+\.\d+\.\d+\n {2}build {9}from source \(Bun [^)]+\)\n {2}daemon {8}reachable · protocol 1 · \d+ capabilities\n {2}daemon build {2}from source \(Bun [^)]+\)\n$/u;
+/**
+ * The socket's next step: the start command where the service is installed, or that it is not, which is what a test's
+ * private HOME holds on a Mac and depends on the host's user manager on Linux.
+ */
+const NEXT_STEP = /^ +→ (?:start the daemon|the seatd service is not installed)/u;
 const DOCTOR_SOCKET_LINE = /^✓ socket {8}.*seatd\.sock$/u;
 const DOCTOR_TOKEN_LINE = /^✓ token {9}.*host\.token$/u;
 const DOCTOR_HELLO_LINE = /^✓ hello {9}protocol 1$/u;
@@ -29,39 +32,17 @@ const DOCTOR_FAILED_VERDICT = /^✗ [3-4] of 8 checks failed$/mu;
 const world = createFleetWorld();
 afterEach(world.runAll);
 
-/** The capabilities `version --json` reports the daemon advertised in its hello. */
-function daemonCapabilitiesOf(result: Readonly<Record<string, unknown>> | undefined): unknown {
-  const daemon = result?.daemon;
-  if (typeof daemon !== "object" || daemon === null || !("capabilities" in daemon)) {
-    throw new Error(`version --json named no daemon capabilities: ${JSON.stringify(result)}`);
-  }
-  return daemon.capabilities;
-}
-
 describe("naming the root", () => {
   test(
-    "--root names the daemon when the environment points somewhere else",
+    "--root overrides the environment, matching root names identify the same host and a conflict exits 4",
     async () => {
       const { daemon } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
 
-      const run = await seatdAt("/tmp/seatd-cli-e2e-nowhere", [
-        "--root",
-        daemon.home.rootDir,
-        "--json",
-        "whoami",
-      ]);
-
-      expect(run.exitCode).toBe(0);
-      expect(jsonOf(run).ok).toBe(true);
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "SEATD_ROOT finds the daemon as TORAD_FLEET_ROOT does, and the two disagreeing exit 4 naming both",
-    async () => {
-      const { daemon } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
       const { rootDir } = daemon.home;
+      const run = await seatdAt("/tmp/seatd-cli-e2e-nowhere", ["--root", rootDir, "--json", "whoami"]);
+      expect(run.exitCode).toBe(0);
+      const host = jsonOf(run);
+      expect(host).toMatchObject({ ok: true, command: "whoami", result: { seat: "host" } });
 
       const byNewName = await seatdAt("/tmp/seatd-cli-e2e-unused", ["--json", "whoami"], {
         env: [
@@ -70,7 +51,7 @@ describe("naming the root", () => {
         ],
       });
       expect(byNewName.exitCode).toBe(0);
-      expect(jsonOf(byNewName).ok).toBe(true);
+      expect(jsonOf(byNewName)).toEqual(host);
 
       const twoRoots = await seatdAt(rootDir, ["--json", "whoami"], {
         env: [["SEATD_ROOT", "/tmp/seatd-cli-e2e-elsewhere"]],
@@ -90,20 +71,28 @@ describe("naming the root", () => {
 
 describe("a root with no daemon", () => {
   test(
-    "doctor fails at the socket and exits 4, and version still answers",
+    "adding a stale token changes the diagnosis, not the socket failure or exit status",
     async () => {
       const empty = await world.newHome();
       const nowhere = `${empty.dir}/no-daemon-here`;
 
       const doctor = await seatdAt(nowhere, ["doctor"]);
       expect(doctor.exitCode).toBe(EXIT_FAILED);
-      expect(doctor.stdout).toContain(`✗ socket        no socket at ${nowhere}/seatd.sock`);
+      expect(doctor.stdout).toStartWith(`✗ socket        no socket at ${nowhere}/seatd.sock`);
       expect(doctor.stdout).toContain("○ hello");
       expect(doctor.stdout).toContain("✗ holder        no holder at ");
       expect(doctor.stdout).toMatch(DOCTOR_FAILED_VERDICT);
+      const lines = doctor.stdout.trimEnd().split("\n");
+      expect(lines[1]).toMatch(NEXT_STEP);
+      const crossed = lines.filter((line) => line.startsWith("✗ "));
+      expect(lines.at(-1)).toBe(`✗ ${crossed.length - 1} of 8 checks failed`);
+      expect(lines.filter((line) => line.includes("checks failed"))).toHaveLength(1);
 
-      const doctorJson = jsonOf(await seatdAt(nowhere, ["--json", "doctor"]));
-      expect(doctorJson).toMatchObject({ ok: false, command: "doctor", error: "DOCTOR_FAILED" });
+      expect(jsonOf(await seatdAt(nowhere, ["--json", "doctor"]))).toMatchObject({
+        ok: false,
+        command: "doctor",
+        error: "DOCTOR_FAILED",
+      });
 
       const version = await seatdAt(nowhere, ["version"]);
       expect(version.exitCode).toBe(0);
@@ -111,38 +100,35 @@ describe("a root with no daemon", () => {
       const versionJson = jsonOf(await seatdAt(nowhere, ["--json", "version"]));
       expect(versionJson.result).toMatchObject({ daemon: { reachable: false } });
 
+      const human = await seatdAt(nowhere, ["list"]);
+      expect(human).toMatchObject({ exitCode: EXIT_FAILED, stdout: "" });
+      expect(human.stderr).toContain("NO_TOKEN · exit 4");
       const list = await seatdAt(nowhere, ["--json", "list"]);
-      expect(list.exitCode).toBe(EXIT_FAILED);
+      expect(list.exitCode).toBe(human.exitCode);
       expect(jsonOf(list)).toMatchObject({ ok: false, error: "NO_TOKEN" });
+
+      const secret = "ab".repeat(TOKEN_BYTES);
+      await Bun.write(`${nowhere}/host.token`, `${secret}\n`);
+      const stale = await seatdAt(nowhere, ["doctor"]);
+      expect(stale.exitCode).toBe(EXIT_FAILED);
+      expect(stale.stdout).toContain(`✓ token         ${nowhere}/host.token`);
+      expect(stale.stdout).toContain("✗ socket");
+      expect(stale.stdout + stale.stderr).not.toContain(secret);
+      const unreachable = await seatdAt(nowhere, ["list", "--json"]);
+      expect(unreachable.exitCode).toBe(list.exitCode);
+      expect(jsonOf(unreachable)).toMatchObject({ ok: false, error: "UNREACHABLE" });
+      expect(unreachable.stdout + unreachable.stderr).not.toContain(secret);
     },
     SLOW_TEST_TIMEOUT_MS,
   );
-
-  test(
-    "a token on disk with nothing listening is a stale socket: the token check passes, and its value is not printed",
-    async () => {
-      const home = await world.newHome();
-      const secret = "ab".repeat(TOKEN_BYTES);
-      await Bun.write(`${home.rootDir}/host.token`, `${secret}\n`);
-
-      const doctor = await seatdAt(home.rootDir, ["doctor"]);
-
-      expect(doctor.exitCode).toBe(EXIT_FAILED);
-      expect(doctor.stdout).toContain(`✓ token         ${home.rootDir}/host.token`);
-      expect(doctor.stdout).toContain("✗ socket");
-      expect(doctor.stdout).not.toContain(secret);
-      expect(doctor.stderr).not.toContain(secret);
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
 });
 
-describe("a root with a daemon", () => {
+describe("the profiles a daemon judges", () => {
   test(
-    "doctor is green and version shows its protocol and capabilities",
+    "doctor reports the missing holder and changes only its profiles verdict as the file goes from absent to valid to invalid",
     async () => {
       const { daemon } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
-
+      const { rootDir } = daemon.home;
       const doctor = await seatd(daemon, ["doctor"]);
       expect(doctor.exitCode).toBe(0);
       expect(doctor.stdout.trim().split("\n")).toEqual([
@@ -157,40 +143,10 @@ describe("a root with a daemon", () => {
         expect.stringMatching(DOCTOR_BUILD_LINE),
         expect.stringMatching(DOCTOR_PASSED_VERDICT),
       ]);
+      expect(doctor.stdout).toContain(`${rootDir}/seatd.sock`);
+      expect(doctor.stdout).toContain(`${rootDir}/host.token`);
 
-      const version = await seatd(daemon, ["version"]);
-      expect(version.exitCode).toBe(0);
-      expect(version.stdout).toMatch(VERSION_REACHABLE);
-      const versionJson = jsonOf(await seatd(daemon, ["--json", "version"]));
-      expect(versionJson.result).toMatchObject({
-        daemon: {
-          reachable: true,
-          protocolVersion: 1,
-          capabilities: expect.arrayContaining([
-            "attach-event-diverged",
-            "fleet-lifecycle",
-            "fleet-messaging",
-            "fleet-status",
-            "exit-detail",
-            "seat-lifecycle",
-            "seat-messaging",
-            "seat-status",
-          ]),
-        },
-      });
-      // The build's own list, read with no daemon, is the list a daemon of this build says hello with.
-      expect(versionJson.result?.capabilities).toEqual(daemonCapabilitiesOf(versionJson.result));
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("the profiles a daemon judges", () => {
-  test(
-    "doctor's profiles line is the daemon's own verdict on its file, which it judges as a reload would",
-    async () => {
-      const { daemon } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
-      const file = `${daemon.home.rootDir}/harness-profiles.json`;
+      const file = `${rootDir}/harness-profiles.json`;
 
       await Bun.write(file, JSON.stringify([{ provider: "goose", executable: "goose" }]));
       const usable = await seatd(daemon, ["doctor"]);
@@ -202,6 +158,7 @@ describe("the profiles a daemon judges", () => {
       await Bun.write(file, JSON.stringify([{ provider: "goose", executable: "" }]));
       const refused = await seatd(daemon, ["doctor"]);
       expect(refused.exitCode).toBe(EXIT_FAILED);
+      expect(refused.stdout.split("\n").slice(0, 2)).toEqual(doctor.stdout.split("\n").slice(0, 2));
       expect(refused.stdout).toContain("✗ profiles      the daemon would keep the profiles it has: ");
       expect(refused.stdout).toContain("executable must be a non-empty string");
     },

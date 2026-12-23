@@ -60,4 +60,4 @@ function memoryWorld(): ScopeWorld {
   };
 }
 
-seatScopesContract("the memory scopes", memoryWorld);
+seatScopesContract("the memory scopes", memoryWorld, "none");

@@ -1,5 +1,5 @@
-import type { Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
-import { describeError, lineTextOf } from "./pipe-relay-framing.policy.ts";
+import type { Admitter, Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
+import { describeError, joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
  * The lines `pipe-relay.service.ts` holds for the program apart from its caller's stream (32-pipe-seats.md): seatd's,
@@ -14,6 +14,7 @@ interface Waiting {
   readonly isCurrent: (() => boolean) | undefined;
   readonly isControl?: true | undefined;
   readonly isManaged?: boolean | undefined;
+  readonly admit?: Admitter | undefined;
   /** Held back by `deferUntil`, so a Stop can still reach it after release while it sits in `waiting` (#173). */
   readonly isHeld?: true | undefined;
   settle(insertion: Insertion): void;
@@ -51,6 +52,28 @@ async function send(queue: WaitingQueue, bytes: Uint8Array): Promise<SendOutcome
     close(queue);
     throw error;
   }
+}
+
+/** Replays return the old receipt without marking a new user line or touching the new child's input. */
+async function writeWaiting(
+  queue: WaitingQueue,
+  next: Waiting,
+  user: string | undefined,
+): Promise<Insertion> {
+  async function write(): Promise<"written" | "uncertain"> {
+    let { bytes } = next;
+    if (user !== undefined) {
+      const marker = queue.options?.onUserLine?.(user);
+      if (marker !== undefined) {
+        bytes = joined([marker, bytes]);
+      }
+    }
+    if ((await send(queue, bytes)) === "failed") {
+      return "uncertain";
+    }
+    return "written";
+  }
+  return await (next.admit?.(write) ?? write());
 }
 
 async function inTurn(queue: WaitingQueue, step: () => Promise<void>): Promise<void> {
@@ -195,5 +218,26 @@ function takeReady(queue: WaitingQueue, hasFirstLine: boolean): Waiting | undefi
   return queue.waiting.splice(index, 1)[0];
 }
 
+function hasPendingInput(queue: WaitingQueue): boolean {
+  return (
+    !queue.isAtBoundary ||
+    queue.waiting.length > 0 ||
+    queue.deferred.size > 0 ||
+    queue.preparing !== undefined
+  );
+}
+
 export type { SendOutcome, Waiting, WaitingQueue };
-export { awaitFirstLine, close, deferUntil, enqueue, inTurn, noteFirstLine, send, takeReady, withdrawHeld };
+export {
+  awaitFirstLine,
+  close,
+  deferUntil,
+  enqueue,
+  hasPendingInput,
+  inTurn,
+  noteFirstLine,
+  send,
+  takeReady,
+  withdrawHeld,
+  writeWaiting,
+};

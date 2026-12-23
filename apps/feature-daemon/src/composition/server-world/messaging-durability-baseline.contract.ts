@@ -4,75 +4,60 @@ import {
   PASTE_CONFIRM_WINDOW_MS,
   UNSTYLED_INPUT_BOX,
 } from "#features/messaging/delivery.policy.ts";
-import { builderA, type DurabilityDaemons, LOOP_MAX_ATTEMPTS } from "./_durability-world.ts";
-import { accepted } from "./_messaging-world.ts";
+import {
+  builderA,
+  type DurabilityDaemons,
+  LOOP_MAX_ATTEMPTS,
+  ONE_SECOND_MS,
+  pastedUnder,
+} from "./_durability-world.ts";
+import { frameHash, pastes } from "./_messaging-outbox.ts";
+import { accepted, settle } from "./_messaging-world.ts";
+import { startUnawaited } from "./_unawaited.ts";
 
 function describeMessagingBaseline(daemons: DurabilityDaemons): void {
   describe("messaging baseline", () => {
-    test("text already in the transcript when the message is sent does not confirm it", async () => {
-      const world = await daemons.boot();
-      world.transcripts.append(builderA, "host: ping");
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-
-      await world.pump();
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("actuated");
-
-      world.transcripts.append(builderA, "host: ping");
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
-    });
-
-    test("the baseline is the transcript as it stood before the paste, and a restart keeps it", async () => {
+    test("a row stopped behind an operator stays queued, pastes once and counts only turns after that paste", async () => {
       const first = await daemons.boot();
+      first.terminal("builder-a").holdEcho();
+      startUnawaited(first.features.submit.submit(builderA, "the operator's own words"));
+      await settle();
       first.transcripts.append(builderA, "host: ping");
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
       expect(first.outbox.get(sent.messageId)?.baselineBytes).toBe("host: ping\n".length);
-      expect(first.outbox.get(sent.messageId)?.priorMatches).toBe(1);
+      startUnawaited(first.pump());
+      await settle();
+      expect(first.outbox.get(sent.messageId)).toMatchObject({ state: "queued", priorMatches: 1 });
 
       const second = await first.restart();
+      expect(second.outbox.get(sent.messageId)?.priorMatches).toBe(1);
+      // Another turn lands while the row is queued. The intent must count both old copies.
+      second.transcripts.append(builderA, "host: ping");
       await second.pump();
-      expect(second.outbox.get(sent.messageId)?.state).toBe("actuated");
+      await second.pump();
+      expect(second.messaging.deliveryStatus(sent.messageId)?.state).toBe("actuated");
+      expect(pastedUnder(first, second)).toEqual([
+        { seat: builderA, text: "the operator's own words" },
+        { seat: builderA, text: "host: ping" },
+      ]);
+      const oldCopies = 2;
+      expect(second.outbox.get(sent.messageId)).toMatchObject({
+        baselineBytes: "host: ping\nhost: ping\n".length,
+        priorMatches: oldCopies,
+      });
 
       second.transcripts.append(builderA, "host: ping");
       const third = await second.restart();
       await third.pump();
       expect(third.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
-    });
-
-    test("a copy written between the send and the paste is another turn's, and does not confirm the message", async () => {
-      const world = await daemons.boot();
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-      world.transcripts.append(builderA, "host: ping");
-
-      await world.pump();
-      expect(world.outbox.get(sent.messageId)?.priorMatches).toBe(1);
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("actuated");
-
-      world.transcripts.append(builderA, "host: ping");
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
+      expect(third.outbox.get(sent.messageId)?.claim?.ordinal).toBe(oldCopies + 1);
     });
   });
 }
 
 function describeMessagingBaselineEdges(daemons: DurabilityDaemons): void {
   describe("messaging baseline at the edges of a transcript", () => {
-    test("a known transcript path with nothing written to it yet is a baseline of 0, and the first write confirms", async () => {
-      const world = await daemons.boot();
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-      expect(world.outbox.get(sent.messageId)?.baselineBytes).toBe(0);
-      expect(world.outbox.get(sent.messageId)?.priorMatches).toBe(0);
-
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("actuated");
-
-      world.transcripts.append(builderA, "host: ping");
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
-    });
-
-    test("a baseline that cannot be read enqueues nothing, and the key stays free for the retry", async () => {
+    test("a failed baseline frees the key; a read failure after retry persists only until confirmation", async () => {
       const world = await daemons.boot();
       const request = { recipient: "builder-a", text: "ping", idempotencyKey: "retry-me" };
 
@@ -84,6 +69,24 @@ function describeMessagingBaselineEdges(daemons: DurabilityDaemons): void {
       const retried = accepted(world.messaging, request);
       expect(retried.state).toBe("queued");
       expect(world.outbox.listForRecipient(builderA)).toHaveLength(1);
+      expect(world.outbox.get(retried.messageId)).toMatchObject({ baselineBytes: 0, priorMatches: 0 });
+
+      world.transcripts.breakReads();
+      await world.pump();
+      const firstLook = world.outbox.get(retried.messageId);
+      expect(firstLook?.state).toBe("actuated");
+      expect(firstLook?.lastCheck).toBe("transcript-unreadable");
+
+      // The same reason on the next poll leaves the row as it was written.
+      world.clock.advance(ONE_SECOND_MS);
+      await world.pump();
+      expect(world.outbox.get(retried.messageId)).toEqual(firstLook);
+
+      world.transcripts.repairReads();
+      world.transcripts.append(builderA, "host: ping");
+      await world.pump();
+      expect(world.messaging.deliveryStatus(retried.messageId)?.state).toBe("confirmed");
+      expect(world.messaging.deliveryStatus(retried.messageId)?.lastCheck).toBeUndefined();
     });
   });
 }
@@ -110,75 +113,51 @@ function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
       await world.pump();
       expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("failed");
     });
+  });
+}
 
-    test("a loop that pasted but never saw its Enter clear the input leaves the row actuated, and the transcript confirms it", async () => {
-      const world = await daemons.boot();
+function describeUnclearedPastes(daemons: DurabilityDaemons): void {
+  describe("messaging without a cleared prompt", () => {
+    test("when Enter never clears, one recorded turn confirms just one paste and the other expires without replay", async () => {
+      const world = await daemons.boot(["builder-a", "builder-b"]);
       world.terminal("builder-a").ignoreEnter();
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-
+      world.terminal("builder-b").ignoreEnter();
+      const first = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
       await world.pumpThrough();
-      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-      expect(world.outbox.get(sent.messageId)?.attempts).toBe(LOOP_MAX_ATTEMPTS);
+      const stored = world.outbox.get(first.messageId);
+      expect(stored?.state).toBe("actuated");
+      expect(stored?.attempts).toBe(LOOP_MAX_ATTEMPTS);
+      expect(stored?.failureReason).toBeUndefined();
+      expect(stored?.screenHash).toBe(frameHash(world, builderA));
+      expect(pastes(world)).toEqual(["builder-a: host: ping"]);
 
+      const second = accepted(world.messaging, { recipient: "builder-b", text: "ping" });
+      await world.pumpThrough();
+      expect(pastes(world)).toEqual(["builder-a: host: ping", "builder-b: host: ping"]);
       world.transcripts.append(builderA, "host: ping");
       await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
-      expect(world.pasted).toHaveLength(1);
-    });
+      expect(world.messaging.deliveryStatus(first.messageId)?.state).toBe("confirmed");
+      expect(world.messaging.deliveryStatus(second.messageId)?.state).toBe("actuated");
 
-    test("a loop that pasted but never saw its Enter clear the input, and never reached the transcript, settles unverifiable at the deadline", async () => {
-      const world = await daemons.boot();
-      world.terminal("builder-a").ignoreEnter();
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-
-      await world.pumpThrough();
-      world.clock.advance(PASTE_CONFIRM_WINDOW_MS);
+      world.clock.advance(PASTE_CONFIRM_WINDOW_MS - 1);
       await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("unverifiable");
-      expect(world.pasted).toHaveLength(1);
+      expect(world.outbox.get(second.messageId)?.state).toBe("actuated");
+      world.clock.advance(1);
+      await world.pump();
+      expect(world.outbox.get(second.messageId)).toMatchObject({
+        state: "unverifiable",
+        lastCheck: "transcript-missing",
+      });
+      expect(world.messaging.deliveryStatus(second.messageId)?.state).toBe("unverifiable");
+      expect(world.pasted).toHaveLength(2);
     });
   });
 }
 
-function describeMessagingTranscriptNotWrittenYet(daemons: DurabilityDaemons): void {
-  describe("messaging transcript not written yet", () => {
-    test("a seat whose file is not known until its agent first writes takes its baseline from the poll that finds it, and a later copy confirms", async () => {
-      const world = await daemons.boot();
-      world.transcripts.markNotWrittenYet(builderA);
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-      expect(world.outbox.get(sent.messageId)?.baselineBytes).toBeUndefined();
-
-      await world.pump();
-      await world.pump();
-      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-
-      world.transcripts.append(builderA, "host: session started");
-      await world.pump();
-      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-      expect(world.outbox.get(sent.messageId)?.baselineBytes).toBe("host: session started\n".length);
-
-      world.transcripts.append(builderA, "host: ping");
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
-    });
-
-    test("the same seat settles unverifiable at the deadline when its agent never writes", async () => {
-      const world = await daemons.boot();
-      world.transcripts.markNotWrittenYet(builderA);
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-
-      await world.pump();
-      world.clock.advance(PASTE_CONFIRM_WINDOW_MS);
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("unverifiable");
-    });
-  });
-}
-
-/** What the baseline, the answered loops and a transcript not written yet must show over any outbox. */
+/** What the baseline and the answered loops must show over any outbox. */
 export function defineBaselineContract(daemons: DurabilityDaemons): void {
   describeMessagingBaseline(daemons);
   describeMessagingBaselineEdges(daemons);
   describeMessagingAnsweredLoops(daemons);
-  describeMessagingTranscriptNotWrittenYet(daemons);
+  describeUnclearedPastes(daemons);
 }

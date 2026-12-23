@@ -54,34 +54,6 @@ async function send(input: {
   return { code, out, err };
 }
 
-describe("a host token that cannot be read", () => {
-  test("is named with its path and the system's cause, exit 4, not thrown", async () => {
-    await inFreshRoot(async (root) => {
-      await Bun.spawn(["mkdir", `${root}/host.token`]).exited;
-
-      const run = await send({ argv: ["builder-a", "hello"], root });
-
-      expect(run.code).toBe(SEND_FAILED_EXIT);
-      expect(run.out).toEqual([]);
-      expect(run.err).toHaveLength(1);
-      expect(run.err[0]).toStartWith(`seatd-send: the host token at ${root}/host.token cannot be read: `);
-    });
-  });
-
-  test("an empty file is one too, since nothing can authenticate with it", async () => {
-    await inFreshRoot(async (root) => {
-      await Bun.write(`${root}/host.token`, "\n");
-
-      const run = await send({ argv: ["builder-a", "hello"], root });
-
-      expect(run.code).toBe(SEND_FAILED_EXIT);
-      expect(run.err).toEqual([
-        `seatd-send: the host token at ${root}/host.token cannot be read: the file is empty`,
-      ]);
-    });
-  });
-});
-
 describe.skipIf(isRoot)("a host token the caller lacks permission to read", () => {
   test("is named the same way, and never by its content", async () => {
     await inFreshRoot(async (root) => {
@@ -99,17 +71,6 @@ describe.skipIf(isRoot)("a host token the caller lacks permission to read", () =
   });
 });
 
-describe("a host token that is not there", () => {
-  test("asks whether the daemon is running", async () => {
-    await inFreshRoot(async (root) => {
-      const run = await send({ argv: ["builder-a", "hello"], root });
-
-      expect(run.code).toBe(SEND_FAILED_EXIT);
-      expect(run.err).toEqual([`seatd-send: no host token at ${root}/host.token; is the daemon running?`]);
-    });
-  });
-});
-
 describe("a line seatd-send prints", () => {
   test("has its control characters escaped, so a root path that retitles a terminal is printed inert", async () => {
     await inFreshRoot(async (parent) => {
@@ -121,6 +82,22 @@ describe("a line seatd-send prints", () => {
       expect(run.err).toEqual([
         `seatd-send: no host token at ${parent}/title\\u001b]0;owned\\u0007/host.token; is the daemon running?`,
       ]);
+      await Bun.write(`${root}/host.token`, "\n");
+      const empty = await send({ argv: ["builder-a", "hello"], root });
+      expect(empty.code).toBe(SEND_FAILED_EXIT);
+      expect(empty.err).toEqual([
+        `seatd-send: the host token at ${parent}/title\\u001b]0;owned\\u0007/host.token cannot be read: the file is empty`,
+      ]);
+      await Bun.file(`${root}/host.token`).delete();
+      await Bun.write(`${root}/host.token/inside`, "x");
+      const unreadable = await send({ argv: ["builder-a", "hello"], root });
+      expect(unreadable.code).toBe(SEND_FAILED_EXIT);
+      expect(unreadable.out).toEqual([]);
+      expect(unreadable.err).toHaveLength(1);
+      expect(unreadable.err[0]).toStartWith(
+        `seatd-send: the host token at ${parent}/title\\u001b]0;owned\\u0007/host.token cannot be read: `,
+      );
+      expect(unreadable.err[0]).toContain("EISDIR");
     });
   });
 });
@@ -150,84 +127,31 @@ describe("a root that cannot be placed", () => {
 });
 
 describe("a bad invocation", () => {
-  test("a seat with no text is usage on stderr and exit 2", async () => {
-    const run = await send({ argv: ["builder-a"], root: "/nowhere" });
-
-    expect(run.code).toBe(2);
-    expect(run.err[0]).toStartWith("usage: seatd-send [--inbox] [--] <seat> <text...>");
-  });
-
-  test("--help is usage on stdout and exit 0, wherever it stands among the options", async () => {
-    for (const argv of [["--help"], ["--inbox", "--help"], ["--inbox", "-h"]]) {
-      const run = await send({ argv, root: "/nowhere" });
-
-      expect(run.code).toBe(0);
-      expect(run.err).toEqual([]);
-      expect(run.out[0]).toStartWith("usage: seatd-send [--inbox] [--] <seat> <text...>");
-    }
-  });
-
-  test("an unknown option before the seat is exit 2, not a seat of that name", async () => {
-    const run = await send({ argv: ["-w", "builder-a", "hello"], root: "/nowhere" });
-
-    expect(run.code).toBe(2);
-    expect(run.err[0]).toBe(
-      "seatd-send: unknown option -w; a seat whose name starts with a dash goes after --",
-    );
+  test("bad arguments return the help text on stderr, not stdout, with exit 2", async () => {
+    const root = "/nowhere";
+    const help = await send({ argv: ["--help"], root });
+    expect(help.code).toBe(0);
+    expect(help.err).toEqual([]);
+    expect(help.out[0]).toStartWith("usage: seatd-send [--inbox] [--] <seat> <text...>");
+    expect(await send({ argv: ["--inbox", "-h"], root })).toEqual(help);
+    expect(await send({ argv: ["--inbox", "--help"], root })).toEqual(help);
+    const usage = { code: 2, out: [], err: help.out };
+    expect(await send({ argv: ["builder-a"], root })).toEqual(usage);
+    expect(await send({ argv: ["--inbox"], root })).toEqual(usage);
+    expect(await send({ argv: ["-w", "builder-a", "hello"], root })).toEqual({
+      ...usage,
+      err: ["seatd-send: unknown option -w; a seat whose name starts with a dash goes after --", ...help.out],
+    });
   });
 });
 
 describe("seatd-send --inbox", () => {
-  test("delivers text through <root>/inbox/<seat>.sock via TurnEntry protocol without requiring host.token", async () => {
+  test("a missing inbox is named even for a dash-prefixed seat; after it comes up --help is text", async () => {
     await inFreshRoot(async (root) => {
-      await Bun.spawn(["mkdir", "-p", `${root}/inbox`]).exited;
-      const socketPath = `${root}/inbox/builder-a.sock`;
-      const received: string[] = [];
-      const listener = Bun.listen({
-        unix: socketPath,
-        socket: {
-          binaryType: "uint8array",
-          data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
-            const line = new TextDecoder().decode(chunk).trim();
-            received.push(line);
-            const parsed: unknown = JSON.parse(line);
-            let id = "turn-1";
-            if (
-              typeof parsed === "object" &&
-              parsed !== null &&
-              "id" in parsed &&
-              typeof parsed.id === "string"
-            ) {
-              ({ id } = parsed);
-            }
-            socket.write(`${JSON.stringify({ v: 1, id, receipt: "accepted", ahead: 0 })}\n`);
-          },
-        },
-      });
-      try {
-        const run = await send({ argv: ["--inbox", "builder-a", "hello", "draft-safe"], root });
-        expect(run.code).toBe(0);
-        expect(run.err).toEqual([]);
-        expect(received).toHaveLength(1);
-        expect(JSON.parse(received[0] ?? "{}")).toMatchObject({ v: 1, text: "hello draft-safe" });
-      } finally {
-        listener.stop(true);
-      }
-    });
-  });
-
-  test("exits 4 with a clear error when the seat has no inbox socket", async () => {
-    await inFreshRoot(async (root) => {
-      const run = await send({ argv: ["--inbox", "builder-a", "hello"], root });
-      expect(run.code).toBe(SEND_FAILED_EXIT);
-      expect(run.err[0]).toStartWith(`seatd-send: no turn inbox at ${root}/inbox/builder-a.sock`);
-    });
-  });
-});
-
-describe("seatd-send --inbox --", () => {
-  test("after -- the next word is the seat even when it starts with a dash, and --help after it is text", async () => {
-    await inFreshRoot(async (root) => {
+      const argv = ["--inbox", "--", "-w", "--help", "me"];
+      const missing = await send({ argv, root });
+      expect(missing.code).toBe(SEND_FAILED_EXIT);
+      expect(missing.err[0]).toStartWith(`seatd-send: no turn inbox at ${root}/inbox/-w.sock`);
       await Bun.spawn(["mkdir", "-p", `${root}/inbox`]).exited;
       const received: string[] = [];
       const listener = Bun.listen({
@@ -243,9 +167,11 @@ describe("seatd-send --inbox --", () => {
         },
       });
       try {
-        const run = await send({ argv: ["--inbox", "--", "-w", "--help", "me"], root });
+        const run = await send({ argv, root });
         expect(run.code).toBe(0);
-        expect(JSON.parse(received[0] ?? "{}")).toMatchObject({ text: "--help me" });
+        expect(run.err).toEqual([]);
+        expect(received).toHaveLength(1);
+        expect(JSON.parse(received[0] ?? "{}")).toMatchObject({ v: 1, text: "--help me" });
       } finally {
         listener.stop(true);
       }

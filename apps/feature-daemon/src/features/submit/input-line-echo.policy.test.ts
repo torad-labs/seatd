@@ -1,79 +1,46 @@
 import { describe, expect, test } from "bun:test";
 import { hasEchoed, INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 
-function echoVerdict(isEcho: boolean): "is" | "is not" {
-  if (isEcho) {
-    return "is";
-  }
-  return "is not";
-}
-
 describe("seeing the pasted text on the input line", () => {
-  const echoes: readonly {
-    readonly line: string;
-    readonly text: string;
-    readonly isEcho: boolean;
-  }[] = [
-    { line: "> hello world", text: "hello world", isEcho: true },
-    { line: "> hello", text: "hello world", isEcho: false },
-    { line: "first\nsecond", text: "first\nsecond", isEcho: true },
-    { line: "", text: "x", isEcho: false },
-    {
-      line: "a long line wrapped where\nthe TUI chose",
-      text: "a long line wrapped where the TUI chose",
-      isEcho: true,
-    },
-    { line: "a word bro\nken mid-word", text: "a word broken mid-word", isEcho: true },
-    { line: "> hello", text: "   ", isEcho: false },
-    // A box that holds fewer rows than the text takes shows the text's last rows and nothing else.
-    {
-      line: "wrapped where\nthe TUI chose",
-      text: "a long line wrapped where the TUI chose",
-      isEcho: true,
-    },
-    {
-      line: "ne wrap\nped where\nthe TUI chose",
-      text: "a long line wrapped where the TUI chose",
-      isEcho: true,
-    },
-    { line: "second\nthird", text: "first\nsecond\nthird", isEcho: true },
-    // One row that ends the text is no echo: a box that scrolled past its text's start is full.
-    { line: "the TUI chose", text: "a long line wrapped where the TUI chose", isEcho: false },
-    { line: "e", text: "a long line wrapped where the TUI chose", isEcho: false },
-    // Rows that are not the text's end are no echo: its start, its middle, its end with more after it.
-    { line: "a long line\nwrapped where", text: "a long line wrapped where the TUI chose", isEcho: false },
-    { line: "long line\nwrapped where the", text: "a long line wrapped where the TUI chose", isEcho: false },
-    {
-      line: "wrapped where\nthe TUI chose\nand typed after",
-      text: "a long line wrapped where the TUI chose",
-      isEcho: false,
-    },
-    { line: "another line\nthe TUI chose", text: "a long line wrapped where the TUI chose", isEcho: false },
-    // Rows that end the text and also stand earlier in it are no echo: a paste cut short shows the same rows.
-    { line: "repeat\nrepeat", text: "repeat\nrepeat\nrepeat", isEcho: false },
-    {
-      line: "this line keep\nthis line",
-      text: "keep this line keep this line keep this line",
-      isEcho: false,
-    },
-    {
-      line: "this line keep\nthis line. End",
-      text: "keep this line keep this line keep this line. End",
-      isEcho: true,
-    },
-    // Whole-screen dialogs never match text embedded earlier in the screen, nor does INPUT_UNAVAILABLE.
-    { line: "Allow Bash?\n1. Yes\n2. No", text: "1", isEcho: false },
-    { line: "Allow Bash?\n1. Yes\n2. No", text: "Yes", isEcho: false },
-    { line: INPUT_UNAVAILABLE, text: "Yes", isEcho: false },
-    { line: INPUT_UNAVAILABLE, text: INPUT_UNAVAILABLE, isEcho: false },
-  ];
+  test("the complete text survives a wrap at any character, including inside a word", () => {
+    const text = "hello world\nsecond row";
+    for (let split = 0; split <= text.length; split += 1) {
+      const line = `> ${text.slice(0, split)}\n${text.slice(split)}`;
+      expect({ line, echoed: hasEchoed(line, { text }) }).toEqual({ line, echoed: true });
+    }
+    expect(hasEchoed("> hello world", { text: "hello world" })).toBe(true);
+    expect(hasEchoed("> hello", { text: "hello world" })).toBe(false);
+  });
 
-  for (const row of echoes) {
-    const verdict = echoVerdict(row.isEcho);
-    test(`${JSON.stringify(row.text)} ${verdict} echoed on ${JSON.stringify(row.line)}`, () => {
-      expect(hasEchoed(row.line, { text: row.text })).toBe(row.isEcho);
-    });
-  }
+  test("only visible text in an available input can confirm a paste, never a dialog choice", () => {
+    const dialog = "Allow Bash?\n1. Yes\n2. No";
+    expect(hasEchoed("", { text: "x" })).toBe(false);
+    expect(hasEchoed("> hello", { text: "   " })).toBe(false);
+    expect(hasEchoed(dialog, { text: "1" })).toBe(false);
+    expect(hasEchoed(dialog, { text: "Yes" })).toBe(false);
+    expect(hasEchoed(INPUT_UNAVAILABLE, { text: INPUT_UNAVAILABLE })).toBe(false);
+  });
+
+  test("a scrolled box must show multiple rows through the end, even when clipped mid-word", () => {
+    const text = "a long line wrapped where the TUI chose";
+    const rows = ["a long li", "ne wrap", "ped where", "the TUI chose"];
+    // Every contiguous window: only windows spanning at least two rows and reaching the end qualify.
+    for (let start = 0; start < rows.length; start += 1) {
+      for (let end = start + 1; end <= rows.length; end += 1) {
+        const line = rows.slice(start, end).join("\n");
+        const echoed = end === rows.length && end - start > 1;
+        expect({ line, echoed: hasEchoed(line, { text }) }).toEqual({ line, echoed });
+      }
+    }
+    expect(hasEchoed("another line\nthe TUI chose", { text })).toBe(false);
+    expect(hasEchoed("wrapped where\nthe TUI chose\nand typed after", { text })).toBe(false);
+  });
+
+  test("a multi-line suffix must not also be a possible partial paste", () => {
+    const line = "second\nthird";
+    expect(hasEchoed(line, { text: "first\nsecond\nthird" })).toBe(true);
+    expect(hasEchoed(line, { text: "second third\nsecond\nthird" })).toBe(false);
+  });
 });
 
 const BOX_COLUMNS = 78;
@@ -107,56 +74,40 @@ function lastRows(text: string, rows: number): string {
   return text.split("\n").flatMap(wrapped).slice(-rows).join("\n").trim();
 }
 
-function unspaced(text: string): string {
-  return text.replaceAll(/\s+/gu, "");
-}
-
-/** How many rows of the start of `text`, cut at `cut`, a box may show and have it taken for the whole text. */
-function rowsTakenForWhole(text: string, cut: number): number[] {
-  const taken = text.slice(0, cut);
-  // A cut that loses only white space loses nothing a box draws.
-  if (unspaced(taken) === unspaced(text)) {
-    return [];
+/** Distinct input lines a partial paste can show. Taller boxes repeat the same rows,
+ * and cutting only trailing whitespace does not lose any visible text. */
+function partialInputs(text: string): Set<string> {
+  const inputs = new Set<string>();
+  const end = text.trimEnd().length;
+  for (let cut = 1; cut < end; cut += 1) {
+    const rows = text.slice(0, cut).split("\n").flatMap(wrapped);
+    const heights = Math.min(rows.length, MOST_ROWS);
+    for (let shown = 1; shown <= heights; shown += 1) {
+      inputs.add(rows.slice(-shown).join("\n").trim());
+    }
   }
-  const rows = Array.from({ length: MOST_ROWS }, (_, at) => at + 1);
-  return rows.filter((shown) => hasEchoed(lastRows(taken, shown), { text }));
-}
-
-/** Every cut of `text` that some box would take for the whole text, each said with the rows that box shows. */
-function cutsTakenForWhole(text: string): string[] {
-  const cuts = Array.from({ length: text.length - 1 }, (_, at) => at + 1);
-  return cuts.flatMap((cut) =>
-    rowsTakenForWhole(text, cut).map((rows) => `cut at ${cut}, ${rows} rows shown`),
-  );
+  return inputs;
 }
 
 describe("a paste the seat took only the start of", () => {
   const saidOnce = `host: ${Array.from({ length: WORDS }, (_, at) => `word-${at + 1}`).join(" ")}`;
   const linesAlike = `host: ${"keep this line ".repeat(TIMES)}`;
   const linesAlikeWithAnEnd = `${linesAlike}the end`;
-  const texts: readonly { readonly name: string; readonly text: string }[] = [
-    { name: "words said once", text: saidOnce },
-    { name: "one line said fifty times", text: linesAlike },
-    { name: "one line said fifty times with an end of its own", text: linesAlikeWithAnEnd },
-    { name: "three lines alike", text: "repeat\nrepeat\nrepeat" },
-    {
-      name: "a card's block",
-      text: `<card>\n${"A line of the card. ".repeat(CARD_LINES)}\n</card>\nhis words`,
-    },
-  ];
-
-  for (const { name, text } of texts) {
-    test(`is never seen echoed, cut at any place and with any rows of it shown: ${name}`, () => {
-      expect(cutsTakenForWhole(text)).toEqual([]);
-    });
-  }
-
-  test("a long text whose last rows stand nowhere else in it is seen echoed by them once it is whole", () => {
-    expect(hasEchoed(lastRows(saidOnce, BOX_ROWS), { text: saidOnce })).toBe(true);
-    expect(hasEchoed(lastRows(linesAlikeWithAnEnd, BOX_ROWS), { text: linesAlikeWithAnEnd })).toBe(true);
-  });
-
-  test("a long text that says its last rows earlier too is not seen echoed by them, whole or not", () => {
-    expect(hasEchoed(lastRows(linesAlike, BOX_ROWS), { text: linesAlike })).toBe(false);
+  test("no clipped prefix of a paste is accepted; a complete suffix must also be unambiguous", () => {
+    const card = `<card>\n${"A line of the card. ".repeat(CARD_LINES)}\n</card>\nhis words`;
+    const texts = [saidOnce, linesAlike, linesAlikeWithAnEnd, "repeat\nrepeat\nrepeat", card];
+    for (const text of texts) {
+      const inputs = partialInputs(text);
+      expect(inputs.size).toBeGreaterThan(0);
+      expect(
+        [...inputs].filter((line) => hasEchoed(line, { text })),
+        text.slice(-BOX_COLUMNS),
+      ).toEqual([]);
+    }
+    const long = [saidOnce, linesAlike, linesAlikeWithAnEnd];
+    expect(long.filter((text) => hasEchoed(lastRows(text, BOX_ROWS), { text }))).toEqual([
+      saidOnce,
+      linesAlikeWithAnEnd,
+    ]);
   });
 });

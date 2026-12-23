@@ -1,10 +1,12 @@
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
+import { isSessionRequest } from "../acp/acp-record-actions.policy.ts";
 import type { DesktopHost, PendingControl } from "./desktop-translator.types.ts";
 import { controlErrorFrame, controlOkFrame } from "./desktop-translator-replies.policy.ts";
 import { unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
 import { unrunMessage } from "./desktop-translator-turns.service.ts";
-import { refusalOf } from "./translator-wire.policy.ts";
+import { framedWire, refusalOf } from "./translator-wire.policy.ts";
 
 /* What became of what Desktop asked or sent, told to it once: whatever got no further is said to have not. */
 
@@ -32,7 +34,8 @@ function refusePendingControls(host: DesktopHost, error: string): string[] {
 
 /** Takes in a setting that is now in force. What Desktop is told of it. */
 function settled(host: DesktopHost, { subtype, requestedValue }: PendingControl): Fields {
-  if (requestedValue === undefined) {
+  // A session with its own readback tells what it actually holds, not what was asked for.
+  if (requestedValue === undefined || host.context?.catalog.facts.sessionReply !== undefined) {
     return {};
   }
   switch (subtype) {
@@ -62,6 +65,10 @@ function handleDesktopControlOutcome(
   if (pending === undefined || (receipt.outcome !== "applied" && receipt.outcome !== "refused")) {
     return [];
   }
+  // Applied here means the request was delivered. Its answer follows as a sessionReply.
+  if (receipt.outcome === "applied" && isSessionRequest(pending.subtype)) {
+    return [];
+  }
   host.pendingControls.delete(receipt.id);
   const isFailed = receipt.outcome === "refused";
   if (pending.subtype === "clear") {
@@ -69,6 +76,9 @@ function handleDesktopControlOutcome(
       return refusedClear(host, error);
     }
     return [];
+  }
+  if (isFailed && pending.isUnsupported === true) {
+    return [framedWire(unsupportedReplyOf(pending.requestId, error))];
   }
   if (isFailed) {
     return [controlErrorFrame(pending.requestId, error)];

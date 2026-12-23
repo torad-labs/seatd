@@ -37,12 +37,13 @@ describe("a pinned session id that is not a plain file name", () => {
 describe("a claude seat with a pinned session follows its live process away from the pin", () => {
   test("its live process's record follows a /clear away from the pin, and the pin answers before the record and after the process", () => {
     withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
+      const { realDir: workDir, linkDir } = symlinkedWorkDir(homeDir);
+      expect(slugifyWorkDir(workDir)).not.toBe(slugifyWorkDir(linkDir));
       const seatProcess = { pid: 4101, startedAtMs: PROCESS_START_MS };
       const live = adapterFor(homeDir, {
         "builder-a": {
           provider: "claude",
-          workDir,
+          workDir: linkDir,
           harnessSessionId: "pinned-session",
           process: seatProcess,
         },
@@ -53,7 +54,9 @@ describe("a claude seat with a pinned session follows its live process away from
       writeFile(clearedPath, claudeTurns("[from lead] after the clear", "cleared reply"));
 
       // Started with --session-id, before the process has written its record.
-      expect(live.locate(seatNamed("builder-a"))?.path).toBe(pinnedPath);
+      expect(live.locate(seatNamed("builder-a"))).toEqual({ path: pinnedPath });
+      expect(live.readLatestAssistantText(pinnedPath)).toBe("pinned reply");
+      expect(live.runningSession(seatNamed("builder-a"))).toBeUndefined();
       writeClaudeRecord(homeDir, {
         pid: 4101,
         sessionId: "pinned-session",
@@ -81,7 +84,7 @@ describe("a claude seat with a pinned session follows its live process away from
       ).toBe(1);
 
       const exited = adapterFor(homeDir, {
-        "builder-a": { provider: "claude", workDir, harnessSessionId: "pinned-session" },
+        "builder-a": { provider: "claude", workDir: linkDir, harnessSessionId: "pinned-session" },
       });
       expect(exited.locate(seatNamed("builder-a"))?.path).toBe(pinnedPath);
     });
@@ -121,21 +124,6 @@ describe("a claude seat with a pinned session keeps the pin against a record tha
 });
 
 describe("a claude seat whose workDir is declared through a symlink", () => {
-  test("a pinned session sits in the project folder Claude names from the resolved directory", () => {
-    withHome((homeDir) => {
-      const { realDir, linkDir } = symlinkedWorkDir(homeDir);
-      const adapter = adapterFor(homeDir, {
-        "builder-a": { provider: "claude", workDir: linkDir, harnessSessionId: "pinned-session" },
-      });
-      const filed = claudeTranscriptPath(homeDir, realDir, "pinned-session");
-      writeFile(filed, claudeTurns("[from lead] through the link", "linked reply"));
-
-      expect(slugifyWorkDir(realDir)).not.toBe(slugifyWorkDir(linkDir));
-      expect(adapter.locate(seatNamed("builder-a"))).toEqual({ path: filed });
-      expect(adapter.readLatestAssistantText(filed)).toBe("linked reply");
-    });
-  });
-
   test("the record of a process that runs in the resolved directory is the seat's", () => {
     withHome((homeDir) => {
       const { realDir, linkDir } = symlinkedWorkDir(homeDir);

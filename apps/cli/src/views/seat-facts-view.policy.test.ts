@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { whoamiWire } from "../cli/wire-json.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { seatInfoBlock, seatProcessCheckBlock, whoamiBlock } from "./seat-facts-view.policy.ts";
@@ -8,8 +9,9 @@ const PID = 42;
 const EXIT_CODE = 3;
 
 describe("seatInfo", () => {
-  test("the seat's name, then its facts in rows whose values begin at one column", () => {
-    const lines = seatInfoBlock({
+  test("live and retained seats show only their own process and Desktop facts", () => {
+    const desktopSession = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
+    const live = {
       seat: "b",
       state: "live",
       pid: PID,
@@ -19,8 +21,9 @@ describe("seatInfo", () => {
       viewers: 1,
       isRetainedOnExit: false,
       outputLog: undefined,
-    }).map(plainText);
-    expect(lines).toEqual([
+      hostSession: desktopSession,
+    } as const;
+    expect(seatInfoBlock(live).map(plainText)).toEqual([
       "b",
       "  state         live",
       "  pid           42",
@@ -28,41 +31,24 @@ describe("seatInfo", () => {
       "  viewers       1",
       "  kept on exit  no",
       "  output log    none",
+      `  desktop       ${desktopSession}`,
     ]);
-  });
 
-  test("a seat whose process ended says with what", () => {
-    const lines = seatInfoBlock({
-      seat: "b",
+    const retained = seatInfoBlock({
+      ...live,
       state: "exited",
       pid: undefined,
       exitCode: EXIT_CODE,
-      signal: undefined,
       foreground: undefined,
       viewers: 0,
       isRetainedOnExit: true,
       outputLog: "/r/b.log",
+      hostSession: undefined,
     }).map(plainText);
-    expect(lines).toContain("  exit code     3");
-    expect(lines).toContain("  pid           none");
-    expect(lines).toContain("  kept on exit  yes");
-  });
-
-  test("a seat Claude Desktop started names the Desktop session, by the id that reaches it", () => {
-    const desktopSession = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
-    const lines = seatInfoBlock({
-      seat: "desk",
-      state: "live",
-      pid: PID,
-      exitCode: undefined,
-      signal: undefined,
-      foreground: undefined,
-      viewers: 0,
-      isRetainedOnExit: false,
-      outputLog: undefined,
-      hostSession: desktopSession,
-    }).map(plainText);
-    expect(lines).toContain(`  desktop       ${desktopSession}`);
+    expect(retained).toContain("  exit code     3");
+    expect(retained).toContain("  pid           none");
+    expect(retained).toContain("  kept on exit  yes");
+    expect(retained.join("\n")).not.toContain("desktop");
   });
 });
 
@@ -105,6 +91,12 @@ describe("seatProcessCheck", () => {
 describe("whoami", () => {
   test("who the token names, and its kind when the daemon says", () => {
     expect(whoamiBlock({ seat: "host", kind: "host" }, WIDE).map(plainText)).toEqual(["host · host token"]);
-    expect(whoamiBlock({ seat: "b" }, WIDE).map(plainText)).toEqual(["b"]);
+    // A seat can be named "host"; neither view should infer a kind from its name.
+    const named = { seat: "host", kind: "seat" } as const;
+    expect(whoamiBlock(named, WIDE).map(plainText)).toEqual(["host · seat token"]);
+    expect(JSON.stringify(whoamiWire(named))).toBe('{"seat":"host","kind":"seat"}');
+    const older = { seat: "host" };
+    expect(whoamiBlock(older, WIDE).map(plainText)).toEqual(["host"]);
+    expect(JSON.stringify(whoamiWire(older))).toBe('{"seat":"host"}');
   });
 });

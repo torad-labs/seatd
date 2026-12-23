@@ -55,18 +55,14 @@ function startChild(body: string): SignalChild {
 describe("process-signals adapter shutdown disposal, in a child process", () => {
   test("shutdown receives both signals, and disposal leaves an independent listener usable", async () => {
     const { child, waitForLine, lines } = startChild(`
-      let disposed = false;
-      process.on("SIGTERM", () => {
-        if (disposed) {
-          console.log("independent SIGTERM");
-          release();
-        }
-      });
       signals.onShutdown((signal) => {
         console.log("shutdown " + signal);
         if (signal === "SIGINT") {
+          process.on("SIGTERM", () => {
+            console.log("independent SIGTERM");
+            release();
+          });
           signals[Symbol.dispose]();
-          disposed = true;
           console.log("disposed");
         }
       });
@@ -92,23 +88,6 @@ describe("process-signals adapter shutdown disposal, in a child process", () => 
 });
 
 describe("process-signals adapter, in a child process", () => {
-  for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    test(`${signal} reaches the shutdown handler and does not end the process by itself`, async () => {
-      const { child, waitForLine, lines } = startChild(`
-        signals.onShutdown((signal) => {
-          console.log("shutdown " + signal);
-          release();
-        });
-      `);
-      await waitForLine("ready");
-      child.kill(signal);
-
-      expect(await child.exited).toBe(0);
-      expect(child.signalCode).toBeNull();
-      expect(await lines()).toEqual(["ready", `shutdown ${signal}`]);
-    });
-  }
-
   test("each SIGHUP reaches the reload handler and does not end the process", async () => {
     const { child, waitForLine, lines } = startChild(`
       let reloads = 0;

@@ -30,60 +30,48 @@ const ENDED = `result error_during_execution ${SESSION_ID}`;
 const IDLE = `system session_state_changed idle ${SESSION_ID}`;
 const REPLACEMENT_EXIT = 3;
 
-test("a swap before the program echoed the user line still ends that turn, before the replacement's lines", async () => {
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
-    wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
-    host.send(`${INITIALIZE}\n${BRIEF}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
-    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
-    const [first] = host.started;
-    await until(() => first?.read?.join("").endsWith(`${BRIEF}\n`) === true, "the brief reached the program");
-    first?.say(OLD_INIT);
-    await until(() => desktop.seen().length === 1, "the program's init");
+test.each([
+  { source: "caller", message: BRIEF, pipeInput: [], lines: [INITIALIZE, BRIEF] },
+  {
+    source: "seatd",
+    message: SEATD_LINE,
+    pipeInput: [{ ok: true, result: { id: "7", line: SEATD_LINE } }],
+    lines: [INITIALIZE],
+  },
+])(
+  "a swap ends the unseen $source turn before the next program speaks",
+  async ({ message, pipeInput, lines }) => {
+    await inScene(
+      { pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS), pipeInput: [...pipeInput] },
+      async ({ daemon, host, deps }) => {
+        wireHost(host);
+        const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+        host.send(`${lines.join("\n")}\n`);
+        const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
+        await until(
+          () => host.started[0]?.read?.join("").endsWith(`${message}\n`) === true,
+          "the message reached the program",
+        );
+        const [first] = host.started;
+        first?.say(OLD_INIT);
+        await until(() => desktop.seen().length === 1, "the program's init");
 
-    host.send(`${SET_TRANSLATOR}\n`);
-    await until(() => host.started.length === 2, "the translator started");
-    const [, translator] = host.started;
-    translator?.say(NEW_INIT);
-    await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
+        host.send(`${SET_TRANSLATOR}\n`);
+        await until(() => host.started.length === 2, "the translator started");
+        const [, translator] = host.started;
+        translator?.say(NEW_INIT);
+        await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
 
-    const seen = desktop.seen();
-    expect(seen.map(summaryOf).slice(1, -1)).toEqual([ENDED, IDLE]);
-    expect([seen[0], seen.at(-1)]).toEqual([OLD_INIT, NEW_INIT]);
-    await acceptSwitch(translator, "r1");
-    translator?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  });
-});
-
-test("a line seatd put in opens the turn too, so a swap before the program shows it ends that turn", async () => {
-  const pipeInput = [{ ok: true, result: { id: "7", line: SEATD_LINE } }];
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS), pipeInput }, async ({ daemon, host, deps }) => {
-    wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
-    host.send(`${INITIALIZE}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
-    await until(
-      () => host.started[0]?.read?.join("").endsWith(`${SEATD_LINE}\n`) === true,
-      "seatd's line written",
+        const seen = desktop.seen();
+        expect(seen.map(summaryOf).slice(1, -1)).toEqual([ENDED, IDLE]);
+        expect([seen[0], seen.at(-1)]).toEqual([OLD_INIT, NEW_INIT]);
+        await acceptSwitch(translator, "r1");
+        translator?.end({ code: 0, signal: undefined });
+        expect(await running).toBe(0);
+      },
     );
-    const [first] = host.started;
-    first?.say(OLD_INIT);
-    await until(() => desktop.seen().length === 1, "the program's init");
-
-    host.send(`${SET_TRANSLATOR}\n`);
-    await until(() => host.started.length === 2, "the translator started");
-    const [, translator] = host.started;
-    translator?.say(NEW_INIT);
-    await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
-
-    expect(desktop.seen().map(summaryOf).slice(1, -1)).toEqual([ENDED, IDLE]);
-    await acceptSwitch(translator, "r1");
-    translator?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  });
-});
+  },
+);
 
 test("a replacement that ends before its scope leaves Desktop told the switch failed and the turn ended", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {

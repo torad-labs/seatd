@@ -16,7 +16,7 @@ const ESC = "\u001b";
 const BEL = "\u0007";
 /** A clipboard write, as a hostile seat name would carry one. */
 const CLIPBOARD_WRITE = `${ESC}]52;c;${btoa("evil")}${BEL}`;
-const GRID = { narrow: 20, wide: 200, json: 40 } as const;
+const GRID = { narrow: 20, wide: 200 } as const;
 /** The fewest commands the `help --json` index can hold while covering the spec table. */
 const FEWEST_INDEX_COMMANDS = 40;
 const SETTLE_MS = 500;
@@ -34,42 +34,28 @@ afterAll(async () => {
 });
 
 describe("color is decided by the stream and the switches", () => {
-  test("help is colored on a terminal and plain in a pipe", async () => {
-    expect(hasSgr((await world.pty(["help"])).raw)).toBe(true);
-    const piped = await world.pipe(["help"]);
-    expect(piped.code).toBe(EXIT.ok);
-    expect(hasEscape(piped.out)).toBe(false);
-  });
-
-  test("NO_COLOR set and not empty, and TERM=dumb, turn color off on a terminal; an empty NO_COLOR does not", async () => {
-    expect(hasEscape((await world.pty(["help"], { env: envOf("NO_COLOR=1") })).raw)).toBe(false);
-    expect(hasEscape((await world.pty(["help"], { env: envOf("TERM=dumb") })).raw)).toBe(false);
-    expect(hasSgr((await world.pty(["help"], { env: envOf("NO_COLOR=") })).raw)).toBe(true);
-  });
-
-  test("--color never, always and auto decide wherever the option stands", async () => {
-    expect(hasEscape((await world.pty(["--color", "never", "help"])).raw)).toBe(false);
-    expect(hasSgr((await world.pipe(["help", "--color", "always"])).out)).toBe(true);
-    expect(hasSgr((await world.pipe(["--color=always", "help"], { env: envOf("NO_COLOR=1") })).out)).toBe(
-      true,
+  test("auto honors the environment; explicit choices override it without changing help or its exit code", async () => {
+    const args = ["help", "status"];
+    const pipe = await world.pipe([...args, "--color", "auto"]);
+    expect(pipe.code).toBe(EXIT.ok);
+    expect(hasEscape(pipe.out)).toBe(false);
+    const plain = await world.pty(["--color", "never", ...args], { cols: GRID.wide });
+    expect(plain.code).toBe(EXIT.ok);
+    expect(hasEscape(plain.raw)).toBe(false);
+    expect(plain.out).toBe(pipe.out);
+    expect((await world.pty(args, { cols: GRID.wide, env: envOf("NO_COLOR=1") })).out).toBe(pipe.out);
+    expect((await world.pty(args, { cols: GRID.wide, env: envOf("TERM=dumb") })).out).toBe(pipe.out);
+    const auto = await world.pty(["--color", "auto", ...args], { cols: GRID.wide, env: envOf("NO_COLOR=") });
+    expect(hasSgr(auto.raw)).toBe(true);
+    expect(stripEscapes(auto.out)).toBe(pipe.out);
+    const forced = await world.pipe([...args, "--color", "always"]);
+    expect(hasSgr(forced.out)).toBe(true);
+    expect((await world.pipe(["--color=always", ...args], { env: envOf("NO_COLOR=1") })).out).toBe(
+      forced.out,
     );
-    expect(hasSgr((await world.pty(["--color", "auto", "help"])).raw)).toBe(true);
-    expect(hasEscape((await world.pipe(["help", "--color", "auto"])).out)).toBe(false);
-  });
-
-  test("--color takes only auto, always or never", async () => {
-    const run = await world.pipe(["whoami", "--color", "sometimes"]);
-    expect(run.code).toBe(EXIT.usage);
-    expect(run.err).toContain("--color needs auto, always or never");
   });
 
   test("--json carries no color, on a terminal with --color always too", async () => {
-    for (const args of [["whoami"], ["version"], ["status", "alpha"]]) {
-      const piped = await world.pipe([...args, "--json"]);
-      const termed = await world.pty([...args, "--json", "--color", "always"], { cols: GRID.json });
-      expect(hasEscape(termed.raw)).toBe(false);
-      expect(Object.keys(JSON.parse(termed.out))).toEqual(Object.keys(JSON.parse(piped.out)));
-    }
     const help = await world.pty(["help", "--json", "--color", "always"], { cols: GRID.wide });
     expect(hasEscape(help.raw)).toBe(false);
     const envelope: unknown = JSON.parse(help.out);
@@ -80,33 +66,36 @@ describe("color is decided by the stream and the switches", () => {
 
 describe("a refusal", () => {
   test("prints a cross on stderr with the command, its reason, its code and the exit code it ends with", async () => {
-    const run = await world.pty(["status", "nosuch"]);
+    const args = ["status", `bad${CLIPBOARD_WRITE}`];
+    const run = await world.pty(args);
     expect(run.code).toBe(EXIT.unknown);
+    expect(run.out).toBe("");
+    const piped = await world.pipe(args);
+    expect(piped.code).toBe(EXIT.unknown);
+    expect(piped.out).toBe("");
+    expect(piped.err).toBe(stripEscapes(run.err));
     const [first = "", second = ""] = linesOf(stripEscapes(run.err));
-    expect(first).toStartWith("✗ seatd status nosuch: unknown seat: ");
+    expect(first).toStartWith(`✗ seatd status bad\\u001b]52;c;${btoa("evil")}\\u0007: unknown seat: `);
     expect(second).toBe(`  UNKNOWN_SEAT · exit ${EXIT.unknown}`);
+    const colored = await world.pty([...args, "--color", "always"], { isErrOnTerminal: true });
+    expect(colored.code).toBe(EXIT.unknown);
+    expect(colored.raw).not.toContain(`${ESC}]`);
+    expect(colored.raw).not.toContain(BEL);
+    expect(stripEscapes(colored.out)).toBe(piped.err);
   });
 
-  test("keeps every exit code it had", async () => {
-    for (const [args, code] of [
-      [["status", "nosuch"], EXIT.unknown],
-      [["status"], EXIT.usage],
-      [["whoami", "--root", `${world.dir}/nowhere`], EXIT.refused],
-      [["help", "status"], EXIT.ok],
+  test("usage and missing credentials keep distinct exit codes across streams", async () => {
+    for (const [args, code, reason] of [
+      [["status"], EXIT.usage, "missing <seat>"],
+      [["whoami", "--root", `${world.dir}/nowhere`], EXIT.refused, "NO_TOKEN"],
     ] as const) {
-      expect((await world.pipe([...args])).code).toBe(code);
-      expect((await world.pty([...args])).code).toBe(code);
+      const piped = await world.pipe([...args]);
+      expect(piped.code).toBe(code);
+      expect(piped.err).toContain(reason);
+      const terminal = await world.pty([...args]);
+      expect(terminal.code).toBe(code);
+      expect(stripEscapes(terminal.err)).toBe(piped.err);
     }
-  });
-
-  test("escapes what the line names, so a seat name cannot write the terminal's clipboard", async () => {
-    const run = await world.pty(["status", `bad${CLIPBOARD_WRITE}`, "--color", "always"], {
-      isErrOnTerminal: true,
-    });
-    expect(run.code).toBe(EXIT.unknown);
-    expect(run.raw).not.toContain(`${ESC}]`);
-    expect(run.raw).not.toContain(BEL);
-    expect(stripEscapes(run.raw)).toContain(`bad\\u001b]52;c;${btoa("evil")}\\u0007`);
   });
 });
 

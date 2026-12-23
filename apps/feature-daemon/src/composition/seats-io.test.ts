@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { holdTurn, textOf, typedInto } from "./_seat-input-turn.ts";
 import { createSeatWorld, exitsHeard, outputHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
-import { bytes, exitNaturally, frameOf, RESIZED_COLS, RESIZED_ROWS, screenSize } from "./_seats-fixtures.ts";
+import { bytes, frameOf, RESIZED_COLS, RESIZED_ROWS, screenSize } from "./_seats-fixtures.ts";
 
 /*
  * What goes in and out of a live seat, over the real seat service wired as the daemon root wires it
@@ -13,8 +13,8 @@ import { bytes, exitNaturally, frameOf, RESIZED_COLS, RESIZED_ROWS, screenSize }
 const DSR = "\u001b[6n";
 const HOME_CURSOR_REPLY = "\u001b[1;1R";
 
-/** How many writes reach the process when the held turn's key and the two queued ones all land. */
-const KEYS_TYPED = 3;
+/** A terminal reply, the held turn's key, then the two queued keys. */
+const KEYS_TYPED = 4;
 
 describe("output", () => {
   test("flows to the seat's screen and its observers, and the screen's replies flow back as terminal replies", async () => {
@@ -29,16 +29,12 @@ describe("output", () => {
     // The cursor stood after "hello world", on the first row.
     expect(typedInto(seatProcess)).toEqual(["\u001b[1;12R"]);
     expect(textOf(seatProcess.replies)).toEqual(["\u001b[1;12R"]);
-  });
 
-  test("the reply verb reaches the process as a terminal reply, never as input", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const seatProcess = world.processOf(seat);
+    // A viewer's reply follows the generated reply on the same path, distinct from input.
     expect(world.seats.reply(seat.seat, bytes(HOME_CURSOR_REPLY)).ok).toBe(true);
     expect(world.seats.writeNow(seat.seat, bytes("x")).ok).toBe(true);
-    expect(typedInto(seatProcess)).toEqual([HOME_CURSOR_REPLY, "x"]);
-    expect(textOf(seatProcess.replies)).toEqual([HOME_CURSOR_REPLY]);
+    expect(typedInto(seatProcess)).toEqual(["\u001b[1;12R", HOME_CURSOR_REPLY, "x"]);
+    expect(textOf(seatProcess.replies)).toEqual(["\u001b[1;12R", HOME_CURSOR_REPLY]);
     expect(world.seats.reply(seatNamed("eli-9"), bytes(HOME_CURSOR_REPLY))).toEqual({
       ok: false,
       error: { kind: "seatGone", seat: seatNamed("eli-9") },
@@ -94,9 +90,12 @@ describe("output the screen engine rejects", () => {
 });
 
 describe("write, resize and signal", () => {
-  test("reach a live seat's process, and its screen for a resize", async () => {
+  test("reach only a live seat and resize both process and screen", async () => {
     const world = createSeatWorld();
+    const gone = { ok: false, error: { kind: "seatGone", seat: seatNamed("eli-1") } } as const;
+    expect(world.seats.write(seatNamed("eli-1"), bytes("x"))).toEqual(gone);
     const seat = await world.spawned(spawnRequest("eli-1"));
+    const watched = world.watch(seat.seat);
     const seatProcess = world.processOf(seat);
     expect(world.seats.write(seat.seat, bytes("ls\r"))).toEqual({ ok: true, value: undefined });
     expect(world.seats.resize(seat.seat, { cols: RESIZED_COLS, rows: RESIZED_ROWS }).ok).toBe(true);
@@ -105,13 +104,9 @@ describe("write, resize and signal", () => {
     expect(seatProcess.size).toEqual({ cols: RESIZED_COLS, rows: RESIZED_ROWS });
     expect(screenSize(world, seat.seat)).toEqual([RESIZED_COLS, RESIZED_ROWS]);
     expect(seatProcess.signals).toEqual(["SIGINT"]);
-  });
 
-  test("report a gone seat when it was never spawned or has exited", async () => {
-    const world = createSeatWorld();
-    const gone = { ok: false, error: { kind: "seatGone", seat: seatNamed("eli-1") } } as const;
-    expect(world.seats.write(seatNamed("eli-1"), bytes("x"))).toEqual(gone);
-    const seat = await exitNaturally(world, "eli-1");
+    seatProcess.exit({ code: 0, signal: undefined });
+    await until(() => exitsHeard(watched).length === 1);
     expect(world.seats.write(seat.seat, bytes("x"))).toEqual(gone);
     expect(world.seats.writeNow(seat.seat, bytes("x"))).toEqual(gone);
     expect(world.seats.resize(seat.seat, { cols: 10, rows: 10 })).toEqual(gone);
@@ -119,50 +114,29 @@ describe("write, resize and signal", () => {
 });
 
 describe("keys and the seat's input turn", () => {
-  test("keys written while a submit holds the seat land after it, in the order written, and the submit's own go at once", async () => {
+  test("a submit queues only its seat's keys, not a DSR reply, the loop's own key or another seat's", async () => {
     const world = createSeatWorld();
     const seat = await world.spawned(spawnRequest("eli-1"));
+    const other = await world.spawned(spawnRequest("eli-2"));
     const seatProcess = world.processOf(seat);
     const turn = await holdTurn(world, seat.seat);
 
     expect(world.seats.write(seat.seat, bytes("a"))).toEqual({ ok: true, value: undefined });
+    expect(world.seats.write(other.seat, bytes("elsewhere")).ok).toBe(true);
+    expect(typedInto(world.processOf(other))).toEqual(["elsewhere"]);
+    expect(typedInto(seatProcess)).toEqual([]);
+
+    seatProcess.emit(bytes(DSR));
+    expect(typedInto(seatProcess)).toEqual([HOME_CURSOR_REPLY]);
     expect(world.seats.writeNow(seat.seat, bytes("loop key")).ok).toBe(true);
     expect(world.seats.write(seat.seat, bytes("b")).ok).toBe(true);
-    expect(typedInto(seatProcess)).toEqual(["loop key"]);
+    expect(typedInto(seatProcess)).toEqual([HOME_CURSOR_REPLY, "loop key"]);
 
     turn.release();
     await turn.ended;
     await until(() => seatProcess.written.length === KEYS_TYPED);
-    expect(typedInto(seatProcess)).toEqual(["loop key", "a", "b"]);
-  });
-
-  test("the terminal's replies are not held behind a submit's turn", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const seatProcess = world.processOf(seat);
-    const turn = await holdTurn(world, seat.seat);
-
-    seatProcess.emit(bytes(DSR));
-
-    expect(typedInto(seatProcess)).toEqual([HOME_CURSOR_REPLY]);
-    turn.release();
-    await turn.ended;
-  });
-});
-
-describe("keys and another seat's input turn, or a seat that ends", () => {
-  test("keys to another seat do not wait for this seat's turn", async () => {
-    const world = createSeatWorld();
-    const held = await world.spawned(spawnRequest("eli-1"));
-    const other = await world.spawned(spawnRequest("eli-2"));
-    const turn = await holdTurn(world, held.seat);
-
-    expect(world.seats.write(other.seat, bytes("elsewhere")).ok).toBe(true);
-
+    expect(typedInto(seatProcess)).toEqual([HOME_CURSOR_REPLY, "loop key", "a", "b"]);
     expect(typedInto(world.processOf(other))).toEqual(["elsewhere"]);
-    expect(typedInto(world.processOf(held))).toEqual([]);
-    turn.release();
-    await turn.ended;
   });
 
   test("keys queued for a seat that ends before their turn are dropped, never typed into its successor", async () => {

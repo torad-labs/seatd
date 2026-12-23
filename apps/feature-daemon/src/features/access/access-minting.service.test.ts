@@ -13,6 +13,7 @@ import {
   seatName,
   startedAt,
 } from "./_access-world.ts";
+import { mintFailureOf } from "./access-verbs.handler.ts";
 
 /** The caps' own sizes, which the loops below count up to. */
 const PER_SEAT_CAP: number = defaultLimits.outstandingPerSeat;
@@ -21,15 +22,14 @@ const SEATS_TO_FILL_THE_GLOBAL_CAP: number = defaultLimits.outstandingGlobal / P
 const SEATS_TO_FILL_THE_ISSUANCE_WINDOW: number =
   defaultLimits.issuanceGlobalPerWindow / PER_REQUESTER_SEAT_CAP;
 
-/** A budget of three mints, and the refused mints a test spends beside it. */
+/** A budget of three accepted mints. */
 const SMALL_ISSUANCE_BUDGET = 3;
-const REFUSED_MINTS = 5;
 
 /** A shorter lifetime than the legacy's 60 s, which a service given its own limits must honor. */
 const SHORT_LIFETIME_MS = 5000;
 
 describe("access service: minting an attach token is journaled and gated", () => {
-  test("records the minted principal in the journal", () => {
+  test("the host and the seat can mint, but an issued attach grant cannot mint another", () => {
     const { access, journal } = createFixture();
 
     const minted = expectOk(access.mintAttachToken(mintCommand()));
@@ -44,46 +44,50 @@ describe("access service: minting an attach token is journaled and gated", () =>
         body: { principal: `attach:${seat}:${minted.mintId}` },
       },
     ]);
-  });
-
-  test("mints for a seat that asks, as for the host", () => {
-    const { access, journal } = createFixture();
-
-    const minted = expectOk(access.mintAttachToken(mintCommand({ requester: { kind: "seat", seat } })));
-
-    expect(minted.principal).toEqual({ kind: "attach", seat, mintId: minted.mintId });
-    expect(journal.entries.map((entry) => entry.kind)).toEqual(["attach_token_minted"]);
-  });
-
-  test("refuses an attach principal that asks, and writes no journal line", () => {
-    const { access, journal } = createFixture();
-
-    const refusal = expectErr(
-      access.mintAttachToken(
-        mintCommand({ requester: { kind: "attach", seat, mintId: "0000000000000001" } }),
-      ),
-    );
-
+    // A grant cannot mint even for its own seat, before any lease limit is reached.
+    const refusal = expectErr(access.mintAttachToken(mintCommand({ requester: minted.principal })));
     expect(refusal.kind).toBe("attachRequester");
-    expect(journal.entries).toEqual([]);
+    expect(mintFailureOf(refusal).code).toBe("PRINCIPAL_DENIED");
+    expect(journal.entries).toHaveLength(1);
+
+    const bySeat = expectOk(access.mintAttachToken(mintCommand({ requester: { kind: "seat", seat } })));
+    expect(bySeat.principal).toEqual({ kind: "attach", seat, mintId: bySeat.mintId });
+    const crossSeat = expectErr(
+      access.mintAttachToken(mintCommand({ requester: bySeat.principal, seat: otherSeat })),
+    );
+    expect(crossSeat.kind).toBe("attachRequester");
+    expect(mintFailureOf(crossSeat).code).toBe("PRINCIPAL_DENIED");
+    expect(journal.entries.map((entry) => entry.kind)).toEqual([
+      "attach_token_minted",
+      "attach_token_minted",
+    ]);
+    expect(journal.entries[1]?.body).toEqual({ principal: `attach:${seat}:${bySeat.mintId}` });
   });
 
-  test("refuses a mint while the daemon is quiesced", () => {
-    const { access } = createFixture();
-
+  test("quiescence and a missing seat spend neither journal entries nor the last issuance slot", () => {
+    const { access, journal } = createFixture({
+      ...defaultLimits,
+      issuanceGlobalPerWindow: SMALL_ISSUANCE_BUDGET,
+    });
+    mintAndPresent(access, mintCommand());
+    mintAndPresent(access, mintCommand());
+    const before = [...journal.entries];
     expect(expectErr(access.mintAttachToken(mintCommand({ isQuiesced: true }))).kind).toBe("quiesced");
-  });
-
-  test("refuses a mint for a seat that is not live", () => {
-    const { access } = createFixture();
-
-    expect(expectErr(access.mintAttachToken(mintCommand({ isSeatLive: false }))).kind).toBe("seatNotLive");
+    const refusal = expectErr(access.mintAttachToken(mintCommand({ isSeatLive: false })));
+    expect(refusal.kind).toBe("seatNotLive");
+    expect(mintFailureOf(refusal)).toEqual({ code: "UNKNOWN_SEAT", reason: `no screen for seat: ${seat}` });
+    expect(journal.entries).toEqual(before);
+    mintAndPresent(access, mintCommand());
+    expect(expectErr(access.mintAttachToken(mintCommand()))).toMatchObject({
+      kind: "limitReached",
+      limit: "issuanceGlobal",
+    });
   });
 });
 
 describe("access service: the outstanding-lease caps", () => {
-  test("refuses a third outstanding lease for one seat", () => {
-    const { access, journal } = createFixture();
+  test("refuses a third outstanding lease for one seat until a lease expires", () => {
+    const { access, journal, clock } = createFixture();
     expectOk(access.mintAttachToken(mintCommand()));
     expectOk(access.mintAttachToken(mintCommand()));
 
@@ -94,7 +98,10 @@ describe("access service: the outstanding-lease caps", () => {
       limit: "outstandingPerSeat",
       reason: "MINT_LEASE_EXHAUSTED: 2 outstanding attach leases for seat 'builder-a' (per-seat cap)",
     });
+    expect(mintFailureOf(refusal).code).toBe("BACKEND_DENIED");
     expect(journal.entries).toHaveLength(PER_SEAT_CAP);
+    clock.advanceBy(defaultLimits.lifetimeMs + 1);
+    expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
   });
 
   test("refuses a mint past 64 outstanding leases in total", () => {
@@ -114,16 +121,6 @@ describe("access service: the outstanding-lease caps", () => {
       limit: "outstandingGlobal",
       reason: "MINT_LEASE_EXHAUSTED: 64 outstanding attach leases (global cap)",
     });
-  });
-
-  test("an expired lease frees its seat's outstanding capacity", () => {
-    const { access, clock } = createFixture();
-    expectOk(access.mintAttachToken(mintCommand()));
-    expectOk(access.mintAttachToken(mintCommand()));
-
-    clock.advanceBy(defaultLimits.lifetimeMs + 1);
-
-    expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
   });
 });
 
@@ -148,8 +145,8 @@ describe("access service: the issuance-rate caps", () => {
     });
   });
 
-  test("refuses a mint past 30 mints for one requester and seat, and keys the cap on both", () => {
-    const { access } = createFixture();
+  test("the 30-mint window slides independently for each requester and seat", () => {
+    const { access, clock } = createFixture();
     for (let index = 0; index < PER_REQUESTER_SEAT_CAP; index += 1) {
       mintAndPresent(access, mintCommand());
     }
@@ -166,36 +163,12 @@ describe("access service: the issuance-rate caps", () => {
     // Another requester on that seat, and the same requester on another seat, are other keys.
     expectOk(access.mintAttachToken(mintCommand({ requester: gym })));
     expectOk(access.mintAttachToken(mintCommand({ seat: otherSeat })));
+    clock.advanceBy(defaultLimits.issuanceWindowMs + 1);
+    expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
   });
 });
 
 describe("access service: what a mint spends", () => {
-  test("a refused mint spends none of the issuance budget", () => {
-    const { access } = createFixture({ ...defaultLimits, issuanceGlobalPerWindow: SMALL_ISSUANCE_BUDGET });
-    mintAndPresent(access, mintCommand());
-    mintAndPresent(access, mintCommand());
-
-    for (let index = 0; index < REFUSED_MINTS; index += 1) {
-      expectErr(access.mintAttachToken(mintCommand({ isSeatLive: false })));
-    }
-
-    // Only the two accepted mints count, so the third is still within the window's budget.
-    mintAndPresent(access, mintCommand());
-    expect(expectErr(access.mintAttachToken(mintCommand())).kind).toBe("limitReached");
-  });
-
-  test("the issuance window slides: mints older than it stop counting", () => {
-    const { access, clock } = createFixture();
-    for (let index = 0; index < PER_REQUESTER_SEAT_CAP; index += 1) {
-      mintAndPresent(access, mintCommand());
-    }
-    expectErr(access.mintAttachToken(mintCommand()));
-
-    clock.advanceBy(defaultLimits.issuanceWindowMs + 1);
-
-    expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
-  });
-
   test("honors the limits it was given, not the legacy's numbers", () => {
     const { access } = createFixture({
       ...defaultLimits,

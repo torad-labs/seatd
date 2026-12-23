@@ -23,6 +23,7 @@ test("paced rows stay queued before intent and resume in order without touching 
     "host: first queued native message",
     "host: second queued native message",
   ]);
+  expect(rig.terminal.turns).toEqual([]);
   expect(rig.messaging.deliveryStatus(first)?.state).toBe("confirmed");
   expect(rig.messaging.deliveryStatus(second)?.state).toBe("confirmed");
 });
@@ -35,6 +36,13 @@ test("only sends awaiting confirmation occupy a slot; settled uncertainty never 
   expect(rig.messaging.deliveryStatus(first)?.state).toBe("actuated");
   expect(rig.messaging.deliveryStatus(second)?.state).toBe("queued");
   expect(rig.channelMessages).toEqual(["host: first native message waiting for its transcript"]);
+
+  // A textual echo cannot prove receipt of a native frame or release its slot.
+  rig.terminal.transcript.append(rig.seat, "host: first native message waiting for its transcript");
+  await rig.messaging.pump();
+  expect(rig.messaging.deliveryStatus(first)?.state).toBe("actuated");
+  expect(rig.messaging.deliveryStatus(second)?.state).toBe("queued");
+  expect(rig.terminal.turns).toEqual([]);
   rig.terminal.transcript.recordReceipt(rig.seat, first);
   await rig.messaging.pump();
   await rig.messaging.pump();
@@ -56,7 +64,8 @@ test("only sends awaiting confirmation occupy a slot; settled uncertainty never 
 });
 
 test("a deferred peer does not delay an explicit terminal user turn", async () => {
-  const rig = world({ isPaced: true });
+  const options = { isPaced: true };
+  const rig = world(options);
   const peer = rig.send("peer message waiting for native capacity");
   const user = enqueue(rig.messaging, {
     recipient: rig.seat,
@@ -66,6 +75,12 @@ test("a deferred peer does not delay an explicit terminal user turn", async () =
   await rig.messaging.pump();
   expect(rig.messaging.deliveryStatus(peer)?.state).toBe("queued");
   expect(rig.messaging.deliveryStatus(user)?.state).toBe("confirmed");
+  expect(rig.channelMessages).toEqual([]);
+  expect(rig.terminal.turns).toEqual(["host: my own user turn"]);
+
+  options.isPaced = false;
+  await rig.messaging.pump();
+  expect(rig.channelMessages).toEqual(["host: peer message waiting for native capacity"]);
   expect(rig.terminal.turns).toEqual(["host: my own user turn"]);
 });
 const GATE_OBSERVATION_MS = 10;
@@ -100,7 +115,8 @@ test("a proven zero-byte transient refusal retries in order and never types", as
     maxOutstanding: 1,
   };
   const rig = world(options);
-  const first = rig.send("peer note waiting for an authoritative identity observation");
+  // Too short for text matching: only the native frame ID can release this slot after retry.
+  const first = rig.send("ok");
   const second = rig.send("later peer note must not overtake");
   await rig.messaging.pump();
   expect(rig.messaging.deliveryStatus(first)?.state).toBe("actuating");
@@ -110,6 +126,7 @@ test("a proven zero-byte transient refusal retries in order and never types", as
   await rig.messaging.pump();
   expect(rig.messaging.deliveryStatus(first)?.state).toBe("confirmed");
   expect(rig.messaging.deliveryStatus(second)?.state).toBe("confirmed");
+  expect(rig.channelMessages).toEqual(["host: ok", "host: ok", "host: later peer note must not overtake"]);
   expect(rig.terminal.turns).toEqual([]);
 });
 const RETRY_EXPIRED_MS = 20_001;
@@ -150,16 +167,6 @@ test("an expired fresh native refusal settles its row and lets the next row take
   expect(rig.messaging.deliveryStatus(next)?.state).toBe("actuating");
 });
 
-test("a short native acknowledgment confirms by its frame id without blocking later messages", async () => {
-  const rig = world({ maxOutstanding: 1 });
-  const first = rig.send("ok");
-  const second = rig.send("later native message");
-  await rig.messaging.pump();
-  await rig.messaging.pump();
-  expect(rig.messaging.deliveryStatus(first)?.state).toBe("confirmed");
-  expect(rig.messaging.deliveryStatus(second)?.state).toBe("confirmed");
-  expect(rig.terminal.turns).toEqual([]);
-});
 const LATE_NATIVE_RECEIPT_MS = 180_001;
 test("an expired native send releases capacity and a queried late receipt never replays the original", async () => {
   const rig = world({
@@ -202,63 +209,32 @@ describe("messages over a program's own channel", () => {
   });
 });
 
-test("a queued terminal turn does not become a peer when the native default is enabled", async () => {
+test("the route chosen when queued survives profile reloads in either direction", async () => {
   const options = { hasChannel: false };
   const rig = world(options);
-  rig.send("already queued user instructions");
+  const plain = rig.send("ordinary terminal message");
+  await rig.messaging.pump();
+  expect(rig.terminal.turns).toEqual(["host: ordinary terminal message"]);
+  expect(rig.channelMessages).toEqual([]);
+  expect(rig.messaging.deliveryStatus(plain)?.state).toBe("confirmed");
+
+  const queued = rig.send("already queued user instructions");
   options.hasChannel = true;
   await rig.messaging.pump();
+  const userTurns = ["host: ordinary terminal message", "host: already queued user instructions"];
   expect(rig.channelMessages).toEqual([]);
-  expect(rig.terminal.turns).toEqual(["host: already queued user instructions"]);
-});
+  expect(rig.terminal.turns).toEqual(userTurns);
+  expect(rig.messaging.deliveryStatus(queued)?.state).toBe("confirmed");
 
-test("a queued native message never falls back to typing after a profile reload", async () => {
-  const options = { hasChannel: true };
-  const rig = world(options);
-  rig.send("already queued peer instructions");
+  const peer = rig.send("already queued peer instructions");
   options.hasChannel = false;
   await rig.messaging.pump();
   expect(rig.channelMessages).toEqual(["host: already queued peer instructions"]);
-  expect(rig.terminal.turns).toEqual([]);
-});
-
-test("an explicit user-turn terminal route overrides a native peer channel", async () => {
-  const rig = world();
-  const sent = rig.messaging.sendMessage({
-    recipient: rig.seat,
-    text: "the user's own instructions",
-    delivery: "terminal",
-  });
-  expect(sent.ok).toBe(true);
-  await rig.messaging.pump();
-  expect(rig.channelMessages).toEqual([]);
-  expect(rig.terminal.turns).toEqual(["host: the user's own instructions"]);
+  expect(rig.terminal.turns).toEqual(userTurns);
+  expect(rig.messaging.deliveryStatus(peer)?.state).toBe("confirmed");
 });
 
 describe("native channel receipts and terminal compatibility", () => {
-  test("a full native socket write without an acknowledgment waits for the actual transcript turn", async () => {
-    const rig = world({ outcome: { kind: "sent" } });
-    const id = rig.send("native message awaiting its actual turn");
-    await rig.messaging.pump();
-    expect(rig.messaging.deliveryStatus(id)?.state).toBe("actuated");
-    rig.terminal.transcript.append(rig.seat, "host: native message awaiting its actual turn");
-    await rig.messaging.pump();
-    expect(rig.messaging.deliveryStatus(id)?.state).toBe("actuated");
-    rig.terminal.transcript.recordReceipt(rig.seat, id);
-    await rig.messaging.pump();
-    expect(rig.messaging.deliveryStatus(id)?.state).toBe("confirmed");
-    expect(rig.terminal.turns).toEqual([]);
-  });
-
-  test("a program with no message channel keeps terminal delivery", async () => {
-    const rig = world({ hasChannel: false });
-    const id = rig.send("ordinary terminal message");
-    await rig.messaging.pump();
-    expect(rig.terminal.turns).toEqual(["host: ordinary terminal message"]);
-    expect(rig.channelMessages).toEqual([]);
-    expect(rig.messaging.deliveryStatus(id)?.state).toBe("confirmed");
-  });
-
   test.each([
     { kind: "refused", reason: "recipient declined messages" } as const,
     { kind: "uncertain", reason: "socket closed before acknowledgment" } as const,
@@ -279,14 +255,5 @@ describe("native channel receipts and terminal compatibility", () => {
       ok: true,
       value: OPERATOR_DRAFT,
     });
-  });
-
-  test("several channel messages keep their enqueue order", async () => {
-    const rig = world();
-    rig.send("first message");
-    rig.send("second message");
-    await rig.messaging.pump();
-    expect(rig.channelMessages).toEqual(["host: first message", "host: second message"]);
-    expect(rig.terminal.turns).toEqual([]);
   });
 });

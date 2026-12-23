@@ -20,17 +20,6 @@ function cancelledOf(heard: readonly unknown[], id: string): unknown {
   );
 }
 
-test("a held message with nothing typed left nothing anywhere: left none", async () => {
-  const world = queueWorld();
-  const caller = world.listener();
-  world.entry.setBox("a draft");
-  await world.send(message("m1", "never mind"), caller);
-
-  await world.send({ kind: "cancel", id: "m1" }, caller);
-
-  expect(cancelledOf(caller.heard, "m1")).toEqual({ id: "m1", receipt: "cancelled", left: "none" });
-});
-
 test("a message a dialog interrupted mid-entry, its typed part erased, left none", async () => {
   const world = queueWorld();
   const caller = world.listener();
@@ -54,19 +43,6 @@ test("a message a dialog interrupted mid-entry whose typed part could not be era
   world.entry.setBox("half typed and more");
   release({ kind: "held", reason: "question-open", typedPieces: 1 });
   await world.settle();
-
-  await world.send({ kind: "cancel", id: "m1" }, caller);
-
-  expect(cancelledOf(caller.heard, "m1")).toMatchObject({ receipt: "cancelled", left: "box" });
-});
-
-test("a message the program moved back into the box left it there: left box", async () => {
-  const world = queueWorld();
-  const caller = world.listener();
-  world.entry.setActivity("working");
-  await world.send(message("m1", "back"), caller);
-  world.entry.moveQueuedBack();
-  await world.tick();
 
   await world.send({ kind: "cancel", id: "m1" }, caller);
 

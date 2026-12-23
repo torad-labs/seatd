@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { StatusActivity, StatusResult } from "@seatd/protocol/verb-results-status";
+import { statusWire } from "../cli/wire-json.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { clockText } from "./age-text.policy.ts";
@@ -7,7 +8,9 @@ import { statusBlock } from "./status-view.policy.ts";
 
 const WIDE: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const NARROW_CELLS = 40;
+const LAST_TEXT_ROWS = 3;
 const OBSERVED_AT = 3000;
+const LONG_LINE: string = "x".repeat(NARROW_CELLS * 2);
 
 const status: StatusResult = {
   seat: "b",
@@ -19,7 +22,7 @@ const status: StatusResult = {
   episodeSource: "none",
   declaration: { provider: "claude", workDir: "/w", model: undefined, effort: "high" },
   declarationSource: "declaration",
-  lastAssistant: { text: "line one\nline two", source: "transcript" },
+  lastAssistant: { text: `line one\n${LONG_LINE}`, source: "transcript" },
   work: undefined,
 };
 
@@ -97,89 +100,86 @@ describe("what a person reads of a seat under pressure", () => {
   });
 });
 
-describe("what a person reads of a status", () => {
-  test("every section with its source, the last text set in under the rows, and no state of the agent claimed", () => {
-    expect(rowsOf(status)).toEqual([
-      "process      pid 7, running  [process]",
-      "screen       9f2c  [screen]",
-      "episode      none  [none]",
-      "declaration  claude /w, model -, effort high  [declaration]",
-      "last         [transcript]",
-      "    line one",
-      "    line two",
-    ]);
-  });
+test("every section with its source, the last text set in under the rows, and no state of the agent claimed", () => {
+  expect(rowsOf(status)).toEqual([
+    "process      pid 7, running  [process]",
+    "screen       9f2c  [screen]",
+    "episode      none  [none]",
+    "declaration  claude /w, model -, effort high  [declaration]",
+    "last         [transcript]",
+    "    line one",
+    `    ${LONG_LINE}`,
+  ]);
+  const lines = statusBlock(status, { ...WIDE, width: NARROW_CELLS }).map(plainText);
+  expect(lines[0]).toStartWith("╭─ b ─");
+  expect(lines.every((line) => Bun.stringWidth(line) === NARROW_CELLS)).toBe(true);
+  expect(lines.at(-2)).toEndWith("x… │");
+  expect(lines.at(-LAST_TEXT_ROWS)).toStartWith("│     line one");
+});
 
-  test("the panel is headed by the seat, and by its activity when the daemon gave one", () => {
-    expect(plainText(statusBlock(status, WIDE)[0] ?? [])).toStartWith("╭─ b ─");
-    const head = plainText(statusBlock({ ...status, activity: evidenced }, WIDE)[0] ?? []);
-    expect(head).toStartWith("╭─ b · unknown ─");
-  });
-
-  test("evidence and its limits come first, and its state overrides the older working projection", () => {
-    const rows = rowsOf({ ...status, activity: evidenced });
-    expect(rows.slice(0, 2)).toEqual([
-      "activity     unknown  [process]",
-      "evidence     Sleeping does not establish intent.",
-    ]);
-    expect(rows).toContain("uncertainty  Detached work may be unobserved.");
-  });
-
-  test("a declaration the daemon holds but cannot read is named as damaged, not passed off as none", () => {
-    expect(rowsOf({ ...status, declaration: undefined, declarationSource: "damaged" })).toContain(
-      "declaration  stored but cannot be read  [damaged]",
-    );
-    expect(rowsOf({ ...status, declaration: undefined, declarationSource: "none" })).toContain(
-      "declaration  none  [none]",
-    );
-  });
-
-  test("a process that ended says how", () => {
-    const exited = { pid: 7, hasExited: true, exitCode: 3, signal: undefined };
-    expect(rowsOf({ ...status, process: exited })).toContain("process      pid 7, exited 3  [process]");
-    const signalled = { pid: 7, hasExited: true, exitCode: undefined, signal: "SIGKILL" };
-    expect(rowsOf({ ...status, process: signalled })).toContain(
-      "process      pid 7, ended by SIGKILL  [process]",
-    );
-  });
-
-  test("on a narrow terminal every line fits, a long last text cut with an ellipsis", () => {
-    const long = {
-      ...status,
-      lastAssistant: { text: "x".repeat(NARROW_CELLS * 2), source: "transcript" as const },
-    };
-    const lines = statusBlock(long, { ...WIDE, width: NARROW_CELLS }).map(plainText);
-    expect(lines.every((line) => Bun.stringWidth(line) <= NARROW_CELLS)).toBe(true);
-    expect(lines.some((line) => line.includes("x…"))).toBe(true);
+test("evidence overrides working in the panel without losing the legacy state or uncertainties in JSON", () => {
+  const result = { ...status, activity: evidenced };
+  expect(plainText(statusBlock(result, WIDE)[0] ?? [])).toStartWith("╭─ b · unknown ─");
+  const rows = rowsOf(result);
+  expect(rows.slice(0, 2)).toEqual([
+    "activity     unknown  [process]",
+    "evidence     Sleeping does not establish intent.",
+  ]);
+  expect(rows).toContain("uncertainty  Detached work may be unobserved.");
+  expect(statusWire(result).activity).toMatchObject({
+    state: "working",
+    lastOutputAt: null,
+    evidence: { ...evidenced.evidence, cpuDeltaTicks: null },
   });
 });
 
-describe("what a person reads of a status from a daemon newer than this build", () => {
-  test("every source this build does not know prints as unknown, and the declaration is not passed off as none", () => {
-    const rows = rowsOf({
-      ...status,
-      processSource: "unknown",
-      screenSource: "unknown",
-      episodeSource: "unknown",
-      declaration: undefined,
-      declarationSource: "unknown",
-      lastAssistant: { text: "x", source: "unknown" },
-    });
-    expect(rows).toEqual([
-      "process      pid 7, running  [unknown]",
-      "screen       9f2c  [unknown]",
-      "episode      none  [unknown]",
-      "declaration  unknown  [unknown]",
-      "last         [unknown]",
-      "    x",
-    ]);
+test("unknown provenance preserves a declaration; absent data still distinguishes damage from absence", () => {
+  expect(rowsOf({ ...status, declarationSource: "unknown" })).toContain(
+    "declaration  claude /w, model -, effort high  [unknown]",
+  );
+  const launch = {
+    argv: ["/usr/bin/claude", "--print"],
+    isArgvCut: false,
+    workDir: "/w",
+    requester: "seat:lead-a",
+    startedAt: 1_795_000_000_000,
+  };
+  const damaged: StatusResult = {
+    ...status,
+    work: "feature/staged-checks",
+    launch,
+    declaration: undefined,
+    declarationSource: "damaged",
+    activity: { state: "waiting", source: "profile", observedAt: OBSERVED_AT, lastOutputAt: undefined },
+  };
+  expect(rowsOf(damaged)).toContain("declaration  stored but cannot be read  [damaged]");
+  const wire = statusWire(damaged);
+  expect(Object.entries(wire).slice(-2)).toEqual([
+    ["work", "feature/staged-checks"],
+    ["launch", launch],
+  ]);
+  expect(wire).toMatchObject({ declaration: null, declarationSource: "damaged" });
+  expect(wire.activity).toEqual({
+    state: "waiting",
+    source: "profile",
+    observedAt: 3000,
+    lastOutputAt: null,
   });
+  expect(rowsOf({ ...status, declaration: undefined, declarationSource: "unknown" })).toContain(
+    "declaration  unknown  [unknown]",
+  );
+  expect(rowsOf({ ...status, declaration: undefined, declarationSource: "none" })).toContain(
+    "declaration  none  [none]",
+  );
+});
 
-  test("a declaration sent under a source this build does not know is shown, under that source", () => {
-    expect(rowsOf({ ...status, declarationSource: "unknown" })).toContain(
-      "declaration  claude /w, model -, effort high  [unknown]",
-    );
-  });
+test("a process that ended says how", () => {
+  const exited = { pid: 7, hasExited: true, exitCode: 3, signal: undefined };
+  expect(rowsOf({ ...status, process: exited })).toContain("process      pid 7, exited 3  [process]");
+  const signalled = { pid: 7, hasExited: true, exitCode: undefined, signal: "SIGKILL" };
+  expect(rowsOf({ ...status, process: signalled })).toContain(
+    "process      pid 7, ended by SIGKILL  [process]",
+  );
 });
 
 /** When the seat's process started, and fourteen minutes later, when the person reads its status. */
@@ -187,7 +187,6 @@ const STARTED_AT = 1_795_000_000_000;
 const RAN_FOR_MS = 840_000;
 const READ_AT: number = STARTED_AT + RAN_FOR_MS;
 const LAUNCH_ROWS = 4;
-const LAST_TEXT_ROWS = 3;
 
 describe("what a person reads of a seat whose program draws nothing", () => {
   test("what it runs, where, which seat started it and how long ago come before the last text", () => {

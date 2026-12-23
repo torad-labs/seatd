@@ -1,11 +1,7 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
-import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { readsClaudeStream } from "../adapters-v2/bridged-program.policy.ts";
-import { recordOf } from "../adapters-v2/pipe-lines.policy.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { readStreamWithDrain, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
-import { desktopTextOf } from "../translators-v2/desktop-translator.policy.ts";
+import { nativeMessage } from "../translators-v2/native-desktop.service.ts";
 import { ByteLines, type Piece } from "./pipe-byte-lines.service.ts";
 import type { LiveDriver } from "./pipe-live-driver.service.ts";
 import type { OpenLine } from "./pipe-program-writer.service.ts";
@@ -16,29 +12,8 @@ import type { OpenLine } from "./pipe-program-writer.service.ts";
  * program reads.
  */
 
-/** What an action keeps of a message. The most an action may hold is several times this. */
-const MAX_RECORDED_CHARS = 32_768;
 const DECODER = new TextDecoder("utf-8", Object.fromEntries([["ignoreBOM", true]]));
-
-interface Message {
-  readonly id: string;
-  readonly payload: JsonObject;
-}
-
-/** The message in a line, which already has the client's id for it. */
-function messageOf(bytes: Uint8Array): Message | undefined {
-  const line = DECODER.decode(bytes);
-  const frame = recordOf(line);
-  if (frame?.type !== "user" || !isName(frame.uuid) || !isObject(frame.message)) {
-    return undefined;
-  }
-  const text = desktopTextOf(frame.message.content);
-  if (line.length > MAX_RECORDED_CHARS) {
-    // A picture is too large for the record of the action, which has the words.
-    return { id: frame.uuid, payload: { text: text.slice(0, MAX_RECORDED_CHARS), isClipped: true } };
-  }
-  return { id: frame.uuid, payload: { text, wire: line } };
-}
+type Message = NonNullable<ReturnType<typeof nativeMessage>>;
 
 /** Why a message is not on record as an action, or nothing once it is, and then it goes in as that action. */
 function unrecorded({ id, payload }: Message, driver: LiveDriver): string | undefined {
@@ -93,7 +68,7 @@ class NativeClient {
     const { driver } = this;
     const { lane, strand, writer } = driver;
     let line: Uint8Array | undefined = bytes;
-    const message = messageOf(bytes);
+    const message = nativeMessage(DECODER.decode(bytes));
     if (message !== undefined && !driver.isRetired) {
       const reason = unrecorded(message, driver);
       if (reason === undefined) {

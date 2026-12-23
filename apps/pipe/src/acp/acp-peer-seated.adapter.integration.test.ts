@@ -119,13 +119,21 @@ test.each([
 );
 
 test(
-  "a seated session denies a peer with no key, a wrong key or a malformed one, and none reaches agy",
+  "a seated inbox refuses oversized and unauthenticated frames, then delivers only the valid turn",
   async () => {
     const bridge = await start({ identity: SEAT_IDENTITY, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
       const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
+        const oversized = peerMessage(bridge.root, "too-large", "x".repeat(OVERSIZED_CHARS));
+        await sendPeerLines(peer.socketPath, [peer.auth, oversized, ""]);
+        expect(await sender.receipt).toMatchObject({
+          status: "refused",
+          ...wireObject([["orig_msg_id", "too-large"]]),
+        });
+        expect(await bridge.prompts()).toBe("");
+        expect(replayedTo(bridge.said())).toEqual([]);
         const wrong = JSON.stringify({ type: "auth", token: WRONG_TOKEN });
         await sendPeerLines(peer.socketPath, [peerMessage(bridge.root, "no-key", PEER_TEXT), ""]);
         await sendPeerLines(peer.socketPath, [wrong, peerMessage(bridge.root, "wrong-key", PEER_TEXT), ""]);
@@ -134,7 +142,12 @@ test(
           peerMessage(bridge.root, "malformed-key", PEER_TEXT),
           "",
         ]);
-        const denied = { "no-key": "denied", "wrong-key": "denied", "malformed-key": "denied" };
+        const denied = {
+          "too-large": "refused",
+          "no-key": "denied",
+          "wrong-key": "denied",
+          "malformed-key": "denied",
+        };
         const answers = (): Record<string, unknown> =>
           Object.fromEntries(sender.received.map((receipt) => [receipt.orig_msg_id, receipt.status]));
         await waitUntil(
@@ -162,32 +175,7 @@ test(
       const prompts = await bridge.prompts();
       expect(occurrences(prompts, PEER_TEXT)).toBe(0);
       expect(occurrences(prompts, "now it may")).toBe(1);
-    } finally {
-      await ended(bridge);
-    }
-  },
-  SEATED_TEST_MS,
-);
-
-test(
-  "a seated session refuses a peer's oversized text without giving it to agy",
-  async () => {
-    const bridge = await start({ identity: SEAT_IDENTITY, peerSocket: "on" });
-    try {
-      const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
-      try {
-        const oversized = peerMessage(bridge.root, "too-large", "x".repeat(OVERSIZED_CHARS));
-        await sendPeerLines(peer.socketPath, [peer.auth, oversized, ""]);
-        expect(await sender.receipt).toMatchObject({
-          status: "refused",
-          ...wireObject([["orig_msg_id", "too-large"]]),
-        });
-      } finally {
-        sender.close();
-      }
-      expect(await bridge.prompts()).toBe("");
-      expect(replayedTo(bridge.said())).toEqual([]);
+      expect(replayedTo(bridge.said())).toHaveLength(1);
     } finally {
       await ended(bridge);
     }

@@ -2,7 +2,8 @@
 
 The launcher records normal program launches as well as managed launches. Pipe Events v1
 (`--events` and `--subscribe`) keeps its endpoint, frame set, sequence and stdin observation.
-Neither v2 nor a subscriber writes anything into the normal caller's stdout.
+The journal and subscribers read the same descriptors. Neither starts a second child or writes
+anything into the normal caller's stdout.
 
 The program comes first. A launch whose recording cannot start, or cannot go on, runs the program
 all the same, says so once on stderr, and keeps the program's exit code. Only a managed launch ends
@@ -26,7 +27,9 @@ lineage hint, not an action capability or proof of process ancestry.
 
 `--sources-v2` prints NDJSON identity receipts for automatic launches. A lookup matches
 the source to the private directory and verifies the registration in the launch journal:
-source, episode, seat owner, child and folder must agree. The seat name is not an ID.
+source, episode, seat owner and folder must agree. During a model switch, `child` follows capture,
+including a proposed replacement. Only the committed `driverGeneration` owns the action socket.
+A rejected child's token is never offered to a caller. The seat name is not an ID.
 The scope of this trust is the owning Unix user. Checksums detect torn or damaged data;
 they are not signatures against that same user.
 

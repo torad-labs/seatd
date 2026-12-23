@@ -19,7 +19,6 @@ const WORDS_JSON = JSON.stringify(WORDS);
 const SETTLE_MS = 2000;
 const OTHER_SETTLE_MS = 1500;
 const QUEUED_AFTER_MS = 500;
-const TOOL_USE = "toolu-running-bash";
 
 const ANOTHER_RECORDS: Readonly<Record<string, readonly unknown[]>> = {
   started: [],
@@ -44,28 +43,25 @@ function claudeInbox(): PipeInbox {
   return inbox;
 }
 
-test("Claude's message is Desktop's message line with the uuid seatd gives it, on one line", () => {
-  const line = pipeInboxLine(claudeInbox().message, { text: WORDS, uuid: UUID });
+test("Send now changes only the priority of the escaped one-line message", () => {
+  const inbox = claudeInbox();
+  const values = { text: WORDS, uuid: UUID };
+  const line = pipeInboxLine(inbox.message, values);
   expect(line).toBe(
     `{"type":"user","message":{"role":"user","content":${WORDS_JSON}},"parent_tool_use_id":null,"priority":"next","uuid":"${UUID}"}`,
   );
+  expect(inbox.queuedAfterMs).toBe(QUEUED_AFTER_MS);
+  expect(pipeRecordFact(JSON.parse(line), inbox.records)).toEqual({ kind: "started", uuid: UUID });
+  expect(pipeInboxLine(inbox.sendNow, values)).toBe(line.replace('"priority":"next"', '"priority":"now"'));
 });
 
-test("Claude's send now is the same line at priority now, as Desktop re-sends a message it sends now", () => {
-  const line = pipeInboxLine(claudeInbox().sendNow, { text: WORDS, uuid: UUID });
-  expect(line).toBe(
-    `{"type":"user","message":{"role":"user","content":${WORDS_JSON}},"parent_tool_use_id":null,"priority":"now","uuid":"${UUID}"}`,
-  );
-});
-
-test("Claude's cancel is Desktop's cancel_async_message for the message's uuid, under seatd's request id", () => {
-  expect(pipeInboxLine(claudeInbox().cancel, { uuid: UUID, request: REQUEST })).toBe(
+test("a cancel targets a message UUID while a stop interrupts only the current turn", () => {
+  const inbox = claudeInbox();
+  expect(inbox.cancelSettleMs).toBe(SETTLE_MS);
+  expect(pipeInboxLine(inbox.cancel, { uuid: UUID, request: REQUEST })).toBe(
     `{"type":"control_request","request_id":"${REQUEST}","request":{"subtype":"cancel_async_message","message_uuid":"${UUID}"}}`,
   );
-});
-
-test("Claude's stop is Desktop's interrupt request, with no cancel_queued", () => {
-  const { interrupt } = claudeInbox();
+  const { interrupt } = inbox;
   if (interrupt === undefined) {
     throw new Error("Claude's pipeInbox names no interrupt");
   }
@@ -74,69 +70,32 @@ test("Claude's stop is Desktop's interrupt request, with no cancel_queued", () =
   );
 });
 
-test("Claude's detach is Desktop's background_tasks request for a running tool use, under seatd's request id", () => {
-  const { detach } = claudeInbox();
-  if (detach === undefined) {
-    throw new Error("Claude's pipeInbox names no detach");
-  }
-  expect(pipeInboxLine(detach, { toolUse: TOOL_USE, request: REQUEST })).toBe(
-    `{"type":"control_request","request_id":"${REQUEST}","request":{"subtype":"background_tasks","tool_use_id":"${TOOL_USE}"}}`,
-  );
-});
-
-test("Claude's cancel is judged after the time the profile gives, and a queued message held after the time it gives", () => {
-  expect(claudeInbox().cancelSettleMs).toBe(SETTLE_MS);
-  expect(claudeInbox().queuedAfterMs).toBe(QUEUED_AFTER_MS);
-});
-
-const RECORD_ROWS: readonly (readonly [string, string, PipeRecordFact | undefined])[] = [
-  [
-    "the user record of a turn of its own starts it",
-    `{"type":"user","uuid":"${UUID}","message":{"role":"user","content":${WORDS_JSON}},"promptSource":"sdk"}`,
-    { kind: "started", uuid: UUID },
-  ],
-  [
-    "a queued_command attachment takes it into the running turn",
+test("queue progress, absorption and withdrawal remain distinct even for the same message", () => {
+  const { records } = claudeInbox();
+  const operation = { type: "queue-operation", operation: "remove", commandUuid: UUID, content: WORDS };
+  const attachment: unknown = JSON.parse(
     `{"type":"attachment","uuid":"x","attachment":{"type":"queued_command","prompt":${WORDS_JSON},"source_uuid":"${UUID}","commandMode":"prompt"}}`,
-    { kind: "absorbed", uuid: UUID },
-  ],
-  [
-    "an enqueue says the words wait in the session's queue",
-    `{"type":"queue-operation","operation":"enqueue","content":${WORDS_JSON},"sessionId":"x"}`,
+  );
+  const transcript = [
+    { type: "queue-operation", operation: "enqueue", content: WORDS, sessionId: "x" },
+    { type: "attachment", uuid: UUID, attachment: { type: "output_style", style: "x" } },
+    { type: "queue-operation", operation: "dequeue" },
+    attachment,
+    { ...operation, reason: "absorbed_mid_turn" },
+    { ...operation, reason: "cleared_on_cancel" },
+  ];
+  const absorbed: PipeRecordFact = { kind: "absorbed", uuid: UUID };
+  expect(transcript.map((row) => pipeRecordFact(row, records))).toEqual([
     { kind: "queued", text: WORDS },
-  ],
-  [
-    "a remove cleared on cancel drops it unrun",
-    `{"type":"queue-operation","operation":"remove","reason":"cleared_on_cancel","commandUuid":"${UUID}","content":${WORDS_JSON}}`,
-    { kind: "dropped", uuid: UUID, isWithdrawal: true },
-  ],
-  [
-    "a remove absorbed mid-turn, as Claude Code 2.1.330 writes it, takes it into the running turn",
-    `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","commandUuid":"${UUID}","content":${WORDS_JSON}}`,
-    { kind: "absorbed", uuid: UUID },
-  ],
-  [
-    "another attachment says nothing",
-    `{"type":"attachment","uuid":"${UUID}","attachment":{"type":"output_style","style":"x"}}`,
     undefined,
-  ],
-  ["a bare dequeue says nothing", `{"type":"queue-operation","operation":"dequeue"}`, undefined],
-];
-
-test.each(RECORD_ROWS)("in Claude's records, %s", (_what, record, fact) => {
-  expect(pipeRecordFact(JSON.parse(record), claudeInbox().records)).toEqual(fact);
-});
-
-test.each([
-  [
-    "a bare dequeue, as a cancel that took a message back writes it",
-    `{"type":"queue-operation","operation":"dequeue","timestamp":"t","sessionId":"x"}`,
-    true,
-  ],
-  ["an enqueue", `{"type":"queue-operation","operation":"enqueue","content":${WORDS_JSON}}`, false],
-  ["a user record", `{"type":"user","uuid":"${UUID}","message":{"role":"user","content":"x"}}`, false],
-])("in Claude's records, %s is a dequeue: %s", (_what, record, isDequeue) => {
-  expect(isDequeueRecord(JSON.parse(record), claudeInbox().records)).toBe(isDequeue);
+    undefined,
+    absorbed,
+    absorbed,
+    { kind: "dropped", uuid: UUID, isWithdrawal: true },
+  ]);
+  expect(transcript.filter((row) => isDequeueRecord(row, records))).toEqual([
+    { type: "queue-operation", operation: "dequeue" },
+  ]);
 });
 
 /** An assistant record with one tool_use block, as Claude Code 2.1.328 writes one, and the user record of its result. */
@@ -167,18 +126,15 @@ test("Claude's running tools are the Bash, PowerShell, Agent and Task uses with 
     ),
   ];
 
-  expect(runningToolUses(records, claudeInbox().records)).toEqual(["t-bash", "t-ps", "t-agent", "t-task"]);
-});
-
-test("a profile with no detach line and no dequeue or tool records reads, with none of them", () => {
-  const read = readPipeInbox(ANOTHER_INBOX);
-  if (!read.ok) {
-    throw new Error(read.error);
+  const inbox = claudeInbox();
+  const running = runningToolUses(records, inbox.records);
+  expect(running).toEqual(["t-bash", "t-ps", "t-agent", "t-task"]);
+  if (inbox.detach === undefined) {
+    throw new Error("Claude's pipeInbox names no detach");
   }
-  expect(read.value.detach).toBeUndefined();
-  expect(read.value.records.dequeued).toEqual([]);
-  expect(read.value.records.toolStarted).toEqual([]);
-  expect(runningToolUses([toolUseRecord("t-bash", "Bash")], read.value.records)).toEqual([]);
+  expect(pipeInboxLine(inbox.detach, { toolUse: running[0], request: REQUEST })).toBe(
+    `{"type":"control_request","request_id":"${REQUEST}","request":{"subtype":"background_tasks","tool_use_id":"t-bash"}}`,
+  );
 });
 
 test("a program of another provider needs only its profile for an inbox", () => {
@@ -188,36 +144,85 @@ test("a program of another provider needs only its profile for an inbox", () => 
   if (!parsed.ok) {
     throw new Error(parsed.error);
   }
-  expect(parsed.value[0]?.pipeInbox?.cancelSettleMs).toBe(OTHER_SETTLE_MS);
-  expect(parsed.value[0]?.pipeInbox?.interrupt).toBeUndefined();
+  const inbox = parsed.value[0]?.pipeInbox;
+  if (inbox === undefined) {
+    throw new Error("the configured inbox is missing");
+  }
+  const line = pipeInboxLine(inbox.message, { text: WORDS, uuid: UUID });
+  expect(line).toBe(`{"text":${WORDS_JSON},"id":"${UUID}"}`);
+  expect(inbox.cancelSettleMs).toBe(OTHER_SETTLE_MS);
+  expect(inbox.interrupt).toBeUndefined();
+  expect(runningToolUses([toolUseRecord("t-bash", "Bash")], inbox.records)).toEqual([]);
 });
 
-test.each([
-  ["a message with no place for the words", { ...ANOTHER_INBOX, message: { id: "{uuid}" } }],
-  ["a message with no place for the uuid", { ...ANOTHER_INBOX, message: { text: "{text}" } }],
-  ["a cancel with no request id", { ...ANOTHER_INBOX, cancel: { cancel: "{uuid}" } }],
-  ["a settle time that is no whole number of milliseconds", { ...ANOTHER_INBOX, cancelSettleMs: 1.5 }],
-  ["a queued time that is no whole number of milliseconds", { ...ANOTHER_INBOX, queuedAfterMs: -1 }],
-  [
-    "a rule with no field",
-    { ...ANOTHER_INBOX, records: { ...ANOTHER_RECORDS, started: [{ match: { type: "user" } }] } },
-  ],
-  ["records with a kind missing", { ...ANOTHER_INBOX, records: { started: [], absorbed: [], dropped: [] } }],
-  ["a detach with no place for the tool use", { ...ANOTHER_INBOX, detach: { stop: "{request}" } }],
-  ["a program's mark that takes the words", { ...ANOTHER_INBOX, program: { said: "{text}" } }],
-  ["a program's mark that is no object", { ...ANOTHER_INBOX, program: true }],
-  ["a detach with no request id", { ...ANOTHER_INBOX, detach: { stop: "{toolUse}" } }],
-  [
-    "a rule that reads each item with nothing for the items to match",
-    {
-      ...ANOTHER_INBOX,
-      records: { ...ANOTHER_RECORDS, toolStarted: [{ match: { type: "a" }, each: "content", field: "id" }] },
-    },
-  ],
-  [
-    "a dequeue rule whose match is not all strings",
-    { ...ANOTHER_INBOX, records: { ...ANOTHER_RECORDS, dequeued: [{ match: { type: 1 } }] } },
-  ],
-])("a pipeInbox with %s is refused", (_what, raw) => {
-  expect(readPipeInbox(raw).ok).toBe(false);
+test("each inbox line requires each of its own slots exactly once, even when nested", () => {
+  const required = {
+    message: ["{text}", "{uuid}"],
+    sendNow: ["{text}", "{uuid}"],
+    cancel: ["{uuid}", "{request}"],
+    detach: ["{toolUse}", "{request}"],
+    interrupt: ["{request}"],
+  };
+  for (const [name, slots] of Object.entries(required)) {
+    const template = (values: string[]): unknown => ({ ...ANOTHER_INBOX, [name]: { payload: values } });
+    expect(readPipeInbox(template(slots)).ok).toBe(true);
+    for (const slot of slots) {
+      const diagnostic = expect.stringContaining(`pipeInbox.${name} must hold ${slot}`);
+      expect(readPipeInbox(template(slots.filter((value) => value !== slot)))).toMatchObject({
+        ok: false,
+        error: diagnostic,
+      });
+      expect(readPipeInbox(template([...slots, slot]))).toMatchObject({ ok: false, error: diagnostic });
+    }
+  }
+});
+
+test("a program mark must be an object and cannot take the message text", () => {
+  for (const program of [{ said: "{text}" }, true]) {
+    expect(readPipeInbox({ ...ANOTHER_INBOX, program })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("pipeInbox.program"),
+    });
+  }
+});
+
+test("both inbox durations must be positive safe integers, with the offending field named", () => {
+  const fraction = 1.5;
+  for (const key of ["cancelSettleMs", "queuedAfterMs"]) {
+    for (const value of [-1, 0, fraction, Number.MAX_SAFE_INTEGER + 1, "1"]) {
+      expect(readPipeInbox({ ...ANOTHER_INBOX, [key]: value })).toEqual({
+        ok: false,
+        error: `pipeInbox.${key} must be a whole number of milliseconds above 0`,
+      });
+    }
+    expect(readPipeInbox({ ...ANOTHER_INBOX, [key]: 1 }).ok).toBe(true);
+  }
+});
+
+test("every required record kind needs a list and each rule must name the field it extracts", () => {
+  for (const key of Object.keys(ANOTHER_RECORDS)) {
+    const missing = { ...ANOTHER_RECORDS, [key]: undefined };
+    const incomplete = { ...ANOTHER_RECORDS, [key]: [{ match: { type: "user" } }] };
+    expect(readPipeInbox({ ...ANOTHER_INBOX, records: missing })).toEqual({
+      ok: false,
+      error: `pipeInbox.records.${key} must be a list of rules`,
+    });
+    expect(readPipeInbox({ ...ANOTHER_INBOX, records: incomplete })).toEqual({
+      ok: false,
+      error: `pipeInbox.records.${key}[0].field must name a field`,
+    });
+  }
+});
+
+test("optional record selectors need string matches and a filter for each list traversal", () => {
+  const toolStarted = [{ match: { type: "a" }, each: "content", field: "id" }];
+  const dequeued = [{ match: { type: 1 } }];
+  expect(readPipeInbox({ ...ANOTHER_INBOX, records: { ...ANOTHER_RECORDS, toolStarted } })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("pipeInbox.records.toolStarted[0]"),
+  });
+  expect(readPipeInbox({ ...ANOTHER_INBOX, records: { ...ANOTHER_RECORDS, dequeued } })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("pipeInbox.records.dequeued[0]"),
+  });
 });

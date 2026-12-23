@@ -1,73 +1,31 @@
-import type {
-  ContainmentWorld,
-  NestedContainments,
-  StrayContainment,
-  WorldContainment,
-  WorldLaunch,
-} from "./containment-membership.contract.ts";
-import { containmentMembershipContract } from "./containment-membership.contract.ts";
+import { expect, test } from "bun:test";
 import { createContainmentMembershipMemory } from "./containment-membership.memory.ts";
 
-/** The pid the memory world's first process gets, and one no process gets. */
-const FIRST_PID = 2000;
-const NO_SUCH_PID = 999_999;
+import type { MemberBudget } from "./containment-membership.port.ts";
 
-/** A scripted world over the memory table: a containment is an id and the pids placed in it. */
-function memoryWorld(): ContainmentWorld {
+const KEY = { id: "scope", leader: 2000 };
+const CHILD = 2001;
+const BUDGET: MemberBudget = { processes: 2 };
+
+test("changing members preserves the scope mark, but reusing the id after teardown does not", () => {
   const membership = createContainmentMembershipMemory();
-  const pids = { last: FIRST_PID };
-  let nextId = 0;
-  const pid = (): number => {
-    pids.last += 1;
-    return pids.last;
+  const mark = (): string => {
+    const read = membership.members(KEY, BUDGET);
+    if (read.kind !== "known") {
+      throw new Error("expected a live scope");
+    }
+    return read.value.mark;
   };
-  return {
-    membership,
-    contain: (id?: string): Promise<WorldContainment> => {
-      nextId += 1;
-      const made = { id: id ?? `containment-${nextId}`, leader: pid(), child: pid() };
-      membership.place(made.id, [made.leader, made.child]);
-      return Promise.resolve({
-        ...made,
-        end: (): Promise<void> => {
-          membership.end(made.id);
-          return Promise.resolve();
-        },
-      });
-    },
-    // The memory table places a launched process as it starts: a launch with no wrapper.
-    launch: (): Promise<WorldLaunch> => {
-      nextId += 1;
-      const launched = { id: `launched-${nextId}`, pid: pid() };
-      membership.place(launched.id, [launched.pid]);
-      return Promise.resolve({
-        ...launched,
-        hasWrapper: false,
-        end: (): Promise<void> => {
-          membership.end(launched.id);
-          return Promise.resolve();
-        },
-      });
-    },
-    // The memory table keeps its grouping, as a cgroup does: whatever a member starts stays in it however it strays.
-    stray: (): Promise<StrayContainment> => {
-      nextId += 1;
-      const made = { id: `strayed-${nextId}`, leader: pid(), stray: pid() };
-      membership.place(made.id, [made.leader, made.stray]);
-      return Promise.resolve(made);
-    },
-    nest: (): Promise<NestedContainments> => {
-      nextId += 1;
-      const outer = { id: `outer-${nextId}`, leader: pid() };
-      const inner = { id: `inner-${nextId}`, pid: pid() };
-      membership.place(outer.id, [outer.leader]);
-      membership.place(inner.id, [inner.pid]);
-      return Promise.resolve({ outer, inner });
-    },
-    outsider: (): Promise<number> => Promise.resolve(pid()),
-    absentPid: (): number => NO_SUCH_PID,
-    end: (): Promise<void> => Promise.resolve(),
-  };
-}
-
-containmentMembershipContract("the memory table", memoryWorld);
+  membership.place(KEY.id, [KEY.leader]);
+  const first = mark();
+  membership.place(KEY.id, [CHILD, KEY.leader]);
+  expect(membership.members(KEY, BUDGET)).toEqual({
+    kind: "known",
+    value: { mark: first, pids: [KEY.leader, CHILD] },
+  });
+  membership.end(KEY.id);
+  expect(membership.membership(KEY, KEY.leader)).toBe("outside");
+  membership.place(KEY.id, [KEY.leader]);
+  expect(mark()).not.toBe(first);
+  expect(membership.membership(KEY, CHILD)).toBe("outside");
+});

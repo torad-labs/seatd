@@ -29,6 +29,7 @@ import {
   close,
   deferUntil,
   enqueue,
+  hasPendingInput,
   inTurn,
   noteFirstLine,
   send,
@@ -36,10 +37,9 @@ import {
   type Waiting,
   type WaitingQueue,
   withdrawHeld,
+  writeWaiting,
 } from "./pipe-relay-waiting.service.ts";
 
-// 32-pipe-seats.md: copy caller bytes, buffer control lines across swaps, and insert seatd lines only at boundaries. A
-// user message seatd puts in while one of the caller's waits, such as a clear not yet run, is handed back unwritten.
 const encoder = new TextEncoder();
 const FINAL_LF = /\n$/u;
 
@@ -79,7 +79,7 @@ async function putWaiting(state: RelayState): Promise<void> {
   const text = lineTextOf(next.bytes);
   const isUserLine =
     state.userBytes.some((prefix) => startsWithBytes(next.bytes, prefix)) ||
-    (state.options?.onUserLine !== undefined && isUserFrameLine(text));
+    ((next.admit !== undefined || state.options?.onUserLine !== undefined) && isUserFrameLine(text));
   // A user message seatd put in is never read as the caller's, a clear among them, and cannot pass one waiting.
   const whyItWaits = state.options?.whyUserLinesWait?.();
   if (isUserLine && whyItWaits !== undefined) {
@@ -87,26 +87,22 @@ async function putWaiting(state: RelayState): Promise<void> {
     await putWaiting(state);
     return;
   }
+  let user: string | undefined;
+  if (isUserLine) {
+    user = text;
+  }
   state.isAtBoundary = false;
   try {
-    let { bytes } = next;
-    if (isUserLine) {
-      const marker = state.options?.onUserLine?.(text);
-      if (marker !== undefined) {
-        bytes = joined([marker, bytes]);
-      }
-    }
-    const outcome = await send(state, bytes);
-    if (outcome === "failed") {
-      next.settle("uncertain");
+    const outcome = await writeWaiting(state, next, user);
+    next.settle(outcome);
+    if (outcome === "uncertain") {
       return;
     }
   } catch (error) {
     next.settle("uncertain");
     throw error;
   }
-  state.isAtBoundary = true;
-  next.settle("written");
+  state.isAtBoundary = !state.isClosed;
   await putWaiting(state);
 }
 
@@ -224,7 +220,7 @@ async function pump(state: RelayState, source: AsyncIterable<Uint8Array>): Promi
 function enqueueWaiting(
   state: RelayState,
   line: string,
-  options?: Pick<Waiting, "isCurrent" | "isControl" | "isManaged">,
+  options?: Pick<Waiting, "isCurrent" | "isControl" | "isManaged" | "admit">,
 ): Promise<Insertion> {
   if (state.isClosed) {
     return Promise.resolve("unwritten");
@@ -233,6 +229,7 @@ function enqueueWaiting(
     const next: Waiting = {
       bytes: encoder.encode(`${line}\n`),
       isManaged: options?.isManaged,
+      admit: options?.admit,
       isCurrent: options?.isCurrent,
       ...(options?.isControl === true && { isControl: true }),
       settle,
@@ -284,17 +281,14 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
       close(state);
     },
     isOpen: (): boolean => !state.isClosed,
+    insertDaemon: (...[line, admission]: Parameters<Relay["insertDaemon"]>) =>
+      enqueueWaiting(state, line, admission),
+    hasPendingInput: (): boolean => hasPendingInput(state) || state.pending.length > 0,
     hasFirstLine: (): boolean => state.hasFirstLine,
     waitForFirstLine: (waitOptions?: { readonly signal?: AbortSignal | undefined }): Promise<boolean> =>
       awaitFirstLine(state, waitOptions?.signal),
   };
 }
 
-export type {
-  ControlDecision,
-  Insertion,
-  Relay,
-  RelayOptions,
-  RelaySink,
-} from "./pipe-relay.types.ts";
+export type { ControlDecision, Insertion, Relay, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
 export { createRelay };

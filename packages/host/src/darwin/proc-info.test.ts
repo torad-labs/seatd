@@ -74,18 +74,14 @@ function written(fields: {
 const OWN: OwnProcess = { pid: PID, parent: PARENT };
 
 describe("the layout canary", () => {
-  test("a layout with the reading process's pid and parent and a valid kernel start holds", () => {
-    expect(layoutRefusal({ bytes: written({}), length: TASKALLINFO_BYTES }, OWN)).toBeUndefined();
-  });
-
   test("a structure of another size, or a field that moved, is refused with the field's name", () => {
-    expect(layoutRefusal({ bytes: written({}), length: SHORTER }, OWN)).toContain("proc_taskallinfo");
-    expect(
-      layoutRefusal({ bytes: written({}), length: TASKALLINFO_BYTES }, { ...OWN, pid: PID + 1 }),
-    ).toContain("pbi_pid");
-    expect(layoutRefusal({ bytes: written({}), length: TASKALLINFO_BYTES }, { ...OWN, parent: 1 })).toContain(
-      "pbi_ppid",
-    );
+    const read = { bytes: written({}), length: TASKALLINFO_BYTES };
+    expect(layoutRefusal(read, OWN)).toBeUndefined();
+    expect(layoutRefusal({ ...read, length: SHORTER }, OWN)).toContain("proc_taskallinfo");
+    expect(layoutRefusal(read, { ...OWN, pid: PID + 1 })).toContain("pbi_pid");
+    expect(layoutRefusal(read, { ...OWN, parent: 1 })).toContain("pbi_ppid");
+    new DataView(read.bytes.buffer).setInt32(AT.threads, 0, true);
+    expect(layoutRefusal(read, OWN)).toContain("pti_threadnum");
     expect(
       layoutRefusal(
         { bytes: written({ startMicros: INVALID_TIMEVAL_MICROS }), length: TASKALLINFO_BYTES },

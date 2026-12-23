@@ -30,16 +30,6 @@ function held(seat: string, name: string, id: number): StoredSeatName {
 /** The renames of running seats, as every store of them keeps them for the next daemon (33-session-names.md). */
 export function runSeatNameRepositoryContract(label: string, make: () => SeatNameRepository): void {
   describe(`${label} keeps the renames of running seats`, () => {
-    test("keeps each running seat's rename by the name it was launched under, oldest first", () => {
-      const names = make();
-      names.put(held("eli-1", "seatd-dev-composer", 1));
-      names.put(held("eli-2", "seatd-dev-perf", 2));
-      expect(names.list()).toEqual([
-        held("eli-1", "seatd-dev-composer", 1),
-        held("eli-2", "seatd-dev-perf", 2),
-      ]);
-    });
-
     test("keeps a pipe seat's rename as one its caller registers the process again for", () => {
       const names = make();
       names.put({ ...held("desk", "desk-reviews", 1), isPipe: true });
@@ -50,12 +40,20 @@ export function runSeatNameRepositoryContract(label: string, make: () => SeatNam
       ]);
     });
 
-    test("a second rename of the same seat replaces the first, and a removed one is gone", () => {
+    test("renames are listed oldest first; replacing and removing a rename affects only that launch name", () => {
       const names = make();
-      names.put(held("eli-1", "seatd-dev-composer", 1));
-      names.put(held("eli-1", "seatd-dev-composer-fix", 1));
-      expect(names.list()).toEqual([held("eli-1", "seatd-dev-composer-fix", 1)]);
-      names.remove(seatNamed("eli-1"));
+      const first = held("eli-2", "seatd-dev-perf", 1);
+      const second = held("eli-1", "seatd-dev-composer", 2);
+      names.put(first);
+      names.put(second);
+      expect(names.list()).toEqual([first, second]);
+
+      const renamed = { ...second, name: seatNamed("seatd-dev-composer-fix") };
+      names.put(renamed);
+      expect(names.list()).toEqual([first, renamed]);
+      names.remove(second.seat);
+      expect(names.list()).toEqual([first]);
+      names.remove(first.seat);
       names.remove(seatNamed("never-renamed"));
       expect(names.list()).toEqual([]);
     });

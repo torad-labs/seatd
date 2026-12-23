@@ -51,16 +51,29 @@ function defineFinalStageTests(create: CreateTurnInboxRepository): void {
 /** What every adapter keeps of a message that is over. */
 export function defineOverTests(create: CreateTurnInboxRepository): void {
   defineFinalStageTests(create);
-  test("a message that is over keeps its answers and its hash and loses its words", () => {
+  test("final answers and hash survive a rejected reopen and a final rewrite, never the message contents", () => {
     const repository = create();
     const message = messageFor("m-1");
     repository.insert(message);
-    const ended = endedWith(message, { answer: { id: message.id, receipt: "settled" } });
+    const ended = endedWith(message, {
+      answer: { id: message.id, receipt: "cancelled", left: "box", detail: "erased" },
+    });
     repository.update(ended);
     const stored = { ...ended, text: "", sent: NO_TURN_ITEM };
     expect(repository.find(SEAT, message.id)).toEqual(stored);
     expect(repository.findByMessageId("m-1")).toEqual(stored);
     expect(repository.find(SEAT, message.id)?.textHash).toBe(message.textHash);
+    expect(repository.openOf(SEAT)).toEqual([]);
+
+    expect(() => repository.update({ ...message, stage: "waiting", updatedAt: FINAL_AT + 1 })).toThrow();
+    expect(repository.findByMessageId("m-1")).toEqual(stored);
+
+    const rewritten = {
+      ...endedWith(message, { answer: { id: message.id, receipt: "uncertain", reason: "seat-gone" } }),
+      updatedAt: FINAL_AT + 2,
+    };
+    repository.update(rewritten);
+    expect(repository.findByMessageId("m-1")).toEqual({ ...rewritten, text: "", sent: NO_TURN_ITEM });
     expect(repository.openOf(SEAT)).toEqual([]);
   });
 
@@ -71,32 +84,5 @@ export function defineOverTests(create: CreateTurnInboxRepository): void {
     });
     repository.insert(ended);
     expect(repository.findByMessageId("m-1")).toEqual({ ...ended, text: "", sent: NO_TURN_ITEM });
-  });
-
-  test("a message that is over does not open again, and stays as it was", () => {
-    const repository = create();
-    const message = messageFor("m-1");
-    repository.insert(message);
-    const ended = endedWith(message, {
-      answer: { id: message.id, receipt: "cancelled", left: "box", detail: "erased" },
-    });
-    repository.update(ended);
-    expect(() => repository.update({ ...message, stage: "waiting", updatedAt: FINAL_AT + 1 })).toThrow();
-    expect(repository.findByMessageId("m-1")).toEqual({ ...ended, text: "", sent: NO_TURN_ITEM });
-  });
-
-  test("a message that is over may be written again as over, and still keeps no words", () => {
-    const repository = create();
-    const message = messageFor("m-1");
-    repository.insert(message);
-    repository.update(
-      endedWith(message, { answer: { id: message.id, receipt: "uncertain", reason: "seat-gone" } }),
-    );
-    const rewritten = {
-      ...endedWith(message, { answer: { id: message.id, receipt: "uncertain", reason: "seat-gone" } }),
-      updatedAt: FINAL_AT + 1,
-    };
-    repository.update(rewritten);
-    expect(repository.findByMessageId("m-1")).toEqual({ ...rewritten, text: "", sent: NO_TURN_ITEM });
   });
 }

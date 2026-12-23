@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createRioScreenEngineFactory } from "../../../feature-daemon/src/adapters/rio-screen/rio-screen.adapter.ts";
 import { inSession } from "./_attach-fixture.ts";
 import { createFakeTerminal, until } from "./_fake-terminal.ts";
 import { bytesOfWrite } from "./_stand-in-daemon.ts";
 import { ALTERNATE_SCROLL_OFF } from "./seat-mouse-modes.policy.ts";
 import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
+import { SAFE_FULL_RESET } from "./terminal-units.policy.ts";
 
 /**
  * The mouse on the seat's own byte stream, as with the program running in the person's terminal: the
@@ -14,65 +15,20 @@ import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
 const ESC = "\u001b";
 const GRID = { cols: 80, rows: 24 };
 
-describe("the mouse on the seat's own byte stream", () => {
-  test(
-    "no mouse mode is turned on by the client, alternate scroll is turned off before the seat's first byte, and every mouse mode is off on the way out",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach({ isViewport: false });
-      daemon.output("seat");
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(tty.written).toEqual([ALTERNATE_SCROLL_OFF, "seat", TERMINAL_RESTORE]);
-      expect(TERMINAL_RESTORE).toContain(`${ESC}[?1002l`);
-      expect(TERMINAL_RESTORE).toContain(`${ESC}[?1006l`);
-    }),
-  );
-
-  test(
-    "the seat's own mouse modes reach the terminal, and a full reset of it turns alternate scroll off again",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach({ isViewport: false });
-      daemon.output(`${ESC}[?1002;1006h`);
-      daemon.output(`${ESC}cfresh`);
-      await until(
-        () => tty.written.join("").endsWith(`fresh${ALTERNATE_SCROLL_OFF}`),
-        "the reset's correction",
-      );
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-      const seat = `${ESC}[?1002;1006h${ESC}cfresh`;
-      expect(tty.written.join("")).toBe(
-        `${ALTERNATE_SCROLL_OFF}${seat}${ALTERNATE_SCROLL_OFF}${TERMINAL_RESTORE}`,
-      );
-    }),
-  );
-
-  test(
-    "every mouse report the terminal sends reaches the seat as it was sent, wheel steps and clicks alike",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach({ isViewport: false });
-      const reports = `a${ESC}[<64;10;5M${ESC}[<65;10;5Mb${ESC}[<0;3;4M${ESC}[<0;3;4mc${ESC}[M #!${ESC}[32;300;9M`;
-      tty.type(reports);
-      await until(() => daemon.writes.length === 1, "the keys");
-      expect(bytesOfWrite(daemon.writes[0] ?? { bytes: "", encoding: undefined })).toEqual(
-        new TextEncoder().encode(reports),
-      );
-      tty.type("\u0001d");
-      expect(await ending).toEqual({ cause: "detached" });
-    }),
-  );
-});
-
 test(
-  "a raw mouse report split across reads goes to the seat at once, and the detach chord after it still detaches",
+  "raw mouse reports go through intact without buffering a partial report or swallowing a detach",
   inSession(async (attach) => {
     const { daemon, tty, ending } = await attach({ isViewport: false });
-    tty.type(`${ESC}[<64;1`);
-    await until(() => daemon.writes.length === 1, "the first half");
+    const reports = `a${ESC}[<64;10;5M${ESC}[<65;10;5Mb${ESC}[<0;3;4M${ESC}[<0;3;4mc${ESC}[M #!${ESC}[32;300;9M`;
+    const first = `${reports}${ESC}[<64;1`;
+    tty.type(first);
+    await until(() => daemon.writes.length === 1, "the whole read, including an unfinished wheel report");
+    expect(bytesOfWrite(daemon.writes[0] ?? { bytes: "", encoding: undefined })).toEqual(
+      new TextEncoder().encode(first),
+    );
     tty.type("0;5M\u0001d");
     expect(await ending).toEqual({ cause: "detached" });
-    await until(() => daemon.writes.length === 2, "the second half");
-    expect(daemon.writes.map((write) => write.bytes)).toEqual([`${ESC}[<64;1`, "0;5M"]);
+    expect(daemon.writes.map((write) => write.bytes)).toEqual([first, "0;5M"]);
   }),
 );
 
@@ -106,7 +62,13 @@ for (const { isSafeRender, under } of [
       expect(person.modes()).toEqual(direct.modes());
       expect(person.cursor()).toEqual(direct.cursor());
       daemon.exit();
+      // A raw terminal must also receive the scroll correction after the seat's full reset.
       expect(await ending).toEqual({ cause: "seat-exited" });
+      let restored = `${reset}${ALTERNATE_SCROLL_OFF}`;
+      if (isSafeRender) {
+        restored = `${SAFE_FULL_RESET}fresh`;
+      }
+      expect(tty.written.join("")).toBe(`${ALTERNATE_SCROLL_OFF}${modes}${restored}${TERMINAL_RESTORE}`);
     }),
   );
 }

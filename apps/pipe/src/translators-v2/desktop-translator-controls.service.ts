@@ -2,6 +2,17 @@ import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
+import {
+  brokenLineReplyOf,
+  UNSUPPORTED_CODE,
+  unservedReplyOf,
+  unsupportedReplyOf,
+} from "../acp/acp-desktop-commands.policy.ts";
+import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
+import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { isSessionRequest, requestFieldsOf } from "../acp/acp-record-actions.policy.ts";
+import { isQueued, isServedOn, requestNameOf } from "../acp/acp-request-decisions.policy.ts";
+import { stopReplyOf } from "../acp/acp-session-stop.policy.ts";
 import { systemInitFrame } from "./desktop-translator.policy.ts";
 import type { DesktopHost, DesktopSetting } from "./desktop-translator.types.ts";
 import {
@@ -13,7 +24,7 @@ import {
 } from "./desktop-translator-replies.policy.ts";
 import { interruptAction } from "./desktop-translator-turns.service.ts";
 import { sessionUsageOf } from "./desktop-translator-usage.service.ts";
-import { emptyTranslatorOutput, wireObject } from "./translator-wire.policy.ts";
+import { emptyTranslatorOutput, framedWire, wireObject } from "./translator-wire.policy.ts";
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;
 
@@ -51,6 +62,13 @@ function handleInterrupt(host: DesktopHost, requestId: string): TranslatorOutput
     return { frames: [controlErrorFrame(requestId, "interrupt unavailable")], actions: [] };
   }
   if (host.activeTurn === undefined) {
+    if (host.hasAction("interrupt_session")) {
+      // The session may still have a held prompt, a silent wake, or a message not yet sent.
+      return {
+        frames: [controlOkFrame(requestId)],
+        actions: [host.makeAction(requestId, "interrupt_session", { payload: {} })],
+      };
+    }
     // The messages on their way to the program are what the person stopped, though no turn has them yet.
     host.messages.stopWaiting();
     return { frames: [controlOkFrame(requestId)], actions: [] };
@@ -77,15 +95,33 @@ function handleSetting(
   if (!host.hasAction(subtype)) {
     return { frames: [controlErrorFrame(requestId, `${subtype} unavailable`)], actions: [] };
   }
-  host.pendingControls.set(requestId, { requestId, subtype, requestedValue: value });
+  // Desktop may reuse an id while an earlier setting is still being answered. Each attempt has its own receipt.
+  let id = requestId;
+  if (host.context?.catalog.facts.sessionReply !== undefined) {
+    id = host.nextActionId("setting");
+  }
+  host.pendingControls.set(id, { requestId, subtype, requestedValue: value });
   const payload = { value, [setting]: value };
   return {
     frames: [],
-    actions: [host.makeAction(requestId, subtype, { payload, target: { kind: "config", id: setting } })],
+    actions: [host.makeAction(id, subtype, { payload, target: { kind: "config", id: setting } })],
   };
 }
 
 function handleStopTask(host: DesktopHost, requestId: string, taskId: unknown): TranslatorOutput {
+  if (host.context?.catalog.facts.sessionReply !== undefined && !(isName(taskId) && host.tasks.has(taskId))) {
+    if (host.hasAction("stop_carried_task")) {
+      // The session also owns the diagnostic for a malformed Stop. Never make up a row id.
+      const payload = { ...(isName(taskId) && { task: taskId }) };
+      host.pendingControls.set(requestId, { requestId, subtype: "stop_task" });
+      return { frames: [], actions: [host.makeAction(requestId, "stop_carried_task", { payload })] };
+    }
+    let reply = stopReplyOf(requestId, { owner: "none", outcome: "malformed" }, "");
+    if (isName(taskId)) {
+      reply = stopReplyOf(requestId, { owner: "none", outcome: "not_found" }, taskId);
+    }
+    return { frames: [framedWire(reply.frame)], actions: [] };
+  }
   if (!isName(taskId)) {
     return { frames: [controlErrorFrame(requestId, "missing task_id")], actions: [] };
   }
@@ -98,16 +134,79 @@ function handleStopTask(host: DesktopHost, requestId: string, taskId: unknown): 
     frames: [],
     actions: [
       host.makeAction(requestId, "stop_task", {
-        payload: { task: taskId, capability: task.stop },
-        target: { kind: "task", id: taskId },
+        payload: { task: task.target ?? taskId, capability: task.stop },
+        target: { kind: "task", id: task.target ?? taskId },
       }),
     ],
   };
 }
 
+/** Only named session operations go to the program. Stops, cards and configuration keep their targeted actions. */
+function sessionRequestOf(
+  host: DesktopHost,
+  requestId: string,
+  request: Fields,
+): TranslatorOutput | undefined {
+  if (host.context?.catalog.facts.sessionReply === undefined || !isJsonRecord(request)) {
+    return undefined;
+  }
+  const name = requestNameOf(request);
+  if (name === undefined) {
+    return {
+      frames: [framedWire(brokenLineReplyOf(requestId, stringField(request, "subtype")))],
+      actions: [],
+    };
+  }
+  if (!(isQueued(name) || isServedOn(name, "at-once") || isServedOn(name, "drain"))) {
+    return { frames: [framedWire(unservedReplyOf(requestId, name))], actions: [] };
+  }
+  if (!(isSessionRequest(name) && host.hasAction(name))) {
+    return undefined;
+  }
+  if (name === "apply_flag_settings" && flagWriteOf(recordField(request, "settings"))?.effort !== undefined) {
+    return undefined;
+  }
+  const payload = requestFieldsOf(name, request);
+  const id = host.nextActionId("request");
+  host.pendingControls.set(id, { requestId, subtype: name });
+  return { frames: [], actions: [host.makeAction(id, name, { payload })] };
+}
+
+/** The session's answer, once, only for the operation the client asked. It can never be a new request. */
+function sessionReplyOf(host: DesktopHost, payload: Fields): TranslatorOutput {
+  const { action, name, result, status, detail, code } = payload;
+  if (!(isName(action) && isName(name) && isSessionRequest(name))) {
+    return emptyTranslatorOutput();
+  }
+  const pending = host.pendingControls.get(action);
+  if (pending?.subtype !== name) {
+    return emptyTranslatorOutput();
+  }
+  host.pendingControls.delete(action);
+  const { requestId } = pending;
+  if (status === "done" && isObject(result) && payload.isClipped !== true) {
+    return { frames: [controlOkFrame(requestId, result)], actions: [] };
+  }
+  let error = "the session gave no complete answer";
+  if (isName(detail)) {
+    error = detail;
+  }
+  if (code === UNSUPPORTED_CODE) {
+    return { frames: [framedWire(unsupportedReplyOf(requestId, error))], actions: [] };
+  }
+  return { frames: [controlErrorFrame(requestId, error)], actions: [] };
+}
+
 function handleDesktopControlRequest(host: DesktopHost, record: Fields): TranslatorOutput {
   const { request_id: requestId, request } = record;
-  if (!(isName(requestId) && isObject(request) && isName(request.subtype))) {
+  if (!(isName(requestId) && isObject(request))) {
+    return emptyTranslatorOutput();
+  }
+  const served = sessionRequestOf(host, requestId, request);
+  if (served !== undefined) {
+    return served;
+  }
+  if (!isName(request.subtype)) {
     return emptyTranslatorOutput();
   }
   switch (request.subtype) {
@@ -153,4 +252,4 @@ function handleDesktopControlRequest(host: DesktopHost, record: Fields): Transla
   }
 }
 
-export { handleDesktopControlRequest };
+export { handleDesktopControlRequest, sessionReplyOf };

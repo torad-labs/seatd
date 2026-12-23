@@ -14,45 +14,29 @@ import {
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 describe("re-declaring a seat keeps what the call leaves out", () => {
-  test("re-declaring without a model keeps the stored model, as it keeps effort and extra args", () => {
+  test("only supplied fields change until a provider switch clears provider-specific choices", async () => {
     const world = createMemoryFeatures();
+    const declared = { seat: "a", provider: "claude", workDir: "/x", model: "opus" };
     world.declarations.declare({
-      seat: "a",
-      provider: "claude",
-      workDir: "/x",
-      model: "opus",
+      ...declared,
       effort: "max",
       extraArgs: ["--flag"],
     });
     world.declarations.declare({ seat: "a", provider: "claude", workDir: "/y" });
-    const stored = storedBy(world, "a");
-    expect(stored?.workDir).toBe("/y");
-    expect(stored?.model).toBe("opus");
-    expect(stored?.effort).toBe("max");
-    expect(stored?.extraArgs).toEqual(["--flag"]);
-  });
-
-  test("re-declaring with a model replaces the stored one", () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "a", provider: "claude", workDir: "/x", model: "opus" });
-    world.declarations.declare({ seat: "a", provider: "claude", workDir: "/x", model: "sonnet" });
-    expect(storedBy(world, "a")?.model).toBe("sonnet");
-  });
-});
-
-describe("declaring the seat as another provider drops the old provider's fields", () => {
-  test("declaring the seat as another provider drops the old provider's model, flags and session, so resume is refused", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "a",
-      provider: "claude",
-      workDir: "/x",
-      model: "opus",
+    expect(storedBy(world, "a")).toMatchObject({
+      ...declared,
+      workDir: "/y",
       effort: "max",
-      extraArgs: ["--session-id", "11111111-1111-4111-8111-111111111111"],
-      harnessSessionId: "11111111-1111-4111-8111-111111111111",
+      extraArgs: ["--flag"],
     });
-
+    world.declarations.declare({ ...declared, model: "sonnet" });
+    expect(storedBy(world, "a")?.model).toBe("sonnet");
+    const harnessSessionId = "11111111-1111-4111-8111-111111111111";
+    world.declarations.declare({
+      ...declared,
+      extraArgs: ["--session-id", harnessSessionId],
+      harnessSessionId,
+    });
     world.declarations.declare({ seat: "a", provider: "codex", workDir: "/x" });
     const resumed = await answeredAtOnce(world.declarations.resume({ seat: "a" }));
 
@@ -66,33 +50,15 @@ describe("declaring the seat as another provider drops the old provider's fields
     // A claude conversation is never handed to codex's exec resume.
     expect(resumed).toEqual(err({ kind: "resumeRefused", reason: "picker-only resume is not automatable" }));
     expect(world.launcher.processes).toEqual([]);
-  });
-});
-
-describe("a provider change keeps what the call gives for the new provider", () => {
-  test("a provider change keeps what the call gives for the new provider", () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "a",
-      provider: "claude",
-      workDir: "/x",
-      model: "opus",
-      harnessSessionId: "claude-1",
-    });
-    world.declarations.declare({
-      seat: "a",
-      provider: "codex",
-      workDir: "/x",
-      model: "gpt",
-      extraArgs: ["--search"],
-      harnessSessionId: "codex-1",
-    });
-    expect(storedBy(world, "a")).toMatchObject({
+    world.declarations.declare({ ...declared, harnessSessionId: "claude-1" });
+    const replacement = {
       provider: "codex",
       model: "gpt",
       extraArgs: ["--search"],
       harnessSessionId: "codex-1",
-    });
+    };
+    world.declarations.declare({ seat: "a", workDir: "/x", ...replacement });
+    expect(storedBy(world, "a")).toMatchObject(replacement);
   });
 });
 
@@ -129,7 +95,7 @@ describe("a start that switches the provider stores none of the old provider's f
 });
 
 describe("the declared extra args go in front of the resume argv", () => {
-  test("resume spawns with the declared extra args in front of the resume argv", async () => {
+  test("resume and a subsequent live restart both preserve the declared flags before -c", async () => {
     const world = createMemoryFeatures();
     world.declarations.declare({
       seat: "builder-a",
@@ -140,19 +106,11 @@ describe("the declared extra args go in front of the resume argv", () => {
     const result = await world.drive(world.declarations.resume({ seat: "builder-a" }));
     expect(result.ok).toBe(true);
     expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--dangerously-skip-permissions", "-c"]]);
-  });
 
-  test("restart spawns with the declared extra args in front of the resume argv", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["--dangerously-skip-permissions"],
-    });
-    await runningAdHoc(world, "builder-a");
-    const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-    expect(result.ok).toBe(true);
+    const first = newestOf(world, "builder-a");
+    const restarted = await world.drive(world.declarations.restart({ seat: "builder-a" }));
+    expect(restarted.ok).toBe(true);
+    expect(first.hasExited).toBe(true);
     expect(argsOf(world, "builder-a").slice(1)).toEqual([
       [...CHOICE, "--dangerously-skip-permissions", "-c"],
     ]);

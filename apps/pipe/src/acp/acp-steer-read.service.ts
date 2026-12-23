@@ -9,6 +9,7 @@ import { isAwaitingRead, withJoinedTurnedAway } from "./acp-prompt-reads.policy.
 import { reorderQueue, takeQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { isPersonsMessage, recordUnshownGone } from "./acp-stop-unsent.service.ts";
+import { isNativeEndTurn, notePromptAnswer } from "./acp-turn-end.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 
@@ -45,15 +46,14 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from
  */
 
 /**
- * Watches the turn's `prompt` for `agy`'s finish, an `end_turn` on it while it is still the turn's newest prompt, and
- * for `agy` refusing it. Watched from the moment it is sent, so the marks are set
- * before the turn's end reads them.
+ * Watch for a refusal or an end_turn on the last outstanding request. Record a handoff before the
+ * turn's waiter sees this answer, so a concurrent steer cannot settle unread messages early.
  */
 function watchFinish(state: AcpSessionState, prompt: ActivePrompt): void {
   void prompt.answer.then(
     (answer: AcpAnswer): void => {
-      const isEndTurn = answer.kind === "result" && answer.result.stopReason === "end_turn";
-      if (isEndTurn && state.steer.activePrompt === prompt) {
+      notePromptAnswer(state.steer, prompt, answer);
+      if (state.steer.activePrompt === prompt && isNativeEndTurn(answer)) {
         state.steer.isFinishedByAgy = true;
         // It has read every prompt it held: those, and not one it turned away or was given after this finish.
         const held = state.steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);

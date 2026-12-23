@@ -2,19 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ROOT, takingTurns, world } from "./_inbox-sockets-world.ts";
 
 describe("stale socket recovery and folder prepare retries", () => {
-  test("a stale dead <seat>.sock present before bind is unlinked so listen succeeds", async () => {
-    const { folder, listener, sockets } = world([takingTurns("builder-a")]);
-    sockets.start();
-    folder.put("builder-a", "socket");
-
-    await sockets.reconcile();
-
-    expect(listener.bound()).toEqual([`${ROOT}/inbox/builder-a.sock`]);
-    expect(folder.entries()).toEqual({ ok: true, value: [] });
-    await sockets.stop();
-  });
-
-  test("a live <seat>.sock is never unlinked or bound over", async () => {
+  test("a live socket is protected until its owner dies, then the stale socket is reclaimed", async () => {
     const { folder, listener, sockets } = world([takingTurns("builder-a")]);
     sockets.start();
     folder.put("builder-a", "socket");
@@ -24,6 +12,11 @@ describe("stale socket recovery and folder prepare retries", () => {
 
     expect(listener.bound()).toEqual([]);
     expect(folder.entries()).toEqual({ ok: true, value: ["builder-a"] });
+
+    folder.markAlive("builder-a", false);
+    await sockets.reconcile();
+    expect(listener.bound()).toEqual([`${ROOT}/inbox/builder-a.sock`]);
+    expect(folder.entries()).toEqual({ ok: true, value: [] });
     await sockets.stop();
   });
 

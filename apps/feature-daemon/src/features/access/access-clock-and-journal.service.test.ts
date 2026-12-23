@@ -19,18 +19,12 @@ const TINY_ISSUANCE_BUDGET = 2;
 const FAILED_MINTS = 3;
 
 describe("access service: a wall clock that steps, for leases", () => {
-  test("the reply's expiry is wall time, while the lease runs on its own deadline", () => {
+  test("lease deadlines use wall time, but only elapsed time can expire them across forward and backward jumps", () => {
     const { access, clock } = createFixture();
     clock.stepWall(ONE_HOUR_MS);
-
     const minted = expectOk(access.mintAttachToken(mintCommand()));
-
     expect(minted.expiresAt).toBe(startedAt + ONE_HOUR_MS + defaultLimits.lifetimeMs);
-  });
-
-  test("a step forward does not expire a lease that has lived a few seconds", () => {
-    const { access, clock } = createFixture();
-    const minted = expectOk(access.mintAttachToken(mintCommand()));
+    const expiring = expectOk(access.mintAttachToken(mintCommand()));
 
     clock.advanceBy(FEW_SECONDS_MS);
     clock.stepWall(ONE_HOUR_MS);
@@ -38,21 +32,15 @@ describe("access service: a wall clock that steps, for leases", () => {
     expectErr(access.authenticate("no-such-token"));
 
     expect(expectOk(access.authenticate(minted.token)).kind).toBe("attach");
-  });
 
-  test("a step back does not keep a lease alive past its lifetime", () => {
-    const { access, clock } = createFixture();
-    const minted = expectOk(access.mintAttachToken(mintCommand()));
-
-    clock.advanceBy(defaultLimits.lifetimeMs + 1);
-    clock.stepWall(-ONE_HOUR_MS);
-
-    expect(expectErr(access.authenticate(minted.token))).toEqual({ kind: "attachTokenExpired" });
+    clock.advanceBy(defaultLimits.lifetimeMs - FEW_SECONDS_MS + 1);
+    clock.stepWall(-2 * ONE_HOUR_MS);
+    expect(expectErr(access.authenticate(expiring.token))).toEqual({ kind: "attachTokenExpired" });
   });
 });
 
 describe("access service: a wall clock that steps, for the issuance cap", () => {
-  test("a step forward does not reopen the issuance cap", () => {
+  test("only elapsed time reopens the issuance cap, regardless of wall-clock direction", () => {
     const { access, clock } = createFixture();
     for (let index = 0; index < FULL_WINDOW; index += 1) {
       mintAndPresent(access, mintCommand());
@@ -61,45 +49,16 @@ describe("access service: a wall clock that steps, for the issuance cap", () => 
     clock.stepWall(ONE_HOUR_MS);
 
     expect(expectErr(access.mintAttachToken(mintCommand())).kind).toBe("limitReached");
-  });
-
-  test("a step back does not hold the issuance cap shut past its window", () => {
-    const { access, clock } = createFixture();
-    for (let index = 0; index < FULL_WINDOW; index += 1) {
-      mintAndPresent(access, mintCommand());
-    }
-
     clock.advanceBy(defaultLimits.issuanceWindowMs + 1);
-    clock.stepWall(-ONE_HOUR_MS);
+    clock.stepWall(-2 * ONE_HOUR_MS);
 
     expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
   });
 });
 
 describe("access service: a journal that fails while minting", () => {
-  test("leaves no lease behind, so the seat's next mints are not refused", () => {
-    const { access, journal } = createFixture();
-    journal.failAppends();
-    expect(() => access.mintAttachToken(mintCommand())).toThrow("SQLITE_BUSY");
-    expect(() => access.mintAttachToken(mintCommand())).toThrow("SQLITE_BUSY");
-    journal.recover();
-
-    // Two stranded leases would fill the per-seat cap of two and refuse both of these.
-    expectOk(access.mintAttachToken(mintCommand()));
-    expectOk(access.mintAttachToken(mintCommand()));
-  });
-
-  test("issues no token, so nobody can present the one the failed mint drew", () => {
-    const { access, ids, journal } = createFixture();
-    journal.failAppends();
-    expect(() => access.mintAttachToken(mintCommand())).toThrow("SQLITE_BUSY");
-    const [stranded] = ids.tokensDrawn();
-
-    expect(expectErr(access.authenticate(stranded ?? ""))).toEqual({ kind: "tokenUnknown" });
-  });
-
-  test("spends none of the issuance budget", () => {
-    const { access, journal } = createFixture({
+  test("failed appends issue no token, hold no lease and spend no issuance budget", () => {
+    const { access, ids, journal } = createFixture({
       ...defaultLimits,
       issuanceGlobalPerWindow: TINY_ISSUANCE_BUDGET,
     });
@@ -108,9 +67,20 @@ describe("access service: a journal that fails while minting", () => {
       expect(() => access.mintAttachToken(mintCommand())).toThrow("SQLITE_BUSY");
     }
     journal.recover();
+    const stranded = ids.tokensDrawn();
+    expect(stranded.length).toBeGreaterThan(0);
+    for (const token of stranded) {
+      expect(expectErr(access.authenticate(token))).toEqual({ kind: "tokenUnknown" });
+    }
 
-    mintAndPresent(access, mintCommand());
-    mintAndPresent(access, mintCommand());
-    expect(expectErr(access.mintAttachToken(mintCommand())).kind).toBe("limitReached");
+    // Both slots must still be available at once, and redeeming them must not refund the rate budget.
+    const first = expectOk(access.mintAttachToken(mintCommand()));
+    const second = expectOk(access.mintAttachToken(mintCommand()));
+    expectOk(access.authenticate(first.token));
+    expectOk(access.authenticate(second.token));
+    expect(expectErr(access.mintAttachToken(mintCommand()))).toMatchObject({
+      kind: "limitReached",
+      limit: "issuanceGlobal",
+    });
   });
 });

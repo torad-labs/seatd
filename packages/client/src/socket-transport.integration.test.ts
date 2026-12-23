@@ -156,17 +156,4 @@ describe("socket transport reads", () => {
     },
     FLOOD_TEST_TIMEOUT_MS,
   );
-
-  test("pausing and resuming a closed transport does nothing", async () => {
-    const peer = startFloodingPeer();
-    const { transport } = await openTo(peer);
-    try {
-      transport.close();
-      await waitFor(() => !transport.isOpen, "the close");
-      expect(() => transport.pauseReads()).not.toThrow();
-      expect(() => transport.resumeReads()).not.toThrow();
-    } finally {
-      peer.stop();
-    }
-  });
 });

@@ -76,14 +76,16 @@ describe("Linux's host facts, over written files", () => {
     expect(createLinuxHostFacts(await filesHolding({})).availableMemoryBytes()).toBeUndefined();
   });
 
-  test("the pid space is linux, the machine's id and the namespace's link, as Claude Code writes it", async () => {
-    const files = await filesHolding({ machineId: "0123abcd\n", pidNamespace: "pid:[4026531836]" });
-    expect(createLinuxHostFacts(files).pidDomain()).toBe("linux:0123abcd:pid:[4026531836]");
-  });
-
-  test("the boot is boot_id, trimmed", async () => {
-    const files = await filesHolding({ bootId: "  4f3c-boot\n" });
-    expect(createLinuxHostFacts(files).bootId()).toBe("4f3c-boot");
+  test("boot identity trims boot_id while the pid domain uses machine-id and the namespace link", async () => {
+    const facts = createLinuxHostFacts(
+      await filesHolding({
+        machineId: "0123abcd\n",
+        pidNamespace: "pid:[4026531836]",
+        bootId: "  4f3c-boot\n",
+      }),
+    );
+    expect(facts.pidDomain()).toBe("linux:0123abcd:pid:[4026531836]");
+    expect(facts.bootId()).toBe("4f3c-boot");
   });
 
   test("a missing, empty or totalless file is a fact the host does not give", async () => {

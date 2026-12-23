@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { PipeChild } from "../pipe/pipe-run.types.ts";
-import { type FactRecord, observeDesktop } from "./pipe-desktop-observer.service.ts";
+import { type FactRecord, nativeSession } from "./pipe-native-session.service.ts";
 
 const SECOND = 2;
 const RESULT = JSON.stringify({
@@ -50,7 +50,7 @@ function observed(
   readonly told: AdapterFact[];
   generation(): number | undefined;
 } {
-  const { start, programFacts } = observeDesktop((): PipeChild => {
+  const { start, programFacts } = nativeSession((): PipeChild => {
     const next = children.shift();
     if (next === undefined) {
       throw new Error("no program left");
@@ -95,7 +95,6 @@ test("a replacement's copy of its predecessor's result ends nothing", async () =
 test("facts the journal does not take are said to be missing once, and are still counted", async () => {
   const gaps: string[] = [];
   const stream: FactRecord = {
-    actions: { owner: "launcher" },
     publishAdapterFacts: (): boolean => false,
     publish: (frame: Parameters<FactRecord["publish"]>[0]): boolean => {
       gaps.push(JSON.stringify(frame));

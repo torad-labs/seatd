@@ -210,40 +210,23 @@ function panelRows(lines: readonly string[]): string[] {
   return lines.map((line) => line.replace(PANEL_LEFT, "").replace(PANEL_RIGHT, ""));
 }
 
-describe("status", () => {
-  test("a reply of sources this build knows is printed under them, and exits 0", async () => {
-    const run = await runStatus({ ok: true, result: KNOWN_STATUS }, false);
-
-    expect(run.code).toBe(OK_EXIT);
-    expect(panelRows(run.out)).toContain("process      pid 1234, running  [process]");
-    expect(panelRows(run.out)).toContain("screen       9f2c  [screen]");
-    expect(run.err).toEqual([]);
-  });
-});
-
 describe("status from a daemon newer than this build", () => {
-  test("prints every source it does not know as unknown, ignores the fields it does not read, and exits 0 as it does for a known one", async () => {
-    const run = await runStatus({ ok: true, result: NEWER_STATUS }, false);
-
-    expect(run.code).toBe(OK_EXIT);
-    const rows = panelRows(run.out);
-    for (const row of [
+  test("JSON and panel report future sources as unknown, omitting unrecognized fields", async () => {
+    const reply = { ok: true, result: NEWER_STATUS };
+    const human = await runStatus(reply, false);
+    expect(human.code).toBe(OK_EXIT);
+    expect(panelRows(human.out.slice(1, -1))).toEqual([
       "process      pid 1234, running  [unknown]",
       "screen       9f2c  [unknown]",
       "episode      none  [unknown]",
       "declaration  unknown  [unknown]",
       "last         [unknown]",
       "    $ ls",
-    ]) {
-      expect(rows).toContain(row);
-    }
+    ]);
+    expect(human.err).toEqual([]);
+    const run = await runStatus(reply, true);
+    expect(run.code).toBe(human.code);
     expect(run.err).toEqual([]);
-  });
-
-  test("is unknown under --json too, and the one line is an ok result without the fields it does not read", async () => {
-    const run = await runStatus({ ok: true, result: NEWER_STATUS }, true);
-
-    expect(run.code).toBe(OK_EXIT);
     expect(run.out.map((line) => JSON.parse(line))).toEqual([
       {
         ok: true,

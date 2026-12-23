@@ -43,20 +43,30 @@ test("a message is recorded before it is given, and its sender told delivered on
   expect(await outcome).toEqual({ status: "delivered" });
 });
 
-test("a message that cannot be given now keeps its record, waits, and is delivered once by a later attempt", async () => {
-  const { delivery, outcome } = accepted();
-  const peer = await delivery;
-  let records = 0;
-  const record = async (): Promise<void> => {
-    records += 1;
-    await Promise.resolve();
-  };
+test("a message waits as long as the session needs, and is still delivered once it can be given", async () => {
+  jest.useFakeTimers();
+  try {
+    const { delivery, outcome } = accepted();
+    const peer = await delivery;
+    let recorded = false;
+    const record = async (): Promise<void> => {
+      await Promise.resolve();
+      recorded = true;
+    };
+    const stillWaiting = "still waiting";
 
-  expect(await peer.deliver(record, (): boolean => false)).toBe(false);
-  expect(peer.isDropped()).toBe(false);
-  expect(await peer.deliver(record, (): boolean => true)).toBe(true);
-  expect(records).toBe(2);
-  expect(await outcome).toEqual({ status: "delivered" });
+    expect(await peer.deliver(record, (): boolean => false)).toBe(false);
+    expect(recorded).toBe(true);
+    recorded = false;
+    jest.advanceTimersByTime(HOUR_MS);
+
+    expect(await Promise.race([outcome, Promise.resolve(stillWaiting)])).toBe(stillWaiting);
+    expect(peer.isDropped()).toBe(false);
+    expect(await peer.deliver(record, () => recorded)).toBe(true);
+    expect(await outcome).toEqual({ status: "delivered" });
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("a message whose record could not be written is dropped and never given", async () => {
@@ -75,52 +85,30 @@ test("a message whose record could not be written is dropped and never given", a
   expect(await outcome).toEqual({ status: "dropped", detail: "delivery failed" });
 });
 
-test("a message waits as long as the session needs, and is still delivered once it can be given", async () => {
-  jest.useFakeTimers();
-  try {
-    const { delivery, outcome } = accepted();
-    const peer = await delivery;
-    const record = (): Promise<void> => Promise.resolve();
-    const stillWaiting = "still waiting";
-
-    expect(await peer.deliver(record, (): boolean => false)).toBe(false);
-    jest.advanceTimersByTime(HOUR_MS);
-
-    expect(await Promise.race([outcome, Promise.resolve(stillWaiting)])).toBe(stillWaiting);
-    expect(peer.isDropped()).toBe(false);
-    expect(await peer.deliver(record, (): boolean => true)).toBe(true);
-    expect(await outcome).toEqual({ status: "delivered" });
-  } finally {
-    jest.useRealTimers();
-  }
-});
-
-test("a message whose session closes while its record is written is never given", async () => {
+test("a delivery dropped at session close during the record write cannot be given when the write completes", async () => {
   const { deliveries, delivery, outcome } = accepted();
-  let gave = false;
-  const given = await (await delivery).deliver(
-    async (): Promise<void> => {
-      deliveries.dropAll();
-      await Promise.resolve();
+  const peer = await delivery;
+  const write = Promise.withResolvers<void>();
+  const writing = Promise.withResolvers<void>();
+  let given = false;
+  const attempt = peer.deliver(
+    () => {
+      writing.resolve();
+      return write.promise;
     },
-    (): boolean => {
-      gave = true;
+    () => {
+      given = true;
       return true;
     },
   );
-
-  expect(given).toBe(false);
-  expect(gave).toBe(false);
-  expect(await outcome).toEqual({ status: "dropped", detail: "session closed" });
-});
-
-test("a session that closes drops every message still on its way, and none is reported delivered", async () => {
-  const { deliveries, delivery, outcome } = accepted();
-  await delivery;
-
+  await writing.promise;
   deliveries.dropAll();
-
-  expect(await outcome).toEqual({ status: "dropped", detail: "session closed" });
+  const dropped = await outcome;
+  write.resolve();
+  expect(dropped).toEqual({ status: "dropped", detail: "session closed" });
+  expect(await attempt).toBe(false);
+  expect(given).toBe(false);
+  expect(peer.isDropped()).toBe(true);
 });
 
 test("registering onDrop after a delivery was already dropped invokes the callback immediately", async () => {
@@ -128,7 +116,7 @@ test("registering onDrop after a delivery was already dropped invokes the callba
   const peer = await delivery;
 
   deliveries.dropAll();
-  await outcome;
+  expect(await outcome).toEqual({ status: "dropped", detail: "session closed" });
 
   const observed: string[] = [];
   peer.onDrop((detail: string): void => {

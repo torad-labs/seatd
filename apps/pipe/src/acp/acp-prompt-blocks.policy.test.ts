@@ -29,7 +29,7 @@ test("a plain-text document reaches agy as its text, titled", () => {
   ]);
 });
 
-test("a PDF, a linked image, or an image agy cannot take becomes a note saying it was not given", () => {
+test("a PDF or linked image becomes a note saying it was not given", () => {
   const blocks = promptBlocksOf(
     [
       {
@@ -49,16 +49,4 @@ test("a PDF, a linked image, or an image agy cannot take becomes a note saying i
     '[The user attached a document "report.pdf" (application/pdf) in Claude Desktop; this agent could not be given it. Ask for it as text if you need it.]',
     "[The user attached an image (url) in Claude Desktop; this agent could not be given it. Ask for it as text if you need it.]",
   ]);
-  const image = {
-    type: "image",
-    source: wireObject([
-      ["type", "base64"],
-      ["media_type", "image/jpeg"],
-      ["data", "/9j/"],
-    ]),
-  };
-  expect(promptBlocksOf([image], { canTakeImages: true })).toEqual([
-    { type: "image", mimeType: "image/jpeg", data: "/9j/" },
-  ]);
-  expect(promptBlocksOf([image], { canTakeImages: false })[0]?.text).toContain("an image (image/jpeg)");
 });

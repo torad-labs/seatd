@@ -30,42 +30,30 @@ function declarationFor(seatRaw: string): StoredDeclaration {
 }
 
 describe("the memory declaration repository with a damaged row", () => {
-  test("a damaged row reads as a failed read for its own seat and does not hide the rows around it", () => {
+  test("damaged seats stay occupied until removed or repaired, without disturbing their neighbors", () => {
     const repository = createDeclarationRepositoryMemory();
-    repository.put(declarationFor("builder-a"));
-    repository.damage(seatNamed("builder-b"), "extra_args is not valid JSON");
-    repository.put(declarationFor("builder-c"));
+    const first = declarationFor("builder-a");
+    const broken = declarationFor("builder-b");
+    const last = declarationFor("builder-c");
+    const reason = "extra_args is not valid JSON";
+    const failure = { ok: false, error: { seat: broken.seat, reason } } as const;
+    repository.put(first);
+    repository.damage(broken.seat, reason);
+    repository.put(last);
 
-    const read = repository.get(seatNamed("builder-b"));
+    expect(repository.has(broken.seat)).toBe(true);
+    expect(repository.insertIfAbsent(broken)).toBe(false);
+    expect(repository.get(broken.seat)).toEqual(failure);
+    expect(repository.list()).toEqual([{ ok: true, value: first }, failure, { ok: true, value: last }]);
 
-    expect(read?.ok).toBe(false);
-    if (read === undefined || read.ok) {
-      throw new Error("the damaged row did not read back as a failed read");
-    }
-    expect(read.error.seat).toBe(seatNamed("builder-b"));
-    expect(read.error.reason).toBe("extra_args is not valid JSON");
-    expect(repository.has(seatNamed("builder-b"))).toBe(true);
-    expect(repository.list().map((each) => each.ok)).toEqual([true, false, true]);
-  });
+    repository.put(broken);
+    expect(repository.list()).toEqual([first, broken, last].map((value) => ({ ok: true, value })));
 
-  test("remove deletes a damaged row, and putting the seat again stores a whole declaration", () => {
-    const repository = createDeclarationRepositoryMemory();
-    repository.damage(seatNamed("builder-a"), "extra_args is not valid JSON");
-
-    expect(repository.remove(seatNamed("builder-a"))).toBe(true);
-    expect(repository.get(seatNamed("builder-a"))).toBeUndefined();
-
-    repository.put(declarationFor("builder-a"));
-    expect(repository.get(seatNamed("builder-a"))?.ok).toBe(true);
-  });
-
-  test("put replaces a damaged row in place", () => {
-    const repository = createDeclarationRepositoryMemory();
-    repository.put(declarationFor("builder-a"));
-    repository.damage(seatNamed("builder-b"), "extra_args is not valid JSON");
-
-    repository.put(declarationFor("builder-b"));
-
-    expect(repository.list().map((each) => each.ok)).toEqual([true, true]);
+    repository.damage(first.seat, reason);
+    expect(repository.remove(first.seat)).toBe(true);
+    expect(repository.get(first.seat)).toBeUndefined();
+    repository.put(first);
+    expect(repository.get(first.seat)).toEqual({ ok: true, value: first });
+    expect(repository.list()).toEqual([broken, last, first].map((value) => ({ ok: true, value })));
   });
 });

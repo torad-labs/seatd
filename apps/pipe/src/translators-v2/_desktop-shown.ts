@@ -3,8 +3,6 @@ import { arrayField, isJsonRecord, recordField } from "../acp/acp-json.policy.ts
 
 /* What Desktop was shown, frame by frame: how a reader would say each, and every field it came with. */
 
-const NOT_READ = "notice agy's transcript has not been read in this session";
-
 function word(value: JsonValue | undefined): string {
   if (typeof value === "string") {
     return value;
@@ -163,7 +161,7 @@ function shownFrom(frames: readonly JsonRecord[]): readonly Shown[] {
     }
   }
   endPiece();
-  return shown.filter(({ line }) => line !== NOT_READ);
+  return shown;
 }
 
 export type { Shown };

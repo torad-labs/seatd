@@ -81,34 +81,32 @@ test("what the map knows of a conversation's servers outlives the turns' writes,
   expect(await map.read("s-1")).toEqual({ agySessionId: "agy-2", lastSyncedUuid: "u-3" });
 });
 
-test("a session map that cannot be saved is said on the log, not dropped in silence", async () => {
+test("a failed map save explains the next cold open; losing the rebuilt map falls back to transcript text", async () => {
   const root = `/tmp/seatd-acp-map-${crypto.randomUUID()}`;
   scratchDirs.push(root);
-  await Bun.write(`${root}/sessions`, "a file where the sessions folder should be");
-
-  const logs = await openedLogs(["--session-id=s-named"], { sessionsDir: `${root}/sessions` });
-
+  const sessionsDir = `${root}/sessions`;
+  const map = Bun.file(`${sessionsDir}/acp-map-s-named.json`);
+  await Bun.write(sessionsDir, "a file where the sessions folder should be");
+  const logs = await openedLogs(["--session-id=s-named"], { sessionsDir });
   expect(
     logs.some((line) =>
       line.startsWith("seatd-pipe: could not save the session map for s-named; a resume will hand over text"),
     ),
   ).toBe(true);
-});
 
-test.each([
-  [
-    "with a transcript, says it is handed over",
-    said("a", null, EARLY),
-    "its transcript is handed over as text",
-  ],
-  ["with none, says nothing is", undefined, "it starts afresh, with no transcript to hand over"],
-] as const)("a resume with no session map that agy refuses, %s", async (_case, transcript, goesOn) => {
-  const root = `/tmp/seatd-acp-map-${crypto.randomUUID()}`;
-  scratchDirs.push(root);
+  await Bun.file(sessionsDir).delete();
+  const resume = ["--resume=s-named"];
+  const reason =
+    "seatd-pipe: s-named was not resumed in agy (no session map names agy's conversation for it); ";
+  const empty = await openedLogs(resume, { sessionsDir });
+  expect(empty).toContain(`${reason}it starts afresh, with no transcript to hand over`);
+  expect(await map.json()).toMatchObject({ agySessionId: "agy-own-1" });
 
-  const logs = await openedLogs(["--resume=s-minted"], { sessionsDir: `${root}/sessions`, transcript });
-
-  expect(logs).toContain(
-    `seatd-pipe: s-minted was not resumed in agy (no session map names agy's conversation for it); ${goesOn}`,
-  );
+  await map.delete();
+  const transcript = said("a", null, EARLY);
+  const cold = await openedLogs(resume, { sessionsDir, transcript });
+  expect(cold).toContain(`${reason}its transcript is handed over as text`);
+  expect(await map.json()).toMatchObject({ agySessionId: "agy-own-1" });
+  const warm = await openedLogs(resume, { sessionsDir, transcript });
+  expect(warm.some((line) => line.includes("was not resumed"))).toBe(false);
 });

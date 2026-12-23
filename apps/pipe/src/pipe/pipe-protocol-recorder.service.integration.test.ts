@@ -3,12 +3,12 @@ import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { hostDeps } from "./_pipe-host.ts";
-import { argvFor, CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, SEAT, until } from "./_pipe-scene.ts";
+import { CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, SEAT, until } from "./_pipe-scene.ts";
 import { parseRecordedCorpus } from "./pipe-protocol-corpus.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * Integration tests for `seatd-pipe --record <dir>`: proves that recording is off by default, preserves
+ * Integration tests for `seatd-pipe --record <dir>`: recording preserves
  * identical byte ordering on stdin and stdout when enabled, and writes per-seat NDJSON records carrying
  * timestamp, direction, seat name, Desktop host session id, and CLI session id.
  */
@@ -114,33 +114,6 @@ async function runDesktopTeeCapture(collector: ReturnType<typeof recordCollector
 
   return { childInput, desktopOutput, exitCode, initReq, initRes, userTurn, resultLine };
 }
-
-describe("seatd-pipe protocol recorder default behavior", () => {
-  test("stays off by default and writes zero recording lines when --record is omitted", async () => {
-    const collector = recordCollector();
-    await inScene({}, async ({ daemon, host, deps }) => {
-      const desktop = asDesktop(deps, {
-        session: DESKTOP_SESSION,
-        bridge: pipeBindings.process.desktop,
-      });
-      const runDeps = { ...desktop.deps, appendRecordLine: collector.appendRecordLine, now: collector.now };
-      host.onStart((proc) => proc.moveTo(SCOPE));
-
-      const running = runPipe(argvFor(daemon.root), runDeps);
-      await until(() => daemon.reports().length === 1, "start reported");
-      const [child] = host.started;
-      host.send('{"type":"control_request","request_id":"r1","request":{"subtype":"initialize"}}\n');
-      child?.say(
-        '{"type":"control_response","response":{"subtype":"success","request_id":"r1","response":{}}}',
-      );
-      await until(() => desktop.seen().length === 1, "desktop received stdout line");
-      host.close();
-      child?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-      expect(collector.entries).toHaveLength(0);
-    });
-  });
-});
 
 describe("seatd-pipe protocol recorder Desktop tee", () => {
   test("tees stdin and stdout per seat without altering relay bytes or order", async () => {

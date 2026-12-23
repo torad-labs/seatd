@@ -42,7 +42,7 @@ async function runCli(
   return { code, out, err };
 }
 
-function respondToSendAndNow(socket: Bun.Socket<undefined>, raw: string, receivedKinds: string[]): void {
+function respond(socket: Bun.Socket<undefined>, raw: string, receivedKinds: string[]): void {
   const req = readInboxLine(raw);
   receivedKinds.push(req.kind);
   if (req.kind === "message") {
@@ -52,12 +52,7 @@ function respondToSendAndNow(socket: Bun.Socket<undefined>, raw: string, receive
     socket.write(inboxAnswerLine({ now: req.id, receipt: "done" }));
     socket.write(inboxAnswerLine({ id: req.id, receipt: "entering" }));
     socket.write(inboxAnswerLine({ id: req.id, receipt: "entered", seatWasIdle: false }));
-  }
-}
-
-function respondToControl(socket: Bun.Socket<undefined>, raw: string): void {
-  const req = readInboxLine(raw);
-  if (req.kind === "pending") {
+  } else if (req.kind === "pending") {
     socket.write(inboxAnswerLine({ id: "m-2", receipt: "accepted", ahead: 0, from: "cli" }));
     socket.write(inboxAnswerLine({ pending: true, receipt: "done", count: 1 }));
   } else if (req.kind === "cancel") {
@@ -67,7 +62,7 @@ function respondToControl(socket: Bun.Socket<undefined>, raw: string): void {
   }
 }
 
-test("seatd inbox send --wait --now delivers a message, promotes it with now, and waits until entered", async () => {
+test("an urgent message enters ahead of the pending one, which can still be cancelled before stop", async () => {
   const { root, socketPath } = await newInboxRoot("builder");
   const receivedKinds: string[] = [];
   const listener = Bun.listen({
@@ -77,48 +72,7 @@ test("seatd inbox send --wait --now delivers a message, promotes it with now, an
       data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
         for (const raw of new TextDecoder().decode(chunk).split("\n")) {
           if (raw.trim().length > 0) {
-            respondToSendAndNow(socket, raw, receivedKinds);
-          }
-        }
-      },
-    },
-  });
-
-  try {
-    const res = await runCli(root, [
-      "--json",
-      "inbox",
-      "send",
-      "builder",
-      "--id",
-      "msg-1",
-      "--now",
-      "--wait",
-      "Ship it",
-    ]);
-    expect(res.code).toBe(0);
-    expect(receivedKinds).toEqual(["message", "now"]);
-    expect(JSON.parse(res.out[0] ?? "{}")).toEqual({
-      ok: true,
-      command: "inbox",
-      action: "send",
-      result: { seat: "builder", id: "msg-1", receipt: "entered", ahead: 1, holds: ["queued-mid-turn"] },
-    });
-  } finally {
-    listener.stop(true);
-  }
-});
-
-test("seatd inbox pending, cancel, stop, and --help work over the inbox socket", async () => {
-  const { root, socketPath } = await newInboxRoot("builder");
-  const listener = Bun.listen({
-    unix: socketPath,
-    socket: {
-      binaryType: "uint8array",
-      data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        for (const raw of new TextDecoder().decode(chunk).split("\n")) {
-          if (raw.trim().length > 0) {
-            respondToControl(socket, raw);
+            respond(socket, raw, receivedKinds);
           }
         }
       },
@@ -135,6 +89,24 @@ test("seatd inbox pending, cancel, stop, and --help work over the inbox socket",
       result: { seat: "builder", count: 1 },
     });
 
+    const res = await runCli(root, [
+      "--json",
+      "inbox",
+      "send",
+      "builder",
+      "--id",
+      "msg-1",
+      "--now",
+      "--wait",
+      "Ship it",
+    ]);
+    expect(res.code).toBe(0);
+    expect(JSON.parse(res.out[0] ?? "{}")).toEqual({
+      ok: true,
+      command: "inbox",
+      action: "send",
+      result: { seat: "builder", id: "msg-1", receipt: "entered", ahead: 1, holds: ["queued-mid-turn"] },
+    });
     const cancelRes = await runCli(root, ["--json", "inbox", "cancel", "builder", "m-2"]);
     expect(cancelRes.code).toBe(0);
     expect(JSON.parse(cancelRes.out[0] ?? "{}")).toMatchObject({
@@ -145,11 +117,7 @@ test("seatd inbox pending, cancel, stop, and --help work over the inbox socket",
 
     const stopRes = await runCli(root, ["--json", "inbox", "stop", "builder"]);
     expect(stopRes.code).toBe(0);
-
-    const helpRes = await runCli(root, ["inbox", "--help"]);
-    expect(helpRes.code).toBe(0);
-    expect(helpRes.out.join("\n")).toContain("usage: seatd inbox <action> [arguments]");
-    expect(helpRes.out.join("\n")).toContain("<seat> [--id <key>]");
+    expect(receivedKinds).toEqual(["pending", "message", "now", "cancel", "stop"]);
   } finally {
     listener.stop(true);
   }

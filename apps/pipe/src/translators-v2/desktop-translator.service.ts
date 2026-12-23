@@ -1,22 +1,22 @@
 import type { TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
-import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
-import { isCoreFact, isName } from "@seatd/protocol/pipe-interfaces-core";
+import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
 import type {
   TranslatorAction,
   TranslatorOutput,
   TranslatorRequirements,
   TranslatorStreamEvent,
 } from "@seatd/protocol/pipe-translators.types";
+import { SESSION_REQUESTS } from "../acp/acp-record-actions.policy.ts";
 import {
   cancelCardFrame,
   type DesktopClearRequest,
-  desktopTextOf,
   noticeFrame,
   parseDesktopClear,
 } from "./desktop-translator.policy.ts";
 import type {
   DesktopHost,
+  DesktopTranslatorOptions,
   LiveMessage,
   OpenPromptCard,
   OpenTurn,
@@ -25,9 +25,10 @@ import type {
   TurnUse,
 } from "./desktop-translator.types.ts";
 import { handleDesktopControlResponse, handlePromptFact } from "./desktop-translator-cards.service.ts";
-import { handleDesktopControlRequest } from "./desktop-translator-controls.service.ts";
+import { handleDesktopControlRequest, sessionReplyOf } from "./desktop-translator-controls.service.ts";
 import { handleDesktopCoreFact } from "./desktop-translator-facts.service.ts";
-import { DesktopMessages } from "./desktop-translator-messages.service.ts";
+import { DesktopMessages, inputOf } from "./desktop-translator-messages.service.ts";
+import { noticesOf } from "./desktop-translator-notices.service.ts";
 import { handleDesktopControlOutcome, refusePendingControls } from "./desktop-translator-outcomes.service.ts";
 import { noteSettings, UNSET } from "./desktop-translator-settings.service.ts";
 import { clearHandshakeFrames, type DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
@@ -55,16 +56,12 @@ const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
     "set_mode",
     "clear",
     "stop_task",
+    "stop_carried_task",
+    "interrupt_session",
+    ...SESSION_REQUESTS,
+    "reply_mcp",
   ],
 };
-
-interface DesktopTranslatorOptions {
-  readonly model?: string;
-  readonly effort?: string;
-  readonly permissionMode?: string;
-  readonly contextWindow?: number;
-  timestamp?(): string;
-}
 
 class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   readonly name = "desktop";
@@ -80,11 +77,13 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   frameSequence = 0;
   actionSequence = 0;
   activeTurn: OpenTurn | undefined;
+  hookReply: DesktopHost["hookReply"];
   pendingClear: DesktopClearRequest | undefined;
   readonly messages = new DesktopMessages();
   readonly openCalls = new Set<string>();
   toldState: SessionStateTold = "idle";
   readonly openCards = new Map<string, OpenPromptCard>();
+  readonly mcpCalls = new Map<string, string>();
   readonly tasks = new Map<string, DesktopTaskRecord>();
   readonly pendingControls = new Map<string, PendingControl>();
   spendUsd = 0;
@@ -106,7 +105,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
 
   nextUuid(): string {
     this.frameSequence += 1;
-    return `${this.sessionId}:frame:${this.frameSequence}`;
+    return this.options.uuid?.() ?? `${this.sessionId}:frame:${this.frameSequence}`;
   }
 
   nextActionId(prefix: string): string {
@@ -171,23 +170,12 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
         actions: [this.makeAction(actionId, "clear", { payload: { trigger: "clear" } })],
       };
     }
-    let uuid = this.nextActionId("user");
-    let isDesktops = false;
-    if (isName(record.uuid)) {
-      ({ uuid } = record);
-      isDesktops = record.seatdInbox !== true;
-    }
-    let content: unknown;
-    if (isObject(record.message)) {
-      ({ content } = record.message);
-    }
-    if (!this.messages.send({ uuid, line, isDesktops })) {
+    const uuid = this.messages.admit(line, record, this.options.uuid?.() ?? this.nextActionId("user"));
+    if (uuid === undefined) {
       return emptyTranslatorOutput();
     }
-    return {
-      frames: [],
-      actions: [this.makeAction(uuid, "input", { payload: { text: desktopTextOf(content) } })],
-    };
+    const payload = inputOf(record, this.context?.catalog);
+    return { frames: [], actions: [this.makeAction(uuid, "input", { payload })] };
   }
 
   onClient(line: string): TranslatorOutput {
@@ -219,8 +207,11 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
     }
     const { fact } = event;
     if (!isCoreFact(fact)) {
+      if (fact.name === "sessionReply") {
+        return sessionReplyOf(this, fact.payload);
+      }
       noteSettings(this, fact);
-      return emptyTranslatorOutput();
+      return { frames: noticesOf(this, fact), actions: [] };
     }
     this.now = event.at;
     if (fact.name === "promptOpened" || fact.name === "promptSettled") {
@@ -240,9 +231,14 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   }
 
   onReplacement(notice: ReplacementNotice): TranslatorOutput {
-    const frames = Array.from(this.openCards.keys(), cancelCardFrame);
+    const frames = [...this.openCards.keys(), ...this.mcpCalls.keys()].map(cancelCardFrame);
     this.openCards.clear();
+    this.hookReply = undefined;
+    this.mcpCalls.clear();
     this.openCalls.clear();
+    if (Object.hasOwn(notice.catalog.facts, "notice")) {
+      this.hasEmittedInit = false;
+    }
     frames.push(
       ...endAbandoned(this, {
         error: "the program was replaced before it finished this",
@@ -284,8 +280,10 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   }
 
   close(): TranslatorOutput {
-    const frames = Array.from(this.openCards.keys(), cancelCardFrame);
+    const frames = [...this.openCards.keys(), ...this.mcpCalls.keys()].map(cancelCardFrame);
     this.openCards.clear();
+    this.hookReply = undefined;
+    this.mcpCalls.clear();
     const error = "the session closed before this was finished";
     frames.push(...endAbandoned(this, { error, hasSuccessor: false }), ...refusePendingControls(this, error));
     return { frames, actions: [] };
@@ -296,5 +294,4 @@ function desktopTranslator(options?: DesktopTranslatorOptions): PipeTranslator {
   return new DesktopTranslatorState(options);
 }
 
-export type { DesktopTranslatorOptions };
 export { DESKTOP_REQUIREMENTS, desktopTranslator };

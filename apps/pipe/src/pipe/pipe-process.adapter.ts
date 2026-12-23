@@ -1,6 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
-import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { groupCpusCommand } from "../adapters/host-files/group-cpus.adapter.ts";
@@ -14,7 +13,7 @@ import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import { forwardToStdout, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
 import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
-import type { ChildExit, PipeChild, PipeHost, PipeRunDeps, StartMark } from "./pipe-run.types.ts";
+import type { ChildExit, PipeChild, PipeHost, PipeLaunchDeps, StartMark } from "./pipe-run.types.ts";
 import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
 import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
@@ -91,71 +90,6 @@ function sinkOf(child: InputEnd): RelaySink {
   };
 }
 
-/** How the launcher asks for its program to be started (`PipeRunDeps.start`). */
-type StartOptions = Parameters<PipeRunDeps["start"]>[1];
-
-function bytesOfReadable(stream: ReadableStream<Uint8Array>): AsyncIterable<Uint8Array> {
-  return {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => {
-      const reader = stream.getReader();
-      return {
-        next: async (): Promise<IteratorResult<Uint8Array>> => {
-          const read = await reader.read();
-          if (read.done) {
-            return { value: undefined, done: true };
-          }
-          return { value: read.value, done: false };
-        },
-        return: async (): Promise<IteratorResult<Uint8Array>> => {
-          await reader.cancel();
-          return { value: undefined, done: true };
-        },
-      };
-    },
-  };
-}
-
-function startChild(
-  argv: readonly string[],
-  options: StartOptions & { readonly signals: ReadonlyMap<string, number> },
-): PipeChild {
-  if (options.isRelayed === true && options.isStdoutRelayed === true) {
-    const child = Bun.spawn({
-      cmd: [...argv],
-      cwd: options.cwd,
-      env: options.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "inherit",
-    });
-    return childOf(child, {
-      input: sinkOf(child),
-      output: bytesOfReadable(child.stdout),
-      signals: options.signals,
-    });
-  }
-  if (options.isRelayed === true) {
-    const child = Bun.spawn({
-      cmd: [...argv],
-      cwd: options.cwd,
-      env: options.env,
-      stdin: "pipe",
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    return childOf(child, { input: sinkOf(child), output: undefined, signals: options.signals });
-  }
-  const child = Bun.spawn({
-    cmd: [...argv],
-    cwd: options.cwd,
-    env: options.env,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  return childOf(child, { input: undefined, output: undefined, signals: options.signals });
-}
-
 function childOf(
   child: Bun.Subprocess,
   options: {
@@ -228,9 +162,8 @@ function processEventsOf(
  * `seatd-pipe`'s deps over its own process: its environment and folder, Bun's spawn, the daemon's socket, and the
  * host's membership and signals, which its composition chose for the platform (`composition/platform.ts`).
  */
-function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): PipeRunDeps {
+function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): PipeLaunchDeps {
   const env: Environment = Bun.env;
-  const starterEnv = Object.fromEntries([starterBuildEntry(ownBuildIdentity(Bun.version))]);
   const cwd = process.cwd();
   const err = (line: string): void => {
     process.stderr.write(`${line}\n`);
@@ -251,10 +184,6 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
       }
       return errOf(connected.error.reason);
     },
-    // Each program the launcher starts is told the launcher's build, so a translator it starts can say when an
-    // install replaced it while this launcher ran (build-identity.ts).
-    start: (argv: readonly string[], options: StartOptions): PipeChild =>
-      startChild(argv, { ...options, env: { ...options.env, ...starterEnv }, signals: host.signals }),
     startMark: () => startMarkOn(env),
     groupCpusCommand: (group: string) =>
       groupCpusCommand({ env, group, taskset: systemProgram("taskset"), err }),

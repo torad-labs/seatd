@@ -31,11 +31,12 @@ function recorded(readings: readonly ActivityChange[]): ReturnType<typeof create
 }
 
 describe("a seat's activity record", () => {
-  test("begins at its first reading, and a reading in the state it last holds is no change", () => {
+  test("neither a repeated state nor a late stale reading changes the recorded timeline", () => {
     const recorder = recorded([
       { state: "working", at: 1000 },
       { state: "working", at: 2000 },
       { state: "idle", at: 3000 },
+      { state: "working", at: 2500 },
     ]);
     expect(recorder.recordOf(FLIP, undefined)).toEqual({
       since: 1000,
@@ -45,15 +46,6 @@ describe("a seat's activity record", () => {
         { state: "idle", at: 3000 },
       ],
     });
-    expect(recorder.lastReadAt(FLIP)).toBe(AT.third);
-  });
-
-  test("drops a reading made before the last one it took, which arrived late", () => {
-    const recorder = recorded([
-      { state: "idle", at: 3000 },
-      { state: "working", at: 2500 },
-    ]);
-    expect(recorder.recordOf(FLIP, undefined)?.changes).toEqual([{ state: "idle", at: 3000 }]);
     expect(recorder.lastReadAt(FLIP)).toBe(AT.third);
   });
 

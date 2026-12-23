@@ -41,10 +41,22 @@ interface ToolEndedFact extends FactHead {
   /** `lost` when its turn ended first, or its connection did. */
   readonly outcome: "ok" | "error" | "lost";
   readonly output: string | undefined;
+  /** The transcript no longer holds this call. Its loss needs no synthetic reply. */
+  readonly isCompacted?: true;
 }
 
-/** Work that runs on beside the turns: a subagent, or a command or schedule `agy` no longer waits for. */
+/** A result the drawer saw without an open call. Show it, but do not invent a tool lifetime. */
+interface ToolReportFact extends FactHead {
+  readonly kind: "toolReport";
+  readonly status: "shown";
+  readonly call: string;
+  readonly text: string;
+  readonly isError: boolean;
+}
+
+/** Work that has its own row and lifetime, including a command the agent is still waiting for. */
 interface TaskStartedFact extends FactHead {
+  readonly isForeground?: true;
   readonly kind: "task";
   readonly status: "started";
   readonly task: string;
@@ -129,6 +141,7 @@ type WorkFact =
   | SaidFact
   | ToolStartedFact
   | ToolEndedFact
+  | ToolReportFact
   | TaskStartedFact
   | TaskEndedFact
   | TurnUsedFact
@@ -140,6 +153,7 @@ type SessionFact = InteractionFact | WorkFact;
 type InteractionObserver = (fact: SessionFact) => void;
 
 interface RunningTask {
+  readonly isForeground?: true;
   readonly task: string;
   readonly work: TrackedTaskKind;
   readonly title: string;
@@ -156,6 +170,7 @@ type TurnOutput =
   | { readonly kind: "text" | "thinking"; readonly text: string }
   /** The open message was closed before a call or the turn's end closed it. */
   | { readonly kind: "message-end" }
+  | { readonly kind: "tool-compacted"; readonly call: string }
   /** A tool call begins: the turn's text before it was progress and not its reply. */
   | { readonly kind: "call" }
   | {
@@ -167,6 +182,7 @@ type TurnOutput =
     }
   | {
       readonly kind: "tool-result";
+      readonly isUnpaired?: boolean;
       readonly call: string;
       readonly text: string;
       readonly isError: boolean;

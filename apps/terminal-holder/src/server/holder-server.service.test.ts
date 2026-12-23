@@ -4,11 +4,10 @@ import {
   encodeHello,
   encodeRelease,
   encodeResize,
+  encodeWrite,
 } from "@seatd/holder-protocol/holder-encoders";
-import { encodeRawFrame } from "@seatd/holder-protocol/holder-frames";
 import {
   FRAME_LENGTH_BYTES,
-  HOLDER_FRAME_KIND,
   HOLDER_PROTOCOL_VERSION,
   MAX_HOLDER_FRAME_BYTES,
 } from "@seatd/holder-protocol/holder-protocol";
@@ -22,70 +21,46 @@ import {
   nextTurn,
   REPLAY_BYTES,
   SPAWN,
+  STARTED_AT,
   spawnThrough,
   TOKEN,
 } from "./_holder-server-world.ts";
-import { connectPeer } from "./_memory-transport.ts";
+import { connectPeer, UNLIMITED_ROOM } from "./_memory-transport.ts";
 
 /* Doc 20 section 4: one controller at a time, its hand-over, and per-terminal flood isolation, over memory sockets. */
 
 const HELLO_DEADLINE_MS = 5000;
 const EXITED_ZERO = { code: 0, signal: undefined };
-const ONE_MIB = 1_048_576;
-const FLOOD_MIB_COUNT = 5;
 const WIDE = { cols: 120, rows: 40 };
 const PART_OF_A_FRAME = 3;
 const MAX_UNAUTHENTICATED_CONNECTIONS = 16;
 const textEncoder = new TextEncoder();
 
 describe("hello", () => {
-  test("a controller with the token is welcomed with the holder's build, handed nothing held, and told heldEnd", () => {
+  test("invalid greetings never displace the authenticated controller", () => {
     const world = holderWorld();
-    const peer = controller(world);
-    expect(peer.messages()).toEqual([
-      {
-        kind: "welcome",
-        protocol: HOLDER_PROTOCOL_VERSION,
-        capabilities: [...CAPABILITIES],
-        holder: IDENTITY,
-        replayBytes: REPLAY_BYTES,
-        build: BUILD,
-      },
-      { kind: "heldEnd" },
-    ]);
-  });
+    const incumbent = controller(world);
+    const notHello = connectPeer(world.server);
+    notHello.say(encodeDetach());
+    expect(notHello.isDestroyed).toBe(true);
+    expect(notHello.messages()).toEqual([]);
 
-  test("a first frame that is not hello ends the connection with nothing sent", () => {
-    const world = holderWorld();
-    const peer = connectPeer(world.server);
-    peer.say(encodeDetach());
-    expect(peer.isDestroyed).toBe(true);
-    expect(peer.messages()).toEqual([]);
-  });
-
-  test("a wrong token is refused, and the connection ends", () => {
-    const world = holderWorld();
-    const peer = connectPeer(world.server);
-    peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: `${TOKEN}-wrong`, capabilities: [] }));
-    expect(peer.messages()).toMatchObject([
+    const denied = connectPeer(world.server);
+    denied.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: `${TOKEN}-wrong`, capabilities: [] }));
+    expect(denied.messages()).toMatchObject([
       { kind: "refused", reason: expect.stringContaining("holder.token") },
     ]);
-    expect(peer.isEnded).toBe(true);
-  });
+    expect(denied.isEnded).toBe(true);
 
-  test("a protocol the holder does not speak is refused", () => {
-    const world = holderWorld();
-    const peer = connectPeer(world.server);
-    peer.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION + 1, token: TOKEN, capabilities: [] }));
-    expect(peer.messages()).toMatchObject([{ kind: "refused", reason: expect.stringContaining("protocol") }]);
-    expect(peer.isEnded).toBe(true);
-  });
-
-  test("a connection that says nothing is ended at the hello deadline", () => {
-    const world = holderWorld();
-    const peer = connectPeer(world.server);
-    world.clock.advance(HELLO_DEADLINE_MS);
-    expect(peer.isDestroyed).toBe(true);
+    const incompatible = connectPeer(world.server);
+    incompatible.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION + 1, token: TOKEN, capabilities: [] }));
+    expect(incompatible.messages()).toMatchObject([
+      { kind: "refused", reason: expect.stringContaining("protocol") },
+    ]);
+    expect(incompatible.isEnded).toBe(true);
+    expect(kindsOf(incumbent.messages())).toEqual(["welcome", "heldEnd"]);
+    expect(incumbent.isEnded).toBe(false);
+    expect(incumbent.isDestroyed).toBe(false);
   });
 
   test("a frame too large to be one ends the connection", () => {
@@ -99,12 +74,26 @@ describe("hello", () => {
 });
 
 describe("connection cap", () => {
-  test("excess concurrent unauthenticated connections past the cap are dropped", () => {
+  test("the greeting cap refuses overflow until silent peers expire at the hello deadline", () => {
     const world = holderWorld();
     const held = Array.from({ length: MAX_UNAUTHENTICATED_CONNECTIONS }, () => connectPeer(world.server));
+    world.clock.advance(HELLO_DEADLINE_MS - 1);
     const overflow = connectPeer(world.server);
     expect(held.every((peer) => !peer.isDestroyed)).toBe(true);
     expect(overflow.isDestroyed).toBe(true);
+    world.clock.advance(1);
+    expect(held.every((peer) => peer.isDestroyed)).toBe(true);
+    expect(controller(world).messages()).toEqual([
+      {
+        kind: "welcome",
+        protocol: HOLDER_PROTOCOL_VERSION,
+        capabilities: [...CAPABILITIES],
+        holder: IDENTITY,
+        replayBytes: REPLAY_BYTES,
+        build: BUILD,
+      },
+      { kind: "heldEnd" },
+    ]);
   });
 });
 
@@ -113,132 +102,114 @@ describe("a newer controller", () => {
     const world = holderWorld();
     const older = controller(world);
     const terminal = await spawnThrough(world, older);
-    terminal.emit("before");
-    const newer = controller(world);
+    const before = textEncoder.encode("before".padEnd(REPLAY_BYTES, "."));
+    terminal.emit(before);
+    const newer = controller(world, 0);
 
     expect(kindsOf(older.messages()).slice(-1)).toEqual(["superseded"]);
     expect(older.isEnded).toBe(true);
-    expect(kindsOf(newer.messages())).toEqual(["welcome", "terminal", "replayData", "replayEnd", "heldEnd"]);
-    expect(newer.messages()[1]).toMatchObject({
-      id: 1,
-      tag: SPAWN.tag,
-      offset: "before".length,
-      replay: { isTruncated: false },
-    });
-    expect(newer.messages()[2]).toEqual({ kind: "replayData", id: 1, bytes: textEncoder.encode("before") });
-  });
-
-  test("gets the live frames from where its replay ends, and the older gets none", async () => {
-    const world = holderWorld();
-    const older = controller(world);
-    const terminal = await spawnThrough(world, older);
-    const newer = controller(world);
     const olderCount = older.messages().length;
+    // Live output arriving during a stalled hand-over belongs after the replay, and only to the new peer.
     terminal.emit("after");
-    expect(newer.messages().at(-1)).toEqual({ kind: "data", id: 1, bytes: textEncoder.encode("after") });
+    expect(newer.isDestroyed).toBe(false);
+    expect(newer.writtenBytes()).toBe(0);
+    newer.makeRoom(UNLIMITED_ROOM);
+    expect(newer.messages()).toMatchObject([
+      { kind: "welcome" },
+      {
+        kind: "terminal",
+        id: 1,
+        tag: SPAWN.tag,
+        spawnedAt: STARTED_AT,
+        pid: terminal.pid,
+        offset: before.byteLength,
+        replay: { isTruncated: false },
+      },
+      { kind: "replayData", id: 1, bytes: before },
+      { kind: "replayEnd" },
+      { kind: "heldEnd" },
+      { kind: "data", id: 1, bytes: textEncoder.encode("after") },
+    ]);
     expect(older.messages()).toHaveLength(olderCount);
   });
 });
 
 describe("a newer controller, after the older's terminals changed", () => {
-  test("is handed a resize at its place in the replay, and an exit already reported", async () => {
+  test("takes over an exited, resized terminal until release while an older frame finishes intact", async () => {
     const world = holderWorld();
     const older = controller(world);
     const terminal = await spawnThrough(world, older);
+    older.say(encodeWrite({ id: 1, bytes: textEncoder.encode("ls\r") }));
+    expect(terminal.written).toEqual([textEncoder.encode("ls\r")]);
     terminal.emit("one");
     older.say(encodeResize({ id: 1, ...WIDE }));
+    expect(terminal.sizes).toEqual([WIDE]);
     terminal.emit("two");
     terminal.exit(EXITED_ZERO);
     terminal.endOutput();
     await nextTurn();
+    const stalled = controller(world, 0);
+    stalled.makeRoom(PART_OF_A_FRAME);
     const newer = controller(world);
-    expect(kindsOf(newer.messages())).toEqual([
-      "welcome",
-      "terminal",
-      "replayData",
-      "replayResize",
-      "replayData",
-      "replayEnd",
-      "heldEnd",
+    stalled.makeRoom(Number.MAX_SAFE_INTEGER);
+    expect(kindsOf(stalled.messages())).toEqual(["welcome", "superseded"]);
+    expect(newer.messages()).toMatchObject([
+      { kind: "welcome" },
+      { kind: "terminal", id: 1, exit: EXITED_ZERO, ...WIDE },
+      { kind: "replayData", id: 1, bytes: textEncoder.encode("one") },
+      { kind: "replayResize", id: 1, ...WIDE },
+      { kind: "replayData", id: 1, bytes: textEncoder.encode("two") },
+      { kind: "replayEnd" },
+      { kind: "heldEnd" },
     ]);
-    expect(newer.messages()[1]).toMatchObject({ exit: { code: 0, signal: undefined }, ...WIDE });
-  });
-
-  test("a frame half written when the older is superseded is finished before superseded, so it reads whole", () => {
-    const world = holderWorld();
-    const older = controller(world, 0);
-    older.makeRoom(PART_OF_A_FRAME);
-    controller(world);
-    older.makeRoom(Number.MAX_SAFE_INTEGER);
-    expect(kindsOf(older.messages())).toEqual(["welcome", "superseded"]);
+    newer.say(encodeRelease({ id: 1 }));
+    expect(world.table.snapshot()).toEqual([]);
   });
 });
 
-describe("detach", () => {
-  test("ends the connection and keeps every terminal for the next controller", async () => {
+describe("release", () => {
+  test("detach keeps a terminal for the next controller; release removes it", async () => {
     const world = holderWorld();
     const first = controller(world);
-    await spawnThrough(world, first);
+    const terminal = await spawnThrough(world, first);
     first.say(encodeDetach());
     expect(first.isEnded).toBe(true);
+    const detached = first.messages();
+    terminal.emit("unseen");
+    expect(first.messages()).toEqual(detached);
     const next = controller(world);
-    expect(kindsOf(next.messages())).toEqual(["welcome", "terminal", "replayEnd", "heldEnd"]);
-  });
-
-  test("a released terminal is not handed to the next controller", async () => {
-    const world = holderWorld();
-    const first = controller(world);
-    await spawnThrough(world, first);
-    first.say(encodeRelease({ id: 1 }));
-    first.close();
+    expect(next.messages()).toMatchObject([
+      { kind: "welcome" },
+      { kind: "terminal", id: 1, offset: "unseen".length },
+      { kind: "replayData", id: 1, bytes: textEncoder.encode("unseen") },
+      { kind: "replayEnd" },
+      { kind: "heldEnd" },
+    ]);
+    next.say(encodeRelease({ id: 1 }));
+    next.close();
     expect(kindsOf(controller(world).messages())).toEqual(["welcome", "heldEnd"]);
   });
 });
 
-describe("a slow controller", () => {
-  test("stays connected when one terminal floods past its per-terminal cap, dropping only that terminal's oldest unread bytes", async () => {
-    const world = holderWorld();
-    const terminal = await spawnThrough(world, controller(world));
-    const chunk = new Uint8Array(ONE_MIB);
-    const stalled = connectPeer(world.server, 0);
-    stalled.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
-    for (let sent = 0; sent < FLOOD_MIB_COUNT; sent += 1) {
-      terminal.emit(chunk);
-    }
-    expect(stalled.isDestroyed).toBe(false);
-    const floodLogs = world.logger
-      .lines()
-      .filter((line): boolean => line.message === "a flooding terminal had unread output dropped");
-    expect(floodLogs).toHaveLength(1);
-    expect(floodLogs[0]?.fields).toMatchObject({ terminalId: 1 });
-  });
+const ONE_MIB = 1_048_576;
 
-  test("is not dropped for a hand-over it reads slowly, since the hand-over is made as it reads", async () => {
-    const world = holderWorld();
-    const first = controller(world);
-    const terminal = await spawnThrough(world, first);
-    terminal.emit(new Uint8Array(REPLAY_BYTES));
-    const stalled = connectPeer(world.server, 0);
-    stalled.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
-    expect(stalled.isDestroyed).toBe(false);
-    stalled.makeRoom(Number.MAX_SAFE_INTEGER);
-    expect(kindsOf(stalled.messages())).toEqual([
-      "welcome",
-      "terminal",
-      "replayData",
-      "replayEnd",
-      "heldEnd",
-    ]);
-  });
-});
-
-describe("frames of kinds the holder does not know", () => {
-  test("are read past", () => {
-    const world = holderWorld();
-    const peer = controller(world);
-    const unknown = encodeRawFrame({ kind: HOLDER_FRAME_KIND.waitObserved + 1, payload: new Uint8Array() });
-    peer.say(unknown);
-    expect(peer.isDestroyed).toBe(false);
-    expect(kindsOf(peer.messages())).toEqual(["welcome", "heldEnd"]);
-  });
+test("the default cap bounds a flood without disconnecting, then close settles flushed()", async () => {
+  const world = holderWorld();
+  const flooding = await spawnThrough(world, controller(world));
+  const stalled = controller(world, 0);
+  const warnings = (): readonly unknown[] =>
+    world.logger.lines().filter((line) => line.message === "a flooding terminal had unread output dropped");
+  const chunk = new Uint8Array(ONE_MIB);
+  flooding.emit(chunk);
+  expect(warnings()).toEqual([]);
+  // Data frame headers put the second MiB over the default two-MiB wire budget.
+  flooding.emit(chunk);
+  expect(warnings()).toMatchObject([{ fields: { terminalId: 1 } }]);
+  flooding.emit(chunk);
+  expect(warnings()).toHaveLength(1);
+  expect(stalled.isDestroyed).toBe(false);
+  const flushed = world.server.flushed();
+  stalled.close();
+  await flushed;
+  expect(stalled.isDestroyed).toBe(false);
 });

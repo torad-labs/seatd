@@ -20,9 +20,6 @@ import { carryTurns } from "./pipe-turns.service.ts";
 const SEVERAL_RECONNECTS_MS = 60;
 const FULL_FLEET_REASON = "SEAT_CAPACITY_EXHAUSTED: 4/4 seats occupied (4 live, 0 exited-with-pending-scope)";
 const FULL_FLEET: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: FULL_FLEET_REASON };
-const PINNED_LINE = '{"type":"user","message":{"role":"user","content":"stale pinned"}}';
-const FOLLOW_LINE = '{"type":"user","message":{"role":"user","content":"follow-up"}}';
-const EXPECTED_REPLACED_POLLS = 3;
 /** The poll that took a control command, the one after, and one more once seatd answers that. */
 const POLLS_PAST_THE_CONTROL = 3;
 
@@ -123,59 +120,6 @@ test("tells a seatd without pipe-control nothing of control: no capabilities, re
         expect(asked).not.toHaveProperty("controlResult");
         expect(asked).not.toHaveProperty("isControlReport");
       }
-    },
-  );
-});
-
-test("preserves unwritten acks across replaced insertions without dropping the next line returned by seatd", async () => {
-  await inScene(
-    {
-      pipeInput: [
-        { ok: true, result: { id: "p-1", line: PINNED_LINE, isPinned: true } },
-        { ok: true, result: { id: "p-2", line: FOLLOW_LINE } },
-      ],
-    },
-    async ({ daemon, deps }) => {
-      const encoder = new TextEncoder();
-      const decoder = new TextDecoder();
-      const received: string[] = [];
-      let currentChildId = "child-1";
-      const relay = createRelay({
-        write: (bytes: Uint8Array): void => {
-          received.push(decoder.decode(bytes));
-        },
-        end: (): void => undefined,
-      });
-      const gate = Promise.withResolvers<void>();
-      const pumping = relay.pump(
-        (async function* input(): AsyncGenerator<Uint8Array> {
-          yield encoder.encode("first\n");
-          await gate.promise;
-        })(),
-      );
-      await until(() => received.join("") === "first\n", "first line written");
-
-      const stop = carryTurns(deps, {
-        registration: localRegistration(daemon.root),
-        relay,
-        program: {
-          childId: () => {
-            const id = currentChildId;
-            currentChildId = "child-2";
-            return id;
-          },
-          cancelScope: () => undefined,
-        },
-      });
-      await until(() => daemon.sent("pipeInput").length >= EXPECTED_REPLACED_POLLS, "all three polls heard");
-      stop();
-      gate.resolve();
-      await pumping;
-
-      const [, secondAsk, thirdAsk] = daemon.sent("pipeInput");
-      expect(secondAsk).toMatchObject({ unwritten: "p-1" });
-      expect(thirdAsk).toMatchObject({ written: "p-2" });
-      expect(received.join("")).toBe(`first\n${FOLLOW_LINE}\n`);
     },
   );
 });

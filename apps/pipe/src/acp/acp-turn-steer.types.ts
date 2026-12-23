@@ -57,13 +57,14 @@ interface QueuedUserAction {
 }
 
 /**
- * One `session/prompt` of the running Desktop turn. A steer sends a newer prompt on the same session and links
- * the one it superseded, so a refused steer falls back to it; only the newest prompt's answer ends the turn.
+ * One `session/prompt` of the running Desktop turn. The head is the request still running, normally the
+ * newest steer. Keep even the answered requests linked until their messages are read or the turn ends.
  */
 interface ActivePrompt {
   /** The message the prompt carries. */
   readonly uuid: string;
   readonly answer: Promise<AcpAnswer>;
+  isAnswered: boolean;
   previous: ActivePrompt | undefined;
 }
 
@@ -109,9 +110,8 @@ interface TurnSteerState {
   /** The messages of `unshown` `agy` has read: its transcript showed the read, or its finished turn says so. */
   readonly readSteers: Set<string>;
   /**
-   * True once `agy` finished the turn: it answered the turn's newest prompt `end_turn`, which it does only once it has
-   * read every prompt it was given. An `end_turn` on a prompt a newer one had replaced is `agy` making way for that
-   * one, not a finish, and says nothing of the reads.
+   * True once `agy` answered the last outstanding prompt `end_turn`. While another request is still
+   * running, an `end_turn` is a handoff, not a finish, and says nothing of the reads.
    */
   isFinishedByAgy: boolean;
   /** Whether this turn's last planner step was cancelled, contradicting a bare end_turn on exit. */
@@ -134,6 +134,8 @@ interface TurnSteerState {
    */
   readonly turnedAwayGive: Set<string>;
   readonly inboxPrompts: Map<string, InboxPrompt>;
+  /** An end_turn on a steer may be a handoff. The turn's final evidence settles these receipts. */
+  readonly inboxAtEnd: Set<InboxPrompt>;
   activePrompt: ActivePrompt | undefined;
   /**
    * The uuids of the turn's prompts whose read `agy`'s transcript has not shown, in the order they were given, which

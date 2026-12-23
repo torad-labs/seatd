@@ -102,13 +102,24 @@ function selected(optionId: string): JsonRecord {
   return { outcome: { outcome: "selected", optionId } };
 }
 
-test("dontAsk rejects what agy asks permission for, without a prompt", async () => {
+test("switching from dontAsk to bypass changes rejection to approval without prompting Desktop", async () => {
   const world = startSession("dontAsk");
   world.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run it" } });
+  await waitUntil(() => resultsIn(world) === 1);
+  world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "bypassPermissions" }));
+  world.stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "And again" } });
   world.stdin.end();
   await world.running;
 
-  expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
+  const modes = world.agy.calls
+    .filter((call) => call.method === "session/set_mode")
+    .map((call) => call.params.modeId);
+  expect(modes.length).toBeGreaterThan(0);
+  expect(modes.every((mode) => mode === "default")).toBe(true);
+  expect(world.answers).toEqual([
+    { id: 1, result: selected("reject") },
+    { id: 2, result: selected("allow") },
+  ]);
   expect(asksDesktop(world.emitted)).toEqual([]);
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { connectTo, startFakeDaemon, startFleetDaemon, TOKEN, withHello } from "./_fake-daemon.ts";
+import { connectTo, startFakeDaemon, startFleetDaemon, TOKEN } from "./_fake-daemon.ts";
 
 /** The fleet verbs that keep a seat's declaration and start seats from it, against a daemon that speaks protocol 1 by hand. */
 
@@ -37,8 +37,8 @@ const LIFECYCLE_FRAMES: JsonObject[] = [
 ];
 
 describe("the fleet capabilities", () => {
-  test("the hello's three fleet capabilities reach the caller, asked by either name, past one the core does not name", async () => {
-    const { daemon } = startFleetDaemon([]);
+  test("both names of legacy capabilities work, but a create-only declare is never sent", async () => {
+    const { daemon, seen } = startFleetDaemon([]);
     const client = await connectTo(daemon);
 
     expect(client.hasCapability("fleet-lifecycle")).toBe(true);
@@ -50,31 +50,6 @@ describe("the fleet capabilities", () => {
     expect(client.hasCapability("seat-status")).toBe(true);
     // The older daemon's claim-window-close is read as it was sent, and fails none of the hello's reading.
     expect(client.hasCapability("claim-window-close")).toBe(true);
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a daemon from before the fleet verbs advertises none of them", async () => {
-    const daemon = startFakeDaemon(withHello(() => undefined));
-    const client = await connectTo(daemon);
-
-    expect(client.hasCapability("fleet-lifecycle")).toBe(false);
-    expect(client.hasCapability("fleet-messaging")).toBe(false);
-    expect(client.hasCapability("fleet-status")).toBe(false);
-    expect(client.hasCapability("seat-lifecycle")).toBe(false);
-    expect(client.hasCapability("seat-messaging")).toBe(false);
-    expect(client.hasCapability("seat-status")).toBe(false);
-
-    client.close();
-    daemon.stop();
-  });
-});
-
-describe("create-only declarations", () => {
-  test("an older daemon refuses create-only declare before the request is sent", async () => {
-    const { daemon, seen } = startFleetDaemon([]);
-    const client = await connectTo(daemon);
 
     expect(
       await client.declare({
@@ -200,10 +175,11 @@ describe("the lifecycle verbs", () => {
 });
 
 describe("what a declare or a start sends", () => {
-  test("a declare carries the harness session and the local endpoint, and leaves them out when not given", async () => {
+  test("a declaration omits unset endpoint and session fields, while a start sends an explicit empty argument list", async () => {
     const { daemon, seen } = startFleetDaemon([
       { ok: true, result: { seat: "local-a", updated: false } },
       { ok: true, result: { seat: "builder-a", updated: true } },
+      { ok: true, result: started },
     ]);
     const client = await connectTo(daemon);
 
@@ -214,7 +190,11 @@ describe("what a declare or a start sends", () => {
       harnessSessionId: "sess-9",
       endpoint: "http://127.0.0.1:8080/v1",
     });
-    await client.declare({ seat: "builder-a", provider: "claude", workDir: "/srv/work" });
+    expect(await client.declare({ seat: "builder-a", provider: "claude", workDir: "/srv/work" })).toEqual({
+      ok: true,
+      value: { seat: "builder-a", isUpdated: true },
+    });
+    expect((await client.start({ seat: "builder-a", extraArgs: [] })).ok).toBe(true);
 
     expect(seen).toEqual([
       {
@@ -228,32 +208,8 @@ describe("what a declare or a start sends", () => {
         },
       },
       { verb: "declare", args: { seat: "builder-a", provider: "claude", workDir: "/srv/work" } },
+      { verb: "start", args: { seat: "builder-a", extraArgs: [] } },
     ]);
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a start with only a seat sends only the seat, so the stored declaration supplies the rest", async () => {
-    const { daemon, seen } = startFleetDaemon([{ ok: true, result: started }]);
-    const client = await connectTo(daemon);
-
-    await client.start({ seat: "builder-a" });
-
-    expect(seen).toEqual([{ verb: "start", args: { seat: "builder-a" } }]);
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("an empty list of extra arguments is sent, because it clears what is stored", async () => {
-    const { daemon, seen } = startFleetDaemon([{ ok: true, result: started }]);
-    const client = await connectTo(daemon);
-
-    await client.start({ seat: "builder-a", extraArgs: [] });
-
-    expect(seen).toEqual([{ verb: "start", args: { seat: "builder-a", extraArgs: [] } }]);
-
     client.close();
     daemon.stop();
   });

@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import type { ByteReader } from "../pipe/pipe-stream.types.ts";
 import { nameOf } from "./_acp-product-build-folder.adapter.ts";
 import {
   ADAPTER,
@@ -28,10 +29,7 @@ console.log(await claimBuildFolder(${JSON.stringify(root)}));
 }
 
 /** The next `count` lines a reader says; what it reads past them is none, as the claimer says one line at a time. */
-async function sayingLines(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  count: number,
-): Promise<string[]> {
+async function sayingLines(reader: ByteReader, count: number): Promise<string[]> {
   const decoder = new TextDecoder();
   let said = "";
   while (said.split("\n").length <= count) {

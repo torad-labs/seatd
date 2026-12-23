@@ -9,7 +9,7 @@ const BACKSPACE = 8;
 const BOM = "\ufeff";
 
 test("prompt paste markers and UTF-8 survive every split without submitting pasted controls", () => {
-  const payload = `${JSON.stringify({ argv: ["echo", "é界🌍"], workDir: "/tmp/日本" }, undefined, 2)}\r\u0001d${PASTE_START}`;
+  const payload = `${JSON.stringify({ argv: ["echo", "é界🌍"], workDir: "/tmp/日本" }, undefined, 2)}\r\u0001d${PASTE_START}\u001b`;
   const bytes = encoder.encode(PASTE_START + payload + PASTE_END);
   for (let split = 1; split < bytes.length; split += 1) {
     const input = new WorkspacePromptInput();
@@ -31,20 +31,6 @@ test("typed prompt Unicode stays literal and backspace removes a complete Unicod
   expect(input.text).toBe(`${BOM}é界`);
   input.accept(Uint8Array.of(BACKSPACE));
   expect(input.text).toBe(`${BOM}é`);
-});
-
-test("bare Escape cancels after its ambiguity timeout while a partial paste keeps ownership", () => {
-  const input = new WorkspacePromptInput();
-  input.accept(encoder.encode("\u001b"));
-  expect(input.flush()).toBe(true);
-  const paste = new WorkspacePromptInput();
-  paste.accept(encoder.encode("\u001b[20"));
-  expect(paste.flush()).toBe(false);
-  paste.accept(encoder.encode("0~\u001b"));
-  expect(paste.flush()).toBe(false);
-  paste.accept(encoder.encode("\u001b[201~"));
-  expect(paste.text).toBe("\u001b");
-  expect(paste.accept(encoder.encode("\u001bx"))).toBe("cancel");
 });
 
 test("a canceled prompt consumes each entire delayed terminal unit and releases only independent input", () => {
@@ -81,13 +67,14 @@ test("a genuine canceled bare Escape admits a fresh key, chord or terminal unit 
   for (const fresh of ["x", "\u0001d", "\u001b[A", `${PASTE_START}fresh${PASTE_END}`]) {
     const input = new WorkspacePromptInput();
     input.accept(encoder.encode("\u001b"));
+    expect(input.flush()).toBe(true);
     const pending = input.cancelEscape();
     expect(pending?.accept(encoder.encode(fresh))).toEqual(encoder.encode(fresh));
   }
 });
 
 test("an active prompt retains fragmented terminal keys until the whole unit cancels it", () => {
-  for (const sequence of ["\u001b[A", "\u001bOA", "\u001b🌍"]) {
+  for (const sequence of ["\u001bx", "\u001b[A", "\u001bOA", "\u001b🌍"]) {
     const bytes = encoder.encode(sequence);
     const input = new WorkspacePromptInput();
     for (const byte of bytes.subarray(0, -1)) {

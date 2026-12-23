@@ -72,6 +72,8 @@ describe("a store that refuses the answer of an entry whose Enter never went, or
     world.setReady(true);
     await world.tick();
     expect(world.entry.entered().map((entered) => entered.text)).toEqual(["first"]);
+    expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering"]);
+    expect(caller.receiptsOf("m2")).toEqual(["accepted"]);
 
     world.inbox.breaksUpdate = (): boolean => false;
     await world.tick();

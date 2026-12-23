@@ -1,42 +1,29 @@
 import { expect, test } from "bun:test";
 import { BrowserMouseGeometry } from "./browser-mouse-geometry.policy.ts";
 
-test("an older queued paint cannot release local reflow invalidation after the new grid is acknowledged", () => {
+test("only a paint for the latest acknowledged grid can release mouse forwarding across successive reflows", () => {
   const geometry = new BrowserMouseGeometry();
   geometry.prepareReply()();
-  const olderPaint = geometry.paintGeneration;
-  geometry.completePaint(olderPaint);
+  const initial = geometry.paintGeneration;
+  geometry.completePaint(initial);
   expect(geometry.canForward).toBe(true);
-  geometry.invalidate();
-  expect(geometry.canForward).toBe(false);
-  geometry.prepareReply()();
-  geometry.completePaint(olderPaint);
-  expect(geometry.canForward).toBe(false);
-  geometry.completePaint(geometry.paintGeneration);
-  expect(geometry.canForward).toBe(true);
-});
 
-test("an old-grid paint arriving during the resize request cannot restore mouse forwarding", () => {
-  const geometry = new BrowserMouseGeometry();
-  geometry.prepareReply()();
   geometry.invalidate();
+  expect(geometry.canForward).toBe(false);
+  const pending = geometry.prepareReply();
   geometry.completePaint(geometry.paintGeneration);
   expect(geometry.canForward).toBe(false);
-  geometry.prepareReply()();
+  geometry.invalidate();
+  pending();
+  const intermediate = geometry.paintGeneration;
+  geometry.completePaint(intermediate);
   expect(geometry.canForward).toBe(false);
-  geometry.completePaint(geometry.paintGeneration);
-  expect(geometry.canForward).toBe(true);
-});
 
-test("two local reflows reject the intermediate acknowledgement and paint", () => {
-  const geometry = new BrowserMouseGeometry();
-  geometry.invalidate();
-  const intermediateReply = geometry.prepareReply();
-  geometry.invalidate();
-  intermediateReply();
-  geometry.completePaint(geometry.paintGeneration);
-  expect(geometry.canForward).toBe(false);
   geometry.prepareReply()();
+  expect(geometry.canForward).toBe(false);
+  geometry.completePaint(initial);
+  geometry.completePaint(intermediate);
+  expect(geometry.canForward).toBe(false);
   geometry.completePaint(geometry.paintGeneration);
   expect(geometry.canForward).toBe(true);
 });

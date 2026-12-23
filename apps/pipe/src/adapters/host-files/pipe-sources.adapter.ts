@@ -1,5 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import type { Environment } from "@seatd/protocol/variable-names";
+import type { Registration } from "../../actions-v2/managed-launch.service.ts";
 import type { PipeIdentityMapping } from "../../stream-v2/pipe-journal.types.ts";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import {
@@ -41,6 +42,21 @@ function sourceRoot(env: Environment): string {
   return verifyExistingPrivateJournalDir(root).directory;
 }
 
+// Capture advances when a candidate starts; the driver's generation advances
+// only on commitment. Registration can precede readiness, or a child can
+// exit without ever reaching readiness. Neither permits a later driver.
+function matchesChild(identity: PipeIdentityMapping, binding: Registration, isReady: boolean): boolean {
+  const { child, driverGeneration } = identity;
+  if (
+    binding.generation !== binding.child ||
+    child < binding.child ||
+    driverGeneration > binding.generation
+  ) {
+    return false;
+  }
+  return driverGeneration === binding.generation || (!isReady && child === binding.child);
+}
+
 // A displayed name alone is never authority to bind a source. Re-read the
 // private, checksum-verified launch receipt and match its full registration.
 function boundIdentity(directory: string): PipeIdentityMapping {
@@ -54,7 +70,7 @@ function boundIdentity(directory: string): PipeIdentityMapping {
     identity.source !== binding.source ||
     identity.episode !== binding.episode ||
     binding.scope !== directory ||
-    identity.child !== binding.child ||
+    !matchesChild(identity, binding, launch?.status === "ready") ||
     launch?.request.declaration !== (identity.seat ?? "stream-v2")
   ) {
     throw new Error("journal has no matching launch receipt");

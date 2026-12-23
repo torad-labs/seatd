@@ -26,21 +26,23 @@ const HELLO = { sender: "research", text: "research: hello", session: SESSION } 
  * What a seated `seatd-pipe --acp` registers: its record, which names the peer socket it serves for other senders
  * (Splice's `splice peer`, a Claude Code session's own messaging), and the socket's key beside it.
  */
-function seatedBridgeRecord(
+function seatedBridgeScene(
   home: string,
-  bridge: { readonly pid: number; readonly sessionId: string; readonly socketPath: string },
-): Readonly<Record<string, unknown>> {
-  registerPeerKey(`${home}/.claude/sessions`, {
-    pid: bridge.pid,
-    socketPath: bridge.socketPath,
-    token: PEER_TOKEN,
+  process: Parameters<typeof buildBridgeScene>[0]["process"],
+  socketPath: string,
+): ReturnType<typeof buildBridgeScene> {
+  registerPeerKey(`${home}/.claude/sessions`, { pid: process.pid, socketPath, token: PEER_TOKEN });
+  return buildBridgeScene({
+    home,
+    seat: seatNamed("acp-seated"),
+    process,
+    record: {
+      sessionId: "sess-acp-seated",
+      bridge: "seatd-pipe",
+      messagingSocketPath: socketPath,
+      peerProtocol: 1,
+    },
   });
-  return {
-    sessionId: bridge.sessionId,
-    bridge: "seatd-pipe",
-    messagingSocketPath: bridge.socketPath,
-    peerProtocol: 1,
-  };
 }
 
 test("a seated bridge that names its peer socket still gets seatd's message over pipeInputs, with its verified origin, and never on the socket", async () => {
@@ -50,27 +52,25 @@ test("a seated bridge that names its peer socket still gets seatd's message over
     const socket = inbox(socketPath);
     const launcherGone = new AbortController();
     try {
-      const scene = buildBridgeScene({
-        home,
-        seat: seatNamed("acp-seated"),
-        process: bridgeProc.process,
-        record: seatedBridgeRecord(home, {
-          pid: bridgeProc.process.pid,
-          sessionId: "sess-acp-seated",
-          socketPath,
-        }),
-      });
+      const scene = seatedBridgeScene(home, bridgeProc.process, socketPath);
       scene.clock.advance(COLD_START_ADVANCE_MS);
+      const messageId = "msg-seated-1";
+      const message = { recipient: scene.seat, messageId, ...HELLO };
+      // Advertising a socket never authorizes bypassing the launcher, even when it isn't asking.
+      expect(scene.channels.prepare(message, 0)).toEqual({
+        kind: "refused",
+        reason: "native inbox registration is missing, stale or ambiguous",
+        retryable: true,
+      });
+      expect(socket.frames).toEqual([]);
+
       const waitingAsk = scene.pipeInputs.take(scene.seat, {
         token: SEAT_TOKEN,
         written: undefined,
         connectionLost: launcherGone.signal,
       });
 
-      const prepared = scene.channels.prepare(
-        { recipient: scene.seat, messageId: "msg-seated-1", ...HELLO },
-        0,
-      );
+      const prepared = scene.channels.prepare(message, 0);
       if (prepared.kind !== "ready") {
         throw new Error(`expected ready, got ${prepared.kind}`);
       }
@@ -95,9 +95,9 @@ test("a seated bridge that names its peer socket still gets seatd's message over
       const frame: unknown = JSON.parse(taken.value.line);
       expect(frame).toMatchObject({
         type: "user",
-        origin: { kind: "peer", [MESSAGE_ID_KEY]: "msg-seated-1", verifiedPeerPid: scene.pid },
+        origin: { kind: "peer", [MESSAGE_ID_KEY]: messageId, verifiedPeerPid: scene.pid },
       });
-      expect(hasNativePeerReceipt(frame, "msg-seated-1")).toBe(true);
+      expect(hasNativePeerReceipt(frame, messageId)).toBe(true);
       // One route took it: nothing was written to the socket the record names.
       expect(socket.frames).toEqual([]);
     } finally {
@@ -114,16 +114,7 @@ test("a message the seated bridge's launcher hands back, its session clearing, i
     const socket = inbox(socketPath);
     const launcherGone = new AbortController();
     try {
-      const scene = buildBridgeScene({
-        home,
-        seat: seatNamed("acp-seated-clearing"),
-        process: bridgeProc.process,
-        record: seatedBridgeRecord(home, {
-          pid: bridgeProc.process.pid,
-          sessionId: "sess-acp-clearing",
-          socketPath,
-        }),
-      });
+      const scene = seatedBridgeScene(home, bridgeProc.process, socketPath);
       scene.clock.advance(COLD_START_ADVANCE_MS);
       const waitingAsk = scene.pipeInputs.take(scene.seat, {
         token: SEAT_TOKEN,
@@ -154,37 +145,6 @@ test("a message the seated bridge's launcher hands back, its session clearing, i
       expect(socket.frames).toEqual([]);
     } finally {
       launcherGone.abort();
-      socket.server.stop(true);
-    }
-  });
-});
-
-test("a seated bridge whose launcher is not asking is refused for a retry, and its socket is never the way round", async () => {
-  await withAsyncHome(async (home) => {
-    await using bridgeProc = await holdRollouts([]);
-    const socketPath = `${home}/bridge.sock`;
-    const socket = inbox(socketPath);
-    try {
-      const scene = buildBridgeScene({
-        home,
-        seat: seatNamed("acp-seated-quiet"),
-        process: bridgeProc.process,
-        record: seatedBridgeRecord(home, {
-          pid: bridgeProc.process.pid,
-          sessionId: "sess-acp-quiet",
-          socketPath,
-        }),
-      });
-      scene.clock.advance(COLD_START_ADVANCE_MS);
-      expect(
-        scene.channels.prepare({ recipient: scene.seat, messageId: "msg-quiet-1", ...HELLO }, 0),
-      ).toEqual({
-        kind: "refused",
-        reason: "native inbox registration is missing, stale or ambiguous",
-        retryable: true,
-      });
-      expect(socket.frames).toEqual([]);
-    } finally {
       socket.server.stop(true);
     }
   });

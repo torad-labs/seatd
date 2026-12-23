@@ -7,19 +7,22 @@ import { templatePathOf } from "./path-template.policy.ts";
  */
 
 const DAEMON_HOME = "/home/daemon";
-const HOME = "HOME";
 const GOOSE_HOME = "GOOSE_HOME";
 /** `${GOOSE_HOME}/sessions`, written without a template literal's own placeholder. */
 const GOOSE_SESSIONS = ["$", `{${GOOSE_HOME}}/sessions`].join("");
 
-test("an empty HOME at launch is no home, and `~` stays the daemon's", () => {
-  const context = { homeDir: DAEMON_HOME, env: { [HOME]: "" } };
-  expect(templatePathOf("~/.claude/sessions", context)).toBe(`${DAEMON_HOME}/.claude/sessions`);
-});
-
-test("a HOME given at launch is the seat's home", () => {
-  const context = { homeDir: DAEMON_HOME, env: { [HOME]: "/home/seat" } };
-  expect(templatePathOf("~/.claude/sessions", context)).toBe("/home/seat/.claude/sessions");
+test("only a nonempty launch HOME changes tilde expansion; an absolute root is unaffected", () => {
+  for (const home of ["", "/home/seat"]) {
+    const context = {
+      homeDir: DAEMON_HOME,
+      env: Object.fromEntries([
+        ["HOME", home],
+        [GOOSE_HOME, "/srv/agent"],
+      ]),
+    };
+    expect(templatePathOf("~/.claude/sessions", context)).toBe(`${home || DAEMON_HOME}/.claude/sessions`);
+    expect(templatePathOf(GOOSE_SESSIONS, context)).toBe("/srv/agent/sessions");
+  }
 });
 
 test("a launch value that leads out of its folder names no file", () => {

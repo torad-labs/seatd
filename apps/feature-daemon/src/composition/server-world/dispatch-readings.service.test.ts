@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { arrayAt, type Harness, harness, isJsonObject, refusalOf, replyOf } from "./_dispatch-world.ts";
 
@@ -24,32 +24,21 @@ async function seatsAnswered(world: Harness, call: { verb: string; args: JsonObj
   return seats.map((row) => isJsonObject(row) && row.seat);
 }
 
-describe("the seats a reading verb answers for", () => {
-  test.each(READING_VERBS)(
-    "%s answers every seat, or each one named once, in the order first named",
-    async (verb) => {
-      const world = await twoSeats();
-      expect(await seatsAnswered(world, { verb, args: {} })).toEqual(["builder-a", "reviewer-b"]);
-      const named = { seats: ["reviewer-b", "builder-a", "reviewer-b"] };
-      expect(await seatsAnswered(world, { verb, args: named })).toEqual(["reviewer-b", "builder-a"]);
-    },
-  );
-
-  test.each(READING_VERBS)(
-    "%s refuses a name no seat has, and one that is no seat name, as status does",
-    async (verb) => {
-      const world = await twoSeats();
-      const unknown = refusalOf(await world.run(verb, { seats: ["builder-a", "nobody"] }));
-      expect(unknown).toEqual({ code: "UNKNOWN_SEAT", reason: "unknown seat: nobody" });
-      expect(unknown).toEqual(refusalOf(await world.run("status", { seat: "nobody" })));
-      const invalid = refusalOf(await world.run(verb, { seats: ["a:b"] }));
-      expect(invalid).toEqual(refusalOf(await world.run("status", { seat: "a:b" })));
-    },
-  );
-
-  test("activityHistory with its one target seat answers that seat alone", async () => {
-    const world = await twoSeats();
-    const call = { verb: "activityHistory", args: { seat: "reviewer-b" } };
-    expect(await seatsAnswered(world, call)).toEqual(["reviewer-b"]);
-  });
+test("usage and history see the same ordered seats and reject a partial selection as a whole", async () => {
+  const world = await twoSeats();
+  const all = ["builder-a", "reviewer-b"];
+  const named = { seats: ["reviewer-b", "builder-a", "reviewer-b"] };
+  const missing = refusalOf(await world.run("status", { seat: "nobody" }));
+  expect(missing).toEqual({ code: "UNKNOWN_SEAT", reason: "unknown seat: nobody" });
+  for (const verb of READING_VERBS) {
+    expect(await seatsAnswered(world, { verb, args: {} }), verb).toEqual(all);
+    expect(await seatsAnswered(world, { verb, args: named }), verb).toEqual(["reviewer-b", "builder-a"]);
+    expect(refusalOf(await world.run(verb, { seats: ["builder-a", "nobody"] })), verb).toEqual(missing);
+    expect(refusalOf(await world.run(verb, { seats: ["a:b"] })), verb).toEqual({
+      code: "UNKNOWN_SEAT",
+      reason: "unknown seat: a:b",
+    });
+  }
+  const single = { verb: "activityHistory", args: { seat: "reviewer-b" } };
+  expect(await seatsAnswered(world, single)).toEqual(["reviewer-b"]);
 });

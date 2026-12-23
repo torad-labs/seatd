@@ -23,7 +23,7 @@ const CALLER = [
 ] as const;
 
 test(
-  "create-only CLI declarations preserve an unstarted durable template hidden from the live list",
+  "create-only declarations stay hidden and an explicit start keeps stored settings over caller exports",
   async () => {
     const { daemon, workDir } = await bootWithWorkDir(world, {
       storage: "sqlite-file",
@@ -50,68 +50,42 @@ test(
       command: "declare",
       error: "DECLARATION_EXISTS",
     });
-    expect((await seatd(daemon, ["start", "builder", "--env", "BOARD=sample"])).exitCode).toBe(0);
+    const started = await seatd(daemon, ["start", "builder", "--env", "BOARD=sample"], { env: CALLER });
+    expect(started.exitCode).toBe(0);
     const launched = lastSpecOf(daemon.recording, "builder");
     expect(launched.env.HOME).toBe("/chosen");
     expect(launched.env.CLAUDE_CONFIG_DIR).toBe("/chosen/claude");
     expect(launched.env.CODEX_HOME).toBe("/chosen/codex");
+    expect(launched.env.KEEP).toBe("stored");
+    expect(launched.env.BOARD).toBe("sample");
     expect(launched.args).toContain("--original");
     expect(launched.args).not.toContain("--replacement");
   },
   LONG_TEST_TIMEOUT_MS,
 );
 
-for (const later of ["declare", "start"]) {
-  test(
-    `a later ${later} without --env can replace stored head settings with its caller exports`,
-    async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(["ok\r\n"]) });
-      const declared = await seatd(daemon, declareArgs("env-head", { workDir, extra: CHOSEN }));
-      expect(declared.exitCode).toBe(0);
-      let args = ["start", "env-head"];
-      if (later === "declare") {
-        args = declareArgs("env-head", { workDir, extra: [] });
-      }
-      const updated = await seatd(daemon, args, { env: CALLER });
-      expect(updated.exitCode).toBe(0);
-      let started = updated;
-      if (later === "declare") {
-        started = await seatd(daemon, ["start", "env-head", "--env", "KEEP=stored"]);
-      }
-      expect(started.exitCode).toBe(0);
-      expect(lastSpecOf(daemon.recording, "env-head").env).toMatchObject(
-        Object.fromEntries([...CALLER, ["KEEP", "stored"]]),
-      );
-    },
-    LONG_TEST_TIMEOUT_MS,
-  );
-}
-
 test(
-  "a later explicit start keeps the other stored head settings instead of its caller exports",
+  "caller exports replace stored heads at declare or start without changing a sibling's daemon defaults",
   async () => {
     const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(["ok\r\n"]) });
-    expect((await seatd(daemon, declareArgs("env-head", { workDir, extra: CHOSEN }))).exitCode).toBe(0);
-    expect(
-      (await seatd(daemon, ["start", "env-head", "--env", "BOARD=sample"], { env: CALLER })).exitCode,
-    ).toBe(0);
-    expect(lastSpecOf(daemon.recording, "env-head").env).toMatchObject(
-      Object.fromEntries([
-        ["HOME", "/chosen"],
-        ["CLAUDE_CONFIG_DIR", "/chosen/claude"],
-        ["CODEX_HOME", "/chosen/codex"],
-        ["KEEP", "stored"],
-        ["BOARD", "sample"],
-      ]),
+    const declared = declareArgs("redeclared", { workDir, extra: CHOSEN });
+    const direct = declareArgs("direct", { workDir, extra: CHOSEN });
+    expect((await seatd(daemon, declared)).exitCode).toBe(0);
+    expect((await seatd(daemon, direct)).exitCode).toBe(0);
+
+    const updated = await seatd(daemon, declareArgs("redeclared", { workDir, extra: [] }), { env: CALLER });
+    expect(updated.exitCode).toBe(0);
+    const directCaller = [...CALLER, ["HOME", "/direct"]] as const;
+    expect((await seatd(daemon, ["start", "direct"], { env: directCaller })).exitCode).toBe(0);
+    const started = await seatd(daemon, ["start", "redeclared", "--env", "KEEP=stored"]);
+    expect(started.exitCode).toBe(0);
+    const expected = Object.fromEntries([...CALLER, ["KEEP", "stored"]]);
+    expect(lastSpecOf(daemon.recording, "direct").env).toMatchObject(
+      Object.fromEntries([...CALLER, ["KEEP", "stored"], ["HOME", "/direct"]]),
     );
-  },
-  LONG_TEST_TIMEOUT_MS,
-);
+    expect(lastSpecOf(daemon.recording, "redeclared").env).toMatchObject(expected);
 
-test(
-  "an explicit declaration still inherits configured daemon defaults for omitted names",
-  async () => {
-    const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(["ok\r\n"]) });
+    // Neither update may turn the caller's exports into defaults for another declaration.
     expect(
       (await seatd(daemon, declareArgs("env-head", { workDir, extra: ["--env", "ONLY=sample"] }))).exitCode,
     ).toBe(0);

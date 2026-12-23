@@ -25,26 +25,11 @@ function output(text: string): ScreenReplayStep {
 }
 
 describe("replaying retained state", () => {
-  test("holder checkpoints preserve input modes across a daemon screen rebuild", () => {
-    const harness = createHarness(seat);
-    harness.screens.open(seat, CANONICAL);
-    harness.feed(`${CSI}?1;1002;1004;1006;2004h\u001b=${CSI}20h`);
-    const checkpoint = harness.screens.checkpoint(seat);
-    if (checkpoint === undefined) {
-      throw new Error("missing checkpoint");
-    }
-    harness.screens.restore(rebuilt, {
-      size: checkpoint.size,
-      steps: [{ kind: "output", bytes: checkpoint.screen }],
-    });
-    expect(harness.screens.inputModes(rebuilt)).toBe(harness.screens.inputModes(seat));
-    expect(harness.sentReplies).toHaveLength(0);
-  });
-
-  test("the checkpoint retains plain scrollback across a daemon screen rebuild", () => {
+  test("a holder checkpoint rebuilds both scrollback and active input modes without sending replies", () => {
     const harness = createHarness(seat);
     harness.screens.open(seat, { cols: 8, rows: 2 });
     harness.feed("one\r\ntwo\r\nthree\r\nfour");
+    harness.feed(`${CSI}?1;1002;1004;1006;2004h\u001b=${CSI}20h`);
     const before = harness.screens.capture(seat, CAPTURE_TEST_LINES);
     const checkpoint = harness.screens.checkpoint(seat);
     if (checkpoint === undefined) {
@@ -55,19 +40,23 @@ describe("replaying retained state", () => {
       steps: [{ kind: "output", bytes: checkpoint.screen }],
     });
     expect(harness.screens.capture(rebuilt, CAPTURE_TEST_LINES)).toEqual(before);
+    expect(harness.screens.inputModes(rebuilt)).toBe(harness.screens.inputModes(seat));
+    expect(harness.sentReplies).toHaveLength(0);
   });
 
-  test("a restored unfinished synchronized update flushes when its deadline expires", () => {
+  test("an unfinished replay cannot be checkpointed until it flushes at the deadline", () => {
     const harness = createHarness(seat);
     harness.screens.restore(seat, {
       size: CANONICAL,
       steps: [output(`${CSI}?2026h`), output(`held${CSI}6n`)],
     });
     expect(harness.frameOf()).not.toContain("held");
+    expect(harness.screens.checkpoint(seat)).toBeUndefined();
     harness.clock.advance(SYNC_DEADLINE_MS);
     harness.clock.runDeferred();
     expect(harness.frameOf()).toContain("held");
-    expect(harness.sentReplies).toHaveLength(1);
+    expect(harness.screens.checkpoint(seat)).toBeDefined();
+    expect(harness.sentReplies).toEqual([{ seat, bytes: encoder.encode(`${CSI}1;5R`) }]);
     expect(harness.outputs).toHaveLength(0);
   });
 });
@@ -129,18 +118,10 @@ describe("a checkpoint at the screen's edges", () => {
 
     expect(harness.frameOf(rebuilt)).toBe("\nabcd\n");
   });
-
-  test("a screen holding a synchronized update gives no checkpoint, since what it holds is not drawn yet", () => {
-    const harness = createHarness(seat);
-    harness.screens.open(seat, CANONICAL);
-    harness.feed(`${CSI}?2026hheld`);
-
-    expect(harness.screens.checkpoint(seat)).toBeUndefined();
-  });
 });
 
 describe("a screen rebuilt from a replay", () => {
-  test("drops the replies to the queries inside it and publishes none of it as output", () => {
+  test("a silent replay drops query replies but publishes the new frame to existing watchers", () => {
     const harness = createHarness(seat);
 
     harness.screens.restore(seat, { size: CANONICAL, steps: [output(`where am i${CSI}6n`)] });
@@ -150,24 +131,19 @@ describe("a screen rebuilt from a replay", () => {
     expect(harness.outputs).toEqual([]);
     expect(harness.sentReplies).toEqual([]);
     expect(harness.hashes).toEqual([{ seat, hash: harness.hashOf() }]);
-  });
-
-  test("an open screen rebuilt in place keeps its watchers, which hear the new revision", () => {
-    const harness = createHarness(seat);
-    harness.screens.open(seat, CANONICAL);
-    harness.feed("stale");
-    harness.clock.runDeferred();
     const revisions: number[] = [];
     harness.screens.watchRevision(seat, (revision) => revisions.push(revision));
 
-    harness.screens.restore(seat, { size: CANONICAL, steps: [output("fresh")] });
+    harness.screens.restore(seat, { size: CANONICAL, steps: [output(`fresh${CSI}6n`)] });
     harness.clock.runDeferred();
 
     expect(harness.frameOf()).toBe("fresh\n\n\n\n");
     expect(revisions).toEqual([2]);
+    expect(harness.sentReplies).toEqual([]);
+    expect(harness.outputs).toEqual([]);
   });
 
-  test("a replay whose step throws falls back to a clean screen at replay.size without throwing", () => {
+  test("corrupt replays reset each seat to its own last valid size and discard partial output", () => {
     const harness = createHarness(seat);
     const badChunk = new Proxy(encoder.encode("bad"), {
       get: (): never => {
@@ -178,35 +154,27 @@ describe("a screen rebuilt from a replay", () => {
     expect(() =>
       harness.screens.restore(seat, {
         size: { cols: 12, rows: 3 },
-        steps: [{ kind: "output", bytes: badChunk }],
+        steps: [output("discard"), { kind: "output", bytes: badChunk }],
       }),
     ).not.toThrow();
 
     expect(harness.screens.sizeOf(seat)).toEqual({ cols: 12, rows: 3 });
+    expect(harness.frameOf()).toBe("\n\n\n");
     harness.feed("after");
-    expect(harness.frameOf()).toContain("after");
-  });
-});
 
-describe("a replay that fails after it resized", () => {
-  test("a replay that resized and then throws falls back to a clean screen at its last resize's size", () => {
-    const harness = createHarness(seat);
-    const badChunk = new Proxy(encoder.encode("bad"), {
-      get: (): never => {
-        throw new Error("corrupt replay bytes");
-      },
-    });
-
-    harness.screens.restore(seat, {
+    harness.screens.restore(rebuilt, {
       size: { cols: 12, rows: 3 },
       steps: [
         { kind: "resize", size: { cols: 20, rows: 5 } },
         { kind: "resize", size: { cols: 16, rows: 4 } },
+        output("discard"),
         { kind: "output", bytes: badChunk },
       ],
     });
 
-    expect(harness.screens.sizeOf(seat)).toEqual({ cols: 16, rows: 4 });
+    expect(harness.screens.sizeOf(rebuilt)).toEqual({ cols: 16, rows: 4 });
+    expect(harness.frameOf(rebuilt)).toBe("\n\n\n\n");
+    expect(harness.frameOf()).toBe("after\n\n\n");
   });
 });
 

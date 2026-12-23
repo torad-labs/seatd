@@ -43,24 +43,7 @@ function spliceLoginHook(payload: JsonRecord): { readonly stdout: string } {
 
 const BLOCK_LOGIN: typeof spliceLoginHook = spliceLoginHook;
 
-test("slash login in an ACP session is answered by the login hook and never reaches agy", async () => {
-  const scene = startHooksScene({ settings: LOGIN_SETTINGS, answers: { [LOGIN_HOOK]: BLOCK_LOGIN } });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-login", "/login", { priority: "next" }));
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
-  scene.stdin.end();
-  await scene.running;
-
-  expect(scene.runs.map((run) => [stringField(run.payload, "hook_event_name"), run.payload.prompt])).toEqual([
-    ["UserPromptSubmit", "/login"],
-  ]);
-  expect(promptTexts(scene.agy.calls)).toEqual([]);
-  expect(assistantTexts(scene.harness.emitted)).toEqual([OPENED]);
-  expect(scene.harness.emitted.find((line) => line.type === "result")?.is_error).toBe(false);
-  expect(scene.harness.emitted.some((line) => line.type === "user" && line.uuid === "u-login")).toBe(true);
-});
-
-test("slash login sent during an active ACP turn does not mix into the live answer", async () => {
+test("the login hook intercepts local requests before and during a peer /login, never mixing the replies", async () => {
   const turn = Promise.withResolvers<void>();
   const scene = startHooksScene({
     settings: LOGIN_SETTINGS,
@@ -74,85 +57,76 @@ test("slash login sent during an active ACP turn does not mix into the live answ
     },
   });
   scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "hi"));
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "stream_event"));
-  scene.stdin.push(userLine("u-login-mid", "/login", { priority: "next" }));
-  await waitUntil(() => scene.runs.some((run) => run.payload.prompt === "/login"));
-  turn.resolve();
-  await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === 2);
-  scene.stdin.end();
-  await scene.running;
-
-  expect(promptTexts(scene.agy.calls)).toHaveLength(1);
-  expect(assistantTexts(scene.harness.emitted)).toEqual(["Working", OPENED]);
-});
-
-test("a hook's added context reaches agy with the prompt it was given for", async () => {
-  const context = {
-    hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "splice login: done" },
-  };
-  const scene = startHooksScene({
-    settings: LOGIN_SETTINGS,
-    answers: { [LOGIN_HOOK]: { stdout: JSON.stringify(context) } },
-  });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "what changed?"));
+  scene.stdin.push(userLine("u-login", "/login", { priority: "next" }));
   await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
-  scene.stdin.end();
-  await scene.running;
+  expect(promptTexts(scene.agy.calls)).toEqual([]);
+  expect(assistantTexts(scene.harness.emitted)).toEqual([OPENED]);
+  expect(scene.harness.emitted.find((line) => line.type === "result")?.is_error).toBe(false);
+  expect(scene.harness.emitted.some((line) => line.type === "user" && line.uuid === "u-login")).toBe(true);
 
-  const [prompt] = promptTexts(scene.agy.calls);
-  expect(prompt).toContain("splice login: done");
-  expect(prompt).toContain("what changed?");
-});
-
-test("prompts reach agy in the order sent though an earlier one's hook is slower, and exit 2 blocks one", async () => {
-  const slow = Promise.withResolvers<void>();
-  const scene = startHooksScene({
-    settings: settingsOf([["UserPromptSubmit", [commandHook("gate")]]]),
-    answers: { gate: { until: slow.promise } },
-  });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "first"));
-  scene.stdin.push(userLine("u-2", "second"));
-  await waitUntil(() => scene.runs.length > 0);
-  slow.resolve();
-  await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === 2);
-  scene.stdin.end();
-  await scene.running;
-
-  const prompts = promptTexts(scene.agy.calls);
-  expect(prompts[0]).toContain("first");
-  expect(prompts[1]).toContain("second");
-  expect(scene.runs.map((run) => run.payload.prompt)).toEqual(["first", "second"]);
-
-  const blocked = startHooksScene({
-    settings: settingsOf([["UserPromptSubmit", [commandHook("deny")]]]),
-    answers: { deny: { exitCode: 2, stderr: "Prompts with keys are not sent." } },
-  });
-  blocked.stdin.push(INITIALIZE);
-  blocked.stdin.push(userLine("u-k", "sk-ant-123"));
-  await waitUntil(() => blocked.harness.emitted.some((line) => line.type === "result"));
-  blocked.stdin.end();
-  await blocked.running;
-  expect(promptTexts(blocked.agy.calls)).toEqual([]);
-  expect(assistantTexts(blocked.harness.emitted)).toEqual(["Prompts with keys are not sent."]);
-});
-
-test("a peer message never runs UserPromptSubmit, so the login hook cannot take one", async () => {
-  const scene = startHooksScene({ settings: LOGIN_SETTINGS, answers: { [LOGIN_HOOK]: BLOCK_LOGIN } });
-  scene.stdin.push(INITIALIZE);
   const origin = wireObject([
     ["kind", "peer"],
     ["msg_id", "m-1"],
   ]);
   scene.stdin.push(userLine("u-peer", "/login", { origin }));
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
+  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "stream_event"));
+  expect(scene.runs.map((run) => [stringField(run.payload, "hook_event_name"), run.payload.prompt])).toEqual([
+    ["UserPromptSubmit", "/login"],
+  ]);
+  scene.stdin.push(userLine("u-login-mid", "/login", { priority: "next" }));
+  await waitUntil(() => scene.runs.filter((run) => run.payload.prompt === "/login").length === 2);
+  turn.resolve();
+  const results = 3;
+  await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === results);
   scene.stdin.end();
   await scene.running;
 
-  expect(scene.runs).toEqual([]);
-  expect(promptTexts(scene.agy.calls)).toHaveLength(1);
+  const prompts = promptTexts(scene.agy.calls);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain("/login");
+  expect(assistantTexts(scene.harness.emitted)).toEqual([OPENED, "Working", OPENED]);
+});
+
+test("a slow prompt hook keeps context with its prompt in submission order, dropping a denied prompt", async () => {
+  const slow = Promise.withResolvers<void>();
+  const context = {
+    hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "splice login: done" },
+  };
+  const scene = startHooksScene({
+    settings: settingsOf([["UserPromptSubmit", [commandHook("gate")]]]),
+    answers: {
+      gate: (payload: JsonRecord) => {
+        if (payload.prompt === "first") {
+          return { until: slow.promise, stdout: JSON.stringify(context) };
+        }
+        if (payload.prompt === "sk-ant-123") {
+          return { exitCode: 2, stderr: "Prompts with keys are not sent." };
+        }
+        return { stdout: "" };
+      },
+    },
+  });
+  scene.stdin.push(INITIALIZE);
+  scene.stdin.push(userLine("u-1", "first"));
+  scene.stdin.push(userLine("u-2", "second"));
+  scene.stdin.push(userLine("u-k", "sk-ant-123"));
+  await waitUntil(() => scene.runs.length > 0);
+  expect(promptTexts(scene.agy.calls)).toEqual([]);
+  slow.resolve();
+  const submitted = 3;
+  await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === submitted);
+  scene.stdin.end();
+  await scene.running;
+
+  const prompts = promptTexts(scene.agy.calls);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toContain("first");
+  expect(prompts[0]).toContain("splice login: done");
+  expect(prompts[1]).toContain("second");
+  expect(prompts[1]).not.toContain("splice login: done");
+  expect(prompts.join()).not.toContain("sk-ant-123");
+  expect(scene.runs.map((run) => run.payload.prompt)).toEqual(["first", "second", "sk-ant-123"]);
+  expect(assistantTexts(scene.harness.emitted)).toContain("Prompts with keys are not sent.");
 });
 
 test("a prompt typed into a running turn stays queued until the turn ends and its hook allows it, and never runs when blocked", async () => {

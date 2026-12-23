@@ -15,6 +15,7 @@ import { runCodexSession } from "./codex-session.service.ts";
 
 const CLOCK_MS = 1_700_000_000_000;
 const ERROR_CODE_BUSY = -32_000;
+const THIRD_ATTEMPT = 3;
 const EXISTING_TRANSCRIPT = [
   JSON.stringify({ type: "user", uuid: "t-1", message: { role: "user", content: "Prior prompt" } }),
   JSON.stringify({
@@ -188,12 +189,15 @@ test("a crash after accepting a combined turn never auto-replays the user's work
   expect(resultsOf(world)[1]?.is_error).toBe(false);
 });
 
-test("preserves history when the first start is refused", async () => {
+test("refused work keeps history for retry, but an accepted interrupted turn consumes it", async () => {
   const turns: string[] = [];
   const codex = codexServer((input, self) => {
     turns.push(input);
     if (turns.length === 1) {
       return { kind: "refused", code: ERROR_CODE_BUSY, message: "rate limited" };
+    }
+    if (turns.length === 2) {
+      return completeTurn(self, "handoff-interrupted", "interrupted");
     }
     return completeTurn(self, `turn-${turns.length}`);
   });
@@ -208,47 +212,20 @@ test("preserves history when the first start is refused", async () => {
   await waitUntil(() => resultsOf(world).length === 1);
   stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Second try" } });
   await waitUntil(() => resultsOf(world).length === 2);
-  stdin.end();
-  await running;
-
-  expect(resultsOf(world)[0]?.is_error).toBe(true);
   expect(resultsOf(world)[0]?.result).toBe("rate limited");
+  expect(resultsOf(world).map((line) => line.is_error)).toEqual([true, true]);
   expect(turns).toHaveLength(2);
-  expect(turns[0]).toContain("Prior prompt");
-  expect(turns[1]).toContain("Prior prompt");
-  expect(turns[0]).toContain("First try");
-  expect(turns[1]).toContain("Second try");
-  expect(resultsOf(world)[1]?.is_error).toBe(false);
-});
-
-test("an accepted interrupted turn leaves history in the thread", async () => {
-  const turns: string[] = [];
-  const codex = codexServer((input, self) => {
-    turns.push(input);
-    if (turns.length === 1) {
-      return completeTurn(self, "handoff-interrupted", "interrupted");
-    }
-    return completeTurn(self, `turn-${turns.length}`);
-  });
-  const world = createWorld({
-    argv: ["--resume=desktop-int"],
-    existingTranscript: EXISTING_TRANSCRIPT,
-    start: () => codex.connection,
-  });
-  const stdin = createLineStream();
-  const running = runCodexSession(world.deps, stdin.iterable);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Interrupted turn" } });
-  await waitUntil(() => resultsOf(world).length === 1);
-  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Next turn" } });
-  await waitUntil(() => resultsOf(world).length === 2);
+  stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "Next turn" } });
+  await waitUntil(() => resultsOf(world).length === THIRD_ATTEMPT);
   stdin.end();
   await running;
 
-  expect(resultsOf(world)[0]?.is_error).toBe(true);
-  expect(turns).toHaveLength(2);
+  expect(turns).toHaveLength(THIRD_ATTEMPT);
   expect(turns[0]).toContain("Prior prompt");
-  expect(turns[0]).toContain("Interrupted turn");
-  expect(turns[1]).not.toContain("Prior prompt");
-  expect(turns[1]).toContain("Next turn");
-  expect(resultsOf(world)[1]?.is_error).toBe(false);
+  expect(turns[0]).toContain("First try");
+  expect(turns[1]).toContain("Prior prompt");
+  expect(turns[1]).toContain("Second try");
+  expect(turns[2]).not.toContain("Prior prompt");
+  expect(turns[2]).toContain("Next turn");
+  expect(resultsOf(world)[2]?.is_error).toBe(false);
 });

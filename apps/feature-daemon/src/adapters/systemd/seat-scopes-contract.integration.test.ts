@@ -21,5 +21,5 @@ beforeAll(async () => {
 afterAll(scratch.removeAll);
 
 describe.skipIf(!canStartRealScopes())("real scopes", () => {
-  seatScopesContract("systemd's user scopes", () => realScopeWorld(failingTools));
+  seatScopesContract("systemd's user scopes", () => realScopeWorld(failingTools), "memory-and-tasks");
 });

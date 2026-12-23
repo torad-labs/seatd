@@ -1,32 +1,156 @@
 import { describe, expect, test } from "bun:test";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { defaults, hostFiles } from "./_provider-trust-filesystem.ts";
-import { rows } from "./_provider-trust-fixtures.ts";
 import { buildTrustedSearchPath } from "./provider-profiles.policy.ts";
 import { buildSeatSearchPath, judgeProvider } from "./provider-trust.policy.ts";
-import type { ProviderTrustContext, ProviderTrustSettings } from "./provider-trust.types.ts";
+import type { ProviderTrustContext, ProviderTrustSettings, ProviderVerdict } from "./provider-trust.types.ts";
 
-describe("provider trust policy", () => {
-  for (const row of rows) {
-    test(`${row.name}`, () => {
-      expect(judgeProvider(row.provider, { settings: row.settings, files: hostFiles })).toEqual(row.expected);
-    });
+test("profile shells must name installed files in trusted directories, including shell symlinks", () => {
+  const ctx = { settings: defaults, files: hostFiles };
+  for (const executable of ["/bin/bash", "/bin/sh"]) {
+    expect<unknown>(judgeProvider(executable, ctx)).toEqual({ kind: "trusted", executable, isShell: true });
   }
+  for (const name of [
+    "",
+    "python3",
+    "/tmp/evil/bash",
+    "/opt/homebrew/bin/zsh",
+    "/bin/fish",
+    "/opt/homebrew/bin/openclaw",
+  ]) {
+    expect(judgeProvider(name, ctx), name).toEqual({ kind: "notAllowlisted" });
+  }
+});
 
-  test("the seat's PATH lists the override, the daemon's folder, then the trusted directories", () => {
-    const settings = {
-      ...defaults,
-      providerBinDirOverride: "/srv/providers",
-      daemonExecutableDir: "/opt/seatd",
-    };
-    expect(buildTrustedSearchPath({ settings, files: hostFiles })).toBe(
-      "/srv/providers:/opt/seatd:/usr/bin:/bin:/usr/local/bin",
-    );
+test("an allowlist does not make a directory trusted, even for an absolute path", () => {
+  const inside = "/srv/providers/claude";
+  const outside = "/home/u/.local/bin/claude";
+  const settings = {
+    ...defaults,
+    providerBinDirOverride: "/srv/providers",
+    allowlist: [inside, outside, "aider"],
+  };
+  const ctx = { settings, files: hostFiles };
+  expect<unknown>(judgeProvider(inside, ctx)).toEqual({
+    kind: "trusted",
+    executable: inside,
+    isShell: false,
+  });
+  expect(judgeProvider(outside, ctx)).toEqual({ kind: "notResolvable" });
+  expect(judgeProvider("aider", ctx)).toEqual({ kind: "notResolvable" });
+});
+
+test("program links keep their spelling, but a login shell behind any link is refused", () => {
+  const local = "/opt/linked/openclaw";
+  const settings = {
+    ...defaults,
+    allowlist: ["quill", "Bash", "codex"],
+    localHarnessOverride: local,
+    providerBinDirOverride: "/srv/providers",
+  };
+  const ctx = { settings, files: hostFiles };
+  expect<unknown>(judgeProvider("codex", ctx)).toEqual({
+    kind: "trusted",
+    executable: "/srv/providers/codex",
+    isShell: false,
+  });
+  for (const name of ["quill", "Bash", local]) {
+    expect(judgeProvider(name, ctx), name).toEqual({ kind: "loginShell" });
+  }
+});
+
+test("lookup and PATH agree on the override, daemon directory and trusted system directories, in order", () => {
+  const daemon = { ...defaults, daemonExecutableDir: "/opt/seatd" };
+  const both = { ...daemon, providerBinDirOverride: "/srv/providers" };
+  const lookup = (config: ProviderTrustSettings): ProviderVerdict =>
+    judgeProvider("claude", { settings: config, files: hostFiles });
+  expect(buildTrustedSearchPath({ settings: both, files: hostFiles })).toBe(
+    "/srv/providers:/opt/seatd:/usr/bin:/bin:/usr/local/bin",
+  );
+  expect(lookup(both)).toMatchObject({
+    kind: "trusted",
+    executable: "/srv/providers/claude",
+    isShell: false,
+  });
+  expect(lookup(daemon)).toMatchObject({
+    kind: "trusted",
+    executable: "/opt/seatd/claude",
+    isShell: false,
+  });
+  expect(lookup(defaults)).toMatchObject({
+    kind: "trusted",
+    executable: "/usr/local/bin/claude",
+    isShell: false,
+  });
+  expect(judgeProvider("codex", { settings: daemon, files: hostFiles })).toMatchObject({
+    kind: "trusted",
+    executable: "/usr/bin/codex",
+    isShell: false,
+  });
+});
+
+describe("provider directory hardening", () => {
+  test("noncanonical overrides cannot enter PATH even when the filesystem resolves them", () => {
+    const files = { ...hostFiles, isDirectory: (): boolean => true };
+    const pathWith = (providerBinDirOverride: string): string =>
+      buildTrustedSearchPath({ settings: { ...defaults, providerBinDirOverride }, files });
+    const system = "/usr/bin:/bin:/usr/local/bin";
+    expect(pathWith("/srv/providers")).toBe(`/srv/providers:${system}`);
+    expect(pathWith("srv/providers")).toBe(system);
+    expect(pathWith("/srv/./providers")).toBe(system);
+    expect(pathWith("/srv/providers/")).toBe(system);
+    expect(pathWith("/srv/providers:/tmp")).toBe(system);
   });
 
-  test("the seat's PATH drops a rejected override", () => {
-    const settings = { ...defaults, providerBinDirOverride: "/home/u/.local/bin" };
-    expect(buildTrustedSearchPath({ settings, files: hostFiles })).toBe("/usr/bin:/bin:/usr/local/bin");
+  test("writable package trees and missing directories are neither searched nor passed to seats", () => {
+    const rejected = {
+      ...defaults,
+      providerBinDirOverride: "/home/u/.local/bin",
+      daemonExecutableDir: "/home/u/.bun/bin",
+    };
+    const ctx = { settings: rejected, files: hostFiles };
+    expect(buildTrustedSearchPath(ctx)).toBe("/usr/bin:/bin:/usr/local/bin");
+    expect(judgeProvider("claude", ctx)).toMatchObject({
+      kind: "trusted",
+      executable: "/usr/local/bin/claude",
+      isShell: false,
+    });
+    expect(
+      buildTrustedSearchPath({
+        settings: { ...defaults, providerBinDirOverride: "/srv/missing" },
+        files: hostFiles,
+      }),
+    ).toBe("/usr/bin:/bin:/usr/local/bin");
+  });
+});
+
+describe("profile-restricted launches", () => {
+  test("only the currently configured local harness basename is trusted in a system directory", () => {
+    const judge = (provider: string, localHarnessBasename: string | undefined): ProviderVerdict =>
+      judgeProvider(provider, { settings: { ...defaults, localHarnessBasename }, files: hostFiles });
+    const local = "/usr/bin/openclaw";
+    const other = "/usr/bin/python3";
+    expect(judge(local, defaults.localHarnessBasename)).toMatchObject({
+      kind: "trusted",
+      executable: local,
+      isShell: false,
+    });
+    expect(judge(other, defaults.localHarnessBasename)).toEqual({ kind: "notAllowlisted" });
+    expect(judge(other, "python3")).toMatchObject({ kind: "trusted", executable: other, isShell: false });
+    expect(judge(local, undefined)).toEqual({ kind: "notAllowlisted" });
+  });
+
+  test("a local harness outside the trusted directory needs the exact trimmed override", () => {
+    const local = "/opt/harness/openclaw";
+    const configured = { ...defaults, localHarnessOverride: `  ${local}  ` };
+    expect(judgeProvider(local, { settings: defaults, files: hostFiles })).toEqual({
+      kind: "notAllowlisted",
+    });
+    expect(judgeProvider(local, { settings: configured, files: hostFiles })).toMatchObject({
+      kind: "trusted",
+      executable: local,
+      isShell: false,
+    });
   });
 
   test("SEATD_EXEC_POLICY=profiles ignores caller PATH and uses trusted directories unless SEATD_SEAT_PATH overrides it", () => {

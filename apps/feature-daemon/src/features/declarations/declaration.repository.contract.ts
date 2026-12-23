@@ -47,68 +47,66 @@ function declarationFor(
 type CreateRepository = () => DeclarationRepository;
 
 function defineStoredRowTests(create: CreateRepository): void {
-  test("an empty repository has no rows", () => {
+  test("replacing a declaration updates every field in place and clears stale launch settings", () => {
     const repository = create();
-    expect(repository.list()).toEqual([]);
-    expect(repository.get(seatNamed("builder-a"))).toBeUndefined();
-    expect(repository.has(seatNamed("builder-a"))).toBe(false);
-  });
+    const group = parseSeatGroup("space-sessions");
+    const work = parseWorkLabel("feature/staged-checks");
+    if (!(group.ok && work.ok)) {
+      throw new Error("invalid placement in the declaration contract");
+    }
+    const initial = declarationFor("builder-b");
+    const neighbor = declarationFor("builder-a");
+    const configured = declarationFor("builder-b", {
+      provider: "local",
+      workDir: "/home/m/local-work",
+      model: "model-x",
+      effort: "low",
+      extraArgs: ["--flag", "two words", "--flag", "line\nbreak"],
+      harnessSessionId: "sess-1",
+      endpoint: "unix:/run/model.sock",
+      group: group.value,
+      work: work.value,
+      env: Object.fromEntries([
+        ["PATH", "/home/u/.local/bin:/usr/bin"],
+        ["CLAUDE_CONFIG_DIR", "/home/u/.claude-head"],
+        ["PYTHONPATH", "/work/lib"],
+      ]),
+      updatedAt: 2000,
+    });
+    repository.put(initial);
+    repository.put(neighbor);
+    expect(repository.list().map(whole)).toEqual([initial, neighbor]);
+    repository.put(configured);
+    expect(whole(repository.get(initial.seat))).toEqual(configured);
+    expect(repository.list().map(whole)).toEqual([configured, neighbor]);
 
-  test("a put declaration is found by its seat", () => {
-    const repository = create();
-    const declaration = declarationFor("builder-a");
-    repository.put(declaration);
-    expect(whole(repository.get(seatNamed("builder-a")))).toEqual(declaration);
-    expect(repository.has(seatNamed("builder-a"))).toBe(true);
-    expect(repository.list().map(whole)).toEqual([declaration]);
-  });
-
-  test("putting the same seat again replaces the row and keeps order", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-a", { provider: "claude", workDir: "/a" }));
-    repository.put(declarationFor("builder-b", { provider: "codex", workDir: "/b" }));
-    repository.put(
-      declarationFor("builder-a", {
-        provider: "codex",
-        workDir: "/c",
-        model: "model-x",
-        effort: "low",
-        extraArgs: ["--flag"],
-        harnessSessionId: "sess-1",
-        declaredAt: 1000,
-        updatedAt: 2000,
-      }),
-    );
-    expect(repository.list()).toHaveLength(2);
-    expect(repository.list().map((row) => whole(row)?.seat)).toEqual([
-      seatNamed("builder-a"),
-      seatNamed("builder-b"),
-    ]);
-    expect(whole(repository.get(seatNamed("builder-a")))).toEqual(
-      declarationFor("builder-a", {
-        provider: "codex",
-        workDir: "/c",
-        model: "model-x",
-        effort: "low",
-        extraArgs: ["--flag"],
-        harnessSessionId: "sess-1",
-        declaredAt: 1000,
-        updatedAt: 2000,
-      }),
-    );
+    const cleared = { ...initial, env: {}, updatedAt: 3000 };
+    repository.put(cleared);
+    expect(whole(repository.get(initial.seat))).toEqual(cleared);
+    expect(repository.list().map(whole)).toEqual([cleared, neighbor]);
   });
 }
 
-function defineInsertIfAbsentTests(create: CreateRepository): void {
-  test("a second create-only insert leaves the first row unchanged", () => {
+function defineInsertTests(create: CreateRepository): void {
+  test("create-only insertion and removal keep all three lookup views in sync", () => {
     const repository = create();
-    const first = declarationFor("builder-a", { provider: "claude", workDir: "/first" });
-    const second = declarationFor("builder-a", { provider: "codex", workDir: "/second" });
-
-    const inserted = [first, second].map((declaration) => repository.insertIfAbsent(declaration));
-
-    expect(inserted.filter(Boolean)).toHaveLength(1);
-    expect(whole(repository.get(seatNamed("builder-a")))).toEqual(first);
+    const declaration = declarationFor("builder-a");
+    const { seat } = declaration;
+    expect(repository.list()).toEqual([]);
+    expect(repository.get(seat)).toBeUndefined();
+    expect(repository.has(seat)).toBe(false);
+    expect(repository.insertIfAbsent(declaration)).toBe(true);
+    expect(repository.insertIfAbsent({ ...declaration, provider: "other" })).toBe(false);
+    expect(repository.has(seat)).toBe(true);
+    expect(whole(repository.get(seat))).toEqual(declaration);
+    expect(repository.list().map(whole)).toEqual([declaration]);
+    expect(repository.remove(seatNamed("builder-z"))).toBe(false);
+    expect(repository.remove(seat)).toBe(true);
+    expect(repository.remove(seat)).toBe(false);
+    expect(repository.get(seat)).toBeUndefined();
+    expect(repository.has(seat)).toBe(false);
+    expect(repository.list()).toEqual([]);
+    expect(repository.insertIfAbsent(declaration)).toBe(true);
   });
 }
 
@@ -137,59 +135,6 @@ function defineMoveTests(create: CreateRepository): void {
   });
 }
 
-function defineOptionalFieldTests(create: CreateRepository): void {
-  test("launch environment overrides survive storage and replacing them can clear the map", () => {
-    const repository = create();
-    const env = Object.fromEntries([
-      ["PATH", "/home/u/.local/bin:/usr/bin"],
-      ["CLAUDE_CONFIG_DIR", "/home/u/.claude-head"],
-      ["PYTHONPATH", "/work/lib"],
-    ]);
-    repository.put(declarationFor("builder-a", { env }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.env).toEqual(env);
-    repository.put(declarationFor("builder-a", { env: {} }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.env).toEqual({});
-  });
-
-  test("extraArgs are stored verbatim as an array of strings", () => {
-    const repository = create();
-    const declaration = declarationFor("builder-a", { extraArgs: ["--foo", "bar"] });
-    repository.put(declaration);
-    expect(whole(repository.get(seatNamed("builder-a")))?.extraArgs).toEqual(["--foo", "bar"]);
-  });
-
-  test("model absent stays absent and present is kept", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-a", { model: undefined }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.model).toBeUndefined();
-    repository.put(declarationFor("builder-a", { model: "m-1" }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.model).toBe("m-1");
-  });
-
-  test("harnessSessionId absent stays absent and present is kept", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-a", { harnessSessionId: undefined }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.harnessSessionId).toBeUndefined();
-    repository.put(declarationFor("builder-a", { harnessSessionId: "h-1" }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.harnessSessionId).toBe("h-1");
-  });
-
-  test("endpoint absent stays absent and present is kept", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-a", { provider: "local", endpoint: undefined }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.endpoint).toBeUndefined();
-    repository.put(declarationFor("builder-a", { provider: "local", endpoint: "unix:/run/model.sock" }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.endpoint).toBe("unix:/run/model.sock");
-  });
-
-  test("effort defaults to high when not supplied", () => {
-    const repository = create();
-    const declaration = declarationFor("builder-a", { effort: "high" });
-    repository.put(declaration);
-    expect(whole(repository.get(seatNamed("builder-a")))?.effort).toBe("high");
-  });
-}
-
 /** A token is 32 random bytes as hex. */
 const TOKEN_HEX_LENGTH = 64;
 const CALLER_TOKEN = "c".repeat(TOKEN_HEX_LENGTH);
@@ -209,92 +154,22 @@ const ORDINARY = Object.fromEntries([
   ["TORAD_RUN", "1"],
 ]);
 
-function defineAuthorityTests(create: CreateRepository): void {
-  test("a row is stored without seatd's authority, whatever its writer copied into it, and keeps every other variable", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-a", { env: { ...AUTHORITY, ...ORDINARY } }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.env).toEqual(ORDINARY);
-  });
-
-  test("a create-only insert stores what a put stores", () => {
-    const repository = create();
-    repository.insertIfAbsent(declarationFor("builder-a", { env: { ...AUTHORITY, ...ORDINARY } }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.env).toEqual(ORDINARY);
-  });
-}
-
-function defineGroupTests(create: CreateRepository): void {
-  test("a seat's group survives storage, and a row put without one reads none", () => {
-    const repository = create();
-    const group = parseSeatGroup("space-sessions");
-    if (!group.ok) {
-      throw new Error("the contract's group is refused");
-    }
-    repository.put(declarationFor("builder-a", { group: group.value }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.group).toBe(group.value);
-    repository.put(declarationFor("builder-a", { group: undefined }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.group).toBeUndefined();
-  });
-
-  test("a seat's work label survives storage, and a row put without one reads none", () => {
-    const repository = create();
-    const work = parseWorkLabel("feature/staged-checks");
-    if (!work.ok) {
-      throw new Error("the contract's work label is refused");
-    }
-    repository.put(declarationFor("builder-a", { work: work.value }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.work).toBe(work.value);
-    repository.put(declarationFor("builder-a", { work: undefined }));
-    expect(whole(repository.get(seatNamed("builder-a")))?.work).toBeUndefined();
-  });
-}
-
-function defineRemoveAndOrderTests(create: CreateRepository): void {
-  test("a removed declaration is gone and removing unknown returns false", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-a"));
-    expect(repository.remove(seatNamed("builder-a"))).toBe(true);
-    expect(repository.remove(seatNamed("builder-a"))).toBe(false);
-    expect(repository.remove(seatNamed("builder-z"))).toBe(false);
-    expect(repository.get(seatNamed("builder-a"))).toBeUndefined();
-    expect(repository.list()).toEqual([]);
-    expect(repository.has(seatNamed("builder-a"))).toBe(false);
-  });
-
-  test("list returns rows in insertion order", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-b"));
-    repository.put(declarationFor("builder-a"));
-    repository.put(declarationFor("builder-c"));
-    expect(repository.list().map((row) => whole(row)?.seat)).toEqual([
-      seatNamed("builder-b"),
-      seatNamed("builder-a"),
-      seatNamed("builder-c"),
-    ]);
-  });
-
-  test("a declaration with workDir and provider is stored as given", () => {
-    const repository = create();
-    const declaration = declarationFor("builder-a", {
-      provider: "local",
-      workDir: "/home/m/local-work",
-      harnessSessionId: "harness-1",
-      endpoint: "http://127.0.0.1:8080/v1",
-    });
-    repository.put(declaration);
-    expect(whole(repository.get(seatNamed("builder-a")))).toEqual(declaration);
-  });
-}
-
 /** The behavior every `DeclarationRepository` adapter must show. */
 export function runDeclarationRepositoryContract(name: string, create: CreateRepository): void {
   describe(`${name} satisfies the declaration repository contract`, () => {
     defineStoredRowTests(create);
-    defineInsertIfAbsentTests(create);
+    defineInsertTests(create);
     defineMoveTests(create);
-    defineOptionalFieldTests(create);
-    defineGroupTests(create);
-    defineAuthorityTests(create);
-    defineRemoveAndOrderTests(create);
+    test("put and create-only strip the same authority from both direct and listed declarations", () => {
+      const repository = create();
+      const env = { ...AUTHORITY, ...ORDINARY };
+      const put = declarationFor("put", { env });
+      const inserted = declarationFor("inserted", { env });
+      repository.put(put);
+      expect(repository.insertIfAbsent(inserted)).toBe(true);
+      expect(whole(repository.get(put.seat))?.env).toEqual(ORDINARY);
+      expect(whole(repository.get(inserted.seat))?.env).toEqual(ORDINARY);
+      expect(repository.list().map((row) => whole(row)?.env)).toEqual([ORDINARY, ORDINARY]);
+    });
   });
 }

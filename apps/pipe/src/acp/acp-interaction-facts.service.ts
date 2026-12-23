@@ -1,10 +1,4 @@
-import type {
-  FactHead,
-  InputStatus,
-  InteractionEvidence,
-  InteractionFact,
-  PromptOutcome,
-} from "./acp-interaction.types.ts";
+import type { FactHead, InputFact, InteractionFact, PromptOutcome } from "./acp-interaction.types.ts";
 import type { BoundGeneration, TraceState } from "./acp-interaction-state.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 
@@ -22,12 +16,8 @@ function emit(
 function emitInput(
   state: TraceState,
   input: string,
-  fields: {
-    readonly status: InputStatus;
-    readonly generation: number | undefined;
-    readonly turn: string | undefined;
-    readonly evidence?: InteractionEvidence | undefined;
-    readonly reason?: string | undefined;
+  fields: Pick<InputFact, "status" | "generation" | "turn" | "failedAttempt" | "hookReply" | "reason"> & {
+    readonly evidence?: InputFact["evidence"];
   },
 ): void {
   emit(
@@ -41,6 +31,8 @@ function emitInput(
       turn: fields.turn,
       evidence: fields.evidence,
       ...(fields.reason !== undefined && { reason: fields.reason }),
+      ...(fields.hookReply !== undefined && { hookReply: fields.hookReply }),
+      ...(fields.failedAttempt !== undefined && { failedAttempt: fields.failedAttempt }),
     }),
   );
 }

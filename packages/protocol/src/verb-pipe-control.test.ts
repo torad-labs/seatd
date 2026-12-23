@@ -23,18 +23,17 @@ describe("pipeControl verb spec", () => {
 });
 
 describe("pipeControl arguments", () => {
-  test("round-trips setModel with trimmed model name", () => {
-    const args: PipeControlArguments = {
-      seat: "local_11111111-2222-4333-8444-555555555555",
-      action: { kind: "setModel", model: "claude-antigravity--gem-4-carbon" },
-    };
-    expect(parsePipeControl(pipeControlArgumentsOf(args))).toEqual({ ok: true, value: args });
-    expect(
-      parsePipeControl({ seat: "eli", action: { kind: "setModel", model: "  claude-opus-4-6  " } }),
-    ).toEqual({
-      ok: true,
-      value: { seat: "eli", action: { kind: "setModel", model: "claude-opus-4-6" } },
+  test("a model name is trimmed once and sent back in canonical form", () => {
+    const parsed = parsePipeControl({
+      seat: "eli",
+      action: { kind: "setModel", model: "  claude-opus-4-6  " },
     });
+    if (!parsed.ok) {
+      throw new Error(parsed.error.reason);
+    }
+    const expected = { seat: "eli", action: { kind: "setModel", model: "claude-opus-4-6" } } as const;
+    expect(parsed.value).toEqual(expected);
+    expect(pipeControlArgumentsOf(parsed.value)).toEqual(expected);
   });
 
   test("refuses empty or control-character models", () => {
@@ -63,28 +62,29 @@ describe("pipeControl arguments", () => {
     expect(parsePipeControl(pipeControlArgumentsOf(deny))).toEqual({ ok: true, value: deny });
   });
 
-  test("refuses answerQuestion without deny or non-empty answers, or combining both", () => {
-    expect(parsePipeControl({ seat: "eli", action: { kind: "answerQuestion" } }).ok).toBe(false);
-    expect(parsePipeControl({ seat: "eli", action: { kind: "answerQuestion", answers: {} } }).ok).toBe(false);
-    expect(
-      parsePipeControl({
-        seat: "eli",
-        action: { kind: "answerQuestion", deny: true, answers: { question: "A" } },
-      }).ok,
-    ).toBe(false);
-    expect(parsePipeControl({ seat: "eli", action: { kind: "unknown" } }).ok).toBe(false);
-  });
-
-  test("refuses fields the answer would silently drop: a denial's annotations, an allow's message, null", () => {
-    const refusedActions = [
-      { kind: "answerQuestion", deny: true, annotations: { question: { notes: "n" } } },
-      { kind: "answerQuestion", answers: { question: "A" }, message: "why" },
-      { kind: "answerQuestion", answers: { question: "A" }, annotations: null },
-      { kind: "answerQuestion", deny: true, answers: null },
+  test("an answer cannot drop contradictory or mistyped fields to look like an allow or denial", () => {
+    const question = { kind: "answerQuestion" };
+    const allow = { ...question, answers: { question: "A" } };
+    const deny = { ...question, deny: true };
+    const refused = [
+      question,
+      { ...question, answers: {} },
+      { ...allow, deny: true },
+      { ...deny, annotations: { question: { notes: "n" } } },
+      { ...allow, message: "why" },
+      { ...allow, annotations: null },
+      { ...deny, answers: null },
     ];
-    for (const action of refusedActions) {
-      expect(parsePipeControl({ seat: "eli", action }).ok).toBe(false);
+    for (const action of refused) {
+      expect(parsePipeControl({ seat: "eli", action }), JSON.stringify(action)).toMatchObject({
+        ok: false,
+        error: { code: "MALFORMED", reason: expect.stringContaining("answerQuestion") },
+      });
     }
+    expect(parsePipeControl({ seat: "eli", action: { kind: "unknown" } })).toMatchObject({
+      ok: false,
+      error: { reason: "pipeControl action.kind must be setModel or answerQuestion" },
+    });
   });
 });
 

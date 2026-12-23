@@ -18,52 +18,33 @@ import { SafeRenderParser } from "./safe-render.policy.ts";
 const REPEATS_PAST_THE_CAP = 8;
 
 describe("an oversized control string", () => {
-  test("is dropped to its terminator, so none of its tail prints", () => {
+  test("discard survives nested openers and chunk breaks until termination or a reset", () => {
     const payload = "c2VjcmV0".repeat(REPEATS_PAST_THE_CAP);
-    const osc = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
-    expect(osc.render(`before${OSC}52;c;${payload}${BEL}after`)).toBe("beforeafter");
-
-    const sixel = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
-    expect(sixel.render(`before${ESC}Pq${"#0;2;0;0;0".repeat(REPEATS_PAST_THE_CAP)}${ST}after`)).toBe(
-      "beforeafter",
-    );
-
-    const apc = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
-    expect(apc.render(`before\u009f${payload}\u009cafter`)).toBe("beforeafter");
-  });
-
-  test("stays dropped across chunks until its terminator arrives", () => {
     const parser = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
-    expect(renderInPieces(parser, [`${OSC}52;c;`, "c2VjcmV0", "c2VjcmV0", "c2VjcmV0"])).toBe("");
-    expect(parser.render(`${BEL}after`)).toBe("after");
-  });
+    const osc = `${OSC}0;${payload}${OSC}52;c;${payload}${BEL}`;
+    const sixel = `${ESC}Pq${"#0;2;0;0;0".repeat(REPEATS_PAST_THE_CAP)}${ST}`;
+    const apc = `\u009f${payload}\u009c`;
+    const acrossCap = `${OSC}123456${ST}`;
+    const stream = `before${osc}middle${sixel}next${apc}end${acrossCap}after`;
+    expect(parser.render(stream)).toBe("beforemiddlenextendafter");
+    expect(renderInPieces(parser, [...stream])).toBe("beforemiddlenextendafter");
 
-  test("still ends at a terminator split across the cap", () => {
-    const parser = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
-    // The escape is the unit that passes the cap, and the backslash that completes the ST follows it.
-    expect(parser.render(`${OSC}123456${ESC}`)).toBe("");
-    expect(parser.render("\\after")).toBe("after");
-  });
-
-  test("is dropped whole when it holds another sequence's opener", () => {
-    const parser = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
-    expect(parser.render(`${OSC}0;title-longer-than-the-cap${ESC}]52;c;c2VjcmV0${BEL}after`)).toBe("after");
-  });
-
-  test("stops being dropped at a reset when it never terminates", () => {
-    const parser = new SafeRenderParser({ isSafe: true, maxControlLength: SMALL_CAP });
     expect(parser.render(`${OSC}52;c;c2VjcmV0c2VjcmV0`)).toBe("");
     expect(parser.render("still inside")).toBe("");
     parser.reset();
-    expect(parser.render("after")).toBe("after");
+    const title = `${OSC}0;x${BEL}`;
+    expect(parser.render(`${title}after`)).toBe(`${title}after`);
   });
 });
 
 describe("an oversized CSI", () => {
   test("is dropped to its final byte, so its digits and final byte do not print", () => {
-    const parser = new SafeRenderParser({ isSafe: true, maxCsiLength: SMALL_CAP });
+    const { parser, reports } = reportingParser({ maxControlLength: SMALL_CAP, maxCsiLength: SMALL_CAP });
+    expect(parser.render(`${OSC}52;c;c2VjcmV0c2VjcmV0`)).toBe("");
+    expect(reports.map((report) => report.family)).toEqual(["OSC"]);
     const long = `${CSI}${"1;".repeat(CSI_REPEATS_PAST_THE_CAP)}m`;
-    expect(parser.render(`before${long}after`)).toBe("beforeafter");
+    expect(parser.render(`${BEL}before${long}after`)).toBe("beforeafter");
+    expect(reports.map((report) => report.family)).toEqual(["OSC", "CSI"]);
     expect(renderInPieces(parser, [`${CSI}1;1;1;`, "1;1;1;1;1;", "1;1m", "after"])).toBe("after");
     expect(parser.render(`${CSI}0mdone`)).toBe(`${CSI}0mdone`);
   });
@@ -76,15 +57,6 @@ describe("an oversized CSI", () => {
   });
 });
 
-describe("the report of an oversized sequence", () => {
-  test("comes once, when it passes its cap, and not again at its end", () => {
-    const { parser, reports } = reportingParser({ maxControlLength: SMALL_CAP, maxCsiLength: SMALL_CAP });
-    parser.render(`${OSC}52;c;c2VjcmV0c2VjcmV0${BEL}${CSI}${"1".repeat(CSI_REPEATS_PAST_THE_CAP)}m`);
-    expect(reports.map((report) => report.family)).toEqual(["OSC", "CSI"]);
-  });
-});
-
-/** What a report that renders again sees: the outer render's output, and what each nested render returned. */
 function reentrantRender(input: string): { readonly outer: string; readonly nested: string[] } {
   const nested: string[] = [];
   const parser: SafeRenderParser = new SafeRenderParser({

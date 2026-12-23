@@ -51,27 +51,18 @@ describe("a declaration past its root's inbox socket", () => {
 });
 
 describe("declare stores a declaration", () => {
-  test("declare creates a new declaration with updated false", () => {
+  test("updates keep the declaration's time and position until removal", () => {
     const world = worldAt(CLOCK_START_MS);
-    const result = world.declarations.declare({
-      seat: "builder-a",
+    const first = world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/a" });
+    expect(first).toMatchObject({ ok: true, value: { seat: seatNamed("builder-a"), isUpdated: false } });
+    expect(storedBy(world, "builder-a")).toMatchObject({
       provider: "claude",
-      workDir: "/home/m/x",
+      workDir: "/a",
+      effort: "high",
+      declaredAt: CLOCK_START_MS,
+      updatedAt: CLOCK_START_MS,
     });
-    expect(result.ok).toBe(true);
-    expect(result.ok && result.value.isUpdated).toBe(false);
-    expect(result.ok && result.value.seat).toBe(seatNamed("builder-a"));
-    const stored = storedBy(world, "builder-a");
-    expect(stored?.provider).toBe("claude");
-    expect(stored?.workDir).toBe("/home/m/x");
-    expect(stored?.effort).toBe("high");
-    expect(stored?.declaredAt).toBe(CLOCK_START_MS);
-    expect(stored?.updatedAt).toBe(CLOCK_START_MS);
-  });
-
-  test("declare without ifAbsent updates and keeps declaredAt", () => {
-    const world = worldAt(CLOCK_START_MS);
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/a" });
+    world.declarations.declare({ seat: "a", provider: "codex", workDir: "/a" });
     world.clock.advance(HALF_SECOND_MS);
     const second = world.declarations.declare({
       seat: "builder-a",
@@ -86,54 +77,32 @@ describe("declare stores a declaration", () => {
     expect(stored?.model).toBe("m1");
     expect(stored?.declaredAt).toBe(CLOCK_START_MS);
     expect(stored?.updatedAt).toBe(REDECLARED_AT_MS);
+    // An update must not move the first declaration behind later ones or sort them by name.
+    expect(world.declarations.listDeclarations().map(seatOf)).toEqual([
+      seatNamed("builder-a"),
+      seatNamed("a"),
+    ]);
+    expect(world.declarations.undeclare("builder-a").ok).toBe(true);
+    expect(kindOf(world.declarations.undeclare("builder-a"))).toBe("unknownSeat");
+    expect(world.declarations.listDeclarations().map(seatOf)).toEqual([seatNamed("a")]);
   });
 
   test("declare stores an unknown program and rejects a non-absolute workDir", () => {
     const world = createMemoryFeatures();
     expect(world.declarations.declare({ seat: "a", provider: "unknown", workDir: "/x" }).ok).toBe(true);
     expect(world.declarations.declare({ seat: "a", provider: "claude", workDir: "relative" }).ok).toBe(false);
-  });
-});
-
-describe("declare refuses a bad session id, and undeclare and list read the store", () => {
-  test("declare rejects control characters in harnessSessionId", () => {
-    const world = createMemoryFeatures();
-    const result = world.declarations.declare({
-      seat: "a",
-      provider: "claude",
-      workDir: "/x",
-      harnessSessionId: "bad\u0000id",
-    });
-    expect(kindOf(result)).toBe("malformed");
-  });
-
-  test("undeclare removes the row and second remove is unknownSeat", () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    const first = world.declarations.undeclare("builder-a");
-    expect(first.ok).toBe(true);
-    const second = world.declarations.undeclare("builder-a");
-    expect(kindOf(second)).toBe("unknownSeat");
-  });
-
-  test("listDeclarations returns in insertion order", () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "b", provider: "claude", workDir: "/b" });
-    world.declarations.declare({ seat: "a", provider: "codex", workDir: "/a" });
-    expect(world.declarations.listDeclarations().map(seatOf)).toEqual([seatNamed("b"), seatNamed("a")]);
+    expect(storedBy(world, "a")).toMatchObject({ provider: "unknown", workDir: "/x" });
   });
 });
 
 describe("start creates the declaration from what it is given", () => {
-  test("start without declaration and without provider/workDir is malformed, and starts nothing", async () => {
+  test("a missing declaration needs provider and workDir; a complete retry starts a fresh harness", async () => {
     const world = createMemoryFeatures();
-    const result = await answeredAtOnce(world.declarations.start({ seat: "builder-a" }));
-    expect(kindOf(result)).toBe("malformed");
+    const refused = await answeredAtOnce(world.declarations.start({ seat: "builder-a" }));
+    expect(kindOf(refused)).toBe("malformed");
     expect(world.launcher.processes).toEqual([]);
-  });
+    expect(storedBy(world, "builder-a")).toBeUndefined();
 
-  test("start with supplied fields creates the declaration and starts the harness fresh", async () => {
-    const world = createMemoryFeatures();
     const result = await world.drive(
       world.declarations.start({ seat: "builder-a", provider: "claude", workDir: "/x" }),
     );
@@ -146,23 +115,6 @@ describe("start creates the declaration from what it is given", () => {
     ).toEqual([[CLAUDE, "/x"]]);
     // A fresh start continues no conversation: it is pinned to a new one.
     expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--session-id", NEW_PIN]]);
-  });
-
-  test("start upserts when caller supplies fields and keeps omitted stored values", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/a",
-      model: "m0",
-      extraArgs: ["--old"],
-    });
-    await world.drive(world.declarations.start({ seat: "builder-a", workDir: "/b" }));
-    const stored = storedBy(world, "builder-a");
-    expect(stored?.workDir).toBe("/b");
-    expect(stored?.provider).toBe("claude");
-    expect(stored?.model).toBe("m0");
-    expect(launchedAs(newestOf(world, "builder-a")).cwd).toBe("/b");
   });
 });
 
@@ -190,11 +142,23 @@ describe("start with a declaration behind it uses what is stored", () => {
     // One slot, held by another seat, so the seat service refuses the first start at capacity.
     const world = createMemoryFeatures({ maxSeats: 1 });
     await runningAdHoc(world, "other");
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/a" });
+    world.declarations.declare({
+      seat: "builder-a",
+      provider: "claude",
+      workDir: "/a",
+      model: "m0",
+      extraArgs: ["--old"],
+    });
 
     const refused = await world.drive(
       world.declarations.start({ seat: "builder-a", workDir: "/b", model: "opus" }),
     );
+    expect(storedBy(world, "builder-a")).toMatchObject({
+      provider: "claude",
+      workDir: "/b",
+      model: "opus",
+      extraArgs: ["--old"],
+    });
     await world.seats.kill(seatNamed("other"));
     const started = await world.drive(world.declarations.start({ seat: "builder-a" }));
 

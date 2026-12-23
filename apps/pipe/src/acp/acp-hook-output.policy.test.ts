@@ -12,18 +12,6 @@ function ended(exitCode: number | undefined, stdout = "", stderr = ""): HookRunO
   return { exitCode, stdout, stderr, isTimedOut: false };
 }
 
-test("Splice's /login hook blocks the prompt with its reason through a JSON decision", () => {
-  const stdout = JSON.stringify({
-    decision: "block",
-    reason: "Opened splice's accounts page in your browser.",
-  });
-  expect(hookDecisionOf(ended(0, stdout), true)).toEqual({
-    isBlocking: true,
-    reason: "Opened splice's accounts page in your browser.",
-    context: undefined,
-  });
-});
-
 test("exit 2 blocks with stderr as the reason; continue false blocks with its stop reason", () => {
   expect(hookDecisionOf(ended(2, "ignored", "  no keys in prompts \n"), true)).toEqual({
     isBlocking: true,

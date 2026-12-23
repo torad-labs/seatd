@@ -22,42 +22,25 @@ function refusedReplyOf(prepared: PreparedDesktopCall): JsonRecord {
 }
 
 test("strips scope on step-only update_plan calls while keeping scope when items are present", () => {
-  const stepOnly = prepareDesktopToolCall("ccd_turn", {
+  const plan = (args: JsonRecord): JsonRecord => ({
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: "update_plan", arguments: { scope: "continuation", advance: true } },
+    params: { name: "update_plan", arguments: args },
   });
-  expect(stepOnly).toEqual({
+  const step = { scope: "continuation", advance: true };
+  const planSteps = [{ content: "Build", status: "in_progress" }];
+  expect(prepareDesktopToolCall("ccd_turn", plan(step))).toEqual({
     kind: "call",
-    message: {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "update_plan", arguments: { advance: true } },
-    },
+    message: plan({ advance: true }),
   });
-
-  const withItems = prepareDesktopToolCall("ccd_turn", {
-    jsonrpc: "2.0",
-    id: 2,
-    method: "tools/call",
-    params: {
-      name: "update_plan",
-      arguments: { scope: "first_task", items: [{ content: "Build", status: "in_progress" }] },
-    },
-  });
-  expect(withItems).toEqual({
+  expect(prepareDesktopToolCall("ccd_turn", plan({ ...step, items: planSteps }))).toEqual({
     kind: "call",
-    message: {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: {
-        name: "update_plan",
-        arguments: { scope: "first_task", items: [{ content: "Build", status: "in_progress" }] },
-      },
-    },
+    message: plan({ scope: "continuation", advance: true, items: planSteps }),
+  });
+  expect(prepareDesktopToolCall("ccd_turn", plan({ scope: "first_task", items: planSteps }))).toEqual({
+    kind: "call",
+    message: plan({ scope: "first_task", items: planSteps }),
   });
 });
 

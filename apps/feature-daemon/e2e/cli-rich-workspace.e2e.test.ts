@@ -100,20 +100,22 @@ describe("workspace list", () => {
       "  code  2 panes",
       "  logs  1 pane",
     ]);
+    const termed = await world.pty(["workspace", "list"]);
+    expect(hasSgr(termed.raw)).toBe(true);
+    expect(stripEscapes(termed.out)).toBe(run.out);
   });
 });
 
 describe("workspace show draws each window as boxes", () => {
-  test("the panes share their borders and the split's id sits where its divider meets the top", async () => {
-    const lines = boxLines((await world.pipe(["workspace", "show", "main"])).out);
+  test("the default 80-cell diagram aligns pane ids, seats and activities under the split", async () => {
+    const run = await world.pipe(["workspace", "show", "main"]);
+    expect(hasEscape(run.out)).toBe(false);
+    const lines = boxLines(run.out);
+    expect(new Set(lines.map((line) => Bun.stringWidth(line)))).toEqual(new Set([WIDTH.fallback]));
     expect(SPLIT_ON_TOP.exec(lines[0] ?? "")?.groups?.id).toBe(ids.split.slice(0, SHORT_ID));
     expect(lines.at(-1)).toMatch(BOTTOM_EDGE);
     const bottoms = lines.filter((line) => line.startsWith("└"));
     expect(bottoms[0]).toContain("┴");
-  });
-
-  test("each pane's box shows its pane id, its seat and that seat's activity", async () => {
-    const lines = boxLines((await world.pipe(["workspace", "show", "main"])).out);
     const cells = (row: number): string[] =>
       (lines[row] ?? "")
         .split("│")
@@ -124,30 +126,25 @@ describe("workspace show draws each window as boxes", () => {
     expect(cells(PANE_ROW.activity)).toEqual(["working", "working"]);
   });
 
-  test("the diagram fills COLUMNS in a pipe, 80 without it, and the terminal's width on one", async () => {
-    const columns = await world.pipe(["workspace", "show", "main"], {
-      env: envOf(`COLUMNS=${WIDTH.columns}`),
-    });
+  test("the diagram fills COLUMNS or the terminal width, then gives full ids and layouts", async () => {
+    const args = ["workspace", "show", "main"];
+    const columns = await world.pipe(args, { env: envOf(`COLUMNS=${WIDTH.columns}`) });
     expect(new Set(boxLines(columns.out).map((line) => Bun.stringWidth(line)))).toEqual(
       new Set([WIDTH.columns]),
     );
-    const fallback = await world.pipe(["workspace", "show", "main"]);
-    expect(new Set(boxLines(fallback.out).map((line) => Bun.stringWidth(line)))).toEqual(
-      new Set([WIDTH.fallback]),
-    );
-    const termed = await world.pty(["workspace", "show", "main"], { cols: WIDTH.terminal });
+    const termed = await world.pty(args, { cols: WIDTH.terminal });
+    expect(hasSgr(termed.raw)).toBe(true);
     expect(widestCells(termed.out)).toBe(WIDTH.terminal);
-  });
-
-  test("the diagram is followed by the id table and the saved layouts", async () => {
-    const lines = linesOf(
-      (await world.pipe(["workspace", "show", "main"], { env: envOf(`COLUMNS=${WIDTH.columns}`) })).out,
-    );
+    expect(termed.code).toBe(EXIT.ok);
+    const lines = linesOf(columns.out);
     const afterDiagram = lines.slice(lines.findLastIndex((line) => BOX.test(line)) + 1);
     expect(afterDiagram[0]).toBe("ids");
     expect(afterDiagram).toContain(`    pane ${ids.left}: left`);
     expect(afterDiagram).toContain(`    split ${ids.split}: horizontal 0.6`);
     expect(afterDiagram.at(-1)).toBe("  layouts: two");
+    const ascii = await world.pipe(args, { env: envOf("SEATD_ASCII=1", `COLUMNS=${WIDTH.columns}`) });
+    expect([...ascii.out].every((ch) => (ch.codePointAt(0) ?? 0) < FIRST_NON_ASCII)).toBe(true);
+    expect(linesOf(ascii.out).slice(-afterDiagram.length)).toEqual(afterDiagram);
   });
 });
 
@@ -167,19 +164,10 @@ describe("workspace show fits where it is drawn", () => {
     );
     await workspace(["delete", "long"]);
   });
-
-  test("it is plain in a pipe, colored on a terminal, and ASCII when asked", async () => {
-    expect(hasEscape((await world.pipe(["workspace", "show", "main"])).out)).toBe(false);
-    expect(hasSgr((await world.pty(["workspace", "show", "main"], { cols: WIDTH.terminal })).raw)).toBe(true);
-    expect(hasSgr((await world.pty(["workspace", "list"])).raw)).toBe(true);
-    const ascii = await world.pipe(["workspace", "show", "main"], { env: envOf("SEATD_ASCII=1") });
-    expect([...ascii.out].every((ch) => (ch.codePointAt(0) ?? 0) < FIRST_NON_ASCII)).toBe(true);
-    expect(ascii.out).toContain(ids.left);
-  });
 });
 
 describe("the other workspace actions end with a check or a cross", () => {
-  test("each action that changes a workspace says what it did, and the revision it is at now", async () => {
+  test("a refused second close does not advance the revision before the layout is restored", async () => {
     const steps: readonly (readonly [readonly string[], string])[] = [
       [
         ["create", "scratch", "spare", "--window", "one"],
@@ -189,25 +177,31 @@ describe("the other workspace actions end with a check or a cross", () => {
       [["window-rename", "scratch", "two", "second"], "✓ renamed window two of scratch to second"],
       [["layout-save", "scratch", "saved"], "✓ saved layout saved of scratch"],
       [["window-close", "scratch", "second"], "✓ closed window second of scratch; its programs keep running"],
-      [["layout-restore", "scratch", "saved"], "✓ restored layout saved of scratch"],
     ];
-    for (const [args, line] of steps) {
+    for (const [index, [args, line]] of steps.entries()) {
       const run = await world.pipe(["workspace", ...args]);
       expect(run.code).toBe(EXIT.ok);
       expect(linesOf(run.out)[0]).toBe(line);
-      expect(linesOf(run.out)[1]).toStartWith("  revision  ");
+      expect(linesOf(run.out)[1]).toBe(`  revision  ${index + 1}`);
     }
-    expect(linesOf((await world.pipe(["workspace", "delete", "scratch"])).out)).toEqual([
-      "✓ deleted workspace scratch; its programs keep running",
-    ]);
-  });
+    const again = await world.pipe(["workspace", "window-close", "scratch", "second"]);
+    expect(again.code).toBe(EXIT.refused);
+    expect(again.out).toBe("");
+    expect(linesOf(again.err)[0]).toStartWith("✗ seatd workspace window-close scratch: ");
 
-  test("a refused action is a cross on standard error with the exit code it always had", async () => {
-    const run = await world.pipe(["workspace", "window-close", "main", "no-such-window"]);
-    expect(run.code).toBe(EXIT.refused);
-    expect(run.out).toBe("");
-    expect(linesOf(run.err)[0]).toStartWith("✗ seatd workspace window-close main: ");
-    expect((await world.pipe(["workspace", "show", "nosuch"])).code).toBe(EXIT.refused);
+    const restored = await world.pipe(["workspace", "layout-restore", "scratch", "saved"]);
+    expect(restored.code).toBe(EXIT.ok);
+    expect(linesOf(restored.out)).toEqual([
+      "✓ restored layout saved of scratch",
+      `  revision  ${steps.length + 1}`,
+    ]);
+    const deleted = await world.pipe(["workspace", "delete", "scratch"]);
+    expect(deleted.code).toBe(EXIT.ok);
+    expect(linesOf(deleted.out)).toEqual(["✓ deleted workspace scratch; its programs keep running"]);
+    const absent = await world.pipe(["workspace", "show", "scratch"]);
+    expect(absent.code).toBe(EXIT.refused);
+    expect(absent.out).toBe("");
+    expect(absent.err).toContain("scratch");
   });
 
   test("--json is the reply's one line, the same on a colored terminal as in a pipe", async () => {

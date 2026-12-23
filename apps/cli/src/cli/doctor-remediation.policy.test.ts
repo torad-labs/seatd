@@ -9,22 +9,24 @@ import {
 /** Both of seatd's services, found where the platform keeps them. */
 const INSTALLED = { isHolderInstalled: true, isDaemonInstalled: true };
 
+const BOOTSTRAP = "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad";
+const START = "start seatd-holder, then seatd-daemon";
+const NEXT = "or run 'seatd doctor' to see what is missing";
+
+test("the hint and doctor give the same holder-first command on each supported platform", () => {
+  for (const [platform, command] of [
+    ["darwin", `${BOOTSTRAP}.seatd-holder.plist && ${BOOTSTRAP}.seatd.plist`],
+    ["linux", "systemctl --user enable --now seatd-holder seatd"],
+  ] as const) {
+    expect(startDaemonHint(platform, INSTALLED), platform).toBe(`${START} (${command}), ${NEXT}`);
+    const socket = { name: "socket", detail: "/r/seatd.sock" } as const;
+    expect(withRemediation({ ...socket, status: "fail" }, platform).remediation, platform).toContain(command);
+    expect(withRemediation({ ...socket, status: "ok" }, platform).remediation, platform).toBeUndefined();
+  }
+  expect(startDaemonHint(undefined)).toBe(`${START}, ${NEXT}`);
+});
+
 describe("the next step when no daemon answers", () => {
-  test("on a Mac whose agents were both found bootstraps them by their full plist paths, the holder first", () => {
-    expect(startDaemonHint("darwin", INSTALLED)).toBe(
-      "start seatd-holder, then seatd-daemon (launchctl bootstrap gui/$(id -u) " +
-        "~/Library/LaunchAgents/ai.torad.seatd-holder.plist && launchctl bootstrap gui/$(id -u) " +
-        "~/Library/LaunchAgents/ai.torad.seatd.plist), or run 'seatd doctor' to see what is missing",
-    );
-  });
-
-  test("on Linux enables both user units", () => {
-    expect(startDaemonHint("linux")).toBe(
-      "start seatd-holder, then seatd-daemon (systemctl --user enable --now seatd-holder seatd), " +
-        "or run 'seatd doctor' to see what is missing",
-    );
-  });
-
   test("on a Mac whose launch agents are not installed says to install them, naming the ones missing", () => {
     expect(startDaemonHint("darwin", { isHolderInstalled: false, isDaemonInstalled: false })).toBe(
       "the seatd service is not installed here (missing: seatd-holder, seatd); install it as docs/deployment.md " +
@@ -45,21 +47,6 @@ describe("the next step when no daemon answers", () => {
     expect(startDaemonHint(undefined)).toBe(
       "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
     );
-  });
-});
-
-describe("doctor's socket remediation", () => {
-  test("on a Mac names both bootstrap commands, as the hint does", () => {
-    const check = withRemediation({ name: "socket", status: "fail", detail: "no socket" }, "darwin");
-
-    expect(check.remediation).toContain("~/Library/LaunchAgents/ai.torad.seatd-holder.plist && ");
-    expect(check.remediation).toContain("~/Library/LaunchAgents/ai.torad.seatd.plist");
-  });
-
-  test("a check that passed carries none", () => {
-    expect(
-      withRemediation({ name: "socket", status: "ok", detail: "/r/seatd.sock" }, "linux").remediation,
-    ).toBe(undefined);
   });
 });
 

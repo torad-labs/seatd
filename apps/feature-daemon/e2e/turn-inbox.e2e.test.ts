@@ -79,30 +79,38 @@ function pasted(program: ClaudeBox): string[] {
     .map((keys) => keys.slice(PASTE_START.length, -PASTE_END.length));
 }
 
-test("the inbox folder is owner-only, the socket sealed, and list and seatInfo show the path", async () => {
+test("the sealed inbox advertised by list and seatInfo takes an unstamped paste and shares receipts with its alias", async () => {
   const scene = await bootScene(["builder-a"]);
 
   const path = await inboxOf(scene.daemon, "builder-a");
 
   const folder = await Bun.file(path.slice(0, path.lastIndexOf("/"))).stat();
-  const socket = await Bun.file(path).stat();
+  const socketFile = await Bun.file(path).stat();
   expect(folder.mode % PERMISSION_MODULUS).toBe(OWNER_ONLY_FOLDER);
-  expect(socket.mode % PERMISSION_MODULUS).toBe(OWNER_ONLY_SOCKET);
+  expect(socketFile.mode % PERMISSION_MODULUS).toBe(OWNER_ONLY_SOCKET);
   const seatFacts = unwrap(
     await scene.daemon.host.call("seatInfo", { args: { seat: "builder-a" }, read: readSeatInfoResult }),
   );
   expect(seatFacts.inbox).toBe(path);
-});
 
-test("a message of two lines is accepted, entering, entered, typed as one paste and never stamped", async () => {
-  const scene = await bootScene(["builder-a"]);
-  const socket = await connectTo(scene, "builder-a");
-
+  const socket = await connectInbox(path);
   socket.send({ id: "m1", text: TWO_LINES, from: "phone" });
   await untilReceipt(scene.daemon, socket, { id: "m1", receipt: "entered" });
 
   expect(socket.receiptsOf("m1").slice(0, ENTERED_FOLLOW.length)).toEqual(ENTERED_FOLLOW);
   expect(pasted(scene.program("builder-a"))).toEqual([TWO_LINES]);
+  expect(scene.program("builder-a").turns()).toEqual([TWO_LINES]);
+
+  unwrap(await scene.daemon.host.seatRename("builder-a", "review-a"));
+  const aliasPath = await inboxOf(scene.daemon, "review-a");
+  const viaAlias = await connectInbox(aliasPath);
+  viaAlias.send({ status: "m1" });
+  await untilReceipt(scene.daemon, viaAlias, { id: "m1", receipt: "entered" });
+
+  expect(aliasPath.endsWith("/review-a.sock")).toBe(true);
+  expect(viaAlias.receiptsOf("m1").slice(0, ENTERED_FOLLOW.length)).toEqual(
+    socket.receiptsOf("m1").slice(0, ENTERED_FOLLOW.length),
+  );
   expect(scene.program("builder-a").turns()).toEqual([TWO_LINES]);
 });
 
@@ -120,47 +128,18 @@ test("the same id on a new connection replays to entered and nothing is typed tw
   expect(scene.program("builder-a").turns()).toEqual([FOUR_LINES]);
 });
 
-test("a draft holds the message draft-in-box with the draft untouched, and a message goes once the box is clear", async () => {
-  const scene = await bootScene(["builder-a"]);
-  scene.program("builder-a").setBox("half a thought");
-  const socket = await connectTo(scene, "builder-a");
-
-  socket.send({ id: "m1", text: "from the phone" });
-  await untilReceipt(scene.daemon, socket, { id: "m1", receipt: "held" });
-
-  expect(socket.heard().find((answer) => answer.receipt === "held")).toMatchObject({
-    reason: "draft-in-box",
-  });
-  expect(scene.program("builder-a").box()).toBe("half a thought");
-  scene.program("builder-a").setBox("");
-  await untilReceipt(scene.daemon, socket, { id: "m1", receipt: "entered" });
-  expect(scene.program("builder-a").turns()).toEqual(["from the phone"]);
-});
-
-test("a connection closed after accepted loses nothing: status on a new one follows the message to entered", async () => {
-  const scene = await bootScene(["builder-a"]);
-  scene.program("builder-a").setBox("a draft");
-  const first = await connectTo(scene, "builder-a");
-  first.send({ id: "m1", text: "keep me" });
-  await untilReceipt(scene.daemon, first, { id: "m1", receipt: "held" });
-  first.close();
-
-  const second = await connectTo(scene, "builder-a");
-  second.send({ status: "m1" });
-  await untilReceipt(scene.daemon, second, { id: "m1", receipt: "held" });
-  scene.program("builder-a").setBox("");
-  await untilReceipt(scene.daemon, second, { id: "m1", receipt: "entered" });
-
-  expect(scene.program("builder-a").turns()).toEqual(["keep me"]);
-});
-
-test("cancel of a held message answers done and the message cancelled, and pending lists what waits and ends with done", async () => {
+test("after cancelling one pending turn and disconnecting, status follows only the survivor past the draft", async () => {
   const scene = await bootScene(["builder-a"]);
   scene.program("builder-a").setBox("a draft");
   const socket = await connectTo(scene, "builder-a");
   socket.send({ id: "m1", text: "first" });
   socket.send({ id: "m2", text: "second" });
   await untilReceipt(scene.daemon, socket, { id: "m2", receipt: "held" });
+
+  expect(socket.heard().find((answer) => answer.receipt === "held")).toMatchObject({
+    reason: "draft-in-box",
+  });
+  expect(scene.program("builder-a").box()).toBe("a draft");
 
   const watcher = await connectTo(scene, "builder-a");
   watcher.send({ pending: true });
@@ -176,22 +155,15 @@ test("cancel of a held message answers done and the message cancelled, and pendi
   await untilReceipt(scene.daemon, socket, { id: "m1", receipt: "cancelled" });
   expect(socket.heard().find((answer) => answer.cancel === "m1")).toMatchObject({ receipt: "done" });
   expect(scene.program("builder-a").box()).toBe("a draft");
-});
+  socket.close();
 
-test("a rename adds an alias socket that reaches the same queue", async () => {
-  const scene = await bootScene(["builder-a"]);
-  const socket = await connectTo(scene, "builder-a");
-  socket.send({ id: "m1", text: "before the rename" });
-  await untilReceipt(scene.daemon, socket, { id: "m1", receipt: "entered" });
-
-  unwrap(await scene.daemon.host.seatRename("builder-a", "review-a"));
-  const aliasPath = await inboxOf(scene.daemon, "review-a");
-  const viaAlias = await connectInbox(aliasPath);
-  viaAlias.send({ status: "m1" });
-  await untilReceipt(scene.daemon, viaAlias, { id: "m1", receipt: "entered" });
-
-  expect(aliasPath.endsWith("/review-a.sock")).toBe(true);
-  expect(viaAlias.receiptsOf("m1").slice(0, ENTERED_FOLLOW.length)).toEqual(ENTERED_FOLLOW);
+  const reconnected = await connectTo(scene, "builder-a");
+  reconnected.send({ status: "m2" });
+  await untilReceipt(scene.daemon, reconnected, { id: "m2", receipt: "held" });
+  expect(scene.program("builder-a").box()).toBe("a draft");
+  scene.program("builder-a").setBox("");
+  await untilReceipt(scene.daemon, reconnected, { id: "m2", receipt: "entered" });
+  expect(scene.program("builder-a").turns()).toEqual(["second"]);
 });
 
 test("a seat that ends loses its socket, and a connection following a message is told refused seat-gone", async () => {

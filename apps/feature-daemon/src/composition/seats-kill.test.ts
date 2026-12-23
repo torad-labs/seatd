@@ -54,7 +54,7 @@ function unreadableEpisodeStores(clock: ManualClock, disk: { isUnreadable: boole
 }
 
 describe("kill", () => {
-  test("of a scopeless seat sends SIGKILL, revokes its token, stamps it killed, publishes the kill's exit and reaps it", async () => {
+  test("reaps a scopeless seat, but a kill for its old label cannot touch an unlabeled successor", async () => {
     const world = createSeatWorld();
     const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
@@ -66,13 +66,26 @@ describe("kill", () => {
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
     expect(world.screens.readFrame(seat.seat).ok).toBe(false);
     expect(world.seats.list()).toEqual([]);
+    expect(await world.seats.kill(seat.seat)).toEqual(goneSeat("eli-1"));
+    expect(await world.seats.kill(seatNamed("eli-9"))).toEqual({
+      ok: false,
+      error: { kind: "seatGone", seat: seatNamed("eli-9") },
+    });
+
+    const successor = await world.spawned(spawnRequest("eli-1"));
+    expect(await world.seats.kill(successor.seat, "ep-1")).toEqual(goneSeat("eli-1"));
+    expect(world.processOf(successor).signals).toEqual([]);
+    expect(world.seats.isAlive(successor.seat)).toBe(true);
   });
 
   test("of a scoped seat stops the scope and settles when the process exits", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
     await world.seats.kill(seat.seat);
+    // The process has not exited, so the seat is still being killed, and the plain kill answers ok.
+    expect(await world.seats.kill(seat.seat, "ep-2")).toEqual(goneSeat("eli-1"));
+    expect(await world.seats.kill(seat.seat, "ep-1")).toEqual({ ok: true, value: undefined });
     expect<readonly unknown[]>(world.scopes.stops).toEqual([world.processOf(seat).spec.scope?.scope]);
     expect(exitsHeard(watched)).toEqual([]);
     world.processOf(seat).exit({ code: undefined, signal: "SIGHUP" });
@@ -80,14 +93,6 @@ describe("kill", () => {
     expect(exitsHeard(watched)).toEqual([{ code: undefined, signal: "SIGHUP" }]);
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
     expect(world.seats.list()).toEqual([]);
-  });
-
-  test("of an unknown seat reports it gone", async () => {
-    const world = createSeatWorld();
-    expect(await world.seats.kill(seatNamed("eli-9"))).toEqual({
-      ok: false,
-      error: { kind: "seatGone", seat: seatNamed("eli-9") },
-    });
   });
 });
 
@@ -138,45 +143,19 @@ describe("kill of a scoped seat that lost its disk or its leader", () => {
   });
 });
 
-describe("kill under an episode label", () => {
-  test("naming the seat's own label kills it as the plain kill does", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    const watched = world.watch(seat.seat);
-    expect(await world.seats.kill(seat.seat, "ep-1")).toEqual({ ok: true, value: undefined });
-    expect(world.processOf(seat).signals).toEqual(["SIGKILL"]);
-    expect(world.isTokenLive(seat.token)).toBe(false);
-    await until(() => exitsHeard(watched).length === 1);
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
-    expect(world.seats.list()).toEqual([]);
-  });
-
-  test("naming another label answers the seat gone and leaves it running, whatever the label's likeness to its own", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    const otherLabels = ["ep-2", "ep-10", "ep-", "EP-1"];
-    const answers = await Promise.all(otherLabels.map((other) => world.seats.kill(seat.seat, other)));
-    expect(answers).toEqual(otherLabels.map(() => goneSeat("eli-1")));
-    expect(world.processOf(seat).signals).toEqual([]);
-    expect(world.processOf(seat).hasExited).toBe(false);
-    expect(world.isTokenLive(seat.token)).toBe(true);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
-    expect(world.seats.isAlive(seat.seat)).toBe(true);
-  });
-
-  test("naming a label for a seat spawned with none answers the seat gone and leaves it running", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    expect(await world.seats.kill(seat.seat, "ep-1")).toEqual(goneSeat("eli-1"));
-    expect(world.processOf(seat).signals).toEqual([]);
-    expect(world.seats.isAlive(seat.seat)).toBe(true);
-  });
-});
-
 describe("kill under the label of another generation", () => {
   test("naming the label of a generation that ended answers the seat gone, and the seat spawned again under a new label lives", async () => {
     const world = createSeatWorld();
     const first = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const otherLabels = ["ep-2", "ep-10", "ep-", "EP-1"];
+    const answers = await Promise.all(otherLabels.map((other) => world.seats.kill(first.seat, other)));
+    expect(answers).toEqual(otherLabels.map(() => goneSeat("eli-1")));
+    expect(world.processOf(first).signals).toEqual([]);
+    expect(world.processOf(first).hasExited).toBe(false);
+    expect(world.isTokenLive(first.token)).toBe(true);
+    expect(world.stampOf(first.episode)).toBeUndefined();
+    expect(world.seats.isAlive(first.seat)).toBe(true);
+
     const watched = world.watch(first.seat);
     world.processOf(first).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
@@ -185,16 +164,12 @@ describe("kill under the label of another generation", () => {
     expect(world.processOf(second).signals).toEqual([]);
     expect(world.seats.isAlive(second.seat)).toBe(true);
     expect(world.seats.list().map((summary) => summary.episodeLabel)).toEqual(["ep-2"]);
+    const replacement = world.watch(second.seat);
     expect(await world.seats.kill(second.seat, "ep-2")).toEqual({ ok: true, value: undefined });
     expect(world.processOf(second).signals).toEqual(["SIGKILL"]);
-  });
-
-  test("naming another label answers a seat already being killed gone, where its own label still answers ok", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    await world.seats.kill(seat.seat);
-    // The process has not exited, so the seat is still being killed, and the plain kill answers ok.
-    expect(await world.seats.kill(seat.seat, "ep-2")).toEqual(goneSeat("eli-1"));
-    expect(await world.seats.kill(seat.seat, "ep-1")).toEqual({ ok: true, value: undefined });
+    expect(world.isTokenLive(second.token)).toBe(false);
+    await until(() => exitsHeard(replacement).length === 1);
+    expect(world.stampOf(second.episode)?.reason).toBe("killed");
+    expect(world.seats.list()).toEqual([]);
   });
 });

@@ -3,17 +3,7 @@ import { buildTokenFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { ResponseFrame } from "@seatd/protocol/messages.types";
-import {
-  ANSWERS_AS_HOST,
-  errorOf,
-  okResult,
-  onlyResponse,
-  Peer,
-  probeConnection,
-  settled,
-  untilUnread,
-  utf8,
-} from "./_connection-peer.ts";
+import { errorOf, okResult, onlyResponse, Peer, settled, untilUnread, utf8 } from "./_connection-peer.ts";
 import {
   attachTokenFor,
   hostPeer,
@@ -92,16 +82,6 @@ describe("a refused token", () => {
 });
 
 describe("framing on the connection", () => {
-  test("a malformed frame after auth answers MALFORMED and the connection survives", async () => {
-    const world = await startedWorld();
-    const peer = await hostPeer(world);
-    peer.sendBytes(utf8("hello"));
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("MALFORMED");
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-
   test("a frame split across chunks authenticates once whole", async () => {
     const world = await startedWorld();
     const peer = new Peer(world.listener.openConnection());

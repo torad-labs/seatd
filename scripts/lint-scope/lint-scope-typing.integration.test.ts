@@ -15,63 +15,33 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const MAY_BE_GLOBAL = "has no import or export, so its declarations may be global";
 
 describe("biomeScope, on a change that types files that never import it", () => {
-  test("lints the whole tree for a global augmentation", async () => {
-    const scope = await scopeWith(
-      "src/globals.ts",
-      "declare global {\n  const seat: string;\n}\nexport {};\n",
-    );
-
-    expect(scope).toEqual({ kind: "whole", why: "src/globals.ts holds an ambient declaration" });
+  test("a quoted path identifies the ambient declaration now and the one removed from main", async () => {
+    const path = 'src/a"b.ts';
+    const files = { ...TREE, [path]: "declare global {\n  const seat: string;\n}\nexport {};\n" };
+    await withTree(files, async (tree) => {
+      await commitOnMain(tree);
+      await Bun.write(`${tree}/${path}`, 'import "./other.ts";\n/** augments */ declare module "bun" {}\n');
+      expect(await biomeScope(tree)).toEqual({ kind: "whole", why: `${path} holds an ambient declaration` });
+      await Bun.write(`${tree}/${path}`, "export {}; declare global { const seat: string }\n");
+      expect(await biomeScope(tree)).toEqual({ kind: "whole", why: `${path} holds an ambient declaration` });
+      await Bun.write(`${tree}/${path}`, "export const seat = 1;\n");
+      expect(await biomeScope(tree)).toEqual({
+        kind: "whole",
+        why: `${path} holds an ambient declaration on main`,
+      });
+    });
   });
 
-  test("lints the whole tree for an ambient module below an import", async () => {
-    const scope = await scopeWith(
-      "src/globals.ts",
-      'import "./other.ts";\n\ndeclare module "x" {\n  export const a: number;\n}\n',
-    );
-
-    expect(scope).toEqual({ kind: "whole", why: "src/globals.ts holds an ambient declaration" });
-  });
-
-  test("lints the whole tree for an ambient declaration after other code on its line", async () => {
-    const scope = await scopeWith("src/globals.ts", "export {}; declare global { const seat: string }\n");
-
-    expect(scope).toEqual({ kind: "whole", why: "src/globals.ts holds an ambient declaration" });
-  });
-
-  test("lints the whole tree for an ambient module after a comment on its line", async () => {
-    const scope = await scopeWith(
-      "src/globals.ts",
-      'import "./other.ts";\n/** augments */ declare module "bun" {}\n',
-    );
-
-    expect(scope).toEqual({ kind: "whole", why: "src/globals.ts holds an ambient declaration" });
-  });
-
-  test("lints the whole tree for a declaration file of any module kind", async () => {
-    const scope = await scopeWith("src/env.d.mts", "export {};\n");
-
-    expect(scope).toEqual({ kind: "whole", why: "src/env.d.mts is a declaration file" });
-  });
-
-  test("lints the whole tree for a script, whose namespace is global", async () => {
-    const scope = await scopeWith("src/names.ts", "declare namespace Seat {\n  const name: string;\n}\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/names.ts ${MAY_BE_GLOBAL}` });
-  });
-});
-
-describe("biomeScope, on other ways a change types files that never import it", () => {
-  test("lints the whole tree for a declaration file of another extension, which TypeScript reads as a script", async () => {
-    const scope = await scopeWith("src/styles.d.css.ts", "declare const seat: string;\n");
-
-    expect(scope).toEqual({ kind: "whole", why: "src/styles.d.css.ts is a declaration file" });
-  });
-
-  test("lints the whole tree for a reference directive", async () => {
-    const scope = await scopeWith("src/refs.ts", '/// <reference types="bun" />\nexport {};\n');
-
-    expect(scope).toEqual({ kind: "whole", why: "src/refs.ts holds a reference directive" });
+  test("declaration filenames widen the scope for module and non-code extensions alike", async () => {
+    await withTree(TREE, async (tree) => {
+      await commitOnMain(tree);
+      for (const path of ["src/env.d.mts", "src/styles.d.css.ts"]) {
+        const file = Bun.file(`${tree}/${path}`);
+        await Bun.write(file, "export declare const seat: string;\n");
+        expect(await biomeScope(tree)).toEqual({ kind: "whole", why: `${path} is a declaration file` });
+        await file.delete();
+      }
+    });
   });
 
   test("lints the whole tree for a reference directive whose tag is not in lower case", async () => {
@@ -91,125 +61,68 @@ describe("biomeScope, on other ways a change types files that never import it", 
 
     expect(scope).toEqual({ kind: "whole", why: "src/link.ts was a symbolic link on main" });
   });
-
-  test("lints the whole tree when a change takes away a global declaration main had", async () => {
-    const files = { ...TREE, "src/globals.ts": "declare global {\n  const seat: string;\n}\nexport {};\n" };
-    const scope = await scopeAfter(files, (tree) =>
-      Bun.write(`${tree}/src/globals.ts`, "export const seat = 1;\n"),
-    );
-
-    expect(scope).toEqual({ kind: "whole", why: "src/globals.ts holds an ambient declaration on main" });
-  });
 });
 
 describe("biomeScope, on a file with no import or export", () => {
-  test("lints the whole tree for one that declares anything, even under a config that forces modules", async () => {
+  test("a top-level declaration or var inside a block widens the check even under forced modules", async () => {
     const files = {
       ...TREE,
       "tsconfig.base.json": '{ "compilerOptions": { "moduleDetection": "force" } }\n',
       "src/tsconfig.json": '{\n  // the workspace\n  "extends": "../tsconfig.base"\n}\n',
     };
-    const scope = await scopeAfter(files, (tree) => Bun.write(`${tree}/src/names.ts`, "const seat = 1;\n"));
-
-    expect(scope).toEqual({ kind: "whole", why: `src/names.ts ${MAY_BE_GLOBAL}` });
+    await withTree(files, async (tree) => {
+      await commitOnMain(tree);
+      const names = `${tree}/src/names.ts`;
+      await Bun.write(names, "const seat = 1;\n");
+      expect(await biomeScope(tree)).toEqual({ kind: "whole", why: `src/names.ts ${MAY_BE_GLOBAL}` });
+      await Bun.write(names, "if (Date.now() > 0) {\n  var seat = 1;\n}\n");
+      expect(await biomeScope(tree)).toEqual({ kind: "whole", why: `src/names.ts ${MAY_BE_GLOBAL}` });
+    });
   });
 
-  test("lints the whole tree for a .mts file, which a config may still read as a script", async () => {
-    const scope = await scopeWith("src/tool.mts", "declare const tool: number;\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/tool.mts ${MAY_BE_GLOBAL}` });
-  });
-
-  test("lints the whole tree for a JavaScript file", async () => {
-    const scope = await scopeWith("src/tool.js", "var tool = 1;\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/tool.js ${MAY_BE_GLOBAL}` });
-  });
-
-  test("lints the whole tree for a var in a block, which reaches the script's top", async () => {
-    const scope = await scopeWith("src/block.ts", "if (Date.now() > 0) {\n  var seat = 1;\n}\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/block.ts ${MAY_BE_GLOBAL}` });
-  });
-
-  test("lints the whole tree for a JavaScript file whose top assigns to this, which declares a global", async () => {
-    const scope = await scopeWith("src/tool.js", "this.seat = 1;\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/tool.js ${MAY_BE_GLOBAL}` });
-  });
-
-  test("lints the whole tree for a JSX file with no import or export, which is JavaScript", async () => {
-    const scope = await scopeWith("src/legacy.jsx", "var seat = 1;\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/legacy.jsx ${MAY_BE_GLOBAL}` });
-  });
-
-  test("lints the whole tree for a JavaScript file that holds only a JSDoc type, which TypeScript makes global", async () => {
-    const scope = await scopeWith("src/types.js", "/** @typedef {string} Seat */\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/types.js ${MAY_BE_GLOBAL}` });
-  });
-
-  test("lints the whole tree for a JavaScript file that assigns to module.exports, as for any JavaScript", async () => {
-    const scope = await scopeWith("src/tool.cjs", "const seat = 1;\nmodule.exports = { seat };\n");
-
-    expect(scope).toEqual({ kind: "whole", why: `src/tool.cjs ${MAY_BE_GLOBAL}` });
-  });
-
-  test("lints the whole tree for a JavaScript file that calls require, as for any JavaScript", async () => {
-    const scope = await scopeWith("src/tool.js", 'var seat = require("./seat.json");\n');
-
-    expect(scope).toEqual({ kind: "whole", why: `src/tool.js ${MAY_BE_GLOBAL}` });
-  });
-});
-
-describe("biomeScope, on a file with no import or export that declares nothing", () => {
-  test("lints only the changed file for a TypeScript file that only runs code, which declares nothing", async () => {
-    const scope = await scopeWith("src/run.ts", '"use strict";\nconsole.log("seat");\n');
-
-    expect(scope).toEqual({ kind: "paths", changed: 1, paths: new Set(["src/run.ts"]) });
-  });
-});
-
-describe("biomeScope, on a changed file's name", () => {
-  test("names a changed file by the name it has when the name holds a quote", async () => {
-    const files = { ...TREE, 'src/a"b.ts': "export const ab = 1;\n" };
-    const scope = await scopeAfter(files, (tree) =>
-      Bun.write(`${tree}/src/a"b.ts`, "declare global {\n  const seat: string;\n}\nexport {};\n"),
-    );
-
-    expect(scope).toEqual({ kind: "whole", why: 'src/a"b.ts holds an ambient declaration' });
+  test("each global script widens a local edit, and removing it restores the importer set", async () => {
+    const scripts = {
+      "src/tool.mts": "declare const tool: number;\n",
+      "src/legacy.jsx": "this.seat = 1;\n",
+      "src/types.js": "/** @typedef {string} Seat */\n",
+      "src/tool.cjs": "const seat = 1;\nmodule.exports = { seat };\n",
+    };
+    await withTree(TREE, async (tree) => {
+      await commitOnMain(tree);
+      await Bun.write(`${tree}/src/other.ts`, "export const other = 2;\n");
+      for (const [path, source] of Object.entries(scripts)) {
+        const file = Bun.file(`${tree}/${path}`);
+        await Bun.write(file, source);
+        expect(await biomeScope(tree)).toEqual({ kind: "whole", why: `${path} ${MAY_BE_GLOBAL}` });
+        await file.delete();
+      }
+      expect(unordered(await biomeScope(tree))).toEqual({
+        kind: "paths",
+        changed: 1,
+        paths: new Set(["src/other.ts", "src/again.ts"]),
+      });
+    });
   });
 });
 
 describe("biomeScope, on a change that types only its importers", () => {
-  test("lints only the changed file for a namespace a module keeps", async () => {
-    const scope = await scopeWith(
-      "src/names.ts",
-      "export declare namespace Seat {\n  const name: string;\n}\n",
-    );
-
-    expect(scope).toEqual({ kind: "paths", changed: 1, paths: new Set(["src/names.ts"]) });
-  });
-
-  test("lints only the changed file for an empty one", async () => {
-    const scope = await scopeWith("src/empty.ts", "// nothing yet\n");
-
-    expect(scope).toEqual({ kind: "paths", changed: 1, paths: new Set(["src/empty.ts"]) });
-  });
-
-  test("lints only what a change reaches when a string holds the words of an ambient declaration", async () => {
+  test("local declarations, scripts without globals and quoted declarations stay scoped to their importers", async () => {
+    const edits = {
+      "src/run.ts": '"use strict";\nconsole.log("seat");\n',
+      "src/names.ts": "export declare namespace Seat {\n  const name: string;\n}\n",
+      "src/empty.ts": "// nothing yet\n",
+      "src/other.ts": 'export const other = "declare global {";\n',
+      "src/fixture.ts": "export const fixture = `\ndeclare global {\n`;\n",
+    };
     const scope = await scopeAfter(TREE, (tree) =>
-      Bun.write(`${tree}/src/other.ts`, 'export const other = "declare global {";\n'),
+      Promise.all(Object.entries(edits).map(([path, text]) => Bun.write(`${tree}/${path}`, text))),
     );
-
-    expect(scope).toEqual({ kind: "paths", changed: 1, paths: new Set(["src/other.ts", "src/again.ts"]) });
-  });
-
-  test("lints only the changed file when a template string holds the words on a line of their own", async () => {
-    const scope = await scopeWith("src/fixture.ts", "export const fixture = `\ndeclare global {\n`;\n");
-
-    expect(scope).toEqual({ kind: "paths", changed: 1, paths: new Set(["src/fixture.ts"]) });
+    const changed = Object.keys(edits);
+    expect(scope).toEqual({
+      kind: "paths",
+      changed: changed.length,
+      paths: new Set([...changed, "src/again.ts"]),
+    });
   });
 });
 

@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import {
   envOf,
   hasEscape,
-  hasSgr,
   linesOf,
   type RichWorld,
   richWorld,
@@ -19,19 +18,17 @@ import {
 const TEST_TIMEOUT_MS = 60_000;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-const EXIT = { ok: 0, unknown: 3, refused: 4 } as const;
+const EXIT = { ok: 0 } as const;
 const ESC = "\u001b";
 const SGR = { green: `${ESC}[32m`, red: `${ESC}[31m`, bold: `${ESC}[1m` } as const;
-const LAST_TEXT_RUNS = 20;
-/** A last line too long for any panel here: 200 letters between its two ends. */
-const LAST_TEXT = `LASTTEXT ${"abcdefghij".repeat(LAST_TEXT_RUNS)} END`;
+/** Include double-width glyphs at both the pipe and terminal truncation points. */
+const WIDE_RUN = 100;
+const LAST_TEXT = `LASTTEXT ${"界".repeat(WIDE_RUN)} END`;
 const GRID = { narrow: 60, roomy: 200, json: 40 } as const;
 const PIPE_COLUMNS = 50;
 const SETTLE_MS = 800;
 /** A spawned seat's grid, wide enough that its one long line is one screen line. */
 const WIDE_SEAT = { cols: 250, rows: 24 } as const;
-/** How many wide characters the wide seat prints on its one line. */
-const WIDE_RUN = 100;
 /** A panel row, or a row under a heading: its label, two spaces or more, and where its value begins. */
 const ROW = /^(?<lead>│ | {2})(?<label>[a-z][a-z ]*?) {2,}(?=\S)/u;
 const TOP_EDGE = /^╭─ busy · (?<state>[a-z]+) ─+╮$/u;
@@ -50,7 +47,6 @@ beforeAll(async () => {
   await world.spawnSh("busy", "while :; do echo tick; sleep 0.3; done");
   await world.spawnSh("gone", "echo bye; exit 3");
   await world.spawnSh("talker", `printf '%s\\n' '${LAST_TEXT}'; exec sleep 600`, WIDE_SEAT);
-  await world.spawnSh("wide", `printf '${"\\347\\225\\214".repeat(WIDE_RUN)}\\n'; exec sleep 600`, WIDE_SEAT);
   await Bun.sleep(SETTLE_MS);
 });
 
@@ -110,33 +106,27 @@ describe("status is a panel headed by the seat and its activity", () => {
     expect(lineWith(run.out, "│ declaration")).toContain("[none]");
   });
 
-  test("the last assistant text is an indented block, cut to the panel on a terminal", async () => {
+  test("the indented last text is cut to the terminal or COLUMNS, but complete in an unbounded pipe", async () => {
     const piped = await world.pipe(["status", "talker"]);
     // The seat's program printed the text it was given, so the `runs` row above names it too.
     expect(lineWith(piped.out, "LASTTEXT")).toStartWith("│ runs ");
-    expect(lastTextBlockLine(piped.out)).toContain("END");
+    expect(lastTextBlockLine(piped.out)).toContain(LAST_TEXT);
+    expect(widestCells(piped.out)).toBeGreaterThan(PIPE_COLUMNS);
+    const bounded = await world.pipe(["status", "talker"], { env: envOf(`COLUMNS=${PIPE_COLUMNS}`) });
+    expect(widestCells(bounded.out)).toBeLessThanOrEqual(PIPE_COLUMNS);
+    expect(lastTextBlockLine(bounded.out)).toEndWith("… │");
     const termed = await world.pty(["status", "talker"], { cols: GRID.narrow });
     expect(widestCells(termed.out)).toBeLessThanOrEqual(GRID.narrow);
     const cut = lastTextBlockLine(termed.out);
     expect(cut).not.toContain("END");
+    expect(cut).toContain("界");
     expect(cut).toEndWith("… │");
-  });
-
-  test("wide characters are cut in cells, so no line is wider than the terminal and every border lines up", async () => {
-    const run = await world.pty(["status", "wide"], { cols: GRID.narrow });
-    const widths = new Set(linesOf(stripEscapes(run.out)).map((line) => Bun.stringWidth(line)));
-    expect([...widths]).toHaveLength(1);
-    expect([...widths][0]).toBeLessThanOrEqual(GRID.narrow);
+    const widths = linesOf(stripEscapes(termed.out)).map((line) => Bun.stringWidth(line));
+    expect(new Set(widths)).toEqual(new Set([GRID.narrow]));
   });
 });
 
 describe("status fits the terminal and is colored as the rest of seatd is", () => {
-  test("in a pipe the panel is cut only when COLUMNS says how wide", async () => {
-    expect(widestCells((await world.pipe(["status", "talker"])).out)).toBeGreaterThan(PIPE_COLUMNS);
-    const cut = await world.pipe(["status", "talker"], { env: envOf(`COLUMNS=${PIPE_COLUMNS}`) });
-    expect(widestCells(cut.out)).toBeLessThanOrEqual(PIPE_COLUMNS);
-  });
-
   test("a running process is green, an exited seat is red, and the seat's name is emphasized", async () => {
     const busy = await world.pty(["status", "busy"], { cols: GRID.roomy });
     expect(busy.raw).toContain(`${SGR.green}running`);
@@ -144,14 +134,9 @@ describe("status fits the terminal and is colored as the rest of seatd is", () =
     const gone = await world.pty(["status", "gone"], { cols: GRID.roomy });
     expect(gone.raw).toContain(`${SGR.red}dead`);
     expect(gone.raw).toContain(`${SGR.red}exited`);
-  });
-
-  test("a pipe prints the same rows with no escape codes", async () => {
     const piped = await world.pipe(["status", "gone"]);
     expect(hasEscape(piped.out)).toBe(false);
-    const termed = await world.pty(["status", "gone"], { cols: GRID.roomy });
-    expect(hasSgr(termed.raw)).toBe(true);
-    expect(rowsOf(termed.out)).toEqual(rowsOf(piped.out));
+    expect(rowsOf(gone.out)).toEqual(rowsOf(piped.out));
   });
 
   test("--json is the wire's object, with the same fields on a pipe and on a colored terminal", async () => {
@@ -159,13 +144,8 @@ describe("status fits the terminal and is colored as the rest of seatd is", () =
     expect(Object.keys(piped.result).slice(0, STATUS_WIRE_KEYS.length)).toEqual(STATUS_WIRE_KEYS);
     const termed = await world.pty(["status", "busy", "--json", "--color", "always"], { cols: GRID.json });
     expect(hasEscape(termed.out)).toBe(false);
-    expect(Object.keys(JSON.parse(termed.out).result)).toEqual(Object.keys(piped.result));
-  });
-
-  test("an unknown seat is refused with the exit code it always had", async () => {
-    const run = await world.pipe(["status", "nobody"]);
-    expect(run.code).toBe(EXIT.unknown);
-    expect(run.out).toBe("");
-    expect(run.err).toContain("UNKNOWN_SEAT");
+    const terminal = JSON.parse(termed.out);
+    expect(Object.keys(terminal)).toEqual(Object.keys(piped));
+    expect(Object.keys(terminal.result)).toEqual(Object.keys(piped.result));
   });
 });

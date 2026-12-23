@@ -1,9 +1,16 @@
 import { expect, test } from "bun:test";
+import { isCatalogFact } from "@seatd/protocol/pipe-interfaces-catalog";
 import { holdTogether } from "../pipe-adapter.contract.ts";
 import { framed } from "../pipe-lines.policy.ts";
 import { session, told } from "./_agy-session.ts";
 
 /* What the adapter tells of a session beside its turns: the tasks it is asked to stop, and what it says of itself. */
+
+test("a selected adapter cannot use the owning Desktop's recovery or held-prompt controls", async () => {
+  const agy = await session();
+  expect((await agy.act("stop_carried_task", { task: "k1" })).outcome).toBe("refused");
+  expect((await agy.act("interrupt_session", {})).outcome).toBe("refused");
+});
 
 test("a stop goes to the one task it names, and only a refusal is told of it", async () => {
   const agy = await session();
@@ -26,6 +33,59 @@ test("a stop goes to the one task it names, and only a refusal is told of it", a
     "taskEnded 1:task:k1 stopped",
   ]);
   holdTogether(agy.adapter, agy.facts);
+});
+
+test("a carried command can end before its first listing, once, without adopting a reused call", async () => {
+  const agy = await session();
+  const row = { task: "carried", call: "c", work: "local_bash", isBackgrounded: true, title: "Build" };
+  const stopped = framed({
+    kind: "taskRow",
+    ...row,
+    status: "ended",
+    outcome: "stopped",
+    summary: "Stopped",
+  });
+  const next = { ...row, task: "next" };
+  await agy.hears(
+    stopped,
+    framed({ kind: "taskRow", status: "started", ...next }),
+    told("task", "started", next),
+    stopped,
+    framed({ kind: "taskProgress", ...row, summary: "late" }),
+  );
+  expect(agy.lines("task", "status")).toEqual([
+    "taskRow 1:task:carried ended",
+    "taskRow 1:task:next started",
+    "taskStarted 1:task:next",
+  ]);
+  expect((await agy.act("stop_task", { task: "1:task:carried" })).outcome).toBe("refused");
+  expect((await agy.act("stop_task", { task: "1:task:next" })).outcome).toBe("accepted");
+});
+
+test("a visible row never creates a stop target; progress belongs to its own row only", async () => {
+  const agy = await session();
+  const first = { task: "row-one", call: "c", work: "local_agent", isBackgrounded: true, title: "Look" };
+  const next = { ...first, task: "row-two" };
+  const progress = { ...first, summary: "Reading" };
+  await agy.hears(framed({ kind: "taskRow", status: "started", ...first }));
+  expect((await agy.act("stop_task", { task: "1:task:row-one" })).outcome).toBe("refused");
+  await agy.hears(
+    told("task", "started", first),
+    framed({ kind: "taskProgress", ...progress }),
+    told("task", "ended", { task: first.task, outcome: "completed" }),
+    framed({ kind: "taskRow", status: "ended", ...first, outcome: "completed", summary: "Done" }),
+    framed({ kind: "taskRow", status: "started", ...next }),
+    told("task", "started", next),
+    framed({ kind: "taskProgress", ...progress }),
+    framed({ kind: "taskProgress", ...progress, task: next.task, call: "someone-else" }),
+    framed({ kind: "taskProgress", ...progress, task: next.task }),
+  );
+  expect(agy.facts.filter(({ name }) => name === "taskProgress").map(({ payload }) => payload.task)).toEqual([
+    "1:task:row-one",
+    "1:task:row-two",
+  ]);
+  expect((await agy.act("stop_task", { task: "1:task:row-one" })).outcome).toBe("refused");
+  expect((await agy.act("stop_task", { task: "1:task:row-two" })).outcome).toBe("accepted");
 });
 
 test("a plan kept with a tool is told as one that is announced", async () => {
@@ -107,6 +167,14 @@ test("tokens counted by kind with no total are told, and as no total", async () 
   );
   const uses = agy.facts.filter(({ name }) => name === "usage").map(({ payload }) => payload);
   expect(uses.map(({ measurement, parts }) => [measurement, parts])).toEqual([["time", tokens]]);
+  const reading = agy.facts.find(({ name }) => name === "usage");
+  expect(reading?.payload.contextWindow).toBe(use.window);
+  expect(isCatalogFact(reading, agy.adapter.catalog)).toBe(true);
+  const partialToken = 1.5;
+  for (const contextWindow of [-1, "1000", partialToken]) {
+    const invalid = { ...reading, payload: { ...reading?.payload, contextWindow } };
+    expect(isCatalogFact(invalid, agy.adapter.catalog)).toBe(false);
+  }
   holdTogether(agy.adapter, agy.facts);
 });
 

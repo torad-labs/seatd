@@ -7,6 +7,7 @@ import { plainText } from "../style/paint.policy.ts";
 import { type RecentActivity, rosterBlock } from "./roster-view.policy.ts";
 
 const ASCII_LOOK: Look = { ...PLAIN_LOOK, isAscii: true };
+const COLUMN_GAP = /\s{2,}/u;
 const MINUTE_MS = 60_000;
 const NOW = 1_800_000_000_000;
 const STRIP_MINUTES = 4;
@@ -39,29 +40,9 @@ function seatsNamed(...names: readonly string[]): readonly PlacedSeat[] {
   return SEATS.filter((placed) => names.includes(placed.row.seat));
 }
 
-function printed(levels: Parameters<typeof rosterBlock>[0]["levels"], look = PLAIN_LOOK): string[] {
-  return rosterBlock({ seats: SEATS, levels, look }).map((line) => plainText(line));
-}
-
 describe("what a person reads of the seat list", () => {
-  test("a tree under a first line of totals, each heading counting its seats and how many are working", () => {
-    expect(printed(["repo", "work"])).toEqual([
-      "5 seats: 1 working, 0 idle, 1 waiting, 2 exited",
-      "├─ acme/w  3 seats · 1 working",
-      "│  ├─ feature/x  1 seat · 0 working",
-      "│  │  └─ ◐ cut    waiting  running    pid -",
-      "│  └─ main  2 seats · 1 working",
-      "│     ├─ ● alpha  working  running    pid 11  ep-1",
-      "│     └─ ✗ b      dead     exited 3   pid 2",
-      "└─ no repo  2 seats · 0 working",
-      "   └─ none  2 seats · 0 working",
-      "      ├─ ? loose  unknown  running    pid 4         /tmp/loose",
-      "      └─ ✗ sig    dead     signal 15  pid 5",
-    ]);
-  });
-
   test("one level makes one heading a seat sits under, drawn in ASCII when the look asks", () => {
-    expect(printed(["work"], ASCII_LOOK)).toEqual([
+    expect(rosterBlock({ seats: SEATS, levels: ["work"], look: ASCII_LOOK }).map(plainText)).toEqual([
       "5 seats: 1 working, 0 idle, 1 waiting, 2 exited",
       "|- feature/x  1 seat - 0 working",
       "|  `- ~ cut    waiting  running    pid -",
@@ -71,17 +52,6 @@ describe("what a person reads of the seat list", () => {
       "`- none  2 seats - 0 working",
       "   |- ? loose  unknown  running    pid 4         /tmp/loose",
       "   `- x sig    dead     signal 15  pid 5",
-    ]);
-  });
-
-  test("grouped by nothing, one table with every seat's repository and work, the exited last", () => {
-    expect(printed([]).map((line) => line.trimEnd())).toEqual([
-      "SEAT   REPO     WORK       ACTIVITY   STATE      PID  EPISODE",
-      "alpha  acme/w   main       ● working  running    11   ep-1",
-      "cut    acme/w   feature/x  ◐ waiting  running    -    -",
-      "loose  no repo  none       ? unknown  running    4    -",
-      "b      acme/w   main       ✗ dead     exited 3   2    -",
-      "sig    no repo  none       ✗ dead     signal 15  5    -",
     ]);
   });
 
@@ -95,32 +65,39 @@ describe("what a person reads of the seat list", () => {
 describe("a seat Claude Desktop started", () => {
   const desktopSession = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 
-  test("ends its line with the Desktop session it runs for, by the id that reaches it", () => {
-    const seats = [
-      seat("alpha", { pid: 11, activity: "working", episodeLabel: "ep-1" }),
-      seat("desk", { pid: 7, isPipe: true, hostSession: desktopSession }),
-    ];
-    expect(rosterBlock({ seats, levels: ["work"], look: PLAIN_LOOK }).map((line) => plainText(line))).toEqual(
-      [
-        "2 seats: 1 working, 1 idle, 0 waiting, 0 exited",
-        "└─ main  2 seats · 1 working",
-        "   ├─ ● alpha  working  running       pid 11  ep-1",
-        `   └─ ○ desk   idle     running pipe  pid 7           desktop ${desktopSession}`,
-      ],
+  test("a linked seat appends its Desktop id in the tree and adds a column before RECENT in a flat list", () => {
+    const desk = seat("desk", { pid: 7, isPipe: true, hostSession: desktopSession });
+    const tree = rosterBlock({ seats: [...seatsNamed("alpha"), desk], levels: ["work"], look: PLAIN_LOOK });
+    expect(tree.map(plainText)).toEqual([
+      "2 seats: 1 working, 1 idle, 0 waiting, 0 exited",
+      "└─ main  2 seats · 1 working",
+      "   ├─ ● alpha  working  running       pid 11  ep-1",
+      `   └─ ○ desk   idle     running pipe  pid 7           desktop ${desktopSession}`,
+    ]);
+    const seats = seatsNamed("b", "alpha");
+    const flat = (rows: readonly PlacedSeat[]): string[] =>
+      rosterBlock({ seats: rows, levels: [], look: PLAIN_LOOK, recent: RECENT }).map((line) =>
+        plainText(line).trimEnd(),
+      );
+    const withoutHistory = rosterBlock({ seats, levels: [], look: PLAIN_LOOK }).map((line) =>
+      plainText(line).trimEnd(),
     );
-  });
-
-  test("grouped by nothing, a DESKTOP column names each seat's session where any seat has one", () => {
-    const seats = [
-      seat("alpha", { pid: 11 }),
-      seat("desk", { pid: 7, isPipe: true, hostSession: desktopSession }),
-    ];
-    expect(
-      rosterBlock({ seats, levels: [], look: PLAIN_LOOK }).map((line) => plainText(line).trimEnd()),
-    ).toEqual([
-      "SEAT   REPO    WORK  ACTIVITY  STATE         PID  EPISODE  DESKTOP",
-      "alpha  acme/w  main  ○ idle    running       11   -        -",
-      `desk   acme/w  main  ○ idle    running pipe  7    -        ${desktopSession}`,
+    expect(withoutHistory).toEqual([
+      "SEAT   REPO    WORK  ACTIVITY   STATE     PID  EPISODE",
+      "alpha  acme/w  main  ● working  running   11   ep-1",
+      "b      acme/w  main  ✗ dead     exited 3  2    -",
+    ]);
+    expect(flat(seats)).toEqual([
+      "SEAT   REPO    WORK  ACTIVITY   STATE     PID  EPISODE  RECENT",
+      "alpha  acme/w  main  ● working  running   11   ep-1     ··●●",
+      "b      acme/w  main  ✗ dead     exited 3  2    -        ○○✗✗",
+    ]);
+    const linked = flat([...seats, desk]);
+    expect(linked.map((line) => line.trim().split(COLUMN_GAP).slice(-2))).toEqual([
+      ["DESKTOP", "RECENT"],
+      ["-", "··●●"],
+      [desktopSession, "····"],
+      ["-", "○○✗✗"],
     ]);
   });
 });
@@ -129,31 +106,18 @@ describe("each seat's recent activity in the list", () => {
   test("each seat line carries its strip after its name where the daemon keeps history, an empty one without a record", () => {
     const lines = rosterBlock({
       seats: seatsNamed("alpha", "b", "cut"),
-      levels: ["work"],
+      levels: ["repo", "work"],
       look: PLAIN_LOOK,
       recent: RECENT,
     });
     expect(lines.map((line) => plainText(line))).toEqual([
       "3 seats: 1 working, 0 idle, 1 waiting, 1 exited",
-      "├─ feature/x  1 seat · 0 working",
-      "│  └─ ◐ cut    ····  waiting  running   pid -",
-      "└─ main  2 seats · 1 working",
-      "   ├─ ● alpha  ··●●  working  running   pid 11  ep-1",
-      "   └─ ✗ b      ○○✗✗  dead     exited 3  pid 2",
-    ]);
-  });
-
-  test("grouped by nothing, the strip is the table's last column", () => {
-    const lines = rosterBlock({
-      seats: seatsNamed("alpha", "b"),
-      levels: [],
-      look: PLAIN_LOOK,
-      recent: RECENT,
-    });
-    expect(lines.map((line) => plainText(line).trimEnd())).toEqual([
-      "SEAT   REPO    WORK  ACTIVITY   STATE     PID  EPISODE  RECENT",
-      "alpha  acme/w  main  ● working  running   11   ep-1     ··●●",
-      "b      acme/w  main  ✗ dead     exited 3  2    -        ○○✗✗",
+      "└─ acme/w  3 seats · 1 working",
+      "   ├─ feature/x  1 seat · 0 working",
+      "   │  └─ ◐ cut    ····  waiting  running   pid -",
+      "   └─ main  2 seats · 1 working",
+      "      ├─ ● alpha  ··●●  working  running   pid 11  ep-1",
+      "      └─ ✗ b      ○○✗✗  dead     exited 3  pid 2",
     ]);
   });
 });

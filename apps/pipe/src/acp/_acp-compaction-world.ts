@@ -1,3 +1,4 @@
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -13,7 +14,6 @@ import { createFakeWakeupWatch, type FakeContextOptions } from "./_acp-fake-stor
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * A `seatd-pipe --acp` session in a turn `agy` has not answered yet, for the tests of `agy` compacting its own
@@ -91,7 +91,7 @@ async function startTurn(
   const observeInteraction = (fact: SessionFact): void => {
     told.push(fact);
   };
-  const running = runAcpSession({ ...harness.deps, observeInteraction }, stdin.iterable);
+  const running = runAgyDesktop({ ...harness.deps, observeInteraction }, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   if (earlierTurns > 0) {

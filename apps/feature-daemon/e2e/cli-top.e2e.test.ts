@@ -90,28 +90,6 @@ afterAll(async () => {
 });
 
 describe("the screen it opens and puts back", () => {
-  test("it opens on the alternate screen, its header totals the seats, and q puts the terminal back", async () => {
-    const pty = openTop();
-    const text = await pty.until("the seats", showsSeats);
-    expect(pty.isAlternate()).toBe(true);
-    expect(text).toMatch(TOTALS);
-    await press(pty, "q");
-    expect(await pty.ended()).toBe(EXIT.ok);
-    expect(pty.isAlternate()).toBe(false);
-  });
-
-  test("Ctrl-C ends it as q does, and so does a terminal that closes", async () => {
-    const interrupted = openTop();
-    await interrupted.until("the seats", showsSeats);
-    await press(interrupted, KEY.interrupt);
-    expect(await interrupted.ended()).toBe(EXIT.ok);
-    expect(interrupted.isAlternate()).toBe(false);
-    const closed = openTop();
-    await closed.until("the seats", showsSeats);
-    closed.closeTerminal();
-    expect(await closed.ended()).toBeDefined();
-  });
-
   test("without a terminal, or with --json, it refuses as a bad invocation and points to seatd list", async () => {
     const piped = await cliOn({ home: home.dir, root: home.rootDir }).pipe(["top"]);
     expect(piped.code).toBe(EXIT.usage);
@@ -133,13 +111,18 @@ describe("the screen it opens and puts back", () => {
     await pty.until("the line at 120 by 9", (text) => text.includes("it is 120 by 9"));
     pty.resize({ cols: 120, rows: 30 });
     expect(await pty.until("the seats again", showsSeats)).not.toContain("at least 60 by 10");
+    await press(pty, KEY.interrupt);
+    expect(await pty.ended()).toBe(EXIT.ok);
+    expect(pty.isAlternate()).toBe(false);
   });
 });
 
 describe("what it shows", () => {
-  test("the seats under repository then work, each with its 30-minute strip, and g cycles the grouping", async () => {
+  test("top totals and groups the seats on the alternate screen; g cycles grouping and q restores it", async () => {
     const pty = openTop();
-    await pty.until("the seats", showsSeats);
+    const text = await pty.until("the seats", showsSeats);
+    expect(pty.isAlternate()).toBe(true);
+    expect(text).toMatch(TOTALS);
     const [gadgets, develop, bee, widgets, main, ant] = [
       "acme/gadgets",
       "develop",
@@ -164,6 +147,9 @@ describe("what it shows", () => {
       "repository then work again",
       () => rowOf(pty, "acme/gadgets") >= 0 && rowOf(pty, "develop") >= 0,
     );
+    await press(pty, "q");
+    expect(await pty.ended()).toBe(EXIT.ok);
+    expect(pty.isAlternate()).toBe(false);
   });
 
   test("--by work groups as list --by does, and --interval 1 shows a seat started after the view opened", async () => {
@@ -174,11 +160,13 @@ describe("what it shows", () => {
     unwrap(await daemon.host.spawn({ seat: "dog", provider: "sh", extraArgs: [], workDir: world.widgets }));
     await pty.until("dog, started after it opened", (text) => text.includes(" dog "), { ms: TIMES.newSeat });
     unwrap(await daemon.host.kill("dog"));
+    pty.closeTerminal();
+    expect(await pty.ended()).toBeDefined();
   });
 });
 
 describe("its keys", () => {
-  test("j, k, Down and Up move the selection, s opens its status, / filters and ? lists the keys", async () => {
+  test("j/k and arrows select bee for status and read-only attach; detach returns to the same selection before filtering and help", async () => {
     const pty = openTop(["--by", "none", "--interval", "30"]);
     await pty.until("the seats", showsSeats);
     await selects(pty, "ant");
@@ -192,6 +180,17 @@ describe("its keys", () => {
     await pty.until("bee's status panel", (text) => text.includes("declaration") && text.includes("episode"));
     await press(pty, KEY.escape);
     await pty.until("the seats again", (text) => showsSeats(text) && !text.includes("declaration"));
+
+    await selects(pty, "bee");
+    await press(pty, "\r");
+    await pty.until("the seat's own screen", (text) => !text.includes("seatd top"));
+    await press(pty, "e", "c", "h", "o", "\r");
+    await press(pty, KEY.detach);
+    const back = await pty.until("the view again", showsSeats);
+    expect(pty.isAlternate()).toBe(true);
+    expect(back).toContain("detached");
+    expect(await seatsRunning()).toEqual(expect.arrayContaining([...SEATS]));
+    await selects(pty, "bee");
     await press(pty, "/", "c", "a");
     await pty.until(
       "only cat",
@@ -204,19 +203,6 @@ describe("its keys", () => {
     );
     await press(pty, KEY.escape, "q");
     expect(await pty.ended()).toBe(EXIT.ok);
-    expect(await seatsRunning()).toEqual(expect.arrayContaining([...SEATS]));
-  });
-
-  test("Enter attaches read-only to the selected seat, nothing typed reaches it, and detaching comes back", async () => {
-    const pty = openTop(["--by", "none", "--interval", "30"]);
-    await pty.until("the seats", showsSeats);
-    await press(pty, "j", "\r");
-    await pty.until("the seat's own screen", (text) => !text.includes("seatd top"));
-    await press(pty, "e", "c", "h", "o", "\r");
-    await press(pty, KEY.detach);
-    const back = await pty.until("the view again", showsSeats);
-    expect(pty.isAlternate()).toBe(true);
-    expect(back).toContain("detached");
     expect(await seatsRunning()).toEqual(expect.arrayContaining([...SEATS]));
   });
 });

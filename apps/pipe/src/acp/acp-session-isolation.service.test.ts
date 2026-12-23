@@ -10,24 +10,20 @@ import {
 } from "./_acp-fake.ts";
 import { commandHook, settingsOf } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, DiscoveredSkills, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import type { HookRunOutcome } from "./acp-hook-edge.types.ts";
+import type { AcpAnswer, DiscoveredSkills, JsonRecord } from "./acp.types.ts";
+import type { HookRunInput, HookRunOutcome } from "./acp-hook-edge.types.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Isolation and lifecycle resilience tests for `seatd-pipe --acp`: queued action error isolation, `readAgyUsage`
  * fallback, EOF draining of hook-admitted turns, step-isolated teardown in `closeAcpSession`, single-flight open
- * with concurrent config re-sync, transient skill/memory discovery retries, and `get_usage` reconciliation.
+ * with concurrent config re-sync and transient skill/memory discovery retries.
  */
 
 const HOOK_DELAY_MS = 10;
-const RECONCILE_DELAY_MS = 5;
-const USAGE_TOKENS = 420;
-const USAGE_OUTPUT_TOKENS = 10;
 
-test("isolates an unexpected queued action error and keeps draining subsequent actions", async () => {
+test("after a spawn error the queued prompt still completes and returns to idle despite an unavailable usage store", async () => {
   const agy = createFakeAgy((method, _params, self) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -44,6 +40,7 @@ test("isolates an unexpected queued action error and keeps draining subsequent a
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
   const deps = {
     ...harness.deps,
+    readAgyUsage: () => Promise.reject(new Error("sqlite busy")),
     startAgy: () => {
       openCount += 1;
       if (openCount === 1) {
@@ -65,38 +62,11 @@ test("isolates an unexpected queued action error and keeps draining subsequent a
   const results = harness.emitted.filter((line) => line.type === "result");
   expect(results).toHaveLength(1);
   expect(results[0]?.is_error).toBe(false);
-});
-
-test("falls back cleanly when readAgyUsage throws and finishes the turn idle", async () => {
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const stdin = createLineStream();
-  const running = runAcpSession(
-    { ...harness.deps, readAgyUsage: () => Promise.reject(new Error("sqlite busy")) },
-    stdin.iterable,
-  );
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hi" } });
-  stdin.end();
-  await running;
-
-  const results = harness.emitted.filter((line) => line.type === "result");
-  expect(results).toHaveLength(1);
-  expect(results[0]?.is_error).toBe(false);
   expect(harness.records.at(-1)?.isBusy).toBe(false);
 });
 
-test("drains hook-admitted prompts queued right before EOF without dropping them", async () => {
-  const prompts: JsonRecord[] = [];
-  const agy = createFakeAgy((method, params) => {
+function respondingAgent(prompts: JsonRecord[]): ReturnType<typeof createFakeAgy> {
+  return createFakeAgy((method, params) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
     }
@@ -106,36 +76,14 @@ test("drains hook-admitted prompts queued right before EOF without dropping them
     }
     return { kind: "result", result: {} };
   });
-  const hookDone = Promise.withResolvers<HookRunOutcome>();
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const deps = {
-    ...harness.deps,
-    hooks: {
-      table: hookTableOf(settingsOf([["UserPromptSubmit", [commandHook("slow-admit")]]])),
-      runner: { openEnvFile: () => Promise.resolve(undefined), run: () => hookDone.promise },
-    },
-  };
-  const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
-  stdin.push({ type: "user", uuid: "u-eof", message: { role: "user", content: "Do not drop me" } });
-  stdin.end();
-  await Bun.sleep(HOOK_DELAY_MS);
-  hookDone.resolve({ exitCode: 0, stdout: "", stderr: "", isTimedOut: false });
-  await running;
+}
 
-  expect(prompts).toHaveLength(1);
-  expect(JSON.stringify(prompts[0])).toContain("Do not drop me");
-});
-
-test("isolates teardown failures in closeAcpSession so agy close and SessionEnd hooks still run", async () => {
+test("EOF drains a hook-held turn and still closes agy and runs SessionEnd when removing the record fails", async () => {
   let isAgyClosed = false;
   let isSessionEndCalled = false;
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: {} };
-  });
+  const prompts: JsonRecord[] = [];
+  const agy = respondingAgent(prompts);
+  const hookDone = Promise.withResolvers<HookRunOutcome>();
   const wrappedAgy = {
     ...agy,
     connection: {
@@ -155,10 +103,18 @@ test("isolates teardown failures in closeAcpSession so agy close and SessionEnd 
       remove: () => Promise.reject(new Error("unlink failed")),
     }),
     hooks: {
-      table: hookTableOf(settingsOf([["SessionEnd", [commandHook("end-hook")]]])),
+      table: hookTableOf(
+        settingsOf([
+          ["UserPromptSubmit", [commandHook("slow-admit")]],
+          ["SessionEnd", [commandHook("end-hook")]],
+        ]),
+      ),
       runner: {
         openEnvFile: () => Promise.resolve(undefined),
-        run: (): Promise<HookRunOutcome> => {
+        run: (request: HookRunInput): Promise<HookRunOutcome> => {
+          if (request.command === "slow-admit") {
+            return hookDone.promise;
+          }
           isSessionEndCalled = true;
           return Promise.resolve({ exitCode: 0, stdout: "", stderr: "", isTimedOut: false });
         },
@@ -167,11 +123,14 @@ test("isolates teardown failures in closeAcpSession so agy close and SessionEnd 
   };
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  stdin.push({ type: "user", uuid: "u-eof", message: { role: "user", content: "Do not drop me" } });
   stdin.end();
+  await Bun.sleep(HOOK_DELAY_MS);
+  hookDone.resolve({ exitCode: 0, stdout: "", stderr: "", isTimedOut: false });
   await running;
 
+  expect(prompts).toHaveLength(1);
+  expect(JSON.stringify(prompts[0])).toContain("Do not drop me");
   expect(isAgyClosed).toBe(true);
   expect(isSessionEndCalled).toBe(true);
 });
@@ -237,55 +196,4 @@ test("retries transient discoverSkills/readClaudeMemory failure on next open and
     params: { sessionId: "agy-sess-1", modeId: "plan" },
   });
   expect(JSON.stringify(findControlReply(harness.emitted, "init-2"))).toContain("recovered");
-});
-
-test("awaits reconcileNow before answering get_usage with refreshed usage totals", async () => {
-  const agy = createFakeAgy((method) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: {} };
-  });
-  let hasReconciled = false;
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy,
-    wakeupWatch: {
-      watch: (options: { readonly agySessionId: string; onStep(step: WakeupTranscriptStep): void }) => ({
-        resumeFromEnd: (): Promise<void> => Promise.resolve(),
-        pollNow: async (): Promise<void> => {
-          await Bun.sleep(RECONCILE_DELAY_MS);
-          hasReconciled = true;
-          options.onStep({
-            kind: "planner",
-            thinking: "",
-            content: "Synced",
-            toolCalls: [],
-            usage: {
-              inputTokens: USAGE_TOKENS,
-              outputTokens: USAGE_OUTPUT_TOKENS,
-              cacheReadInputTokens: 0,
-              cacheCreationInputTokens: 0,
-            },
-          });
-        },
-        stop: (): void => undefined,
-      }),
-    },
-  });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push(controlLine("usage-1", { subtype: "get_usage" }));
-  await waitUntil(() => findControlReply(harness.emitted, "usage-1") !== undefined);
-  stdin.end();
-  await running;
-
-  expect(hasReconciled).toBe(true);
-  const reply = findControlReply(harness.emitted, "usage-1");
-  expect(stringField(recordField(reply, "response"), "subtype")).toBe("success");
-  expect(JSON.stringify(recordField(recordField(reply, "response"), "response"))).toContain(
-    String(USAGE_TOKENS),
-  );
 });

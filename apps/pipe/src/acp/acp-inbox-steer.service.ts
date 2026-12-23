@@ -2,7 +2,6 @@ import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks, isUndecidedByHooks } from "./acp-hook-admission.policy.ts";
 import {
-  confirmInboxPrompt,
   finishInboxPrompt,
   isInboxEntry,
   isPromptNotAdmitted,
@@ -17,7 +16,7 @@ import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { stopRefusedSteer } from "./acp-stop-steers.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
-import { isNativeEndTurn, omitPrompt } from "./acp-turn-end.service.ts";
+import { isNativeEndTurn, isPromptOfTurn, omitPrompt } from "./acp-turn-end.service.ts";
 import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
@@ -255,8 +254,8 @@ function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: Ac
   if (!stillAdmitted(state, steer.pending)) {
     return;
   }
-  if (isNativeEndTurn(settled)) {
-    confirmInboxPrompt(state, steer.entry.uuid);
+  if (isNativeEndTurn(settled) && isPromptOfTurn(state.steer, steer.prompt)) {
+    state.steer.inboxAtEnd.add(steer.pending);
     return;
   }
   if (settled.kind === "refused" && isPromptNotAdmitted(settled)) {

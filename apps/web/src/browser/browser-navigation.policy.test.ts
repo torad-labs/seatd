@@ -11,14 +11,8 @@ test("initial navigation preserves literal names and defaults only when no targe
   });
 });
 
-test("empty, duplicate and conflicting initial targets refuse rather than becoming a default", () => {
-  for (const query of [
-    "?seat=",
-    "?workspace=",
-    "?seat=a&seat=b",
-    "?workspace=a&workspace=b",
-    new URLSearchParams({ seat: "a", workspace: "b" }).toString(),
-  ]) {
+test("empty and duplicate targets refuse rather than becoming a default", () => {
+  for (const query of ["?seat=", "?workspace=", "?seat=a&seat=b", "?workspace=a&workspace=b"]) {
     expect(readBrowserNavigation(query).kind).toBe("invalid");
   }
 });

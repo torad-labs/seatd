@@ -19,7 +19,10 @@ const STDIO: AcpMcpServer = {
   env: [{ name: "API_KEY", value: "key-val" }],
 };
 
-test("every secret slot is given an empty value in the commands Codex runs", () => {
+test("Codex adds a shell policy only to blank each secret slot, without replacing user exclusions", () => {
+  const plain: AcpMcpServer = { name: "plain", command: "/usr/bin/env", args: [], env: [] };
+  expect(codexMcpLaunchOf([plain]).args).toEqual(["-c", 'mcp_servers.plain.command="/usr/bin/env"']);
+
   const launch = codexMcpLaunchOf([BRIDGED, STDIO]);
   expect(Object.entries(launch.env)).toEqual([
     ["CODEX_MCP_HDR_0", "Bearer tok-val"],
@@ -30,17 +33,6 @@ test("every secret slot is given an empty value in the commands Codex runs", () 
     'shell_environment_policy.set.CODEX_MCP_ENV_0=""',
   ]);
 });
-
-test("the user's own shell policy is never replaced: no exclude list is passed", () => {
-  const launch = codexMcpLaunchOf([BRIDGED, STDIO]);
-  expect(launch.args.some((arg) => arg.startsWith("shell_environment_policy.exclude"))).toBe(false);
-});
-
-test("a launch with no secret slot passes no shell policy at all", () => {
-  const plain: AcpMcpServer = { name: "plain", command: "/usr/bin/env", args: [], env: [] };
-  expect(codexMcpLaunchOf([plain]).args).toEqual(["-c", 'mcp_servers.plain.command="/usr/bin/env"']);
-});
-
 function stdioServerOf(names: readonly string[]): AcpMcpServer {
   return {
     name: "local",

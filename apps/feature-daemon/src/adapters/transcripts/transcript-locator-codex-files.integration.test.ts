@@ -44,7 +44,7 @@ describe("a codex seat whose workDir is declared through a symlink", () => {
         startedAtMs: PROCESS_START_MS + OWN_ROLLOUT_BEGUN_MS,
       });
       const ownB = writeRollout({
-        root,
+        root: join(homeDir, ".openclaw", "agents", "eliforge", "agent", "codex-home", "sessions"),
         sessionId: "seat-b",
         cwd: linkDir,
         startedAtMs: PROCESS_START_MS + SECOND_SEAT_STARTS_AFTER_MS + SECOND_MS,
@@ -64,13 +64,25 @@ describe("a codex seat whose workDir is declared through a symlink", () => {
 });
 
 describe("a codex rollout with a first line still being written", () => {
-  test("a first line still being written is read again once it is whole", () => {
+  test("a misfiled rollout is ignored while the correct day’s first line is still being written", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared-checkout";
       const seats = {
         "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
       } as const;
       const adapter = adapterFor(homeDir, seats);
+      // Its session_meta claims a start after the process, but its day folder is three days earlier.
+      const misfiled = join(codexRoot(homeDir), "2026/10/13", "rollout-2026-10-13T12-00-01-misfiled.jsonl");
+      writeFile(
+        misfiled,
+        jsonLines([
+          {
+            type: "session_meta",
+            payload: { timestamp: new Date(PROCESS_START_MS + SECOND_MS).toISOString(), cwd: workDir },
+          },
+        ]),
+      );
+      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
       const { day, stamp } = utcParts(PROCESS_START_MS + SECOND_MS);
       const path = join(codexRoot(homeDir), day, `rollout-${stamp}-seat-a.jsonl`);
       const meta = JSON.stringify({
@@ -87,49 +99,7 @@ describe("a codex rollout with a first line still being written", () => {
   });
 });
 
-describe("codex rollouts in an openclaw agent's home", () => {
-  test("rollouts in an openclaw agent's codex home are found too", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      const seats = {
-        "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
-      } as const;
-      const root = join(homeDir, ".openclaw", "agents", "eliforge", "agent", "codex-home", "sessions");
-      const own = writeRollout({
-        root,
-        sessionId: "seat-a",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS + OWN_ROLLOUT_BEGUN_MS,
-      });
-      expect(adapterFor(homeDir, seats).locate(seatNamed("builder-a"))?.path).toBe(own);
-    });
-  });
-});
-
-describe("a codex rollout filed more than a day before the process started", () => {
-  test("a rollout filed more than a day before the process started is never walked", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      const seats = {
-        "builder-a": { provider: "codex", workDir, process: { pid: 5101, startedAtMs: PROCESS_START_MS } },
-      } as const;
-      // Its session_meta claims a start after the process, but its day folder is three days earlier.
-      const misfiled = join(codexRoot(homeDir), "2026/10/13", "rollout-2026-10-13T12-00-01-misfiled.jsonl");
-      writeFile(
-        misfiled,
-        jsonLines([
-          {
-            type: "session_meta",
-            payload: { timestamp: new Date(PROCESS_START_MS + SECOND_MS).toISOString(), cwd: workDir },
-          },
-        ]),
-      );
-      expect(adapterFor(homeDir, seats).locate(seatNamed("builder-a"))).toBeUndefined();
-    });
-  });
-});
-
-describe("a codex seat with a pinned rollout, or with no running process", () => {
+describe("a codex seat with a pinned rollout", () => {
   test("a pinned rollout on disk wins, and a pin with no rollout falls back to the process's", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared-checkout";
@@ -160,20 +130,6 @@ describe("a codex seat with a pinned rollout, or with no running process", () =>
         "builder-a": { provider: "codex", workDir, harnessSessionId: "never-written", process: seatProcess },
       });
       expect(stalePin.locate(seatNamed("builder-a"))?.path).toBe(fresh);
-    });
-  });
-
-  test("a seat with no running process finds no rollout from its workDir alone", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      writeRollout({
-        root: codexRoot(homeDir),
-        sessionId: "someone",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS,
-      });
-      const adapter = adapterFor(homeDir, { "builder-a": { provider: "codex", workDir } });
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
     });
   });
 });

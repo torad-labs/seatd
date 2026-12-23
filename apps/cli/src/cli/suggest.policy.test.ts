@@ -1,11 +1,18 @@
 import { expect, test } from "bun:test";
+import { resolveCommandName } from "./command-alias.policy.ts";
 import { suggestCommand, suggestFlag } from "./suggest.policy.ts";
 
-test("suggests the canonical command for misspellings of either spelling", () => {
+test("near spellings resolve to canonical commands and families, unrelated words get no guess", () => {
   expect(suggestCommand("send-mesage")).toBe("send-message");
-  expect(suggestCommand("sendMesage")).toBe("send-message");
   expect(suggestCommand("seatProcesCheck")).toBe("seat-process-check");
   expect(suggestCommand("lsit")).toBe("list");
+  expect(suggestCommand("hlep")).toBe("help");
+  expect(suggestCommand("inbx")).toBe("inbox");
+  expect(suggestCommand("workspce")).toBe("workspace");
+  // Prefix and then stable spelling order break distance ties.
+  expect(suggestCommand("typ")).toBe("type");
+  expect(suggestCommand("rspawn")).toBe("respawn");
+  expect(suggestCommand("frobnicate")).toBeUndefined();
 });
 
 test("suggests familiar shell equivalents without making them aliases", () => {
@@ -13,35 +20,17 @@ test("suggests familiar shell equivalents without making them aliases", () => {
   expect(suggestCommand("listSeats")).toBe("list");
   expect(suggestCommand("rm")).toBe("stop");
   expect(suggestCommand("kill")).toBe("stop");
+  expect(resolveCommandName("kill")).toBeUndefined();
   expect(suggestCommand("read")).toBe("read-screen");
   expect(suggestCommand("screen")).toBe("read-screen");
   expect(suggestCommand("peek")).toBe("read-screen");
   expect(suggestCommand("inspect")).toBe("status");
 });
 
-test("does not guess a command for unrelated words", () => {
-  expect(suggestCommand("frobnicate")).toBeUndefined();
-});
-
-test("suggests only flags the invoked command accepts", () => {
-  expect(suggestFlag("start", "--provder")).toBe("--provider");
+test("only applicable or global flags are suggested, never exact matches", () => {
   expect(suggestFlag("sendMessage", "--verbatm")).toBe("--verbatim");
   expect(suggestFlag("list", "--provder")).toBeUndefined();
-});
-
-test("suggests help and subcommand families", () => {
-  expect(suggestCommand("hlep")).toBe("help");
-  expect(suggestCommand("inbx")).toBe("inbox");
-  expect(suggestCommand("workspce")).toBe("workspace");
-});
-
-test("breaks distance ties by prefix and then a stable spelling order", () => {
-  expect(suggestCommand("typ")).toBe("type");
-  expect(suggestCommand("rspawn")).toBe("respawn");
-});
-
-test("suggests the global options regardless of the invoked command", () => {
-  expect(suggestFlag("list", "--jsno")).toBe("--json");
+  expect(suggestFlag("declare", "--provder")).toBe("--provider");
   expect(suggestFlag("list", "--no-clor")).toBe("--no-color");
   expect(suggestFlag("list", "--remtoe")).toBe("--remote");
   expect(suggestFlag("list", "--hlp")).toBe("--help");

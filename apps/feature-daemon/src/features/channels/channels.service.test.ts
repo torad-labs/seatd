@@ -52,15 +52,6 @@ describe("named channels, as tmux wait-for keeps them", () => {
     expect(await written(other)).toBe(true);
   });
 
-  test("a signal no one waits for is kept once, for the next wait, which returns at once", async () => {
-    const { channels } = world();
-    expect(channels.signal("selection-ready")).toBe(0);
-    expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
-    const later = channels.wait("selection-ready", OPEN_WAIT);
-    expect(channels.signal("selection-ready")).toBe(1);
-    expect(await written(later)).toBe(true);
-  });
-
   test("past the kept-signal cap, the oldest kept signal is forgotten and the newest is kept", async () => {
     const { clock, channels } = world();
     for (let index = 0; index <= KEPT_SIGNAL_LIMIT; index += 1) {
@@ -72,14 +63,18 @@ describe("named channels, as tmux wait-for keeps them", () => {
     expect(await written(forgotten)).toBe(false);
   });
 
-  test("a wait whose deadline passes answers unsignaled, and a later signal is kept rather than lost to it", async () => {
+  test("the next wait alone consumes signals sent after a deadline", async () => {
     const { clock, channels } = world();
     const waited = channels.wait("selection-ready", OPEN_WAIT);
     clock.advance(BEFORE_DEADLINE_MS);
     clock.advance(1);
     expect(await written(waited)).toBe(false);
     expect(channels.signal("selection-ready")).toBe(0);
+    expect(channels.signal("selection-ready")).toBe(0);
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
+    const later = channels.wait("selection-ready", OPEN_WAIT);
+    expect(channels.signal("selection-ready")).toBe(1);
+    expect(await written(later)).toBe(true);
   });
 });
 

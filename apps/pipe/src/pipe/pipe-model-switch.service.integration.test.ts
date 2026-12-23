@@ -62,7 +62,8 @@ const EXPECTED_PLAIN_ARGV = [
 test("swaps the program under the same seat, keeps the conversation, and swaps back", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    host.send(`${INITIALIZE}\n`);
+    const version = '{"type":"control_request","request_id":"v1","request":{"subtype":"get_binary_version"}}';
+    host.send(`${version}\n${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
 
@@ -182,43 +183,6 @@ test("a launch started on the translator keeps Gemini switches in-process and sw
   });
 });
 
-test("starts the translator directly when launched on plain claude with a translator --model, and swaps back", async () => {
-  const directGeminiArgs = ["--input-format", "stream-json", `--model=${TRANSLATOR_MODEL}`];
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, directGeminiArgs) }, async ({ daemon, host, deps }) => {
-    wireHost(host);
-    host.send(`${INITIALIZE}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, directGeminiArgs), deps);
-    await until(() => host.started.length === 1, "started directly on translator");
-    const [first] = host.started;
-    expect(first?.argv).toEqual([
-      ...WRAPPER,
-      TRANSLATOR,
-      ...TRANSLATOR_ARGS,
-      PEER_SOCKET_ON,
-      `--stands-in-for=${PROGRAM}`,
-      ...directGeminiArgs,
-    ]);
-    if (first !== undefined) {
-      host.setSessionId(first.pid, SESSION_ID);
-    }
-    await until(() => daemon.reports().length === 1, "start reported");
-
-    host.send(`${SET_PLAIN}\n`);
-    await until(() => host.started.length === SECOND_LAUNCH, "swapped to plain claude");
-    const [, plain] = host.started;
-    expect(plain?.argv).toEqual([
-      ...WRAPPER,
-      PROGRAM,
-      "--input-format",
-      "stream-json",
-      `--model=${PLAIN_MODEL}`,
-      `--resume=${SESSION_ID}`,
-    ]);
-    plain?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  });
-});
-
 test("swaps a seat that started on the translator and has no session yet to a fresh plain claude", async () => {
   const directGeminiArgs = ["--input-format", "stream-json", `--model=${TRANSLATOR_MODEL}`];
   await inScene(
@@ -231,6 +195,14 @@ test("swaps a seat that started on the translator and has no session yet to a fr
         () => host.started.length === 1 && daemon.reports().length === 1,
         "started on the translator",
       );
+      expect(host.started[0]?.argv).toEqual([
+        ...WRAPPER,
+        TRANSLATOR,
+        ...TRANSLATOR_ARGS,
+        PEER_SOCKET_ON,
+        `--stands-in-for=${PROGRAM}`,
+        ...directGeminiArgs,
+      ]);
       host.send(`${SET_PLAIN}\n${AFTER}\n`);
       await until(() => host.started.length === SECOND_LAUNCH, "swapped to plain claude");
       const [, plain] = host.started;

@@ -36,8 +36,8 @@ const SPAWN_REQUEST: TerminalSpawn = {
 interface FakeSocket {
   readonly socket: SessionSocket;
   readonly written: Uint8Array[];
-  endCount: number;
-  flushCount: number;
+  flushed: readonly Uint8Array[];
+  isEnded: boolean;
   writeBehavior: "full" | "prefix" | "backpressured" | "minus-one" | "throw";
 }
 
@@ -45,8 +45,8 @@ function createFakeSocket(): FakeSocket {
   const written: Uint8Array[] = [];
   const fake: FakeSocket = {
     written,
-    endCount: 0,
-    flushCount: 0,
+    flushed: [],
+    isEnded: false,
     writeBehavior: "full",
     socket: {
       write: (bytes: Uint8Array): number => {
@@ -67,10 +67,10 @@ function createFakeSocket(): FakeSocket {
         return bytes.byteLength;
       },
       flush: (): void => {
-        fake.flushCount += 1;
+        fake.flushed = written.slice();
       },
       end: (): void => {
-        fake.endCount += 1;
+        fake.isEnded = true;
       },
     },
   };

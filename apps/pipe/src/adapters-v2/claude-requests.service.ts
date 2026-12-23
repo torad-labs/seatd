@@ -13,6 +13,7 @@ interface Request {
   kind: string;
 }
 interface Card {
+  writing?: { fallback?: "withdrawn" | "lost" } | undefined;
   identity: Request;
   input: Fields;
   callFingerprint: string;
@@ -150,31 +151,58 @@ class ClaudeRequests {
     if (card === undefined) {
       return [];
     }
-    return [this.settle(card, { outcome: "withdrawn" })];
+    return this.withdraw(card, "withdrawn");
   }
-  clear(outcome: "withdrawn" | "lost"): AdapterFact[] {
-    return Array.from(this.cards.values(), (card) => this.settle(card, { outcome }));
-  }
-  /** An answer the program was given by whoever else drives it. */
-  answered(response: unknown): AdapterFact[] {
-    if (!isObject(response)) {
+  withdraw(card: Card, outcome: "withdrawn" | "lost"): AdapterFact[] {
+    if (card.writing !== undefined) {
+      card.writing.fallback ??= outcome;
       return [];
     }
-    const card = this.cards.get(String(response.request_id));
-    if (card === undefined) {
-      return [];
+    return [this.settle(card, { outcome })];
+  }
+  clear(outcome: "withdrawn" | "lost"): AdapterFact[] {
+    return [...this.cards.values()].flatMap((card) => this.withdraw(card, outcome));
+  }
+  // Output may withdraw a card before the OS completes its caller's write. Settle it exactly once, on the
+  // result of that write; never make the output reader wait for the input pipe to drain.
+  reserve(response: unknown): ((isWritten: boolean) => AdapterFact[]) | undefined {
+    if (!(isObject(response) && isName(response.request_id))) {
+      return undefined;
+    }
+    const card = this.cards.get(response.request_id);
+    if (card === undefined || card.writing !== undefined) {
+      return undefined;
     }
     let outcome = "withdrawn";
     if (response.subtype === "success" && isObject(response.response)) {
-      outcome = outcomeOf(card, response.response);
+      const reply = response.response;
+      if (reply.toolUseID !== undefined && reply.toolUseID !== card.identity.call) {
+        return undefined;
+      }
+      outcome = outcomeOf(card, reply);
     }
-    return [this.settle(card, { outcome })];
+    const pending: NonNullable<Card["writing"]> = {};
+    card.writing = pending;
+    return (isWritten: boolean): AdapterFact[] => {
+      if (card.writing !== pending || this.cards.get(card.identity.native) !== card) {
+        return [];
+      }
+      card.writing = undefined;
+      if (isWritten) {
+        return [this.settle(card, { outcome })];
+      }
+      if (pending.fallback === undefined) {
+        return [];
+      }
+      return this.withdraw(card, pending.fallback);
+    };
   }
   answer(action: DriverAction): DriverResult {
     const { payload, actor, name } = action;
     const card = this.cards.get(String(payload.native));
     if (
       card === undefined ||
+      card.writing !== undefined ||
       actor !== this.owner ||
       payload.prompt !== card.identity.prompt ||
       payload.call !== card.identity.call ||

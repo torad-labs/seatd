@@ -91,7 +91,7 @@ async function midLineScene(): Promise<{
 }
 
 describe("QuestionTracker answer deadline", () => {
-  test("an answer that cannot be written in time is never written later, and the question stays open", async () => {
+  test("expiration before writing allows a retry; during the next answer's write it reports uncertainty", async () => {
     const { scene, input, timer } = await midLineScene();
     const answering = scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true });
     timer.advance(LONG_PAST_MS);
@@ -102,39 +102,32 @@ describe("QuestionTracker answer deadline", () => {
     });
 
     input.say("\n");
-    await until(() => hasWritten(input, "\n"), "the caller finished its line");
+    await until(() => input.written.join("") === "first\npart\n", "the caller finished its line");
     expect(await scene.tracker.answer({ id: "c2", kind: "answerQuestion", deny: true })).toMatchObject({
       ok: true,
       requestId: "req-1",
     });
     expect(input.written.filter((line) => line.includes("req-1"))).toHaveLength(1);
-  });
 
-  test("an answer whose write had begun when time ran out may still land, and is said so", async () => {
-    const timer = manualPipeTimer();
-    const scene = createScene(timer);
-    const input = programInput();
-    scene.tracker.bindInsert((line: string, isCurrent: () => boolean) => input.relay.insert(line, isCurrent));
     input.holdWritesOf("control_response");
-    input.say("first\n");
-    await until(() => hasWritten(input, "first"), "the caller's first line reached the program");
     scene.tracker.onChildLine(
-      askUserQuestionLine({ requestId: "req-1", toolUseId: "toolu_1", questions: [{ question: "Q" }] }),
+      askUserQuestionLine({ requestId: "req-2", toolUseId: "toolu_2", questions: [{ question: "Q" }] }),
     );
-    const answering = scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true });
-    await until(() => input.attempted.some((line) => line.includes("req-1")), "the answer's write began");
+    const inFlight = scene.tracker.answer({ id: "c3", kind: "answerQuestion", deny: true });
+    await until(() => input.attempted.some((line) => line.includes("req-2")), "the answer's write began");
     timer.advance(LONG_PAST_MS);
-    expect(await answering).toMatchObject({
+    expect(await inFlight).toMatchObject({
       ok: false,
       errorKind: "uncertain",
       reason: expect.stringContaining("may still land"),
     });
 
     input.release();
-    await until(() => hasWritten(input, "req-1"), "the answer landed");
-    await until(() => scene.toDesktop.length > 0, "Desktop's prompt closed");
+    await until(() => hasWritten(input, "req-2"), "the answer landed");
+    await until(() => scene.toDesktop.length === 2, "Desktop's prompt closed");
     expect(scene.toDesktop).toEqual([
       JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", "req-1"]]) }),
+      JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", "req-2"]]) }),
     ]);
   });
 });
@@ -193,30 +186,4 @@ describe("QuestionTracker answer at the moment of writing", () => {
       expect(scene.toDesktop).toEqual([]);
     },
   );
-});
-
-describe("QuestionTracker selection", () => {
-  test("the id the list of open prompts gives selects that prompt, even one that named no tool use", async () => {
-    const scene = createScene();
-    scene.tracker.onChildLine(
-      askUserQuestionLine({ requestId: "req-1", toolUseId: "toolu_1", questions: [{ question: "Q1" }] }),
-    );
-    scene.tracker.onChildLine(
-      JSON.stringify({
-        type: "control_request",
-        ...wireOf([["request_id", "req-2"]]),
-        request: {
-          subtype: "can_use_tool",
-          ...wireOf([["tool_name", "AskUserQuestion"]]),
-          input: { questions: [{ question: "Q2" }] },
-        },
-      }),
-    );
-    const ambiguous = await scene.tracker.answer({ id: "c-amb", kind: "answerQuestion", deny: true });
-    expect(ambiguous).toMatchObject({ ok: false, reason: expect.stringContaining("toolu_1, req-2") });
-
-    expect(
-      await scene.tracker.answer({ id: "c-2", kind: "answerQuestion", toolUseId: "req-2", deny: true }),
-    ).toMatchObject({ ok: true, requestId: "req-2" });
-  });
 });

@@ -66,7 +66,7 @@ interface TraceState {
   readonly bound: Map<object, BoundGeneration>;
   readonly inputs: Map<string, OpenInput>;
   readonly prompts: Map<string, OpenPrompt>;
-  readonly calls: Map<string, OfTurn>;
+  readonly calls: Map<string, OfTurn & { isCompacted?: true }>;
   readonly tasks: Map<string, OpenTask>;
   /** The turn last ended on each connection, until what it used is told. The connection may be gone by then. */
   readonly ended: WeakMap<object, OfTurn>;

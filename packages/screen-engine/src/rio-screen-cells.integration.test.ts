@@ -2,6 +2,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { encoder, sgr, TEST_TIMEOUT_MS } from "./_screen-test-support.ts";
 import { RioScreen } from "./rio-screen.ts";
+import type { RioScreenCell } from "./rio-screen.types.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -28,35 +29,22 @@ const DEFAULT_STYLE = {
 } as const;
 
 describe("the screen engine's cell snapshot", () => {
-  test("plain text snapshots as narrow cells in the untouched style", () => {
+  test("narrow and wide glyphs, spacers and blanks keep their widths and untouched styles", () => {
     using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode("ab"));
+    screen.feed(encoder.encode("ab界"));
     const rows = screen.cells();
-    expect(rows.length).toBe(2);
-    expect(rows[0]?.length).toBe(10);
-    expect(rows[0]?.[0]).toEqual({ text: "a", width: 1, style: { ...DEFAULT_STYLE } });
-    expect(rows[0]?.[1]).toEqual({ text: "b", width: 1, style: { ...DEFAULT_STYLE } });
-    expect(rows[0]?.[2]).toEqual({ text: "", width: 1, style: { ...DEFAULT_STYLE } });
-    expect(rows[1]?.[0]).toEqual({ text: "", width: 1, style: { ...DEFAULT_STYLE } });
-  });
-
-  test("a styled run carries its colors and leaves the default style", () => {
-    using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode(`A${sgr("31")}B${sgr("0")}C`));
-    const [first] = screen.cells();
-    expect(first?.[0]?.style.isDefault).toBe(true);
-    expect(first?.[1]?.text).toBe("B");
-    expect(first?.[1]?.style).toMatchObject({ fgKind: 1, fg: 1, isDefault: false });
-    expect(first?.[2]?.style.isDefault).toBe(true);
-  });
-
-  test("a wide glyph snapshots as a leader and its spacer", () => {
-    using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode("界"));
-    const [first] = screen.cells();
-    expect(first?.[0]).toMatchObject({ text: "界", width: 2 });
-    expect(first?.[1]).toMatchObject({ text: "", width: 0 });
-    expect(first?.[2]).toMatchObject({ text: "", width: 1 });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveLength(10);
+    const blank: RioScreenCell = { text: "", width: 1, style: DEFAULT_STYLE };
+    const expected: RioScreenCell[] = [
+      { text: "a", width: 1, style: DEFAULT_STYLE },
+      { text: "b", width: 1, style: DEFAULT_STYLE },
+      { text: "界", width: 2, style: DEFAULT_STYLE },
+      { text: "", width: 0, style: DEFAULT_STYLE },
+      blank,
+    ];
+    expect(rows[0]?.slice(0, expected.length)).toEqual(expected);
+    expect(rows[1]?.[0]).toEqual(blank);
   });
 
   test("an unfinished escape sequence can span many feeds and the screen keeps answering", () => {
@@ -73,70 +61,46 @@ describe("the screen engine's cell snapshot", () => {
 });
 
 describe("the screen engine's cell snapshot of an overlined run", () => {
-  test("an overlined run carries the attribute and is not the default style", () => {
+  test("overline and foreground survive only their own resets, in SGR parameter order", () => {
     using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode(`A${sgr("53")}B${sgr("0")}C`));
-    const [first] = screen.cells();
-    expect(first?.[0]?.style.isOverline).toBe(false);
-    expect(first?.[0]?.style.isDefault).toBe(true);
-    expect(first?.[1]?.text).toBe("B");
-    expect(first?.[1]?.style.isOverline).toBe(true);
-    expect(first?.[1]?.style.isDefault).toBe(false);
-    expect(first?.[2]?.style.isOverline).toBe(false);
-    expect(first?.[2]?.style.isDefault).toBe(true);
-  });
-
-  test("overline is cleared by SGR 55", () => {
-    using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode(`${sgr("53")}X${sgr("55")}Y`));
-    const [first] = screen.cells();
-    expect(first?.[0]?.style.isOverline).toBe(true);
-    expect(first?.[1]?.style.isOverline).toBe(false);
-  });
-
-  test("overline is cleared by SGR 0 together with other attributes", () => {
-    using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode("\x1b[1;53mX\x1b[0mY"));
-    const [first] = screen.cells();
-    expect(first?.[0]?.style.isOverline).toBe(true);
-    expect(first?.[0]?.style.isBold).toBe(true);
-    expect(first?.[1]?.style.isOverline).toBe(false);
-    expect(first?.[1]?.style.isBold).toBe(false);
-  });
-
-  test("SGR 53 after 0 in the same sequence still enables overline", () => {
-    using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode("\x1b[0;53mA"));
-    expect(screen.cells()[0]?.[0]?.style.isOverline).toBe(true);
-    using other = new RioScreen({ cols: 10, rows: 2 });
-    other.feed(encoder.encode("\x1b[53;0mB"));
-    expect(other.cells()[0]?.[0]?.style.isOverline).toBe(false);
+    screen.feed(encoder.encode(`A${sgr("53")}B${sgr("31")}C${sgr("55")}D${sgr("0")}E`));
+    const red = { ...DEFAULT_STYLE, fgKind: 1, fg: 1, isDefault: false };
+    const expected = [
+      { text: "A", style: DEFAULT_STYLE },
+      { text: "B", style: { ...DEFAULT_STYLE, isOverline: true, isDefault: false } },
+      { text: "C", style: { ...red, isOverline: true } },
+      { text: "D", style: red },
+      { text: "E", style: DEFAULT_STYLE },
+    ];
+    expect(screen.cells()[0]?.slice(0, expected.length)).toMatchObject(expected);
+    screen.feed(encoder.encode(`\r\n${sgr("1;53")}X${sgr("0")}Y${sgr("0;53")}A${sgr("53;0")}B`));
+    const [before, after] = screen.cells();
+    expect(before?.slice(0, expected.length)).toMatchObject(expected);
+    expect(after?.[0]?.style).toMatchObject({ isOverline: true, isBold: true });
+    expect(after?.[1]?.style).toEqual(DEFAULT_STYLE);
+    expect(after?.[2]?.style).toMatchObject({ isOverline: true, isBold: false });
+    expect(after?.[3]?.style).toEqual(DEFAULT_STYLE);
   });
 });
 
 describe("the screen engine's cell snapshot of operands that look like attributes", () => {
-  test("an indexed color operand is not an attribute", () => {
+  test("indexed, RGB and underline operands do not set or clear overline", () => {
     using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode("\x1b[38;5;53mA"));
-    const cell = screen.cells()[0]?.[0];
-    expect(cell?.style.isOverline).toBe(false);
-    expect(cell?.style).toMatchObject({ fgKind: 1, fg: 53 });
-  });
-
-  test("RGB operands neither set nor clear overline", () => {
-    using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode(`${sgr("38;2;53;0;0")}A${sgr("53")}${sgr("38;2;0;55;0")}B`));
+    const colors = `${sgr("38;5;53")}A${sgr("38;2;53;0;0")}B`;
+    screen.feed(encoder.encode(`${colors}${sgr("53")}${sgr("38;2;0;55;0")}C${sgr("38;5;55")}D`));
     const [first] = screen.cells();
-    expect(first?.[0]?.style.isOverline).toBe(false);
-    expect(first?.[1]?.text).toBe("B");
-    expect(first?.[1]?.style.isOverline).toBe(true);
-  });
-
-  test("cancelling underline by colon subparameter does not clear overline", () => {
-    using screen = new RioScreen({ cols: 10, rows: 2 });
-    screen.feed(encoder.encode("\x1b[53;4mA\x1b[4:0mB"));
-    const [first] = screen.cells();
-    expect(first?.[0]?.style.isOverline).toBe(true);
-    expect(first?.[1]?.style.isOverline).toBe(true);
+    const expected = [
+      { text: "A", style: { fgKind: 1, fg: 53, isOverline: false } },
+      { text: "B", style: { fgKind: 2, fg: 0x35_00_00, isOverline: false } },
+      { text: "C", style: { fgKind: 2, fg: 0x00_37_00, isOverline: true } },
+      { text: "D", style: { fgKind: 1, fg: 55, isOverline: true } },
+    ];
+    expect(first?.slice(0, expected.length)).toMatchObject(expected);
+    screen.feed(encoder.encode("\x1b[55m\x1b[53;4mA\x1b[4:0mB"));
+    const next = screen.cells()[0]?.slice(expected.length, expected.length + 2);
+    expect(next).toMatchObject([
+      { text: "A", style: { isOverline: true, isUnderline: true, fg: 55 } },
+      { text: "B", style: { isOverline: true, isUnderline: false, fg: 55 } },
+    ]);
   });
 });

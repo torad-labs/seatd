@@ -95,53 +95,19 @@ async function onTerminal(body: readonly string[]): Promise<string> {
 /** Far more than a terminal takes at once, so the write is still under way when the call returns. */
 const LARGE = 300_000;
 
-describe("tty.adapter writing in order", () => {
-  test(
-    "a short segment written after a large one reaches the terminal after it",
-    async () => {
-      const printed = await onTerminal([
-        "const tty = createTtyAdapter();",
-        `tty.writeSegment("<seat>" + "x".repeat(${LARGE}) + "</seat>");`,
-        `tty.writeSegment("<next>");`,
-        // Time for a write that overtook to reach the terminal first, as it did before writes waited.
-        "await Bun.sleep(200);",
-        `await tty.writeLast("DONE");`,
-      ]);
-      const seatEnd = printed.indexOf("</seat>");
-      const next = printed.indexOf("<next>");
-      expect(seatEnd).toBeGreaterThan(0);
-      expect(next).toBeGreaterThan(seatEnd);
-      expect(printed.indexOf("DONE")).toBeGreaterThan(next);
-    },
-    CHILD_TIMEOUT_MS,
-  );
-});
-
 describe("tty.adapter keeping up", () => {
   test(
-    "a segment still under way past the high-water mark says the terminal is behind, and drained says it caught up",
+    "a short write stays behind a large one, and backpressure clears after both drain",
     async () => {
       const printed = await onTerminal([
         "const tty = createTtyAdapter();",
-        `const isKeepingUp = tty.writeSegment("x".repeat(${LARGE}));`,
+        `const isKeepingUp = tty.writeSegment("x".repeat(${LARGE}) + "</seat>");`,
+        `tty.writeSegment("<next>");`,
         "await tty.drained();",
         `const isKeepingUpAfter = tty.writeSegment("y");`,
         `await tty.writeLast("RESULT:" + isKeepingUp + ":" + isKeepingUpAfter + " DONE");`,
       ]);
-      expect(printed).toContain("RESULT:false:true DONE");
-    },
-    CHILD_TIMEOUT_MS,
-  );
-
-  test(
-    "a short segment with nothing under way keeps up",
-    async () => {
-      const printed = await onTerminal([
-        "const tty = createTtyAdapter();",
-        `const isKeepingUp = tty.writeSegment("<seat>");`,
-        `await tty.writeLast("RESULT:" + isKeepingUp + " DONE");`,
-      ]);
-      expect(printed).toContain("RESULT:true DONE");
+      expect(printed).toEndWith("</seat><next>yRESULT:false:true DONE");
     },
     CHILD_TIMEOUT_MS,
   );
@@ -157,7 +123,9 @@ describe("tty.adapter notices", () => {
         `tty.writeSegment("<seat>" + "x".repeat(${LARGE}) + "\u001b[3");`,
         `tty.writeNotice("<notice>");`,
         `tty.writeSegment("<next>");`,
-        `await tty.writeLast("DONE");`,
+        `await tty.writeLast("<restore>");`,
+        `console.error("<line>");`,
+        `console.error("DONE");`,
       ]);
       const openSequence = printed.indexOf("\u001b[3");
       const cancel = printed.indexOf("\u0018", openSequence);
@@ -168,32 +136,14 @@ describe("tty.adapter notices", () => {
       expect(printed.indexOf("<next>")).toBeGreaterThan(notice);
       // The notice is a line of its own, so the seat's next output starts on the line after it.
       expect(printed.slice(notice, printed.indexOf("<next>"))).toContain("\n");
+      expect(printed.indexOf("<restore>")).toBeGreaterThan(printed.indexOf("<next>"));
+      expect(printed.indexOf("<line>")).toBeGreaterThan(printed.indexOf("<restore>"));
     },
     CHILD_TIMEOUT_MS,
   );
 });
 
 describe("tty.adapter writing last", () => {
-  test(
-    "the last segment reaches the terminal after everything written before it, and before a line printed after it",
-    async () => {
-      const printed = await onTerminal([
-        "const tty = createTtyAdapter();",
-        `tty.writeSegment("<seat>" + "x".repeat(${LARGE}) + "</seat>");`,
-        `await tty.writeLast("<restore>");`,
-        `console.error("<line>");`,
-        `console.error("DONE");`,
-      ]);
-      const seatEnd = printed.indexOf("</seat>");
-      const restore = printed.indexOf("<restore>");
-      const line = printed.indexOf("<line>");
-      expect(seatEnd).toBeGreaterThan(0);
-      expect(restore).toBeGreaterThan(seatEnd);
-      expect(line).toBeGreaterThan(restore);
-    },
-    CHILD_TIMEOUT_MS,
-  );
-
   test(
     "a segment written before exit reaches the terminal whole, though the process ends at once",
     async () => {

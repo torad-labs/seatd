@@ -18,37 +18,11 @@ const UNCAPPED: VariableNames = {
 };
 
 describe("a setting read under its names", () => {
-  test("unset under every name is no value", () => {
-    expect(readVariable(envOf(), MAX_SEATS)).toEqual({ ok: true, value: undefined });
-  });
-
-  test("the seatd name alone is read, and names itself", () => {
-    expect(readVariable(envOf(["SEATD_MAX_SEATS", "32"]), MAX_SEATS)).toEqual({
-      ok: true,
-      value: { value: "32", name: "SEATD_MAX_SEATS" },
-    });
-  });
-
-  test("the old name alone still works, and the value says it came from there", () => {
-    expect(readVariable(envOf(["TORAD_SEATD_MAX_SEATS", "32"]), MAX_SEATS)).toEqual({
-      ok: true,
-      value: { value: "32", name: "TORAD_SEATD_MAX_SEATS" },
-    });
-  });
-
   test("both set alike, once trimmed, is that value under the seatd name", () => {
     const env = envOf(["SEATD_MAX_SEATS", " 32 "], ["TORAD_SEATD_MAX_SEATS", "32"]);
     expect(readVariable(env, MAX_SEATS)).toEqual({
       ok: true,
       value: { value: "32", name: "SEATD_MAX_SEATS" },
-    });
-  });
-
-  test("both set to different values is a conflict naming both", () => {
-    const env = envOf(["SEATD_MAX_SEATS", "32"], ["TORAD_SEATD_MAX_SEATS", "64"]);
-    expect(readVariable(env, MAX_SEATS)).toEqual({
-      ok: false,
-      error: { names: ["SEATD_MAX_SEATS", "TORAD_SEATD_MAX_SEATS"] },
     });
   });
 

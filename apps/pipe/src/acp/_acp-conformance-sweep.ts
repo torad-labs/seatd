@@ -1,4 +1,5 @@
 import { hostProcesses } from "../composition/platform.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import {
   controlLine,
@@ -24,7 +25,6 @@ import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
 /*
@@ -81,7 +81,7 @@ function createSweepSession(launches: ConnectionLaunches, witnessDir: string): S
     agy,
   });
   const stdin = createLineStream();
-  const session = runAcpSession({ ...harness.deps, pid: SYNTHETIC_PID }, stdin.iterable);
+  const session = runAgyDesktop({ ...harness.deps, pid: SYNTHETIC_PID }, stdin.iterable);
   return { agy, harness, stdin, session };
 }
 

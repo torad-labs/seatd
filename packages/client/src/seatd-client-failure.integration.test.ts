@@ -11,56 +11,6 @@ const CLOSE_SETTLE_MS = 20;
 /** How long a test waits past the first call's reply time, which is when its deadline would have fired. */
 const PAST_DEADLINE_MS = 450;
 
-describe("why the connection ended", () => {
-  test("nothing is named while the connection is open", async () => {
-    const daemon = startFakeDaemon(withHello(() => undefined));
-    const client = await connectTo(daemon);
-
-    expect(client.failure).toBeUndefined();
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("the daemon hanging up is named as the transport's own reason", async () => {
-    const daemon = startFakeDaemon(withHello(() => undefined));
-    const client = await connectTo(daemon);
-
-    const events = client.events();
-    const waiting = events.next();
-    daemon.disconnect();
-    await waiting;
-    expect(client.failure).toEqual({ kind: "transport", reason: "the daemon closed the connection" });
-
-    daemon.stop();
-  });
-
-  test("a malformed frame is named as the protocol fault, and the socket closing after it does not replace it", async () => {
-    const daemon = startFakeDaemon(withHello(() => undefined));
-    const client = await connectTo(daemon);
-
-    const events = client.events();
-    const waiting = events.next();
-    daemon.sendBytes(bytesOfBrokenFrame());
-    await waiting;
-    // The client hangs up on a malformed frame, and the socket then reports a close of its own.
-    await Bun.sleep(CLOSE_SETTLE_MS);
-    expect(client.failure).toEqual({ kind: "protocol", reason: "seatd sent a malformed frame" });
-
-    daemon.stop();
-  });
-
-  test("closing the client is named as a close", async () => {
-    const daemon = startFakeDaemon(withHello(() => undefined));
-    const client = await connectTo(daemon);
-
-    client.close();
-    expect(client.failure).toEqual({ kind: "closed", reason: "the client was closed" });
-
-    daemon.stop();
-  });
-});
-
 describe("a frame the client cannot take", () => {
   test("a malformed frame ends the client and fails what was in flight", async () => {
     const daemon = startFakeDaemon(
@@ -69,11 +19,14 @@ describe("a frame the client cannot take", () => {
       }),
     );
     const client = await connectTo(daemon);
+    const waiting = client.events().next();
+    const fault = { kind: "protocol", reason: "seatd sent a malformed frame" } as const;
 
-    expect(await client.alive("builder-a")).toEqual({
-      ok: false,
-      error: { kind: "protocol", reason: "seatd sent a malformed frame" },
-    });
+    expect(await client.alive("builder-a")).toEqual({ ok: false, error: fault });
+    expect(await waiting).toEqual({ done: true, value: undefined });
+    // The socket's own close must not replace the protocol fault.
+    await Bun.sleep(CLOSE_SETTLE_MS);
+    expect(client.failure).toEqual(fault);
     expect(client.isOpen).toBe(false);
 
     daemon.stop();
@@ -107,20 +60,6 @@ describe("the daemon hanging up", () => {
       throw new Error("a call cannot succeed after the daemon hangs up");
     }
     expect(outcome.error.kind).toBe("transport");
-
-    daemon.stop();
-  });
-
-  test("a closed client refuses further calls", async () => {
-    const daemon = startFakeDaemon(withHello(() => undefined));
-    const client = await connectTo(daemon);
-
-    client.close();
-    expect(client.isOpen).toBe(false);
-    expect(await client.alive("builder-a")).toEqual({
-      ok: false,
-      error: { kind: "closed", reason: "the client was closed" },
-    });
 
     daemon.stop();
   });
@@ -192,7 +131,7 @@ describe("an attach that goes silent", () => {
 });
 
 describe("a reply inside the time", () => {
-  test("a reply inside the time is not cut off, and the time does not run on after it", async () => {
+  test("a timely reply leaves the client usable past its deadline until explicitly closed", async () => {
     const daemon = startFakeDaemon(
       withHello((_frame, send) => {
         setTimeout(() => {
@@ -216,7 +155,12 @@ describe("a reply inside the time", () => {
     expect(client.isOpen).toBe(true);
     expect(await client.alive("builder-a")).toEqual({ ok: true, value: { isAlive: true } });
 
+    expect(client.failure).toBeUndefined();
     client.close();
+    const closed = { kind: "closed", reason: "the client was closed" } as const;
+    expect(client.isOpen).toBe(false);
+    expect(client.failure).toEqual(closed);
+    expect(await client.alive("builder-a")).toEqual({ ok: false, error: closed });
     daemon.stop();
   });
 });

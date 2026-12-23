@@ -78,7 +78,7 @@ test("writePeerKey refuses a symlink at the key path and cleans up on rename fai
   expect(readdirSync(dir).filter((name) => name.includes(".tmp"))).toEqual([]);
 });
 
-test("findPeerKey prefers the live PID key and reaps confirmed dead PID key files", async () => {
+test("findPeerKey reaps dead PID keys both with and without a live recipient", async () => {
   const dir = scratchSessionsDir();
   const suffix = ".deadbeef.key";
   const deadPid = await deadPidOf();
@@ -91,14 +91,8 @@ test("findPeerKey prefers the live PID key and reaps confirmed dead PID key file
   expect(findPeerKey(dir, suffix, host())).toBe("fresh-live-token");
   expect(peerPathExists(deadKeyPath)).toBe(false);
   expect(peerPathExists(liveKeyPath)).toBe(true);
-});
 
-test("findPeerKey reaps a sole dead PID key file and returns undefined instead of poisoning receipts", async () => {
-  const dir = scratchSessionsDir();
-  const suffix = ".cafebabe.key";
-  const deadPid = await deadPidOf();
-  const deadKeyPath = `${dir}/${deadPid}${suffix}`;
-
+  rmSync(liveKeyPath);
   writePeerKey(deadKeyPath, "orphan-dead-token");
 
   expect(findPeerKey(dir, suffix, host())).toBeUndefined();

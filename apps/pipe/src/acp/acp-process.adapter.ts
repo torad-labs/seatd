@@ -9,6 +9,7 @@ import {
 } from "../adapters/host-files/first-original-file.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import type { AcpSessionDeps, ClaudeLaunchArgs, JsonRecord, SessionRecordStore } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import { agyEdgesOf } from "./acp-agy-edges.adapter.ts";
@@ -231,17 +232,18 @@ async function runAcpProcess(
     signals.cleanup.add((): void => registration?.close());
   }
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration, ...host });
-  let edges = edgesBehind({ ...deps, observeInteraction }, launcher);
-  let lines: AsyncIterable<string> = linesOfBytes(process.stdin);
-  if (bridge.isRecorded === true) {
-    const wire = recordWireOf(edges);
-    edges = wire.deps;
-    lines = wire.read(lines);
-  }
-  await runAcpSession(edges, lines, {
+  const edges = edgesBehind({ ...deps, observeInteraction }, launcher);
+  const lines = linesOfBytes(process.stdin);
+  const options = {
     shutdown: Promise.race([signals.requested, launcher.closing]),
     onPart: signals.cleanup.add,
-  });
+  };
+  if (bridge.isRecorded === true) {
+    const wire = recordWireOf(edges);
+    await runAcpSession(wire.deps, wire.read(lines), options);
+    return;
+  }
+  await runAgyDesktop(edges, lines, options);
 }
 
 /** Runs `seatd-pipe --acp` for a Claude Desktop stream-json session, on a host whose watches may tell of writes. */

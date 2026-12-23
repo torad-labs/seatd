@@ -1,12 +1,12 @@
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { pipeOptionsOf } from "../pipe/pipe-options.policy.ts";
-import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
-import { launchDriven } from "./pipe-driven-launch.service.ts";
+import type { PipeLaunchDeps } from "../pipe/pipe-run.types.ts";
+import { launchRecorded } from "./pipe-stream-launch.service.ts";
 
 // A proof for this one invocation, not a claim about unsupported capabilities.
 // A caller drives its own dialogue and closes stdin after the last reply.
-async function checkLivePipe(args: readonly string[], deps: PipeRunDeps): Promise<number> {
+async function checkLivePipe(args: readonly string[], deps: PipeLaunchDeps): Promise<number> {
   const asked = pipeOptionsOf(["--stream-v2", ...args]);
   if (
     typeof asked === "string" ||
@@ -18,7 +18,7 @@ async function checkLivePipe(args: readonly string[], deps: PipeRunDeps): Promis
     );
     return 2;
   }
-  const code = await launchDriven(asked, asked.streamV2, deps);
+  const code = await launchRecorded(asked, deps);
   if (code !== 0) {
     return code;
   }

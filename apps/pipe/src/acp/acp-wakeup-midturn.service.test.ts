@@ -155,6 +155,17 @@ test("flushes intermediate PLANNER_RESPONSE and background task mid-turn while s
   );
   await emitMidTurnCompletionSteps(agy, wakeup, harness);
   promptGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+  // The turn's reply is the final step's alone, not the flushed step's text run into it, so the repeat is known.
+  wakeup.emit({
+    kind: "planner",
+    stepIndex: STEP_LATE_REPEAT,
+    thinking: "",
+    content: "Mac passed.",
+    toolCalls: [],
+    usage: undefined,
+  });
+  await Bun.sleep(LATE_STEP_SETTLE_MS);
   stdin.end();
   await running;
 
@@ -200,41 +211,4 @@ test("Desktop gets the wait match even when the task banner fills the preview an
   expect(notices).toHaveLength(1);
   expect(notices[0]?.task_id).toBe(start?.task_id);
   expect(notices[0]?.summary).toBe("worker reached waiting");
-});
-
-test("a late repeat of the final reply after a flushed mid-turn step is not a second reply", async () => {
-  const promptGate = Promise.withResolvers<AcpAnswer>();
-  const agy = createLongPromptAgy(promptGate);
-  const wakeup = createMidTurnWakeupPort();
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy,
-    wakeupWatch: wakeup.port,
-  });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined && !wakeup.isPaused());
-  stdin.push({ type: "user", uuid: "u-mid", message: { role: "user", content: "Run mac suite" } });
-  await waitUntil(() =>
-    harness.emitted.some((line) => JSON.stringify(line).includes("Waiting for the remote suite on mac.")),
-  );
-  emitMidTurnWaitSteps(wakeup);
-  await emitMidTurnCompletionSteps(agy, wakeup, harness);
-  promptGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
-  // The turn's reply is the final step's alone, not the flushed step's text run into it, so the repeat is known.
-  wakeup.emit({
-    kind: "planner",
-    stepIndex: STEP_LATE_REPEAT,
-    thinking: "",
-    content: "Mac passed.",
-    toolCalls: [],
-    usage: undefined,
-  });
-  await Bun.sleep(LATE_STEP_SETTLE_MS);
-  stdin.end();
-  await running;
-
-  expect(harness.emitted.filter((line) => line.type === "assistant")).toHaveLength(2);
 });

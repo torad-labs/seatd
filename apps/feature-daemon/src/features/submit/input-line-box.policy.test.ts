@@ -30,17 +30,11 @@ const CLAUDE_CODE_BOX: InputBox = { ruleGlyph: "─", prompt: "❯", indent: 2, 
 describe("whether a frame shows the input box, so a paste may start", () => {
   const firstBox = claudeFrames.findIndex((frame) => frame.includes("\n❯"));
 
-  test("the frames Claude Code draws as it starts, before its box, show none", () => {
+  test("the recorded startup and typing frames show the box exactly where the prompt is drawn", () => {
     expect(firstBox).toBeGreaterThan(0);
-    for (const frame of claudeFrames.slice(0, firstBox)) {
-      expect(showsInputBox(frame, CLAUDE_CODE_BOX)).toBe(false);
-    }
-  });
-
-  test("every frame that draws the box shows it, empty or holding text", () => {
-    for (const frame of claudeFrames.filter((candidate) => candidate.includes("\n❯"))) {
-      expect(showsInputBox(frame, CLAUDE_CODE_BOX)).toBe(true);
-    }
+    expect(claudeFrames.map((frame) => showsInputBox(frame, CLAUDE_CODE_BOX))).toEqual(
+      claudeFrames.map((frame) => frame.includes("\n❯")),
+    );
   });
 
   test("a box with no rule under it, or a dialog's selector, is no box", () => {
@@ -49,23 +43,15 @@ describe("whether a frame shows the input box, so a paste may start", () => {
     expect(showsInputBox(trustPrompt, CLAUDE_CODE_BOX)).toBe(false);
   });
 
-  test("a box scrolled past its text's start shows, with no prompt drawn", () => {
-    const scrolled: InputBox = { ...CLAUDE_CODE_BOX, rulePattern: LABELED_RULE, scrolledRule: SCROLLED_RULE };
-    const frame = `banner\n${HALF_RULE} ↑ 3 more ${HALF_RULE}\n  the end of a long paste\n${RULE}\n`;
-    expect(showsInputBox(frame, scrolled)).toBe(true);
-  });
-
-  test("a named session's scrolled box shows, its top rule ending in the session's name", () => {
-    const scrolled: InputBox = { ...CLAUDE_CODE_BOX, rulePattern: LABELED_RULE, scrolledRule: SCROLLED_RULE };
-    const frame = `banner\n─── ↑ 1 more ${HALF_RULE} eli-midday ─\n  the end of a long paste\n${RULE}\n`;
-    expect(showsInputBox(frame, scrolled)).toBe(true);
-    expect(isInputBoxScrolled(frame, scrolled)).toBe(true);
-  });
-
-  test("a row shaped like a scrolled top rule above an unscrolled box does not make the box scrolled", () => {
-    const scrolled: InputBox = { ...CLAUDE_CODE_BOX, rulePattern: LABELED_RULE, scrolledRule: SCROLLED_RULE };
-    const frame = `─── ↑ 2 more ${HALF_RULE}\n\n${RULE}\n❯ some typed text\n${RULE}\n`;
-    expect(isInputBoxScrolled(frame, scrolled)).toBe(false);
+  test("only a live box's own scroll rule counts, with or without a session name", () => {
+    const box: InputBox = { ...CLAUDE_CODE_BOX, rulePattern: LABELED_RULE, scrolledRule: SCROLLED_RULE };
+    const current = `${RULE}\n❯ some typed text\n${RULE}\n`;
+    for (const header of [`${HALF_RULE} ↑ 3 more ${HALF_RULE}`, `─── ↑ 1 more ${HALF_RULE} eli-midday ─`]) {
+      const frame = `banner\n${header}\n  the end of a long paste\n${RULE}\n`;
+      expect(showsInputBox(frame, box)).toBe(true);
+      expect(isInputBoxScrolled(frame, box)).toBe(true);
+      expect(isInputBoxScrolled(`${header}\n\n${current}`, box)).toBe(false);
+    }
   });
 
   test("a harness with a composer returns unavailable when a dialog hides the composer", () => {

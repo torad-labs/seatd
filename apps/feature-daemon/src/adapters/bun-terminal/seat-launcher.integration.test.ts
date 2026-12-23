@@ -13,7 +13,7 @@ const LARGE_OUTPUT_BYTES = 3_000_000;
 describe("bun terminal launcher: what the process is started with", () => {
   test("starts the executable with its arguments, directory, environment and size", async () => {
     using seatProcess = await start(
-      scriptSpec('echo "foo=$FOO"; pwd; stty size; echo "home=[$HOME]"', {
+      scriptSpec('echo "foo=$FOO"; pwd; stty size; echo "home=[$HOME]"; echo "$TERM $COLORTERM"', {
         cwd: "/usr",
         env: envWith(["FOO", "bar"]),
         size: { cols: 100, rows: 30 },
@@ -24,32 +24,29 @@ describe("bun terminal launcher: what the process is started with", () => {
     expect(await seatProcess.exited).toEqual({ code: 0, signal: undefined });
 
     // The process saw only the environment it was given, none of the daemon's own.
-    expect(output.text().split("\r\n")).toEqual(["foo=bar", "/usr", "30 100", "home=[]", ""]);
+    expect(output.text().split("\r\n")).toEqual([
+      "foo=bar",
+      "/usr",
+      "30 100",
+      "home=[]",
+      "xterm-256color truecolor",
+      "",
+    ]);
   });
 
-  test("a seat is born on a 256-colour terminal unless its caller names another", async () => {
-    using plain = await start(scriptSpec('echo "$TERM $COLORTERM"'));
-    using chosen = await start(scriptSpec('echo "$TERM $COLORTERM"', { env: envWith(["TERM", "vt100"]) }));
-    // A caller that was not on a terminal itself carries `dumb`; the seat's PTY is one all the same.
-    using carried = await start(
-      scriptSpec('echo "$TERM $COLORTERM"', {
-        env: envWith(["TERM", "dumb"], ["COLORTERM", ""]),
-      }),
+  test("a nonterminal caller's dumb TERM gets a PTY default but an empty COLORTERM is honored", async () => {
+    using seatProcess = await start(
+      scriptSpec('echo "$TERM $COLORTERM"', { env: envWith(["TERM", "dumb"], ["COLORTERM", ""]) }),
     );
-    const outputs = [collect(plain), collect(chosen), collect(carried)];
-
-    await Promise.all([plain.exited, chosen.exited, carried.exited]);
-
-    expect(outputs.map((output) => output.text())).toEqual([
-      "xterm-256color truecolor\r\n",
-      "vt100 truecolor\r\n",
-      "xterm-256color \r\n",
-    ]);
+    const output = collect(seatProcess);
+    expect((await seatProcess.exited).code).toBe(0);
+    expect(output.text()).toBe("xterm-256color \r\n");
   });
 
   test("the scope's wrapper goes before the executable", async () => {
     using seatProcess = await start(
-      scriptSpec('echo "wrapped=$FROM_WRAPPER"', {
+      scriptSpec('echo "wrapped=$FROM_WRAPPER"; echo "$TERM $COLORTERM"', {
+        env: envWith(["TERM", "vt100"]),
         scope: {
           scope: scopeNamed("seatd-spawn-test-00000000.scope"),
           argvPrefix: ["/usr/bin/env", "FROM_WRAPPER=yes"],
@@ -61,7 +58,7 @@ describe("bun terminal launcher: what the process is started with", () => {
 
     expect((await seatProcess.exited).code).toBe(0);
 
-    expect(output.text()).toBe("wrapped=yes\r\n");
+    expect(output.text()).toBe("wrapped=yes\r\nvt100 truecolor\r\n");
   });
 });
 
@@ -94,14 +91,14 @@ describe("bun terminal launcher: input", () => {
 });
 
 describe("bun terminal launcher: output", () => {
-  test("output reaches the listener as the bytes the process wrote, undecoded", async () => {
-    using seatProcess = await start(scriptSpec("printf '\\377\\376\\000abc'"));
-    const output = collect(seatProcess);
-
+  test("a listener attached after exit receives the buffered bytes in order, undecoded", async () => {
+    using seatProcess = await start(scriptSpec("echo early; printf '\\377\\376\\000abc'"));
     await seatProcess.exited;
 
+    const output = collect(seatProcess);
     expect(output.chunks.every((chunk) => chunk instanceof Uint8Array)).toBe(true);
     expect([...output.bytes()]).toEqual([
+      ...new TextEncoder().encode("early\r\n"),
       NEVER_UTF8_FF,
       NEVER_UTF8_FE,
       NUL_BYTE,
@@ -118,27 +115,10 @@ describe("bun terminal launcher: output", () => {
       received += chunk.length;
     });
 
+    expect(() => seatProcess.onData(() => undefined)).toThrow("exactly one data listener");
     expect(await seatProcess.exited).toEqual({ code: 3, signal: undefined });
 
     expect(received).toBe(LARGE_OUTPUT_BYTES);
-  });
-
-  test("output from before the listener attached is delivered to it first, in order", async () => {
-    using seatProcess = await start(scriptSpec("echo early"));
-    await seatProcess.exited;
-
-    const output = collect(seatProcess);
-
-    expect(output.text()).toBe("early\r\n");
-  });
-
-  test("a second listener is refused", async () => {
-    using seatProcess = await start(scriptSpec("exit 0"));
-    seatProcess.onData(() => undefined);
-
-    expect(() => seatProcess.onData(() => undefined)).toThrow("exactly one data listener");
-
-    await seatProcess.exited;
   });
 });
 

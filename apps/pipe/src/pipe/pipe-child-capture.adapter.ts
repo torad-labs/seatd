@@ -1,9 +1,4 @@
 import {
-  PIPE_EVENT_CHUNK_BYTES,
-  type PipeEventBody,
-  type PipeEventStream,
-} from "@seatd/protocol/pipe-events";
-import {
   createExitPatience,
   type ExitPatience,
   hasForwardedEnough,
@@ -11,13 +6,27 @@ import {
 } from "./pipe-exit-patience.service.ts";
 import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
-import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
-import type { ChildExit, PipeRunDeps } from "./pipe-run.types.ts";
+import { describeError, ProgramEnded } from "./pipe-relay-framing.policy.ts";
+import type { ChildExit } from "./pipe-run.types.ts";
+import type { ByteRead, OutputReader } from "./pipe-stream.types.ts";
 import { createDrainTrigger, type DrainTrigger, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
-type Publish = (body: PipeEventBody) => void;
 type Output = "stdout" | "stderr";
+type OutputCut = "drain-timeout" | "post-exit-limit" | "stream-incomplete";
+
+/** A child has one reader per output and one writer. Subscribers never take ownership of a pipe. */
+interface ChildSubscriber {
+  input?(bytes: Uint8Array): void;
+  incompleteInput(detail?: string): void;
+  output(stream: Output, bytes: Uint8Array): void;
+  endOutput(stream: Output, cut?: OutputCut): void;
+  /** The process ended. There can still be bytes to read. */
+  died?(): void;
+  /** All its pipes have settled. */
+  exited(exit: ChildExit): void | Promise<void>;
+}
+
 /** What the capture reads of a child: its pid, its two output pipes, and whether it has ended. A `Bun.Subprocess` is one. */
 interface CapturedProcess {
   readonly pid: number;
@@ -26,19 +35,15 @@ interface CapturedProcess {
   readonly exitCode: number | null;
   readonly signalCode: number | NodeJS.Signals | null;
 }
-type OutputReader = ReadableStreamDefaultReader<Uint8Array>;
-type OutputRead = Awaited<ReturnType<OutputReader["read"]>>;
 
 interface ObservationRun {
-  readonly signals: PipeRunDeps["signals"];
-  readonly publish: Publish;
   readonly pending: Set<ChildCapture>;
-  /** The clock every wait after a child's death is counted on. */
   readonly timer: PipeTimer;
-  generation: number;
 }
 
 const ENDED: IteratorResult<Uint8Array> = { done: true, value: undefined };
+/** Yield between bounded writes on a large read, at a whole number of both v1 chunks (12 KiB) and v2 frames (16 KiB). */
+const FORWARD_BYTES = 49_152;
 
 /** Process death is immediate for the supervisor. Observers get a terminal event only after all
  * streams settle. After death each output the launcher itself pumps is followed only as long as
@@ -46,26 +51,33 @@ const ENDED: IteratorResult<Uint8Array> = { done: true, value: undefined };
  * descriptor open, silent or still writing, cannot hold the launcher. */
 class ChildCapture {
   readonly #run: ObservationRun;
-  readonly #child: number;
-  readonly #incomplete = new Set<PipeEventStream>();
+  readonly #subscribers: readonly ChildSubscriber[];
+  readonly #observesInput: boolean;
+  readonly #remaining = new Map<Output, Uint8Array>();
   readonly #readers = new Map<Output, OutputReader>();
   /** Only the streams the launcher pumps. A relayed stdout is bounded by the relay that owns it. */
   readonly #patience = new Map<Output, ExitPatience>();
   readonly #death: DrainTrigger = createDrainTrigger();
-  readonly #finished = Promise.withResolvers<void>();
+  readonly #finished = Promise.withResolvers<{ error: unknown } | undefined>();
   readonly #isStdoutRelayed: boolean;
   readonly #isAlive: () => boolean;
   #exit: ChildExit | undefined;
   #writes = 0;
   #hasInputExpired = false;
+  #state: "open" | "input-incomplete" | "settled" = "open";
   #cancelDeadline: (() => void) | undefined;
 
-  constructor(run: ObservationRun, proc: CapturedProcess, isStdoutRelayed: boolean) {
+  constructor(
+    run: ObservationRun,
+    proc: CapturedProcess,
+    isStdoutRelayed: boolean,
+    subscribers: readonly ChildSubscriber[],
+  ) {
     this.#isStdoutRelayed = isStdoutRelayed;
     this.#isAlive = (): boolean => proc.exitCode === null && proc.signalCode === null;
     this.#run = run;
-    run.generation += 1;
-    this.#child = run.generation;
+    this.#subscribers = subscribers;
+    this.#observesInput = subscribers.some((subscriber) => subscriber.input !== undefined);
     run.pending.add(this);
     this.#readers.set("stdout", proc.stdout.getReader());
     this.#readers.set("stderr", proc.stderr.getReader());
@@ -73,70 +85,84 @@ class ChildCapture {
     if (!isStdoutRelayed) {
       this.#patience.set("stdout", createExitPatience());
     }
-    run.publish({ kind: "started", child: this.#child, pid: proc.pid });
   }
 
-  #bytes(stream: PipeEventStream, bytes: Uint8Array): void {
-    if (!this.#run.pending.has(this)) {
+  incompleteInput(detail?: string): void {
+    if (this.#state !== "open") {
       return;
     }
-    for (let offset = 0; offset < bytes.length; offset += PIPE_EVENT_CHUNK_BYTES) {
-      const base64 = bytes.subarray(offset, offset + PIPE_EVENT_CHUNK_BYTES).toBase64();
-      this.#run.publish({ kind: "data", child: this.#child, stream, base64 });
-    }
-  }
-
-  incomplete(stream: PipeEventStream): void {
-    if (this.#run.pending.has(this) && !this.#incomplete.has(stream)) {
-      this.#incomplete.add(stream);
-      this.#run.publish({ kind: "incomplete", child: this.#child, stream });
+    this.#state = "input-incomplete";
+    for (const subscriber of this.#subscribers) {
+      subscriber.incompleteInput(detail);
     }
   }
 
   #settle(): void {
+    const exit = this.#exit;
     const isWriting = this.#writes > 0 && !this.#hasInputExpired;
-    if (this.#exit === undefined || this.#readers.size > 0 || isWriting) {
+    if (exit === undefined || this.#readers.size > 0 || isWriting || this.#state === "settled") {
       return;
     }
-    if (this.#run.pending.delete(this)) {
-      this.#cancelDeadline?.();
-      const { code, signal } = this.#exit;
-      this.#run.publish({ kind: "exited", child: this.#child, code: code ?? null, signal: signal ?? null });
-      this.#finished.resolve();
-    }
+    this.#state = "settled";
+    this.#cancelDeadline?.();
+    // A journal can still be collecting the child's descendants. Keep a failed ending for finish() to report.
+    const endings = this.#subscribers.map((subscriber) => subscriber.exited(exit));
+    void Promise.all(endings).then(
+      () => {
+        this.#run.pending.delete(this);
+        this.#finished.resolve(undefined);
+      },
+      (error: unknown) => this.#finished.resolve({ error }),
+    );
   }
 
-  #cancel(stream: Output): void {
+  #endOutput(stream: Output, cut?: OutputCut): void {
     const reader = this.#readers.get(stream);
-    if (reader !== undefined) {
-      this.incomplete(stream);
-      this.#readers.delete(stream);
-      void reader.cancel().catch((error: unknown) => {
-        if (error instanceof Error) {
-          process.stderr.write("seatd-pipe: could not close a child output pipe\n");
-        }
-      });
-      this.#settle();
+    if (reader === undefined) {
+      return;
     }
+    this.#readers.delete(stream);
+    this.#remaining.delete(stream);
+    for (const subscriber of this.#subscribers) {
+      subscriber.endOutput(stream, cut);
+    }
+    if (cut !== undefined) {
+      void reader.cancel().catch((error: unknown) => {
+        process.stderr.write(`seatd-pipe: could not close a child output pipe: ${describeError(error)}\n`);
+      });
+    }
+    this.#settle();
+  }
+
+  incomplete(stream: Output): void {
+    this.#endOutput(stream, "stream-incomplete");
   }
 
   died(exit: ChildExit): void {
+    if (this.#exit !== undefined) {
+      return;
+    }
     this.#exit = exit;
     this.#death.trigger(0);
-    // Only a stdin write that never completes is given up on by the clock.
-    this.#cancelDeadline = this.#run.timer.after(DEFAULT_DRAIN_GRACE_MS, () => {
-      if (this.#writes > 0) {
-        this.incomplete("stdin");
-      }
-      this.#hasInputExpired = true;
-      this.#settle();
-    });
+    for (const subscriber of this.#subscribers) {
+      subscriber.died?.();
+    }
+    if (this.#observesInput) {
+      // Only a stdin write that never completes is given up on by the clock.
+      this.#cancelDeadline = this.#run.timer.after(DEFAULT_DRAIN_GRACE_MS, () => {
+        if (this.#writes > 0) {
+          this.incompleteInput();
+        }
+        this.#hasInputExpired = true;
+        this.#settle();
+      });
+    }
     this.#settle();
   }
 
   abandonOutput(): void {
     if (this.#isStdoutRelayed) {
-      this.#cancel("stdout");
+      this.incomplete("stdout");
     }
   }
 
@@ -144,7 +170,10 @@ class ChildCapture {
     if (this.#exit !== undefined) {
       // The caller is done draining its own reader, or never attached one (e.g. a failed scope).
       this.abandonOutput();
-      await this.#finished.promise;
+      const failure = await this.#finished.promise;
+      if (failure !== undefined) {
+        throw failure.error;
+      }
     }
   }
 
@@ -154,6 +183,9 @@ class ChildCapture {
    * there, and never reported; one that was still going at the exit is reported as incomplete,
    * never as data. */
   input(sink: RelaySink): RelaySink {
+    if (!this.#observesInput) {
+      return sink;
+    }
     return {
       write: async (bytes: Uint8Array): Promise<void> => {
         if (this.#exit !== undefined) {
@@ -164,13 +196,15 @@ class ChildCapture {
         try {
           await sink.write(bytes);
           if (this.#exit === undefined && this.#isAlive()) {
-            this.#bytes("stdin", bytes);
+            for (const subscriber of this.#subscribers) {
+              subscriber.input?.(bytes);
+            }
           } else {
-            this.incomplete("stdin");
+            this.incompleteInput();
           }
         } catch (error) {
           if (!(error instanceof ProgramEnded)) {
-            this.incomplete("stdin");
+            this.incompleteInput(describeError(error));
           }
           throw error;
         } finally {
@@ -182,21 +216,18 @@ class ChildCapture {
     };
   }
 
-  /** The read, or the child's death if that comes first. */
-  async #untilDeath(pending: Promise<OutputRead>): Promise<TimeoutOutcome<OutputRead>> {
-    const death = Promise.withResolvers<TimeoutOutcome<OutputRead>>();
-    const release = this.#death.listen(() => {
-      death.resolve({ kind: "timeout" });
-    });
+  async #untilDeath(pending: Promise<ByteRead>): Promise<TimeoutOutcome<ByteRead>> {
+    const death = Promise.withResolvers<TimeoutOutcome<ByteRead>>();
+    const release = this.#death.listen(() => death.resolve({ kind: "timeout" }));
     try {
-      const read = pending.then((value): TimeoutOutcome<OutputRead> => ({ kind: "value", value }));
+      const read = pending.then((value): TimeoutOutcome<ByteRead> => ({ kind: "value", value }));
       return await Promise.race([read, death.promise]);
     } finally {
       release();
     }
   }
 
-  async #read(stream: Output, reader: OutputReader): Promise<TimeoutOutcome<OutputRead>> {
+  async #read(stream: Output, reader: OutputReader): Promise<TimeoutOutcome<ByteRead>> {
     const pending = reader.read();
     const patience = this.#patience.get(stream);
     if (patience === undefined) {
@@ -212,10 +243,30 @@ class ChildCapture {
     });
   }
 
+  #forward(stream: Output, bytes: Uint8Array): IteratorResult<Uint8Array> {
+    let chunk = bytes;
+    if (bytes.byteLength > FORWARD_BYTES) {
+      chunk = bytes.subarray(0, FORWARD_BYTES);
+      this.#remaining.set(stream, bytes.subarray(FORWARD_BYTES));
+    } else {
+      this.#remaining.delete(stream);
+    }
+    for (const subscriber of this.#subscribers) {
+      subscriber.output(stream, chunk);
+    }
+    return { done: false, value: chunk };
+  }
+
   async #next(stream: Output): Promise<IteratorResult<Uint8Array>> {
+    // The exit allowance applies to new reads. Finish the bytes already accepted and charged first.
+    const remaining = this.#remaining.get(stream);
+    if (remaining !== undefined) {
+      return this.#forward(stream, remaining);
+    }
     const patience = this.#patience.get(stream);
     if (patience !== undefined && hasForwardedEnough(patience)) {
-      this.#cancel(stream);
+      this.#endOutput(stream, "post-exit-limit");
+      return ENDED;
     }
     const reader = this.#readers.get(stream);
     if (reader === undefined) {
@@ -223,28 +274,26 @@ class ChildCapture {
     }
     const outcome = await this.#read(stream, reader);
     if (outcome.kind === "timeout") {
-      this.#cancel(stream);
+      this.#endOutput(stream, "drain-timeout");
       return ENDED;
     }
     if (!outcome.value.done && this.#readers.has(stream)) {
-      this.#bytes(stream, outcome.value.value);
+      const chunk = outcome.value.value;
       if (patience !== undefined && this.#exit !== undefined) {
-        patience.bytes += outcome.value.value.byteLength;
+        patience.bytes += chunk.byteLength;
       }
-      return { done: false, value: outcome.value.value };
+      return this.#forward(stream, chunk);
     }
-    this.#readers.delete(stream);
-    this.#settle();
+    this.#endOutput(stream);
     return ENDED;
   }
 
-  /** No second reader races the Desktop relay. */
   output(stream: Output): AsyncIterable<Uint8Array> {
     return {
       [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
         next: (): Promise<IteratorResult<Uint8Array>> => this.#next(stream),
         return: (): Promise<IteratorResult<Uint8Array>> => {
-          this.#cancel(stream);
+          this.incomplete(stream);
           return Promise.resolve(ENDED);
         },
       }),
@@ -252,5 +301,5 @@ class ChildCapture {
   }
 }
 
-export type { CapturedProcess, ObservationRun };
+export type { CapturedProcess, ChildSubscriber, OutputCut };
 export { ChildCapture };

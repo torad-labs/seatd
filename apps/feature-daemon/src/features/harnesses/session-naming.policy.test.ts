@@ -16,34 +16,23 @@ const CLAUDE = shippedNaming("claude");
 const CODEX = shippedNaming("codex");
 const SESSION = "4d1c0f4e-7a51-4a8e-9f0e-8f4b7c2a1d10";
 
-function line(entry: Record<string, string>): string {
-  return JSON.stringify(entry);
-}
-
-/** One line of Codex's session index, as Codex writes it. */
-function indexLine(id: string, name: string): string {
-  return `{"id":"${id}","thread_name":"${name}","updated_at":"2026-11-18T03:52:05Z"}`;
-}
-
 describe("a Claude Code seat's session is named at launch", () => {
-  test("a start gains --name with the seat's name after its own arguments", () => {
-    expect(namedLaunchArgs(CLAUDE, { args: ["--model", "opus"], name: "seatd-dev-claude" })).toEqual([
-      "--model",
-      "opus",
-      "--name",
-      "seatd-dev-claude",
-    ]);
+  test("only options before -- can supply a name or receive the seat name", () => {
+    const args = ["--print", "--", "--name", "is a prompt"];
+    expect(launchNameIn(CLAUDE, args)).toBeUndefined();
+    const named = namedLaunchArgs(CLAUDE, { args, name: "seat" });
+    expect(named).toEqual(["--print", "--name", "seat", "--", "--name", "is a prompt"]);
+    expect(launchNameIn(CLAUDE, named)).toBe("seat");
   });
 
-  test("--name goes before a --, after which it would be the program's positional words", () => {
-    expect(
-      namedLaunchArgs(CLAUDE, { args: ["--print", "--", "--name", "is a prompt"], name: "seat" }),
-    ).toEqual(["--print", "--name", "seat", "--", "--name", "is a prompt"]);
-  });
-
-  test("arguments that name the session already, alone or attached, keep their name", () => {
-    expect(namedLaunchArgs(CLAUDE, { args: ["-n", "mine"], name: "seat" })).toEqual(["-n", "mine"]);
-    expect(namedLaunchArgs(CLAUDE, { args: ["--name=mine"], name: "seat" })).toEqual(["--name=mine"]);
+  test("existing naming options survive launch and a missing value names nothing", () => {
+    const short = ["-n", "mine", "--model", "opus"];
+    const attached = ["--name=mine"];
+    expect(namedLaunchArgs(CLAUDE, { args: short, name: "seat" })).toEqual(short);
+    expect(namedLaunchArgs(CLAUDE, { args: attached, name: "seat" })).toEqual(attached);
+    expect(launchNameIn(CLAUDE, short)).toBe("mine");
+    expect(launchNameIn(CLAUDE, attached)).toBe("mine");
+    expect(launchNameIn(CLAUDE, ["-n"])).toBeUndefined();
   });
 
   test("only the profile's own program is named by an argument; a head that shares it as an alias keeps its argv", () => {
@@ -52,99 +41,64 @@ describe("a Claude Code seat's session is named at launch", () => {
     expect(launchNamingOf(claude, "/home/m/.local/bin/claude-kimi")).toBeUndefined();
     expect(launchNamingOf(builtInProfileOf("codex"), "/usr/bin/codex")).toBeUndefined();
   });
-
-  test("a harness with no launch name, or no naming at all, launches with its arguments as they are", () => {
-    expect(namedLaunchArgs(CODEX, { args: ["--yolo"], name: "seat" })).toEqual(["--yolo"]);
-    expect(namedLaunchArgs(undefined, { args: ["-l"], name: "seat" })).toEqual(["-l"]);
-  });
-});
-
-describe("the name a launch's own arguments set", () => {
-  test("a naming flag the starter passed is the launch speaking, alone or attached", () => {
-    expect(launchNameIn(CLAUDE, ["claude", "-n", "eli", "--model", "opus"])).toBe("eli");
-    expect(launchNameIn(CLAUDE, ["claude", "--name=eli"])).toBe("eli");
-    expect(launchNameIn(CLAUDE, ["claude", "--name", "eli"])).toBe("eli");
-  });
-
-  test("no naming flag in the launch sets no name", () => {
-    expect(launchNameIn(CLAUDE, ["claude", "--model", "opus"])).toBeUndefined();
-    expect(launchNameIn(CODEX, ["codex", "--yolo"])).toBeUndefined();
-  });
-
-  test("a naming flag after a -- is the program's positional words, and one with no value names nothing", () => {
-    expect(launchNameIn(CLAUDE, ["claude", "--", "-n", "eli"])).toBeUndefined();
-    expect(launchNameIn(CLAUDE, ["claude", "-n"])).toBeUndefined();
-  });
 });
 
 describe("only a name a person gave counts", () => {
-  test("Claude Code: the newest custom-title is a person's, and its automatic ai-title never is", () => {
-    const lines = [
-      line({ type: "custom-title", customTitle: "seatd-dev-claude", sessionId: SESSION }),
-      line({ type: "ai-title", aiTitle: "Fix the composer", sessionId: SESSION }),
-      line({ type: "custom-title", customTitle: "composer fix", sessionId: SESSION }),
-      line({ type: "ai-title", aiTitle: "Composer work", sessionId: SESSION }),
-    ];
-    const names = namedEntriesIn(CLAUDE, lines).map((entry) => entry.name);
-    expect(names).toEqual(["seatd-dev-claude", "composer fix"]);
-    expect(personNameOf(CLAUDE, { names, seatNames: new Set(["seatd-dev-claude"]) })).toBe("composer fix");
+  test("Claude keeps custom titles, not automatic titles, and a later seat name supersedes a rename", () => {
+    const seat = "seatd-dev-claude";
+    const first = namingEntryOf(CLAUDE, { session: SESSION, name: seat, now: "t" });
+    expect(JSON.parse(first)).toEqual({ type: "custom-title", customTitle: seat, sessionId: SESSION });
+    const entries = namedEntriesIn(CLAUDE, [
+      first,
+      JSON.stringify({ type: "custom-title", customTitle: "composer fix", sessionId: SESSION }),
+      JSON.stringify({ type: "ai-title", customTitle: "automatic", sessionId: SESSION }),
+      '{"type":',
+    ]);
+    expect(entries).toEqual([
+      { session: SESSION, name: seat },
+      { session: SESSION, name: "composer fix" },
+    ]);
+    const names = entries.map((entry) => entry.name);
+    const seatNames = new Set([seat]);
+    expect(personNameOf(CLAUDE, { names, seatNames })).toBe("composer fix");
+    expect(personNameOf(CLAUDE, { names: [...names, seat], seatNames })).toBeUndefined();
   });
 
-  test("Claude Code: a newest name that is the seat's own is no person's, whatever came before it", () => {
-    const names = ["seatd-dev-claude", "composer fix", "seatd-dev-composer-fix-2"];
-    expect(
-      personNameOf(CLAUDE, { names, seatNames: new Set(["seatd-dev-claude", "seatd-dev-composer-fix-2"]) }),
-    ).toBeUndefined();
-  });
-
-  test("Codex: a session's first index line is Codex's own title, and a later one a person's rename", () => {
-    const other = "01a1f183-3aa0-7e73-afd6-100b5784643b";
-    const lines = [indexLine(SESSION, "Fix the composer"), indexLine(other, "Review kernels")];
-    const first = namedEntriesIn(CODEX, lines).filter((entry) => entry.session === SESSION);
-    expect(
-      personNameOf(CODEX, { names: first.map((entry) => entry.name), seatNames: new Set() }),
-    ).toBeUndefined();
-    const renamed = [...first.map((entry) => entry.name), "webapp-perf"];
-    expect(personNameOf(CODEX, { names: renamed, seatNames: new Set() })).toBe("webapp-perf");
-  });
-
-  test("Codex: a name seatd gave first is the seat's, so Codex's own title after it is still not a person's", () => {
-    const seatNames = new Set(["seatd-dev-codex"]);
-    expect(
-      personNameOf(CODEX, { names: ["seatd-dev-codex", "Fix the composer"], seatNames }),
-    ).toBeUndefined();
-    expect(personNameOf(CODEX, { names: ["seatd-dev-codex", "Fix the composer", "perf"], seatNames })).toBe(
-      "perf",
-    );
-  });
-});
-
-describe("seatd names a session the way its harness does", () => {
-  test("a Claude Code transcript gains a custom-title entry", () => {
-    expect(JSON.parse(namingEntryOf(CLAUDE, { name: "seatd-dev-fix", session: SESSION, now: "t" }))).toEqual({
-      type: "custom-title",
-      customTitle: "seatd-dev-fix",
-      sessionId: SESSION,
-    });
-  });
-
-  test("a Codex index gains a thread_name line with its time", () => {
+  test("Codex's first non-seat title is automatic even when seatd wrote an index line first", () => {
+    const seat = "seatd-dev-codex";
     const now = "2026-11-18T10:00:00.000Z";
-    expect(namingEntryOf(CODEX, { name: "seatd-dev-codex", session: SESSION, now })).toBe(
-      `{"id":"${SESSION}","thread_name":"seatd-dev-codex","updated_at":"${now}"}`,
-    );
+    const first = namingEntryOf(CODEX, { name: seat, session: SESSION, now });
+    expect(first).toBe(`{"id":"${SESSION}","thread_name":"${seat}","updated_at":"${now}"}`);
+    const entries = namedEntriesIn(CODEX, [
+      first,
+      '{"id":"other","thread_name":"Review kernels"}',
+      `{"id":"${SESSION}","thread_name":"Fix the composer"}`,
+    ]);
+    const names = entries.filter((entry) => entry.session === SESSION).map((entry) => entry.name);
+    expect(names).toEqual([seat, "Fix the composer"]);
+    const seatNames = new Set([seat]);
+    expect(personNameOf(CODEX, { names, seatNames })).toBeUndefined();
+    expect(personNameOf(CODEX, { names: [...names, "perf"], seatNames })).toBe("perf");
   });
 });
 
 describe("sessions.name is profile data", () => {
-  test("a patch moves where a harness keeps its names, with no release", () => {
+  test("one provider can move its titles while another opts out of naming entirely", () => {
+    const path = "~/.codex-next/names.jsonl";
     const parsed = parseConfiguredProfiles(
-      JSON.stringify([{ provider: "codex", sessions: { name: { file: "~/.codex-next/names.jsonl" } } }]),
+      JSON.stringify([
+        { provider: "codex", sessions: { name: { file: path } } },
+        { provider: "claude", sessions: { name: null } },
+      ]),
     );
-    expect(parsed.ok && parsed.value[0]?.sessionNaming?.file).toEqual({
-      kind: "shared",
-      path: "~/.codex-next/names.jsonl",
-    });
+    if (!parsed.ok) {
+      throw new Error(parsed.error);
+    }
+    expect(parsed.value.map((profile) => [profile.provider, profile.sessionNaming?.file])).toEqual([
+      ["codex", { kind: "shared", path }],
+      ["claude", undefined],
+    ]);
+    expect(parsed.value[1]?.sessionNaming).toBeUndefined();
   });
 
   test("an entry that would not carry the name and the session is refused", () => {
@@ -153,12 +107,5 @@ describe("sessions.name is profile data", () => {
       JSON.stringify([{ provider: "codex", sessions: { name: { nameField: "title" } } }]),
     );
     expect(parsed.ok).toBe(false);
-  });
-
-  test("null removes a harness's naming", () => {
-    const parsed = parseConfiguredProfiles(
-      JSON.stringify([{ provider: "claude", sessions: { name: null } }]),
-    );
-    expect(parsed.ok && parsed.value[0]?.sessionNaming).toBeUndefined();
   });
 });

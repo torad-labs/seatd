@@ -15,86 +15,58 @@ const REPORTS = [
   {
     name: "SGR",
     mouseEncoding: "sgr",
-    first: encoder.encode("\u001b[<0;2;"),
-    rest: encoder.encode("3M"),
     full: encoder.encode("\u001b[<0;2;3M"),
     cropped: encoder.encode("\u001b[<0;52;33M"),
   },
   {
     name: "legacy",
     mouseEncoding: "legacy",
-    first: binaryBytes('\u001b[M "'),
-    rest: binaryBytes("#"),
     full: binaryBytes('\u001b[M "#'),
     cropped: binaryBytes("\u001b[M TA"),
   },
   {
     name: "UTF-8",
     mouseEncoding: "utf8",
-    first: encoder.encode('\u001b[M è"').subarray(0, SPLIT_COORDINATE_BYTE),
-    rest: encoder.encode('\u001b[M è"').subarray(SPLIT_COORDINATE_BYTE),
     full: encoder.encode('\u001b[M è"'),
     cropped: encoder.encode("\u001b[M Ě@"),
   },
 ] as const;
 
-for (const report of REPORTS) {
-  test(`local invalidation suppresses a split ${report.name} report through restoration and preserves keys`, () => {
+test.each(REPORTS)("$name binds a report to the paint at its first byte, at every split", (report) => {
+  const original = { col: 50, row: 30, mouseEncoding: report.mouseEncoding };
+  const next = { ...original, col: 0, row: 0 };
+  for (let cut = 1; cut < report.full.length; cut += 1) {
+    const first = report.full.subarray(0, cut);
+    const rest = report.full.subarray(cut);
     const mapper = new ViewportMouseMapper();
-    mapper.update({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
-    mapper.invalidateGeometry();
-    expect(mapper.accept(report.first)).toHaveLength(0);
-    mapper.completePaint({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
-    mapper.restoreGeometry();
-    expect(mapper.accept(report.rest)).toHaveLength(0);
-    expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
+    mapper.update(original, { cols: 500, rows: 1 });
+    expect(mapper.accept(report.full)).toHaveLength(0);
+    mapper.update(original, { cols: 1, rows: 200 });
+    expect(mapper.accept(first)).toHaveLength(0);
+    mapper.update(original, { cols: 500, rows: 200 });
+    expect(mapper.accept(rest), `clipped column, cut ${cut}`).toHaveLength(0);
     expect(mapper.accept(report.full)).toEqual(report.cropped);
-  });
-
-  test(`${report.name} rejects coordinates outside the painted rectangle before adding the crop origin`, () => {
-    const mapper = new ViewportMouseMapper();
-    const viewport = { col: 50, row: 30, mouseEncoding: report.mouseEncoding };
-    mapper.update(viewport, { cols: 1, rows: 1 });
-    expect(mapper.accept(report.full)).toHaveLength(0);
-    mapper.update(viewport, { cols: 500, rows: 1 });
-    expect(mapper.accept(report.full)).toHaveLength(0);
-    mapper.update(viewport, { cols: 1, rows: 200 });
-    expect(mapper.accept(report.full)).toHaveLength(0);
-    expect(mapper.accept(report.first)).toHaveLength(0);
-    mapper.update(viewport, { cols: 500, rows: 200 });
-    expect(mapper.accept(report.rest)).toHaveLength(0);
-    expect(mapper.accept(report.full)).toEqual(report.cropped);
-    expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
-  });
-
-  test(`a split ${report.name} mouse report begun during paint stays suppressed after completion`, () => {
-    const mapper = new ViewportMouseMapper();
-    mapper.update({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
+    mapper.update(original);
+    expect(mapper.accept(first)).toHaveLength(0);
     mapper.beginPaint();
-    expect(mapper.accept(report.first)).toHaveLength(0);
-    mapper.completePaint({ col: 0, row: 0, mouseEncoding: report.mouseEncoding });
-    expect(mapper.accept(report.rest)).toHaveLength(0);
+    expect(mapper.accept(rest), `before paint, cut ${cut}`).toEqual(report.cropped);
+    expect(mapper.accept(first)).toHaveLength(0);
+    mapper.completePaint(next);
+    expect(mapper.accept(rest), `during paint, cut ${cut}`).toHaveLength(0);
     expect(mapper.accept(report.full)).toEqual(report.full);
-    expect(decoder.decode(mapper.accept(encoder.encode("x")))).toBe("x");
-  });
-
-  for (const shouldCompletePaint of [false, true]) {
-    test(`a ${report.name} mouse report begun before paint keeps its target with paint complete=${shouldCompletePaint}`, () => {
-      const mapper = new ViewportMouseMapper();
-      mapper.update({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
-      expect(mapper.accept(report.first)).toHaveLength(0);
-      mapper.beginPaint();
-      if (shouldCompletePaint) {
-        mapper.completePaint({ col: 0, row: 0, mouseEncoding: report.mouseEncoding });
-      }
-      expect(mapper.accept(report.rest)).toEqual(report.cropped);
-      if (!shouldCompletePaint) {
-        mapper.completePaint({ col: 0, row: 0, mouseEncoding: report.mouseEncoding });
-      }
-      expect(mapper.accept(report.full)).toEqual(report.full);
-    });
+    expect(mapper.accept(first)).toHaveLength(0);
+    mapper.beginPaint();
+    mapper.completePaint(original);
+    expect(mapper.accept(rest), `across paint, cut ${cut}`).toEqual(report.full);
+    mapper.invalidateGeometry();
+    expect(mapper.accept(first)).toHaveLength(0);
+    mapper.completePaint(original);
+    mapper.restoreGeometry();
+    expect(mapper.accept(rest), `invalid geometry, cut ${cut}`).toHaveLength(0);
+    expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
+    expect(mapper.accept(report.full)).toEqual(report.cropped);
   }
-}
+});
 
 test("a click reaches the same canonical cell through differently sized crops, including a split report", () => {
   const small = new ViewportMouseMapper();

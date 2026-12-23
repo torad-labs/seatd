@@ -48,40 +48,36 @@ describe("sendMessage delivery choice", () => {
 });
 
 describe("sendMessage --wait when the connection drops after the daemon accepted the message", () => {
-  test("the id is printed before the wait starts, and the failure still names it", async () => {
-    const run = await runSendWait({ reaction: "hang-up" }, false);
-
-    expect(run.code).toBe(REFUSED_EXIT);
-    expect(run.out).toEqual([]);
-    // The id before the wait, then the refusal: a cross line with what happened, and its code and exit.
-    expect(run.err).toHaveLength(REFUSAL_LINES);
-    expect(run.err[0]).toContain(MESSAGE_ID);
-    expect(run.err[0]).toContain("queued");
-    const failure = run.err[1] ?? "";
-    expect(failure).toStartWith("✗ seatd sendMessage: cannot reach the daemon");
-    expect(run.err[2]).toBe(`  UNREACHABLE · exit ${REFUSED_EXIT}`);
-    expect(failure).toContain("cannot reach the daemon");
-    expect(failure).toContain(MESSAGE_ID);
-    expect(failure).toContain("do not send it again");
-    expect(failure).toContain(`seatd deliveryStatus ${MESSAGE_ID}`);
-  });
-
-  test("under --json the one line on stdout is a failure that carries the accepted message", async () => {
-    const run = await runSendWait({ reaction: "hang-up" }, true);
-
-    expect(run.code).toBe(REFUSED_EXIT);
-    expect(run.out).toHaveLength(1);
-    const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
-    expect(reply).toMatchObject({
-      ok: false,
-      command: "sendMessage",
-      error: "UNREACHABLE",
-      result: { messageId: MESSAGE_ID, state: "queued" },
+  test("losing the connection before the first status preserves the queued receipt and recovery advice", async () => {
+    await withDaemon({ reaction: "hang-up" }, async (daemon) => {
+      const request = { daemon, isWait: true, text: { kind: "words", text: "hello builder" } } as const;
+      const run = await runSend({ ...request, isJson: true });
+      expect(run.code).toBe(REFUSED_EXIT);
+      expect(run.err).toHaveLength(1);
+      expect(run.err[0]).toContain(`message ${MESSAGE_ID} queued`);
+      expect(run.out).toHaveLength(1);
+      const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
+      expect(reply).toMatchObject({
+        ok: false,
+        command: "sendMessage",
+        error: "UNREACHABLE",
+        result: { messageId: MESSAGE_ID, state: "queued" },
+      });
+      const reason = reasonOf(reply);
+      expect(reason).toContain(`message ${MESSAGE_ID} was already queued`);
+      expect(reason).toContain("do not send it again");
+      expect(reason).toContain(`seatd deliveryStatus ${MESSAGE_ID}`);
+      const human = await runSend({ ...request, isJson: false });
+      expect(human).toEqual({
+        code: REFUSED_EXIT,
+        out: [],
+        err: [
+          ...run.err,
+          `✗ seatd sendMessage: cannot reach the daemon: ${reason}`,
+          `  UNREACHABLE · exit ${REFUSED_EXIT}`,
+        ],
+      });
     });
-    expect(reasonOf(reply)).toContain(MESSAGE_ID);
-    // The id also went to stderr before the wait began, apart from the result.
-    expect(run.err).toHaveLength(1);
-    expect(run.err[0]).toContain(MESSAGE_ID);
   });
 
   test("a daemon that refuses the status read after accepting is told apart from one that never accepted", async () => {
@@ -104,50 +100,34 @@ describe("sendMessage --wait when the connection drops after the daemon accepted
   });
 });
 
-describe("sendMessage --wait when the connection drops after the wait has read the row", () => {
-  test(
-    "exits 5 with the last row it read, not 4 with the receipt",
-    async () => {
-      const run = await runSendWait(
-        { reaction: "answer-once-then-hang-up", statusAnswer: ACTUATED_ROW },
-        true,
-      );
-
-      expect(run.code).toBe(UNSETTLED_EXIT);
-      expect(run.out).toHaveLength(1);
-      const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
-      expect(reply).toMatchObject({
-        ok: false,
-        command: "sendMessage",
-        error: "DELIVERY_UNSETTLED",
-        result: { messageId: MESSAGE_ID, state: "actuated" },
-      });
-      expect(reasonOf(reply)).toContain("actuated");
-      expect(reasonOf(reply)).toContain("do not send it again");
-      expect(reasonOf(reply)).toContain(`seatd deliveryStatus ${MESSAGE_ID}`);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "says so to a person on stderr, with the id already printed before the wait",
-    async () => {
-      const run = await runSendWait(
-        { reaction: "answer-once-then-hang-up", statusAnswer: ACTUATED_ROW },
-        false,
-      );
-
-      expect(run.code).toBe(UNSETTLED_EXIT);
-      expect(run.out).toEqual([]);
-      expect(run.err).toHaveLength(REFUSAL_LINES);
-      expect(run.err[0]).toContain(MESSAGE_ID);
-      expect(run.err[1]).toContain(`message ${MESSAGE_ID} was actuated`);
-      expect(run.err[2]).toBe(`  DELIVERY_UNSETTLED · exit ${UNSETTLED_EXIT}`);
-      expect(run.err[1]).toContain("do not send it again");
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
+test(
+  "loss after a status read reports the last row, not the receipt, and exit 5 in either view",
+  async () => {
+    const loss = { reaction: "answer-once-then-hang-up", statusAnswer: ACTUATED_ROW } as const;
+    const run = await runSendWait(loss, true);
+    expect(run.code).toBe(UNSETTLED_EXIT);
+    expect(run.out).toHaveLength(1);
+    const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
+    expect(reply).toMatchObject({
+      ok: false,
+      command: "sendMessage",
+      error: "DELIVERY_UNSETTLED",
+      result: { messageId: MESSAGE_ID, state: "actuated" },
+    });
+    const reason = reasonOf(reply);
+    expect(reason).toContain(`message ${MESSAGE_ID} was actuated`);
+    expect(reason).toContain("do not send it again");
+    expect(reason).toContain(`seatd deliveryStatus ${MESSAGE_ID}`);
+    const human = await runSendWait(loss, false);
+    expect(human.code).toBe(run.code);
+    expect(human.out).toEqual([]);
+    expect(human.err).toHaveLength(REFUSAL_LINES);
+    expect(human.err[0]).toContain(`message ${MESSAGE_ID} queued`);
+    expect(human.err[1]).toContain(reason);
+    expect(human.err[2]).toBe(`  DELIVERY_UNSETTLED · exit ${UNSETTLED_EXIT}`);
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
 
 describe("a message with nothing in it", () => {
   const blanks = ["", "   ", "\n"];
@@ -176,20 +156,19 @@ describe("a message with nothing in it", () => {
           "✗ seatd sendMessage: bad invocation: the message is empty",
           "  USAGE · exit 2",
         ]);
+        const structured = await runSend({
+          daemon,
+          isJson: true,
+          text: { kind: "words", text: blank },
+          isWait: false,
+        });
+        expect(structured.code).toBe(fromWords.code);
+        expect(structured.out.map((line) => JSON.parse(line))).toEqual([
+          { ok: false, command: "sendMessage", error: "USAGE", reason: "the message is empty" },
+        ]);
         expect(daemon.verbs).not.toContain("sendMessage");
       }),
     );
     await Promise.all(refusals);
-  });
-
-  test("under --json is the same USAGE refusal", async () => {
-    const run = await withDaemon({ reaction: "answer" }, (daemon) =>
-      runSend({ daemon, isJson: true, text: { kind: "words", text: "  " }, isWait: false }),
-    );
-
-    expect(run.code).toBe(2);
-    expect(run.out.map((line) => JSON.parse(line))).toEqual([
-      { ok: false, command: "sendMessage", error: "USAGE", reason: "the message is empty" },
-    ]);
   });
 });

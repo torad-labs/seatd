@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
+import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
+import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { awaitValue } from "./_awaits.ts";
 import {
   bootWithWorkDir,
@@ -99,10 +101,11 @@ async function awaitAttachedOutput(
 
 describe("seatd attach", () => {
   test(
-    "takes the seat's terminal, shows what it prints, and exits 0 on the detach chord",
+    "detaching from one seat then starting another with --attach keeps their output and input separate",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, {
-        scriptFor: scriptOf(["ok\r\n", "attach-seen-1\r\n"]),
+        scriptFor: (spec: ProcessSpec): SimScript =>
+          scriptOf(["ok\r\n", `attach-seen-${spec.env.TORAD_SEAT}\r\n`])(spec),
       });
       await startSeat(daemon, workDir);
 
@@ -110,37 +113,29 @@ describe("seatd attach", () => {
       await awaitAttachedOutput(
         daemon,
         attached,
-        "attach-seen-1",
+        "attach-seen-builder-a",
         "the seat's answer on the attached terminal",
       );
 
       expect(await attached.detach()).toBe(0);
       // Detaching leaves the seat running.
       expect(await isSeatAlive(daemon, "builder-a")).toBe(true);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("seatd start --attach", () => {
-  test(
-    "starts the seat from its flags and then hands the terminal over",
-    async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, {
-        scriptFor: scriptOf(["ok\r\n", "attach-seen-2\r\n"]),
-      });
+      const before = daemon.recording.typedInto("builder-a").slice();
 
       const flags = ["start", "builder-b", ...providerFlags(workDir), "--attach", "--raw"];
-      const attached = spawnAttached(world, daemon, flags);
+      const started = spawnAttached(world, daemon, flags);
       await awaitAttachedOutput(
         daemon,
-        attached,
+        started,
         "attach-seen-2",
-        "the started seat's answer on the attached terminal",
+        "the started seat's answer on the started terminal",
       );
 
-      expect(attached.output()).toMatch(STARTED_LINES);
-      expect(await attached.detach()).toBe(0);
+      expect(started.output()).toMatch(STARTED_LINES);
+      expect(started.output()).not.toContain("attach-seen-builder-a");
+      expect(await started.detach()).toBe(0);
+      expect(daemon.recording.typedInto("builder-a")).toEqual(before);
+      expect(await isSeatAlive(daemon, "builder-a")).toBe(true);
       expect(await isSeatAlive(daemon, "builder-b")).toBe(true);
     },
     SLOW_TEST_TIMEOUT_MS,

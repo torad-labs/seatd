@@ -8,6 +8,7 @@ import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
+import { isNativeEndTurn } from "./acp-turn-end.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 // JSON-RPC method dispatch/parameter rejection attests the prompt never ran.
@@ -257,7 +258,7 @@ async function settleOwnTurnPrompt(
   request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
 ): Promise<void> {
   const answer = await request.answered;
-  if (answer.kind === "result" && answer.result.stopReason === "end_turn") {
+  if (isNativeEndTurn(answer)) {
     confirmInboxPrompt(state, pending.uuid);
     return;
   }

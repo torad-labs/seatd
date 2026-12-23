@@ -10,24 +10,6 @@ import {
 } from "./seat-refusals.handler.ts";
 import { signalNumberOf } from "./seat-signal.policy.ts";
 
-/** The numbers Linux gives the signals these rows read (`signal(7)`). */
-const LINUX_NUMBER = {
-  hangup: 1,
-  illegalInstruction: 4,
-  abort: 6,
-  busError: 7,
-  floatingPoint: 8,
-  kill: 9,
-  segmentationFault: 11,
-  brokenPipe: 13,
-  terminate: 15,
-  badSystemCall: 31,
-};
-
-/** The first and the last real-time signal: they have no name, and the launcher spells them `SIG<n>`. */
-const FIRST_REAL_TIME_NUMBER = 34;
-const LAST_REAL_TIME_NUMBER = 64;
-
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
   if (!parsed.ok) {
@@ -107,28 +89,51 @@ describe("argument failures", () => {
 });
 
 describe("wire encodings", () => {
-  test("signals map to their Linux numbers", () => {
-    expect(signalNumberOf("SIGKILL")).toBe(LINUX_NUMBER.kill);
-    expect(signalNumberOf("SIGTERM")).toBe(LINUX_NUMBER.terminate);
-    expect(signalNumberOf("SIGHUP")).toBe(LINUX_NUMBER.hangup);
+  test("every Linux signal name, including crashes outside the verb's allowlist, has its wire number", () => {
+    // signal(7) on x86-64 and arm64, in signal-number order.
+    const names = [
+      "HUP",
+      "INT",
+      "QUIT",
+      "ILL",
+      "TRAP",
+      "ABRT",
+      "BUS",
+      "FPE",
+      "KILL",
+      "USR1",
+      "SEGV",
+      "USR2",
+      "PIPE",
+      "ALRM",
+      "TERM",
+      "STKFLT",
+      "CHLD",
+      "CONT",
+      "STOP",
+      "TSTP",
+      "TTIN",
+      "TTOU",
+      "URG",
+      "XCPU",
+      "XFSZ",
+      "VTALRM",
+      "PROF",
+      "WINCH",
+      "IO",
+      "PWR",
+      "SYS",
+    ];
+    expect(names.map((name) => signalNumberOf(`SIG${name}`))).toEqual(names.map((_, index) => index + 1));
   });
-  test("a crash signal the signal verb never sends keeps its number", () => {
-    expect(signalNumberOf("SIGSEGV")).toBe(LINUX_NUMBER.segmentationFault);
-    expect(signalNumberOf("SIGABRT")).toBe(LINUX_NUMBER.abort);
-    expect(signalNumberOf("SIGBUS")).toBe(LINUX_NUMBER.busError);
-    expect(signalNumberOf("SIGILL")).toBe(LINUX_NUMBER.illegalInstruction);
-    expect(signalNumberOf("SIGFPE")).toBe(LINUX_NUMBER.floatingPoint);
-    expect(signalNumberOf("SIGPIPE")).toBe(LINUX_NUMBER.brokenPipe);
-    expect(signalNumberOf("SIGSYS")).toBe(LINUX_NUMBER.badSystemCall);
-  });
-  test("a signal the launcher could only number keeps that number", () => {
-    expect(signalNumberOf("SIG34")).toBe(FIRST_REAL_TIME_NUMBER);
-    expect(signalNumberOf("SIG64")).toBe(LAST_REAL_TIME_NUMBER);
-  });
-  test("no signal, or a name no Linux signal has, is zero", () => {
+
+  test("only canonical numbers 1 through 64 reach the wire; unknown and absent signals are zero", () => {
+    const numbers = Array.from({ length: 64 }, (_, index) => index + 1);
+    expect(numbers.map((number) => signalNumberOf(`SIG${number}`))).toEqual(numbers);
     expect(signalNumberOf("SIGBOGUS")).toBe(0);
     expect(signalNumberOf("SIG65")).toBe(0);
     expect(signalNumberOf("SIG0")).toBe(0);
+    expect(signalNumberOf("SIG01")).toBe(0);
     expect(signalNumberOf(undefined)).toBe(0);
   });
 });

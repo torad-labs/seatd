@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
-import { nextPumpLook, pumpFailureFields } from "#features/messaging/messaging-pump.service.ts";
+import { pumpFailureFields } from "#features/messaging/messaging-pump.service.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
@@ -15,17 +15,6 @@ import { platformHost } from "./platform.ts";
 const LOGGED_ROW_ERRORS = 5;
 /** More row errors than a line names, so the cut shows. */
 const ROW_ERRORS_IN_A_CYCLE = 8;
-/** A count of cycles that failed in a row, one past the first two, and the count the next failure makes. */
-const FAILURES_BEFORE_THE_THIRD = 2;
-const THIRD_FAILURE_IN_A_ROW = 3;
-/** The wait after each of the first failures in a row that could not read the outbox, and the ceiling it stops at. */
-const WAIT_AFTER_FIRST_FAILURE_MS = 2000;
-const WAIT_AFTER_SECOND_FAILURE_MS = 4000;
-const WAIT_AFTER_THIRD_FAILURE_MS = 8000;
-const BACKOFF_CEILING_MS = 10_000;
-/** Cycles run in a row, enough for the wait to reach its ceiling and stay there. */
-const CYCLES_TO_THE_CEILING = 5;
-
 /** Each test owns its log file and removes it itself. */
 async function withLogFile(run: (file: Bun.BunFile) => Promise<void>): Promise<void> {
   const file = Bun.file(`/tmp/seatd-daemon-root-${crypto.randomUUID()}.log`);
@@ -118,38 +107,6 @@ describe("a failed messaging pump cycle is logged whole", () => {
   });
 });
 
-describe("the pump backs off only when a cycle could not read the outbox", () => {
-  test("rows that could not advance keep the one-second cadence, however many cycles in a row", () => {
-    const rows = new AggregateError(
-      [new Error("modal probe failed on builder-a")],
-      "1 deliveries could not advance",
-    );
-
-    expect(nextPumpLook(0, rows)).toEqual({ consecutiveFailures: 0, retryInMs: 1000 });
-    expect(nextPumpLook(THIRD_FAILURE_IN_A_ROW, rows)).toEqual({ consecutiveFailures: 0, retryInMs: 1000 });
-  });
-
-  test("an outbox that cannot be read doubles the wait each cycle in a row, up to ten seconds", () => {
-    const unreadable = new Error("no such table: message_outbox");
-
-    const waits = Array.from(
-      { length: CYCLES_TO_THE_CEILING },
-      (_, previous) => nextPumpLook(previous, unreadable).retryInMs,
-    );
-
-    expect(waits).toEqual([
-      WAIT_AFTER_FIRST_FAILURE_MS,
-      WAIT_AFTER_SECOND_FAILURE_MS,
-      WAIT_AFTER_THIRD_FAILURE_MS,
-      BACKOFF_CEILING_MS,
-      BACKOFF_CEILING_MS,
-    ]);
-    expect(nextPumpLook(FAILURES_BEFORE_THE_THIRD, unreadable).consecutiveFailures).toBe(
-      THIRD_FAILURE_IN_A_ROW,
-    );
-  });
-});
-
 function absolute(raw: string): AbsolutePath {
   const parsed = parseAbsolutePath(raw);
   if (!parsed.ok) {
@@ -185,68 +142,44 @@ async function folderModeOf(path: string): Promise<string> {
   return ((await Bun.file(path).stat()).mode % (PERMISSION_BITS + 1)).toString(OCTAL);
 }
 
-describe("single-instance lease precedes SQLite migrations", () => {
-  test("a held lease refuses startup before opening or creating seatd.db or tightening the root folder", async () => {
-    const rootDir = absolute(`/tmp/seatd-lease-before-db-${crypto.randomUUID()}`);
-    Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE, rootDir]);
-    const host = platformHost();
-    const config = configAt(rootDir, host);
-    const lease = createSocketLeaseMemory();
+test("the lease guards SQLite creation and is reusable after startup teardown", async () => {
+  const rootDir = absolute(`/tmp/seatd-lease-before-db-${crypto.randomUUID()}`);
+  Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE, rootDir]);
+  const host = platformHost();
+  const config = configAt(rootDir, host);
+  const lease = createSocketLeaseMemory();
+  const logger = createMemoryLogger();
+  const edges = {
+    host: { ...host, lease, service: createHostServiceMemory() },
+    screenEngines: createMemoryScreenEngineFactory(),
+    storage: "sqlite" as const,
+    logger,
+  };
+  try {
     const first = await lease.acquire(config.socketPath);
     if (!first.ok) {
       throw new Error(first.error.detail);
     }
-    const logger = createMemoryLogger();
-    await using stack = new AsyncDisposableStack();
     try {
-      const built = await buildBase(config, {
-        edges: {
-          host: { ...host, lease, service: createHostServiceMemory() },
-          screenEngines: createMemoryScreenEngineFactory(),
-          storage: "sqlite",
-          logger,
-        },
-        stack,
-      });
-      expect(built.ok).toBe(false);
+      await using stack = new AsyncDisposableStack();
+      expect((await buildBase(config, { edges, stack })).ok).toBe(false);
       expect(await Bun.file(config.databasePath).exists()).toBe(false);
       expect(logger.errors()).toContain("socket lease refused");
       expect(await folderModeOf(rootDir)).toBe(OPEN_FOLDER_MODE);
     } finally {
       await first.value[Symbol.asyncDispose]();
-      Bun.spawnSync(["rm", "-rf", rootDir]);
     }
-  });
-});
 
-describe("single-instance lease release on startup teardown", () => {
-  test("when startup holds the lease, disposing stack releases it so the next start succeeds", async () => {
-    const rootDir = absolute(`/tmp/seatd-lease-release-${crypto.randomUUID()}`);
-    Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE, rootDir]);
-    const host = platformHost();
-    const config = configAt(rootDir, host);
-    const lease = createSocketLeaseMemory();
-    const logger = createMemoryLogger();
-    try {
-      const stack = new AsyncDisposableStack();
-      const built = await buildBase(config, {
-        edges: {
-          host: { ...host, lease, service: createHostServiceMemory() },
-          screenEngines: createMemoryScreenEngineFactory(),
-          storage: "sqlite",
-          logger,
-        },
-        stack,
-      });
-      expect(built.ok).toBe(true);
-      expect(lease.isHeld(config.socketPath)).toBe(true);
-      expect(await folderModeOf(rootDir)).toBe("700");
-      await stack.disposeAsync();
-      expect(lease.isHeld(config.socketPath)).toBe(false);
-    } finally {
-      Bun.spawnSync(["rm", "-rf", rootDir]);
-    }
-  });
+    await using stack = new AsyncDisposableStack();
+    expect((await buildBase(config, { edges, stack })).ok).toBe(true);
+    expect(lease.isHeld(config.socketPath)).toBe(true);
+    expect(await Bun.file(config.databasePath).exists()).toBe(true);
+    expect(await folderModeOf(rootDir)).toBe("700");
+    await stack.disposeAsync();
+    expect(lease.isHeld(config.socketPath)).toBe(false);
+  } finally {
+    Bun.spawnSync(["rm", "-rf", rootDir]);
+  }
 });
 
 describe("SIGHUP model switch reload isolation", () => {

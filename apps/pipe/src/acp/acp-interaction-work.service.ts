@@ -81,6 +81,7 @@ function endTool(
       turn: open.turn,
       outcome,
       output,
+      ...(open.isCompacted && { isCompacted: true }),
     }),
   );
 }
@@ -118,7 +119,7 @@ function endTask(state: TraceState, ending: TaskEnding): void {
  */
 function listTasks(state: TraceState, held: BoundGeneration, running: readonly RunningTask[]): void {
   const { generation } = held;
-  for (const { task, work, title } of running) {
+  for (const { task, work, title, isForeground } of running) {
     if (!state.tasks.has(task)) {
       emit(
         state,
@@ -127,6 +128,7 @@ function listTasks(state: TraceState, held: BoundGeneration, running: readonly R
           ...head,
           kind: "task",
           status: "started",
+          ...(isForeground === true && { isForeground }),
           task,
           work,
           title,
@@ -172,7 +174,23 @@ function noteToolResult(state: TraceState, held: BoundGeneration, result: Told<"
   if (result.isError) {
     outcome = "error";
   }
-  endTool(state, toldCallOf(held.generation, result.call), { outcome, output: result.text });
+  const call = toldCallOf(held.generation, result.call);
+  if (result.isUnpaired !== true || state.calls.has(call)) {
+    endTool(state, call, { outcome, output: result.text });
+    return;
+  }
+  emit(
+    state,
+    held.generation,
+    (head: FactHead): WorkFact => ({
+      ...head,
+      kind: "toolReport",
+      status: "shown",
+      call: result.call,
+      text: result.text,
+      isError: result.isError,
+    }),
+  );
 }
 
 function isNoted(output: TurnOutput): output is Noted {
@@ -225,6 +243,13 @@ function noteOn(
     case "tool":
       startTool(state, held, output);
       break;
+    case "tool-compacted": {
+      const open = state.calls.get(toldCallOf(held.generation, output.call));
+      if (open !== undefined) {
+        open.isCompacted = true;
+      }
+      break;
+    }
     case "tool-result":
       noteToolResult(state, held, output);
       break;

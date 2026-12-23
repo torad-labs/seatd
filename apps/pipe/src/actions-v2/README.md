@@ -15,8 +15,10 @@ line boundary and adds a newline only if missing. An action over 256 KiB as JSON
 returns `invalid` before admission, without reserving the action ID.
 The raw driver reports `applied` for a successful pipe write. It cannot attest to a model turn,
 settlement or safe handover.
-The existing daemon's relay lines and control requests share the same ledger.
-The standalone launcher creates no daemon supervision scope. Desktop still uses its existing bridges.
+The daemon's relay lines, control requests and native Desktop messages share the ledger.
+A line already at the writer uses the in-process `atBoundary` entry. It cannot wait in the queue
+behind a second caller of that writer. The launcher never sends a native frame through the relay twice.
+The standalone launcher creates no daemon supervision scope.
 
 The daemon's [managed API](../../../../docs/managed-pipes.md) starts `--managed-v2` in its
 own scope. Only the action socket drives a managed child. The first input need not wait for
@@ -59,13 +61,17 @@ are significant. The journal stores grant constraints and exact payloads, never 
 
 | State and event | Durable result and effect |
 | --- | --- |
+| Held or withdrawn line | No admission until it can reach the physical writer. A previous receipt remains available even when capture has closed. |
 | New sender and id | Commit admission or refusal before replying. The admission sequence is also the configuration ticket. |
 | Same sender and id | Return the saved receipt. A different fingerprint returns `id_conflict` without changing the original. |
 | Accepted ordinary action | Wait for readiness and for any earlier unresolved write the driver still holds the lane for (`holdsLane`). `send_now` can pass messages within its own configuration interval. |
 | Accepted control | Pass ordinary work. Drain samples all three barriers. Cancellation fences the work and abandons its queued rows atomically. |
 | Eligible action | Recheck the live target and grant. Commit `uncertain` before calling the driver. A crash on either side of the call requires evidence. |
+| Native message and early echo | Wait for the write to complete as well. A failed write stays uncertain even after an echo. |
 | Matching driver evidence | Record entry, application or refusal. A setting needs application or refusal. More specific failure evidence can refine the same ticket. |
 | Cancellation during an unresolved write or after entry but before interaction settlement | Retire the generation and refuse its remaining queue. A late answer cannot reactivate it. |
+| Candidate starts | Capture its descriptors, but do not transfer grants or readiness before the replacement is accepted. |
+| Recovered ledger | Only the same source, owner and launch may resume. Refuse an older generation or a different child within one generation. |
 | Generation advances | Revoke grants and refuse waiting rows. Keep earlier receipts available for lookup and reconciliation. |
 
 The driver takes a complete frame synchronously and may await interaction evidence afterward. It must

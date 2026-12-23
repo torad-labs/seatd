@@ -58,21 +58,18 @@ function inboxOf(daemon: BootedDaemon | FleetDaemon, seat: string = SEAT): Promi
   );
 }
 
-test("a seat resolves by its name to the socket list shows, with its run", async () => {
-  const { daemon } = await bootWithSeat();
+test("only the held seat resolves to its listed inbox; its receipts outlive that seat", async () => {
+  const { daemon, program } = await bootWithSeat();
   const inbox = await inboxOf(daemon);
+  const before = program.received().length;
 
   const resolved = unwrap(await daemon.host.resolveSession({ seat: SEAT }));
 
   expect(resolved).toMatchObject({ kind: "resolved", seat: SEAT, name: SEAT, io: "pty", inbox });
-  expect(resolved.kind === "resolved" && resolved.run > 0).toBe(true);
-});
-
-test("a tmux pane's session id is refused session-not-held, and nothing is typed into the seat", async () => {
-  const { daemon, program } = await bootWithSeat();
-  await inboxOf(daemon);
-  const before = program.received().length;
-
+  if (resolved.kind !== "resolved") {
+    throw new Error("the running seat has no inbox");
+  }
+  expect(resolved.run).toBeGreaterThan(0);
   const refused = unwrap(await daemon.host.resolveSession({ sessionId: TMUX_SESSION }));
 
   expect(refused).toEqual({
@@ -83,11 +80,8 @@ test("a tmux pane's session id is refused session-not-held, and nothing is typed
   });
   expect(program.received().length).toBe(before);
   expect(program.turns()).toEqual([]);
-});
 
-test("inboxStatus answers an item from the store after its seat ended", async () => {
-  const { daemon } = await bootWithSeat();
-  const socket = await connectInbox(await inboxOf(daemon));
+  const socket = await connectInbox(resolved.inbox);
   socket.send({ id: "m1", text: "ship it", from: "phone" });
   await untilReceipt(daemon, socket, { id: "m1", receipt: "entered" });
 

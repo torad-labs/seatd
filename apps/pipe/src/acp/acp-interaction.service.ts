@@ -68,10 +68,7 @@ interface InteractionTrace {
   ): void;
   /** `agy` let go of the input unread: it leaves its turn and waits to be given again. */
   requeue(input: string, reason: string): void;
-  settleInput(
-    input: string,
-    settled: { readonly status: "withdrawn" | "dropped"; readonly reason: string },
-  ): void;
+  settleInput(input: string, settled: Parameters<typeof settleInput>[2]): void;
   turnOutput(connection: object, output: TurnOutput): void;
   /** `agy` threw an attempt at its reply away: of what the turn drew, only `kept` still counts toward the reply. */
   restartReply(connection: object, kept: string): void;

@@ -1,6 +1,7 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { drawnCallOf } from "./acp-interaction-calls.policy.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { QueuedRequest, ServedOn } from "./acp-request-decisions.policy.ts";
 
 /*
  * What an adapter asks of a session, as the line that asks the session for it. The adapter names no Desktop frame,
@@ -28,8 +29,45 @@ function requestOf(id: string, request: readonly (readonly [string, JsonValue | 
   return { line, isAnswered: true };
 }
 
+/** Input blocks the session knows how to render for its agent. Only the session knows whether it takes images. */
+function inputBlocksOf(blocks: readonly unknown[]): JsonRecord[] {
+  return blocks.filter(isJsonRecord).flatMap((block): JsonRecord[] => {
+    if (block.type === "text") {
+      return [{ type: "text", text: stringField(block, "text") ?? "" }];
+    }
+    if (block.type !== "image" && block.type !== "document") {
+      return [];
+    }
+    const source = recordField(block, "source");
+    return [
+      {
+        type: block.type,
+        title: stringField(block, "title"),
+        source: wireObject([
+          ["type", stringField(source, "type")],
+          ["media_type", stringField(source, "media_type")],
+          ["data", stringField(source, "data")],
+        ]),
+      },
+    ];
+  });
+}
+
+/** A queued message keeps its place and who typed it, notably when a question is open. */
+const INPUT_FLAGS = [
+  "priority",
+  "origin",
+  "seatdInbox",
+  "isSynthetic",
+  "isMeta",
+  "text_not_typed",
+  "initiator",
+] as const;
 function messageOf(id: string, payload: JsonRecord): AskedLine | undefined {
-  const content = stringField(payload, "text");
+  let content: JsonValue | undefined = stringField(payload, "text");
+  if (Array.isArray(payload.blocks)) {
+    content = inputBlocksOf(payload.blocks);
+  }
   if (content === undefined) {
     return undefined;
   }
@@ -38,6 +76,7 @@ function messageOf(id: string, payload: JsonRecord): AskedLine | undefined {
     ["uuid", id],
     ["message", { role: "user", content }],
     ["parent_tool_use_id", null],
+    ...INPUT_FLAGS.map((key) => [key, payload[key]] as const),
   ]);
   return { line, isAnswered: false };
 }
@@ -63,6 +102,15 @@ function permissionOf(payload: JsonRecord): AskedLine | undefined {
     return cardAnswerOf(payload, { behavior: "allow", updatedInput: input });
   }
   if (payload.decision === "deny") {
+    const refusal = recordField(payload, "refusal");
+    if (refusal !== undefined) {
+      return cardAnswerOf(payload, {
+        behavior: "deny",
+        refusalKind: stringField(refusal, "kind"),
+        mismatch: stringField(refusal, "what"),
+        message: stringField(refusal, "reason"),
+      });
+    }
     return cardAnswerOf(payload, { behavior: "deny", message: "Permission denied" });
   }
   return undefined;
@@ -74,7 +122,15 @@ function questionOf(payload: JsonRecord): AskedLine | undefined {
   if (input === undefined || answers === undefined) {
     return undefined;
   }
-  return cardAnswerOf(payload, { behavior: "allow", updatedInput: { ...input, answers } });
+  if (payload.decision === "deny") {
+    return cardAnswerOf(payload, { behavior: "deny" });
+  }
+  const annotations = recordField(payload, "annotations");
+  const response = stringField(payload, "response");
+  return cardAnswerOf(payload, {
+    behavior: "allow",
+    updatedInput: { ...input, answers, annotations, response },
+  });
 }
 
 function settingOf({ id, name, payload }: RecordAction): AskedLine | undefined {
@@ -103,9 +159,59 @@ function settingOf({ id, name, payload }: RecordAction): AskedLine | undefined {
   }
 }
 
+/**
+ * Session operations with an answer of their own. Each is a named action: no arbitrary request, approval, stop or
+ * private launcher drain can travel this way. Both ends use this list. The session's own handlers decide the whole
+ * request, including extra fields they must refuse (notably settings and queued message updates).
+ */
+type SessionRequest = Exclude<
+  QueuedRequest | ServedOn<"at-once">,
+  "interrupt" | "stop_task" | "set_model" | "set_permission_mode"
+>;
+const SERVERS = ["mcpServers", "servers", "sdkMcpServers", "sdkMcpServerManifests"];
+const REQUEST_FIELDS: ReadonlyMap<SessionRequest, readonly string[]> = new Map<
+  SessionRequest,
+  readonly string[]
+>([
+  ["initialize", [...SERVERS, "systemPrompt", "appendSystemPrompt"]],
+  ["rename_session", ["title"]],
+  ["get_settings", []],
+  ["get_usage", []],
+  ["get_context_usage", ["detail"]],
+  ["mcp_status", []],
+  ["mcp_set_servers", SERVERS],
+  ["mcp_reconnect", ["serverName"]],
+  ["apply_flag_settings", ["settings"]],
+  ["get_binary_version", []],
+  ["background_tasks", ["tool_use_id"]],
+  ["reload_skills", []],
+  ["rewind_files", []],
+  ["host_sleep_notice", []],
+  ["set_message_waiting", ["waiting"]],
+  ["cancel_async_message", ["message_uuid"]],
+  ["update_queued_message", ["message_uuid", "priority"]],
+]);
+const SESSION_REQUESTS: readonly SessionRequest[] = [...REQUEST_FIELDS.keys()];
+
+function isSessionRequest(name: string): name is SessionRequest {
+  return SESSION_REQUESTS.some((entry) => entry === name);
+}
+
+function requestFieldsOf(name: SessionRequest, request: JsonRecord): JsonRecord {
+  if (name === "update_queued_message") {
+    // The session refuses an update with any other key. Never turn an unsupported change into Send now.
+    const { subtype: _, ...change } = request;
+    return change;
+  }
+  return wireObject((REQUEST_FIELDS.get(name) ?? []).map((key) => [key, request[key]] as const));
+}
+
 /** The line that asks the session for `action`; none for one no session serves or that lacks what it needs. */
 function askedLineOf(action: RecordAction): AskedLine | undefined {
   const { id, name, payload } = action;
+  if (isSessionRequest(name)) {
+    return requestOf(id, [...Object.entries(requestFieldsOf(name, payload)), ["subtype", name]]);
+  }
   switch (name) {
     case "input":
       return messageOf(id, payload);
@@ -135,4 +241,13 @@ function recordActionOf(line: JsonRecord): RecordAction | undefined {
   return { id, name, payload: recordField(line, "payload") ?? {} };
 }
 
-export { askedLineOf, recordActionOf };
+export type { SessionRequest };
+export {
+  askedLineOf,
+  INPUT_FLAGS,
+  inputBlocksOf,
+  isSessionRequest,
+  recordActionOf,
+  requestFieldsOf,
+  SESSION_REQUESTS,
+};

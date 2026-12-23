@@ -142,19 +142,11 @@ test("a program whose profile adds nothing for a program's message gets the line
   });
 });
 
-test("running names the tool uses the transcript shows started and not ended, of those Claude's profile moves", async () => {
-  await withRig((rig) => {
-    expect(bridgeOf(rig, CLAUDE).running(SEAT, { target: undefined })).toEqual([RUNNING, AGENT]);
-
-    appendLine(rig.path, toolResult(RUNNING));
-    expect(bridgeOf(rig, CLAUDE).running(SEAT, { target: undefined })).toEqual([AGENT]);
-  });
-});
-
 test("a detach is Desktop's background_tasks request for the tool use, under seatd's request id", async () => {
   await withRig(async (rig) => {
     const bridge = bridgeOf(rig, CLAUDE);
 
+    expect(bridge.running(SEAT, { target: undefined })).toEqual([RUNNING, AGENT]);
     const { line, written } = await launcherWrites(rig, () =>
       bridge.detach(SEAT, RUNNING, { target: undefined }),
     );
@@ -163,6 +155,8 @@ test("a detach is Desktop's background_tasks request for the tool use, under sea
       `{"type":"control_request","request_id":"seatd-${REQUEST_ID}","request":{"subtype":"background_tasks","tool_use_id":"${RUNNING}"}}`,
     );
     expect(written.kind).toBe("written");
+    appendLine(rig.path, toolResult(RUNNING));
+    expect(bridge.running(SEAT, { target: undefined })).toEqual([AGENT]);
   });
 });
 
@@ -175,24 +169,13 @@ test("a profile with no detach line names no running tool and writes no detach",
   });
 });
 
-test("a read counts the dequeues written after the mark, which name no message", async () => {
-  await withRig((rig) => {
-    const bridge = bridgeOf(rig, CLAUDE);
-    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
-    const from = bridge.mark(SEAT);
-
-    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(0);
-    appendLine(rig.path, { type: "queue-operation", operation: "enqueue", content: "x", sessionId: "s" });
-    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
-    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(1);
-  });
-});
-
-test("a read counts the enqueues after the mark that name no message, as Claude Code 2.1.330 queues a prompt", async () => {
+test("counts unnamed queue changes only after the mark, separately from identified messages", async () => {
   await withRig((rig) => {
     const bridge = bridgeOf(rig, CLAUDE);
     appendLine(rig.path, { type: "queue-operation", operation: "enqueue", sessionId: "s" });
+    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
     const from = bridge.mark(SEAT);
+    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(0);
     const watch = { from, uuids: [FIRST], texts: [WORDS] };
 
     expect(bridge.read(SEAT, watch).queuedUnnamed).toBe(0);
@@ -215,6 +198,8 @@ test("a read counts the enqueues after the mark that name no message, as Claude 
     const read = bridge.read(SEAT, watch);
     expect(read.queuedUnnamed).toBe(1);
     expect([...read.queued]).toEqual([]);
+    appendLine(rig.path, { type: "queue-operation", operation: "dequeue", sessionId: "s" });
+    expect(bridge.read(SEAT, { from, uuids: [], texts: [] }).dequeued).toBe(1);
   });
 });
 

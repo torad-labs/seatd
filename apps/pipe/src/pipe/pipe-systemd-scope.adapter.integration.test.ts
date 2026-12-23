@@ -7,32 +7,22 @@ import { runSystemctlVerb } from "./pipe-systemd-scope.adapter.ts";
  */
 
 const SHORT_TIMEOUT_MS = 50;
+const REPORTED_FAILURE = /systemctl --user stop seat-test\.scope exited [1-9]\d*: \S/u;
 
-test("reports non-zero exit status and stderr from systemctl instead of discarding it", async () => {
+test("a failed stop reports its nonzero exit and stderr, while a successful retry stays quiet", async () => {
   const errors: string[] = [];
-  const ok = await runSystemctlVerb("/bin/sh", "stop", {
+  const options = {
     scope: "seat-test.scope",
     env: {},
     onError: (line: string): void => {
       errors.push(line);
     },
-  });
-  expect(ok).toBe(false);
-  expect(errors.some((line) => line.includes("systemctl --user stop seat-test.scope exited"))).toBe(true);
-});
-
-test("treats exit 0 as success with no errors reported", async () => {
-  const errors: string[] = [];
-  const truePath = Bun.which("true") ?? "/usr/bin/true";
-  const ok = await runSystemctlVerb(truePath, "stop", {
-    scope: "seat-ok.scope",
-    env: {},
-    onError: (line: string): void => {
-      errors.push(line);
-    },
-  });
-  expect(ok).toBe(true);
-  expect(errors).toEqual([]);
+  };
+  expect(await runSystemctlVerb("/bin/sh", "stop", options)).toBe(false);
+  expect(errors).toEqual([expect.stringMatching(REPORTED_FAILURE)]);
+  const failure = [...errors];
+  expect(await runSystemctlVerb(Bun.which("true") ?? "/usr/bin/true", "stop", options)).toBe(true);
+  expect(errors).toEqual(failure);
 });
 
 test("reports timeout when systemctl hangs past the bound", async () => {

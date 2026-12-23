@@ -15,6 +15,15 @@ test("wire preserves the full literal and null", () => {
     expect(readActionRequest(request)).toEqual({ ok: true, value: request });
   }
 });
+test("SDK replies and status can pass a held prompt, but an MCP change cannot", () => {
+  for (const kind of ["reply_mcp", "mcp_status"]) {
+    expect(readPipeAction({ ...action, kind, class: "control", payload: {} }).ok).toBe(true);
+    expect(readPipeAction({ ...action, kind, payload: {} }).ok).toBe(false);
+  }
+  expect(readPipeAction({ ...action, kind: "mcp_set_servers", class: "control", payload: {} }).ok).toBe(
+    false,
+  );
+});
 test("refuse spoofed lanes, malformed fences, and ambiguous commands", () => {
   for (const patch of [
     { kind: "interrupt" },

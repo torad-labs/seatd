@@ -106,6 +106,8 @@ interface RelayOptions {
   whyUserLinesWait?(): string | undefined;
 }
 
+type Admitter = (write: () => Promise<Insertion>) => Promise<Insertion>;
+
 interface Relay {
   /** Stops admission and settles held lines before the program's terminal stdout drain. */
   stop(): void;
@@ -119,6 +121,9 @@ interface Relay {
    */
   insertControl(line: string, isCurrent?: () => boolean): Promise<Insertion>;
   isOpen(): boolean;
+  hasPendingInput(): boolean;
+  /** Only a line ready for the physical writer can claim a daemon receipt. */
+  insertDaemon(line: string, options: { isCurrent(): boolean; admit: Admitter }): Promise<Insertion>;
   /** Whether the caller's first whole line has gone to the program; until then every caller line passes untouched. */
   hasFirstLine(): boolean;
   /** Resolves true once the caller's first whole line has gone to the program, or false if closed/aborted first. */
@@ -126,6 +131,7 @@ interface Relay {
 }
 
 export type {
+  Admitter,
   AttachOptions,
   ControlDecision,
   Insertion,

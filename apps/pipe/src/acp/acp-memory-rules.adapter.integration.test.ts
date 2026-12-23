@@ -6,29 +6,18 @@ import { readClaudeMemory } from "./acp-memory.adapter.ts";
 
 const SCOPED_RULE = "---\npaths: [src/**]\n---\nNot for global memory.";
 
-test("the real path of a rule found through a linked rules folder cannot import it globally", async () => {
+test("importing the real target of a linked rule or rules folder still respects its scope", async () => {
   await inTempRoot(async (root) => {
     const cwd = `${root}/repo`;
-    await Bun.write(`${cwd}/CLAUDE.md`, "@shared/scoped.md");
-    await Bun.write(`${cwd}/shared/scoped.md`, SCOPED_RULE);
-    await Bun.$`mkdir -p ${cwd}/.claude && ln -s ../shared ${cwd}/.claude/rules`.quiet();
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root)).map((file) => file.path)).toEqual([
-      `${cwd}/CLAUDE.md`,
-    ]);
-  });
-});
-
-test("importing a linked rule by its target name still respects the rule's scope", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo`;
-    const rules = `${cwd}/.claude/rules`;
-    await Bun.write(`${cwd}/CLAUDE.md`, "@notes.md");
+    await Bun.write(`${cwd}/CLAUDE.md`, "@shared/scoped.md\n@notes.md");
     await Bun.write(`${cwd}/notes.md`, SCOPED_RULE);
-    await Bun.$`mkdir -p ${rules} && ln -s ../../notes.md ${rules}/n.md`.quiet();
+    await Bun.write(`${cwd}/shared/scoped.md`, SCOPED_RULE);
+    await Bun.write(`${cwd}/shared/kept.md`, "Ordinary rule.");
+    await Bun.$`mkdir -p ${cwd}/.claude && ln -s ../shared ${cwd}/.claude/rules && ln -s ../notes.md ${cwd}/shared/n.md`.quiet();
     const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
     expect(files.filter((file) => file.path.startsWith(root)).map((file) => file.path)).toEqual([
       `${cwd}/CLAUDE.md`,
+      `${cwd}/.claude/rules/kept.md`,
     ]);
   });
 });

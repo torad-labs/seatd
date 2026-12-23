@@ -37,23 +37,24 @@ describe("session name lines", () => {
     expect(lines.newLines(path, { firstBytes: 1024 })).toEqual([]);
   });
 
-  test("a first read takes only the file's last stretch, from a line's start", () => {
-    const path = `${freshFolder()}/transcript.jsonl`;
-    writeFileSync(path, `${"x".repeat(LONG_LINE_BYTES)}\n{"last":true}\n`);
-    expect(createSessionNameLines().newLines(path, { firstBytes: LAST_STRETCH_BYTES })).toEqual([
-      '{"last":true}',
-    ]);
-  });
-
-  test("a file that shrank is read again from its start, and one not there gives nothing", () => {
+  test("a partial first window becomes a full read after truncation without disturbing another file", () => {
     const folder = freshFolder();
-    const path = `${folder}/index.jsonl`;
-    writeFileSync(path, '{"a":1}\n{"b":2}\n');
+    const long = `${folder}/long.jsonl`;
+    const short = `${folder}/short.jsonl`;
     const lines = createSessionNameLines();
-    lines.newLines(path, { firstBytes: 1024 });
-    writeFileSync(path, '{"c":3}\n');
-    expect(lines.newLines(path, { firstBytes: 1024 })).toEqual(['{"c":3}']);
-    expect(lines.newLines(`${folder}/missing.jsonl`, { firstBytes: 1024 })).toBeUndefined();
+    const window = { firstBytes: LAST_STRETCH_BYTES };
+    expect(lines.newLines(long, window)).toBeUndefined();
+    writeFileSync(long, `${"x".repeat(LONG_LINE_BYTES)}\n{"last":true}\n`);
+    writeFileSync(short, '{"only":true}\n');
+    expect(lines.newLines(long, window)).toEqual(['{"last":true}']);
+    expect(lines.newLines(short, window)).toEqual(['{"only":true}']);
+    expect(lines.isReadFromStart(long)).toBe(false);
+    expect(lines.isReadFromStart(short)).toBe(true);
+
+    writeFileSync(long, '{"c":3}\n');
+    expect(lines.newLines(long, window)).toEqual(['{"c":3}']);
+    expect(lines.isReadFromStart(long)).toBe(true);
+    expect(lines.newLines(short, window)).toEqual([]);
   });
 
   test("an append adds one line to a file the harness made, and never makes one", () => {
@@ -70,34 +71,18 @@ describe("session name lines", () => {
 
 describe("a session's names read through", () => {
   test("every line that holds the needle, the file's start included, and none of the others", () => {
-    const path = `${freshFolder()}/transcript.jsonl`;
+    const folder = freshFolder();
+    const path = `${folder}/transcript.jsonl`;
+    const lines = createSessionNameLines();
+    expect(lines.linesHolding(path, '"customTitle"')).toEqual([]);
+    expect(lines.linesHolding(folder, '"customTitle"')).toBeUndefined();
     writeFileSync(
       path,
-      `{"customTitle":"first"}\n${"x".repeat(LONG_LINE_BYTES)}\n{"customTitle":"second"}\n{"partial"`,
+      `{"customTitle":"first"}\n${"x".repeat(LONG_LINE_BYTES)}\n{"customTitle":"second"}\n{"customTitle":"partial"`,
     );
-    expect(createSessionNameLines().linesHolding(path, '"customTitle"')).toEqual([
+    expect(lines.linesHolding(path, '"customTitle"')).toEqual([
       '{"customTitle":"first"}',
       '{"customTitle":"second"}',
     ]);
-  });
-
-  test("a session whose file is not there yet has no names, which is not a file that cannot be read", () => {
-    const folder = freshFolder();
-    const lines = createSessionNameLines();
-    expect(lines.linesHolding(`${folder}/new-session.jsonl`, '"customTitle"')).toEqual([]);
-    expect(lines.linesHolding(folder, '"customTitle"')).toBeUndefined();
-  });
-
-  test("a file whose first read took only its last stretch is not read from its start", () => {
-    const folder = freshFolder();
-    const long = `${folder}/long.jsonl`;
-    const short = `${folder}/short.jsonl`;
-    writeFileSync(long, `${"x".repeat(LONG_LINE_BYTES)}\n{"last":true}\n`);
-    writeFileSync(short, '{"only":true}\n');
-    const lines = createSessionNameLines();
-    lines.newLines(long, { firstBytes: LAST_STRETCH_BYTES });
-    lines.newLines(short, { firstBytes: LAST_STRETCH_BYTES });
-    expect(lines.isReadFromStart(long)).toBe(false);
-    expect(lines.isReadFromStart(short)).toBe(true);
   });
 });

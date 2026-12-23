@@ -199,6 +199,9 @@ which is how Claude Desktop's Code sessions become seats. The target launcher ha
 model changes without borrowing another session. After a rewind, switching from `agy` back to Claude Code
 continues the current conversation without repeating the rewind. Desktop receives the program's task list
 together with any child seats launched from it.
+Each launch uses one child stream. [Adapters and translators](docs/pipe-adapters-v2.md) preserve native
+Desktop messages byte for byte and translate AGY’s session records into Desktop replies. A model change
+transfers control only when the replacement is accepted.
 [Pipe Stream v2](docs/pipe-stream-v2.md) journals stdout, stderr, observed process events and action receipts
 for replay after exit. Keep the state directory private: it holds raw program data and a control token.
 Use `seatd-pipe --sources-v2` to discover recordings and `--stream-v2 NEW_DIR` to select a directory.

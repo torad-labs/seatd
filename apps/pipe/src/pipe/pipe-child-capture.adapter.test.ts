@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PipeEventBody } from "@seatd/protocol/pipe-events";
+import { pipeEventsOf } from "../stream-v2/pipe-legacy-events.service.ts";
 import { type ManualPipeTimer, manualPipeTimer } from "./_manual-pipe-timer.ts";
 import { type FakeCapturedChild, fakeCapturedChild } from "./_pipe-fake-captured-child.ts";
 import { ChildCapture } from "./pipe-child-capture.adapter.ts";
@@ -34,17 +35,12 @@ interface Scene {
 function sceneOf(): Scene {
   const timer = manualPipeTimer();
   const published: PipeEventBody[] = [];
-  const run = {
-    signals: new Map<string, number>(),
-    publish: (body: PipeEventBody): void => {
-      published.push(body);
-    },
-    pending: new Set<ChildCapture>(),
-    timer,
-    generation: 0,
-  };
+  const observe = pipeEventsOf((body) => {
+    published.push(body);
+  });
   const child = fakeCapturedChild();
-  const capture = new ChildCapture(run, child.process, false);
+  const run = { pending: new Set<ChildCapture>(), timer };
+  const capture = new ChildCapture(run, child.process, false, [observe(1, child.process.pid)]);
   // The launcher pumps stderr to its caller as it does stdout; this caller always takes it.
   const stderrPumped = readStreamWithDrain(capture.output("stderr"), {
     onChunk: (): Promise<void> => Promise.resolve(),

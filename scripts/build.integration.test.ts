@@ -76,16 +76,12 @@ afterAll(async () => {
 });
 
 describe("the single-file build", () => {
-  test("leaves the daemon, holder, commands, gateway, coordinator, screen library and service files together", () => {
+  test("ships exactly the platform files, library, one binary and all its applet symlinks", async () => {
     expect(listFolder(out)).toEqual(EXPECTED_FILES);
-  });
-
-  test("compiles one multi-call seatd binary and links the applet names to it", async () => {
     expect((await run(["test", "!", "-L", `${out}/seatd`], HOST_ENV)).exitCode).toBe(0);
     for (const applet of APPLETS) {
       const target = await run(["readlink", `${out}/${applet}`], HOST_ENV);
-      expect(target.exitCode).toBe(0);
-      expect(target.stdout.trim()).toBe("seatd");
+      expect(target, applet).toEqual({ exitCode: 0, stdout: "seatd\n", stderr: "" });
     }
   });
 
@@ -111,9 +107,6 @@ describe("the single-file build", () => {
     const subcommandWebHelp = await run([`${out}/seatd`, "web", "help"], {});
     expect(subcommandWebHelp.exitCode).toBe(0);
     expect(subcommandWebHelp.stdout).toContain("seatd-web link");
-    const subcommandPipeHelp = await run([`${out}/seatd`, "pipe", "--help"], {});
-    expect(subcommandPipeHelp.exitCode).toBe(0);
-    expect(subcommandPipeHelp.stderr).toContain("usage: seatd-pipe");
     const holderHelp = await run([`${out}/seatd`, "holder", "--help"], {});
     expect(holderHelp.exitCode).toBe(0);
     expect(holderHelp.stdout).toContain("usage: seatd-holder");
@@ -177,6 +170,7 @@ test("compiled seatd-pipe answers its help without a caller environment, includi
   expect(help.stderr).toBe(
     "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR | --managed-v2 NEW_DIR [--record-program]] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME] | seatd-pipe --sources-v2 | seatd-pipe --recover-v2 DIR | seatd-pipe adapter test PROFILE RECORDING | seatd-pipe adapter build ADAPTER.ts OUT.js | seatd-pipe translator test PROFILE RECORDING | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]\n",
   );
+  expect(await run([`${out}/seatd`, "pipe", "--help"], {})).toEqual(help);
   const isolated = `${root}/multicall-pipe-alone`;
   await Bun.write(`${isolated}/seatd-pipe`, Bun.file(`${out}/seatd`));
   await Bun.spawn(["chmod", "0755", `${isolated}/seatd-pipe`]).exited;
@@ -281,26 +275,18 @@ describe("a compiled program that opens the screen library", () => {
     return program;
   };
 
-  test("finds the library the build put beside the executables, with no variable set", async () => {
+  test("looks only beside the executable and starts when the built library is installed there", async () => {
     const folder = `${root}/beside`;
-    await Bun.write(`${folder}/${LIBRARY_FILE_NAME}`, Bun.file(`${out}/${LIBRARY_FILE_NAME}`));
     const program = await compileScreenProgram(folder);
-
-    const opened = await run([program], {});
-
-    expect(opened.stderr).toBe("");
-    expect(opened.stdout).toContain("library-opened");
-    expect(opened.exitCode).toBe(0);
-  });
-
-  test("with no library beside it, fails naming the folder it looked in and no source tree", async () => {
-    const folder = `${root}/alone`;
-    const program = await compileScreenProgram(folder);
-
     const failed = await run([program], {});
-
     expect(failed.exitCode).not.toBe(0);
     expect(failed.stderr).toContain(`${folder}/${LIBRARY_FILE_NAME}`);
     expect(failed.stderr).not.toContain("$bunfs/native");
+
+    await Bun.write(`${folder}/${LIBRARY_FILE_NAME}`, Bun.file(`${out}/${LIBRARY_FILE_NAME}`));
+    const opened = await run([program], {});
+    expect(opened.stderr).toBe("");
+    expect(opened.stdout).toContain("library-opened");
+    expect(opened.exitCode).toBe(0);
   });
 });

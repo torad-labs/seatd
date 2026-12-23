@@ -71,6 +71,10 @@ const VISUAL_VECTORS: readonly Vector[] = [
     `${CSI}20Cx${CSI}20Gy${CSI}20d${CSI}20X${CSI}20P${CSI}20m`,
   ),
   visual("CSI newline mode reset", `${CSI}20l`),
+  visual(
+    "viewport paint and parked cursor",
+    `${CSI}1;1H${CSI}0;1;32mok${CSI}0m${CSI}K${CSI}1;3H${CSI}?25h${CSI}?2004h${CSI}24;80H${CSI}?25l${CSI}?2004l`,
+  ),
 ];
 
 const TITLE_VECTORS: readonly Vector[] = [
@@ -98,6 +102,7 @@ const DENIED_VECTORS: readonly Vector[] = [
   denied("CSI private marker after a parameter", `${CSI}25?h`),
   denied("CSI mouse mode query", `${CSI}?1000$p`),
   denied("CSI mouse mode with an empty parameter", `${CSI}?1000;h`),
+  denied("private switch with no allowed modes", `${CSI}?9999;2026h`),
   denied("CSI focus reporting", `${CSI}?1004h`),
   denied("CSI newline mode", `${CSI}20h`),
 
@@ -108,12 +113,14 @@ const DENIED_VECTORS: readonly Vector[] = [
   denied("CSI DECREQTPARM", `${CSI}0x`),
   denied("CSI media copy", `${CSI}5i`),
   denied("CSI intermediate", `${CSI}1 q`),
+  denied("ESC with two intermediates", `${ESC}$(C`),
   denied("ESC application keypad", `${ESC}=`),
   denied("ESC charset designation to ASCII", `${ESC}(B`),
   denied("ESC charset designation to DEC line drawing", `${ESC}(0`),
   denied("ESC DECALN", `${ESC}#8`),
   denied("ESC with a space intermediate", `${ESC} F`),
-  denied("ESC with two intermediates", `${ESC}$(C`),
+  denied("C1 clipboard write after a cancelled CSI", `${ESC}[${CAN}${C1_OSC}52;c;c2VjcmV0${BEL}`),
+  denied("clipboard write embedded in a title", `${OSC}0;t${ESC}]52;c;c2VjcmV0${BEL}`),
   denied("non-allowlisted C1", "\u008d"),
 ];
 
@@ -126,161 +133,64 @@ const RESET_VECTOR: Vector = {
 
 const ALL_VECTORS: readonly Vector[] = [...VISUAL_VECTORS, ...TITLE_VECTORS, ...DENIED_VECTORS, RESET_VECTOR];
 
-describe("the --safe sanitizer", () => {
-  for (const vector of ALL_VECTORS) {
-    test(`keeps allowed terminal state and drops the rest: ${vector.name}`, () => {
-      expect(new SafeRenderParser({ isSafe: true }).render(vector.input)).toBe(vector.safeOutput);
-    });
-  }
-
-  test("the stand-in for a full reset is made only of what the allowlist itself passes", () => {
-    expect(new SafeRenderParser({ isSafe: true }).render(SAFE_FULL_RESET)).toBe(SAFE_FULL_RESET);
-  });
-
-  test("without --safe every vector passes byte for byte", () => {
-    for (const vector of ALL_VECTORS) {
-      expect(new SafeRenderParser({ isSafe: false }).render(vector.input)).toBe(vector.input);
+test("no chunk boundary changes which controls reach the terminal", () => {
+  for (const { name, input, safeOutput } of ALL_VECTORS) {
+    for (let cut = 0; cut <= input.length; cut += 1) {
+      const pieces = [input.slice(0, cut), input.slice(cut)];
+      const output = renderInPieces(new SafeRenderParser({ isSafe: true }), pieces);
+      expect(output, `${name} split at ${cut}`).toBe(safeOutput);
     }
-  });
+  }
 });
 
-describe("the --safe sanitizer across chunks and smuggling", () => {
-  test("a hostile sequence split across chunks stays dropped, and a split SGR stays whole", () => {
-    expect(
-      renderInPieces(new SafeRenderParser({ isSafe: true }), [ESC, "]52;c;", "c2Vj", "cmV0", BEL, "after"]),
-    ).toBe("after");
-    expect(renderInPieces(new SafeRenderParser({ isSafe: true }), [ESC, 'P$q"q', ESC, "\\", "after"])).toBe(
-      "after",
-    );
-    expect(renderInPieces(new SafeRenderParser({ isSafe: true }), [ESC, "[1;31", "mred", ESC, "[0m"])).toBe(
-      `${CSI}1;31mred${CSI}0m`,
-    );
-  });
+test("viewport-only modes pass with visual controls but are stripped from ordinary mixed mode switches", () => {
+  const { parser, reports } = reportingParser();
+  const extra = `${CSI}?1004h${CSI}20h${ESC}=`;
+  const visuals = [...VISUAL_VECTORS, ...TITLE_VECTORS, visual("paint-only modes", `a${extra}b`)];
+  for (const vector of visuals) {
+    expect(parser.render(vector.input, { isViewportPaint: true }), vector.name).toBe(vector.input);
+  }
+  const sequence = `${CSI}?1004;1002;1006h`;
+  expect(parser.render(sequence, { isViewportPaint: true })).toBe(sequence);
+  expect(reports).toEqual([]);
+  expect(parser.render(`a${sequence}b`)).toBe(`a${CSI}?1002;1006hb`);
+  expect(reports).toEqual([{ family: "CSI", length: sequence.length }]);
+  expect(parser.render(`${C1_CSI}?25;9999h${CSI}?2004;2026l`)).toBe(`${C1_CSI}?25h${CSI}?2004l`);
+  expect(parser.render(`a${extra}b`)).toBe("ab");
+  const resets = `${CSI}?1004l${CSI}20l${ESC}>`;
+  expect(parser.render(resets)).toBe(resets);
+});
 
-  test("a CAN that aborts a CSI cannot smuggle a C1 clipboard write through", () => {
-    const attack = `${ESC}[${CAN}${C1_OSC}52;c;c2VjcmV0${BEL}`;
-    expect(new SafeRenderParser({ isSafe: true }).render(attack)).toBe("");
-    expect(
-      renderInPieces(new SafeRenderParser({ isSafe: true }), [
-        `${ESC}[${CAN}`,
-        `${C1_OSC}52;c;`,
-        `c2VjcmV0${BEL}`,
-      ]),
-    ).toBe("");
-  });
+test("blocked controls cannot consume an adjacent visual sequence or leak payloads into reports", () => {
+  const { parser, reports } = reportingParser();
+  const style = `${CSI}1;31mred${CSI}0m`;
+  for (const vector of DENIED_VECTORS) {
+    expect(renderInPieces(parser, [...vector.input, style]), vector.name).toBe(vector.safeOutput + style);
+  }
+  // Never log payloads, even when several different controls from one family occur in the stream.
+  expect(reports.filter(({ family }) => family === "OSC")).toEqual([
+    { family: "OSC", length: `${C1_OSC}1;icon${C1_ST}`.length },
+  ]);
+  expect(reports.filter(({ family }) => family === "ESC")).toEqual([{ family: "ESC", length: 4 }]);
+  expect(new Set(reports.map(({ family }) => family)).size).toBe(reports.length);
+});
 
-  test("a title whose text embeds a control character is dropped, not passed", () => {
-    const smuggle = `${OSC}0;t${ESC}]52;c;c2VjcmV0${BEL}`;
-    expect(new SafeRenderParser({ isSafe: true }).render(smuggle)).toBe("");
-  });
-
-  test("a reset drops a sequence torn by skipped output, so the fresh frame after it renders", () => {
-    const parser = new SafeRenderParser({ isSafe: true });
-    expect(parser.render(`${OSC}52;c;`)).toBe("");
-    parser.reset();
-    expect(parser.render(`${OSC}0;title${BEL}frame`)).toBe(`${OSC}0;title${BEL}frame`);
-  });
+test("raw rendering is lossless and a sanitized stream (including the full reset) is safe to render again", () => {
+  const input = ALL_VECTORS.map((vector) => vector.input).join("");
+  const safe = ALL_VECTORS.map((vector) => vector.safeOutput).join("");
+  expect(new SafeRenderParser({ isSafe: false }).render(input)).toBe(input);
+  expect(new SafeRenderParser({ isSafe: true }).render(input)).toBe(safe);
+  const { parser, reports } = reportingParser();
+  expect(renderInPieces(parser, [...safe])).toBe(safe);
+  expect(reports).toEqual([]);
 });
 
 describe("an ESC sequence with intermediates", () => {
-  test("is dropped to its final byte, split across chunks or not", () => {
-    // What ncurses writes to reset attributes: the charset designation, then SGR 0.
-    expect(new SafeRenderParser({ isSafe: true }).render(`${ESC}(B${CSI}m`)).toBe(`${CSI}m`);
-    expect(renderInPieces(new SafeRenderParser({ isSafe: true }), [ESC, "(", "B", "after"])).toBe("after");
-    expect(renderInPieces(new SafeRenderParser({ isSafe: true }), [ESC, "$", "(", "C", "after"])).toBe(
-      "after",
-    );
-  });
-
-  test("is reported once, with its whole length", () => {
-    const { parser, reports } = reportingParser();
-    expect(parser.render(`a${ESC}$(Cb`)).toBe("ab");
-    expect(reports).toEqual([{ family: "ESC", length: 4 }]);
-  });
-
   test("cut short by another opener lets that opener be judged", () => {
     const parser = new SafeRenderParser({ isSafe: true });
     expect(parser.render(`${ESC}(${ESC}]52;c;c2VjcmV0${BEL}after`)).toBe("after");
     expect(parser.render(`${ESC}(${C1_OSC}52;c;c2VjcmV0${BEL}after`)).toBe("after");
     expect(parser.render(`${ESC}(${CSI}1;31mred`)).toBe(`${CSI}1;31mred`);
     expect(parser.render(`before${ESC}(\nafter`)).toBe("before\nafter");
-  });
-});
-
-describe("what the sanitizer reports", () => {
-  test("a drop is reported once per family, with a length and never the payload", () => {
-    const { parser, reports } = reportingParser();
-    parser.render(`${OSC}52;c;c2VjcmV0${BEL}${OSC}52;c;again${BEL}`);
-    expect(reports.map((report) => report.family)).toEqual(["OSC"]);
-    expect(reports[0]?.length ?? 0).toBeGreaterThan(0);
-  });
-
-  test("a legacy viewport paint passes whole and is never reported as blocked", () => {
-    const { parser, reports } = reportingParser();
-    const paint = `${CSI}1;1H${CSI}0;1;32mok${CSI}0m${CSI}K${CSI}1;3H${CSI}?25h${CSI}?2004h`;
-    const parked = `${CSI}24;80H${CSI}?25l${CSI}?2004l`;
-    expect(parser.render(paint + parked)).toBe(paint + parked);
-    expect(reports).toEqual([]);
-  });
-
-  test("a cursor visibility switch split across chunks passes whole", () => {
-    expect(renderInPieces(new SafeRenderParser({ isSafe: true }), [ESC, "[?", "2", "5", "l", "after"])).toBe(
-      `${CSI}?25lafter`,
-    );
-  });
-
-  test("a bracketed paste mode switch split across chunks passes whole", () => {
-    const { parser, reports } = reportingParser();
-    expect(renderInPieces(parser, [ESC, "[?", "20", "04", "h", "after"])).toBe(`${CSI}?2004hafter`);
-    expect(renderInPieces(parser, [C1_CSI, "?20", "04", "l"])).toBe(`${C1_CSI}?2004l`);
-    expect(reports).toEqual([]);
-  });
-
-  test("a blocked private sequence is reported with its whole length", () => {
-    const { parser, reports } = reportingParser();
-    expect(parser.render(`a${CSI}?1004hb`)).toBe("ab");
-    expect(reports).toEqual([{ family: "CSI", length: `${CSI}?1004h`.length }]);
-  });
-});
-
-describe("what a generated viewport paint may switch beyond seat output", () => {
-  const extra = `${CSI}?1004h${CSI}20h${ESC}=`;
-
-  test("focus reporting, newline mode and the application keypad turn on only inside a paint", () => {
-    const parser = new SafeRenderParser({ isSafe: true });
-    expect(parser.render(`a${extra}b`, { isViewportPaint: true })).toBe(`a${extra}b`);
-    expect(parser.render(`a${extra}b`)).toBe("ab");
-  });
-
-  test("their resets ask the terminal for nothing and pass everywhere, as the daemon's mode checkpoint holds them", () => {
-    const resets = `${CSI}?1004l${CSI}20l${ESC}>`;
-    expect(new SafeRenderParser({ isSafe: true }).render(resets)).toBe(resets);
-  });
-
-  test("the seat's own mouse modes pass with or without a paint", () => {
-    const parser = new SafeRenderParser({ isSafe: true });
-    const mouse = `${CSI}?9;1000;1002;1003l${CSI}?1000h`;
-    expect(parser.render(mouse)).toBe(mouse);
-    expect(parser.render(mouse, { isViewportPaint: true })).toBe(mouse);
-  });
-});
-
-describe("a mode switch that names modes outside the allowlist", () => {
-  test("passes the modes the allowlist names, as a terminal keeps the modes it knows, and reports the drop", () => {
-    const { parser, reports } = reportingParser();
-    const sequence = `${CSI}?1004;1002;1006h`;
-    expect(parser.render(`a${sequence}b`)).toBe(`a${CSI}?1002;1006hb`);
-    expect(reports).toEqual([{ family: "CSI", length: sequence.length }]);
-    expect(parser.render(`${C1_CSI}?25;9999h${CSI}?2004;2026l`)).toBe(`${C1_CSI}?25h${CSI}?2004l`);
-  });
-
-  test("passes whole inside a paint when the paint may switch every mode in it", () => {
-    const { parser, reports } = reportingParser();
-    expect(parser.render(`${CSI}?1004;1002h`, { isViewportPaint: true })).toBe(`${CSI}?1004;1002h`);
-    expect(reports).toEqual([]);
-  });
-
-  test("is dropped whole when it names none of the allowlist's modes", () => {
-    expect(new SafeRenderParser({ isSafe: true }).render(`a${CSI}?9999;2026hb`)).toBe("ab");
   });
 });

@@ -84,7 +84,7 @@ async function finish(world: SteerWorld): Promise<void> {
   await world.running;
 }
 
-test("agy's own reply step landing after the next turn began does not end that turn before agy read its message", async () => {
+test("a new message closes agy's own open call once; its late result and reply cannot end the unread turn", async () => {
   const secondPrompt = Promise.withResolvers<AcpAnswer>();
   const { world } = await endFirstTurnAtReply({ later: () => secondPrompt.promise });
   world.agy.emit(
@@ -94,30 +94,6 @@ test("agy's own reply step landing after the next turn began does not end that t
     }),
   );
   await waitUntil(() => wasDrawn(world, "Half the suite passed."));
-  queueFollowUp(world);
-  await waitUntil(() => promptCalls(world.agy).length === 2);
-  world.wakeup.emit({
-    kind: "planner",
-    thinking: "",
-    content: "Half the suite passed.",
-    toolCalls: [],
-    usage: undefined,
-  });
-  await Bun.sleep(SETTLE_MS);
-  const resultsBeforeRead = resultsOf(world).length;
-  world.wakeup.emit({ kind: "user_input" });
-  await emitReply(world, "Linux checked.");
-  await waitUntil(() => resultsOf(world).length === THREE_TURNS);
-  secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await finish(world);
-
-  expect(resultsBeforeRead).toBe(TURNS_BEFORE_READ);
-  expect(resultsOf(world)).toHaveLength(THREE_TURNS);
-  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle", "running", "idle"]);
-});
-
-test("a turn of agy's own closed by a new message answers the call it was running, and only once", async () => {
-  const { world } = await endFirstTurnAtReply({});
   world.agy.emit(
     updateEnvelope({
       sessionUpdate: "tool_call",
@@ -138,6 +114,19 @@ test("a turn of agy's own closed by a new message answers the call it was runnin
       rawOutput: "clean",
     }),
   );
+  world.wakeup.emit({
+    kind: "planner",
+    thinking: "",
+    content: "Half the suite passed.",
+    toolCalls: [],
+    usage: undefined,
+  });
+  await Bun.sleep(SETTLE_MS);
+  const resultsBeforeRead = resultsOf(world).length;
+  world.wakeup.emit({ kind: "user_input" });
+  await emitReply(world, "Linux checked.");
+  await waitUntil(() => resultsOf(world).length === THREE_TURNS);
+  secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await finish(world);
 
   const { emitted } = world.harness;
@@ -145,32 +134,9 @@ test("a turn of agy's own closed by a new message answers the call it was runnin
   const isFollowUp = (line: JsonRecord): boolean => line.type === "user" && line.uuid === "u-2";
   const answerAt = emitted.findIndex((line) => answersTo(world, "cmd-own").includes(line));
   expect(answerAt).toBeLessThan(emitted.findIndex(isFollowUp));
-});
-
-test("a reply step read before ACP's last chunk ends the turn with the whole reply, and the late chunk is not a turn", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  sendSuiteToBackground(world);
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " The suite " } }),
-  );
-  await waitUntil(() => wasDrawn(world, " The suite "));
-  // The step holds all its text, the scene's first chunk with it.
-  const reply = "Suite started. The suite runs in the background.";
-  world.wakeup.emit({ kind: "planner", thinking: "", content: reply, toolCalls: [], usage: undefined });
-  await waitUntil(() => resultsOf(world).length === 1);
-  agy.emit(
-    updateEnvelope({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "runs in the background." },
-    }),
-  );
-  await finish(world);
-
-  expect(resultsOf(world)).toHaveLength(1);
-  expect(sessionStates(world)).toEqual(["running", "idle"]);
-  expect(assistantFramesWith(world, "runs in the background.")).toHaveLength(1);
+  expect(resultsBeforeRead).toBe(TURNS_BEFORE_READ);
+  expect(resultsOf(world)).toHaveLength(THREE_TURNS);
+  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle", "running", "idle"]);
 });
 
 test("a late chunk starting on a word-boundary space matches the drawn tail and opens no second turn", async () => {

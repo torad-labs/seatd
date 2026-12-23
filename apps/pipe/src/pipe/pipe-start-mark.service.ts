@@ -1,6 +1,6 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { report } from "./pipe-exit-report.service.ts";
-import { runUnseated } from "./pipe-local-run.service.ts";
+import { runLocal } from "./pipe-local-run.service.ts";
 import {
   attachRelayedProgram,
   endWithoutSeat,
@@ -69,7 +69,7 @@ async function endedBeforeScope(
     await report(client, plan, { kind: "failed", reason });
     client.close();
     deps.err(`seatd-pipe: ${reason}; the program runs without a seat`);
-    return await runUnseated(deps, [ended.executable, ...ended.options.args]);
+    return await runLocal(deps, ended);
   }
   let code = exitCodeOf(deps, exit);
   if (child.output !== undefined) {

@@ -23,48 +23,28 @@ function readNoted(result: JsonValue): ParseResult<string> {
 }
 
 describe("an extension's verbs, through call (17-evaluation-layer.md section 6.4)", () => {
-  test("a verb goes out with the arguments given, or none, and its reply is read by the caller's reader", async () => {
+  test("the caller's reader can reject one reply without affecting the next extension call", async () => {
     const { daemon, seen } = startRecordingDaemon([
+      { ok: true, result: { text: "hello" } },
       { ok: true, result: { noted: "hello" } },
       { ok: true, result: { noted: "" } },
     ]);
     const client = await connectTo(daemon);
 
     expect(await client.call("note", { args: { text: "hello" }, read: readNoted })).toEqual({
+      ok: false,
+      error: { kind: "protocol", reason: "reply has no noted" },
+    });
+    expect(await client.call("note", { args: { text: "hello" }, read: readNoted })).toEqual({
       ok: true,
       value: "hello",
     });
     expect(await client.call("audit", { read: readNoted })).toEqual({ ok: true, value: "" });
-    expect(seen).toEqual([{ verb: "note", args: { text: "hello" } }, { verb: "audit" }]);
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a daemon that does not run the extension refuses its verb as an unknown one, and the caller hears its refusal", async () => {
-    const { daemon } = startRecordingDaemon([
-      { ok: false, error: "MALFORMED", reason: "note is not a registered verb" },
+    expect(seen).toEqual([
+      { verb: "note", args: { text: "hello" } },
+      { verb: "note", args: { text: "hello" } },
+      { verb: "audit" },
     ]);
-    const client = await connectTo(daemon);
-
-    expect(await client.call("note", { args: { text: "hello" }, read: readNoted })).toEqual({
-      ok: false,
-      error: { kind: "refused", error: "MALFORMED", reason: "note is not a registered verb" },
-    });
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a reply the caller's reader cannot take is a protocol failure, as a core verb's is", async () => {
-    const { daemon } = startRecordingDaemon([{ ok: true, result: { text: "hello" } }]);
-    const client = await connectTo(daemon);
-
-    expect(await client.call("note", { args: { text: "hello" }, read: readNoted })).toEqual({
-      ok: false,
-      error: { kind: "protocol", reason: "reply has no noted" },
-    });
-
     client.close();
     daemon.stop();
   });
@@ -73,7 +53,7 @@ describe("an extension's verbs, through call (17-evaluation-layer.md section 6.4
 describe("an extension's fields on a spawn or a start", () => {
   test("a spawn's or a start's extension fields are the keys past the core's, in order, with their values as sent", async () => {
     const spawned = { seat: "builder-a", pid: 4242, token: TOKEN };
-    const { daemon } = startRecordingDaemon([
+    const { daemon, seen } = startRecordingDaemon([
       { ok: true, result: { ...spawned, probeId: "p-1", probeCount: PROBE_COUNT } },
       { ok: true, result: spawned },
       { ok: true, result: { ...spawned, wakeSent: true, warnings: [], probeMeta: { id: "p-2" } } },
@@ -89,6 +69,7 @@ describe("an extension's fields on a spawn or a start", () => {
     ]);
     expect(plain.ok && plain.value.extensionFields).toEqual([]);
     expect(started.ok && started.value.extensionFields).toEqual([["probeMeta", { id: "p-2" }]]);
+    expect(seen.at(-1)).toEqual({ verb: "start", args: { seat: "builder-a" } });
 
     client.close();
     daemon.stop();

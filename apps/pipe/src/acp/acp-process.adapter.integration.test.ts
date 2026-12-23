@@ -117,49 +117,36 @@ async function skillNamesOf(options: {
     .filter((name) => name !== undefined);
 }
 
-test("skill discovery reads Claude roots and never ~/.gemini, with or without --agy-reads=off", async () => {
-  const home = `/tmp/seatd-acp-skills-reads-${crypto.randomUUID()}`;
+test("neither read mode follows a skills plugin into a private root, even through a retargeted link", async () => {
+  const home = `/tmp/seatd-acp-skills-off-${crypto.randomUUID()}`;
   const project = `${home}/project`;
+  const plugin = agyFixturePathOf(home, "desktop-plugin");
+  const link = `${home}/plugin-link`;
+  const outside = `${home}/outside-plugin`;
+  const skills = (configured: string, flags: readonly string[] = []): Promise<readonly string[]> =>
+    skillNamesOf({
+      home,
+      project,
+      flags,
+      env: [["CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR", configured]],
+    });
   try {
     await Bun.write(`${project}/.git/HEAD`, "ref: refs/heads/main\n");
-    // A skill planted where only a ~/.gemini read could find it must never appear, in either read mode:
-    // the catalog searches Claude roots only, so --agy-reads=off changes nothing for skills.
+    // Neither an implicit Gemini root nor the explicitly configured plugin may add a skill.
     await Bun.write(agyFixturePathOf(home, "skills/ghost/SKILL.md"), "# Ghost skill\n");
+    await Bun.write(`${plugin}/skills/inside/SKILL.md`, "# Inside skill\n");
     await Bun.write(`${home}/.claude/skills/real-one/SKILL.md`, "# Real skill\n");
-    expect(await skillNamesOf({ home, project, flags: [] })).toEqual(["real-one"]);
-    expect(await skillNamesOf({ home, project, flags: ["--agy-reads=off"] })).toEqual(["real-one"]);
+    await Bun.write(`${outside}/skills/outside/SKILL.md`, "# Outside skill\n");
+    await Bun.$`ln -s ${outside} ${link}`.quiet();
+    expect(await skills(outside)).toEqual(["real-one", "outside"]);
+    expect(await skills(link)).toEqual(["real-one", "outside"]);
+
+    await Bun.$`ln -sfn ${plugin} ${link}`.quiet();
+    expect(await skills(plugin)).toEqual(["real-one"]);
+    expect(await skills(link)).toEqual(["real-one"]);
+    expect(await skills(plugin, ["--agent-reads=off"])).toEqual(["real-one"]);
+    expect(await skills(link, ["--agent-reads=off"])).toEqual(["real-one"]);
   } finally {
     await Bun.$`rm -rf ${home}`.quiet();
   }
 });
-
-test.each([
-  ["named outright", false],
-  ["reached through a link", true],
-] as const)(
-  "a skills plugin under ~/.gemini %s is never read, with --agy-reads=off or not",
-  async (_how, isLinked) => {
-    const home = `/tmp/seatd-acp-skills-off-${crypto.randomUUID()}`;
-    const project = `${home}/project`;
-    const plugin = agyFixturePathOf(home, "desktop-plugin");
-    let configured = plugin;
-    try {
-      await Bun.write(`${project}/.git/HEAD`, "ref: refs/heads/main\n");
-      await Bun.write(`${plugin}/skills/inside/SKILL.md`, "# Inside skill\n");
-      await Bun.write(`${home}/.claude/skills/real-one/SKILL.md`, "# Real skill\n");
-      if (isLinked) {
-        configured = `${home}/plugin-link`;
-        await Bun.$`ln -s ${plugin} ${configured}`.quiet();
-      }
-      await Bun.write(`${home}/outside-plugin/skills/outside/SKILL.md`, "# Outside skill\n");
-      const env = [["CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR", configured]] as const;
-      // The same plugin outside ~/.gemini is read, so only the place keeps the inside one out.
-      const outside = [["CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR", `${home}/outside-plugin`]] as const;
-      expect(await skillNamesOf({ home, project, flags: [], env: outside })).toEqual(["real-one", "outside"]);
-      expect(await skillNamesOf({ home, project, flags: [], env })).toEqual(["real-one"]);
-      expect(await skillNamesOf({ home, project, flags: ["--agy-reads=off"], env })).toEqual(["real-one"]);
-    } finally {
-      await Bun.$`rm -rf ${home}`.quiet();
-    }
-  },
-);

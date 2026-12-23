@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "./acp-json.policy.ts";
-import { decodePeerFrame, peerAuthLine, peerEnvelope, peerUserLine } from "./acp-peer-wire.policy.ts";
+import { decodePeerFrame, peerEnvelope, peerUserLine } from "./acp-peer-wire.policy.ts";
 
 const DETAIL_LIMIT = 200;
 const ORIGIN_BODY_LIMIT = 8000;
@@ -29,12 +29,6 @@ test("decodes block text, frame sender precedence, and envelope sender fallback"
     address: "uds:/fallback.sock",
     name: "owner",
   });
-});
-
-test("distinguishes missing, malformed, and string-token authentication", () => {
-  expect(peerAuthLine('{"type":"user"}')).toEqual({ kind: "absent" });
-  expect(peerAuthLine('{"type":"auth","token":null}')).toEqual({ kind: "malformed" });
-  expect(peerAuthLine('{"type":"auth","token":"key"}')).toEqual({ kind: "token", token: "key" });
 });
 
 test("reads legacy receipt reasons, caps detail, and ignores unrelated or unknown control frames", () => {

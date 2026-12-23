@@ -75,7 +75,11 @@ function desktopRecord(stampedAt: number): Readonly<Record<string, unknown>> {
 test("a socketless Desktop record that writes no start joins its process by the start it stamped", async () => {
   await withAsyncHome(async (home) => {
     await using held = await holdStill();
-    const peer = peerOf(home, held, desktopRecord(Date.now()));
+    const stale = desktopRecord(held.process.startedAtMs - EARLIER_LIFE_MS);
+    expect(peerOf(home, held, stale)).toBeUndefined();
+    const record = desktopRecord(Date.now());
+    expect(peerOf(home, held, { ...record, pidDomain: "linux:another:pid:[1]" })).toBeUndefined();
+    const peer = peerOf(home, held, record);
     expect(peer).toMatchObject({ pid: held.process.pid, sessionId: SESSION });
     // The start the target carries is the kernel's, never one a record wrote.
     const kernel = hostFacts().fact(held.process.pid);
@@ -84,14 +88,8 @@ test("a socketless Desktop record that writes no start joins its process by the 
     }
     expect(peer?.procStart).toBe(kernel.value.start);
     expect(peer?.isCurrent()).toBe(true);
-  });
-});
-
-test("a Desktop record stamped before its process began, or long after, joins nothing", async () => {
-  await withAsyncHome(async (home) => {
-    await using held = await holdStill();
-    expect(peerOf(home, held, desktopRecord(held.process.startedAtMs - EARLIER_LIFE_MS))).toBeUndefined();
     expect(peerOf(home, held, desktopRecord(held.process.startedAtMs + TOO_LATE_MS))).toBeUndefined();
+    expect(peer?.isCurrent()).toBe(false);
   });
 });
 
@@ -99,6 +97,7 @@ test("an SDK-driven or bridge record that writes no start joins by its stamp; a 
   await withAsyncHome(async (home) => {
     await using held = await holdStill();
     const stamped = { startedAt: Date.now(), kind: "interactive", status: "idle" };
+    expect(peerOf(home, held, stamped)).toBeUndefined();
     // Splice's Desktop bridge runs Claude Code over stream-json with no Desktop entrypoint set: the SDK's.
     expect(peerOf(home, held, { ...stamped, entrypoint: "sdk-cli" })).toMatchObject({
       pid: held.process.pid,
@@ -107,16 +106,6 @@ test("an SDK-driven or bridge record that writes no start joins by its stamp; a 
     expect(peerOf(home, held, { ...stamped, bridge: "seatd-pipe" })).toMatchObject({ pid: held.process.pid });
     // A terminal Claude Code session, which no program drives.
     expect(peerOf(home, held, { ...stamped, entrypoint: "cli" })).toBeUndefined();
-  });
-});
-
-test("a record that names neither the bridge nor Desktop, or another pid space, joins nothing", async () => {
-  await withAsyncHome(async (home) => {
-    await using held = await holdStill();
-    expect(peerOf(home, held, { startedAt: Date.now(), kind: "interactive" })).toBeUndefined();
-    expect(
-      peerOf(home, held, { ...desktopRecord(Date.now()), pidDomain: "linux:another:pid:[1]" }),
-    ).toBeUndefined();
   });
 });
 
@@ -129,20 +118,15 @@ test("a bridge record that names its peer socket for other senders still joins; 
       procStart: claudeRecordedStartOf(held.process.pid),
       pidDomain: hostPidDomain(),
     };
+    expect(peerOf(home, held, { ...bridge, pidDomain: "linux:another:pid:[1]" })).toBeUndefined();
+    const before = peerOf(home, held, bridge);
+    expect(before).toMatchObject({ pid: held.process.pid, sessionId: SESSION });
     const seated = peerOf(home, held, { ...bridge, ...socket });
+    expect(before?.isCurrent()).toBe(true);
     expect(seated).toMatchObject({ pid: held.process.pid, sessionId: SESSION });
     expect(seated?.isCurrent()).toBe(true);
     // Claude Code that serves its own socket is reached there, where it verifies the sender itself.
     expect(peerOf(home, held, { ...desktopRecord(Date.now()), ...socket })).toBeUndefined();
-  });
-});
-
-test("a bridge record still joins by the start it records, in this pid space", async () => {
-  await withAsyncHome(async (home) => {
-    await using held = await holdStill();
-    const procStart = claudeRecordedStartOf(held.process.pid);
-    const bridge = { bridge: "seatd-pipe", procStart, pidDomain: hostPidDomain() };
-    expect(peerOf(home, held, bridge)).toMatchObject({ pid: held.process.pid, sessionId: SESSION });
-    expect(peerOf(home, held, { ...bridge, pidDomain: "linux:another:pid:[1]" })).toBeUndefined();
+    expect(seated?.isCurrent()).toBe(false);
   });
 });

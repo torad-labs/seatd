@@ -2,9 +2,11 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { runToEnd, setUp } from "../_temp-tree.ts";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import {
+  CLEAN,
   committedFile,
   EXPORT,
   environmentIn,
+  exists,
   exportOf,
   FAILED,
   FOUND,
@@ -93,11 +95,18 @@ test("prints no tool's own error, and never the folder or TMPDIR, when a step fa
     ];
     for (const { args, env } of runs) {
       const run = await runToEnd(["bash", EXPORT, ...args], { cwd: tree, env });
+      expect(await exists(`${tree}/out`)).toBe(false);
       expect({ exit: run.exit, isPrinted: `${run.stdout}${run.stderr}`.includes(PERSON) }).toEqual({
         exit: FAILED,
         isPrinted: false,
       });
     }
+    const recovered = await runToEnd(["bash", EXPORT, `${tree}/${PERSON}-out`], {
+      cwd: tree,
+      env: environmentIn(tree),
+    });
+    expect(recovered.exit, recovered.stderr).toBe(CLEAN);
+    expect(`${recovered.stdout}${recovered.stderr}`).not.toContain(PERSON);
   });
 });
 

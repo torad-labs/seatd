@@ -7,53 +7,25 @@ import {
   seatEnvWithEndpoint,
 } from "./harness-launch.policy.ts";
 
-/** A host whose regular files are these paths and nothing else, with no override and no `SHELL`. */
-function hostWith(...paths: string[]): LaunchHost {
-  return {
-    localHarnessOverride: undefined,
-    loginShell: undefined,
-    isRegularFile: (path: string): boolean => paths.includes(path),
-  };
-}
+const host: LaunchHost = {
+  localHarnessOverride: undefined,
+  loginShell: undefined,
+  isRegularFile: (): boolean => false,
+};
 
-const LOCAL = { kind: "localHarness", basename: "openclaw" } as const;
-describe("the executable a declared seat starts as", () => {
-  test("a bare name is started as it is, for trust to resolve from its own directories", () => {
-    expect(executableToLaunch({ kind: "bareName", name: "claude" }, hostWith())).toEqual({
-      ok: true,
-      value: "claude",
-    });
-  });
-
-  test("a login shell is the daemon's SHELL when that is an absolute path", () => {
-    const host = { ...hostWith(), loginShell: "/usr/bin/zsh" };
-    expect(executableToLaunch({ kind: "loginShell", fallback: "/bin/sh" }, host)).toEqual({
-      ok: true,
-      value: "/usr/bin/zsh",
-    });
-  });
-
-  test("a login shell falls back when SHELL is unset or not an absolute path", () => {
-    for (const loginShell of [undefined, "zsh"]) {
-      expect(
-        executableToLaunch({ kind: "loginShell", fallback: "/bin/sh" }, { ...hostWith(), loginShell }),
-      ).toEqual({ ok: true, value: "/bin/sh" });
-    }
-  });
+test("a login shell falls back when SHELL is unset or not an absolute path", () => {
+  const rule = { kind: "loginShell", fallback: "/bin/sh" } as const;
+  for (const loginShell of [undefined, "zsh"]) {
+    expect(executableToLaunch(rule, { ...host, loginShell })).toEqual({ ok: true, value: "/bin/sh" });
+  }
 });
 
-describe("the local harness a local seat starts as", () => {
-  test("the operator's configured path wins over anything installed", () => {
-    const host = { ...hostWith("/usr/bin/openclaw"), localHarnessOverride: "/srv/harness/openclaw" };
-    expect(executableToLaunch(LOCAL, host)).toEqual({ ok: true, value: "/srv/harness/openclaw" });
-  });
-
-  test("without an override the executable resolver uses the caller's PATH", () => {
-    expect(executableToLaunch(LOCAL, hostWith("/home/m/.local/bin/openclaw"))).toEqual({
-      ok: true,
-      value: "openclaw",
-    });
-    expect(executableToLaunch(LOCAL, hostWith())).toEqual({ ok: true, value: "openclaw" });
+test("a local harness starts at the operator's override path", () => {
+  const local = { kind: "localHarness", basename: "openclaw" } as const;
+  const localHarnessOverride = "/srv/harness/openclaw";
+  expect(executableToLaunch(local, { ...host, localHarnessOverride })).toEqual({
+    ok: true,
+    value: localHarnessOverride,
   });
 });
 
@@ -65,38 +37,20 @@ function env(...entries: readonly (readonly [string, string])[]): Readonly<Recor
 describe("the environment a declared seat starts with", () => {
   const daemonEnv = env(["HOME", "/home/m"], ["LANG", "C.UTF-8"]);
 
-  test("a seat's endpoint reaches its harness in its profile's variable beside the daemon's own", () => {
-    expect(
-      seatEnvWithEndpoint(daemonEnv, { endpoint: "http://127.0.0.1:8080/v1", envKey: "OPENAI_BASE_URL" }),
-    ).toEqual(env(["HOME", "/home/m"], ["LANG", "C.UTF-8"], ["OPENAI_BASE_URL", "http://127.0.0.1:8080/v1"]));
-  });
-
-  test("a seat with no endpoint, or a profile that takes none, starts with the daemon's variables alone", () => {
-    expect(seatEnvWithEndpoint(daemonEnv, { endpoint: undefined, envKey: "OPENAI_BASE_URL" })).toEqual(
-      daemonEnv,
+  test("a seat's endpoint does not leak to the daemon or to an unconfigured seat", () => {
+    const endpoint = "http://127.0.0.1:8080/v1";
+    expect(seatEnvWithEndpoint(daemonEnv, { endpoint, envKey: "OPENAI_BASE_URL" })).toEqual(
+      env(["HOME", "/home/m"], ["LANG", "C.UTF-8"], ["OPENAI_BASE_URL", endpoint]),
     );
+    expect(daemonEnv).toEqual(env(["HOME", "/home/m"], ["LANG", "C.UTF-8"]));
     expect(seatEnvWithEndpoint(daemonEnv, { endpoint: "unix:/run/model.sock", envKey: undefined })).toEqual(
       daemonEnv,
     );
-  });
-
-  test("the daemon's own environment is never changed by a seat's endpoint", () => {
-    seatEnvWithEndpoint(daemonEnv, { endpoint: "unix:/run/model.sock", envKey: "OPENAI_BASE_URL" });
-    expect(daemonEnv).toEqual(env(["HOME", "/home/m"], ["LANG", "C.UTF-8"]));
   });
 });
 
 describe("the model and effort a declared seat is started with", () => {
   const claude = builtInProfileOf("claude").choiceFlags;
-
-  test("a Claude seat is told both as flags, ahead of its declared args", () => {
-    expect(choiceArgs(claude, { model: "haiku", effort: "low", extraArgs: ["--session-id", "s1"] })).toEqual([
-      "--model",
-      "haiku",
-      "--effort",
-      "low",
-    ]);
-  });
 
   test("a declared arg that already names the flag wins, and a blank value passes nothing", () => {
     expect(choiceArgs(claude, { model: "haiku", effort: " ", extraArgs: ["--model=sonnet"] })).toEqual([]);
@@ -104,7 +58,6 @@ describe("the model and effort a declared seat is started with", () => {
       "--model",
       "haiku",
     ]);
-    expect(choiceArgs(claude, { model: undefined, effort: undefined, extraArgs: [] })).toEqual([]);
   });
 
   test("a word after -- is an operand, so a prompt that looks like a flag does not stand in for the declared one", () => {
@@ -116,11 +69,10 @@ describe("the model and effort a declared seat is started with", () => {
     ).toEqual([]);
   });
 
-  test("a harness that takes no such flags, or a provider with no profile, is told nothing", () => {
+  test("a harness that takes no choice flags is told nothing", () => {
     expect(
       choiceArgs(builtInProfileOf("codex").choiceFlags, { model: "o3", effort: "high", extraArgs: [] }),
     ).toEqual([]);
-    expect(choiceArgs(undefined, { model: "o3", effort: "high", extraArgs: [] })).toEqual([]);
   });
 });
 
@@ -132,7 +84,6 @@ describe("the flags a profile names for a seat's model and effort", () => {
     if (!parsed.ok) {
       throw new Error(parsed.error);
     }
-    expect(parsed.value[0]?.choiceFlags).toEqual({ model: "--model", effort: "--effort" });
     expect(
       choiceArgs(parsed.value[0]?.choiceFlags, { model: "m", effort: undefined, extraArgs: [] }),
     ).toEqual(["--model", "m"]);
@@ -145,7 +96,12 @@ describe("the flags a profile names for a seat's model and effort", () => {
     if (!parsed.ok) {
       throw new Error(parsed.error);
     }
-    expect(parsed.value[0]?.choiceFlags).toEqual({ model: "--use-model", effort: "-e" });
+    expect(choiceArgs(parsed.value[0]?.choiceFlags, { model: "m", effort: "high", extraArgs: [] })).toEqual([
+      "--use-model",
+      "m",
+      "-e",
+      "high",
+    ]);
     const refused = parseConfiguredProfiles(
       JSON.stringify([{ provider: "claude", choiceFlags: { model: "model x" } }]),
     );

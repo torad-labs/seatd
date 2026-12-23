@@ -4,18 +4,7 @@ import { message, queueWorld } from "./_turn-queue-world.ts";
 import type { TurnLook } from "./turn-entry.port.ts";
 
 describe("stop", () => {
-  test("on a working seat presses one interrupt and answers done", async () => {
-    const world = queueWorld();
-    const caller = world.listener();
-    world.entry.setActivity("working");
-
-    await world.send({ kind: "stop" }, caller);
-
-    expect(caller.heard).toEqual([{ stop: true, receipt: "done" }]);
-    expect(world.entry.interrupts()).toBe(1);
-  });
-
-  test("on an idle seat is refused not-working, and on a seat with a question open question-open, pressing nothing", async () => {
+  test("stop is refused while idle or at a question; once working it preserves a held draft", async () => {
     const world = queueWorld();
     const idle = world.listener();
     await world.send({ kind: "stop" }, idle);
@@ -28,17 +17,17 @@ describe("stop", () => {
     expect(idle.heard).toEqual([{ stop: true, receipt: "refused", reason: "not-working" }]);
     expect(asking.heard).toEqual([{ stop: true, receipt: "refused", reason: "question-open" }]);
     expect(world.entry.interrupts()).toBe(0);
-  });
-
-  test("leaves a held message as it is", async () => {
-    const world = queueWorld();
+    world.entry.showQuestion(false);
     const caller = world.listener();
     world.entry.setBox("a draft");
     await world.send(message("m1", "waiting"), caller);
     world.entry.setActivity("working");
 
-    await world.send({ kind: "stop" }, caller);
+    const stopper = world.listener();
+    await world.send({ kind: "stop" }, stopper);
 
+    expect(stopper.heard).toEqual([{ stop: true, receipt: "done" }]);
+    expect(world.entry.interrupts()).toBe(1);
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "held"]);
     expect(world.entry.box()).toBe("a draft");
   });
@@ -91,7 +80,7 @@ describe("now", () => {
 });
 
 describe("now refused", () => {
-  test("on a message held question-open answers its hold, and arms nothing for when the question closes", async () => {
+  test("now reports each current hold without arming an interrupt after the box clears", async () => {
     const world = queueWorld();
     const caller = world.listener();
     world.entry.setActivity("working");
@@ -100,25 +89,19 @@ describe("now refused", () => {
 
     await world.send({ kind: "now", id: "m1" }, caller);
     world.entry.showQuestion(false);
+    world.entry.setBox("a draft");
     await world.tick();
 
     expect(caller.actionAnswer("now")).toEqual({ now: "m1", receipt: "refused", reason: "question-open" });
     expect(world.entry.interrupts()).toBe(0);
-  });
-
-  test("on a message held by a draft answers draft-in-box, and no Escape follows once the box is clear", async () => {
-    const world = queueWorld();
-    const caller = world.listener();
-    world.entry.setBox("a draft");
-    world.entry.setActivity("working");
-    await world.send(message("m1", "urgent"), caller);
-
-    await world.send({ kind: "now", id: "m1" }, caller);
+    const second = world.listener();
+    await world.send({ kind: "now", id: "m1" }, second);
     world.entry.setBox("");
     await world.tick();
 
-    expect(caller.actionAnswer("now")).toEqual({ now: "m1", receipt: "refused", reason: "draft-in-box" });
+    expect(second.actionAnswer("now")).toEqual({ now: "m1", receipt: "refused", reason: "draft-in-box" });
     expect(world.entry.interrupts()).toBe(0);
+    expect(world.entry.entered().map(({ text }) => text)).toEqual(["urgent"]);
   });
 
   test("on an entered message or an unknown one", async () => {

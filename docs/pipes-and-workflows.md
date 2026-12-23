@@ -531,12 +531,11 @@ and [managed workflow test](../apps/workflows/e2e/managed-workflow.e2e.test.ts) 
    *Check:* runs competing for the same resources, and recovery during verification and cancellation.
 7. **Adapters and translators generalized**: drivers and observers extracted from the ACP and Codex bridges by
    responsibility, declarative and executable adapters, interfaces with trace conformance, the `desktop`, `acp`,
-   `filter` and `passthrough` translators, fleet metering as its own consumer. Desktop moves to the new path only after
-   the live check and the scene tests from the ACP fixes in flight now pass on it, and the protocol corpus shows the
-   same traffic. *Built: [pipe-adapters-v2.md](pipe-adapters-v2.md). Every program Desktop runs, bridged or not,
-   already speaks Desktop's protocol, so its lines pass through unchanged and the shared adapter reads them; the
-   `desktop` translator is for programs that do not. See
-   `apps/pipe/src/adapters-v2/`, `apps/pipe/src/translators-v2/`, and `apps/pipe/src/metering-v2/`.*
+   `filter` and `passthrough` translators, fleet metering as its own consumer. The
+   [launch contract](pipe-adapters-v2.md) describes where each adapter runs. A native stream keeps its
+   envelopes; AGY's interaction records feed the Desktop translator. Verify the installed route as well
+   as the explicit adapter command: the protocol corpus, live check and packaged Stop scenarios prove
+   different things.
 8. **The research loop** runs in observation mode beside its current engine, comparing decisions and receipts without
    duplicating effects; one run cuts over with a way back; then the old engine and interop pull request #36 go.
    Campaign follows. The [research package](../integrations/research/README.md) and

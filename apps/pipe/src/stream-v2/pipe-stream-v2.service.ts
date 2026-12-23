@@ -8,29 +8,38 @@ import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.
 import { JournalRetention } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.adapter.ts";
 import { openPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-v2-socket.adapter.ts";
+import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
-import { startObservedV2Child } from "./pipe-stream-child.adapter.ts";
+import { type StreamRun, startStreamChild } from "./pipe-stream-child.adapter.ts";
 import { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
-import type { StreamV2CaptureRun } from "./pipe-stream-v2-capture.adapter.ts";
 
 /*
  * Orchestrates one Pipe Stream v2 session: durable file journal + live Unix socket + managed action ledger +
- * lossless per-descriptor child capture. Leaves Pipe Events v1 (`--events`) untouched and keeps the journal
- * directory discoverable on disk after the launcher exits.
+ * a single child capture that also feeds Pipe Events v1 (`--events`) when requested.
  */
 
-interface PipeStreamV2Options {
-  readonly directory: string;
-  /** Whose folder the directory is in (`JournalRetention`). */
-  readonly folder: "sources" | "managed" | "asked";
+interface ChildOptions {
   readonly signals: PipeRunDeps["signals"];
+  readonly events?: PipeObservation | undefined;
   readonly processes?: PipeRunDeps["processes"];
   /** The host's events, being opened. The session closes them. */
   readonly processEvents?: Promise<ProcessEvents | undefined> | undefined;
   readonly timer: PipeTimer;
+  readonly parentPid?: number | null;
+  readonly quietFlushMs?: number;
+  readonly isDriven?: boolean;
+  readonly hasTranslator?: boolean;
+  readonly isManaged?: boolean;
+  callerInput?(): AsyncIterable<Uint8Array>;
+}
+
+interface PipeStreamV2Options extends ChildOptions {
+  readonly directory: string;
+  /** Whose folder the directory is in (`JournalRetention`). */
+  readonly folder: "sources" | "managed" | "asked";
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly pathLease: PathLease;
@@ -38,18 +47,12 @@ interface PipeStreamV2Options {
   readonly parentSource?: string;
   readonly seat?: string;
   readonly episode?: string;
-  readonly quietFlushMs?: number;
-  readonly isDriven?: boolean;
-  readonly hasTranslator?: boolean;
-  readonly isManaged?: boolean;
   readonly launchKey?: string;
   readonly session?: string;
   readonly catalog?: PipeCatalogFrameBody;
-  readonly parentPid?: number | null;
   /** The bytes all journals beside this one may hold, as the user set it. */
   readonly journalBytes?: string | undefined;
   readonly meter?: { recordTurnEntry(fact: AdapterFact): unknown };
-  callerInput?(): AsyncIterable<Uint8Array>;
   onUnhealthy?(reason: string): void;
   err(line: string): void;
 }
@@ -185,6 +188,41 @@ async function closeResources(
   }
 }
 
+type StreamChildren = Pick<PipeStreamV2Session, "start" | "drain">;
+
+function streamChildren(options: ChildOptions, actions?: StreamV2ManagedActions): StreamChildren {
+  const run: StreamRun = {
+    events: options.events,
+    signals: options.signals,
+    processes: options.processes,
+    processEvents: options.processEvents,
+    pending: new Set(),
+    timer: options.timer,
+    quietFlushMs: options.quietFlushMs ?? DEFAULT_QUIET_FLUSH_MS,
+    parentPid: options.parentPid ?? null,
+    generation: 0,
+  };
+  const session = {
+    run,
+    actions,
+    callerInput: options.callerInput,
+    isDriven: options.isDriven === true || options.hasTranslator === true,
+    isManaged: options.isManaged === true,
+  };
+  return {
+    start: (argv: readonly string[], startOptions: Parameters<PipeRunDeps["start"]>[1]): PipeChild =>
+      startStreamChild(session, { argv, options: startOptions }),
+    async drain(): Promise<void> {
+      await Promise.all([...run.pending].map((capture) => capture.finish()));
+    },
+  };
+}
+
+/** An unavailable journal costs the launch its recording and actions, not its live events. */
+function openUnrecordedStream(options: ChildOptions): StreamChildren {
+  return streamChildren(options);
+}
+
 /** Opens a durable v2 stream session (journal directory + identity receipt + live stream & action sockets). */
 function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   const retention = new JournalRetention({
@@ -198,21 +236,8 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   const { opened, socketServer, managedActions } = resources;
   // After the program is up: it does not wait for old journals to go.
   const stopSweep = options.timer.after(SWEEP_DELAY_MS, () => sweepNow(retention, options));
-  const run: StreamV2CaptureRun = {
-    journal: opened.journal,
-    signals: options.signals,
-    processes: options.processes,
-    processEvents: options.processEvents,
-    pending: new Set(),
-    timer: options.timer,
-    quietFlushMs: options.quietFlushMs ?? DEFAULT_QUIET_FLUSH_MS,
-    parentPid: options.parentPid ?? null,
-    generation: 0,
-  };
+  const { start, drain } = streamChildren(options, managedActions);
   let isClosed = false;
-  const drain = async (): Promise<void> => {
-    await Promise.all([...run.pending].map((capture) => capture.finish()));
-  };
 
   return {
     journal: opened.journal,
@@ -220,17 +245,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     actions: managedActions,
     canAdmitInput: (): boolean => opened.journal.canAdmitInput(),
     ...publishers(opened.journal, options),
-    start: (argv: readonly string[], startOptions: Parameters<PipeRunDeps["start"]>[1]): PipeChild =>
-      startObservedV2Child(
-        {
-          run,
-          actions: managedActions,
-          callerInput: options.callerInput,
-          isDriven: options.isDriven === true || options.hasTranslator === true,
-          isManaged: options.isManaged === true,
-        },
-        { argv, options: startOptions },
-      ),
+    start,
     drain,
     async close(exitCode: number | undefined): Promise<void> {
       if (isClosed) {
@@ -249,4 +264,4 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
 }
 
 export type { PipeStreamV2Options, PipeStreamV2Session };
-export { DEFAULT_RAW_CATALOG, openPipeStreamV2 };
+export { DEFAULT_RAW_CATALOG, openPipeStreamV2, openUnrecordedStream };

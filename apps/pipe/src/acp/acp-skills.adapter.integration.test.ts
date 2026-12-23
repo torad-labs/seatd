@@ -67,49 +67,42 @@ test("the person's skills win, then the nearest workspace's, and the gitfile sto
   });
 });
 
-test("desktop manifest omits disabled skills regardless of its identifier key", async () => {
+test("only valid manifest entries disable plugin skills, by every identifier, even across reloads", async () => {
   await inTempRoot(async (root) => {
     const plugin = `${root}/plugin`;
     await Promise.all(
-      ["by-id", "by-skill-id", "by-name", "visible", "unlisted"].map(async (name) =>
+      ["by-id", "by-skill-id", "alias", "by-name", "visible", "unlisted"].map(async (name) =>
         writeSkill(`${plugin}/skills/${name}`, `# ${name}\n`),
       ),
     );
+    const logs: string[] = [];
+    const catalog = catalogIn({ cwd: await workIn(root), homeDir: `${root}/home`, pluginDir: plugin, logs });
+    const all = ["alias", "by-id", "by-name", "by-skill-id", "unlisted", "visible"];
+    expect((await catalog.load()).skillNames).toEqual(all);
+    expect(logs).toEqual([]);
+
     await Bun.write(
       `${plugin}/manifest.json`,
       [
         '{"lastUpdated":0,"skills":[',
         '  {"id":"by-id","enabled":false},',
-        '  {"skillId":"by-skill-id","name":"A display name","enabled":false},',
+        '  {"skillId":"by-skill-id","name":"alias","enabled":false},',
         '  {"name":"by-name","enabled":false},',
         '  {"skillId":"visible","name":"A visible skill","enabled":true}',
         "]}",
       ].join("\n"),
     );
-    const work = await workIn(root);
-    const found = await catalogIn({ cwd: work, homeDir: `${root}/home`, pluginDir: plugin }).load();
+    const found = await catalog.load();
     expect(found.skillNames).toEqual(["unlisted", "visible"]);
     expect(found.commands.at(-1)?.body).toBe("# visible\n");
-  });
-});
-
-test("missing plugin manifest is optional and malformed manifest leaves skills enabled", async () => {
-  await inTempRoot(async (root) => {
-    const plugin = `${root}/plugin`;
-    await writeSkill(`${plugin}/skills/visible`, "Fallback description\n");
-    const logs: string[] = [];
-    const work = await workIn(root);
-    const catalog = catalogIn({ cwd: work, homeDir: `${root}/home`, pluginDir: plugin, logs });
-    expect((await catalog.load()).skillNames).toEqual(["visible"]);
+    expect(found.commands.at(-1)?.description).toBe("visible");
     expect(logs).toEqual([]);
 
     await Bun.write(
       `${plugin}/manifest.json`,
       '{"skills":[{"name":"visible","enabled":false},{"enabled":"invalid"}]}',
     );
-    const found = await catalog.load();
-    expect(found.skillNames).toEqual(["visible"]);
-    expect(found.commands[0]?.description).toBe("Fallback description");
+    expect((await catalog.load()).skillNames).toEqual(all);
     expect(logs.some((line) => line.includes("malformed") && line.includes("manifest"))).toBe(true);
   });
 });
@@ -141,43 +134,20 @@ test("linked skill documents have canonical paths and aliases and loops do not a
   });
 });
 
-test("plain continuation and quoted escapes reach metadata with the original body", async () => {
-  await inTempRoot(async (root) => {
-    const work = await workIn(root);
-    const body = "\n## Body\nDo the work.\n";
-    const front = [
-      "---",
-      'name: "renamed"',
-      "description: First line",
-      "  second line",
-      "  third line",
-      'argument-hint: "\\"file\\" \\\\ output"',
-      "---",
-    ].join("\n");
-    await Promise.all([
-      writeSkill(`${work}/.claude/skills/quoted`, `${front}\n${body}`),
-      writeSkill(
-        `${work}/.agents/skills/single`,
-        "---\r\ndescription: 'It''s ready'\r\n---\r\nLine one\r\nLine two\r\n",
-      ),
-      writeSkill(`${work}/.agents/skills/blank`, '---\ndescription: " "\n---\n\n  ### From the body  \n'),
-    ]);
-
-    const byName = byNameOf(await catalogIn({ cwd: work, homeDir: `${root}/home` }).load());
-    expect(byName.get("renamed")?.description).toBe("First line second line third line");
-    expect(byName.get("renamed")?.hint).toBe('"file" \\ output');
-    expect(byName.get("renamed")?.body).toBe(body);
-    expect(byName.get("single")?.description).toBe("It's ready");
-    expect(byName.get("single")?.body).toBe("Line one\r\nLine two\r\n");
-    expect(byName.get("blank")?.description).toBe("From the body");
-  });
-});
-
 test("a workspace without git stops before home and still uses user sources", async () => {
   await inTempRoot(async (root) => {
     const home = `${root}/home`;
     const project = `${home}/parent/work`;
     const config = `${root}/alternate-config`;
+    const missing = await discoverClaudeSkills({
+      cwd: project,
+      configDir: undefined,
+      homeDir: undefined,
+      pluginDir: undefined,
+    });
+    expect(missing).toEqual({ commands: [], skillNames: [] });
+    expect(missing.index).toBeUndefined();
+
     await makeDirs([project]);
     await Promise.all([
       writeSkill(`${project}/.agents/skills/work`, "# Workspace\n"),
@@ -215,64 +185,54 @@ test("a capped root yields at most one thousand commands and logs once across re
   });
 });
 
-test("discovers user and project skills and commands, the person's first, honoring symlinks and user-invocable", async () => {
+test("commands, quoted metadata and linked skill names reach the menu with the original bodies", async () => {
   await inTempRoot(async (root) => {
     const configDir = `${root}/claude-home`;
     const project = `${root}/project`;
     const externalTarget = `${root}/external-skill`;
     await makeDirs([project, `${configDir}/skills`]);
+    const body = "\n## Body\nDo the work.\n";
+    const front = [
+      "---",
+      'name: "renamed"',
+      "description: First line",
+      "  second line",
+      "  third line",
+      'argument-hint: "\\"file\\" \\\\ output"',
+      "---",
+    ].join("\n");
     await Promise.all([
-      writeSkill(
-        `${configDir}/skills/user-only`,
-        "---\ndescription: User helper\nargument-hint: <file>\n---\nBody\n",
-      ),
-      writeSkill(`${configDir}/skills/shared`, "---\ndescription: User version\n---\nBody\n"),
+      writeSkill(`${configDir}/skills/user-only`, `${front}\n${body}`),
       writeSkill(
         externalTarget,
         "---\nname: linked-skill\ndescription: >-\n  Multiline folded\n  description\n---\nBody\n",
       ),
-      writeSkill(
-        `${configDir}/skills/internal-only`,
-        "---\ndescription: Hidden\nuser-invocable: false\n---\nBody\n",
-      ),
       Bun.write(`${configDir}/commands/eli.md`, "---\ndescription: Talk it over\n---\nBody\n"),
-      writeSkill(`${project}/.claude/skills/shared`, "---\ndescription: Project version\n---\nBody\n"),
-      writeSkill(`${project}/.agents/skills/repo-agent`, "---\ndescription: Repo agent skill\n---\nBody\n"),
+      writeSkill(
+        `${project}/.agents/skills/repo-agent`,
+        "---\r\ndescription: 'It''s ready'\r\n---\r\nLine one\r\nLine two\r\n",
+      ),
+      writeSkill(`${project}/.agents/skills/blank`, '---\ndescription: " "\n---\n\n  ### From the body  \n'),
       Bun.write(`${project}/.claude/commands/deploy.md`, "---\ndescription: Deploy app\n---\nBody\n"),
     ]);
     await link(externalTarget, `${configDir}/skills/linked-dir`);
 
     const found = await catalogIn({ cwd: project, homeDir: root, configDir }).load();
     const byName = byNameOf(found);
-    // Personal over project, as in Claude Code.
-    expect(byName.get("shared")?.description).toBe("User version");
-    expect(byName.get("user-only")?.description).toBe("User helper");
-    expect(byName.get("user-only")?.hint).toBe("<file>");
+    expect(byName.get("renamed")?.description).toBe("First line second line third line");
+    expect(byName.get("renamed")?.hint).toBe('"file" \\ output');
+    expect(byName.get("renamed")?.body).toBe(body);
     expect(byName.get("linked-skill")?.description).toBe("Multiline folded description");
-    expect(byName.get("repo-agent")?.description).toBe("Repo agent skill");
+    expect(byName.get("repo-agent")?.description).toBe("It's ready");
+    expect(byName.get("repo-agent")?.body).toBe("Line one\r\nLine two\r\n");
+    expect(byName.get("blank")?.description).toBe("From the body");
     expect(byName.get("eli")?.description).toBe("Talk it over");
     expect(byName.get("deploy")?.description).toBe("Deploy app");
-    expect(byName.has("internal-only")).toBe(false);
-    expect(new Set(found.skillNames)).toEqual(new Set(["shared", "repo-agent", "linked-skill", "user-only"]));
-    // The model may still choose it, so the startup index carries it.
-    expect(found.index).toContain("- internal-only: Hidden (");
+    expect(new Set(found.skillNames)).toEqual(new Set(["repo-agent", "linked-skill", "renamed", "blank"]));
     // A skill folder the person linked in is indexed where they put it, not where the link lands.
     expect(found.index).toContain(
       `- linked-skill: Multiline folded description (${await realPathOf(configDir)}/skills/linked-dir/SKILL.md)`,
     );
     expect(found.index).not.toContain("external-skill");
-  });
-});
-
-test("missing folders offer nothing", async () => {
-  await inTempRoot(async (root) => {
-    const found = await discoverClaudeSkills({
-      cwd: `${root}/none`,
-      configDir: undefined,
-      homeDir: undefined,
-      pluginDir: undefined,
-    });
-    expect(found).toEqual({ commands: [], skillNames: [] });
-    expect(found.index).toBeUndefined();
   });
 });

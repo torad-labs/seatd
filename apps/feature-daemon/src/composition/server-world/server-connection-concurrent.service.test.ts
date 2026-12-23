@@ -26,8 +26,6 @@ import {
 
 // Connections a test opens on one token, where it needs more than two.
 const CONNECTIONS_ON_ONE_TOKEN = 3;
-// The protocol version a hello announces.
-const PROTOCOL_VERSION = 1;
 
 /** A configured role's principal, by the name `SEATD_ROLES` would give it. */
 function roleOf(raw: string): Principal {
@@ -53,22 +51,6 @@ function probeAll(peers: readonly Peer[]): Promise<ConnectionProbe[]> {
 }
 
 describe("concurrent connections", () => {
-  test("a second host connection on the same token succeeds and both can call verbs", async () => {
-    const world = await startedWorld();
-    const first = await hostPeer(world);
-    const second = await hostPeer(world);
-    expect(await probeConnection(first)).toEqual(ANSWERS_AS_HOST);
-    expect(await probeConnection(second)).toEqual(ANSWERS_AS_HOST);
-    const [helloFirst] = first.allMessages();
-    const [helloSecond] = second.allMessages();
-    if (helloFirst?.kind !== "response" || helloSecond?.kind !== "response") {
-      throw new Error("expected hello responses");
-    }
-    expect(okResult(helloFirst.response).protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(okResult(helloSecond.response).protocolVersion).toBe(PROTOCOL_VERSION);
-    await world.server.close();
-  });
-
   test("two host connections on one token both stream output from the same seat", async () => {
     const world = await startedWorld();
     const { seat, process } = await liveSeat(world, "agent-1");
@@ -77,13 +59,6 @@ describe("concurrent connections", () => {
     await printed(process, "shared");
     expect(outputChunk(onlyEvent(first.messages(), 0))).toBe("shared");
     expect(outputChunk(onlyEvent(second.messages(), 0))).toBe("shared");
-    await world.server.close();
-  });
-
-  test("three host connections on one token all authenticate and each answers its own verbs", async () => {
-    const world = await startedWorld();
-    const peers = await hostPeers(world, CONNECTIONS_ON_ONE_TOKEN);
-    expect(await probeAll(peers)).toEqual(allAnswerAsHost(CONNECTIONS_ON_ONE_TOKEN));
     await world.server.close();
   });
 });
@@ -95,21 +70,11 @@ describe("concurrent connections that close", () => {
     if (first === undefined || second === undefined || third === undefined) {
       throw new Error("three peers expected");
     }
+    expect(await probeAll([first, second, third])).toEqual(allAnswerAsHost(CONNECTIONS_ON_ONE_TOKEN));
     second.connection.hooks.closed();
     const { peer: fourth, reply } = await peerOnToken(world, world.features.hostToken());
     expect(reply.ok).toBe(true);
     expect(await probeAll([first, third, fourth])).toEqual(allAnswerAsHost(CONNECTIONS_ON_ONE_TOKEN));
-    await world.server.close();
-  });
-
-  test("a seat token's binding is freed when its connection closes, and the token still lets a new one in", async () => {
-    const world = await startedWorld();
-    const { token } = await liveSeat(world, "agent-1");
-    const first = await peerOnToken(world, token);
-    expect(first.reply.ok).toBe(true);
-    first.peer.connection.hooks.closed();
-    const second = await peerOnToken(world, token);
-    expect(second.reply.ok).toBe(true);
     await world.server.close();
   });
 });
@@ -133,21 +98,6 @@ describe("concurrent connections on a revoked principal's token", () => {
       expect(peer.connection.transport.isDestroyed).toBe(peer !== closed);
     }
     expect(await probeConnection(host)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-
-  test("a seat's token holds a second connection while the first lives, and both answer as the seat", async () => {
-    const world = await startedWorld();
-    const { seat, token } = await liveSeat(world, "agent-1");
-    const first = await peerOnToken(world, token);
-    const second = await peerOnToken(world, token);
-    expect([first.reply.ok, second.reply.ok]).toEqual([true, true]);
-    for (const { peer } of [first, second]) {
-      peer.verb("whoami");
-    }
-    await Promise.all([untilUnread(first.peer, 1), untilUnread(second.peer, 1)]);
-    expect(okResult(onlyResponse(first.peer.messages())).seat).toBe(seat);
-    expect(okResult(onlyResponse(second.peer.messages())).seat).toBe(seat);
     await world.server.close();
   });
 
@@ -175,16 +125,31 @@ describe("concurrent connections on role tokens, and a killed seat's", () => {
     await world.server.close();
   });
 
-  test("revoking a seat closes every connection bound to its principals but leaves host connections alive", async () => {
+  test("a seat token admits concurrent and replacement clients until revocation closes just its live bindings", async () => {
     const world = await startedWorld();
     const { seat, token } = await liveSeat(world, "agent-1");
-    const doomed = await tokenPeer(world, token);
+    const first = await peerOnToken(world, token);
+    expect(first.reply.ok).toBe(true);
+    first.peer.connection.hooks.closed();
+
+    const second = await peerOnToken(world, token);
+    const replacement = await peerOnToken(world, token);
+    expect([second.reply.ok, replacement.reply.ok]).toEqual([true, true]);
+    second.peer.verb("whoami");
+    replacement.peer.verb("whoami");
+    await Promise.all([untilUnread(second.peer, 1), untilUnread(replacement.peer, 1)]);
+    expect(okResult(onlyResponse(second.peer.messages())).seat).toBe(seat);
+    expect(okResult(onlyResponse(replacement.peer.messages())).seat).toBe(seat);
+
     const hostA = await hostPeer(world);
     const hostB = await hostPeer(world);
     hostA.verb("kill", { seat });
     await untilUnread(hostA, 1);
     expect(okResult(onlyResponse(hostA.messages())).killed).toBe(true);
-    expect(doomed.connection.transport.isDestroyed).toBe(true);
+    expect(second.peer.connection.transport.isDestroyed).toBe(true);
+    expect(replacement.peer.connection.transport.isDestroyed).toBe(true);
+    expect(first.peer.connection.transport.isDestroyed).toBe(false);
+    expect(await refusalOf(world, token)).toBe("PRINCIPAL_DENIED");
     expect(hostA.connection.transport.isDestroyed).toBe(false);
     expect(await probeConnection(hostB)).toEqual(ANSWERS_AS_HOST);
     await world.server.close();

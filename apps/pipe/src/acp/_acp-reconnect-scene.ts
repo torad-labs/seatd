@@ -1,3 +1,4 @@
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -21,7 +22,6 @@ import type {
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * The scene of the connection-replacement cases (`acp-launch-reconnect.adapter.integration.test.ts`): a real session
@@ -194,7 +194,7 @@ function sessionOver(
   };
   const held = heldStates(over.witnesses.carried);
   const deps = { ...harness.deps, ...edges, log, startAgy: over.startAgy, carriedLaunches: held.carried };
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAgyDesktop(deps, stdin.iterable);
   const transcriptSays = (step: WakeupTranscriptStep): void => readers.at(-1)?.(step);
   return { harness, running, said: { transcriptSays, logs, holdStateOf: held.hold } };
 }

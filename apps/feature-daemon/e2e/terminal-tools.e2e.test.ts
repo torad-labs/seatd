@@ -2,48 +2,77 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readLogOutputResult } from "@seatd/protocol/verb-output-log";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
-import { readStyledScreenResult } from "@seatd/protocol/verb-styled-screen";
+import { readStyledScreenResult, type StyledScreenResult } from "@seatd/protocol/verb-styled-screen";
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { createRecording, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import {
+  type BootedDaemon,
+  createRecording,
+  recordingLauncher,
+  refusalOf,
+  scriptOf,
+  unwrap,
+} from "./_harness.ts";
 
 const SGR_PARAMETERS = /^\[[0-9;]*m/u;
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
-test("styled capture retains dim prompt evidence and the plain frame identity across generated Unicode text", async () => {
+async function styledScreen(daemon: BootedDaemon, seat: string): Promise<StyledScreenResult> {
+  return unwrap(await daemon.host.call("readStyledScreen", { args: { seat }, read: readStyledScreenResult }));
+}
+
+test("stopping a byte-exact log leaves styled Unicode capture and the plain frame hash in sync", async () => {
   const recording = createRecording();
+  const first = "é🙂 first\r\n";
+  const second = "second\r\n";
   const controlEscape = "\u001b";
   const words = ["é", "中", "🙂"];
   const chunks = words.map(
     (word: string): string => `${controlEscape}[2m${word}${controlEscape}[0m typed\r\n`,
   );
   const daemon = await cleanups.startDaemon({
-    launcher: recordingLauncher(recording, { scriptFor: scriptOf(chunks) }),
+    launcher: recordingLauncher(recording, { scriptFor: scriptOf([first, second, ...chunks]) }),
   });
-  unwrap(await daemon.host.spawn({ seat: "styled", provider: "claude" }));
+  const path = `${daemon.home.dir}/terminal-output.log`;
+  unwrap(
+    await daemon.host.call("spawn", {
+      args: { seat: "styled", provider: "claude", outputLog: path, remainOnExit: true },
+      read: readSpawnResult,
+    }),
+  );
+  unwrap(await daemon.host.write({ seat: "styled", bytes: "first\n" }));
+  const logged = await styledScreen(daemon, "styled");
+  expect(logged.text).toContain("é🙂 first");
+  expect(await Bun.file(path).text()).toBe(first);
+  unwrap(
+    await daemon.host.call("logOutput", {
+      args: { seat: "styled", path: null },
+      read: readLogOutputResult,
+    }),
+  );
+  unwrap(await daemon.host.write({ seat: "styled", bytes: "second\n" }));
+  expect(await Bun.file(path).text()).toBe(first);
   for (const word of words) {
     unwrap(await daemon.host.write({ seat: "styled", bytes: "next\n" }));
-    const styled = unwrap(
-      await daemon.host.call("readStyledScreen", {
-        args: { seat: "styled" },
-        read: readStyledScreenResult,
-      }),
-    );
+    const styled = await styledScreen(daemon, "styled");
     const plain = unwrap(await daemon.host.readScreen("styled"));
     if (!("frame" in plain)) {
       throw new Error("An unconditional screen read omitted the frame.");
     }
     expect(styled.hash).toBe(plain.hash);
+    expect(styled.text).toContain("second");
     expect(styled.text).toContain(word);
     const plainText = styled.text
       .split(controlEscape)
       .map((part: string): string => part.replace(SGR_PARAMETERS, ""))
       .join("");
     expect(plainText).toBe(plain.frame);
+    expect(plainText).toContain(`${word} typed`);
     expect(styled.text).not.toBe(plain.frame);
   }
+  expect(await Bun.file(path).text()).toBe(first);
 });
 
 const INITIAL_GRID = { cols: 200, rows: 50 };
@@ -58,7 +87,7 @@ const INVALID_GRIDS: readonly JsonObject[] = [
   { cols: null, rows: null },
 ];
 
-test("the program and its first screen see the requested initial grid, including an unchanged respawn", async () => {
+test("invalid grids leave the original process and grid intact through the next valid respawn", async () => {
   const recording = createRecording();
   const longLine = `${"x".repeat(LONG_OUTPUT_COLUMNS)}END`;
   const rows = Array.from({ length: OUTPUT_ROWS }, (_, index) => `row-${index}`).join("\r\n");
@@ -81,7 +110,7 @@ test("the program and its first screen see the requested initial grid, including
     if (verb === "spawn") {
       Object.assign(args, { provider: "claude", ...INITIAL_GRID });
     }
-    unwrap(await daemon.host.call(verb, { args, read: readSpawnResult }));
+    const launched = unwrap(await daemon.host.call(verb, { args, read: readSpawnResult }));
     unwrap(await daemon.host.write({ seat: "initial-grid", bytes: "show initial geometry\n" }));
     const screen = unwrap(await daemon.host.readScreen("initial-grid"));
     if (!("frame" in screen)) {
@@ -91,35 +120,30 @@ test("the program and its first screen see the requested initial grid, including
     expect(screen.frame).toContain(longLine);
     expect(screen.frame).toContain("row-0");
     expect(screen.frame).toContain("row-39");
+    if (verb === "spawn") {
+      await assertGridUnchanged(daemon, launched.pid);
+    }
   }
 });
 
-test("an incomplete or invalid initial grid refuses admission without starting a terminal", async () => {
-  const daemon = await cleanups.startDaemon();
+async function assertGridUnchanged(daemon: BootedDaemon, originalPid: number): Promise<void> {
   for (const grid of INVALID_GRIDS) {
-    const result = await daemon.host.call("spawn", {
+    const spawned = await daemon.host.call("spawn", {
       args: { seat: "invalid-grid", provider: "claude", ...grid },
       read: readSpawnResult,
     });
-    expect(result.ok).toBe(false);
-    expect(unwrap(await daemon.host.list()).seats).toEqual([]);
-  }
-});
-
-test("invalid respawn geometry leaves the existing terminal process untouched", async () => {
-  const daemon = await cleanups.startDaemon();
-  const original = unwrap(await daemon.host.spawn({ seat: "live-grid", provider: "claude" }));
-  for (const grid of INVALID_GRIDS) {
-    const result = await daemon.host.call("respawn", {
-      args: { seat: "live-grid", ...grid },
+    const respawned = await daemon.host.call("respawn", {
+      args: { seat: "initial-grid", ...grid },
       read: readSpawnResult,
     });
-    expect(result.ok).toBe(false);
-    expect(unwrap(await daemon.host.list()).seats.find((seat) => seat.seat === "live-grid")?.pid).toBe(
-      original.pid,
-    );
+    const context = JSON.stringify(grid);
+    expect(refusalOf(spawned).error, context).toBe("MALFORMED");
+    expect(refusalOf(respawned), context).toEqual(refusalOf(spawned));
+    expect(unwrap(await daemon.host.list()).seats, context).toEqual([
+      expect.objectContaining({ seat: "initial-grid", pid: originalPid, hasExited: false }),
+    ]);
   }
-});
+}
 
 test("a caller-bounded diagnostic file keeps only its byte prefix while every chunk still reaches the terminal", async () => {
   const chunks = ["é🙂\r\n", "中文\r\n", "done\r\n"];
@@ -148,48 +172,9 @@ test("a caller-bounded diagnostic file keeps only its byte prefix while every ch
       }),
     );
     unwrap(await daemon.host.write({ seat, bytes: "third\n" }));
-    const screen = unwrap(
-      await daemon.host.call("readStyledScreen", {
-        args: { seat },
-        read: readStyledScreenResult,
-      }),
-    );
+    const screen = await styledScreen(daemon, seat);
     expect(screen.text).toContain("done");
     expect(new Uint8Array(await Bun.file(path).arrayBuffer())).toEqual(bytes.slice(0, limit));
     unwrap(await daemon.host.kill(seat));
   }
-});
-
-// Production composition must connect the native output sink, not merely expose an unwired service port.
-test("a spawned terminal appends its exact output to the selected file until logging stops", async () => {
-  const recording = createRecording();
-  const first = "é🙂 first\r\n";
-  const second = "second\r\n";
-  const daemon = await cleanups.startDaemon({
-    launcher: recordingLauncher(recording, { scriptFor: scriptOf([first, second]) }),
-  });
-  const path = `${daemon.home.dir}/terminal-output.log`;
-  unwrap(
-    await daemon.host.call("spawn", {
-      args: { seat: "logged", provider: "claude", outputLog: path, remainOnExit: true },
-      read: readSpawnResult,
-    }),
-  );
-  unwrap(await daemon.host.write({ seat: "logged", bytes: "first\n" }));
-  const screen = unwrap(
-    await daemon.host.call("readStyledScreen", {
-      args: { seat: "logged" },
-      read: readStyledScreenResult,
-    }),
-  );
-  expect(screen.text).toContain("é🙂 first");
-  expect(await Bun.file(path).text()).toBe(first);
-  unwrap(
-    await daemon.host.call("logOutput", {
-      args: { seat: "logged", path: null },
-      read: readLogOutputResult,
-    }),
-  );
-  unwrap(await daemon.host.write({ seat: "logged", bytes: "second\n" }));
-  expect(await Bun.file(path).text()).toBe(first);
 });

@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { encodeHello } from "@seatd/holder-protocol/holder-encoders";
+import { encodeHello, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
 import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
-import { controller, holderWorld, kindsOf, nextTurn, spawnThrough, TOKEN } from "./_holder-server-world.ts";
+import {
+  controller,
+  holderWorld,
+  kindsOf,
+  nextTurn,
+  SPAWN,
+  spawnThrough,
+  TOKEN,
+} from "./_holder-server-world.ts";
 import { connectPeer } from "./_memory-transport.ts";
 import { stopHolder } from "./holder-stop.service.ts";
 
@@ -31,7 +39,6 @@ describe("stopping", () => {
     await spawnThrough(world, peer);
     await spawnThrough(world, peer, { request: SECOND_REQUEST });
     await stopHolder(world);
-    expect(kindsOf(peer.messages()).slice(-STOP_FRAMES)).toEqual(["stopping", "exited", "exited"]);
     expect(peer.messages().slice(-STOP_FRAMES)).toEqual([
       { kind: "stopping", deadlineMs: KILL_AFTER_MS },
       { kind: "exited", id: 1, ...HUNG_UP },
@@ -41,30 +48,33 @@ describe("stopping", () => {
     expect(world.launcher.launched.every((terminal): boolean => terminal.isClosed)).toBe(true);
   });
 
-  test("sends SIGKILL to a process still running 10 s after its terminal closed", async () => {
+  test("a late controller inherits the stop, cannot spawn and sees the SIGKILL at the original deadline", async () => {
     const world = holderWorld({ isHangupIgnored: true });
     const peer = controller(world);
     const terminal = await spawnThrough(world, peer);
     const stopped = stopHolder(world);
+    world.clock.advance(KILL_AFTER_MS - 1);
     await nextTurn();
+    expect(terminal.isClosed).toBe(true);
     expect(terminal.signals).toEqual([]);
-    world.clock.advance(KILL_AFTER_MS);
-    await stopped;
-    expect(terminal.signals).toEqual(["SIGKILL"]);
-    expect(peer.messages().at(-1)).toEqual({ kind: "exited", id: 1, ...KILLED });
-    expect(peer.isEnded).toBe(true);
-  });
-
-  test("a controller that says hello while the holder stops is told after its hand-over, and spawns nothing", async () => {
-    const world = holderWorld({ isHangupIgnored: true });
-    await spawnThrough(world, controller(world));
-    const stopped = stopHolder(world);
-    await nextTurn();
+    expect(peer.messages().at(-1)).toEqual({ kind: "stopping", deadlineMs: KILL_AFTER_MS });
     const late = connectPeer(world.server);
     late.say(encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: TOKEN, capabilities: [] }));
     expect(kindsOf(late.messages())).toEqual(["welcome", "terminal", "replayEnd", "heldEnd", "stopping"]);
-    world.clock.advance(KILL_AFTER_MS);
+    late.say(encodeSpawn({ ...SPAWN, request: SECOND_REQUEST }));
+    await nextTurn();
+    expect(late.messages().at(-1)).toMatchObject({
+      kind: "spawnFailed",
+      request: SECOND_REQUEST,
+      reason: expect.stringContaining("stopping"),
+    });
+    expect(world.table.snapshot()).toHaveLength(1);
+    world.clock.advance(1);
     await stopped;
+    expect(terminal.signals).toEqual(["SIGKILL"]);
+    expect(late.messages().at(-1)).toEqual({ kind: "exited", id: 1, ...KILLED });
+    expect(late.isEnded).toBe(true);
+    expect(peer.isEnded).toBe(true);
   });
 });
 

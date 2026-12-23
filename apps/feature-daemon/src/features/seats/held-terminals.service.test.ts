@@ -19,47 +19,42 @@ import { readSeatTag } from "./seat-tag.policy.ts";
  */
 
 describe("seats in the terminal holder", () => {
-  test("a spawn starts the process on a held terminal, tagged with its seat, and bytes pass both ways", async () => {
-    const world = await connected();
-    const { process, read } = await spawned(world, "eli-1");
-    const terminal = terminalOf(world, process.pid);
-
-    expect(terminal.spawn.argv).toEqual(["/usr/bin/claude", "--resume", "abc"]);
-    expect(terminal.spawn.env).toMatchObject(
-      Object.fromEntries([
-        ["TERM", "screen"],
-        ["COLORTERM", "truecolor"],
-        ["HOME", "/home/tester"],
-      ]),
-    );
-    const tag = readSeatTag(terminal.spawn.tag);
-    expect(tag.ok && tag.value.token).toBe("token-of-eli-1");
-
-    terminal.emit(encoder.encode("hello"));
-    process.write(encoder.encode("typed"), "caller");
-    expect(read).toEqual(["hello"]);
-    expect(terminal.written.map((bytes) => decoder.decode(bytes))).toEqual(["typed"]);
-  });
-
-  test("what a new terminal reads before its spawn is answered reaches its seat, in order", async () => {
+  test("a tagged terminal delivers early output in order and carries bytes both ways until release", async () => {
     const world = await connected();
     const pending = world.holding.launcher.spawn(specFor("eli-1"));
     const [terminal] = world.holder.terminals;
-    terminal?.emit(encoder.encode("early "));
-    terminal?.emit(encoder.encode("bytes"));
+    if (terminal === undefined) {
+      throw new Error("the terminal did not start");
+    }
+    terminal.emit(encoder.encode("early "));
+    terminal.emit(encoder.encode("bytes"));
     const started = await pending;
     if (!started.ok) {
       throw new Error(started.error.reason);
     }
-    const read: string[] = [];
-    started.value.onData((chunk: Uint8Array) => read.push(decoder.decode(chunk)));
-    expect(read).toEqual(["early ", "bytes"]);
-  });
+    {
+      using process = started.value;
+      const read: string[] = [];
+      process.onData((chunk: Uint8Array) => read.push(decoder.decode(chunk)));
+      expect(read).toEqual(["early ", "bytes"]);
+      expect(terminal.pid).toBe(process.pid);
 
-  test("a seat that lets its process go releases the terminal, which hangs the process up", async () => {
-    const world = await connected();
-    const { process } = await spawned(world, "eli-1");
-    process[Symbol.dispose]();
+      expect(terminal.spawn.argv).toEqual(["/usr/bin/claude", "--resume", "abc"]);
+      expect(terminal.spawn.env).toMatchObject(
+        Object.fromEntries([
+          ["TERM", "screen"],
+          ["COLORTERM", "truecolor"],
+          ["HOME", "/home/tester"],
+        ]),
+      );
+      const tag = readSeatTag(terminal.spawn.tag);
+      expect(tag.ok && tag.value.token).toBe("token-of-eli-1");
+
+      terminal.emit(encoder.encode("hello"));
+      process.write(encoder.encode("typed"), "caller");
+      expect(read).toEqual(["early ", "bytes", "hello"]);
+      expect(terminal.written.map((bytes) => decoder.decode(bytes))).toEqual(["typed"]);
+    }
     expect(world.holder.terminals).toEqual([]);
   });
 });
@@ -95,22 +90,20 @@ describe("a spawn the terminal holder does not start", () => {
     expect(createWorld({ build }).holding.holderBuild).toBeUndefined();
   });
 
-  test("a spawn before the holder is reached fails launchFailed, and nothing starts", async () => {
+  test("a failed launch reports the unavailable link before takeover and the holder's reason after it", async () => {
     const world = createWorld();
     expect(await world.holding.launcher.spawn(specFor("eli-1"))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "the terminal holder is unreachable" },
     });
     expect(world.holder.terminals).toEqual([]);
-  });
-
-  test("a spawn the holder refuses fails launchFailed with the holder's reason", async () => {
-    const world = await connected();
+    expect((await world.holding.takeOver()).ok).toBe(true);
     world.holder.failNextSpawn("no such file");
     expect(await world.holding.launcher.spawn(specFor("eli-1"))).toEqual({
       ok: false,
       error: { kind: "launchFailed", reason: "no such file" },
     });
+    expect(world.holder.terminals).toEqual([]);
   });
 });
 

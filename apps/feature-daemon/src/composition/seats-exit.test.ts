@@ -129,32 +129,22 @@ describe("a natural exit", () => {
 });
 
 describe("a natural exit, then a respawn", () => {
-  test("frees the name for a new spawn", async () => {
-    const world = createSeatWorld();
-    const first = await exitNaturally(world, "eli-1");
-    const second = await world.spawned(spawnRequest("eli-1"));
-    expect(second.pid).not.toBe(first.pid);
-    expect(world.seats.list().map((summary) => summary.hasExited)).toEqual([false]);
-  });
-
-  test("a spawn after an exit begins a new episode for events: the old exit is not replayed, and new output follows", async () => {
+  test("only a successful respawn replaces the replayed exit with the new episode", async () => {
     const world = createSeatWorld();
     const first = await exitNaturally(world, "eli-1", { exit: { code: EXIT_CODE_THREE, signal: undefined } });
     expect(exitsHeard(world.replay(first.seat))).toEqual([{ code: EXIT_CODE_THREE, signal: undefined }]);
+    world.launcher.failNextSpawn("no pty");
+    expect((await world.seats.spawn(spawnRequest("eli-1"))).ok).toBe(false);
+    expect(exitsHeard(world.replay(first.seat))).toEqual([{ code: EXIT_CODE_THREE, signal: undefined }]);
+
     const second = await world.spawned(spawnRequest("eli-1"));
+    expect(second.pid).not.toBe(first.pid);
+    expect(world.seats.list().map((summary) => summary.hasExited)).toEqual([false]);
     world.processOf(second).emit(bytes("new work"));
     const replayed = world.replay(second.seat);
     expect(exitsHeard(replayed)).toEqual([]);
     expect(outputHeard(replayed)).toBe("new work");
     expect(frameOf(world, second.seat)?.split("\n")[0]).toBe("new work");
-  });
-
-  test("a respawn whose launch fails tells events nothing, so the name's last exit is still the one retained", async () => {
-    const world = createSeatWorld();
-    const first = await exitNaturally(world, "eli-1", { exit: { code: EXIT_CODE_THREE, signal: undefined } });
-    world.launcher.failNextSpawn("no pty");
-    expect((await world.seats.spawn(spawnRequest("eli-1"))).ok).toBe(false);
-    expect(exitsHeard(world.replay(first.seat))).toEqual([{ code: EXIT_CODE_THREE, signal: undefined }]);
   });
 });
 
@@ -173,43 +163,32 @@ describe("a natural exit and the seat list", () => {
     expect(listedSeats(world)).toHaveLength(LISTED_EXITS_LIMIT);
     expect(listedSeats(world)).not.toContain(seatNamed("eli-a"));
   });
-
-  test("of a scoped seat is stamped only once its scope is proven empty", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    world.scopes.failNextStops(1);
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    world.processOf(seat).exit({ code: 0, signal: undefined });
-    await until(() => world.scopes.stops.length === 1);
-    await until(() => world.seats.list()[0]?.hasExited === true);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
-    expect(exitsHeard(watched)).toEqual([]);
-    world.clock.advance(STOP_RETRY_DELAY_MS);
-    await until(() => exitsHeard(watched).length === 1);
-    expect(world.stampOf(seat.episode)?.reason).toBe("natural");
-    expect(world.scopes.stops).toHaveLength(2);
-    expect(world.scopes.running).toEqual([]);
-  });
 });
 
 describe("scope stops", () => {
-  test("a failed stop is retried on the clock until it succeeds", async () => {
+  test("retries a failed stop on the clock and only stamps and publishes the natural exit once the scope empties", async () => {
     const world = createSeatWorld({ isCapping: true });
     world.scopes.failNextStops(FAILED_STOPS_BEFORE_SUCCESS);
     const seat = await world.spawned(spawnRequest("eli-1"));
     const watched = world.watch(seat.seat);
     world.processOf(seat).exit({ code: 0, signal: undefined });
     await until(() => world.scopes.stops.length === 1);
+    await until(() => world.seats.list()[0]?.hasExited === true);
     world.clock.advance(STOP_RETRY_DELAY_MS - 1);
-    await until(() => world.scopes.stops.length === 1);
     expect(world.scopes.stops).toHaveLength(1);
+    expect(world.stampOf(seat.episode)).toBeUndefined();
+    expect(exitsHeard(watched)).toEqual([]);
     await runStopRetries(world, FAILED_STOPS_BEFORE_SUCCESS + 1);
     await until(() => exitsHeard(watched).length === 1);
     expect(world.stampOf(seat.episode)?.reason).toBe("natural");
+    expect(world.scopes.stops).toHaveLength(FAILED_STOPS_BEFORE_SUCCESS + 1);
+    expect(world.scopes.running).toEqual([]);
   });
+});
 
-  test("a stop that never succeeds leaves the seat stuck, stamped as a truncation, with its name blocked", async () => {
-    const world = createSeatWorld({ isCapping: true });
+describe("stuck scope healing", () => {
+  test("a stuck seat heals on its background timer once its scope stops, freeing its name and slot", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
     const seat = await world.spawned(spawnRequest("eli-1"));
     const watched = world.watch(seat.seat);
@@ -227,22 +206,8 @@ describe("scope stops", () => {
       error: { kind: "alreadyLive", seat: seat.seat },
     });
     expect(world.seats.liveCount()).toBe(1);
-  });
-});
 
-describe("stuck scope healing", () => {
-  test("a stuck seat heals on its background timer once its scope stops, freeing its name and slot", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
-    world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    world.processOf(seat).exit({ code: 0, signal: undefined });
-    await until(() => world.scopes.stops.length === 1);
-    await runStopRetries(world, STOP_ATTEMPT_LIMIT);
-    await until(() => exitsHeard(watched).length === 1);
-    expect(world.seats.liveCount()).toBe(1);
-
-    world.clock.advance(STUCK_SCOPE_HEAL_MS);
+    world.clock.advance(STUCK_SCOPE_HEAL_MS - LONG_AFTER_RETRIES_MS);
     await until(() => world.seats.liveCount() === 0);
 
     expect(exitsHeard(watched)).toHaveLength(1);

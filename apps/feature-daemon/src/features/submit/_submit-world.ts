@@ -62,21 +62,6 @@ export const cooperative: Tui = (keys: string, line: string): string | undefined
   return undefined;
 };
 
-/** A TUI that swallows the first Enter, and then empties its input on the next. */
-export function swallowingFirstEnter(): Tui {
-  let enters = 0;
-  return (keys: string, line: string): string | undefined => {
-    if (keys !== ENTER) {
-      return cooperative(keys, line);
-    }
-    enters += 1;
-    if (enters === 1) {
-      return undefined;
-    }
-    return "";
-  };
-}
-
 /** A TUI whose input is never cleared by Enter. */
 export const neverClears: Tui = (keys: string, line: string): string | undefined => {
   if (keys === ENTER) {

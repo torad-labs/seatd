@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -13,7 +14,6 @@ import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Where a turn of `agy`'s own begins and ends depends on whether a step of the session's transcript was ever read.
@@ -54,7 +54,7 @@ async function startScene(): Promise<Scene> {
     wakeupWatch: transcript.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, replySettleMs: QUIET_MS }, stdin.iterable);
+  const running = runAgyDesktop({ ...harness.deps, replySettleMs: QUIET_MS }, stdin.iterable);
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
   return { harness, agy, transcript, stdin, running };

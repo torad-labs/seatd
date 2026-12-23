@@ -36,22 +36,24 @@ printf '%s\\n' 'SubState=running' 'Id=seatd-spawn-live-00000000.scope' 'ActiveSt
     });
   });
 
-  test.each([
-    ["Id=seatd-spawn-missing-00000000.scope", "ActiveState=active"].join("\\n"),
-    ["Id=seatd-spawn-missing-00000000.scope", "SubState=running"].join("\\n"),
-    "ActiveState=active\\nSubState=running",
-    [
-      "Id=seatd-spawn-duplicate-00000000.scope",
-      "ActiveState=active",
-      "ActiveState=inactive",
-      "SubState=running",
-    ].join("\\n"),
-    "not property output",
-  ])("incomplete or ambiguous property output leaves capacity unknown: %s", async (output) => {
+  test("any incomplete or contradictory row invalidates the scan, not the next complete one", async () => {
     const folder = await scratch.folderWith(["systemd-run", "true"], ["choom", "true"]);
-    await installScript(`${folder}/systemctl`, `#!/bin/sh\nprintf '%b\\n' '${output}'\n`);
+    const unit = "seatd-spawn-missing-00000000.scope";
+    const fields = [`Id=${unit}`, "ActiveState=active", "SubState=running"];
+    const partial = fields.map((field) => fields.filter((entry) => entry !== field));
+    const outputs = [...partial, [...fields, "ActiveState=inactive"], ["not property output"]];
+    const path = `${folder}/output`;
+    await installScript(`${folder}/systemctl`, `#!/bin/sh\ncat '${path}'\n`);
     const { scopes } = newScopes({ binaryDirectories: [folder] });
-    expect(await scopes.listSurvivors(SCAN_TIMEOUT_MS)).toEqual({ kind: "unknown" });
+    for (const rows of outputs) {
+      await Bun.write(path, `${rows.join("\n")}\n`);
+      expect(await scopes.listSurvivors(SCAN_TIMEOUT_MS), rows.join("; ")).toEqual({ kind: "unknown" });
+    }
+    await Bun.write(path, `${fields.join("\n")}\n`);
+    expect(await scopes.listSurvivors(SCAN_TIMEOUT_MS)).toEqual({
+      kind: "known",
+      scopes: [scopeNamed(unit)],
+    });
   });
 });
 

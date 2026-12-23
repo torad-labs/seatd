@@ -144,69 +144,31 @@ async function listenCounting(): Promise<{ socket: CapturedSocket; counts: HookC
 describe("unix socket listener late callbacks", () => {
   useFakeListen();
 
-  test("data and drain for an unknown peer do not throw and do not call hooks", async () => {
+  test("only the open peer's callbacks reach its hooks and only until its first close", async () => {
     const { socket, counts } = await listenCounting();
+    const peer = fakePeer();
+    socket.open(peer);
     const unknown = fakePeer();
-    expect(() => socket.data(unknown, UNOPENED_PEER_CHUNK)).not.toThrow();
-    expect(() => socket.drain(unknown)).not.toThrow();
-    expect(() => socket.close(unknown)).not.toThrow();
-    expect(counts.received).toBe(0);
-    expect(counts.drained).toBe(0);
-  });
+    socket.data(unknown, UNOPENED_PEER_CHUNK);
+    socket.drain(unknown);
+    socket.close(unknown);
+    expect(counts).toEqual({ received: 0, drained: 0, closed: 0 });
 
-  test("a trailing data after close is ignored and does not throw", async () => {
-    const { socket, counts } = await listenCounting();
-    const peer = fakePeer();
-    socket.open(peer);
-    expect(counts.received).toBe(0);
     socket.data(peer, LATE_CHUNK);
-    expect(counts.received).toBe(1);
+    socket.drain(peer);
+    expect(counts).toEqual({ received: 1, drained: 1, closed: 0 });
 
+    // A drain scheduled before close can arrive after the connection is gone.
     socket.close(peer);
-    expect(counts.closed).toBe(1);
-
-    // Late data after the close's delete — this is the crash path before the fix.
-    expect(() => socket.data(peer, LATE_CHUNK)).not.toThrow();
-    expect(counts.received).toBe(1);
-    expect(counts.closed).toBe(1);
-
-    // Duplicate close is also ignored.
-    expect(() => socket.close(peer)).not.toThrow();
-    expect(counts.closed).toBe(1);
-  });
-
-  test("a trailing drain after close is ignored and does not throw (backpressure race)", async () => {
-    const { socket, counts } = await listenCounting();
-    const peer = fakePeer();
-    socket.open(peer);
-    // Simulate the backpressure race: drain was scheduled when write took less than flood,
-    // but close deletes the entry before Bun fires drain.
+    socket.data(peer, LATE_CHUNK);
+    socket.drain(peer);
     socket.close(peer);
-    expect(counts.closed).toBe(1);
-    expect(counts.drained).toBe(0);
-
-    expect(() => socket.drain(peer)).not.toThrow();
-    expect(counts.drained).toBe(0);
-    expect(counts.closed).toBe(1);
-
-    // A second drain is also harmless.
-    expect(() => socket.drain(peer)).not.toThrow();
-    expect(counts.drained).toBe(0);
+    expect(counts).toEqual({ received: 1, drained: 1, closed: 1 });
   });
 });
 
 describe("unix socket listener live callbacks", () => {
   useFakeListen();
-
-  test("data and drain before close still reach the hooks", async () => {
-    const { socket, counts } = await listenCounting();
-    const peer = fakePeer();
-    socket.open(peer);
-    socket.data(peer, new Uint8Array([1]));
-    socket.drain(peer);
-    expect(counts.received).toBe(1);
-    expect(counts.drained).toBe(1);
-  });
 
   test("error forces terminate and close still runs exactly once", async () => {
     const { socket, counts } = await listenCounting();
@@ -217,6 +179,7 @@ describe("unix socket listener live callbacks", () => {
     socket.open(peer);
     socket.error(peer, new Error("boom"));
     expect(terminateCalls).toBe(1);
+    expect(counts.closed).toBe(0);
     // Bun will later deliver close; first close should run closed, second is ignored.
     socket.close(peer);
     expect(counts.closed).toBe(1);

@@ -20,6 +20,8 @@ interface ActionDriver {
 type ActionReply = ActionReceipt | { readonly error: "forbidden" | "invalid" | "missing" | "unavailable" };
 interface DaemonBridge {
   pipeInput(request: JsonValue): ActionReply;
+  /** The caller already owns the relay. Do not enqueue behind another writer. */
+  atBoundary(request: JsonValue): ActionReply;
   pipeControl(request: JsonValue): ActionReply;
 }
 

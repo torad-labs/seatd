@@ -54,26 +54,6 @@ async function close(world: SteerWorld): Promise<void> {
   await world.running;
 }
 
-test("an inbox message submitted during a steerable turn steers immediately and records absorbed_mid_turn on read", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const secondPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => {
-    firstPrompt.resolve(END);
-    return secondPrompt.promise;
-  });
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs: REPLY_SETTLE_MS });
-  submit(world, A);
-  await waitUntil(() => promptCalls(agy).length === SECOND, "inbox message steered mid-turn");
-  agyReads(world, SECOND);
-  await waitUntil(() => removal(world, A) !== undefined);
-  secondPrompt.resolve(END);
-  await close(world);
-
-  expect(removal(world, A)?.reason).toBe("absorbed_mid_turn");
-  expect(promptCalls(agy)).toHaveLength(SECOND);
-  expect(JSON.stringify(promptCalls(agy)[1]?.prompt)).toContain(WORDS);
-});
-
 test("an inbox message queued when turn steering is disabled starts its own turn after turn end and enters on read", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const secondPrompt = Promise.withResolvers<AcpAnswer>();

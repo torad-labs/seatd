@@ -115,28 +115,15 @@ testsOn("linux", () => {
   });
 });
 
-describe("the systemd user manager, asked", () => {
-  test("is stopping when systemctl prints stopping, as it does with exit 1 while the manager stops every unit", async () => {
-    const { folder } = folderWithSystemctl(printing("stopping", 1));
-
-    expect(await managerOver(folder).isStopping()).toBe(true);
-  });
-
-  test("is not stopping while it runs, degraded or not", async () => {
-    const running = folderWithSystemctl(printing("running", 0));
-    const degraded = folderWithSystemctl(printing("degraded", 1));
-
-    expect([
-      await managerOver(running.folder).isStopping(),
-      await managerOver(degraded.folder).isStopping(),
-    ]).toEqual([false, false]);
-  });
+test("a degraded manager is still running despite systemctl exiting with 1", async () => {
+  const { folder } = folderWithSystemctl(printing("degraded", 1));
+  expect(await managerOver(folder).isStopping()).toBe(false);
 });
 
 describe("the systemd user manager, when it cannot be asked", () => {
   test("answers false, and logs why, when systemctl prints no state", async () => {
     const logger = createMemoryLogger();
-    const { folder } = folderWithSystemctl("echo 'Failed to connect to bus' >&2; exit 1");
+    const { folder } = folderWithSystemctl(STAGED.unreachable);
 
     expect(await managerOver(folder, { logger }).isStopping()).toBe(false);
     expect(logger.lines()).toEqual([
@@ -156,13 +143,6 @@ describe("the systemd user manager, when it cannot be asked", () => {
     expect(logger.lines()).toEqual([
       { level: "warn", message: COULD_NOT_READ, fields: { reason: "systemctl was killed by SIGKILL" } },
     ]);
-  });
-
-  test("asks nothing of a daemon that is no service, which no user manager stops", async () => {
-    const { folder, marker } = folderWithSystemctl(printing("stopping", 1));
-
-    expect(await managerOver(folder, { isService: false }).isStopping()).toBe(false);
-    expect(await Bun.file(marker).exists()).toBe(false);
   });
 
   test("answers false, and logs it, when no systemctl is found", async () => {

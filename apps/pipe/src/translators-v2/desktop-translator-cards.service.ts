@@ -4,8 +4,14 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import { cardOutcomeOf, permissionInputKey } from "../acp/acp-card-decision.policy.ts";
 import { isJsonRecord } from "../acp/acp-json.policy.ts";
-import { cancelCardFrame, canUseToolFrame, noticeFrame } from "./desktop-translator.policy.ts";
+import {
+  cancelCardFrame,
+  canUseToolFrame,
+  displayedCallOf,
+  noticeFrame,
+} from "./desktop-translator.policy.ts";
 import type { DesktopHost, OpenPromptCard } from "./desktop-translator.types.ts";
+import { answerMcp } from "./desktop-translator-notices.service.ts";
 import { tellState } from "./desktop-translator-state.service.ts";
 import { emptyTranslatorOutput, wireObject } from "./translator-wire.policy.ts";
 
@@ -21,7 +27,7 @@ function requestIdOf({ generation, payload }: PromptFact): string {
 
 function answerAction(
   host: DesktopHost,
-  card: Omit<OpenPromptCard, "input">,
+  card: Omit<OpenPromptCard, "input" | "toolUseId">,
   answer: Fields,
 ): TranslatorAction {
   const { native, prompt, call, callFingerprint, kind } = card;
@@ -57,7 +63,7 @@ function openCard(host: DesktopHost, requestId: string, payload: OpenedPrompt): 
   }
   const { prompt, native, call, kind, tool, title, callFingerprint } = payload;
   let { input } = payload;
-  if (input === undefined) {
+  if (input === undefined || payload.isClipped === true) {
     if (kind === "permission") {
       return refusedUnseen(host, payload);
     }
@@ -66,8 +72,9 @@ function openCard(host: DesktopHost, requestId: string, payload: OpenedPrompt): 
       ["title", title],
     ]);
   }
-  host.openCards.set(requestId, { prompt, native, call, kind, input, callFingerprint });
-  const card = canUseToolFrame({ requestId, toolUseId: call, kind, tool, title, input });
+  const toolUseId = displayedCallOf(payload);
+  host.openCards.set(requestId, { prompt, native, call, toolUseId, kind, input, callFingerprint });
+  const card = canUseToolFrame({ requestId, toolUseId, kind, tool, title, input, policy: payload.policy });
   return { frames: [...tellState(host), card], actions: [] };
 }
 
@@ -87,29 +94,40 @@ function handlePromptFact(host: DesktopHost, fact: PromptFact): TranslatorOutput
 }
 
 /** Only Desktop's approval of exactly the call the card showed lets it run. Every other answer refuses it. */
-function decisionOf(card: OpenPromptCard, response: Fields): "allow" | "deny" {
+function decisionOf(card: OpenPromptCard, response: Fields): Fields {
   if (!(isJsonRecord(response) && isJsonRecord(card.input))) {
-    return "deny";
+    return { decision: "deny" };
   }
-  const shown = { inputKey: permissionInputKey(card.input), toolUseId: card.call };
-  if (cardOutcomeOf(response, shown).kind === "approved") {
-    return "allow";
+  const shown = { inputKey: permissionInputKey(card.input), toolUseId: card.toolUseId };
+  const outcome = cardOutcomeOf(response, shown);
+  if (outcome.kind === "approved") {
+    return { decision: "allow" };
   }
-  return "deny";
+  return { decision: "deny", refusal: outcome };
 }
 
-function answersIn(response: Fields): Fields {
-  let source: Fields = {};
-  if (isObject(response.response)) {
-    source = response.response;
+/** An answer to another card, a denial, or an error carrying answers is never an approval. */
+function answersIn(card: OpenPromptCard, response: Fields): Fields {
+  const body = response.response;
+  if (
+    response.subtype !== "success" ||
+    !isObject(body) ||
+    body.behavior !== "allow" ||
+    (body.toolUseID !== undefined && body.toolUseID !== card.toolUseId) ||
+    !isObject(body.updatedInput)
+  ) {
+    return { decision: "deny", answers: {} };
   }
-  if (isObject(source.updatedInput)) {
-    source = source.updatedInput;
+  const { annotations, response: text } = body.updatedInput;
+  let answers: Fields = {};
+  if (isObject(body.updatedInput.answers)) {
+    ({ answers } = body.updatedInput);
   }
-  if (isObject(source.answers)) {
-    return source.answers;
-  }
-  return {};
+  return {
+    answers,
+    ...(isObject(annotations) && { annotations }),
+    ...(typeof text === "string" && { response: text }),
+  };
 }
 
 function handleDesktopControlResponse(host: DesktopHost, record: Fields): TranslatorOutput {
@@ -117,15 +135,19 @@ function handleDesktopControlResponse(host: DesktopHost, record: Fields): Transl
   if (!(isObject(response) && isName(response.request_id))) {
     return emptyTranslatorOutput();
   }
+  const sdk = answerMcp(host, response);
+  if (sdk !== undefined) {
+    return { frames: [], actions: [sdk] };
+  }
   const card = host.openCards.get(response.request_id);
   if (card === undefined) {
     return emptyTranslatorOutput();
   }
   host.openCards.delete(response.request_id);
   if (card.kind === "question") {
-    return { frames: [], actions: [answerAction(host, card, { answers: answersIn(response) })] };
+    return { frames: [], actions: [answerAction(host, card, answersIn(card, response))] };
   }
-  return { frames: [], actions: [answerAction(host, card, { decision: decisionOf(card, response) })] };
+  return { frames: [], actions: [answerAction(host, card, decisionOf(card, response))] };
 }
 
 export { handleDesktopControlResponse, handlePromptFact };

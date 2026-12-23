@@ -80,80 +80,51 @@ async function recorded(daemon: FleetDaemon, session: string): Promise<CliRun> {
 }
 
 test(
-  "the session's first launch carries the bypass on its argv, and the next one runs without it",
+  "Desktop and --resume consume only their own pending bypass once; an unrelated launch gets neither",
   async () => {
     const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf([]), execPolicy: "any" });
-    const recordedFact = await recorded(daemon, DESKTOP_SESSION);
-    expect(jsonOf(recordedFact).ok).toBe(true);
-    const first = await launchedArgv({
-      daemon,
-      workDir,
-      seat: "desk-1",
-      args: ["--output-format", "stream-json"],
-      hostSession: DESKTOP_SESSION,
-    });
-    expect(first.argv.slice(-2)).toEqual(BYPASS_FLAG);
-    expect(first.argv).toContain("--output-format");
-    const second = await launchedArgv({
-      daemon,
-      workDir,
-      seat: "desk-2",
-      args: ["--output-format", "stream-json"],
-      hostSession: DESKTOP_SESSION,
-    });
-    expect(second.argv).not.toContain("--permission-mode");
-  },
-  LONG_TEST_TIMEOUT_MS,
-);
-
-test(
-  "a launch that resumes the recorded session by its `--resume=<id>` word carries it too, once",
-  async () => {
-    const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf([]), execPolicy: "any" });
-    const recordedFact = await recorded(daemon, CODE_SESSION);
-    expect(jsonOf(recordedFact).ok).toBe(true);
-    const first = await launchedArgv({
-      daemon,
-      workDir,
-      seat: "desk-1",
-      args: [`--resume=${CODE_SESSION}`],
-    });
-    expect(first.argv.slice(-2)).toEqual(BYPASS_FLAG);
-    expect(first.argv).toContain(`--resume=${CODE_SESSION}`);
-    const second = await launchedArgv({
-      daemon,
-      workDir,
-      seat: "desk-2",
-      args: [`--resume=${CODE_SESSION}`],
-    });
-    expect(second.argv).not.toContain("--permission-mode");
-  },
-  LONG_TEST_TIMEOUT_MS,
-);
-
-test(
-  "a launch of another session carries it never",
-  async () => {
-    const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf([]), execPolicy: "any" });
-    const recordedFact = await recorded(daemon, DESKTOP_SESSION);
-    expect(jsonOf(recordedFact).ok).toBe(true);
+    expect(jsonOf(await recorded(daemon, DESKTOP_SESSION)).ok).toBe(true);
+    expect(jsonOf(await recorded(daemon, CODE_SESSION)).ok).toBe(true);
+    const args = ["--output-format", "stream-json"];
     const other = await launchedArgv({
       daemon,
       workDir,
-      seat: "desk-1",
-      args: ["--output-format", "stream-json"],
+      seat: "other",
+      args,
       hostSession: "local_00000000-0000-4000-8000-00000000ffff",
     });
     expect(other.argv).not.toContain("--permission-mode");
-    // The fact is still held for its own session, and is spent there.
-    const own = await launchedArgv({
+    const first = await launchedArgv({
+      daemon,
+      workDir,
+      seat: "desk-1",
+      args,
+      hostSession: DESKTOP_SESSION,
+    });
+    expect(first.argv.slice(1)).toEqual([...args, ...BYPASS_FLAG]);
+    const resumed = await launchedArgv({
+      daemon,
+      workDir,
+      seat: "code-1",
+      args: [`--resume=${CODE_SESSION}`],
+    });
+    expect(resumed.argv.slice(-2)).toEqual(BYPASS_FLAG);
+    expect(resumed.argv).toContain(`--resume=${CODE_SESSION}`);
+    const second = await launchedArgv({
       daemon,
       workDir,
       seat: "desk-2",
-      args: ["--output-format", "stream-json"],
+      args,
       hostSession: DESKTOP_SESSION,
     });
-    expect(own.argv.slice(-2)).toEqual(BYPASS_FLAG);
+    expect(second.argv).not.toContain("--permission-mode");
+    const repeated = await launchedArgv({
+      daemon,
+      workDir,
+      seat: "code-2",
+      args: [`--resume=${CODE_SESSION}`],
+    });
+    expect(repeated.argv).not.toContain("--permission-mode");
   },
   LONG_TEST_TIMEOUT_MS,
 );

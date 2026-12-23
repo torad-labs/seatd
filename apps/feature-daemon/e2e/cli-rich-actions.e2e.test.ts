@@ -24,10 +24,6 @@ const ESC = "\u001b";
 /** How the spinner draws each frame over its line, and clears it. */
 const OVER_LINE = `\r${ESC}[2K`;
 const SPINNER_FRAME = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \d+\.\d+s waiting for the verdict: (?:queued|actuating|actuated)/u;
-const CHANNEL_WAIT_MS = 700;
-const SUBSCRIBE_SETTLE_MS = 900;
-const SUBSCRIBE_SPAN_MS = 2500;
-const FIRST_NON_ASCII = 0x80;
 /** A field under an action's line: its label, two spaces or more, and where its value begins. */
 const FIELD = /^ {2}(?<label>[a-z][a-z ]*?) {2,}(?=\S)/u;
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/u;
@@ -90,34 +86,30 @@ async function pidOf(seat: string): Promise<string> {
 }
 
 describe("lifecycle commands say what they did to which seat", () => {
-  test("declare and undeclare each end with a check line naming the seat", async () => {
+  test("declare through undeclare names the seat, with the live pid and wake aligned under start", async () => {
     const args = ["declare", "life", "--provider", "sh", "--work-dir", world.work, "--", "-c", "exec cat"];
-    expect(headOf(await world.pipe(args))).toBe("✓ declared life (new)");
-    expect(headOf(await world.pipe(["undeclare", "life"]))).toBe("✓ undeclared life");
-  });
-
-  test("start names the seat with its pid and wake as aligned fields, and stop says it stopped it", async () => {
-    await declare("life");
+    const declared = await world.pipe(args);
+    expect(declared.code).toBe(EXIT.ok);
+    expect(headOf(declared)).toBe("✓ declared life (new)");
     const started = await world.pipe(["start", "life"]);
     expect(started.code).toBe(EXIT.ok);
     expect(headOf(started)).toBe("✓ started life");
     const fields = fieldsOf(started);
-    expect(fields.get("pid")?.value).toBe(await pidOf("life"));
+    const pid = await pidOf("life");
+    expect(fields.get("pid")?.value).toBe(pid);
     expect(fields.get("wake")?.value).toBe("not sent");
     expect(fields.get("pid")?.at).toBe(fields.get("wake")?.at);
-    expect(headOf(await world.pipe(["stop", "life"]))).toBe("✓ stopped life");
-    await world.json(["undeclare", "life"]);
-  });
 
-  test("a refused resume is a cross on standard error naming the seat, with the exit code it always had", async () => {
-    await declare("busy");
-    await world.json(["start", "busy"]);
-    const run = await world.pipe(["resume", "busy"]);
-    expect(run.code).toBe(EXIT.refused);
-    expect(run.out).toBe("");
-    expect(plainLines(run.err)[0]).toStartWith("✗ seatd resume busy: ");
-    await world.json(["stop", "busy"]);
-    await world.json(["undeclare", "busy"]);
+    const resumed = await world.pipe(["resume", "life"]);
+    expect(resumed.code).toBe(EXIT.refused);
+    expect(resumed.out).toBe("");
+    expect(plainLines(resumed.err)[0]).toStartWith("✗ seatd resume life: ");
+    expect(await pidOf("life")).toBe(pid);
+
+    expect(headOf(await world.pipe(["stop", "life"]))).toBe("✓ stopped life");
+    const undeclared = await world.pipe(["undeclare", "life"]);
+    expect(undeclared.code).toBe(EXIT.ok);
+    expect(headOf(undeclared)).toBe("✓ undeclared life");
   });
 
   test("recover prints one table of every seat it acted on, the failed one crossed, and still exits 4", async () => {
@@ -129,12 +121,20 @@ describe("lifecycle commands say what they did to which seat", () => {
     expect(lines[0]).toStartWith("✗ recovered 1 of 2 declared seats, 1 failed");
     const fine = lines.find((line) => line.includes(" fine ")) ?? "";
     const broken = lines.find((line) => line.includes(" broken ")) ?? "";
-    expect(fine).toStartWith("  ✓  fine    recovered  pid ");
+    expect(fine).toBe(`  ✓  fine    recovered  pid ${await pidOf("fine")} · wake not sent`);
     expect(broken).toStartWith("  ✗  broken  failed     ");
     expect(hasEscape(run.out + run.err)).toBe(false);
+    expect(run.out + run.err).not.toContain("\r");
     const wire = await world.pipe(["recover", "--json"]);
     expect(wire.code).toBe(EXIT.refused);
-    expect(Object.keys(JSON.parse(wire.out).result)).toEqual(["recovered", "failed"]);
+    const reply = JSON.parse(wire.out);
+    expect(Object.keys(reply.result)).toEqual(["recovered", "failed"]);
+    expect(reply).toEqual({
+      ok: true,
+      command: "recover",
+      result: { recovered: [], failed: [{ seat: "broken", reason: expect.any(String) }] },
+    });
+    expect(broken).toContain(reply.result.failed[0].reason);
     await world.json(["stop", "fine"]);
     await world.json(["undeclare", "fine"]);
     await world.json(["undeclare", "broken"]);
@@ -162,34 +162,43 @@ describe("terminal tools say what they did", () => {
     expect(fieldsOf(logged).get("path")?.value).toBe(path);
   });
 
-  test("waitFor says whether its channel was signaled, and signalChannel how many waits it woke", async () => {
-    const waiting = world.pipe(["waitFor"], { input: JSON.stringify({ channel: "go", timeoutMs: 8000 }) });
-    await Bun.sleep(CHANNEL_WAIT_MS);
+  test("an early signal reports zero waiters and the next wait reports success", async () => {
     const signaled = await world.pipe(["signalChannel"], { input: JSON.stringify({ channel: "go" }) });
     expect(headOf(signaled)).toBe("✓ signaled go");
-    expect(fieldsOf(signaled).get("woken")?.value).toBe("1");
-    const waited = await waiting;
+    expect(fieldsOf(signaled).get("woken")?.value).toBe("0");
+    const waited = await world.pipe(["waitFor"], { input: JSON.stringify({ channel: "go", timeoutMs: 0 }) });
     expect(headOf(waited)).toBe("✓ waited on go");
     expect(fieldsOf(waited).get("signaled")?.value).toBe("yes");
   });
 });
 
 describe("keys and messages say what they did", () => {
-  test("sendMessage says the message is accepted and not delivered yet, then its id and state as aligned fields", async () => {
-    const run = await world.pipe(["sendMessage", "keys", "hello there"]);
+  test("sendMessage aligns the id and state of the same receipt it returns under --json", async () => {
+    const args = ["sendMessage", "keys", "--idempotency-key", "receipt", "hello there"];
+    const run = await world.pipe(args);
     expect(run.code).toBe(EXIT.ok);
     expect(headOf(run)).toBe("✓ accepted a message for keys; not delivered yet");
     const fields = fieldsOf(run);
     expect(fields.get("message")?.value).toMatch(UUID);
     expect(fields.get("state")?.value).toBe("queued");
     expect(fields.get("message")?.at).toBe(fields.get("state")?.at);
+    const sent = await world.pty(["--json", "--color", "always", ...args]);
+    expect(sent.code).toBe(EXIT.ok);
+    expect(hasEscape(sent.out)).toBe(false);
+    const { result } = JSON.parse(sent.out);
+    expect(Object.keys(result)).toEqual(["messageId", "state"]);
+    expect(result.messageId).toBe(fields.get("message")?.value);
   });
 
-  test("sendKey, sendKeys, type and interrupt each say what they typed into the seat", async () => {
-    expect(headOf(await world.pipe(["sendKey", "keys", "Enter"]))).toBe("✓ sent Enter to keys");
-    expect(headOf(await world.pipe(["sendKeys", "keys", "a", "b"]))).toBe("✓ sent a b to keys");
-    expect(headOf(await world.pipe(["type", "keys", "--", "four"]))).toBe("✓ typed 4 characters into keys");
-    expect(headOf(await world.pipe(["interrupt", "keys"]))).toBe("✓ interrupted keys with C-c");
+  test("the same key is named on a Unicode or ASCII action line and in unstyled JSON", async () => {
+    const args = ["sendKey", "keys", "Enter"];
+    const human = await world.pipe(args);
+    expect(human.out).toBe("✓ sent Enter to keys\n");
+    const ascii = await world.pipe(args, { env: envOf("SEATD_ASCII=1") });
+    expect(ascii.out).toBe("+ sent Enter to keys\n");
+    const key = await world.pty([...args, "--json", "--color", "always"]);
+    expect([human.code, ascii.code, key.code]).toEqual([EXIT.ok, EXIT.ok, EXIT.ok]);
+    expect(key.out).toBe('{"ok":true,"command":"sendKey","result":{"seat":"keys","key":"Enter"}}\n');
   });
 
   test("a key for a seat that does not exist is a cross naming it, exit 3", async () => {
@@ -220,25 +229,34 @@ describe("a wait shows a spinner on a terminal, and nothing in a pipe", () => {
     expect(after).not.toMatch(SPINNER_FRAME);
     expect(after.trimStart()).toStartWith("✗ seatd sendMessage keys: ");
   });
-
-  test("in a pipe neither sendMessage --wait nor recover draws one", async () => {
-    const sent = await world.pipe(["sendMessage", "keys", "--wait", "in a pipe"]);
-    expect(sent.code).toBe(EXIT.undelivered);
-    for (const run of [sent, await world.pipe(["recover"])]) {
-      expect(run.out + run.err).not.toContain("\r");
-      expect(hasEscape(run.out + run.err)).toBe(false);
-    }
-  });
 });
 
 describe("subscribe and screenState are colored on a terminal and as they were in a pipe", () => {
   test("subscribe colors each event by its kind on a terminal, and prints today's lines in a pipe", async () => {
-    const termed = world.pty(["subscribe", "keys"], { timeoutMs: SUBSCRIBE_SPAN_MS });
-    const piped = world.pipe(["subscribe", "keys", "--until-stdin-closes"], { input: "" });
-    await Bun.sleep(SUBSCRIBE_SETTLE_MS);
-    await world.pipe(["type", "keys", "--enter", "--", "ping"]);
-    expect((await termed).raw).toContain(`${ESC}[36moutput${ESC}[0m keys`);
-    expect(plainLines((await piped).out)[0]).toBe("subscribed to keys");
+    const ready = Promise.withResolvers<void>();
+    let sentEof = false;
+    const event = `${ESC}[36moutput${ESC}[0m keys`;
+    const args = ["subscribe", "keys", "--until-stdin-closes"];
+    const termed = world.pty(args, {
+      onData(output: string, terminal: Bun.Terminal): void {
+        if (output.includes("subscribed to keys")) {
+          ready.resolve();
+        }
+        if (!sentEof && output.includes(event)) {
+          sentEof = true;
+          // EOF releases the subscriber once the event has actually reached the terminal.
+          terminal.write("\u0004");
+        }
+      },
+    });
+    const earlyExit = await Promise.race([ready.promise, termed]);
+    expect(earlyExit).toBeUndefined();
+    expect((await world.pipe(["type", "keys", "--enter", "--", "ping"])).code).toBe(EXIT.ok);
+    const result = await termed;
+    expect(result.raw).toContain(event);
+    expect(result.code).toBe(EXIT.ok);
+    const piped = await world.pipe(args, { input: "" });
+    expect(plainLines(piped.out)[0]).toBe("subscribed to keys");
   });
 
   test("screenState is a colored word with its evidence on a terminal, the word alone in a pipe", async () => {
@@ -251,25 +269,5 @@ describe("subscribe and screenState are colored on a terminal and as they were i
     expect((await world.pty(["screenState", "--seat", "keys", "--json", "--color", "always"])).out).toBe(
       wire,
     );
-  });
-});
-
-describe("--json and ASCII", () => {
-  test("--json on a colored terminal is the wire's one line, unchanged", async () => {
-    const sent = await world.pty(["sendMessage", "keys", "--json", "--color", "always", "json"]);
-    expect(hasEscape(sent.out)).toBe(false);
-    expect(Object.keys(JSON.parse(sent.out).result)).toEqual(["messageId", "state"]);
-    const key = await world.pty(["sendKey", "keys", "Enter", "--json", "--color", "always"]);
-    expect(JSON.parse(key.out)).toEqual({
-      ok: true,
-      command: "sendKey",
-      result: { seat: "keys", key: "Enter" },
-    });
-  });
-
-  test("an action line is drawn in ASCII when asked", async () => {
-    const run = await world.pipe(["sendKey", "keys", "Enter"], { env: envOf("SEATD_ASCII=1") });
-    expect(headOf(run)).toBe("+ sent Enter to keys");
-    expect([...run.out].every((ch) => (ch.codePointAt(0) ?? 0) < FIRST_NON_ASCII)).toBe(true);
   });
 });

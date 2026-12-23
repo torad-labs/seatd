@@ -17,22 +17,15 @@ import {
   MIB,
   SMALL_FILLER_BYTES,
   sizeOf,
+  toolResult,
   userTurn,
   withClaudeSeat,
 } from "./_transcript-reads-fixtures.ts";
 
-/** A matching turn lands this many bytes before each megabyte, so every kind of edge is hit. */
-const KIB = 1024;
-const LEAD_ONE_LINE_BYTES = 300;
-const BYTES_BEFORE_EDGE: readonly number[] = [0, 2, LEAD_ONE_LINE_BYTES, KIB];
-const EDGE_MEGABYTES = 4;
-/** The filler stops this far short of a turn's place, so the turn is written whole and ends where it should. */
-const EDGE_MARGIN_BYTES = 400;
-const EDGE_FILLER_LINE_BYTES = 300;
 /** A padding word repeated on each side of a turn makes it longer than two read chunks. */
 const HUGE_TURN_PADDING_REPEATS = 300_000;
-/** The matching turns in the transcript of the huge-turn test: one before it, the huge one, and one after. */
-const TURNS_AROUND_HUGE_ONE = 3;
+const EDGE_TURNS = 3;
+const TOTAL_TURNS: number = EDGE_TURNS + 2; // The huge turn and the short one after it.
 const POLL_ROUNDS = 14;
 const ROUND_FILLER_BYTES = 180_000;
 const ROUND_FILLER_GROWTH_BYTES = 40_000;
@@ -45,36 +38,9 @@ const UNFINISHED_LINE_CUT = 40;
 const EXTRA_PAST_ONE_CHUNK_BYTES = 50_000;
 const FILLER_PAST_ONE_CHUNK_BYTES: number = MIB + EXTRA_PAST_ONE_CHUNK_BYTES;
 
-/** A transcript body built in memory; its size is kept as it grows, since encoding the whole body again on each append made the setup quadratic. */
-interface Body {
-  text: string;
-  bytes: number;
-}
-
-function appendTo(body: Body, text: string): void {
-  body.text += text;
-  body.bytes += byteLength(text);
-}
-
-function fillTo(body: Body, targetBytes: number): void {
-  while (body.bytes < targetBytes) {
-    appendTo(body, filler(EDGE_FILLER_LINE_BYTES));
-  }
-}
-
-/** A transcript with a matching turn just before, on and just after each megabyte, and how many it holds. */
-function transcriptWithEdgeTurns(stamped: string): { readonly text: string; readonly turns: number } {
-  const body: Body = { text: "", bytes: 0 };
-  let turns = 0;
-  for (const lead of BYTES_BEFORE_EDGE) {
-    for (let megabyte = 1; megabyte <= EDGE_MEGABYTES; megabyte += 1) {
-      fillTo(body, megabyte * MIB - lead - EDGE_MARGIN_BYTES);
-      appendTo(body, userTurn(stamped));
-      turns += 1;
-    }
-  }
-  appendTo(body, filler(MIB));
-  return { text: body.text, turns };
+/** An exact byte gap between turns, filled with a nonmatching tool result. */
+function gap(bytes: number): string {
+  return toolResult(bytes - byteLength(toolResult(0)));
 }
 
 /** Grows the transcript by one poll round: the filler, then the first request on even rounds and the second on every third. */
@@ -93,28 +59,28 @@ function growByRound(harness: Harness, round: number): { readonly first: number;
   return { first, second };
 }
 
-describe("transcript adapter counting across read chunks", () => {
-  test("counts a message exactly in a transcript spanning many read chunks, whatever falls on a chunk edge", () => {
-    withClaudeSeat((harness) => {
-      const stamped = "builder-a: rebase onto the release branch";
-      const { text, turns } = transcriptWithEdgeTurns(stamped);
-      writeFileSync(harness.path, text);
-      expect(sizeOf(harness)).toBeGreaterThan(EDGE_MEGABYTES * MIB);
-      expect(countAll(harness, stamped)).toBe(turns);
-      expect(countAll(harness, "builder-a: something else entirely")).toBe(0);
-    });
-  });
-
-  test("a turn longer than a read chunk is one turn", () => {
-    withClaudeSeat((harness) => {
-      const stamped = "builder-a: the long one";
-      const huge = userTurn(
-        `${"padding ".repeat(HUGE_TURN_PADDING_REPEATS)}${stamped}${" padding".repeat(HUGE_TURN_PADDING_REPEATS)}`,
-      );
-      expect(byteLength(huge)).toBeGreaterThan(2 * MIB);
-      writeFileSync(harness.path, `${userTurn(stamped)}${huge}${filler(MIB / 2)}${userTurn(stamped)}`);
-      expect(countAll(harness, stamped)).toBe(TURNS_AROUND_HUGE_ONE);
-    });
+test("counts whole turns across a newline edge, a split UTF-8 character and a multi-chunk turn", () => {
+  withClaudeSeat((harness) => {
+    const stamped = "builder-a: rebase onto the € release branch";
+    const turn = userTurn(stamped);
+    const length = byteLength(turn);
+    // The first newline lands exactly at 1 MiB; the second turn starts on the boundary.
+    const first = gap(MIB - length) + turn;
+    expect(byteLength(first)).toBe(MIB);
+    // Place just the first byte of the third turn's euro sign in the second chunk.
+    const cut = byteLength(turn.slice(0, turn.indexOf("€"))) + 1;
+    const second = turn + gap(MIB - length - cut);
+    expect(byteLength(second) + cut).toBe(MIB);
+    const huge = userTurn(
+      `${"padding ".repeat(HUGE_TURN_PADDING_REPEATS)}${stamped}${" padding".repeat(HUGE_TURN_PADDING_REPEATS)}`,
+    );
+    expect(byteLength(huge)).toBeGreaterThan(2 * MIB);
+    writeFileSync(harness.path, first + second + turn + huge + filler(MIB / 2) + turn);
+    expect(countAll(harness, stamped)).toBe(TOTAL_TURNS);
+    expect(countUpTo(harness, { stamped, toByte: MIB })).toBe(1);
+    expect(countUpTo(harness, { stamped, toByte: 2 * MIB })).toBe(2);
+    expect(countUpTo(harness, { stamped, toByte: 2 * MIB + length - cut })).toBe(EDGE_TURNS);
+    expect(countAll(harness, "builder-a: something else entirely")).toBe(0);
   });
 });
 

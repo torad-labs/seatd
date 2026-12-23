@@ -162,17 +162,6 @@ export function stringAt(object: JsonObject, key: string): string {
   return value;
 }
 
-/** Orders text by UTF-16 code unit, as `sort()` with no comparator does. */
-export function compareText(left: string, right: string): -1 | 0 | 1 {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
-
 export function declaredBuilder(world: Harness): StoredDeclaration {
   const read = world.features.declarations.get("builder-a");
   if (!read.ok) {

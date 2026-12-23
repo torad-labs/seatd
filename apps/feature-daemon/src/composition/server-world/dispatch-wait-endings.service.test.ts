@@ -82,7 +82,7 @@ describe("a waiting verb's deadline argument", () => {
 });
 
 describe("a dropped connection", () => {
-  test("ends a wait at once, and the call is answered with nothing anyone hears", async () => {
+  test("ends a pending wait and refuses a new one immediately", async () => {
     const { world } = waitingWorld();
     await world.features.spawnSeat("builder-a");
     const connection = new AbortController();
@@ -103,19 +103,19 @@ describe("a dropped connection", () => {
       reason: "probeWaitScreen stopped waiting: its connection dropped",
     });
     await world.dispatcher.inFlightSettled();
-  });
 
-  test("before the call, means it never waits", async () => {
-    const { world } = waitingWorld();
-    const connection = new AbortController();
-    connection.abort();
+    // A later frame on the same dropped connection must not enter a wait.
     const outcome = await world.dispatcher.execute({
       principal: host,
       verb: "waitExit",
       args: { seat: "builder-a" },
       connectionLost: connection.signal,
     });
-    expect(refusalOf(outcome).reason).toBe("waitExit stopped waiting: its connection dropped");
+    expect(refusalOf(outcome)).toEqual({
+      code: "BACKEND_DENIED",
+      reason: "waitExit stopped waiting: its connection dropped",
+    });
+    await world.dispatcher.inFlightSettled();
   });
 });
 

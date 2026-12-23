@@ -44,44 +44,15 @@ function createReplacingAgy(answers: (index: number) => Promise<AcpAnswer> | Acp
   });
 }
 
-test("in a conversation agy opened in place of a long one, whose steps count from the start again, an inbox message is taken when agy reads it", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const typedTurn = Promise.withResolvers<AcpAnswer>();
-  const inboxTurn = Promise.withResolvers<AcpAnswer>();
-  const asked = [firstPrompt, typedTurn, inboxTurn] as const;
-  const agy = createReplacingAgy((index) => asked[index - 1]?.promise ?? END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, canSeeReads: false });
-  world.wakeup.emit({ ...readStepOf(agy, 1), stepIndex: OLD_CONVERSATION_STEP });
-  firstPrompt.resolve(LOST);
-  await waitUntil(() => desktopResults(world) === 1);
-  world.stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "Now the linux suite" } });
-  await waitUntil(() => promptCalls(agy).length === SECOND);
-  world.wakeup.emit({ ...readStepOf(agy, SECOND), stepIndex: 1 });
-  typedTurn.resolve(END);
-  await waitUntil(() => desktopResults(world) === SECOND);
-  submit(world);
-  await waitUntil(() => promptCalls(agy).length === THIRD);
-  world.wakeup.emit({ ...readStepOf(agy, THIRD), stepIndex: SECOND });
-  let whileHeldOpen: readonly (string | undefined)[] = [];
-  try {
-    await waitUntil(() => removals(world).length > 0, "its verdict while agy holds the request");
-    whileHeldOpen = removals(world);
-  } finally {
-    inboxTurn.resolve(END);
-    await close(world);
-  }
-
-  expect(whileHeldOpen).toEqual(["inbox_entered"]);
-});
-
-test("a message given to the conversation agy lost does not make doubtful the read of one with the same words in the new conversation", async () => {
+test("a replacement conversation starts its own step count and can confirm words left unread in the old one", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const lostWithIt = Promise.withResolvers<AcpAnswer>();
   const typedTurn = Promise.withResolvers<AcpAnswer>();
   const inboxTurn = Promise.withResolvers<AcpAnswer>();
   const asked = [firstPrompt, lostWithIt, typedTurn, inboxTurn] as const;
   const agy = createReplacingAgy((index) => asked[index - 1]?.promise ?? END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, canSeeReads: false });
+  world.wakeup.emit({ ...readStepOf(agy, 1), stepIndex: OLD_CONVERSATION_STEP });
   firstPrompt.resolve(END);
   await waitUntil(() => desktopResults(world) === 1);
   submit(world, { words: "ok" });
@@ -90,11 +61,12 @@ test("a message given to the conversation agy lost does not make doubtful the re
   await waitUntil(() => desktopResults(world) === SECOND);
   world.stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "Now the linux suite" } });
   await waitUntil(() => promptCalls(agy).length === THIRD);
+  world.wakeup.emit({ ...readStepOf(agy, THIRD), stepIndex: 1 });
   typedTurn.resolve(END);
   await waitUntil(() => desktopResults(world) === THIRD);
   submit(world, { uuid: B, words: "ok" });
   await waitUntil(() => promptCalls(agy).length === FOURTH);
-  world.wakeup.emit(readStepOf(agy, FOURTH));
+  world.wakeup.emit({ ...readStepOf(agy, FOURTH), stepIndex: SECOND });
   let whileHeldOpen: readonly (string | undefined)[] = [];
   try {
     await waitUntil(() => removals(world, B).length > 0, "its verdict while agy holds the request");

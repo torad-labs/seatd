@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  ProcessExit,
-  ProcessSpec,
-  SeatLauncher,
-  SeatProcess,
-} from "#features/seats/seat-launcher.port.ts";
+import type { ProcessSpec, SeatLauncher, SeatProcess } from "#features/seats/seat-launcher.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createReplayBackend, type ReplayCast, reachedMarkersOf } from "./replay-backend.adapter.ts";
@@ -71,22 +66,21 @@ function castOf(events: readonly RecordedEvent[], markerLines: readonly string[]
 interface SpawnedReplay {
   readonly process: SeatProcess;
   readonly output: string[];
-  readonly backend: SeatLauncher;
 }
 
 async function spawnWith(replay: ReplayCast): Promise<SpawnedReplay> {
   const backend = createReplayBackend({ castFor: () => replay, firstPid: FIRST_PID });
-  const spawned = await backend.spawn(SPEC);
+  return await spawnSeat(backend, SPEC);
+}
+
+async function spawnSeat(backend: SeatLauncher, spec: ProcessSpec): Promise<SpawnedReplay> {
+  const spawned = await backend.spawn(spec);
   if (!spawned.ok) {
     throw new Error("the replay backend never fails a spawn");
   }
   const output: string[] = [];
   spawned.value.onData((chunk) => output.push(decoder.decode(chunk)));
-  return { process: spawned.value, output, backend };
-}
-
-async function exitOf(seatProcess: SeatProcess): Promise<ProcessExit> {
-  return await seatProcess.exited;
+  return { process: spawned.value, output };
 }
 
 describe("cast parsing", () => {
@@ -99,90 +93,42 @@ describe("cast parsing", () => {
 });
 
 describe("replay backend, playback", () => {
-  test("each write plays the next recorded output event, input events skipped", async () => {
-    const { process: seat, output } = await spawnWith(
-      castOf([
-        ["i", "typed"],
-        ["o", "one\r\n"],
-        ["o", "two\r\n"],
-      ]),
-    );
-    seat.write(encoder.encode("go\r"), "caller");
-    expect(output).toEqual(["one\r\n"]);
-    seat.write(encoder.encode("again\r"), "caller");
-    expect(output).toEqual(["one\r\n", "two\r\n"]);
-  });
-
-  test("the seat exits with code 0 when the recording runs out, and later writes do nothing", async () => {
-    const { process: seat, output } = await spawnWith(castOf([["o", "only\r\n"]]));
-    seat.write(encoder.encode("a"), "caller");
-    seat.write(encoder.encode("b"), "caller");
-    expect(output).toEqual(["only\r\n"]);
-    expect(await exitOf(seat)).toEqual({ code: 0, signal: undefined });
-  });
-
-  test("a terminal reply plays nothing, so the caller's own writes still line up with the recording", async () => {
-    const { process: seat, output } = await spawnWith(
-      castOf([
-        ["o", WHERE_OUTPUT],
-        ["o", "answered\r\n"],
-      ]),
-    );
-    seat.write(encoder.encode("go\r"), "caller");
-    seat.write(encoder.encode("\u001b[1;1R"), "terminalReply");
-    expect(output).toEqual([WHERE_OUTPUT]);
-    seat.write(encoder.encode("next\r"), "caller");
-    expect(output).toEqual([WHERE_OUTPUT, "answered\r\n"]);
-  });
-
   test("a recording with no output exits on the first write", async () => {
     const { process: seat } = await spawnWith(castOf([["i", "typed"]]));
     seat.write(encoder.encode("a"), "caller");
-    expect(await exitOf(seat)).toEqual({ code: 0, signal: undefined });
+    expect(await seat.exited).toEqual({ code: 0, signal: undefined });
   });
 });
 
 describe("replay backend, markers", () => {
-  test("a full playback is verbatim against its own cast, and markers are reached in order", async () => {
+  test("only caller writes advance playback, preserving every output and repeated marker in order", async () => {
     const replay = castOf(
       [
-        ["o", "started\r\n"],
-        ["o", "working\r\n"],
-        ["o", "done\r\n"],
-      ],
-      [
-        '{"seq":0,"marker":"boot","outputEventCount":1,"screenModelHash":"h1"}',
-        '{"seq":1,"marker":"finished","outputEventCount":3}',
-      ],
-    );
-    const { process: seat, output } = await spawnWith(replay);
-    seat.write(encoder.encode("a"), "caller");
-    expect(reachedMarkersOf(seat)).toEqual(["boot"]);
-    seat.write(encoder.encode("b"), "caller");
-    seat.write(encoder.encode("c"), "caller");
-    expect(verifyVerbatim(output.join(""), replay.cast)).toBe(true);
-    expect(verifyBehavioral(reachedMarkersOf(seat), replay.markers)).toBe(true);
-    expect(verifyVerbatim(`${output.join("")}extra`, replay.cast)).toBe(false);
-    expect(verifyBehavioral(["finished", "boot"], replay.markers)).toBe(false);
-  });
-
-  test("a marker kind the recording repeats is reached each time, so an exact replay is behaviorally faithful", async () => {
-    const replay = castOf(
-      [
-        ["o", "prompt\r\n"],
-        ["o", "tool\r\n"],
+        ["i", "typed"],
+        ["o", WHERE_OUTPUT],
+        ["o", "answered\r\n"],
         ["o", "prompt\r\n"],
       ],
       [
-        '{"seq":0,"marker":"prompt","outputEventCount":1}',
+        '{"seq":0,"marker":"prompt","outputEventCount":1,"screenModelHash":"h1"}',
         '{"seq":1,"marker":"tool","outputEventCount":2}',
         '{"seq":2,"marker":"prompt","outputEventCount":3}',
       ],
     );
-    const { process: seat } = await spawnWith(replay);
-    for (const key of ["a", "b", "c"]) {
-      seat.write(encoder.encode(key), "caller");
-    }
+    const { process: seat, output } = await spawnWith(replay);
+    seat.write(encoder.encode("go\r"), "caller");
+    seat.write(encoder.encode("\u001b[1;1R"), "terminalReply");
+    expect(output).toEqual([WHERE_OUTPUT]);
+    expect(reachedMarkersOf(seat)).toEqual(["prompt"]);
+    seat.write(encoder.encode("next\r"), "caller");
+    expect(output).toEqual([WHERE_OUTPUT, "answered\r\n"]);
+    seat.write(encoder.encode("continue\r"), "caller");
+    expect(await seat.exited).toEqual({ code: 0, signal: undefined });
+    seat.write(encoder.encode("again\r"), "caller");
+    expect(output).toEqual([WHERE_OUTPUT, "answered\r\n", "prompt\r\n"]);
+    expect(verifyVerbatim(output.join(""), replay.cast)).toBe(true);
+    expect(verifyVerbatim(`${output.join("")}extra`, replay.cast)).toBe(false);
+    expect(verifyBehavioral(["prompt", "prompt", "tool"], replay.markers)).toBe(false);
     expect(reachedMarkersOf(seat)).toEqual(["prompt", "tool", "prompt"]);
     expect(verifyBehavioral(reachedMarkersOf(seat), replay.markers)).toBe(true);
     expect(verifyBehavioral(["prompt", "tool"], replay.markers)).toBe(false);
@@ -190,36 +136,40 @@ describe("replay backend, markers", () => {
 });
 
 describe("replay backend, signals and spawning", () => {
-  test("SIGKILL ends the seat", async () => {
-    const killed = await spawnWith(castOf([["o", "x"]]));
-    killed.process.signal("SIGKILL");
-    expect(await exitOf(killed.process)).toEqual({ code: undefined, signal: "SIGKILL" });
-  });
-
-  test("any other signal and a resize leave the seat playing, as the legacy's signal verb does", async () => {
-    const { process: seat, output } = await spawnWith(castOf([["o", "x"]]));
+  test("only SIGKILL interrupts playback before the cast ends", async () => {
+    const { process: seat, output } = await spawnWith(
+      castOf([
+        ["o", "x"],
+        ["o", "never"],
+      ]),
+    );
     seat.resize({ cols: 100, rows: 40 });
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
       seat.signal(signal);
     }
     seat.write(encoder.encode("a"), "caller");
     expect(output).toEqual(["x"]);
-    expect(await exitOf(seat)).toEqual({ code: 0, signal: undefined });
+    seat.signal("SIGKILL");
+    seat.write(encoder.encode("b"), "caller");
+    expect(output).toEqual(["x"]);
+    expect(await seat.exited).toEqual({ code: undefined, signal: "SIGKILL" });
   });
 
   test("pids count up from the first pid, and the cast is chosen per spawn", async () => {
-    const chosen: string[] = [];
     const backend = createReplayBackend({
-      castFor: (spec: ProcessSpec): ReplayCast => {
-        chosen.push(spec.executable);
-        return castOf([]);
-      },
+      castFor: (spec: ProcessSpec) => castOf([["o", spec.executable]]),
       firstPid: FIRST_PID,
     });
-    const pids = (await Promise.all([backend.spawn(SPEC), backend.spawn(SPEC)])).map(
-      (spawned) => spawned.ok && spawned.value.pid,
-    );
-    expect(pids).toEqual([FIRST_PID, FIRST_PID + 1]);
-    expect(chosen).toEqual(["/usr/bin/claude", "/usr/bin/claude"]);
+    const [first, second] = await Promise.all([
+      spawnSeat(backend, SPEC),
+      spawnSeat(backend, { ...SPEC, executable: absolute("/usr/bin/other") }),
+    ]);
+    first.process.write(encoder.encode("go"), "caller");
+    second.process.write(encoder.encode("go"), "caller");
+    expect([first.process.pid, second.process.pid]).toEqual([FIRST_PID, FIRST_PID + 1]);
+    expect(first.output).toEqual(["/usr/bin/claude"]);
+    expect(second.output).toEqual(["/usr/bin/other"]);
+    expect(await first.process.exited).toEqual({ code: 0, signal: undefined });
+    expect(await second.process.exited).toEqual({ code: 0, signal: undefined });
   });
 });

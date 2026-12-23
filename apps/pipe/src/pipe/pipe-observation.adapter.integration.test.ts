@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { PipeEvent } from "@seatd/protocol/pipe-events";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { openUnrecordedStream } from "../stream-v2/pipe-stream-v2.service.ts";
 import { openPipeObservation } from "./pipe-observation.adapter.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
@@ -11,10 +12,49 @@ const SIGTERM = 15;
 const BINARY = "AP+AAQ==";
 const MEGABYTE = 1_048_576;
 
+/** Without a journal, the stream still owns the child and drains it before the event socket closes. */
+function unrecorded(path: string): {
+  start: ReturnType<typeof openUnrecordedStream>["start"];
+  close(code: number | undefined): Promise<void>;
+} {
+  const events = openPipeObservation(path, SYSTEM_TIMER);
+  const stream = openUnrecordedStream({
+    events,
+    timer: SYSTEM_TIMER,
+    signals: new Map([["SIGTERM", SIGTERM]]),
+    callerInput: () => process.stdin,
+  });
+  return {
+    start: stream.start,
+    async close(code: number | undefined): Promise<void> {
+      await stream.drain();
+      await events.close(code);
+    },
+  };
+}
+
+async function beginningOf(source: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const wire = source.getReader();
+  const first = await wire.read();
+  wire.releaseLock();
+  if (first.done) {
+    throw new Error("the observer did not receive the initial child event");
+  }
+  return first.value;
+}
+
+function eventsOf(chunks: Uint8Array[]): PipeEvent[] {
+  return new TextDecoder()
+    .decode(Bun.concatArrayBuffers(chunks))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
 /** The first child waits for a byte. Registration and subscription use no time-based start guesses. */
 test("a replacement cannot inherit a child's identity or the tail of its byte stream", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-run-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
+  const observation = unrecorded(path);
   const options = { cwd: "/tmp", env: {}, isRelayed: true, isStdoutRelayed: true };
   const first = observation.start(["/bin/cat"], options);
   const reader = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
@@ -23,12 +63,7 @@ test("a replacement cannot inherit a child's identity or the tail of its byte st
     stderr: "inherit",
   });
   try {
-    const wire = reader.stdout.getReader();
-    const beginning = await wire.read();
-    wire.releaseLock();
-    if (beginning.done) {
-      throw new Error("the observer did not receive the initial child event");
-    }
+    const beginning = await beginningOf(reader.stdout);
     const tail = Array.fromAsync(reader.stdout);
     const bytes = Uint8Array.fromBase64(BINARY);
     await first.input?.write(bytes);
@@ -39,11 +74,7 @@ test("a replacement cannot inherit a child's identity or the tail of its byte st
     expect(await Array.fromAsync(second.output ?? [])).toEqual([new TextEncoder().encode("final")]);
     expect((await second.exited).code).toBe(FAILURE_EXIT);
     await observation.close(FAILURE_EXIT);
-    const events: PipeEvent[] = new TextDecoder()
-      .decode(Bun.concatArrayBuffers([beginning.value, ...(await tail)]))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const events = eventsOf([beginning, ...(await tail)]);
     expect(await reader.exited).toBe(0);
     expect(events.filter((event) => event.kind !== "data")).toMatchObject([
       { kind: "started", child: 1, pid: first.pid },
@@ -66,7 +97,7 @@ test("a replacement cannot inherit a child's identity or the tail of its byte st
 
 test("a rejected replacement releases its unread stdout before rollback", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-end-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
+  const observation = unrecorded(path);
   const child = observation.start(["/bin/cat"], {
     cwd: "/tmp",
     env: {},
@@ -94,11 +125,7 @@ test("a rejected replacement releases its unread stdout before rollback", async 
     expect((await next.exited).code).toBe(0);
     await observation.close(0);
     expect(await reader.exited).toBe(2);
-    const events: PipeEvent[] = new TextDecoder()
-      .decode(Bun.concatArrayBuffers(await tail))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const events = eventsOf(await tail);
     expect(events.filter((event) => event.kind !== "closed" && event.child === 1)).toMatchObject([
       { kind: "data", stream: "stdin" },
       { kind: "incomplete", stream: "stdout" },
@@ -114,7 +141,7 @@ test("a rejected replacement releases its unread stdout before rollback", async 
 
 test("a broken output consumer closes the source instead of stranding a writer", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-write-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
+  const observation = unrecorded(path);
   // An endless writer: an abandoned source without cancellation blocks it on a full pipe for good (the test times out),
   // so it can only end because the read end closed. A finite one could finish once Bun had read ahead.
   const child = observation.start(["/bin/dd", "if=/dev/zero", "bs=65536"], {
@@ -147,7 +174,7 @@ test("a broken output consumer closes the source instead of stranding a writer",
 
 test("a write after the child exits reaches nobody, fails, and is never reported", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-heir-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
+  const observation = unrecorded(path);
   // Bun closes a child's stdin when the child exits, so even this descendant, which kept the pipe,
   // reads end-of-file. The write fails, as it does unobserved, and the stream must not show it.
   const child = observation.start(["/bin/sh", "-c", "exec 3<&0; cat <&3 & exit 0"], {
@@ -163,12 +190,7 @@ test("a write after the child exits reaches nobody, fails, and is never reported
   });
   try {
     // The subscriber is connected before the launcher is allowed to finish.
-    const wire = reader.stdout.getReader();
-    const first = await wire.read();
-    wire.releaseLock();
-    if (first.done) {
-      throw new Error("the observer did not receive the initial child event");
-    }
+    const first = await beginningOf(reader.stdout);
     const tail = Array.fromAsync(reader.stdout);
     expect((await child.exited).code).toBe(0);
     const write = Promise.resolve(child.input?.write(new TextEncoder().encode("late")));
@@ -181,11 +203,7 @@ test("a write after the child exits reaches nobody, fails, and is never reported
     expect(await Array.fromAsync(child.output ?? [])).toEqual([]);
     await observation.close(0);
     expect(await reader.exited).toBe(0);
-    const events: PipeEvent[] = new TextDecoder()
-      .decode(Bun.concatArrayBuffers([first.value, ...(await tail)]))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const events = eventsOf([first, ...(await tail)]);
     expect(events.map((event) => event.kind)).toEqual(["started", "exited", "closed"]);
   } finally {
     reader.kill();
@@ -195,7 +213,7 @@ test("a write after the child exits reaches nobody, fails, and is never reported
 
 test("a write the child cannot take is reported as incomplete stdin and never as data", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-shut-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
+  const observation = unrecorded(path);
   const mark = `${path}-go`;
   // The child has closed its stdin and stays until the mark exists, so the write meets a living child.
   const program = `exec <&-; printf shut; while [ ! -e "${mark}" ]; do sleep 0.05; done`;
@@ -215,12 +233,7 @@ test("a write the child cannot take is reported as incomplete stdin and never as
       throw new Error("expected relayed stdout");
     }
     // The subscriber is connected before the launcher is allowed to finish.
-    const wire = reader.stdout.getReader();
-    const first = await wire.read();
-    wire.releaseLock();
-    if (first.done) {
-      throw new Error("the observer did not receive the initial child event");
-    }
+    const first = await beginningOf(reader.stdout);
     const tail = Array.fromAsync(reader.stdout);
     const output = child.output[Symbol.asyncIterator]();
     expect((await output.next()).value).toEqual(new TextEncoder().encode("shut"));
@@ -235,11 +248,7 @@ test("a write the child cannot take is reported as incomplete stdin and never as
     expect((await child.exited).code).toBe(0);
     await observation.close(0);
     expect(await reader.exited).toBe(2);
-    const events: PipeEvent[] = new TextDecoder()
-      .decode(Bun.concatArrayBuffers([first.value, ...(await tail)]))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const events = eventsOf([first, ...(await tail)]);
     expect(events.filter((event) => "stream" in event && event.stream === "stdin")).toMatchObject([
       { kind: "incomplete", child: 1 },
     ]);
@@ -255,7 +264,7 @@ test("a write the child cannot take is reported as incomplete stdin and never as
 
 test("a write still going when the child exits is reported as incomplete stdin, never as data", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-cut-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
+  const observation = unrecorded(path);
   // The child takes one byte and exits while far more than a pipe holds is still being written.
   const child = observation.start(["/bin/sh", "-c", "head -c 1 >/dev/null"], {
     cwd: "/tmp",
@@ -269,12 +278,7 @@ test("a write still going when the child exits is reported as incomplete stdin, 
     stderr: "pipe",
   });
   try {
-    const wire = reader.stdout.getReader();
-    const first = await wire.read();
-    wire.releaseLock();
-    if (first.done) {
-      throw new Error("the observer did not receive the initial child event");
-    }
+    const first = await beginningOf(reader.stdout);
     const tail = Array.fromAsync(reader.stdout);
     // Whether the runtime resolves or rejects it, the stream must not claim the megabyte.
     await Promise.allSettled([child.input?.write(new Uint8Array(MEGABYTE))]);
@@ -282,11 +286,7 @@ test("a write still going when the child exits is reported as incomplete stdin, 
     expect((await child.exited).code).toBe(0);
     await observation.close(0);
     expect(await reader.exited).toBe(2);
-    const events: PipeEvent[] = new TextDecoder()
-      .decode(Bun.concatArrayBuffers([first.value, ...(await tail)]))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const events = eventsOf([first, ...(await tail)]);
     expect(events.filter((event) => "stream" in event && event.stream === "stdin")).toMatchObject([
       { kind: "incomplete", child: 1 },
     ]);

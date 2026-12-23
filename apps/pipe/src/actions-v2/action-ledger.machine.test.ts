@@ -1,11 +1,41 @@
 import { expect, test } from "bun:test";
 import { empty, enqueue, message, pipe, rowAt } from "./_actions.ts";
-import { admit, fence, reconcile, replaceGeneration, retire } from "./action-ledger.machine.ts";
+import {
+  admit,
+  fence,
+  reconcile,
+  recoveredLedger,
+  replaceGeneration,
+  retire,
+} from "./action-ledger.machine.ts";
 
 const queued = enqueue(empty(), message);
 const writing = fence(queued, rowAt(queued));
 const evidence = { sender: "desk", id: "one", generation: 1, outcome: "entered" } as const;
 const cancel = { ...message, id: "cancel", class: "control", kind: "cancel_work", workId: "run" } as const;
+
+test("only a continuing launch recovers the uncertain write, never an older or conflicting child", () => {
+  const prior = { ...writing, launchIdentity: "session" };
+  const { owner } = prior;
+  const next = { ...pipe, generation: pipe.generation + 1, child: pipe.child + 1 };
+  for (const current of [pipe, next]) {
+    const recovered = recoveredLedger(prior, current, owner, "session");
+    expect(rowAt(recovered).receipt.outcome).toBe("uncertain");
+    expect(enqueue(recovered, message)).toBe(recovered);
+  }
+  const conflicting = [
+    { ...prior, owner: "other" },
+    { ...prior, launchIdentity: "other" },
+    { ...prior, source: "other" },
+    { ...prior, generation: next.generation },
+    { ...prior, child: next.child },
+  ];
+  for (const ledger of conflicting) {
+    expect(() => recoveredLedger(ledger, pipe, owner, "session")).toThrow(
+      "managed owner or generation conflict",
+    );
+  }
+});
 
 test("a sender owns its id from the first admission through settlement", () => {
   for (const ledger of [queued, writing, reconcile(writing, evidence)]) {

@@ -84,61 +84,31 @@ describe("the SQLite delivery repository's transactions", () => {
     expect(repository.get("msg-2")?.messageId).toBe("msg-2");
   });
 
-  test("the hold stamp and the claim are columns of the row", () => {
+  test("a held delivery keeps its timestamp and both constrained reasons intact after invalid writes", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
     const repository = createDeliveryRepositorySqlite({ database: seatd.database });
-    repository.insert(deliveryWith("msg-1", "key-1"));
-    repository.update({
-      ...deliveryWith("msg-1", "key-1"),
-      state: "confirmed",
-      heldAt: HELD_AT,
-      claim: { path: "/t/a.jsonl", ordinal: 3 },
-    });
-
-    expect(
-      seatd.database
-        .query(
-          "SELECT held_at AS heldAt, claim_path AS claimPath, claim_ordinal AS claimOrdinal FROM message_outbox",
-        )
-        .get(),
-    ).toEqual({ heldAt: HELD_AT, claimPath: "/t/a.jsonl", claimOrdinal: 3 });
-  });
-});
-
-describe("the SQLite delivery repository's columns", () => {
-  test("the hold reason is a column that holds only the reasons a hold gives up with", () => {
-    using seatd = openSeatdDatabase({ path: ":memory:" });
-    const repository = createDeliveryRepositorySqlite({ database: seatd.database });
-    repository.insert(deliveryWith("msg-1", "key-1"));
-    repository.update({
-      ...deliveryWith("msg-1", "key-1"),
+    const queued = deliveryWith("msg-1", "key-1");
+    repository.insert(queued);
+    const held = {
+      ...queued,
       state: "actuating",
       heldAt: HELD_AT,
       holdReason: "modal-probe-failed",
-    });
-
-    expect(seatd.database.query("SELECT hold_reason AS holdReason FROM message_outbox").get()).toEqual({
-      holdReason: "modal-probe-failed",
-    });
+    } as const;
+    repository.update(held);
     expect(() => seatd.database.run("UPDATE message_outbox SET hold_reason = 'just waiting'")).toThrow();
     expect(repository.get("msg-1")?.holdReason).toBe("modal-probe-failed");
-  });
 
-  test("the last check is a column that holds only the reasons §4.4 names", () => {
-    using seatd = openSeatdDatabase({ path: ":memory:" });
-    const repository = createDeliveryRepositorySqlite({ database: seatd.database });
-    repository.insert(deliveryWith("msg-1", "key-1"));
-    repository.update({
-      ...deliveryWith("msg-1", "key-1"),
-      state: "actuated",
-      lastCheck: "transcript-missing",
-    });
-
-    expect(seatd.database.query("SELECT last_check AS lastCheck FROM message_outbox").get()).toEqual({
-      lastCheck: "transcript-missing",
-    });
+    repository.update({ ...held, state: "actuated", lastCheck: "transcript-missing" });
     expect(() => seatd.database.run("UPDATE message_outbox SET last_check = 'looked fine'")).toThrow();
     expect(repository.get("msg-1")?.lastCheck).toBe("transcript-missing");
+    expect(
+      seatd.database
+        .query(
+          "SELECT held_at AS heldAt, hold_reason AS holdReason, last_check AS lastCheck FROM message_outbox",
+        )
+        .get(),
+    ).toEqual({ heldAt: HELD_AT, holdReason: "modal-probe-failed", lastCheck: "transcript-missing" });
   });
 });
 
@@ -175,16 +145,20 @@ describe("the SQLite outbox between two connections", () => {
       removeOutbox(path);
     }
   });
+});
 
-  test("a delivery's hold stamp, hold reason, claim and last check are still there when the database file is opened again", () => {
+describe("the SQLite outbox across a restart", () => {
+  test("routes and confirmation evidence survive reopen and agree across both lookup keys", () => {
     const path = freshOutboxPath();
     try {
       {
         using before = openSeatdDatabase({ path });
         const repository = createDeliveryRepositorySqlite({ database: before.database });
-        repository.insert(deliveryWith("msg-1", "key-1"));
+        const terminal = deliveryWith("msg-1", "key-1", "terminal");
+        repository.insert(terminal);
+        repository.insert(deliveryWith("msg-channel", "channel-key", "channel"));
         repository.update({
-          ...deliveryWith("msg-1", "key-1"),
+          ...terminal,
           state: "confirmed",
           heldAt: HELD_AT,
           holdReason: "modal-held",
@@ -194,32 +168,23 @@ describe("the SQLite outbox between two connections", () => {
       }
       using after = openSeatdDatabase({ path });
       const reopened = createDeliveryRepositorySqlite({ database: after.database });
-      expect(reopened.get("msg-1")?.heldAt).toBe(HELD_AT);
-      expect(reopened.get("msg-1")?.holdReason).toBe("modal-held");
-      expect(reopened.get("msg-1")?.claim).toEqual({ path: "/t/a.jsonl", ordinal: 2 });
+      const stored = reopened.get("msg-1");
+      expect(stored).toMatchObject({
+        delivery: "terminal",
+        heldAt: HELD_AT,
+        holdReason: "modal-held",
+        claim: { path: "/t/a.jsonl", ordinal: 2 },
+        lastCheck: "no-new-match",
+      });
+      expect(reopened.findByIdempotency(seatName("builder-a"), "key-1")).toEqual(stored);
       expect(reopened.claimedOrdinals("/t/a.jsonl", "host: hello")).toEqual([2]);
-      expect(reopened.get("msg-1")?.lastCheck).toBe("no-new-match");
-    } finally {
-      removeOutbox(path);
-    }
-  });
-});
-
-describe("the SQLite outbox's delivery choice", () => {
-  test("terminal and channel routes survive restart and lookup by idempotency key", () => {
-    const path = freshOutboxPath();
-    try {
-      {
-        using before = openSeatdDatabase({ path });
-        const repository = createDeliveryRepositorySqlite({ database: before.database });
-        repository.insert(deliveryWith("msg-terminal", "terminal-key", "terminal"));
-        repository.insert(deliveryWith("msg-channel", "channel-key", "channel"));
-      }
-
-      using after = openSeatdDatabase({ path });
-      const reopened = createDeliveryRepositorySqlite({ database: after.database });
-      expect(reopened.get("msg-terminal")?.delivery).toBe("terminal");
-      expect(reopened.findByIdempotency(seatName("builder-a"), "terminal-key")?.delivery).toBe("terminal");
+      expect(
+        after.database
+          .query(
+            "SELECT claim_path AS path, claim_ordinal AS ordinal FROM message_outbox WHERE message_id = 'msg-1'",
+          )
+          .get(),
+      ).toEqual({ path: "/t/a.jsonl", ordinal: 2 });
       expect(reopened.get("msg-channel")?.delivery).toBe("channel");
       expect(reopened.findByIdempotency(seatName("builder-a"), "channel-key")?.delivery).toBe("channel");
     } finally {

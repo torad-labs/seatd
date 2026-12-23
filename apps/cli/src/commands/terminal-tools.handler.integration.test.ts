@@ -21,9 +21,9 @@ const CURRENT = ["spawn-options", "spawn-grid", "spawn-detached", "bounded-outpu
 async function olderDaemon(
   name: "spawn" | "respawn" | "logOutput",
   request: JsonObject,
-  capabilities?: readonly string[],
-  received: JsonObject[] = [],
-): Promise<{ code: number; out: string[] }> {
+  capabilities: readonly string[],
+): Promise<{ code: number; received: JsonObject[]; replies: unknown[] }> {
+  const received: JsonObject[] = [];
   const daemon = startDaemon(
     (sent: JsonObject) => {
       received.push(sent);
@@ -58,7 +58,8 @@ async function olderDaemon(
           readStdin: async (): Promise<string> => JSON.stringify(request),
         },
       };
-      return { code: await terminalToolsCommand({ name }, context), out };
+      const code = await terminalToolsCommand({ name }, context);
+      return { code, received, replies: out.map((line) => JSON.parse(line)) };
     } finally {
       client.close();
     }
@@ -67,130 +68,91 @@ async function olderDaemon(
   }
 }
 
-test("an older daemon never receives a launch whose retention, logging or environment semantics it would ignore", async () => {
+function refusal(command: string, reason: string): Awaited<ReturnType<typeof olderDaemon>> {
+  return {
+    code: EXIT_CODE.refused,
+    received: [],
+    replies: [{ ok: false, command, error: "MALFORMED", reason }],
+  };
+}
+
+test("retention, logging and unsetting environment each require spawn-options before detaching", async () => {
   for (const option of [
     { remainOnExit: true },
     { outputLog: "/tmp/plain.log" },
     { unsetEnv: ["CLAUDE_CONFIG_DIR"] },
   ]) {
-    const result = await olderDaemon("spawn", { seat: "plain", provider: "/bin/sh", ...option });
-    expect(result.code).toBe(EXIT_CODE.refused);
-    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({
-      ok: false,
-      error: "MALFORMED",
-      reason: "the daemon does not advertise spawn-options; the launch was not sent",
-    });
+    const result = await olderDaemon("spawn", { seat: "plain", provider: "/bin/sh", ...option }, []);
+    expect(result).toEqual(
+      refusal("spawn", "the daemon does not advertise spawn-options; the launch was not sent"),
+    );
   }
 });
 
-test("an older spawn-options daemon never receives a diagnostic byte limit it would silently ignore", async () => {
+test("byte limits must be honored before any grid, and a grid before the launch itself", async () => {
+  const reason = "the daemon does not advertise bounded-output-log; the operation was not sent";
   const capabilities = ["fleet-status", "seat-info", "styled-screen", "spawn-options", "output-log"];
-  const cases: readonly { readonly name: "spawn" | "respawn" | "logOutput"; readonly args: JsonObject }[] = [
-    {
-      name: "spawn",
-      args: { seat: "plain", provider: "/bin/sh", outputLog: "/tmp/plain.log", outputLogMaxBytes: 1 },
-    },
-    { name: "respawn", args: { seat: "plain", outputLog: "/tmp/plain.log", outputLogMaxBytes: 1 } },
-    { name: "logOutput", args: { seat: "plain", path: "/tmp/plain.log", maxBytes: 1 } },
-  ];
-  for (const entry of cases) {
-    const result = await olderDaemon(entry.name, entry.args, capabilities);
-    expect(result.code).toBe(EXIT_CODE.refused);
-    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({
-      ok: false,
-      reason: "the daemon does not advertise bounded-output-log; the operation was not sent",
-    });
-  }
-});
-
-test("an older spawn-options daemon never receives an initial grid it would ignore", async () => {
+  const path = "/tmp/plain.log";
+  const log = await olderDaemon("logOutput", { seat: "plain", path, maxBytes: 1 }, capabilities);
+  expect(log).toEqual(refusal("logOutput", reason));
   for (const name of ["spawn", "respawn"] as const) {
-    const result = await olderDaemon(name, { seat: "plain", provider: "/bin/sh", cols: 200, rows: 50 }, [
-      "spawn-options",
-    ]);
-    expect(result.code).toBe(EXIT_CODE.refused);
-    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({
-      ok: false,
-      reason: "the daemon does not advertise spawn-grid; the operation was not sent",
-    });
+    const grid = { seat: "plain", provider: "/bin/sh", cols: 200, rows: 50 };
+    const launch = { ...grid, outputLog: path, outputLogMaxBytes: 1 };
+    expect(await olderDaemon(name, launch, capabilities)).toEqual(refusal(name, reason));
+    expect(await olderDaemon(name, grid, ["spawn-options"])).toEqual(
+      refusal(name, "the daemon does not advertise spawn-grid; the operation was not sent"),
+    );
   }
 });
 
-test("every launch the command sends is detached, so the terminal outlives the command that started it", async () => {
+test("a terminal launch is refused unless it can outlive its caller and is sent detached when it can", async () => {
   const cases: readonly { readonly name: "spawn" | "respawn"; readonly args: JsonObject }[] = [
     { name: "spawn", args: { seat: "plain", provider: "/bin/sh" } },
     { name: "respawn", args: { seat: "plain", argv: ["/bin/sh"] } },
   ];
-  for (const entry of cases) {
-    const received: JsonObject[] = [];
-    const result = await olderDaemon(entry.name, entry.args, CURRENT, received);
-    expect(result.code).toBe(0);
-    expect(received).toHaveLength(1);
-    expect(received[0]?.args).toMatchObject({ ...entry.args, detached: true });
+  for (const { name, args } of cases) {
+    expect(await olderDaemon(name, args, ["spawn-options", "spawn-grid"])).toEqual(
+      refusal(name, "the daemon does not advertise spawn-detached; the launch was not sent"),
+    );
+    const result = await olderDaemon(name, args, CURRENT);
+    expect(result.code).toBe(EXIT_CODE.ok);
+    expect(result.received.map((request) => request.args)).toEqual([{ ...args, detached: true }]);
+    expect(JSON.stringify(result.replies)).not.toContain(TOKEN);
   }
 });
 
-test("a daemon that cannot keep a terminal past its caller's connection never receives a launch", async () => {
-  // The command exits right after its call, so a launch to such a daemon would be ended the moment it returned.
-  for (const name of ["spawn", "respawn"] as const) {
-    const received: JsonObject[] = [];
-    const result = await olderDaemon(
-      name,
-      { seat: "plain", provider: "/bin/sh", argv: ["/bin/sh"] },
-      ["spawn-options", "spawn-grid"],
-      received,
-    );
-    expect(result.code).toBe(EXIT_CODE.refused);
-    expect(received).toEqual([]);
-    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({
-      ok: false,
-      reason: "the daemon does not advertise spawn-detached; the launch was not sent",
-    });
-  }
-});
-
-test("a daemon without seat groups never receives a spawn whose group or caps it would ignore", async () => {
-  for (const placement of [{ group: "space" }, { limits: { memoryMax: "2G" } }]) {
-    const received: JsonObject[] = [];
-    const result = await olderDaemon(
-      "spawn",
-      { seat: "plain", provider: "/bin/sh", ...placement },
-      CURRENT,
-      received,
-    );
-    expect(result.code).toBe(EXIT_CODE.refused);
-    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({
-      ok: false,
-      error: "MALFORMED",
-      reason: "the daemon does not advertise seat-groups; the launch was not sent",
-    });
-    expect(received).toEqual([]);
-  }
-  const received: JsonObject[] = [];
-  const grouped = { seat: "plain", provider: "/bin/sh", group: "space", limits: { memoryMax: "2G" } };
-  const result = await olderDaemon("spawn", grouped, [...CURRENT, "seat-groups"], received);
-  expect(result.code).toBe(0);
-  expect(received[0]?.args).toMatchObject(grouped);
+test("a grouped launch waits for support for both placement and work label", async () => {
+  const launch = { seat: "plain", provider: "/bin/sh" };
+  const group = { group: "space" };
+  const limits = { limits: { memoryMax: "2G" } };
+  const missingGroup = refusal("spawn", "the daemon does not advertise seat-groups; the launch was not sent");
+  expect(await olderDaemon("spawn", { ...launch, ...group }, CURRENT)).toEqual(missingGroup);
+  expect(await olderDaemon("spawn", { ...launch, ...limits }, CURRENT)).toEqual(missingGroup);
+  const grouped = { ...launch, ...group, ...limits, work: "fix" };
+  const capable = [...CURRENT, "seat-groups"];
+  expect(await olderDaemon("spawn", grouped, capable)).toEqual(
+    refusal("spawn", "the daemon does not advertise work-label; the launch was not sent"),
+  );
+  const result = await olderDaemon("spawn", grouped, [...capable, "work-label"]);
+  expect(result.code).toBe(EXIT_CODE.ok);
+  expect(result.received[0]?.args).toEqual({ ...grouped, detached: true });
 });
 
 test("a daemon without seat-classification never receives kind, ephemeral, or tags", async () => {
   for (const classification of [{ kind: "worker" }, { ephemeral: true }, { tags: { run: "r-1" } }]) {
-    const received: JsonObject[] = [];
     const result = await olderDaemon(
       "spawn",
       { seat: "plain", provider: "/bin/sh", ...classification },
       CURRENT,
-      received,
     );
     expect(result.code).toBe(EXIT_CODE.refused);
-    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({
+    expect(result.replies[0]).toMatchObject({
       ok: false,
       error: "MALFORMED",
       reason: "the daemon does not advertise seat-classification; the launch was not sent",
     });
-    expect(received).toEqual([]);
+    expect(result.received).toEqual([]);
   }
-  const received: JsonObject[] = [];
   const classified = {
     seat: "plain",
     provider: "/bin/sh",
@@ -198,7 +160,7 @@ test("a daemon without seat-classification never receives kind, ephemeral, or ta
     ephemeral: true,
     tags: { run: "r-1" },
   };
-  const result = await olderDaemon("spawn", classified, [...CURRENT, "seat-classification"], received);
+  const result = await olderDaemon("spawn", classified, [...CURRENT, "seat-classification"]);
   expect(result.code).toBe(0);
-  expect(received[0]?.args).toMatchObject(classified);
+  expect(result.received[0]?.args).toMatchObject(classified);
 });

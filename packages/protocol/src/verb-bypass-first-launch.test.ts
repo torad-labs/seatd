@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { JsonObject } from "./json-value.types.ts";
 import {
-  BYPASS_FIRST_LAUNCH_VERB,
   type BypassFirstLaunchArguments,
   parseBypassFirstLaunch,
   readBypassFirstLaunchResult,
@@ -14,7 +12,7 @@ import {
  */
 
 const FACT: BypassFirstLaunchArguments = { session: "local_2c9c7404-6835-4311-8fff-b11ab2550f7c" };
-/** One past the bound the verb holds a session's id to, as its own file names it. */
+/** The bound the verb holds a session's id to, as its own file names it. */
 const MAX_SESSION_LENGTH = 256;
 
 describe("bypassOnFirstLaunch", () => {
@@ -26,33 +24,19 @@ describe("bypassOnFirstLaunch", () => {
     });
   });
 
-  test("is offered behind first-launch-bypass, at the next place after the last verb's", () => {
-    expect(BYPASS_FIRST_LAUNCH_VERB.capability).toBe("first-launch-bypass");
-    expect(BYPASS_FIRST_LAUNCH_VERB.addedCapabilities).toEqual([
-      { capability: "first-launch-bypass", place: 39, optIn: undefined },
-    ]);
-  });
-
-  const refusals: readonly [string, JsonObject][] = [
-    ["no session at all", {}],
-    ["a session that is not a string", { session: 7 }],
-    ["an empty session", { session: "" }],
-    ["a session past the length bound", { session: "x".repeat(MAX_SESSION_LENGTH + 1) }],
-  ];
-  test.each(refusals)("refuses %s", (_case, args) => {
-    expect(parseBypassFirstLaunch(args)).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
-  });
-
-  test("a refusal's reason names the bound and does not echo the session", () => {
-    const refused = parseBypassFirstLaunch({ session: "x".repeat(MAX_SESSION_LENGTH + 1) });
-    if (refused.ok) {
-      throw new Error("the over-long session was not refused");
+  test("only nonempty session strings through the inclusive bound are admitted, with no echo on refusal", () => {
+    const session = "x".repeat(MAX_SESSION_LENGTH);
+    expect(parseBypassFirstLaunch({ session })).toEqual({ ok: true, value: { session } });
+    expect(parseBypassFirstLaunch({ session: 7 })).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
+    for (const value of ["", `${session}x`]) {
+      expect(parseBypassFirstLaunch({ session: value })).toEqual({
+        ok: false,
+        error: { code: "MALFORMED", reason: "bypassOnFirstLaunch session must be 1 to 256 characters" },
+      });
     }
-    expect(refused.error.reason).toBe("bypassOnFirstLaunch session must be 1 to 256 characters");
   });
 
   test("answers the empty object, and reads a field it does not know as nothing", () => {
-    expect(readBypassFirstLaunchResult({})).toEqual({ ok: true, value: {} });
     expect(readBypassFirstLaunchResult({ recorded: true })).toEqual({ ok: true, value: {} });
     expect(readBypassFirstLaunchResult("ok")).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
   });

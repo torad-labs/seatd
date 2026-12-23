@@ -51,6 +51,7 @@ function createTurnSteerState(): TurnSteerState {
     turnedAway: new Set(),
     turnedAwayGive: new Set(),
     inboxPrompts: new Map(),
+    inboxAtEnd: new Set(),
     activePrompt: undefined,
     unreadPrompts: [],
     parked: [],
@@ -95,7 +96,8 @@ function submitSteer(
     };
   }
   const answer = sendUserPrompt(state, live, entry);
-  const steered: ActivePrompt = { uuid: entry.uuid, answer, previous: state.steer.activePrompt };
+  const previous = state.steer.activePrompt;
+  const steered: ActivePrompt = { uuid: entry.uuid, answer, isAnswered: false, previous };
   state.steer.activePrompt = steered;
   watchFinish(state, steered);
   state.steer.unreadPrompts = [
@@ -263,8 +265,9 @@ function observeInputRead(
 
 function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, uuid: string): void {
   endSteerableTurn(state);
-  const opener: ActivePrompt = { uuid, answer, previous: undefined };
+  const opener: ActivePrompt = { uuid, answer, isAnswered: false, previous: undefined };
   state.steer.activePrompt = opener;
+  state.steer.inboxAtEnd.clear();
   state.steer.isFinishedByAgy = false;
   state.steer.isPlannerCancelled = false;
   state.steer.readAtFinish = new Set();

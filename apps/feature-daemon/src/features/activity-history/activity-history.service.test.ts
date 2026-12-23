@@ -31,11 +31,10 @@ function seatNamed(raw: string): SeatName {
   return seat.value;
 }
 
-/** The history over a few seats, the state each is in, and the seats status was asked to read, in order. */
+/** The history over a few seats, the state each is in, and the public history they expose. */
 interface HistoryWorld {
   readonly clock: ManualClock;
   readonly states: Map<SeatName, ActivityState>;
-  readonly reads: SeatName[];
   readonly history: ActivityHistoryService;
   /** A reading status makes of the seat for any caller, as list or status does. */
   read(seat: SeatName): Promise<void>;
@@ -46,9 +45,7 @@ function worldOf(names: readonly string[]): HistoryWorld {
   const clock = createManualClock(TIMES.start);
   const recorder = createActivityRecorder({ maxEntries: MAX_ENTRIES });
   const states = new Map<SeatName, ActivityState>(names.map((name) => [seatNamed(name), "working"]));
-  const reads: SeatName[] = [];
   const read = (seat: SeatName): Promise<void> => {
-    reads.push(seat);
     recorder.noted(seat, { state: states.get(seat) ?? "unknown", at: clock.now() });
     return Promise.resolve();
   };
@@ -68,7 +65,6 @@ function worldOf(names: readonly string[]): HistoryWorld {
   return {
     clock,
     states,
-    reads,
     history,
     read,
     call: (args: object): Promise<unknown> =>
@@ -114,16 +110,31 @@ describe("activityHistory", () => {
 });
 
 describe("the sweep", () => {
-  test("reads only the seats no reading reached within half its interval", async () => {
+  test("the sweep exposes new activity at the freshness boundary, not for the seat read more recently", async () => {
     const world = worldOf(["alpha", "beta"]);
     await world.history.sweep();
-    expect(world.reads).toEqual([seatNamed("alpha"), seatNamed("beta")]);
     world.clock.advance(TIMES.aSecond);
     await world.read(seatNamed("alpha"));
-    world.clock.advance(TIMES.sweep / 2 - TIMES.aSecond / 2);
-    world.reads.length = 0;
+    world.states.set(seatNamed("alpha"), "idle");
+    world.states.set(seatNamed("beta"), "idle");
+    const boundary = TIMES.sweep / 2;
+    world.clock.advance(boundary - TIMES.aSecond);
     await world.history.sweep();
-    expect(world.reads).toEqual([seatNamed("beta")]);
+    const initial = { state: "working", at: TIMES.start };
+    const changed = { state: "idle", at: TIMES.start + boundary };
+    expect(await world.call({})).toMatchObject({
+      result: {
+        seats: [
+          { seat: "alpha", changes: [initial] },
+          { seat: "beta", changes: [initial, changed] },
+        ],
+      },
+    });
+    world.clock.advance(TIMES.aSecond);
+    await world.history.sweep();
+    expect(await world.call({ seat: "alpha" })).toMatchObject({
+      result: { seats: [{ changes: [initial, { ...changed, at: changed.at + TIMES.aSecond }] }] },
+    });
   });
 
   test("forgets the record of a seat the daemon no longer lists, so one started again begins anew", async () => {

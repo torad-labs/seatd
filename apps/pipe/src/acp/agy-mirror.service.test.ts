@@ -86,7 +86,7 @@ test("mirrors brand-new agy sessions with title and acp-map, and propagates titl
   expect(world.cursorWrites()).toBe(writesAfterRename);
 });
 
-test("re-baselines from Claude tail after Desktop resumes a mirrored session so turns never duplicate or fork", async () => {
+test("a large Desktop turn advances the mirror cursor without duplicating or forking the next CLI turn", async () => {
   const initialAgy = userStepLine("2026-11-22T19:00:00Z", "CLI turn 1");
   const agyLogs = new Map([["shared-h1", initialAgy]]);
   const world = createMirrorWorld({ conversations: [summaryOf("shared-h1", "Shared Chat")], agyLogs });
@@ -100,7 +100,7 @@ test("re-baselines from Claude tail after Desktop resumes a mirrored session so 
     type: "user",
     uuid: "desk-turn-2",
     timestamp: "2026-11-22T19:05:00Z",
-    message: { role: "user", content: "Desktop turn 2" },
+    message: { role: "user", content: "x".repeat(LARGE_LINE_BYTES) },
   });
   world.claudeLogs.set("shared-h1", `${world.claudeLogs.get("shared-h1") ?? ""}${desktopTurn}\n`);
   agyLogs.set("shared-h1", `${initialAgy}${userStepLine("2026-11-22T19:05:00Z", "Desktop turn 2")}`);
@@ -119,6 +119,7 @@ test("re-baselines from Claude tail after Desktop resumes a mirrored session so 
   const userMessages = records.filter((entry) => stringField(entry, "type") === "user");
   expect(userMessages).toHaveLength(EXPECTED_COMBINED_LINES);
   expect(userMessages.at(-1)?.parentUuid).toBe("desk-turn-2");
+  expect(userMessages.at(-1)?.message).toMatchObject({ content: "CLI turn 3" });
   expect(records.length).toBeLessThanOrEqual(EXPECTED_AFTER_DESKTOP_AND_CLI);
 });
 
@@ -141,34 +142,6 @@ test("re-baselines cleanly with a warning when an agy transcript shrinks below t
   const synced = await syncAgySessionsOnce(world.deps);
   expect(synced.appendedLines).toBe(1);
   expect(world.warnings.some((entry) => entry.includes("shrank"))).toBe(true);
-});
-
-test("grows tail read past 64 KiB when Desktop's latest line is huge so the uuid chain and watermark hold", async () => {
-  const initialAgy = userStepLine("2026-11-22T19:00:00Z", "Turn 1");
-  const agyLogs = new Map([["big-tail-1", initialAgy]]);
-  const world = createMirrorWorld({ conversations: [summaryOf("big-tail-1", "Large Line")], agyLogs });
-  await syncAgySessionsOnce(world.deps);
-  const firstUuid = world.cursors.get("big-tail-1")?.lastSyncedUuid;
-  expect(firstUuid).not.toBeNull();
-  const hugeDesktopTurn = JSON.stringify({
-    parentUuid: firstUuid,
-    type: "user",
-    uuid: "desk-huge-2",
-    timestamp: "2026-11-22T19:05:00Z",
-    message: { role: "user", content: "x".repeat(LARGE_LINE_BYTES) },
-  });
-  world.claudeLogs.set("big-tail-1", `${world.claudeLogs.get("big-tail-1") ?? ""}${hugeDesktopTurn}\n`);
-  agyLogs.set(
-    "big-tail-1",
-    `${initialAgy}${userStepLine("2026-11-22T19:05:00Z", "Desktop huge turn")}${userStepLine("2026-11-22T19:10:00Z", "CLI turn 3")}`,
-  );
-  const synced = await syncAgySessionsOnce(world.deps);
-  expect(synced).toEqual({ scanned: 1, mirrored: 1, appendedLines: 1, skippedActive: 0 });
-  const userRecords = parsedLinesOf(world.claudeLogs.get("big-tail-1")).filter(
-    (entry) => stringField(entry, "type") === "user",
-  );
-  expect(userRecords).toHaveLength(EXPECTED_COMBINED_LINES);
-  expect(userRecords.at(-1)?.parentUuid).toBe("desk-huge-2");
 });
 
 test("routes closed or swapped Desktop sessions via persistent reverse acp-map instead of creating duplicate transcripts", async () => {

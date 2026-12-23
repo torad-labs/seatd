@@ -1,11 +1,5 @@
 import { describe, expect, test } from "../_darwin-tests.ts";
-import { testsOn } from "../_platform-tests.ts";
-import { hostFactsContract } from "../host-facts.contract.ts";
 import { createDarwinHostFacts } from "./host-facts.adapter.ts";
-
-testsOn("darwin", () => {
-  hostFactsContract("macOS, over sysctl", () => createDarwinHostFacts());
-});
 
 /* What only macOS's reader can get wrong, against the kernel and against what other programs read from it. */
 

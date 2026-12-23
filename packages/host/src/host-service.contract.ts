@@ -45,42 +45,30 @@ function longestSilence(world: ManagerWorld): number {
 
 function readinessTests(makeWorld: () => ManagerWorld): void {
   // With a watchdog, since launchd's readiness is the watchdog's first arming: a job is up once it is started.
-  test("ready reaches the manager once, however often it is called", () =>
+  test("a managed service reserves the manager's variables and reports readiness only once", () =>
     inWorld(makeWorld, async (world) => {
       const service = world.managed(LIMIT_MS);
       expect(service.isManaged).toBe(true);
+      expect(service.ownVariables).toEqual(expect.arrayContaining([...world.managerVariables()]));
       expect((await service.ready()).ok).toBe(true);
       expect((await service.ready()).ok).toBe(true);
       expect((await service.stopping()).ok).toBe(true);
       await world.pass(LIMIT_MS / BEATS);
       expect(messagesOf(world)).toEqual(["ready", "stopping"]);
     }));
-
-  test("every variable the manager set to run the service is one the service does not hand on", () =>
-    inWorld(makeWorld, (world) => {
-      const service = world.managed(LIMIT_MS);
-      expect(world.managerVariables().filter((name) => !service.ownVariables.includes(name))).toEqual([]);
-      return Promise.resolve();
-    }));
 }
 
 function watchdogTests(makeWorld: () => ManagerWorld): void {
-  test("with a watchdog of N ms the limit is N and the interval below it; with none, both are undefined", () =>
-    inWorld(makeWorld, (world) => {
-      const armed = world.managed(LIMIT_MS);
-      expect(armed.watchdogLimit()).toBe(LIMIT_MS);
-      expect(armed.watchdogInterval()).toBeGreaterThan(0);
-      expect(armed.watchdogInterval()).toBeLessThan(LIMIT_MS);
+  test("beats at the configured interval keep the watchdog alive until they stop", () =>
+    inWorld(makeWorld, async (world) => {
       const unarmed = world.managed();
       expect(unarmed.watchdogLimit()).toBeUndefined();
       expect(unarmed.watchdogInterval()).toBeUndefined();
-      return Promise.resolve();
-    }));
-
-  test("beats at the interval keep the process alive in the manager's eyes, and a stop is a missed limit", () =>
-    inWorld(makeWorld, async (world) => {
       const service = world.managed(LIMIT_MS);
+      expect(service.watchdogLimit()).toBe(LIMIT_MS);
       const interval = service.watchdogInterval() ?? LIMIT_MS;
+      expect(interval).toBeGreaterThan(0);
+      expect(interval).toBeLessThan(LIMIT_MS);
       expect((await service.ready()).ok).toBe(true);
       for (let beat = 0; beat < BEATS; beat += 1) {
         expect((await service.heartbeat()).ok).toBe(true);

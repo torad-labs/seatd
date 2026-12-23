@@ -18,6 +18,7 @@ import type { SeatReader, TranscriptAsk } from "./seat-reader.types.ts";
  */
 
 const FAST_PID = 4001;
+const SLOW_PID = 4002;
 /** How long the clock moves between one look at the readers and the next while the test waits for an event. */
 const STEP_MS = 50;
 const WARNING_MESSAGE = "a seat's files did not answer the seat reader in time; it is not read for a while";
@@ -44,6 +45,10 @@ interface Scene {
   askFast(): Promise<unknown>;
   /** Reads the slow seat's transcript. */
   askSlow(): Promise<unknown>;
+  /** A transcript that can be handed to another reader while the slow seat's file is blocked. */
+  askFastTranscript(): Promise<unknown>;
+  /** A process query for the same seat as the slow transcript. */
+  askSlowProcesses(): Promise<unknown>;
   /** Lets the daemon's side do what is due now: orders go to readers, readers start. */
   settle(): void;
   /** Moves the clock on, a little at a time, until `done`; says how long that took, and fails past `limitMs`. */
@@ -135,6 +140,8 @@ function sceneOf(): Scene {
     reader,
     askFast: () => reader.processes(FAST, { owner: { pid: FAST_PID }, isFresh: false }),
     askSlow: () => reader.transcript(SLOW, SLOW_ASK),
+    askFastTranscript: () => reader.transcript(FAST, { hasAssistant: false }),
+    askSlowProcesses: () => reader.processes(SLOW, { owner: { pid: SLOW_PID }, isFresh: true }),
     settle,
     advanceUntil: (done: () => boolean, limitMs: number): number => advanceUntil(clock, { done, limitMs }),
     readerOn,

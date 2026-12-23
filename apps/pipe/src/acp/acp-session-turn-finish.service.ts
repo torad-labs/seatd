@@ -203,20 +203,6 @@ async function reviveAndResendPrompt(
   return { live: revived, answered, answer };
 }
 
-function forwardInboxSettlement(
-  state: AcpSessionState,
-  target: PromiseWithResolvers<AcpAnswer>,
-  answered: Promise<AcpAnswer>,
-): void {
-  void answered.then(
-    (settled: AcpAnswer): void => target.resolve(settled),
-    (error: unknown): void => {
-      state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
-      target.resolve({ kind: "ended" });
-    },
-  );
-}
-
 async function cleanupAbortedTurn(
   state: AcpSessionState,
   live: LiveSession,
@@ -303,7 +289,6 @@ export {
   canReviveEndedPrompt,
   cleanupAbortedTurn,
   finishPromptTurn,
-  forwardInboxSettlement,
   reviveAndResendPrompt,
   savedPromptContextOf,
   stoppedAnswerOf,

@@ -18,7 +18,6 @@ import {
 } from "./_transcript-adapter-fixtures.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 
-/** The matching turns a transcript holds once the same message has been sent three times. */
 const IDENTICAL_SENDS_WRITTEN = 3;
 
 describe("transcript adapter confirming a claude send", () => {
@@ -89,81 +88,7 @@ describe("transcript adapter confirming words claude took while a turn ran", () 
   });
 });
 
-describe("transcript adapter counting with Fleet normalization", () => {
-  test("countMatches counts distinct user turns with Fleet normalization", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-count";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [userLine("  hello   world  "), assistantLine("hi"), userLine("second message")]);
-      const size = sizeOf(adapter, path);
-      const normalized = adapter.normalize("hello world");
-      expect(normalized).toBe("hello world");
-      expect(adapter.countMatches(path, { fromByte: 0, toByte: size, normalized })).toBe(1);
-      expect(
-        adapter.countMatches(path, {
-          fromByte: 0,
-          toByte: size,
-          normalized: adapter.normalize("second message"),
-        }),
-      ).toBe(1);
-      expect(
-        adapter.countMatches(path, {
-          fromByte: 0,
-          toByte: size,
-          normalized: adapter.normalize("not present"),
-        }),
-      ).toBe(0);
-    });
-  });
-
-  test("countMatches uses containment: stamped text inside longer turn counts", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-contain";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [userLine("sender: hello world extra")]);
-      const size = sizeOf(adapter, path);
-      expect(
-        adapter.countMatches(path, {
-          fromByte: 0,
-          toByte: size,
-          normalized: adapter.normalize("hello world"),
-        }),
-      ).toBe(1);
-    });
-  });
-});
-
-describe("transcript adapter counting text too short to tell turns apart", () => {
-  test("countMatches returns 0 for short normalized text (<4)", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-short";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [userLine("hi")]);
-      const size = sizeOf(adapter, path);
-      expect(
-        adapter.countMatches(path, { fromByte: 0, toByte: size, normalized: adapter.normalize("hi") }),
-      ).toBe(0);
-    });
-  });
-
+describe("transcript adapter counting normalized text", () => {
   test("claude and codex adapters share Fleet normalization and distinct-turn semantics", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared";
@@ -171,7 +96,6 @@ describe("transcript adapter counting text too short to tell turns apart", () =>
       const codexId = "019a0000-0000-7000-8000-000000000007";
       const codexRollout = codexRolloutPath(homeDir, { day: "2026/10/16", sessionId: codexId });
       const stamped = "deployer: please restart";
-      const normalized = normalizeTranscriptText(stamped);
       const adapter = adapterFor(homeDir, (seat: SeatName) => {
         if (seat === seatNamed("c1")) {
           return { provider: "claude", workDir, harnessSessionId: claudeId };
@@ -180,9 +104,15 @@ describe("transcript adapter counting text too short to tell turns apart", () =>
           return { provider: "codex", workDir, harnessSessionId: codexId };
         }
       });
+      const normalized = adapter.normalize("  deployer:  please\nrestart  ");
+      expect(normalized).toBe(stamped);
       const claudePath = locatedPath(adapter, "c1");
-      // Write same stamped message to both, with extra whitespace variations
-      writeTranscript(claudePath, [userLine("deployer:   please   restart")]);
+      writeTranscript(claudePath, [
+        userLine("sender: deployer:   please   restart now"),
+        userLine("deployer: please wait"),
+        assistantLine(stamped),
+        userLine("hi there"),
+      ]);
       writeTranscript(codexRollout, [
         codexSessionMeta({ cwd: workDir }),
         codexUserLine("deployer:\nplease\trestart"),
@@ -191,47 +121,28 @@ describe("transcript adapter counting text too short to tell turns apart", () =>
       expect(codexPath).toBe(codexRollout);
       const claudeSize = sizeOf(adapter, claudePath);
       const codexSize = sizeOf(adapter, codexPath);
-      expect(adapter.countMatches(claudePath, { fromByte: 0, toByte: claudeSize, normalized })).toBe(1);
+      const countClaude = (text: string, fromByte = 0): number =>
+        adapter.countMatches(claudePath, {
+          fromByte,
+          toByte: sizeOf(adapter, claudePath),
+          normalized: adapter.normalize(text),
+        });
+      expect(countClaude(stamped)).toBe(1);
+      expect(countClaude("hi")).toBe(0);
+      expect(countClaude("hi there")).toBe(1);
+      expect(countClaude("not present")).toBe(0);
       expect(adapter.countMatches(codexPath, { fromByte: 0, toByte: codexSize, normalized })).toBe(1);
-    });
-  });
-});
 
-describe("transcript adapter counting from a baseline", () => {
-  test("countMatches counts each identical repeat as its own turn, and from a baseline only the turns after it", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-baseline";
-      const stamped = "host: ping";
-      const normalized = normalizeTranscriptText(stamped);
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [userLine(stamped), assistantLine("pong")]);
-      const baseline = sizeOf(adapter, path);
-      const prior = adapter.countMatches(path, { fromByte: 0, toByte: baseline, normalized });
-      expect(prior).toBe(1);
-
-      // Append another ping
-      appendLine(path, userLine(stamped));
-      const now = sizeOf(adapter, path);
-      // Only new turn after baseline should be counted as new: total - prior
-      const total = adapter.countMatches(path, { fromByte: 0, toByte: now, normalized });
-      const afterBaseline = adapter.countMatches(path, { fromByte: baseline, toByte: now, normalized });
-      expect(total).toBe(2);
-      expect(afterBaseline).toBe(1);
-
-      // A third identical message needs a turn of its own too: the count past either baseline keeps growing.
-      appendLine(path, userLine(stamped));
-      const afterThird = sizeOf(adapter, path);
-      expect(adapter.countMatches(path, { fromByte: 0, toByte: afterThird, normalized })).toBe(
-        IDENTICAL_SENDS_WRITTEN,
-      );
-      expect(adapter.countMatches(path, { fromByte: baseline, toByte: afterThird, normalized })).toBe(2);
-      expect(adapter.countMatches(path, { fromByte: now, toByte: afterThird, normalized })).toBe(1);
+      // Without UUIDs even identical repeats count, but the original baseline never counts as a new send.
+      appendLine(claudePath, userLine(stamped));
+      expect(countClaude(stamped)).toBe(2);
+      expect(countClaude(stamped, claudeSize)).toBe(1);
+      const secondBaseline = sizeOf(adapter, claudePath);
+      appendLine(claudePath, userLine(stamped));
+      expect(countClaude(stamped)).toBe(IDENTICAL_SENDS_WRITTEN);
+      expect(countClaude(stamped, claudeSize)).toBe(2);
+      expect(countClaude(stamped, secondBaseline)).toBe(1);
+      expect(adapter.countMatches(claudePath, { fromByte: 0, toByte: claudeSize, normalized })).toBe(1);
     });
   });
 });
