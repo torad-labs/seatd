@@ -45,7 +45,7 @@ describe("wait command parsing", () => {
     ).toMatchObject({
       kind: "usage",
       command: "wait",
-      reason: "--until states must be drawn from idle, waiting, working, dead (or exited)",
+      reason: "--until states must be drawn from idle, waiting, working, dead (or exited), silent",
     });
   });
 

@@ -83,7 +83,7 @@ describe("pipeControl arguments", () => {
     }
     expect(parsePipeControl({ seat: "eli", action: { kind: "unknown" } })).toMatchObject({
       ok: false,
-      error: { reason: "pipeControl action.kind must be setModel or answerQuestion" },
+      error: { reason: "pipeControl action.kind must be setModel, setEffort or answerQuestion" },
     });
   });
 });

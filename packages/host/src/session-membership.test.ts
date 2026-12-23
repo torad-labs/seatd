@@ -56,7 +56,9 @@ describe("session containment's evidence, in order", () => {
     table.put({ pid: ALSO_ON_TERMINAL, terminal: TERMINAL });
     const membership = createSessionMembership({ facts: table.facts });
     expect(membership.membership(KEY, ON_TERMINAL)).toBe("inside");
+    // An inherited terminal is no longer evidence once the child is not its session leader.
     table.put({ pid: STARTER, terminal: TERMINAL });
+    table.put({ pid: LEADER, parent: STARTER, terminal: TERMINAL, isSessionLeader: false, scope: SCOPE });
     const answers = [membership.membership(KEY, ON_TERMINAL), membership.membership(KEY, ALSO_ON_TERMINAL)];
     expect(answers).toEqual(["unknown", "outside"]);
   });

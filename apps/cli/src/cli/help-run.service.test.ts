@@ -54,7 +54,7 @@ test("all top-level help spellings print the same summary on stdout and exit 0",
   expect(summary.code).toBe(0);
   expect(summary.err).toEqual([]);
   expect(summary.out).toContain("First seat");
-  expect(summary.out).toContain("Run 'seatd help <command>' for flags and examples.");
+  expect(summary.out.join("\n")).toContain("Run 'seatd help <command>' for flags and examples.");
   expect(await run("--help")).toEqual(summary);
   expect(await run("-h")).toEqual(summary);
   expect(await run("help")).toEqual(summary);
