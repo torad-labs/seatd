@@ -10,6 +10,7 @@ import { nativeDesktop } from "../translators-v2/native-desktop.service.ts";
 import type { TranslatorSession } from "../translators-v2/pipe-translator.port.ts";
 import { openTranslator } from "../translators-v2/pipe-translator.service.ts";
 import { Strand } from "./pipe-driver-strand.service.ts";
+import { nativeOutput } from "./pipe-native-output.service.ts";
 import { NativeReceipts } from "./pipe-native-receipts.service.ts";
 import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
 
@@ -214,19 +215,22 @@ class NativeSession {
     return output.rawBytes?.[0];
   }
 
-  async *translate(output: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  async chunk(bytes: Uint8Array): Promise<Uint8Array> {
+    // Interpretation failures leave a gap, never lost stdout.
+    const translated = await this.strand
+      .run(() => this.output(bytes))
+      .catch((error: unknown) => {
+        this.gap(error);
+        return bytes;
+      });
+    return translated ?? bytes;
+  }
+
+  async finish(isComplete: boolean): Promise<void> {
     try {
-      for await (const bytes of output) {
-        // If interpretation fails, preserve this chunk and leave a gap; the program must never lose its stdout.
-        const translated = await this.strand
-          .run(() => this.output(bytes))
-          .catch((error: unknown) => {
-            this.gap(error);
-            return bytes;
-          });
-        yield translated ?? bytes;
+      if (isComplete) {
+        await this.strand.run(() => this.output());
       }
-      await this.strand.run(() => this.output());
     } finally {
       await this.wire.adapter.driver.close();
       await (await this.translation).close();
@@ -266,7 +270,7 @@ function nativeSession(
           write: (bytes: Uint8Array) => session.forward(() => input.write(bytes), bytes),
           end: () => session.forward(() => input.end()),
         },
-        output: session.translate(output),
+        output: nativeOutput(output, session),
       };
     },
     programFacts: {

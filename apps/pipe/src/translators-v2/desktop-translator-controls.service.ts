@@ -66,7 +66,7 @@ function handleInterrupt(host: DesktopHost, requestId: string): TranslatorOutput
       // The session may still have a held prompt, a silent wake, or a message not yet sent.
       return {
         frames: [controlOkFrame(requestId)],
-        actions: [host.makeAction(requestId, "interrupt_session", { payload: {} })],
+        actions: [host.makeAction(host.nextActionId("interrupt"), "interrupt_session", { payload: {} })],
       };
     }
     // The messages on their way to the program are what the person stopped, though no turn has them yet.
@@ -76,7 +76,7 @@ function handleInterrupt(host: DesktopHost, requestId: string): TranslatorOutput
   host.activeTurn.isInterrupted = true;
   return {
     frames: [controlOkFrame(requestId)],
-    actions: [interruptAction(host, requestId, host.activeTurn.turn)],
+    actions: [interruptAction(host, host.nextActionId("interrupt"), host.activeTurn.turn)],
   };
 }
 
@@ -113,8 +113,9 @@ function handleStopTask(host: DesktopHost, requestId: string, taskId: unknown): 
     if (host.hasAction("stop_carried_task")) {
       // The session also owns the diagnostic for a malformed Stop. Never make up a row id.
       const payload = { ...(isName(taskId) && { task: taskId }) };
-      host.pendingControls.set(requestId, { requestId, subtype: "stop_task" });
-      return { frames: [], actions: [host.makeAction(requestId, "stop_carried_task", { payload })] };
+      const id = host.nextActionId("stop");
+      host.pendingControls.set(id, { requestId, subtype: "stop_task" });
+      return { frames: [], actions: [host.makeAction(id, "stop_carried_task", { payload })] };
     }
     let reply = stopReplyOf(requestId, { owner: "none", outcome: "malformed" }, "");
     if (isName(taskId)) {
@@ -129,11 +130,12 @@ function handleStopTask(host: DesktopHost, requestId: string, taskId: unknown): 
   if (task === undefined || task.stop === undefined || !host.hasAction("stop_task")) {
     return { frames: [controlErrorFrame(requestId, "task cannot be stopped")], actions: [] };
   }
-  host.pendingControls.set(requestId, { requestId, subtype: "stop_task" });
+  const id = host.nextActionId("stop");
+  host.pendingControls.set(id, { requestId, subtype: "stop_task" });
   return {
     frames: [],
     actions: [
-      host.makeAction(requestId, "stop_task", {
+      host.makeAction(id, "stop_task", {
         payload: { task: task.target ?? taskId, capability: task.stop },
         target: { kind: "task", id: task.target ?? taskId },
       }),

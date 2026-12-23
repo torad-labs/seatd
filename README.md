@@ -201,7 +201,8 @@ continues the current conversation without repeating the rewind. Desktop receive
 together with any child seats launched from it.
 Each launch uses one child stream. [Adapters and translators](docs/pipe-adapters-v2.md) preserve native
 Desktop messages byte for byte and translate AGY’s session records into Desktop replies. A model change
-transfers control only when the replacement is accepted.
+transfers control only when the replacement is accepted. If AGY shuts down without confirming it read an
+inbox message, the message stays unconfirmed rather than being sent again.
 [Pipe Stream v2](docs/pipe-stream-v2.md) journals stdout, stderr, observed process events and action receipts
 for replay after exit. Keep the state directory private: it holds raw program data and a control token.
 Use `seatd-pipe --sources-v2` to discover recordings and `--stream-v2 NEW_DIR` to select a directory.

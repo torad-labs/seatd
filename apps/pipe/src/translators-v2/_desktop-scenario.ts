@@ -1,4 +1,5 @@
-import { results } from "../acp/_acp-interaction-scene.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
+import { barrier, CANCELLED, results, say } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { linesOf } from "./_desktop-comparison.ts";
@@ -26,4 +27,21 @@ async function started(route: DesktopRoute, text: string): Promise<void> {
   await route.settled();
 }
 
-export { ended, FIRST, MODEL, message, SECOND, started };
+async function stopRunningTurn(route: DesktopRoute, id: string): Promise<void> {
+  const [agy] = route.scene.agys;
+  say(agy, "Working");
+  await barrier(agy);
+  await route.settled();
+  const before = agy?.calls.length;
+  await route.say(controlLine(id, { subtype: "interrupt" }));
+  await waitUntil(
+    () => agy?.calls.slice(before).some((call) => call.method === "session/cancel") === true,
+    "this turn's stop reached agy",
+  );
+  const previous = results(route.scene).length;
+  route.scene.prompts.at(-1)?.resolve(CANCELLED);
+  await waitUntil(() => results(route.scene).length > previous, "this turn ended");
+  await route.settled();
+}
+
+export { ended, FIRST, MODEL, message, SECOND, started, stopRunningTurn };

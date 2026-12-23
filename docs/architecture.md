@@ -45,7 +45,9 @@ flowchart LR
   physical reads and completed writes. If the journal is unavailable, an ordinary program still runs
   through the same stream. A managed program needs its journal.
   For Desktop, the launcher binds the [adapter and translator](pipe-adapters-v2.md) to each new child,
-  including a replacement. It can re-register a live child after daemon restart.
+  including a replacement. If a descendant holds the old stdout open beyond the drain grace,
+  the relay cancels that capture's reader and reports incomplete output before publishing the exit.
+  It can re-register a live child after daemon restart.
   A caller may rename the seat while it runs (capability `pipe-seat-rename`). The wrapper still registers and
   reports under the launch name, which stays the seat's key: a re-registration of a process the daemon still holds,
   under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks a new pid in the
@@ -126,6 +128,8 @@ an agent notification is never a Desktop control request. Model and effort readb
 applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
+A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
+not proof of a read. An unread inbox opener or steer stays unconfirmed and is not replayed.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so
@@ -233,8 +237,9 @@ of running that message under the previous mode. A later accepted mode admits ne
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
-after it. A turn lasts from the moment `agy` is given its message until Desktop has its result, and
-covers a turn `agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
+after it. Each Stop gets its own action ID even when Desktop reuses a request ID. A turn lasts
+from the moment `agy` is given its message until Desktop has its result, and covers a turn
+`agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
 is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
 was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
 for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A

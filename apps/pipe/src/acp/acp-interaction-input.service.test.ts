@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parsedRecord } from "./_acp-fake.ts";
 import {
   barrier,
   closeScene,
@@ -6,6 +7,7 @@ import {
   END_TURN,
   endedTurns,
   factLines,
+  type InteractionScene,
   interactionScene,
   readStep,
   results,
@@ -29,28 +31,61 @@ const S = "5eed0000-0000-4000-8000-0000000000c3";
 const RESENT = 3;
 
 /** agy 1.6.1 on SIGTERM: a bare end_turn, a cancelled thought in the transcript and then EOF. */
-test("a shutdown end_turn is not a read: only the unread steer runs on the replacement", async () => {
-  const scene = await interactionScene({ agyCount: 2 });
-  const [first, second] = scene.agys;
-  try {
-    send(scene, A);
-    await waitUntil(() => scene.prompts.length === 1, "A given");
+async function shutdownDuringTurn(
+  scene: InteractionScene,
+  unread: "typed" | "inbox" | "opener",
+): Promise<void> {
+  const [first] = scene.agys;
+  send(scene, A, { seatdInbox: unread === "opener" });
+  await waitUntil(() => scene.prompts.length === 1, "A given");
+  if (unread !== "opener") {
     scene.wakeup.emit(readStep(scene, 1));
     think(first, "Still working");
     await barrier(first);
-    send(scene, S);
+    send(scene, S, { seatdInbox: unread === "inbox" });
     await waitUntil(() => scene.prompts.length === 2, "S given");
-    const release = scene.wakeup.holdLooks();
-    const before = scene.looks();
-    scene.prompts[1]?.resolve(END_TURN);
-    await waitUntil(() => scene.looks() > before, "settling the native answer");
-    const line = JSON.stringify({ type: "PLANNER_RESPONSE", status: "CANCELED", thinking: "Still working" });
-    for (const step of parseWakeupStepsFromChunk(line)) {
-      scene.wakeup.write(step);
+  }
+  const release = scene.wakeup.holdLooks();
+  const before = scene.looks();
+  scene.prompts.at(-1)?.resolve(END_TURN);
+  await waitUntil(() => scene.looks() > before, "settling the native answer");
+  const line = JSON.stringify({ type: "PLANNER_RESPONSE", status: "CANCELED", thinking: "Still working" });
+  for (const step of parseWakeupStepsFromChunk(line)) {
+    scene.wakeup.write(step);
+  }
+  first?.closeIncoming();
+  release();
+  await waitUntil(() => results(scene).length > 0, "A's result");
+}
+
+for (const { unread, uuid, given } of [
+  { unread: "inbox", uuid: S, given: 2 },
+  { unread: "opener", uuid: A, given: 1 },
+] as const) {
+  test(`a shutdown end_turn leaves an unread ${unread} unconfirmed, without replaying it`, async () => {
+    const scene = await interactionScene({ agyCount: 2 });
+    try {
+      await shutdownDuringTurn(scene, unread);
+    } finally {
+      await closeScene(scene);
     }
-    first?.closeIncoming();
-    release();
-    await waitUntil(() => results(scene).length > 0, "A's result");
+    const removals = scene.harness.transcriptLines
+      .map((line) => parsedRecord(line))
+      .filter(
+        (row) => row?.type === "queue-operation" && row.operation === "remove" && row.commandUuid === uuid,
+      );
+    expect(removals.map((row) => row?.reason)).toEqual(["inbox_unconfirmed"]);
+    expect(endedTurns(scene)).toMatchObject([{ outcome: "lost", contributors: [] }]);
+    expect(factLines(scene).filter((line) => line.includes(uuid) && line.includes("absorbed"))).toEqual([]);
+    expect(scene.prompts).toHaveLength(given);
+  });
+}
+
+test("a shutdown end_turn is not a read: only the unread steer runs on the replacement", async () => {
+  const scene = await interactionScene({ agyCount: 2 });
+  const [, second] = scene.agys;
+  try {
+    await shutdownDuringTurn(scene, "typed");
     expect(endedTurns(scene)[0]).toMatchObject({ outcome: "lost", contributors: [] });
     await waitUntil(() => scene.prompts.length === RESENT, "S given again");
     scene.wakeup.emit(readStep(scene, RESENT));

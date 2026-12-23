@@ -138,7 +138,20 @@ test("desktopTranslator tracks multi-producer tasks and stop_task capabilities",
       ],
     ]),
   );
-  expect(requireAction((await session.onClient(stopReq)).actions).name).toBe("stop_task");
+  const first = requireAction((await session.onClient(stopReq)).actions);
+  const retry = requireAction((await session.onClient(stopReq)).actions);
+  expect(first.name).toBe("stop_task");
+  const applied = (id: string): ReturnType<TranslatorSession["onStream"]> =>
+    session.onStream({
+      kind: "outcome",
+      child: 1,
+      seq: SEQ_THREE,
+      at: STEP_MS,
+      receipt: { sender: "desktop", id, generation: 1, seq: 1, outcome: "applied" },
+    });
+  expect(fieldOfFirst((await applied(retry.id)).frames, "response", "request_id")).toBe("st-1");
+  expect((await applied(retry.id)).frames).toEqual([]);
+  expect(fieldOfFirst((await applied(first.id)).frames, "response", "request_id")).toBe("st-1");
   await session.close();
 });
 

@@ -3,7 +3,6 @@ import { controlLine, updateEnvelope } from "../acp/_acp-fake.ts";
 import {
   askPermission,
   barrier,
-  CANCELLED,
   callTool,
   END_TURN,
   readStep,
@@ -16,7 +15,7 @@ import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { compared, framesApart, linesOf } from "./_desktop-comparison.ts";
 import type { DesktopRoute } from "./_desktop-routes.ts";
-import { ended, MODEL, message, SECOND, started } from "./_desktop-scenario.ts";
+import { ended, FIRST, MODEL, message, SECOND, started, stopRunningTurn } from "./_desktop-scenario.ts";
 
 /*
  * What Desktop is shown by the `desktop` translator beside what the bridge shows it, for the same `agy` doing the same
@@ -77,17 +76,13 @@ test("a call Desktop approves as it was shown", async () => {
   expect(gaps).toEqual([]);
 });
 
-test("a turn Desktop stops", async () => {
+test("Desktop can stop consecutive turns with the same request id", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
-    const [agy] = route.scene.agys;
-    await started(route, "Go");
-    say(agy, "Working");
-    await barrier(agy);
-    await route.settled();
-    await route.say(controlLine("stop-1", { subtype: "interrupt" }));
-    await waitUntil(() => agy?.calls.some((call) => call.method === "session/cancel") === true, "the stop");
-    route.scene.prompts[0]?.resolve(CANCELLED);
-    await ended(route);
+    for (const [index, uuid] of [FIRST, SECOND].entries()) {
+      await route.say(message(uuid, "Go"));
+      await waitUntil(() => route.scene.prompts.length > index, "agy has this message");
+      await stopRunningTurn(route, "stop-1");
+    }
   });
   expect(told.translator).toEqual(told.bridge);
   expect(fields).toEqual([]);

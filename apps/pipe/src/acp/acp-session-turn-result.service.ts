@@ -116,8 +116,10 @@ async function settledAnswer(
     !isNativeEndTurn(answer) ||
     answer.result.usage !== undefined ||
     !steer.isFinishedByAgy ||
-    !steer.isAgyWatched ||
-    !steer.unshown.some(isPersonsMessage)
+    !(
+      (steer.isAgyWatched && steer.unshown.some(isPersonsMessage)) ||
+      Array.from(steer.readAtFinish).some((uuid) => steer.inboxPrompts.has(uuid))
+    )
   ) {
     return answer;
   }
@@ -187,10 +189,20 @@ function settleInboxHandoffs(state: AcpSessionState, live: LiveSession, answer: 
 async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
-  options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
+  options: {
+    readonly answer: AcpAnswer;
+    readonly original: Promise<AcpAnswer>;
+    readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
+    readonly uuid: string;
+    readonly durationMs: number;
+  },
 ): Promise<boolean> {
   const { durationMs } = options;
   const answer = await settledAnswer(state, { live, answer: options.answer });
+  // The opener and every handoff must use the same verdict, after checking for shutdown.
+  if (options.inboxAnswered !== undefined) {
+    forwardInboxSettlement(state, options.inboxAnswered, options.original, answer);
+  }
   confirmReadAtFinish(state, live);
   settleInboxHandoffs(state, live, answer);
   // What was given in the turn is shown, or run next, before the result says the turn ended. A message given again
@@ -270,4 +282,4 @@ async function reportUnavailableTurn(
   }
 }
 
-export { endPromptTurn, forwardInboxSettlement, reportUnavailableTurn };
+export { endPromptTurn, reportUnavailableTurn };

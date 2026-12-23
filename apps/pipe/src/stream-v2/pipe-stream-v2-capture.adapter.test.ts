@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { PIPE_EVENT_CHUNK_BYTES, type PipeEventBody } from "@seatd/protocol/pipe-events";
 import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
 import { ChildCapture } from "../pipe/pipe-child-capture.adapter.ts";
+import { createDrainTrigger, readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { createMemoryPipeJournal } from "./pipe-journal.memory.ts";
 import { pipeEventsOf } from "./pipe-legacy-events.service.ts";
+import { nativeSession } from "./pipe-native-session.service.ts";
 import { recordStreamChild } from "./pipe-stream-v2-capture.adapter.ts";
 
 const CHILD_PID = 4100;
@@ -92,6 +94,48 @@ test("one large child read cannot fill the journal ahead of a stalled relay", as
   expect(events.filter((event) => event.kind === "data")).toHaveLength(
     Math.ceil(bytes.byteLength / PIPE_EVENT_CHUNK_BYTES),
   );
+});
+
+test("a silent descendant cannot hold the old capture open beyond the native relay's drain", async () => {
+  const events: PipeEventBody[] = [];
+  const observe = pipeEventsOf((event) => events.push(event));
+  const stdout = new ReadableStream<Uint8Array>();
+  const stderr = new ReadableStream<Uint8Array>({
+    start: (controller: ReadableStreamDefaultController<Uint8Array>): void => controller.close(),
+  });
+  const capture = new ChildCapture(
+    { pending: new Set(), timer: SYSTEM_TIMER },
+    { pid: CHILD_PID, stdout, stderr, exitCode: null, signalCode: null },
+    true,
+    [observe(1, CHILD_PID)],
+  );
+  const exit = { code: 0, signal: undefined };
+  const launch = nativeSession(() => ({
+    pid: CHILD_PID,
+    input: { write: (): void => undefined, end: (): void => undefined },
+    output: capture.output("stdout"),
+    exited: Promise.resolve(exit),
+    signal: (): void => undefined,
+  }));
+  const { output } = launch.start([], { cwd: "/", env: {} });
+  if (output === undefined) {
+    throw new Error("missing native stdout");
+  }
+  try {
+    const drain = createDrainTrigger();
+    const reading = readStreamWithDrain(output, { drain, onChunk: () => Promise.resolve() });
+    await Array.fromAsync(capture.output("stderr"));
+    capture.died(exit);
+    drain.trigger(0);
+    await reading;
+    expect(events).toEqual([
+      { kind: "started", child: 1, pid: CHILD_PID },
+      { kind: "incomplete", child: 1, stream: "stdout" },
+      { kind: "exited", child: 1, code: 0, signal: null },
+    ]);
+  } finally {
+    await capture.finish();
+  }
 });
 
 test("abandoning a partially forwarded burst cannot revive its remaining bytes", async () => {

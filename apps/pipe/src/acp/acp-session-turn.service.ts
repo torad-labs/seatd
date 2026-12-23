@@ -36,7 +36,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
-import { forwardInboxSettlement, reportUnavailableTurn } from "./acp-session-turn-result.service.ts";
+import { reportUnavailableTurn } from "./acp-session-turn-result.service.ts";
 import { isReadWatchable, joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
@@ -190,19 +190,17 @@ async function executePromptTurn(
       }
     }
     answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
-    if (inboxAnswered !== undefined) {
-      forwardInboxSettlement(state, inboxAnswered, answered, answer);
-      inboxAnswered = undefined;
-    }
     if (!state.isClosed) {
       hasFinishedTurn = true;
       await finishPromptTurn(state, currentLive, {
         answer,
         original: answered,
+        inboxAnswered,
         uuid: entry.uuid,
         handoff: saved.handoff,
         startedAt,
       });
+      inboxAnswered = undefined;
     }
   } finally {
     inboxAnswered?.resolve({ kind: "ended" });

@@ -53,6 +53,7 @@ async function finishPromptTurn(
   finished: {
     readonly answer: AcpAnswer;
     readonly original: Promise<AcpAnswer>;
+    readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
     readonly uuid: string;
     readonly handoff: AcpSessionState["pendingHandoff"];
     readonly startedAt: number;
@@ -75,7 +76,7 @@ async function finishPromptTurn(
     dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    const isAnswered = await endPromptTurn(state, live, { answer, uuid, durationMs });
+    const isAnswered = await endPromptTurn(state, live, { ...finished, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {

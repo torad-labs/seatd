@@ -41,8 +41,8 @@ that joined the turn) only on evidence, which the fact names:
   request sent can be answered first. While another request in the turn is still running, that answer is a
   handoff, not proof of a read. Stop gives unread typed messages back together, in send order. An inbox
   message with no matching read or confirmed finish remains unconfirmed, not delivered twice. A cancelled
-  planner step and a closing connection can also contradict a bare `end_turn`: an unread steer then runs on
-  the replacement;
+  planner step and a closing connection can also contradict a bare `end_turn`. An unread typed steer then
+  runs on the replacement; an unread inbox message stays unconfirmed whether it opened or joined the turn;
 - `transcript`: for a reply, `agy`'s transcript recorded the same text as its final step.
 
 The adapter reports a turn with a named opener as `incomplete` if the agent reports success but never
