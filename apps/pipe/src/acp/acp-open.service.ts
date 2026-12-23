@@ -6,7 +6,7 @@ import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
-import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
+import { openHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
 import { openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.service.ts";
 import { drawerOf, emitSystemInit } from "./acp-open-init.service.ts";
 import { configureAndSettle, watchesAtOpen } from "./acp-open-settle.service.ts";
@@ -82,11 +82,9 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   drawer.setParentUuid(lastUuid);
   await identifyOpenedSession(deps, options, { sessionId, existingTranscript });
   const watched = watchesAtOpen(deps, options);
-  if (sessionOptions.shouldSkipSystemInit !== true) {
-    const watches = { watches: watched.mcpWatches, ownWatch: watched.ownMcpWatch };
-    const session = { sessionId, acpSessionId: options.acpSessionId, model: nextModel };
-    await emitSystemInit(deps, { ...session, sessionOptions, ...watches });
-  }
+  const session = { sessionId, acpSessionId: options.acpSessionId, model: nextModel };
+  await emitSystemInit(deps, { ...session, ...watched, sessionOptions });
+  const { pendingHandoff, unansweredPeers } = openHandoffOf(existingTranscript, options);
   return {
     live: {
       connection: options.connection,
@@ -101,9 +99,10 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
       ...watched,
       brief: { sent: settled.sentBrief },
       noticeChars: settled.noticeChars,
+      unansweredPeers: new Set(unansweredPeers),
     },
     currentModel: nextModel,
-    pendingHandoff: pendingHandoffOf(existingTranscript, options),
+    pendingHandoff,
     // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
     sessionMapEntry: {
       agySessionId: options.acpSessionId,

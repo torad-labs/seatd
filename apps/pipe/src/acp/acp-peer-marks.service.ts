@@ -67,7 +67,7 @@ function markPeerRead(state: AcpSessionState, uuid: string): void {
 
 /**
  * A read belongs to the native conversation that received the message, not to a future replacement. One marked
- * `answered` belongs to every conversation: the turn that was handed the message has ended with its reply.
+ * `answered` belongs to every conversation: a turn of the one that read the message has ended with its reply.
  */
 function persistPeerRead(
   state: AcpSessionState,
@@ -135,8 +135,8 @@ function carriedPeersOf(
 
 /**
  * Confirms the carried messages by the answer the turn really ended with (`settledAnswer`), as a killed `agy` answers
- * at first like one that finished. A turn that ended with its reply has answered what it was handed, which is what
- * stops a later conversation from being handed the same messages as unanswered.
+ * at first like one that finished. A turn that ended with its reply has answered every message its conversation had
+ * read by then, which is what stops a later conversation from being handed the same messages as unanswered.
  */
 async function settlePeerHandoff(
   state: AcpSessionState,
@@ -144,12 +144,22 @@ async function settlePeerHandoff(
   turn: { readonly carried: CarriedPeers; readonly answer: AcpAnswer },
 ): Promise<void> {
   const { peerUuids, uuid: opener, hasRead, hasFinished } = turn.carried;
-  const isAnswered = hasReplied(turn.answer);
   // A killed `agy`'s finish proves no read. Its transcript does, and may show it only after that answer.
-  const isReadByFinish = hasFinished && (isAnswered || !isAwaitingRead(state.steer.reads, opener));
+  const isReadByFinish =
+    hasFinished && (turn.answer.kind !== "ended" || !isAwaitingRead(state.steer.reads, opener));
+  let settled: readonly string[] = [];
   if (hasRead || isReadByFinish) {
-    await Promise.all(peerUuids.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
+    settled = peerUuids;
   }
+  for (const uuid of settled) {
+    live.unansweredPeers.add(uuid);
+  }
+  const isAnswered = hasReplied(turn.answer);
+  if (isAnswered) {
+    settled = [...live.unansweredPeers];
+    live.unansweredPeers.clear();
+  }
+  await Promise.all(settled.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
 }
 
 export type { CarriedPeers };

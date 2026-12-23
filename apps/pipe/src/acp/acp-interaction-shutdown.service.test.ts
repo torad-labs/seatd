@@ -6,6 +6,7 @@ import {
   END_TURN,
   endedTurns,
   factLines,
+  frames,
   type InteractionScene,
   interactionScene,
   readStep,
@@ -204,6 +205,30 @@ test("a bare end_turn stands when agy cancelled a step and is still there", asyn
     await closeScene(scene);
   }
   expect(endedTurns(scene)).toMatchObject([{ opener: A, outcome: "succeeded" }]);
+});
+
+test("a session that closes before a bare end_turn is settled loses the turn and shows no unread message", async () => {
+  const shutdown = Promise.withResolvers<void>();
+  const scene = await interactionScene({
+    protocol: (deps: AcpSessionDeps, lines: AsyncIterable<string>): Promise<void> =>
+      runAcpSession(deps, lines, { shutdown: shutdown.promise }),
+  });
+  send(scene, A);
+  await waitUntil(() => scene.prompts.length === 1, "A given");
+  scene.wakeup.emit(readStep(scene, 1));
+  send(scene, S);
+  await waitUntil(() => scene.prompts.length === 2, "S given");
+  const release = scene.wakeup.holdLooks();
+  const before = scene.looks();
+  scene.prompts[1]?.resolve(END_TURN);
+  await waitUntil(() => scene.looks() > before, "the turn's last look");
+  shutdown.resolve();
+  await scene.running;
+  release();
+  await waitUntil(() => results(scene).length > 0, "A's result");
+  expect(results(scene)).toEqual([expect.stringContaining(`${A} true `)]);
+  expect(endedTurns(scene)).toMatchObject([{ opener: A, outcome: "lost" }]);
+  expect(frames(scene).filter((line) => line.type === "user" && line.uuid === S)).toEqual([]);
 });
 
 test("EOF just after a cancelled planner and a bare finish cannot confirm an unread steer", async () => {

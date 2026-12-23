@@ -37,6 +37,8 @@ interface LiveSession {
   readonly brief: { sent: string | undefined };
   /** The length of the notice that opened this process's first turn; none when no notice was sent. */
   readonly noticeChars: number | undefined;
+  /** The peer messages the conversation has read and not answered: its next reply answers them (`settlePeerHandoff`). */
+  readonly unansweredPeers: Set<string>;
 }
 
 /** What `agy` said when it would not run at a level, and the level it refused. */

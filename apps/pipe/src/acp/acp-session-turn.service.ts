@@ -168,6 +168,7 @@ async function executePromptTurn(
       return;
     }
     let { answered } = sent;
+    let { handoff } = saved;
     hasStartedTurn = true;
     let answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
     // A joined retry can be given again only if the dying agent's final records still leave it unread.
@@ -185,7 +186,7 @@ async function executePromptTurn(
           beginPromptTurn(state, revived, prompt),
       });
       if (retried !== undefined) {
-        ({ live: currentLive, answered, answer } = retried);
+        ({ live: currentLive, answered, handoff, answer } = retried);
       }
     }
     answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
@@ -195,7 +196,7 @@ async function executePromptTurn(
         answer,
         original: answered,
         uuid: entry.uuid,
-        handoff: saved.handoff,
+        handoff,
         startedAt,
       });
     }

@@ -18,7 +18,7 @@ import {
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import { pendingHandoffOf } from "./acp-open-handoff.policy.ts";
+import { openHandoffOf } from "./acp-open-handoff.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 const A = "5eed0000-0000-4000-8000-000000000001";
@@ -169,8 +169,10 @@ test("the standalone user line precedes its tool and becomes history only after 
   expect(resultAt).toBeGreaterThan(toolAt);
   expect(removal(world, A)?.reason).toBe("inbox_entered");
   const handoff = { resumeId: "s-1", acpSessionId: "agy-sess-1", lastSyncedUuid: null };
-  expect(pendingHandoffOf(before, { ...handoff, isResumed: false })?.text ?? "").not.toContain(WORDS);
+  const textOf = (jsonl: string, isResumed: boolean): string =>
+    openHandoffOf(jsonl, { ...handoff, isResumed }).pendingHandoff?.text ?? "";
+  expect(textOf(before, false)).not.toContain(WORDS);
   const after = lines.join("\n");
-  expect(pendingHandoffOf(after, { ...handoff, isResumed: false })?.text).toContain(WORDS);
-  expect(pendingHandoffOf(after, { ...handoff, isResumed: true })?.text ?? "").not.toContain(WORDS);
+  expect(textOf(after, false)).toContain(WORDS);
+  expect(textOf(after, true)).not.toContain(WORDS);
 });

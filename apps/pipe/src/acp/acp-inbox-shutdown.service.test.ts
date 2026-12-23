@@ -258,6 +258,20 @@ test("an opener refusal does not hide shutdown evidence for the outstanding inbo
   expect(scene.removals(STEER)).toEqual(["inbox_unconfirmed"]);
 });
 
+test("a launcher that closes before a killed agy's last records are seen leaves the inbox opener unconfirmed", async () => {
+  const scene = await inboxTurn();
+  const release = scene.wakeup.holdLooks();
+  const before = scene.looks();
+  scene.opener.resolve(END_TURN);
+  await waitUntil(() => scene.looks() > before, "the turn's last look");
+  scene.shutdown.resolve();
+  await scene.close();
+  scene.wakeup.write(CANCELLED_STEP);
+  release();
+  await waitUntil(() => scene.removals(OPENER).length > 0, "the opener settled");
+  expect(scene.removals(OPENER)).toEqual(["inbox_unconfirmed"]);
+});
+
 test("launcher shutdown cannot replace the inbox opener's definitive refusal with uncertainty", async () => {
   const scene = await inboxTurn();
   await scene.join();

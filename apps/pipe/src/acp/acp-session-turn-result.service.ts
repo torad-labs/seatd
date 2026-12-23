@@ -103,7 +103,8 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
  * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, then records a cancelled planner step and
  * closes stdout, all within half a second. The answer alone cannot be told from a finished turn's, whatever of the
  * turn was read, so every bare finish gets the usual read-settle window. An ordinary finish carries usage and does
- * not wait. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment.
+ * not wait. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment. A session that closed
+ * by then no longer sees any of them, so its turn is lost, as its close already told the interaction trace.
  */
 async function settledAnswer(
   state: AcpSessionState,
@@ -123,7 +124,7 @@ async function settledAnswer(
   // A matching read settles only the input. It cannot make a cancelled turn succeed.
   // EOF may have detached the connection or left it here for the final transcript poll.
   const lost = state.live?.connection !== live.connection || state.pendingDeadConnection === live.connection;
-  if (!(lost && steer.isPlannerCancelled)) {
+  if (!(state.isClosed || (lost && steer.isPlannerCancelled))) {
     return answer;
   }
   steer.nativeFinish = undefined;
