@@ -6,8 +6,8 @@ import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import { encodeOutputFrames } from "./output-frames.policy.ts";
 
 const FRAME_HEADER_BYTES = 4;
-/** Control bytes JSON writes as six bytes each, so this many are far past one frame. */
-const CONTROL_UNIT_COUNT = 60_000;
+/** Six JSON bytes per control character: enough to exercise a middle frame of the paint. */
+const CONTROL_UNIT_COUNT = 90_000;
 /** Each of the two runs, replacement characters then emoji, is far past one frame on its own. */
 const RUN_UNIT_COUNT = 50_000;
 /** The first UTF-16 unit of the low halves of surrogate pairs, and the one past the last. */
@@ -73,6 +73,8 @@ describe("output frames", () => {
     }
     const output = decodedFrames(encoded.value);
     expect(output.largestPayloadBytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    expect(output.decodedCounts).toEqual(new Set([1]));
+    expect(output.payloads.length).toBeGreaterThan(2);
     expect(joinedData(output.payloads)).toBe(text);
     expect(output.payloads.slice(0, -1).every((frame) => frame.viewportInput === undefined)).toBe(true);
     expect(output.payloads.at(-1)?.viewportInput).toEqual(metadata);
@@ -80,31 +82,14 @@ describe("output frames", () => {
     expect(output.payloads.at(-1)?.viewportPaint).toBe("end");
     expect(output.payloads.slice(1, -1).every((frame) => frame.viewportPaint === undefined)).toBe(true);
   });
-  test("text that fits one frame is one ordinary output frame", () => {
-    const output = decodedFrames(framesOf("agent-1", "hello"));
+  test("short writes each keep their own ordinary output frame, even an empty write", () => {
+    const output = decodedFrames([...framesOf("agent-1", ""), ...framesOf("agent-1", "hello")]);
     expect(output.largestPayloadBytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
     expect(output.decodedCounts).toEqual(new Set([1]));
-    expect(output.payloads).toEqual([{ type: "event", event: "output", seat: "agent-1", data: "hello" }]);
-  });
-
-  test("empty text is still one frame", () => {
-    const output = decodedFrames(framesOf("agent-1", ""));
-    expect(output.largestPayloadBytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
-    expect(output.decodedCounts).toEqual(new Set([1]));
-    expect(joinedData(output.payloads)).toBe("");
-  });
-
-  test("a read of control bytes past the frame cap streams across frames and joins back whole", () => {
-    // JSON writes each of these as six bytes, so they are far past one frame.
-    const text = "\u0001".repeat(CONTROL_UNIT_COUNT);
-    const output = decodedFrames(framesOf("agent-1", text));
-    expect(output.largestPayloadBytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
-    expect(output.decodedCounts).toEqual(new Set([1]));
-    expect(output.payloads.length).toBeGreaterThan(1);
-    for (const frame of output.payloads) {
-      expect(frame).toMatchObject({ type: "event", event: "output", seat: "agent-1" });
-    }
-    expect(joinedData(output.payloads)).toBe(text);
+    expect(output.payloads).toEqual([
+      { type: "event", event: "output", seat: "agent-1", data: "" },
+      { type: "event", event: "output", seat: "agent-1", data: "hello" },
+    ]);
   });
 
   test("replacement characters and astral text split between code points, never inside a pair", () => {
@@ -114,6 +99,7 @@ describe("output frames", () => {
     expect(output.decodedCounts).toEqual(new Set([1]));
     expect(output.payloads.length).toBeGreaterThan(1);
     for (const frame of output.payloads) {
+      expect(frame).toMatchObject({ type: "event", event: "output", seat: "agent-1" });
       const first = dataOf(frame).charCodeAt(0);
       // No piece opens on the low half of a pair.
       expect(first >= LOW_SURROGATE_FIRST && first < SURROGATE_END).toBe(false);

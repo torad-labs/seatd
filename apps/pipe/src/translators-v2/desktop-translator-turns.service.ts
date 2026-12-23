@@ -3,15 +3,15 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import { commandLifecycleFrame } from "../acp/acp-command-lifecycle.policy.ts";
 import type { DesktopHost, OpenTurn } from "./desktop-translator.types.ts";
-import { closeLive } from "./desktop-translator-live.service.ts";
+import { closeLive, echoOf } from "./desktop-translator-live.service.ts";
 import type { OwedMessage } from "./desktop-translator-messages.service.ts";
 import { tellState } from "./desktop-translator-state.service.ts";
 import {
   assistantTextFrame,
+  resultOwnerOf,
   turnEndingOf,
   turnResultFrame,
   unrunMessageFrame,
-  userEchoFrame,
 } from "./desktop-translator-turn.policy.ts";
 import { usedFieldsOf } from "./desktop-translator-usage.service.ts";
 import { framedWire } from "./translator-wire.policy.ts";
@@ -19,15 +19,6 @@ import { framedWire } from "./translator-wire.policy.ts";
 /* The turns of a session and the messages in them, as Desktop is told of them. */
 
 type Payload<Name extends keyof CorePayloads> = Extract<CoreFact, { readonly name: Name }>["payload"];
-
-/** Desktop's own message, shown back to it once: the program has it. */
-function echoOf(host: DesktopHost, message: OwedMessage): string[] {
-  if (message.isEchoed) {
-    return [];
-  }
-  message.isEchoed = true;
-  return [userEchoFrame(host.sessionId, message.line, { uuid: message.uuid })];
-}
 
 function lifecycleOf(host: DesktopHost, message: OwedMessage, state: "queued" | "started"): string[] {
   if (!message.isDesktops) {
@@ -74,10 +65,6 @@ function takenIn(host: DesktopHost, message: OwedMessage, turn: string | undefin
   const { activeTurn } = host;
   const has = turn ?? activeTurn?.turn;
   const frames = echoOf(host, message);
-  if (frames.length > 0) {
-    // What the model wrote before it read this message ends there.
-    frames.unshift(...closeLive(host, "pause_turn"));
-  }
   if (has !== undefined) {
     host.messages.enter(message.uuid, has);
     if (has !== activeTurn?.turn) {
@@ -181,19 +168,23 @@ function endOpenTurn(
   if (end.status === "requeued") {
     host.messages.giveBack(opener);
   }
+  const message = host.messages.get(opener);
   const isOwed = host.messages.endTurn(turn, opener);
   host.activeTurn = undefined;
   host.lastUse = use;
   host.openCalls.clear();
-  const ending = turnEndingOf({ ...end, detail: end.detail ?? refusal, isToolCut });
+  const hasTranscript =
+    host.options.shouldIncludeReply !== true && host.context?.catalog.facts.messageBoundary !== undefined;
+  const ending = turnEndingOf({ ...end, detail: end.detail ?? refusal, isToolCut, hasTranscript });
   const frames = closeLive(host, ending.stopReason ?? "end_turn");
   const said = saidIn(end);
   if (said.length > 0 && !isShown(said, end.status, activeTurn)) {
     frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid(), model: host.model }));
   }
-  let userMessageUuid: string | undefined;
-  if (isOwed) {
-    userMessageUuid = opener ?? undefined;
+  const userMessageUuid = resultOwnerOf(opener, isOwed, hasTranscript);
+  // A successful answer must show its opener once, even when no read of that opener was observable.
+  if (isOwed && ending.errors === undefined && !isGivenBack) {
+    frames.push(...echoOf(host, message, true));
   }
   // A message that was given back is answered by the turn that runs it, and Desktop is told of no end until then.
   if (!isGivenBack) {

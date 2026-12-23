@@ -26,12 +26,6 @@ const ORDERINGS = orderingsOf(DEFAULT_RUNS, {
 const SEED = Number(Bun.env.DESKTOP_MODEL_SEED ?? DEFAULT_SEED);
 const THIS_FILE = "apps/pipe/src/translators-v2/desktop-translator-model.service.test.ts";
 
-/**
- * A known gap of the record: `agy` answers a turn's own prompt and then fails one steered into it. The turn is said to
- * have succeeded, and its own message never to have been read. Both routes answer it alike.
- */
-const UNREAD_OPENER = "the facts do not hold together: Error: opener never entered";
-
 const opArb: fc.Arbitrary<ModelOp> = modelOpArb
   .filter((op) => op.kind !== "cancel_message")
   .map((op) => {
@@ -52,7 +46,7 @@ test(
         expect(quiet.translator).toEqual(quiet.bridge);
         expect(over.translator).toEqual(over.bridge);
         expect(misshown).toEqual([]);
-        expect([undefined, UNREAD_OPENER]).toContain(contradiction);
+        expect(contradiction).toBeUndefined();
       },
     );
     await passOf(
@@ -63,14 +57,14 @@ test(
   propertyTimeoutOf(ORDERINGS),
 );
 
-test("a turn's own prompt answered before a steered one failed is said to be unread: a known gap", async () => {
+test("a prompt answered before a steer fails keeps Desktop's result without certifying an unread opener", async () => {
   const { over, contradiction } = await runBothRoutes([
     { kind: "user" },
     { kind: "user" },
     { kind: "finish", end: "failed" },
   ]);
   expect(over.translator).toEqual(over.bridge);
-  expect(contradiction).toBe(UNREAD_OPENER);
+  expect(contradiction).toBeUndefined();
 });
 
 test("a message agy failed before it finished the turn it was sent into is the next turn's alone", async () => {
@@ -93,7 +87,7 @@ test("a card withdrawn as Desktop's input closes leaves the session in the state
     { kind: "user" },
     { kind: "read", isCut: false },
     { kind: "user" },
-    { kind: "finish", end: "end_turn" },
+    { kind: "finish", end: "bare_end_turn" },
     { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
     { kind: "close_input" },
   ]);

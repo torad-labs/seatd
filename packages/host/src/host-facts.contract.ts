@@ -20,18 +20,14 @@ export function hostFactsContract(subject: string, makeFacts: () => HostFacts): 
       expect(facts.memoryBytes()).toBe(bytes);
     });
 
-    test("the boot's identity is not empty, and the same twice", () => {
+    test("the boot and pid domain identify the same host across readers", () => {
       const facts = makeFacts();
       const boot = facts.bootId();
-      expect(boot?.length).toBeGreaterThan(0);
-      expect(makeFacts().bootId()).toBe(boot);
-    });
-
-    test("the pid space's name is not empty, and the same twice", () => {
-      const facts = makeFacts();
       const domain = facts.pidDomain();
+      expect(boot?.length).toBeGreaterThan(0);
       expect(domain?.length).toBeGreaterThan(0);
-      expect(makeFacts().pidDomain()).toBe(domain);
+      const again = makeFacts();
+      expect([again.bootId(), again.pidDomain()]).toEqual([boot, domain]);
     });
   });
 }

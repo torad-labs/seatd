@@ -109,15 +109,19 @@ async function run(verb: string, flags: readonly string[], options: RunOptions =
   }
 }
 
-test("create-only declare refuses an older daemon before sending a declaration", async () => {
-  const result = await run("declare", ["--if-absent", "--env", "ONLY=sample"]);
-  expect(result.code).toBe(EXIT_CODE.refused);
-  expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({ ok: false, command: "declare" });
-  expect(result.requests).toEqual([]);
-});
+test("create-only reaches a naming conflict only if the daemon can honor the flag", async () => {
+  const flags = ["--if-absent", "--env", "ONLY=sample", "--", "--env", "APP=argument"];
+  const old = await run("declare", flags, { hasConflict: true });
+  expect(old.code).toBe(EXIT_CODE.refused);
+  expect(JSON.parse(old.out[0] ?? "{}")).toMatchObject({
+    ok: false,
+    command: "declare",
+    error: "MALFORMED",
+    reason: expect.stringContaining("declare-if-absent"),
+  });
+  expect(old.requests).toEqual([]);
 
-test("create-only naming conflicts have a stable JSON error and refusal exit code", async () => {
-  const result = await run("declare", ["--if-absent", "--env", "ONLY=sample"], {
+  const result = await run("declare", flags, {
     hasCreateOnly: true,
     hasConflict: true,
   });
@@ -126,21 +130,48 @@ test("create-only naming conflicts have a stable JSON error and refusal exit cod
     ok: false,
     command: "declare",
     error: "DECLARATION_EXISTS",
+    reason: "builder already has a declaration",
   });
   expect(result.requests).toEqual([
-    expect.objectContaining({ verb: "declare", args: expect.objectContaining({ ifAbsent: true }) }),
+    expect.objectContaining({
+      verb: "declare",
+      args: expect.objectContaining({
+        ifAbsent: true,
+        env: Object.fromEntries([["ONLY", "sample"]]),
+        extraArgs: ["--env", "APP=argument"],
+      }),
+    }),
   ]);
 });
 
+const PAIRS = [
+  ["PATH", "/chosen/bin:/usr/bin"],
+  ["HOME", "/chosen/home"],
+  ["EMPTY", ""],
+  ["CLAUDE_CONFIG_DIR", "/config/head with spaces"],
+  ["UNICODE", "ééé\nééé"],
+  ["TEXT", "$HOME;$(echo hi)=text"],
+  ["BOARD", "sample"],
+  ["__proto__", "literal"],
+] as const;
+
 for (const verb of ["declare", "start"]) {
-  test(`${verb} --env sends selected values over the socket without parent session variables`, async () => {
+  test(`${verb} --env replaces the caller environment rather than merging with it`, async () => {
+    const inherited = await run(verb, []);
+    expect(inherited.code).toBe(0);
+    expect(inherited.errors).toEqual([]);
+    expect(inherited.requests).toEqual([
+      expect.objectContaining({ verb, args: expect.objectContaining({ env: CALLER }) }),
+    ]);
+    const extraArgs = ["--env", "APP=argument"];
     const result = await run(verb, [
+      "--env=EMPTY=x",
       "--env",
-      "HOME=/chosen",
-      "--env",
-      "PATH=/chosen/bin",
-      "--env",
-      "BOARD=sample",
+      "BOARD=first",
+      ...PAIRS.flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+      "--env=EMPTY=",
+      "--",
+      ...extraArgs,
     ]);
     expect(result.code).toBe(0);
     expect(result.errors).toEqual([]);
@@ -148,23 +179,8 @@ for (const verb of ["declare", "start"]) {
     expect(result.requests).toEqual([
       expect.objectContaining({
         verb,
-        args: expect.objectContaining({
-          env: Object.fromEntries([
-            ["HOME", "/chosen"],
-            ["PATH", "/chosen/bin"],
-            ["BOARD", "sample"],
-          ]),
-        }),
+        args: expect.objectContaining({ env: Object.fromEntries(PAIRS), extraArgs }),
       }),
-    ]);
-  });
-
-  test(`${verb} without --env retains existing caller-environment behavior`, async () => {
-    const result = await run(verb, []);
-    expect(result.code).toBe(0);
-    expect(result.errors).toEqual([]);
-    expect(result.requests).toEqual([
-      expect.objectContaining({ verb, args: expect.objectContaining({ env: CALLER }) }),
     ]);
   });
 }

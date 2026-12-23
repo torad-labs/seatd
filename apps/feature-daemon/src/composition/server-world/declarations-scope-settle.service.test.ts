@@ -88,7 +88,7 @@ async function exitedAwaitingScope(failedStops: number): Promise<MemoryFeatures>
 
 describe("a dead-but-tracked name starts cleanly, by every verb that starts a seat", () => {
   for (const verb of verbs) {
-    test(`${verb.name} waits for the scope to settle, then starts the seat and wakes it`, async () => {
+    test(`${verb.name} waits on each generation: a retry permits one launch, a stuck successor never does`, async () => {
       const world = await exitedAwaitingScope(1);
       const startedAt = world.clock.monotonicMs();
 
@@ -100,17 +100,13 @@ describe("a dead-but-tracked name starts cleanly, by every verb that starts a se
       expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(STOP_RETRY_MS);
       expect(isAlive(world, "builder-a")).toBe(true);
       expect(typedInto(world, "builder-a")).toBe(WAKE_TEXT);
-    });
 
-    test(`${verb.name} fails as launchFailed once the scope never settles, instead of seat already spawned`, async () => {
-      const world = await exitedAwaitingScope(EVERY_STOP);
-      const startedAt = world.clock.monotonicMs();
-
-      const answer = await verb.run(world);
-
-      expect(answer).toEqual(err("seat builder-a has exited but its scope has not settled"));
-      expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
-      expect(launchesOf(world, "builder-a")).toHaveLength(1);
+      world.scopes.failNextStops(EVERY_STOP);
+      await exitsOnItsOwn(world, "builder-a");
+      const retryAt = world.clock.monotonicMs();
+      expect(await verb.run(world)).toEqual(err("seat builder-a has exited but its scope has not settled"));
+      expect(world.clock.monotonicMs() - retryAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
+      expect(launchesOf(world, "builder-a")).toHaveLength(2);
       expect(isAlive(world, "builder-a")).toBe(false);
     });
   }

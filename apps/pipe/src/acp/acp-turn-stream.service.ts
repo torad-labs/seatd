@@ -1,6 +1,7 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
 import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
+import type { RunningTask } from "./acp-interaction-work.types.ts";
 import {
   assistantMessageOf,
   blockDeltaEvent,
@@ -28,22 +29,28 @@ const THINKING_HEARTBEAT_MS = 1000;
  * Lists the rows still running. The rows of commands that outlived an earlier connection are listed with this
  * connection's own (`acp-carried-launches.service.ts`): a list without them would tell Desktop they had ended.
  */
-function emitBackgroundTasksSnapshot(state: DrawerState): void {
+function emitBackgroundTasksSnapshot(state: DrawerState, shouldDraw = true): void {
   const tasks: ActiveTaskSummary[] = [...(state.deps.carriedRows?.() ?? [])];
+  const running: RunningTask[] = tasks.map(({ taskId, taskType, description }) => ({
+    task: taskId,
+    work: taskType,
+    title: description,
+  }));
   for (const task of state.trackedTasks.values()) {
-    if (task.taskType === "local_agent" || task.isBackgrounded) {
-      tasks.push({ taskId: task.rowId, taskType: task.taskType, description: task.description });
+    const { rowId, taskType, description } = task;
+    const tracked = { task: rowId, work: taskType, title: description };
+    if (taskType === "local_agent" || task.isBackgrounded) {
+      tasks.push({ taskId: rowId, taskType, description });
+      running.push(tracked);
+    } else {
+      // The drawer can stop a foreground command too. A displayed row alone cannot grant that authority.
+      running.push({ ...tracked, isForeground: true });
     }
   }
-  state.deps.onTurnOutput?.({
-    kind: "tasks",
-    running: tasks.map(({ taskId, taskType, description }) => ({
-      task: taskId,
-      work: taskType,
-      title: description,
-    })),
-  });
-  state.deps.writeLine(backgroundTasksChangedFrame(state.frameContext, tasks));
+  state.deps.onTurnOutput?.({ kind: "tasks", running });
+  if (shouldDraw) {
+    state.deps.writeLine(backgroundTasksChangedFrame(state.frameContext, tasks));
+  }
 }
 
 function emitStream(state: DrawerState, event: JsonRecord): void {
@@ -144,8 +151,8 @@ function emitToolUse(state: DrawerState, toolCallId: string, card: ToolCard): bo
   state.seenTools.add(toolCallId);
   state.unansweredToolUses.add(toolCallId);
   const { name: tool, title, input } = card;
-  state.deps.onTurnOutput?.({ kind: "tool", call: toolCallId, tool, title, input });
   ensureMessage(state);
+  state.deps.onTurnOutput?.({ kind: "tool", call: toolCallId, tool, title, input });
   closeOpenBlock(state);
   const index = state.blockIndex;
   state.blockIndex += 1;

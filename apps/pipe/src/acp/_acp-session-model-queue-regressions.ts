@@ -2,6 +2,27 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
 
 const QUEUE_REGRESSIONS: readonly Regression[] = [
   {
+    name: "seed -1989903522: repeating an effort change while the runner opens agy adds no Send now barrier",
+    ops: [
+      { kind: "slow_open", isSlow: true },
+      { kind: "user", priority: "later" },
+      { kind: "effort", level: "low" },
+      { kind: "deliver" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "control_again", pick: 0 },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "send_now", pick: 0 },
+    ],
+    flags: {
+      model: "claude-antigravity--gem-4-xenon",
+      effort: "low",
+      isLostCopyRead: false,
+      agentVariant: "steer_done",
+    },
+  },
+  {
     name: "#479: a repeated control during a slow model change still lets a steer join",
     ops: [
       { kind: "set_model", isOffered: true, pick: 0 },

@@ -64,9 +64,21 @@ function refusal(reply: ActionReply): string {
   return reply.detail ?? reply.reason ?? reply.outcome;
 }
 
+function lineResult(reply: ActionReply): Insertion {
+  if (!("error" in reply) && reply.outcome === "applied") {
+    return "written";
+  }
+  if (!("error" in reply) && reply.outcome === "uncertain") {
+    return "uncertain";
+  }
+  return { handedBack: refusal(reply) };
+}
+
 class StreamActionDriver implements ActionDriver {
   child: LiveChild | undefined;
   protocol: ActionDriver | undefined;
+  native: { activity(): DrainState; holdsLane(action: PipeAction): boolean } | undefined;
+  isRelayIdle: (() => boolean) | undefined;
   insert: RelayInserter | undefined;
   readonly pending = new Map<string, Pending>();
   generation = 1;
@@ -84,12 +96,18 @@ class StreamActionDriver implements ActionDriver {
   }
 
   holdsLane(action: PipeAction): boolean {
-    return this.protocol?.holdsLane?.(action) !== false;
+    return this.protocol?.holdsLane?.(action) ?? this.native?.holdsLane(action) ?? true;
   }
 
   activity(): DrainState {
     if (this.protocol !== undefined) {
       return this.protocol.activity();
+    }
+    if (this.child !== undefined && this.native !== undefined) {
+      const native = this.native.activity();
+      if (native.generation === this.generation) {
+        return native;
+      }
     }
     // Raw capture has no authoritative turn/descendant inventory.
     const { generation } = this;
@@ -138,7 +156,9 @@ class StreamActionDriver implements ActionDriver {
       const { token, daemon } = route;
       const request = { token, action };
       let reply: ActionReply;
-      if (action.class === "ordinary") {
+      if (action.kind === "input") {
+        reply = daemon.atBoundary(request);
+      } else if (action.class === "ordinary") {
         reply = daemon.pipeInput(request);
       } else {
         reply = daemon.pipeControl(request);
@@ -152,29 +172,50 @@ class StreamActionDriver implements ActionDriver {
     }
   }
 
-  line(input: ManagedLine, route: Destination): Promise<Insertion> {
-    const { id, line, isCurrent } = input;
-    const { insert, child } = this;
-    const stillCurrent = (): boolean => child === this.child && isCurrent();
-    if (insert === undefined || child === undefined) {
-      return Promise.resolve("unwritten");
-    }
-    const done = Promise.withResolvers<Insertion>();
+  line(input: ManagedLine, destination: () => Destination): Promise<Insertion> {
+    const { id, line, insert, isCurrent } = input;
+    const route = destination();
     const action: PipeAction = {
       sender: route.owner,
       id,
       source: route.source,
-      expectedGeneration: this.generation,
+      // The daemon retries a logical delivery ID across child changes. The
+      // ledger binds the first physical dispatch to its actual generation.
       class: "ordinary",
       kind: "input",
       payload: { text: line },
     };
+    // A delivery that already reached its owner is not new input. Match its
+    // fingerprint before a switch can hand it back or a pinned child disappears.
+    const { daemon, token } = route;
+    const prior = daemon.pipeInput({ token, lookup: { sender: route.owner, id } });
+    if (!("error" in prior)) {
+      return Promise.resolve(lineResult(daemon.atBoundary({ token, action })));
+    }
+    if (prior.error !== "missing") {
+      return Promise.resolve(lineResult(prior));
+    }
+    return insert(line, {
+      isCurrent,
+      admit: (write: () => Promise<Insertion>) => this.writeLine(action, destination(), { write }),
+    });
+  }
+
+  writeLine(
+    action: PipeAction,
+    route: Destination,
+    { write }: { write(): Promise<Insertion> },
+  ): Promise<Insertion> {
+    if (this.child === undefined) {
+      return Promise.resolve("unwritten");
+    }
+    const done = Promise.withResolvers<Insertion>();
     return this.submit(
       action,
       route,
       {
         execute(): Promise<DriverOutcome> {
-          return insert(line, stillCurrent).then(
+          return write().then(
             (result: Insertion): DriverOutcome => {
               done.resolve(result);
               return insertionOutcome(result);
@@ -186,13 +227,7 @@ class StreamActionDriver implements ActionDriver {
           );
         },
         finish(reply: ActionReply): void {
-          if (!("error" in reply) && reply.outcome === "applied") {
-            done.resolve("written");
-          } else if (!("error" in reply) && reply.outcome === "uncertain") {
-            done.resolve("uncertain");
-          } else {
-            done.resolve({ handedBack: refusal(reply) });
-          }
+          done.resolve(lineResult(reply));
         },
       },
       done.promise,

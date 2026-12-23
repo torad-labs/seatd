@@ -80,9 +80,10 @@ function composerRow(typed: string): string {
 }
 
 describe("reading a Codex composer through the shipped profile's screen-state rules", () => {
-  test("a captured empty composer reads empty under the transcript, the turn and the status rows", async () => {
-    for (const name of ["initial.ansi", "completed.ansi", "working.ansi"]) {
-      expect(readCodex(await capture(name), CAPTURE_COLS)).toBe("");
+  test("an empty captured composer only reads empty while its styling survives", async () => {
+    for (const state of ["initial", "completed", "working"]) {
+      expect(readCodex(await capture(`${state}.ansi`), CAPTURE_COLS), state).toBe("");
+      expect(isInputEmpty(readCodex(await capture(`${state}.txt`), CAPTURE_COLS)), state).toBe(false);
     }
   });
 
@@ -91,33 +92,20 @@ describe("reading a Codex composer through the shipped profile's screen-state ru
     expect(isInputEmpty(readCodex(await capture("typed-placeholder.ansi"), CAPTURE_COLS))).toBe(false);
   });
 
-  test("a capture whose styling is lost is never read empty", async () => {
-    for (const name of ["initial.txt", "completed.txt", "working.txt"]) {
-      expect(isInputEmpty(readCodex(await capture(name), CAPTURE_COLS))).toBe(false);
-    }
-  });
-
-  test("an idle seat's composer reads empty under a status row that opens in capitals", () => {
-    const frame = ["› earlier ask", "", "• The last answer.", "", composerRow(""), "", ...STATUS_ROWS].join(
-      "\n",
-    );
+  test("under a capitalized status row only a dim placeholder is empty; typed words stand alone", () => {
+    const history = ["› earlier ask", "", "• The last answer.", ""];
+    const frame = [...history, composerRow(""), "", ...STATUS_ROWS].join("\n");
     expect(readCodex(frame)).toBe("");
+    const typed = ["› earlier ask", "", composerRow("host: hello"), "", ...STATUS_ROWS].join("\n");
+    expect(readCodex(typed)).toBe("host: hello");
+    const literal = [composerRow(PLACEHOLDER), "", ...STATUS_ROWS].join("\n");
+    expect(readCodex(literal)).toBe(PLACEHOLDER);
   });
 
   test("an empty composer reads empty when the gap after its prompt was erased, not written", () => {
     // Codex 0.170.0 on a daemon's own screen: the row is erased, and the placeholder drawn from its third column.
     const erased = `${BOLD}›${RESET}\u001b[K\u001b[3G${DIM}${PLACEHOLDER}${RESET}`;
     expect(readCodex(["• Done.", "", erased, "", ...STATUS_ROWS].join("\n"))).toBe("");
-  });
-
-  test("text typed into the composer is read alone, without the rows around it", () => {
-    const frame = ["› earlier ask", "", composerRow("host: hello"), "", ...STATUS_ROWS].join("\n");
-    expect(readCodex(frame)).toBe("host: hello");
-  });
-
-  test("the placeholder's words drawn at normal intensity are typed text", () => {
-    const frame = [composerRow(PLACEHOLDER), "", ...STATUS_ROWS].join("\n");
-    expect(readCodex(frame)).toBe(PLACEHOLDER);
   });
 });
 

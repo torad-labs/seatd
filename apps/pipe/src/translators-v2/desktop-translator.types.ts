@@ -2,15 +2,28 @@ import type { TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import type { JsonRecord, TurnUsage } from "../acp/acp.types.ts";
+import type { SessionRequest } from "../acp/acp-record-actions.policy.ts";
 import type { DesktopClearRequest } from "./desktop-translator.policy.ts";
 import type { DesktopMessages } from "./desktop-translator-messages.service.ts";
 import type { DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
 import type { TranslatorSessionContext } from "./pipe-translator.port.ts";
 
+interface DesktopTranslatorOptions {
+  /** A selected translator's client reads the reply from result; native Desktop has its own transcript. */
+  readonly shouldIncludeReply?: boolean;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly permissionMode?: string;
+  readonly contextWindow?: number;
+  timestamp?(): string;
+  uuid?(): string;
+}
+
 interface OpenPromptCard {
   readonly prompt: string;
   readonly native: string;
   readonly call: string;
+  readonly toolUseId: string;
   readonly kind: "permission" | "question";
   /** Exactly the input the card showed: the only one its approval covers. */
   readonly input: Fields;
@@ -61,24 +74,31 @@ type DesktopSetting = "set_model" | "set_effort" | "set_mode";
 
 interface PendingControl {
   readonly requestId: string;
-  readonly subtype: DesktopSetting | "clear" | "stop_task";
+  readonly subtype: DesktopSetting | "clear" | "stop_task" | SessionRequest;
   readonly requestedValue?: string;
+  readonly isUnsupported?: boolean;
 }
 
 type SessionStateTold = "idle" | "running" | "requires_action";
 
 /** What the translator knows of one Desktop session, for the parts that speak for it. */
 interface DesktopHost {
+  readonly options: DesktopTranslatorOptions;
   readonly context: TranslatorSessionContext | undefined;
   readonly sessionId: string;
   readonly messages: DesktopMessages;
   readonly openCards: Map<string, OpenPromptCard>;
+  readonly mcpCalls: Map<string, string>;
   /** The tool calls Desktop was shown that have no result yet. */
   readonly openCalls: Set<string>;
   readonly tasks: Map<string, DesktopTaskRecord>;
   readonly pendingControls: Map<string, PendingControl>;
   pendingClear: DesktopClearRequest | undefined;
   activeTurn: OpenTurn | undefined;
+  /** A hook's own answer, never a turn or delivery to the program. */
+  hookReply?:
+    | { input: string; text: string; model: string; window: number; error: string | undefined }
+    | undefined;
   /** The state Desktop was last told the session is in. */
   toldState: SessionStateTold;
   hasEmittedInit: boolean;
@@ -112,6 +132,7 @@ interface DesktopHost {
 export type {
   DesktopHost,
   DesktopSetting,
+  DesktopTranslatorOptions,
   LiveMessage,
   OpenPromptCard,
   OpenTurn,

@@ -1,9 +1,8 @@
 import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
-  MANAGED_CAPABILITY,
-  MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_UNKNOWN_LAUNCH,
+  MANAGED_VERB_CAPABILITIES,
   type ManagedRequest,
   parseManagedRequest,
 } from "@seatd/protocol/managed-pipes";
@@ -239,10 +238,7 @@ function createManaged(deps: ManagedDeps): ManagedService {
       close();
       usage.close();
     },
-    // The hello's list grows only at its end, where the root adds the capability of launches that come back.
-    capabilities: [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
-      (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY,
-    ),
+    capabilities: MANAGED_VERB_CAPABILITIES,
     verbs: new Map([["managedPipe", managedVerb(run)]]),
   };
   return {

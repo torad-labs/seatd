@@ -130,28 +130,26 @@ const IDLE_CLAUDE = IDLE.filter((file) => file.startsWith("claude"));
 const FROZEN = ["claude-2.1.328-frozen-after-resize.ansi", "claude-2.1.328-frozen-working-after-resize.ansi"];
 
 describe("an idle composer under ordinary history, on live seats' screens", () => {
-  test("every captured idle composer reads empty, whatever stands above it", async () => {
-    for (const file of IDLE) {
-      expect([file, readFrame(await frameOf(file))]).toEqual([file, ""]);
-    }
-  });
-
   test("Codex's composer reads empty under a startup panel with another version's banner", async () => {
     const initial = await Bun.file(new URL("initial.ansi", CODEX_0_169)).text();
     const rows = initial.replaceAll("v0.169.0", "v0.170.0").split("\n");
     expect(readFrame({ provider: "codex", rows, cols: 100 })).toBe("");
   });
 
-  test("text typed into each captured composer is read as input, never as empty", async () => {
+  test("each captured idle composer reads empty until its prompt is replaced by typed input", async () => {
     for (const file of IDLE) {
       const frame = await frameOf(file);
-      expect(readFrame(withComposer(frame, typedRow(frame.provider, "host: hello")))).toBe("host: hello");
+      expect([file, readFrame(frame)]).toEqual([file, ""]);
+      expect(readFrame(withComposer(frame, typedRow(frame.provider, "host: hello"))), file).toBe(
+        "host: hello",
+      );
     }
   });
 
   test("a typed row ending in a rule glyph is text in each Claude Code box, never its bottom rule", async () => {
     for (const file of IDLE_CLAUDE) {
       const frame = await frameOf(file);
+      expect([file, showsBox(frame)]).toEqual([file, true]);
       const rows = [...frame.rows];
       rows.splice(composerRowOf(frame), 1, `❯${NO_BREAK_SPACE}host: a`, "  b ─");
       expect([file, readFrame({ ...frame, rows })]).toEqual([file, "host: a\nb ─"]);
@@ -164,12 +162,6 @@ describe("an idle composer under ordinary history, on live seats' screens", () =
     const homed = `❯${NO_BREAK_SPACE}${INVERSE}${first}${RESET}${rest.join("")}`;
     expect(readFrame(withComposer(frame, homed))).toBe(CLAUDE_SUGGESTION);
     expect(readFrame(withComposer(frame, `❯${NO_BREAK_SPACE}${INVERSE}x${RESET}`))).toBe("x");
-  });
-
-  test("the input wait sees each captured idle Claude Code box, its seat's name cut or filling a narrow top rule", async () => {
-    for (const file of IDLE_CLAUDE) {
-      expect([file, showsBox(await frameOf(file))]).toEqual([file, true]);
-    }
   });
 
   test("a frozen program's last drawing, cut by a resize under its prompt, shows no box and never reads empty", async () => {

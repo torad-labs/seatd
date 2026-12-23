@@ -122,6 +122,11 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
  */
 const MANAGED_LAUNCH_GROUP_CAPABILITY = "managed-launch-group-v1";
 
+/** In hello order. The later launch capabilities follow process events, not the existing managed verbs. */
+const MANAGED_VERB_CAPABILITIES: readonly string[] = [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
+  (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY,
+);
+
 const MANAGED_UNKNOWN_LAUNCH = "unknown managed launch";
 const MANAGED_UNKNOWN_BUNDLE = "unknown managed bundle";
 
@@ -289,6 +294,7 @@ export {
   MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
+  MANAGED_VERB_CAPABILITIES,
   PROFILE_ADAPTER,
   parseManagedRequest,
   readManagedReply,

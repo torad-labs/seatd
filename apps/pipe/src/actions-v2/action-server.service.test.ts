@@ -66,6 +66,40 @@ test("drop admission reply, resume by either route, then recover midway without 
   expect(recovered.socket({ ...auth, lookup })).toMatchObject({ outcome: "entered" });
   expect(frames.map((row) => row.outcome)).toEqual(["accepted", "uncertain", "entered"]);
 });
+test("lost acknowledgments can be recovered after capture stops admitting input", () => {
+  const { ports } = setup();
+  let healthy = true;
+  const server = new ActionServer({ ...launch, status: "ready" }, { ...ports, canPublish: () => healthy });
+  const request = { token: server.ownerToken, action: message };
+  expect(server.daemon.atBoundary(request)).toMatchObject({ outcome: "accepted" });
+  server.evidence({ sender: message.sender, id: message.id, generation: 1, outcome: "applied" });
+  healthy = false;
+  expect(server.daemon.atBoundary(request)).toMatchObject({ outcome: "applied" });
+  expect(server.daemon.atBoundary({ ...request, action: { ...message, payload: "changed" } })).toMatchObject({
+    reason: "id_conflict",
+  });
+  expect(server.daemon.atBoundary({ ...request, action: { ...message, id: "new" } })).toEqual({
+    error: "invalid",
+  });
+});
+
+test("a busy boundary reserves no ID, but prior receipts remain available and socket pins stay exact", () => {
+  const { server, token } = setup();
+  const request = { token, action: message };
+  const next = { token, action: { ...message, id: "next" } };
+  expect(server.daemon.atBoundary(request)).toEqual({ error: "unavailable" });
+  server.ready(pipe);
+  expect(server.daemon.atBoundary(request)).toMatchObject({ outcome: "accepted" });
+  expect(server.daemon.atBoundary(next)).toEqual({ error: "unavailable" });
+  expect(server.socket({ token, lookup: next.action })).toEqual({ error: "missing" });
+  server.evidence({ sender: message.sender, id: message.id, generation: 1, outcome: "applied" });
+  expect(server.daemon.atBoundary(next)).toMatchObject({ outcome: "accepted" });
+  expect(server.daemon.atBoundary(request)).toMatchObject({ outcome: "applied" });
+  expect(server.socket({ token, action: { ...message, expectedGeneration: 2 } })).toMatchObject({
+    reason: "id_conflict",
+  });
+});
+
 test("unregistered launches and conflicting owners cannot take the receiver", () => {
   const { ports } = setup();
   expect(() => new ActionServer({ ...launch, status: "reserved" }, ports)).toThrow();

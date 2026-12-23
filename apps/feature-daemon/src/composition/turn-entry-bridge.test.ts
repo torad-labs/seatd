@@ -36,9 +36,20 @@ function pasted(world: BridgeWorld): string[] {
 describe("an empty box takes a whole message", () => {
   test("a 3,000-character, 30-line message goes in as pastes under the fold rule and answers entered", async () => {
     const world = await bridgeWorld();
+    let before = -1;
+    const answer = await world.drive(
+      world.entry.enter(world.seat, {
+        text: LONG_TEXT,
+        resumeAt: 0,
+        signal: new AbortController().signal,
+        onTyping: (): void => {
+          before = world.program.received().length;
+        },
+        onEnter: (): void => undefined,
+      }),
+    );
 
-    const answer = await enterText(world, LONG_TEXT);
-
+    expect(before).toBe(0);
     expect(answer).toEqual({ kind: "entered", isSeatIdle: true });
     const pieces = pasted(world);
     expect(pieces.join("")).toBe(LONG_TEXT);
@@ -56,29 +67,10 @@ describe("an empty box takes a whole message", () => {
     expect(answer).toEqual({ kind: "entered", isSeatIdle: true });
     expect(world.program.turns()).toEqual([LONG_TEXT]);
   });
-
-  test("calls the hook once, before the first piece", async () => {
-    const world = await bridgeWorld();
-    let before = -1;
-
-    await world.drive(
-      world.entry.enter(world.seat, {
-        text: "hello",
-        resumeAt: 0,
-        signal: new AbortController().signal,
-        onTyping: (): void => {
-          before = world.program.received().length;
-        },
-        onEnter: (): void => undefined,
-      }),
-    );
-
-    expect(before).toBe(0);
-  });
 });
 
 describe("what holds a message, with nothing typed", () => {
-  test("a draft in the box answers held draft-in-box with the draft, and leaves it", async () => {
+  test("a held draft remains visible to look when the program starts working", async () => {
     const world = await bridgeWorld();
     world.program.setBox("half a thought");
 
@@ -87,17 +79,16 @@ describe("what holds a message, with nothing typed", () => {
     expect(answer).toEqual({ kind: "held", reason: "draft-in-box", box: "half a thought" });
     expect(world.program.received()).toEqual([]);
     expect(world.program.box()).toBe("half a thought");
-  });
 
-  test("a numbered-choice dialog answers held question-open, and not a key goes into it", async () => {
-    const world = await bridgeWorld();
-    world.program.showDialog(true);
+    world.program.setWorking(true);
 
-    const answer = await enterText(world, "hello");
+    const seen = await world.drive(world.entry.look(world.seat));
 
-    expect(answer).toMatchObject({ kind: "held", reason: "question-open" });
-    expect(world.program.received()).toEqual([]);
-    expect(world.program.keysIntoDialog()).toBe(0);
+    expect(seen).toEqual({
+      kind: "seen",
+      box: { kind: "text", text: "half a thought", isPartial: false },
+      activity: "working",
+    });
   });
 
   test("a frame without the box answers held program-starting, and box-not-shown once a box had been seen", async () => {
@@ -144,8 +135,17 @@ describe("entry past a dialog, a mode prefix and a failed Enter", () => {
     expect(world.program.turns()).toEqual(["!echo hi"]);
   });
 
-  test("a dialog that opens on Enter answers heldAfterEnter, with Enter pressed once", async () => {
+  test("a dialog blocks all keys before typing but is heldAfterEnter if it opens on the single Enter", async () => {
     const world = await bridgeWorld();
+    world.program.showDialog(true);
+
+    const blocked = await enterText(world, "hello");
+
+    expect(blocked).toMatchObject({ kind: "held", reason: "question-open" });
+    expect(world.program.received()).toEqual([]);
+    expect(world.program.keysIntoDialog()).toBe(0);
+
+    world.program.showDialog(false);
     world.program.openDialogOnNextEnter();
 
     const answer = await enterText(world, "hello");
@@ -195,8 +195,12 @@ describe("a dialog that takes focus in the middle of an entry", () => {
 
     const paused = await enterText(world, LONG_TEXT);
     const sentWhenPaused = world.program.received().length;
+    const stillAsking = await enterText(world, LONG_TEXT, typedPiecesOf(paused));
+    expect(stillAsking).toEqual({ kind: "held", reason: "question-open", typedPieces: 2 });
+    expect(world.program.received()).toHaveLength(sentWhenPaused);
+
     world.program.showDialog(false);
-    const resumed = await enterText(world, LONG_TEXT, typedPiecesOf(paused));
+    const resumed = await enterText(world, LONG_TEXT, typedPiecesOf(stillAsking));
 
     expect(paused).toEqual({ kind: "held", reason: "question-open", typedPieces: 2 });
     expect(world.program.keysIntoDialog()).toBe(0);
@@ -231,20 +235,6 @@ describe("a dialog that takes focus in the middle of an entry", () => {
 });
 
 describe("look, erase and interrupt", () => {
-  test("look reads the box, and the activity from the screen", async () => {
-    const world = await bridgeWorld();
-    world.program.setBox("a draft");
-    world.program.setWorking(true);
-
-    const seen = await world.drive(world.entry.look(world.seat));
-
-    expect(seen).toEqual({
-      kind: "seen",
-      box: { kind: "text", text: "a draft", isPartial: false },
-      activity: "working",
-    });
-  });
-
   test("interrupt sends one Escape while the screen shows the program working, and nothing while idle or behind a dialog", async () => {
     const world = await bridgeWorld();
     const idle = await world.drive(world.entry.interrupt(world.seat));

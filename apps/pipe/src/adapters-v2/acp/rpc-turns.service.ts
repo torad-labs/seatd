@@ -15,7 +15,9 @@ class Conversation {
   /** The inputs that joined the turn, and those given into it that nothing confirmed or took back by its end. */
   readonly absorbed = new Set<string>();
   readonly uncertain = new Set<string>();
-  active: { turn: string; opener: string | null; id: string; stops: string[] } | undefined;
+  active:
+    | { turn: string; opener: string | null; id: string; stops: string[]; isAwaitingEntry: boolean }
+    | undefined;
   constructor(source: Evidence) {
     this.source = source;
     this.trace = createInteractionTrace({
@@ -44,7 +46,14 @@ class Conversation {
   }
   observe(event: SessionFact): void {
     if (event.kind === "input") {
+      if (event.status === "entered") {
+        if (this.active?.opener !== event.input || event.turn === undefined || !this.isOpen(event.turn)) {
+          return;
+        }
+        this.active.isAwaitingEntry = false;
+      }
       this.input(event);
+      return;
     }
     if (event.kind !== "turn") {
       return;
@@ -68,7 +77,7 @@ class Conversation {
       { turn, opener },
       [parent].filter((value): value is string => value !== undefined),
     );
-    this.active = { turn, opener, id, stops: [] };
+    this.active = { turn, opener, id, stops: [], isAwaitingEntry: opener !== null };
   }
   input(event: InputFact): void {
     const { input } = event;
@@ -97,6 +106,8 @@ class Conversation {
         status,
         ...(turn !== undefined && { turn }),
         ...(event.reason !== undefined && { reason: event.reason }),
+        ...(event.hookReply !== undefined && { hookReply: event.hookReply }),
+        ...(event.failedAttempt !== undefined && { failedAttempt: event.failedAttempt }),
       },
       parents,
       evidence,
@@ -121,10 +132,18 @@ class Conversation {
     if (active === undefined) {
       return;
     }
+    // A prompt can finish before a steered prompt fails. The turn's outcome alone cannot
+    // prove its opener was read. Preserve the visible transcript but don't certify a reply.
+    let status = outcome;
     let text: string | null = null;
+    let evidence: EvidenceKind | undefined;
     let said: Fields = {};
-    if (outcome === "succeeded") {
+    if (outcome === "succeeded" && active.isAwaitingEntry) {
+      status = "incomplete";
+      said = { detail: "the opener's entry was not confirmed" };
+    } else if (outcome === "succeeded") {
       text = reply?.text ?? "";
+      evidence = reply?.evidence;
     } else if (detail.length > 0) {
       said = { detail };
     }
@@ -135,12 +154,12 @@ class Conversation {
         opener: active.opener,
         contributors: [...this.absorbed],
         unconfirmed: [...this.uncertain],
-        status: outcome,
+        status,
         reply: text,
         ...said,
       },
       [active.id, ...active.stops],
-      reply?.evidence,
+      evidence,
     );
     this.active = undefined;
     this.unread.clear();

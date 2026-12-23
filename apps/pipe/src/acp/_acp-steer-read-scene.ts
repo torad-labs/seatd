@@ -1,3 +1,4 @@
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -15,7 +16,6 @@ import { createStartGate, type StartGate, type StartHold } from "./_acp-start-ho
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * The scene the steered-message read tests share, on the real translator with only its edges faked. Each `agy` handles
@@ -226,7 +226,7 @@ async function startReadScene(
   const gate = createStartGate();
   const deps = sceneDeps(harness, agys, { awaiting, gate });
   const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAgyDesktop(deps, stdin.iterable);
   const scene: ReadScene = {
     harness,
     stdin,

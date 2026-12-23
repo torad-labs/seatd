@@ -89,14 +89,21 @@ function world(
 }
 
 function proofTests(): void {
-  test("a member whose parents reach the leader inside the scope descends from it, with the chain it climbed", () => {
-    const lineage = world().lineageOf(GRANDCHILD);
+  test("a descendant's chain stops proving ownership when its parent leaves the scope", () => {
+    const { lineageOf, membership } = world();
+    const lineage = lineageOf(GRANDCHILD);
     expect(lineage).toMatchObject({ kind: "descendant", leader: { pid: LEADER } });
     expect(lineage.kind === "descendant" && lineage.chain.map((step) => step.pid)).toEqual([
       GRANDCHILD,
       CHILD,
       LEADER,
     ]);
+
+    membership.place(SCOPE, [LEADER, GRANDCHILD]);
+    expect(lineageOf(GRANDCHILD)).toMatchObject({
+      kind: "unresolved",
+      reason: "the member's parents leave the seat scope",
+    });
   });
 
   test("a member outside the scope, gone, or with another start is outside", () => {
@@ -106,48 +113,27 @@ function proofTests(): void {
     expect(lineageOf(GRANDCHILD).kind).toBe("outside");
     expect(lineageOf(CHILD, { procStart: startOf(STRANGER) }).kind).toBe("outside");
   });
-
-  test("without a scope, a member whose parents end without the leader is outside its tree", () => {
-    const unscoped = { owner: { pid: LEADER } };
-    expect(world().lineageOf(STRANGER, unscoped).kind).toBe("outside");
-    expect(world().lineageOf(GRANDCHILD, unscoped).kind).toBe("descendant");
-  });
-}
-
-/** Makes `pid` refuse `read`, keeping its fact as it was put. */
-function refuse(facts: ProcessFactsMemory, pid: number, read: "fact" | "identity"): void {
-  const current = facts.fact(pid);
-  if (current.kind !== "known") {
-    throw new Error(`no process ${pid}`);
-  }
-  facts.put(current.value, { unreadable: [read] });
 }
 
 function readTests(): void {
-  test("a parent whose fact the host refuses, as macOS refuses another user's, is climbed by its identity", () => {
+  test("without a scope, an outside parent needs a readable identity but not a full fact", () => {
     const { lineageOf, facts } = world();
-    refuse(facts, INIT, "fact");
-    expect(lineageOf(STRANGER, { owner: { pid: LEADER } }).kind).toBe("outside");
-    expect(lineageOf(GRANDCHILD, { owner: { pid: LEADER } }).kind).toBe("descendant");
-  });
-
-  test("a step whose identity the host cannot read makes the walk unknown, never outside", () => {
-    const { lineageOf, facts } = world();
-    refuse(facts, INIT, "identity");
-    expect(lineageOf(STRANGER, { owner: { pid: LEADER } }).kind).toBe("unknown");
+    const owner = { pid: LEADER };
+    const init = facts.fact(INIT);
+    if (init.kind !== "known") {
+      throw new Error("missing init");
+    }
+    expect(lineageOf(STRANGER, { owner }).kind).toBe("outside");
+    // A foreign ancestor's full fact can be unreadable on macOS even when its identity is known.
+    facts.put(init.value, { unreadable: ["fact"] });
+    expect(lineageOf(STRANGER, { owner }).kind).toBe("outside");
+    expect(lineageOf(GRANDCHILD, { owner }).kind).toBe("descendant");
+    facts.put(init.value, { unreadable: ["identity"] });
+    expect(lineageOf(STRANGER, { owner }).kind).toBe("unknown");
   });
 }
 
 function scopeTests(): void {
-  test("a member whose parents leave the seat scope is unresolved, left to the scope's own membership", () => {
-    const { lineageOf, membership } = world();
-    membership.place(SCOPE, [LEADER, GRANDCHILD]);
-    expect(lineageOf(GRANDCHILD)).toMatchObject({
-      kind: "unresolved",
-      reason: "the member's parents leave the seat scope",
-    });
-  });
-
   test("a membership the host cannot tell makes the walk unknown, never outside", () => {
     const { lineageOf } = world(
       (membership: ContainmentMembershipMemory): ContainmentMembership => ({
@@ -164,15 +150,12 @@ function scopeTests(): void {
   });
 
   test("where a process can leave its containment, membership is no proof and the walk follows parents alone", () => {
-    const { lineageOf } = world(
-      (membership: ContainmentMembershipMemory): ContainmentMembership => ({ ...membership, canLeave: true }),
-    );
-    expect(lineageOf(STRANGER).kind).not.toBe("descendant");
-    const reached = world((membership: ContainmentMembershipMemory): ContainmentMembership => {
+    const { lineageOf } = world((membership: ContainmentMembershipMemory): ContainmentMembership => {
       membership.place(SCOPE, [LEADER]);
       return { ...membership, canLeave: true };
-    }).lineageOf(GRANDCHILD);
-    expect(reached.kind).toBe("descendant");
+    });
+    expect(lineageOf(STRANGER).kind).toBe("unresolved");
+    expect(lineageOf(GRANDCHILD).kind).toBe("descendant");
   });
 }
 

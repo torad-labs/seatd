@@ -69,43 +69,11 @@ test.each<{ readonly name: string; readonly modes: string; readonly notices: str
 
 describe("seatd attach --safe", () => {
   test(
-    "sanitizes the seat's output on the viewport",
-    isolated(async (cleanups) => {
-      const { daemon, tty, exit } = await attachRun({
-        cleanups,
-        attach: { isRawTransport: false, isSafeRender: true },
-      });
-      expect(daemon.attachRequests).toEqual([
-        { seat: SEAT, viewport: { cols: 80, rows: 24 }, inputModes: true },
-      ]);
-      daemon.output(`a${ESC}]52;c;c2VjcmV0\u0007b`);
-      daemon.exit();
-      expect(await exit).toBe(0);
-      expect(tty.written.join("")).toBe(`ab${TERMINAL_RESTORE}`);
-    }),
-  );
-
-  test(
-    "lets the viewport's cursor through, and reports nothing blocked for it",
-    isolated(async (cleanups) => {
-      const { daemon, tty, exit, errLines } = await attachRun({
-        cleanups,
-        attach: { isRawTransport: false, isSafeRender: true },
-      });
-      const paint = `${ESC}[1;1Hok${ESC}[0m${ESC}[K${ESC}[1;3H${ESC}[?25h`;
-      daemon.output(paint);
-      daemon.exit();
-      expect(await exit).toBe(0);
-      expect(tty.written.join("")).toBe(paint + TERMINAL_RESTORE);
-      expect(errLines.map((entry) => entry.line)).toEqual([`[seat ${SEAT} exited]`]);
-    }),
-  );
-
-  test(
     "composes with --raw: sanitized output, and a divergence repaired by the resize wiggle",
     isolated(async (cleanups) => {
       const { daemon, tty, exit, errLines } = await attachRun({
         cleanups,
+        size: { cols: 600, rows: ROWS },
         attach: { isRawTransport: true, isSafeRender: true },
       });
       expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true }]);
@@ -122,12 +90,29 @@ describe("seatd attach --safe", () => {
         "attach: output to this terminal was dropped, so the seat is asked to repaint",
         `attach: blocked terminal CSI sequence (${`${ESC}[?9999h`.length} bytes)`,
       ]);
-      expect(errLines.map((entry) => entry.line)).toEqual([`[seat ${SEAT} exited]`]);
+      expect(errLines).toEqual([
+        { line: `[seat ${SEAT} exited]`, isRawWhenPrinted: false, isRestoredWhenPrinted: true },
+      ]);
     }),
   );
 });
 
 describe("seatd attach's viewport", () => {
+  test(
+    "--raw answers terminal queries and asks for no viewport, whatever the window's size",
+    isolated(async (cleanups) => {
+      const { daemon, exit } = await attachRun({
+        cleanups,
+        attach: { isRawTransport: true, isSafeRender: false },
+        size: { cols: 600, rows: 60 },
+      });
+      expect(daemon.attaches).toEqual([undefined]);
+      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true, terminalReplies: true }]);
+      daemon.exit();
+      expect(await exit).toBe(0);
+    }),
+  );
+
   test(
     "a window narrower than a viewport may be still attaches as a crop, at the narrowest one",
     isolated(async (cleanups) => {
@@ -171,21 +156,6 @@ describe("seatd attach's viewport", () => {
       expect(await exit).toBe(0);
     }),
   );
-
-  test(
-    "--raw answers terminal queries and asks for no viewport, whatever the window's size",
-    isolated(async (cleanups) => {
-      const { daemon, exit } = await attachRun({
-        cleanups,
-        attach: { isRawTransport: true, isSafeRender: false },
-        size: { cols: 600, rows: 60 },
-      });
-      expect(daemon.attaches).toEqual([undefined]);
-      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true, terminalReplies: true }]);
-      daemon.exit();
-      expect(await exit).toBe(0);
-    }),
-  );
 });
 
 /** What a read-only attach asks of the daemon: the seat's mode checkpoint always, and never that its terminal queries be answered. */
@@ -211,3 +181,24 @@ for (const { isRawTransport, isSafeRender, asked } of READ_ONLY_REQUESTS) {
     }),
   );
 }
+
+test(
+  "a safe read-only viewport requests modes, blocks clipboard writes and sends no keystrokes",
+  isolated(async (cleanups) => {
+    const { daemon, tty, exit } = await attachRun({
+      cleanups,
+      attach: { ...VIEWPORT, isReadOnly: true, isSafeRender: true },
+    });
+    expect(daemon.attachRequests).toEqual([
+      { seat: SEAT, viewport: { cols: 80, rows: 24 }, inputModes: true },
+    ]);
+    daemon.output(`still${ESC}]52;c;c2VjcmV0\u0007 visible`);
+    await until(() => tty.written.includes("still visible"), "the viewer's live output");
+    tty.type("do not type this\r\u0001");
+    tty.type("d");
+    expect(await exit).toBe(0);
+    expect(daemon.writes).toEqual([]);
+    expect(tty.written).toEqual(["still visible", TERMINAL_RESTORE]);
+    expect(tty.isRaw).toBe(false);
+  }),
+);

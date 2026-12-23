@@ -10,7 +10,7 @@ import { answerOf } from "./turn-inbox-answers.service.ts";
  * stored before its first receipt, every answer before it is sent, and its `handed` mark before its line is offered.
  */
 
-test("every answer a connection reads is already the last answer the store holds, and the row keeps no words once over", async () => {
+test("the store precedes every receipt and replays them after restart without retaining or resending the text", async () => {
   const world = pipeQueueWorld();
   const lastStored: (string | undefined)[] = [];
   const inner = listenerOf();
@@ -35,6 +35,16 @@ test("every answer a connection reads is already the last answer the store holds
     seam: { kind: "pipe", uuid: "uuid-1", write: "written" },
   });
   expect(row?.finalAt).toBeNumber();
+  world.queue.seatEnded("seat-gone");
+
+  const next = pipeQueueWorld({ inbox: world.inbox });
+  const asker = next.listener();
+  await next.send({ kind: "status", id: "m1" }, asker);
+  await next.send(message("m1", "Ship it"), asker);
+  await next.tick();
+
+  expect(asker.heard).toEqual([...caller.heard, ...caller.heard]);
+  expect(next.session.written()).toEqual([]);
 });
 
 test("an insert the store refuses ends the message store-failed, and no line is ever written", async () => {
@@ -89,21 +99,4 @@ test("a program's message is still a program's to the daemon that starts while i
     { text: "Built", isProgram: true },
     { text: "Ship it", isProgram: undefined },
   ]);
-});
-
-test("a finished id replays from the store after the seat's process ended", async () => {
-  const world = pipeQueueWorld();
-  const caller = world.listener();
-  await world.send(message("m1", "Ship it"), caller);
-  await world.tick();
-  world.queue.seatEnded("seat-gone");
-
-  const next = pipeQueueWorld({ inbox: world.inbox });
-  const asker = next.listener();
-  await next.send({ kind: "status", id: "m1" }, asker);
-  await next.send(message("m1", "Ship it"), asker);
-  await next.tick();
-
-  expect(asker.heard).toEqual([...caller.heard, ...caller.heard]);
-  expect(next.session.written()).toEqual([]);
 });

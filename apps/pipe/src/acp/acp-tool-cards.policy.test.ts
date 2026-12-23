@@ -34,26 +34,6 @@ test("translates invoke_subagent into Claude's Task tool with local_agent tracki
   expect(JSON.stringify(card)).not.toContain("invoke_subagent");
 });
 
-test("maps call_mcp_tool to Desktop's mcp__<server>__<tool> action card", () => {
-  const card = toolCardOf({
-    toolCallId: "call-mcp-1",
-    name: "call_mcp_tool",
-    title: "Start linked session",
-    rawInput: wireObject([
-      ["ServerName", "ccd_session"],
-      ["ToolName", "start_session"],
-      ["Arguments", { title: "Audit", prompt: "Inspect logs" }],
-    ]),
-  });
-  expect(card).toEqual({
-    name: "mcp__ccd_session__start_session",
-    input: { title: "Audit", prompt: "Inspect logs" },
-    title: "Start linked session",
-    trackedTask: undefined,
-    mcpServerName: "ccd_session",
-  });
-});
-
 test("maps run_command (foreground & daemon) to Bash with local_bash tracking and kills to TaskStop", () => {
   const daemonCard = toolCardOf({
     toolCallId: "call-bash-1",

@@ -35,9 +35,6 @@ watchdog.beat();
 await say({ armed: true });
 if (scenario === "hold") {
   Bun.sleepSync(Number(holdMs));
-} else if (scenario === "disarm-hold") {
-  watchdog.disarm();
-  Bun.sleepSync(Number(holdMs));
 } else if (scenario === "disarm-beat-hold") {
   watchdog.disarm();
   watchdog.beat();

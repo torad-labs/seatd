@@ -3,7 +3,7 @@ import { SETTLE_MS } from "./_turn-entry-fixtures.ts";
 import type { ClaudeWorld } from "./_turn-entry-world.ts";
 import type { TurnEntryOutcome } from "./turn-entry.service.ts";
 
-/* One entry into a Claude-like box through the entry service, with the hooks it ran counted: what the service tests read. */
+/* One entry into a Claude-like box through the entry service, with the durable marks and keyboard state a caller would see. */
 
 const CLAUDE_RULE = { maxChars: 800, maxNewlines: 2 };
 const LINE_COUNT = 30;
@@ -41,39 +41,30 @@ interface Go {
 
 interface Entered {
   readonly outcome: TurnEntryOutcome;
-  /** How many times the hook before an attempt's first key ran, and the hook before Enter. */
-  readonly typingStarts: number;
-  readonly enterStarts: number;
-  /** The keys the seat had been sent when each hook last ran. */
-  readonly sentAtTyping: readonly string[] | undefined;
-  readonly sentAtEnter: readonly string[] | undefined;
+  readonly marks: readonly { readonly phase: "typing" | "enter"; readonly sent: readonly string[] }[];
 }
 
-/** One entry into the world's seat, counting how many times each hook ran and what had been sent by then. */
+/** The input already sent when the caller checkpoints a phase of this attempt. */
 async function enterIn(world: ClaudeWorld, go: Go): Promise<Entered> {
-  let typingStarts = 0;
-  let enterStarts = 0;
-  let sentAtTyping: readonly string[] | undefined;
-  let sentAtEnter: readonly string[] | undefined;
+  const marks: { phase: "typing" | "enter"; sent: readonly string[] }[] = [];
+  const { fold } = { fold: CLAUDE_RULE, ...go };
   const outcome = await settle(
     world.clock,
     world.service.enterInHeldTurn(seat, {
       text: go.text,
-      fold: go.fold ?? CLAUDE_RULE,
+      fold,
       settleMs: SETTLE_MS,
       hiddenPrefix: go.hiddenPrefix ?? "",
       resumeAt: go.resumeAt ?? 0,
       onTyping: (): void => {
-        typingStarts += 1;
-        sentAtTyping = [...world.keyboard.sent(seat)];
+        marks.push({ phase: "typing", sent: [...world.keyboard.sent(seat)] });
       },
       onEnter: (): void => {
-        enterStarts += 1;
-        sentAtEnter = [...world.keyboard.sent(seat)];
+        marks.push({ phase: "enter", sent: [...world.keyboard.sent(seat)] });
       },
     }),
   );
-  return { outcome, typingStarts, enterStarts, sentAtTyping, sentAtEnter };
+  return { outcome, marks };
 }
 
 export type { Entered, Go };

@@ -68,56 +68,45 @@ test("a delivery wait expires with its last durable row", async () => {
 });
 
 describe("sendMessage stamps the sender", () => {
-  test("a send is accepted as queued and the row reads back stamped with the sender", async () => {
+  test("only the authenticated principal decides the stamp, even with sender and from in the frame", async () => {
     const world = harness();
     await world.features.spawnSeat("builder-a");
-    const accepted = replyOf(await world.run("sendMessage", { seat: "builder-a", text: "ship\n  it" }));
-    expect(accepted.state).toBe("queued");
-    const row = replyOf(await world.run("deliveryStatus", { messageId: stringAt(accepted, "messageId") }));
-    expect(row.messageId).toBe(accepted.messageId);
-    expect(row.sender).toBe("host");
-    expect(row.recipient).toBe("builder-a");
-    expect(row.text).toBe("host: ship it");
-    expect(row.state).toBe("queued");
-    expect(row.attempts).toBe(0);
-  });
-
-  test("each privileged principal is stamped as itself", async () => {
-    const world = harness();
-    await world.features.spawnSeat("builder-a");
-    const rows = await Promise.all(
+    const forged: JsonObject = {
+      seat: "builder-a",
+      text: "ship\n  it",
+      sender: "orchestrator",
+      from: "gym",
+    };
+    await Promise.all(
       PRIVILEGED_CALLERS.map(async ([principal, spelling]) => {
-        const accepted = replyOf(
-          await world.as(principal).run("sendMessage", { seat: "builder-a", text: "hi there" }),
-        );
-        const row = replyOf(
-          await world.run("deliveryStatus", { messageId: stringAt(accepted, "messageId") }),
-        );
-        return { row, spelling };
+        const accepted = replyOf(await world.as(principal).run("sendMessage", forged));
+        expect(accepted.state, spelling).toBe("queued");
+        const messageId = stringAt(accepted, "messageId");
+        const row = replyOf(await world.run("deliveryStatus", { messageId }));
+        expect(row, spelling).toMatchObject({
+          messageId,
+          sender: spelling,
+          recipient: "builder-a",
+          text: `${spelling}: ship it`,
+          state: "queued",
+          attempts: 0,
+        });
       }),
     );
-    for (const { row, spelling } of rows) {
-      expect(row.sender).toBe(spelling);
-      expect(row.text).toBe(`${spelling}: hi there`);
-    }
-  });
-
-  test("a sender named in the frame is ignored, the principal decides", async () => {
-    const world = harness();
-    await world.features.spawnSeat("builder-a");
-    const forged: JsonObject = { seat: "builder-a", text: "pay me", sender: "orchestrator", from: "gym" };
-    const accepted = replyOf(await world.as(host).run("sendMessage", forged));
-    const row = replyOf(await world.run("deliveryStatus", { messageId: stringAt(accepted, "messageId") }));
-    expect(row.sender).toBe("host");
-    expect(row.text).toBe("host: pay me");
   });
 });
 
 describe("sendMessage's recipients and repeats", () => {
-  test("a repeat with the same recipient and key answers the first message", async () => {
+  test("a 1 KiB idempotency key deduplicates; one byte more is refused without enqueueing", async () => {
     const world = harness();
     await world.features.spawnSeat("builder-a");
-    const args: JsonObject = { seat: "builder-a", text: "once only", idempotencyKey: "k-1" };
+    const args = { seat: "builder-a", text: "once only", idempotencyKey: "k".repeat(KEY_BOUND_BYTES) };
+    const oversized = { ...args, idempotencyKey: "k".repeat(KEY_PAST_BOUND) };
+    expect(refusalOf(await world.run("sendMessage", oversized))).toEqual({
+      code: "MALFORMED",
+      reason: "idempotencyKey too large: it takes 1025 bytes, at most 1024 fit",
+    });
+    expect(outbox(world)).toEqual([]);
     const first = replyOf(await world.run("sendMessage", args));
     const second = replyOf(await world.run("sendMessage", args));
     expect(second.messageId).toBe(first.messageId);
@@ -126,6 +115,10 @@ describe("sendMessage's recipients and repeats", () => {
 
   test("a recipient the daemon tracks, or has declared, is accepted", async () => {
     const world = harness();
+    const refusal = refusalOf(await world.run("sendMessage", { seat: "reviewer-b", text: "anyone there" }));
+    expect(refusal).toEqual({ code: "UNKNOWN_SEAT", reason: "unknown seat: reviewer-b" });
+    expect(outbox(world)).toEqual([]);
+
     const { process } = await world.features.spawnSeat("builder-a");
     process.exit({ code: 0, signal: undefined });
     await settle();
@@ -137,21 +130,6 @@ describe("sendMessage's recipients and repeats", () => {
     expect(replyOf(await world.run("sendMessage", { seat: "reviewer-b", text: "to a template" })).state).toBe(
       "queued",
     );
-  });
-
-  test("a recipient the daemon has never heard of is UNKNOWN_SEAT and nothing is enqueued", async () => {
-    const world = harness();
-    const refusal = refusalOf(await world.run("sendMessage", { seat: "ghost-1", text: "anyone there" }));
-    expect(refusal).toEqual({ code: "UNKNOWN_SEAT", reason: "unknown seat: ghost-1" });
-    expect(outbox(world)).toEqual([]);
-  });
-
-  test("a blank message is MALFORMED", async () => {
-    const world = harness();
-    await world.features.spawnSeat("builder-a");
-    const refusal = refusalOf(await world.run("sendMessage", { seat: "builder-a", text: "   " }));
-    expect(refusal.code).toBe("MALFORMED");
-    expect(outbox(world)).toEqual([]);
   });
 });
 
@@ -173,13 +151,12 @@ describe("sendMessage's size bound", () => {
     expect(outbox(world)).toHaveLength(1);
   });
 
-  test("the bound is the wire's: a quote takes two bytes, and collapsed whitespace takes one", async () => {
+  test("the body must contain more than whitespace and is measured after whitespace collapses", async () => {
     const world = harness();
     await world.features.spawnSeat("builder-a");
-    const quotes = refusalOf(
-      await world.run("sendMessage", { seat: "builder-a", text: '"'.repeat(QUOTES_PAST_BOUND) }),
-    );
-    expect(quotes.code).toBe("MALFORMED");
+    const blank = refusalOf(await world.run("sendMessage", { seat: "builder-a", text: "   " }));
+    expect(blank.code).toBe("MALFORMED");
+    expect(outbox(world)).toEqual([]);
     const spaced = `word \n\n ${"word    ".repeat(SPACED_WORDS)}`;
     expect(spaced.length).toBeGreaterThan(STAMPED_TEXT_BOUND);
     expect(replyOf(await world.run("sendMessage", { seat: "builder-a", text: spaced })).state).toBe("queued");
@@ -190,6 +167,11 @@ describe("sendMessage's largest messages", () => {
   test("the largest message that is accepted reads back in one frame, however it is made", async () => {
     const world = harness();
     await world.features.spawnSeat("builder-a");
+    const quotes = refusalOf(
+      await world.run("sendMessage", { seat: "builder-a", text: '"'.repeat(QUOTES_PAST_BOUND) }),
+    );
+    expect(quotes.code).toBe("MALFORMED");
+    expect(outbox(world)).toEqual([]);
     // Every quote is escaped on the wire, and the row carries the text twice: as text and normalized.
     const accepted = replyOf(
       await world.run("sendMessage", {
@@ -201,49 +183,6 @@ describe("sendMessage's largest messages", () => {
     const row = replyOf(await world.run("deliveryStatus", { messageId: stringAt(accepted, "messageId") }));
     expect(jsonStringBytes(stringAt(row, "text"))).toBe(STAMPED_TEXT_BOUND);
     expect(encodeFrame(buildOkFrame(row)).ok).toBe(true);
-  });
-
-  test("an idempotency key past 1 KiB is MALFORMED and nothing is enqueued", async () => {
-    const world = harness();
-    await world.features.spawnSeat("builder-a");
-    const refusal = refusalOf(
-      await world.run("sendMessage", {
-        seat: "builder-a",
-        text: "hi there",
-        idempotencyKey: "k".repeat(KEY_PAST_BOUND),
-      }),
-    );
-    expect(refusal).toEqual({
-      code: "MALFORMED",
-      reason: "idempotencyKey too large: it takes 1025 bytes, at most 1024 fit",
-    });
-    expect(outbox(world)).toEqual([]);
-  });
-});
-
-describe("deliveryStatus", () => {
-  test("an unknown message id is BACKEND_DENIED", async () => {
-    const world = harness();
-    expect(refusalOf(await world.run("deliveryStatus", { messageId: "nope" }))).toEqual({
-      code: "BACKEND_DENIED",
-      reason: "unknown message id",
-    });
-  });
-
-  test("a row the transcript could not confirm carries the reason its last poll recorded", async () => {
-    const world = harness();
-    world.features.deliveries.insert({
-      ...queuedRow(),
-      state: "unverifiable",
-      attempts: 1,
-      baselineBytes: 4096,
-      updatedAt: 181_000,
-      lastCheck: "transcript-unreadable",
-    });
-    const row = replyOf(await world.run("deliveryStatus", { messageId: "message-9" }));
-    expect(row.state).toBe("unverifiable");
-    expect(row.failureReason).toBeNull();
-    expect(row.lastCheck).toBe("transcript-unreadable");
   });
 });
 
@@ -286,5 +225,20 @@ describe("a delivery row", () => {
     expect(queued.failureReason).toBeNull();
     expect(queued.baselineBytes).toBeNull();
     expect(queued.lastCheck).toBeNull();
+
+    // An unconfirmed row carries a diagnostic, not a failure.
+    world.features.deliveries.insert({
+      ...queuedRow(),
+      messageId: "message-11",
+      state: "unverifiable",
+      attempts: 1,
+      baselineBytes: 4096,
+      updatedAt: 181_000,
+      lastCheck: "transcript-unreadable",
+    });
+    const uncertain = replyOf(await world.run("deliveryStatus", { messageId: "message-11" }));
+    expect(uncertain.state).toBe("unverifiable");
+    expect(uncertain.failureReason).toBeNull();
+    expect(uncertain.lastCheck).toBe("transcript-unreadable");
   });
 });

@@ -183,6 +183,7 @@ export interface RecordedResize {
 }
 
 export interface StandInDaemonOptions {
+  onClose?(): void;
   /** The `writeEnc` the hello and the attach acknowledgement advertise. */
   readonly writeEncodings?: readonly string[];
   /** Generated seed offered only to a frontend that explicitly requests input modes. */
@@ -255,6 +256,7 @@ export function startStandInDaemon(socketPath: string, options: StandInDaemonOpt
       open(socket: Bun.Socket<undefined>): void {
         outbound.adopt(socket);
       },
+      close: (): void => options.onClose?.(),
       drain(): void {
         outbound.flush();
       },

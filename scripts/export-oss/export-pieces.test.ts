@@ -70,12 +70,16 @@ function linesIn(bytes: Uint8Array): number {
   return bytes.filter((byte) => byte === LINE_FEED).length;
 }
 
-test("each piece is one fragment to gitleaks, blank past every mark it can hold, and they end with the text", () => {
+test("each piece fits one gitleaks fragment and its blank header never maps to the source", () => {
+  const edge = ISO_MARK_END - TAR_MARK_END - 1;
   fc.assert(
     fc.property(fc.integer({ min: 0, max: LONGEST_TEXT }), fc.integer({ min: 1 }), (length, seed) => {
       const text = fillerOf(length, seed);
       const pieces = piecesOf(text);
-      for (const { bytes } of pieces) {
+      expect(pieces.length).toBeGreaterThanOrEqual(Math.max(1, Math.ceil(length / PIECE)));
+      for (const piece of pieces) {
+        const { bytes } = piece;
+        expect(lineInText(piece, 1)).toBeUndefined();
         const header = headerOf(bytes);
         expect(bytes.length).toBeLessThanOrEqual(PIECE);
         expect(bytes.subarray(0, header - 1).every((byte) => byte === SPACE)).toBe(true);
@@ -88,6 +92,18 @@ test("each piece is one fragment to gitleaks, blank past every mark it can hold,
       expect(text.subarray(0, first.length)).toEqual(first);
       expect(text.subarray(text.length - last.length)).toEqual(last);
     }),
+    // Always exercise both sides of the short header limit and both single and multi-piece inputs.
+    {
+      examples: [
+        [edge - 1, 1],
+        [edge, 1],
+        [edge + 1, 1],
+        [edge + 2, 1],
+        [1, 1],
+        [PIECE, 1],
+      ],
+      numRuns: 106,
+    },
   );
 });
 
@@ -117,24 +133,4 @@ test("any run no longer than the overlap lies whole in a piece, on the line of t
       },
     ),
   );
-});
-
-test("a text at the edge of the short header's reach is blank past every mark its piece can hold", () => {
-  // The longest text a short header keeps a piece under the ISO mark's reach with, and the lengths around it.
-  const edge = ISO_MARK_END - TAR_MARK_END - 1;
-  for (const length of [edge - 1, edge, edge + 1, edge + 2]) {
-    for (const { bytes } of piecesOf(fillerOf(length, 1))) {
-      const header = headerOf(bytes);
-      expect(header).toBeGreaterThan(TAR_MARK_END);
-      expect(bytes.length <= ISO_MARK_END || header > ISO_MARK_END).toBe(true);
-    }
-  }
-});
-
-test("the header's line is no line of the text", () => {
-  const lines = [...piecesOf(fillerOf(PIECE, 1)), ...piecesOf(fillerOf(1, 1))].map((piece) =>
-    lineInText(piece, 1),
-  );
-  expect(lines.length).toBeGreaterThan(2);
-  expect(lines.every((line) => line === undefined)).toBe(true);
 });

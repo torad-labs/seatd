@@ -21,13 +21,7 @@ import type { InteractionObserver, SessionFact, WorkFact } from "./acp-interacti
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
-/*
- * The scene the interaction-trace tests of the bridge share: the real ACP session (`runAcpSession`) with each `agy`
- * it starts a fake whose prompts stay open until the test answers them, the transcript `agy` writes as the bridge
- * watches it, and one log holding, in the order they happened, every fact the trace gave its observer and every line
- * Desktop was shown. A scene without an observer is the bridge exactly as it runs with none.
- */
-
+/** The real session, scripted agent edges, and an ordered record of facts and frames. */
 const MODEL = "--model=claude-antigravity--gem-4-neon";
 const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
@@ -62,6 +56,7 @@ interface InteractionScene {
 }
 
 interface SceneOptions {
+  readonly protocol?: typeof runAcpSession;
   readonly isObserved?: boolean;
   /** How many `agy`s the bridge may start, one after another; one unless given. */
   readonly agyCount?: number;
@@ -111,7 +106,8 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
   const started = { count: 0 };
   const stdin = createLineStream();
   const { lines, write, observe } = sceneWires(options, { lines: stdin.iterable, log: harness.deps.log });
-  const running = runAcpSession(
+  const run = options.protocol ?? runAcpSession;
+  const running = run(
     {
       ...harness.deps,
       unsolicitedIdleMs: IDLE_MS,

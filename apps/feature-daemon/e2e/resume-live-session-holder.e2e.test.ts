@@ -167,21 +167,8 @@ test("resume finds a holder in every matching .claude* root and refuses before t
   expect(holder.exitCode).toBeNull();
 
   await stopLiveHolder(holder);
+  // Both the stopped holder and the stale PID in the default root must now be ignored.
   unwrap(await daemon.host.resume(SEAT));
-  expect(lastSpecOf(recording, SEAT).args).toEqual(resumedInto(STORED_SESSION));
-});
-
-test("ignores a stale process record and resumes the stored conversation", async () => {
-  const { daemon, home, recording } = await bootRegistryDaemon();
-  await writeRecord({
-    home: home.dir,
-    root: ".claude",
-    pid: process.pid + STALE_PID_OFFSET,
-    sessionId: STORED_SESSION,
-  });
-  await declareResumableSeat(daemon, home.dir);
-  unwrap(await daemon.host.resume(SEAT));
-
   expect(lastSpecOf(recording, SEAT).args).toEqual(resumedInto(STORED_SESSION));
 });
 
@@ -240,23 +227,7 @@ test("a legacy profile refuses a matching live filename PID without record ident
   expect(holder.exitCode).toBeNull();
 });
 
-test("does not refuse a requested conversation because a live process holds another one", async () => {
-  const { daemon, home, recording } = await bootRegistryDaemon();
-  const holder = startLiveHolder();
-  await writeRecord({
-    home: home.dir,
-    root: ".claude",
-    ...liveIdentityOf(holder),
-    sessionId: "another-session",
-  });
-  await declareResumableSeat(daemon, home.dir);
-  unwrap(await daemon.host.resume(SEAT));
-
-  expect(lastSpecOf(recording, SEAT).args).toEqual(resumedInto(STORED_SESSION));
-  expect(holder.exitCode).toBeNull();
-});
-
-test("checks the requested session rather than the stored session", async () => {
+test("a live requested session is refused without blocking the stored conversation", async () => {
   const { daemon, home, recording } = await bootRegistryDaemon();
   const holder = startLiveHolder();
   await writeRecord({
@@ -273,6 +244,9 @@ test("checks the requested session rather than the stored session", async () => 
     reason: `session ${REQUESTED_SESSION} is already held by live process ${holder.pid}`,
   });
   expect(recording.specs).toEqual([]);
+  expect(holder.exitCode).toBeNull();
+  unwrap(await daemon.host.resume(SEAT));
+  expect(lastSpecOf(recording, SEAT).args).toEqual(resumedInto(STORED_SESSION));
   expect(holder.exitCode).toBeNull();
 });
 

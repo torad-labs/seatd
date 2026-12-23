@@ -11,7 +11,9 @@
  * unless `ACP_SWEEP_KEEP_GOING=1` asks for a full survey. Exits 1 when any seed failed, 2 on invalid counts.
  */
 
+import { TEMP_FOLDER } from "./environment.ts";
 import { workerCountOf } from "./host-sizing.ts";
+import { failedTests, reportedTests, skippedTests } from "./skipped-tests.ts";
 
 const DEFAULT_SEEDS = 20;
 const DEFAULT_RUNS = 50_000;
@@ -72,6 +74,30 @@ function failureLinesOf(output: string, code: number, seed: number): string {
   return reported.map((line) => `  ${line.trim()}`).join("\n");
 }
 
+// Bun may hide passing names on the console in agent sessions. A zero exit alone
+// also covers filters that ran nothing. JUnit lists filtered cases as skipped.
+async function takeReport(path: string): Promise<string> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    return "";
+  }
+  try {
+    return await file.text();
+  } finally {
+    await file.delete();
+  }
+}
+
+function hasPassed(report: string, marker: string): boolean {
+  const matches = (entry: { readonly file: string; readonly name: string }): boolean =>
+    entry.file === PROPERTY_TEST && entry.name.includes(marker);
+  return (
+    reportedTests(report).some(matches) &&
+    !skippedTests(report).some(matches) &&
+    failedTests(report).length === 0
+  );
+}
+
 /** Runs the property from `seed` for `runs` orderings; returns what broke, `"aborted"`, or undefined when it held. */
 async function sweepSeed(
   seed: number,
@@ -83,10 +109,13 @@ async function sweepSeed(
     return { kind: "aborted" };
   }
   // Do not reload the replay path from .env.test after removing it from the inherited environment.
+  const reportPath = `${TEMP_FOLDER}/seatd-sweep-${crypto.randomUUID()}.xml`;
   const command = [
     process.execPath,
     "test",
     "--no-env-file",
+    "--reporter=junit",
+    `--reporter-outfile=${reportPath}`,
     PROPERTY_TEST,
     "--test-name-pattern",
     PROPERTY_NAME,
@@ -112,14 +141,14 @@ async function sweepSeed(
     child.exited,
   ]);
   active.children.delete(child);
+  const report = await takeReport(reportPath);
   if (code !== EXIT_CLEAN && active.hasFailed && !active.shouldKeepGoing) {
     return { kind: "aborted" };
   }
   const output = `${out}\n${err}`;
   if (code === EXIT_CLEAN) {
-    // A filter that matched no test also exits zero. Require this seed and count on the passing property.
     const marker = `${PROPERTY_NAME} (ACP_MODEL_SEED=${seed}, ${runs} orderings)`;
-    if (output.split("\n").some((line) => line.startsWith("(pass) ") && line.includes(marker))) {
+    if (hasPassed(report, marker)) {
       return { kind: "passed" };
     }
     abortActive(active);

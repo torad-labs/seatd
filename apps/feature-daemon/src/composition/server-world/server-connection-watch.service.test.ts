@@ -25,34 +25,13 @@ const BRACKETED_PASTE_ON = `${ESC}[?2004h`;
 const BRACKETED_PASTE_OFF = `${ESC}[?2004l`;
 const PASTE_END_MARKER = `${ESC}[201~`;
 
-test("an unchanged watchResize still paints behind its acknowledgement to repair local reflow", async () => {
-  const world = await startedWorld();
-  const { seat, process } = await liveSeat(world, "agent-1");
-  await printed(process, "unchanged target>");
-  const peer = await hostPeer(world);
-  const viewport = { cols: 80, rows: 24 };
-  peer.verb("watch", { seat, viewport });
-  await untilUnread(peer, 2);
-  peer.messages();
-  peer.verb("watchResize", { seat, ...viewport });
-  await untilUnread(peer, 2);
-  const resized = peer.messages();
-  expect(resizeAckOf(leadingResponse(resized, "unchanged watchResize ack"))).toEqual({
-    isViewport: true,
-    ...viewport,
-  });
-  expect(outputChunk(onlyEvent(resized, 1))).toContain("unchanged target>");
-  expect(process.size).toEqual(DEFAULT_GRID);
-  expect(world.features.screens.sizeOf(seat)).toEqual(DEFAULT_GRID);
-  await world.server.close();
-});
-
 test("watch snapshots and watchResize leave the canonical screen and PTY dimensions unchanged", async () => {
   const world = await startedWorld();
   const { seat, process } = await liveSeat(world, "agent-1");
   await printed(process, "ready>");
   const peer = await hostPeer(world);
-  peer.verb("watch", { seat, viewport: { cols: 100, rows: 30 } });
+  const viewport = { cols: 100, rows: 30 };
+  peer.verb("watch", { seat, viewport });
   await untilUnread(peer, 2);
   const initial = peer.messages();
   expect(initial).toHaveLength(2);
@@ -63,6 +42,18 @@ test("watch snapshots and watchResize leave the canonical screen and PTY dimensi
     canonicalRows: 24,
   });
   expect(outputChunk(onlyEvent(initial, 1))).toContain("ready>");
+  // Returning to the same size after local reflow still requires a full paint.
+  peer.verb("watchResize", { seat, ...viewport });
+  await untilUnread(peer, 2);
+  const unchanged = peer.messages();
+  expect(resizeAckOf(leadingResponse(unchanged, "unchanged watchResize ack"))).toEqual({
+    isViewport: true,
+    ...viewport,
+  });
+  expect(outputChunk(onlyEvent(unchanged, 1))).toContain("ready>");
+  expect(process.size).toEqual(DEFAULT_GRID);
+  expect(world.features.screens.sizeOf(seat)).toEqual(DEFAULT_GRID);
+
   peer.verb("watchResize", { seat, cols: 150, rows: 40, viewport: false });
   await untilUnread(peer, 2);
   const resized = peer.messages();

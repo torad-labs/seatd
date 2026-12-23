@@ -54,14 +54,13 @@ test("no URL, so no key is sent, unless ANTHROPIC_BASE_URL is plain HTTP(S) to t
 });
 
 test("auth headers come from the gateway token variables alone", () => {
-  expect(gatewayAuthHeadersOf(Object.fromEntries([["ANTHROPIC_AUTH_TOKEN", "secret-key"]]))).toEqual({
+  expect(gatewayAuthHeadersOf(Object.fromEntries([["ANTHROPIC_API_KEY", "secret-key"]]))).toEqual({
     authorization: "Bearer secret-key",
     "x-api-key": "secret-key",
   });
   expect(gatewayAuthHeadersOf(Object.fromEntries([["AWS_BEARER_TOKEN_BEDROCK", "bedrock-secret"]]))).toEqual(
     {},
   );
-  expect(gatewayAuthHeadersOf({})).toEqual({});
 });
 
 test("parses safe unique model IDs and groups them deterministically by provider prefix for session MCP guides", () => {

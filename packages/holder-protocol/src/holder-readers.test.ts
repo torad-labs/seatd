@@ -9,7 +9,6 @@ import {
   encodeWelcome,
 } from "./holder-encoders.ts";
 import { createHolderFrameDecoder, type RawFrame } from "./holder-frames.ts";
-import type { ControllerMessage, HolderMessage } from "./holder-messages.types.ts";
 import { HOLDER_FRAME_KIND, MAX_FRAME_DATA_BYTES } from "./holder-protocol.ts";
 import { readControllerFrame, readHolderFrame } from "./holder-readers.ts";
 
@@ -48,14 +47,9 @@ const CHUNK_BYTES = 5;
 const INVALID_START_LENGTH = 33;
 const INVALID_INSTANCE_LENGTH = 129;
 const SPELLED_ID = 0x01_02_03_04;
-/** Kind 0, the first number past the table, one far past it, and the last a byte holds. */
-const UNKNOWN_KINDS: readonly number[] = Array.from(Uint8Array.fromHex("001b63ff"));
+const KIND_COUNT = 256;
 const SHORT_OF_AN_ID = 3;
 const ZERO_ID_AND_TWO_BYTES = 6;
-
-function byName(left: string, right: string): number {
-  return left.localeCompare(right);
-}
 
 function onlyFrame(bytes: Uint8Array): RawFrame {
   const pushed = createHolderFrameDecoder().push(bytes);
@@ -73,42 +67,57 @@ function wireOf(encoded: Result<Uint8Array, unknown>): Uint8Array {
   return encoded.value;
 }
 
-describe("every holder frame kind round-trips", () => {
-  test("each kind has the number doc 20's table gives it, and no two share one", () => {
-    const numbers: Readonly<Record<string, number>> = HOLDER_FRAME_KIND;
-    expect(numbers).toEqual(STABLE_NUMBERS);
-  });
-
-  test("the fixtures hold every kind in the table, each in the direction that sends it", () => {
-    // A kind can have more than one fixture: a welcome from a holder older than build identities is one too.
-    const kinds: string[] = [
-      ...new Set([...CONTROLLER_FIXTURES, ...HOLDER_FIXTURES].map((message) => message.kind)),
-    ].sort(byName);
-    expect(kinds).toEqual(Object.keys(STABLE_NUMBERS).sort(byName));
-  });
-
-  test.each(CONTROLLER_FIXTURES)(
-    "a controller's $kind frame reads back as written",
-    (message: ControllerMessage) => {
-      const frame = onlyFrame(wireOf(encodeControllerMessage(message)));
-      expect(frame.kind).toBe(HOLDER_FRAME_KIND[message.kind]);
-      expect(readControllerFrame(frame)).toEqual({ ok: true, value: message });
-    },
-  );
-
-  test.each(HOLDER_FIXTURES)("the holder's $kind frame reads back as written", (message: HolderMessage) => {
-    const frame = onlyFrame(wireOf(encodeHolderMessage(message)));
-    expect(frame.kind).toBe(HOLDER_FRAME_KIND[message.kind]);
-    expect(readHolderFrame(frame)).toEqual({ ok: true, value: message });
-  });
-
-  test("every kind round-trips through one stream, in order, however the stream is cut", () => {
-    const stream = concatBytes(HOLDER_FIXTURES.map((message) => wireOf(encodeHolderMessage(message))));
-    const decoder = createHolderFrameDecoder();
-    const frames: RawFrame[] = [];
-    for (let start = 0; start < stream.byteLength; start += CHUNK_BYTES) {
-      frames.push(...decoder.push(stream.subarray(start, start + CHUNK_BYTES)).frames);
+function fragmentedFrames(stream: Uint8Array): RawFrame[] {
+  const decoder = createHolderFrameDecoder();
+  const frames: RawFrame[] = [];
+  for (let start = 0; start < stream.byteLength; start += CHUNK_BYTES) {
+    const result = decoder.push(stream.subarray(start, start + CHUNK_BYTES));
+    if (result.failure !== undefined) {
+      throw new Error(`frame failed at byte ${start}: ${result.failure.kind}`);
     }
+    frames.push(...result.frames);
+  }
+  const end = decoder.finish();
+  if (!end.ok) {
+    throw new Error(end.error.kind);
+  }
+  return frames;
+}
+
+describe("every holder frame kind round-trips", () => {
+  test("the two directions exercise every assigned kind and keep its number", () => {
+    const kinds = new Set<string>(
+      [...CONTROLLER_FIXTURES, ...HOLDER_FIXTURES].map((message) => message.kind),
+    );
+    expect(kinds).toEqual(new Set(Object.keys(STABLE_NUMBERS)));
+    expect<Readonly<Record<string, number>>>(HOLDER_FRAME_KIND).toEqual(STABLE_NUMBERS);
+  });
+
+  test("the controller stream keeps kind numbers, payloads and order across cuts", () => {
+    const stream = concatBytes(
+      CONTROLLER_FIXTURES.map((message) => wireOf(encodeControllerMessage(message))),
+    );
+    const frames = fragmentedFrames(stream);
+    expect(frames.map((frame) => frame.kind)).toEqual(
+      CONTROLLER_FIXTURES.map((message) => STABLE_NUMBERS[message.kind]),
+    );
+    expect(frames.map((frame) => readHolderFrame(frame))).toEqual(
+      frames.map(() => ({ ok: true, value: undefined })),
+    );
+    expect(frames.map((frame) => readControllerFrame(frame))).toEqual(
+      CONTROLLER_FIXTURES.map((message) => ({ ok: true, value: message })),
+    );
+  });
+
+  test("the holder stream keeps kind numbers, payloads and order across cuts", () => {
+    const stream = concatBytes(HOLDER_FIXTURES.map((message) => wireOf(encodeHolderMessage(message))));
+    const frames = fragmentedFrames(stream);
+    expect(frames.map((frame) => frame.kind)).toEqual(
+      HOLDER_FIXTURES.map((message) => STABLE_NUMBERS[message.kind]),
+    );
+    expect(frames.map((frame) => readControllerFrame(frame))).toEqual(
+      frames.map(() => ({ ok: true, value: undefined })),
+    );
     expect(frames.map((frame) => readHolderFrame(frame))).toEqual(
       HOLDER_FIXTURES.map((message) => ({ ok: true, value: message })),
     );
@@ -133,32 +142,26 @@ describe("holder frames built by their own encoders", () => {
     expect(readHolderFrame(frame)).toEqual({ ok: true, value: { kind: "terminal", ...running } });
   });
 
-  test("a data frame carries its terminal id as 4 big-endian bytes, then the bytes raw", () => {
-    const frame = onlyFrame(wireOf(encodeData({ id: SPELLED_ID, bytes: Uint8Array.fromHex("ff00") })));
-    expect(frame.payload.toHex()).toBe("01020304ff00");
-  });
-
-  test("a data frame of the most bytes a frame carries is written, and one byte more is refused", () => {
-    expect(encodeData({ id: 1, bytes: new Uint8Array(MAX_FRAME_DATA_BYTES) }).ok).toBe(true);
-    expect(encodeData({ id: 1, bytes: new Uint8Array(MAX_FRAME_DATA_BYTES + 1) }).ok).toBe(false);
+  test("the four-byte big-endian terminal id leaves exactly the documented room for raw bytes", () => {
+    const bytes = new Uint8Array(MAX_FRAME_DATA_BYTES);
+    bytes.set(Uint8Array.fromHex("ff00"));
+    const frame = onlyFrame(wireOf(encodeData({ id: SPELLED_ID, bytes })));
+    expect(frame.payload.subarray(0, ZERO_ID_AND_TWO_BYTES).toHex()).toBe("01020304ff00");
+    expect(frame.payload.byteLength).toBe(bytes.length + Uint32Array.BYTES_PER_ELEMENT);
+    expect(encodeData({ id: SPELLED_ID, bytes: new Uint8Array(bytes.length + 1) }).ok).toBe(false);
   });
 });
 
 describe("what a reader reads past", () => {
-  test.each(UNKNOWN_KINDS)(
-    "a frame of kind %d, which the table does not hold, reads as nothing",
-    (kind: number) => {
-      const frame = onlyFrame(handFrame(kind, '{"id":1}'));
-      expect(readControllerFrame(frame)).toEqual({ ok: true, value: undefined });
-      expect(readHolderFrame(frame)).toEqual({ ok: true, value: undefined });
-    },
-  );
-
-  test("a frame only the other end sends reads as nothing", () => {
-    const heldEnd = onlyFrame(wireOf(encodeHolderMessage({ kind: "heldEnd" })));
-    expect(readControllerFrame(heldEnd)).toEqual({ ok: true, value: undefined });
-    const detach = onlyFrame(wireOf(encodeControllerMessage({ kind: "detach" })));
-    expect(readHolderFrame(detach)).toEqual({ ok: true, value: undefined });
+  test("both directions ignore every unassigned kind byte", () => {
+    const known = new Set<number>(Object.values(STABLE_NUMBERS));
+    const unused = Array.from({ length: KIND_COUNT }, (_, kind) => kind).filter((kind) => !known.has(kind));
+    const frames = fragmentedFrames(concatBytes(unused.map((kind) => handFrame(kind, '{"id":1}'))));
+    expect(frames.map((frame) => frame.kind)).toEqual(unused);
+    for (const frame of frames) {
+      expect(readControllerFrame(frame), String(frame.kind)).toEqual({ ok: true, value: undefined });
+      expect(readHolderFrame(frame), String(frame.kind)).toEqual({ ok: true, value: undefined });
+    }
   });
 
   test("a field a message does not know is ignored, nested ones included", () => {
@@ -202,30 +205,27 @@ describe("what a reader reads past", () => {
 });
 
 describe("what a reader refuses", () => {
-  test.each([
-    ["resize", STABLE_NUMBERS.resize, '{"id":3,"cols":0,"rows":30}', "cols"],
-    ["signal", STABLE_NUMBERS.signal, '{"id":3,"signal":"SIGSEGV"}', "signal"],
-    [
-      "checkpoint",
-      STABLE_NUMBERS.checkpoint,
-      '{"id":3,"offset":1,"cols":1,"rows":1,"screen":"!!"}',
-      "screen",
-    ],
-    ["release", STABLE_NUMBERS.release, '{"id":0}', "id"],
-    ["hello", STABLE_NUMBERS.hello, "[1]", "JSON object"],
-    ["detach", STABLE_NUMBERS.detach, "{not json", "JSON object"],
-  ])("a %s frame that breaks its shape is a failure naming the field", (name, kind, payload, named) => {
-    expect(readControllerFrame(onlyFrame(handFrame(kind, payload)))).toMatchObject({
-      ok: false,
-      error: { frameKind: name, reason: expect.stringContaining(named) },
-    });
-  });
-
-  test("a control payload that is not UTF-8 is refused", () => {
-    const read = readControllerFrame(
-      onlyFrame(handFrame(STABLE_NUMBERS.hello, Uint8Array.fromHex("7bff7d"))),
+  test("malformed control payloads stay framed and report their own kind and field across cuts", () => {
+    const invalid = [
+      ["resize", '{"id":3,"cols":0,"rows":30}', "cols"],
+      ["signal", '{"id":3,"signal":"SIGSEGV"}', "signal"],
+      ["checkpoint", '{"id":3,"offset":1,"cols":1,"rows":1,"screen":"!!"}', "screen"],
+      ["release", '{"id":0}', "id"],
+      ["hello", "[1]", "JSON object"],
+      ["detach", "{not json", "JSON object"],
+      ["hello", Uint8Array.fromHex("7bff7d"), "UTF-8"],
+    ] as const;
+    const messages = invalid.map(([kind, payload]) => handFrame(STABLE_NUMBERS[kind], payload));
+    const terminator = { kind: "detach" } as const;
+    const stream = concatBytes([...messages, wireOf(encodeControllerMessage(terminator))]);
+    const responses = fragmentedFrames(stream).map((frame) => readControllerFrame(frame));
+    expect(responses.pop()).toEqual({ ok: true, value: terminator });
+    expect(responses).toMatchObject(
+      invalid.map(([frameKind, , field]) => ({
+        ok: false,
+        error: { frameKind, reason: expect.stringContaining(field) },
+      })),
     );
-    expect(read).toMatchObject({ ok: false, error: { reason: expect.stringContaining("UTF-8") } });
   });
 
   test("a bad spawn keeps its request number, so the holder can answer spawnFailed", () => {

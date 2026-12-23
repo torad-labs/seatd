@@ -31,34 +31,42 @@ function receipt(kind: "busy" | "idle", origin: unknown = ORIGIN): Record<string
     message: { role: "user", content: `Another Claude session sent a message:\n${PROMPT}` },
   };
 }
-test.each(["busy", "idle"] as const)(
-  "the %s receiver confirms its exact peer id, not rendered text or receiver-local ids",
-  (kind) => {
-    withClaudeSeat((rig) => {
-      writeFileSync(rig.path, jsonLine(receipt(kind)));
-      const count = (id: string): number =>
-        rig.adapter.countMatches(rig.path, {
-          fromByte: 0,
-          toByte: sizeOf(rig),
-          normalized: "not present in the prompt",
-          nativeMessageId: id,
-        });
-      expect(count(MESSAGE_ID)).toBe(1);
-      expect(count("receiver-local-id")).toBe(0);
-      expect(count("different-message")).toBe(0);
-      appendFileSync(rig.path, jsonLine({ ...receipt(kind), uuid: "copied-receiver-row" }));
-      expect(count(MESSAGE_ID)).toBe(1);
-      let otherKind: "busy" | "idle" = "busy";
-      if (kind === "busy") {
-        otherKind = "idle";
-      }
-      appendFileSync(rig.path, jsonLine(receipt(otherKind)));
-      expect(count(MESSAGE_ID)).toBe(1);
-      appendFileSync(rig.path, jsonLine(receipt(kind, { ...ORIGIN, [MESSAGE_ID_KEY]: "native-note-two" })));
-      expect(count("native-note-two")).toBe(1);
-    });
-  },
-);
+
+test("a peer id counts once across queued and idle records, not by rendered text or receiver ids", () => {
+  withClaudeSeat((rig) => {
+    const secondId = "native-note-two";
+    const second = { ...ORIGIN, [MESSAGE_ID_KEY]: secondId };
+    const count = (id: string): number =>
+      rig.adapter.countMatches(rig.path, {
+        fromByte: 0,
+        toByte: sizeOf(rig),
+        normalized: "not present in the prompt",
+        nativeMessageId: id,
+      });
+    writeFileSync(rig.path, jsonLine(receipt("busy")));
+    expect(count(MESSAGE_ID)).toBe(1);
+    expect(count(secondId)).toBe(0);
+    expect(count("receiver-local-id")).toBe(0);
+
+    // A different frame arrives idle with exactly the same text.
+    appendFileSync(rig.path, jsonLine(receipt("idle", second)));
+    expect(count(secondId)).toBe(1);
+    expect(count(MESSAGE_ID)).toBe(1);
+    expect(count("different-message")).toBe(0);
+
+    appendFileSync(rig.path, jsonLine({ ...receipt("busy"), uuid: "copied-attachment" }));
+    appendFileSync(rig.path, jsonLine({ ...receipt("idle", second), uuid: "copied-user" }));
+    expect(count(MESSAGE_ID)).toBe(1);
+    expect(count(secondId)).toBe(1);
+
+    appendFileSync(rig.path, jsonLine(receipt("idle")));
+    appendFileSync(rig.path, jsonLine(receipt("busy", second)));
+    expect(count(MESSAGE_ID)).toBe(1);
+    expect(count(secondId)).toBe(1);
+    expect(count("receiver-local-id")).toBe(0);
+  });
+});
+
 test("a peer frame the receiver queues mid-turn is confirmed at its enqueue, and once as it is dequeued and begun", () => {
   withClaudeSeat((rig) => {
     const count = (): number =>

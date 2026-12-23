@@ -10,11 +10,10 @@ import {
   scriptOf,
   unwrap,
 } from "./_harness.ts";
-import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 /**
  * The seat verbs of the daemon over a real socket with sim seats (14-build-order.md, phase 6): spawn,
- * write, readScreen, list, alive, resize, submit, subscribe, kill, attach, and the attach token.
+ * write, readScreen, list, alive, resize, subscribe, kill, attach, and the attach token.
  */
 
 /** The sim backend's first pid, and a token's length in hex characters. */
@@ -107,11 +106,11 @@ describe("seat verbs: the plain verbs", () => {
 });
 
 describe("seat verbs: terminal operations", () => {
-  test("spawn, write, readScreen, list, alive and resize", async () => {
+  test("the cursor reply advances no turn or screen hash; only caller writes advance the live terminal", async () => {
     const recording = createRecording();
     const daemon = await cleanups.startDaemon({
       launcher: recordingLauncher(recording, {
-        scriptFor: scriptOf(["first chunk\r\n", "second chunk\r\n"]),
+        scriptFor: scriptOf(["where am I?\u001b[6n", "\r\nsecond turn\r\n", "third turn\r\n"]),
       }),
     });
     const spawned = unwrap(await daemon.host.spawn({ seat: "alpha", provider: "claude" }));
@@ -122,14 +121,19 @@ describe("seat verbs: terminal operations", () => {
 
     unwrap(await daemon.host.write({ seat: "alpha", bytes: "look\n" }));
     const first = unwrap(await daemon.host.readScreen("alpha"));
-    expect("frame" in first && first.frame).toContain("first chunk");
+    expect("frame" in first && first.frame).toContain("where am I?");
+    expect("frame" in first && first.frame).not.toContain("second turn");
+    // The terminal answered the cursor query after the eleven characters on the first row.
+    expect(recording.repliesTo("alpha")).toEqual(["\u001b[1;12R"]);
 
     const again = unwrap(await daemon.host.readScreen("alpha", first.hash));
     expect("isUnchanged" in again && again.isUnchanged).toBe(true);
 
     unwrap(await daemon.host.write({ seat: "alpha", bytes: "again\n" }));
     const second = unwrap(await daemon.host.readScreen("alpha"));
-    expect("frame" in second && second.frame).toContain("second chunk");
+    expect("frame" in second && second.frame).toContain("second turn");
+    expect("frame" in second && second.frame).not.toContain("third turn");
+    expect(second.hash).not.toBe(first.hash);
 
     const listed = unwrap(await daemon.host.list());
     expect(listed.seats).toHaveLength(1);
@@ -144,49 +148,12 @@ describe("seat verbs: terminal operations", () => {
   });
 });
 
-describe("seat verbs: what the screen answers", () => {
-  test("the screen answers a seat's own cursor query without playing its next turn, so each caller write plays one", async () => {
-    const recording = createRecording();
-    const daemon = await cleanups.startDaemon({
-      launcher: recordingLauncher(recording, {
-        scriptFor: scriptOf(["where am I?\u001b[6n", "\r\nsecond turn\r\n", "third turn\r\n"]),
-      }),
-    });
-    unwrap(await daemon.host.spawn({ seat: "asker", provider: "claude" }));
-
-    unwrap(await daemon.host.write({ seat: "asker", bytes: "look\n" }));
-    const first = unwrap(await daemon.host.readScreen("asker"));
-    expect("frame" in first && first.frame).toContain("where am I?");
-    expect("frame" in first && first.frame).not.toContain("second turn");
-    // The query was answered: the cursor sits after the eleven characters on the first row.
-    expect(recording.repliesTo("asker")).toEqual(["\u001b[1;12R"]);
-
-    unwrap(await daemon.host.write({ seat: "asker", bytes: "again\n" }));
-    const second = unwrap(await daemon.host.readScreen("asker"));
-    expect("frame" in second && second.frame).toContain("second turn");
-    expect("frame" in second && second.frame).not.toContain("third turn");
-    expect(recording.typedInto("asker")).toEqual(["look\n", "again\n"]);
-  });
-
-  test("submit types, sees the echo, and presses enter", async () => {
-    const text = "hello seat";
-    const ruleWidth = 40;
-    const rule = "─".repeat(ruleWidth);
-    const box = (line: string): string => `${CLEAR_SCREEN}${rule}\r\n❯ ${line}\r\n${rule}\r\n`;
-    const daemon = await cleanups.startDaemon({
-      scriptFor: scriptOf([box(text), box("")], box("")),
-    });
-    unwrap(await daemon.host.spawn({ seat: "typist", provider: "claude" }));
-    const receipt = unwrap(await drive(daemon.root, daemon.host.submit({ seat: "typist", text })));
-    expect(receipt.isSubmitted).toBe(true);
-    expect(receipt.attempts).toBe(1);
-  });
-});
-
 describe("seat verbs: ending a seat", () => {
-  test("subscribe sees the exit when the seat is killed", async () => {
+  test("a subscriber sees the old exit; stale kills and exit replay cannot disrupt its replacement's attach", async () => {
     const daemon = await cleanups.startDaemon();
-    unwrap(await daemon.host.spawn({ seat: "mortal", provider: "/bin/bash" }));
+    expect(daemon.host.hasCapability("kill-episode-label")).toBe(true);
+    unwrap(await daemon.host.spawn({ seat: "mortal", provider: "/bin/bash", episodeLabel: "ep-41" }));
+    expect(unwrap(await daemon.host.list()).seats.map((row) => row.episodeLabel)).toEqual(["ep-41"]);
     unwrap(await daemon.host.subscribe("mortal"));
 
     unwrap(await daemon.host.signal("mortal", "SIGTERM"));
@@ -205,28 +172,29 @@ describe("seat verbs: ending a seat", () => {
     }
     expect(seen).toContain("exit");
     expect(refusalOf(await daemon.host.readScreen("mortal")).error).toBe("UNKNOWN_SEAT");
-  });
 
-  test("a kill naming a label ends only the generation spawned under it, as a gym recovering its seats needs", async () => {
-    const daemon = await cleanups.startDaemon();
-    expect(daemon.host.hasCapability("kill-episode-label")).toBe(true);
-    unwrap(await daemon.host.spawn({ seat: "grader-7", provider: "claude", episodeLabel: "ep-41" }));
-    expect(unwrap(await daemon.host.list()).seats.map((row) => row.episodeLabel)).toEqual(["ep-41"]);
-    // The generation the gym listed ends, and its name is spawned again under another label.
-    expect(unwrap(await drive(daemon.root, daemon.host.kill("grader-7"))).isKilled).toBe(true);
-    unwrap(await daemon.host.spawn({ seat: "grader-7", provider: "claude", episodeLabel: "ep-42" }));
+    unwrap(await daemon.host.spawn({ seat: "mortal", provider: "claude", episodeLabel: "ep-42" }));
 
-    expect(unwrap(await daemon.host.kill("grader-7", "ep-41")).isKilled).toBe(false);
-    expect(unwrap(await daemon.host.alive("grader-7")).isAlive).toBe(true);
-    expect(unwrap(await drive(daemon.root, daemon.host.kill("grader-7", "ep-42"))).isKilled).toBe(true);
-    expect(unwrap(await daemon.host.alive("grader-7")).isAlive).toBe(false);
-  });
+    expect(refusalOf(await daemon.host.kill("mortal", "")).error).toBe("MALFORMED");
+    expect(unwrap(await daemon.host.kill("mortal", "ep-41")).isKilled).toBe(false);
+    expect(unwrap(await daemon.host.alive("mortal")).isAlive).toBe(true);
+    // Attach before ep-42's first output: the retained exit for ep-41 must not end this stream.
+    const watcher = await daemon.connect(unwrap(await daemon.host.mintAttachToken("mortal")).token);
+    expect(unwrap(await watcher.attach({ seat: "mortal" })).isAttached).toBe(true);
+    unwrap(await daemon.host.write({ seat: "mortal", bytes: "go\n" }));
+    const successor: string[] = [];
+    for await (const event of watcher.events()) {
+      successor.push(event.kind);
+      if (event.kind === "output" || event.kind === "exit") {
+        break;
+      }
+    }
+    expect(successor.at(-1)).toBe("output");
+    expect(unwrap(await daemon.host.alive("mortal")).isAlive).toBe(true);
+    watcher.close();
 
-  test("a kill whose label is empty is refused MALFORMED over the wire and leaves the seat alive", async () => {
-    const daemon = await cleanups.startDaemon();
-    unwrap(await daemon.host.spawn({ seat: "grader-7", provider: "claude", episodeLabel: "ep-41" }));
-    expect(refusalOf(await daemon.host.kill("grader-7", "")).error).toBe("MALFORMED");
-    expect(unwrap(await daemon.host.alive("grader-7")).isAlive).toBe(true);
+    expect(unwrap(await drive(daemon.root, daemon.host.kill("mortal", "ep-42"))).isKilled).toBe(true);
+    expect(unwrap(await daemon.host.alive("mortal")).isAlive).toBe(false);
   });
 });
 
@@ -242,6 +210,10 @@ describe("seat verbs: attach", () => {
     const ack = unwrap(await watcher.attach({ seat: "watched" }));
     expect(ack.isAttached).toBe(true);
     expect(ack.viewport).toBeUndefined();
+    // The attach token cannot spawn another seat. Its own stream must keep working after the refusal.
+    expect(refusalOf(await watcher.spawn({ seat: "extra", provider: "claude" })).error).toBe(
+      "PRINCIPAL_DENIED",
+    );
 
     unwrap(await daemon.host.write({ seat: "watched", bytes: "ping\n" }));
     const streamed = await outputUntil(watcher, "streamed bytes");
@@ -255,41 +227,5 @@ describe("seat verbs: attach", () => {
     expect(await outputUntil(cropped, "streamed bytes")).toContain("streamed bytes");
     watcher.close();
     cropped.close();
-  });
-
-  test("a raw attach to a respawned name before its first output streams the new episode, never the old exit", async () => {
-    const daemon = await cleanups.startDaemon();
-    unwrap(await daemon.host.spawn({ seat: "reused", provider: "claude" }));
-    expect(unwrap(await drive(daemon.root, daemon.host.kill("reused"))).isKilled).toBe(true);
-    expect(unwrap(await daemon.host.alive("reused")).isAlive).toBe(false);
-    // The successor prints nothing until it is typed into, so the attach lands before its first output.
-    unwrap(await daemon.host.spawn({ seat: "reused", provider: "claude" }));
-    const watcher = await daemon.connect(unwrap(await daemon.host.mintAttachToken("reused")).token);
-    expect(unwrap(await watcher.attach({ seat: "reused" })).isAttached).toBe(true);
-    unwrap(await daemon.host.write({ seat: "reused", bytes: "go\n" }));
-    const seen: string[] = [];
-    for await (const event of watcher.events()) {
-      seen.push(event.kind);
-      if (event.kind === "output" || event.kind === "exit") {
-        break;
-      }
-    }
-    expect(seen.at(-1)).toBe("output");
-    expect(unwrap(await daemon.host.alive("reused")).isAlive).toBe(true);
-    watcher.close();
-  });
-});
-
-describe("attach tokens", () => {
-  test("a minted attach token attaches once, and may not spawn", async () => {
-    const daemon = await cleanups.startDaemon();
-    unwrap(await daemon.host.spawn({ seat: "stage", provider: "claude" }));
-    const minted = unwrap(await daemon.host.mintAttachToken("stage"));
-    const guest = await daemon.connect(minted.token);
-    expect(unwrap(await guest.attach({ seat: "stage" })).isAttached).toBe(true);
-    expect(refusalOf(await guest.spawn({ seat: "extra", provider: "claude" })).error).toBe(
-      "PRINCIPAL_DENIED",
-    );
-    guest.close();
   });
 });

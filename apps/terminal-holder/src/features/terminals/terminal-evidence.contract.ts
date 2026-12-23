@@ -94,7 +94,7 @@ async function seenWaiting(run: Run, terminal: WorldTerminal): Promise<TerminalW
 
 function proofTests(makeWorld: () => EvidenceWorld): void {
   test(
-    "it offers the input-wait capability, and proves a shell at its prompt waits, with the leader's CPU time",
+    "a prompt wait and its CPU time require the live leader; invalidation revokes an in-flight proof",
     () =>
       inWorld(makeWorld, async (run: Run) => {
         expect(run.world.evidence.capabilities).toContain(TERMINAL_WAIT_CAPABILITY);
@@ -103,6 +103,14 @@ function proofTests(makeWorld: () => EvidenceWorld): void {
         expect(answer).toMatchObject({ hasTerminalInputWait: true });
         const fact = run.world.facts.fact(shell.pid);
         expect(fact).toMatchObject({ kind: "known", value: { cpuTicks: answer.cpuTicks } });
+        const start = startOf(run.world, shell.pid);
+        expect(await run.observe(shell, `${start}0`)).toMatchObject({ hasTerminalInputWait: false });
+        expect(await proven(run, shell)).toMatchObject({ hasTerminalInputWait: true });
+        const pending = run.observe(shell, start);
+        shell.watch.invalidate();
+        const settled = await pending;
+        expect(settled.hasTerminalInputWait).toBe(false);
+        expect(settled.reason.length).toBeGreaterThan(0);
         expect(run.slowestMs()).toBeLessThanOrEqual(SLOWEST_ALLOWED_MS);
       }),
     TEST_MS,
@@ -124,37 +132,6 @@ function proofTests(makeWorld: () => EvidenceWorld): void {
     () =>
       inWorld(makeWorld, async (run: Run) => {
         expect(await seenWaiting(run, await run.launch("reading-another-terminal"))).toEqual([]);
-        expect(run.slowestMs()).toBeLessThanOrEqual(SLOWEST_ALLOWED_MS);
-      }),
-    TEST_MS,
-  );
-}
-
-function refusalTests(makeWorld: () => EvidenceWorld): void {
-  test(
-    "an observation in flight when the terminal is invalidated answers not waiting, and says why",
-    () =>
-      inWorld(makeWorld, async (run: Run) => {
-        const shell = await run.launch("at-prompt");
-        expect(await proven(run, shell)).toMatchObject({ hasTerminalInputWait: true });
-        const answer = run.observe(shell, startOf(run.world, shell.pid));
-        shell.watch.invalidate();
-        const settled = await answer;
-        expect(settled.hasTerminalInputWait).toBe(false);
-        expect(settled.reason).not.toBe("");
-        expect(run.slowestMs()).toBeLessThanOrEqual(SLOWEST_ALLOWED_MS);
-      }),
-    TEST_MS,
-  );
-
-  test(
-    "an observation asked with another start than the leader's answers not waiting",
-    () =>
-      inWorld(makeWorld, async (run: Run) => {
-        const shell = await run.launch("at-prompt");
-        expect(await proven(run, shell)).toMatchObject({ hasTerminalInputWait: true });
-        const stale = `${startOf(run.world, shell.pid)}0`;
-        expect(await run.observe(shell, stale)).toMatchObject({ hasTerminalInputWait: false });
         expect(run.slowestMs()).toBeLessThanOrEqual(SLOWEST_ALLOWED_MS);
       }),
     TEST_MS,
@@ -189,6 +166,5 @@ export interface EvidenceWorld {
 export function terminalEvidenceContract(name: string, makeWorld: () => EvidenceWorld): void {
   describe(`TerminalEvidence: ${name}`, () => {
     proofTests(makeWorld);
-    refusalTests(makeWorld);
   });
 }

@@ -52,7 +52,7 @@ test.each([
   const launched = launchRecorded(
     asked,
     { ...deps, cwd: folder, pathLease, openProcessEvents: () => known.promise },
-    { recorded: start, unrecorded: start },
+    start,
   );
   await Bun.sleep(SETTLE_MS);
   expect(await Bun.file(mark).exists()).toBe(false);
@@ -84,7 +84,7 @@ test("what is typed just as a plain program ends leaves its record whole", async
     // What it leaves behind holds its output, so its record is still open when the line fails.
     askedFor("late", `sleep 0.3 & exit ${EXIT}`),
     { ...deps, cwd: folder, pathLease, callerInput: typedAsItEnds },
-    { recorded: start, unrecorded: start },
+    start,
   );
   host.close();
   expect(code).toBe(EXIT);

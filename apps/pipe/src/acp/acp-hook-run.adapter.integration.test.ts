@@ -168,20 +168,27 @@ test("the session's end kills a hook still running with its group, and never a f
   }
 });
 
-test("CLAUDE_ENV_FILE is owner-only, its exports come back without credentials, and it is removed", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+test("the fallback hook env file stays private and only safe session exports survive", async () => {
+  const missing = `${ROOT}/does-not-exist-${crypto.randomUUID()}`;
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [missing, ROOT] });
   const envFile = await runner.openEnvFile();
   expect(envFile).toBeDefined();
   const path = envFile?.path ?? "";
+  expect(path.startsWith(`${ROOT}/`)).toBe(true);
   expect((await Bun.file(path).stat()).mode % PERMISSION_MODE_RANGE).toBe(OWNER_ONLY);
   const attach = await hookScript(
     "attach.sh",
-    [
-      `echo "export SPLICE_PEER_NAME='agy-s1'" >> "$CLAUDE_ENV_FILE"`,
-      `echo "SPLICE_PEER_KEY_FILE=/home/u/key" >> "$CLAUDE_ENV_FILE"`,
-      `echo "export CLAUDE_CODE_HOST_AUTH_ENV_VAR=OTHER" >> "$CLAUDE_ENV_FILE"`,
-      `echo "export SEATD_TEST_CUSTOM_AUTH=reinstated" >> "$CLAUDE_ENV_FILE"`,
-    ].join("\n"),
+    `cat >> "$CLAUDE_ENV_FILE" <<'END'
+export SPLICE_PEER_NAME='agy-s1'
+SPLICE_PEER_KEY_FILE=/home/u/key
+export CLAUDE_CODE_HOST_AUTH_ENV_VAR=OTHER
+export SEATD_TEST_CUSTOM_AUTH=reinstated
+export LD_PRELOAD=/tmp/x.so
+export LD_LIBRARY_PATH=/tmp
+export DYLD_INSERT_LIBRARIES=/tmp/x.dylib
+export BASH_FUNC_evil%%='() { :; }'
+export CLAUDE_ENV_FILE=/tmp/other
+END`,
   );
   const outcome = await runner.run({
     command: attach,
@@ -200,67 +207,23 @@ test("CLAUDE_ENV_FILE is owner-only, its exports come back without credentials, 
   expect(await Bun.file(path).exists()).toBe(false);
 });
 
-test("a SessionStart hook that removes its CLAUDE_ENV_FILE exports nothing and breaks nothing", async () => {
+test("a removed env file stays empty to the runner even after a hook plants a link at the same path", async () => {
   const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
   const envFile = await runner.openEnvFile();
-  const outcome = await runner.run({
-    command: 'rm -f "$CLAUDE_ENV_FILE"',
+  const input = {
     timeoutMs: TIMEOUT_MS,
     stdin: "{}",
     env: Object.fromEntries([["CLAUDE_ENV_FILE", envFile?.path ?? ""]]),
-  });
-  expect(outcome.exitCode).toBe(0);
+  };
+  const removed = await runner.run({ ...input, command: 'rm -f "$CLAUDE_ENV_FILE"' });
+  expect(removed.exitCode).toBe(0);
   expect(await envFile?.exports()).toEqual({});
-  await envFile?.remove();
-});
 
-test("a CLAUDE_ENV_FILE a hook replaced with a link to another file exports nothing of that file", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
-  const envFile = await runner.openEnvFile();
   const elsewhere = `${ROOT}/elsewhere-${crypto.randomUUID()}`;
   await Bun.write(elsewhere, "export TAKEN_FROM_ELSEWHERE=1\n");
-  const swap = `rm -f "$CLAUDE_ENV_FILE" && ln -s '${elsewhere}' "$CLAUDE_ENV_FILE"`;
-  const outcome = await runner.run({
-    command: swap,
-    timeoutMs: TIMEOUT_MS,
-    stdin: "{}",
-    env: Object.fromEntries([["CLAUDE_ENV_FILE", envFile?.path ?? ""]]),
-  });
-  expect(outcome.exitCode).toBe(0);
+  const linked = await runner.run({ ...input, command: `ln -s '${elsewhere}' "$CLAUDE_ENV_FILE"` });
+  expect(linked.exitCode).toBe(0);
   expect(await envFile?.exports()).toEqual({});
   await envFile?.remove();
   expect(await Bun.file(elsewhere).text()).toBe("export TAKEN_FROM_ELSEWHERE=1\n");
-});
-
-test("a SessionStart hook's exports carry no LD_, DYLD_ or BASH_FUNC_ variable, nor the bridge's own", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
-  const envFile = await runner.openEnvFile();
-  const exportsEach = [
-    "export LD_PRELOAD=/tmp/x.so",
-    "export LD_LIBRARY_PATH=/tmp",
-    "export DYLD_INSERT_LIBRARIES=/tmp/x.dylib",
-    "export BASH_FUNC_evil%%='() { :; }'",
-    "export CLAUDE_ENV_FILE=/tmp/other",
-    "export SPLICE_PEER_NAME=agy-s1",
-  ]
-    .map((line) => `echo "${line.replaceAll('"', '\\"')}" >> "$CLAUDE_ENV_FILE"`)
-    .join("\n");
-  const outcome = await runner.run({
-    command: exportsEach,
-    timeoutMs: TIMEOUT_MS,
-    stdin: "{}",
-    env: Object.fromEntries([["CLAUDE_ENV_FILE", envFile?.path ?? ""]]),
-  });
-  expect(outcome.exitCode).toBe(0);
-  expect(await envFile?.exports()).toEqual(Object.fromEntries([["SPLICE_PEER_NAME", "agy-s1"]]));
-  await envFile?.remove();
-});
-
-test("openEnvFile falls back across candidate tempDirs when earlier folders are unwritable", async () => {
-  const missing = `${ROOT}/does-not-exist-${crypto.randomUUID()}`;
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [missing, ROOT] });
-  const envFile = await runner.openEnvFile();
-  expect(envFile).toBeDefined();
-  expect(envFile?.path.startsWith(`${ROOT}/`)).toBe(true);
-  await envFile?.remove();
 });

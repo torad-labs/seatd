@@ -1,7 +1,7 @@
-import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { AdmitInput } from "./pipe-admit.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
-import { initialLaunchArgvOf } from "./pipe-model-launch.policy.ts";
+import { initialLaunchArgvOf, nativeAdapterOf } from "./pipe-model-launch.policy.ts";
 import { attachRelayedProgram, endWithoutSeat, exitCodeOf } from "./pipe-relayed-run.service.ts";
 import type { PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
@@ -16,7 +16,7 @@ function launchFailure(deps: PipeRunDeps, argv: readonly string[], error: unknow
   return NOT_FOUND_EXIT;
 }
 
-/** Plain pass-through keeps the caller's original stdio and environment. */
+/** A plain program with no Desktop, harness map or recorder needs only the shared child stream. */
 async function runUnseated(deps: PipeRunDeps, argv: readonly string[]): Promise<number> {
   let child: PipeChild;
   try {
@@ -57,6 +57,7 @@ async function runLocalPlan(
       cwd: deps.cwd,
       env: seatEnvOf(deps.env, plan),
       isRelayed: true,
+      nativeAdapter: nativeAdapterOf(argv, deps.self(), modelSwitchesOf(plan)),
       isStdoutRelayed,
     });
   } catch (error) {
@@ -109,4 +110,4 @@ async function runLocal(deps: PipeRunDeps, input: AdmitInput): Promise<number> {
   return await runLocalPlan(deps, input, { plan, isStdoutRelayed });
 }
 
-export { runLocal, runUnseated };
+export { runLocal };

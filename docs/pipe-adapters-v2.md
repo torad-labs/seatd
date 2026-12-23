@@ -1,16 +1,31 @@
 # Pipe adapter contracts
 
-The [v2 launcher](pipe-stream-v2.md) can run an adapter with a translator, or drive
-a [managed pipe](managed-pipes.md) under daemon supervision. Desktop's default launch
-observes the actual wire at each child of the relay, including replacements. The
-existing bridges keep their control, cancellation and session-switch responsibilities.
+The [v2 launcher](pipe-stream-v2.md) owns one child stream for regular, selected and
+[managed](managed-pipes.md) launches. The journal and the optional Pipe Events socket
+subscribe to it. Neither starts a program. A missing recorder does not select a different
+implementation of Desktop.
+
+For each Desktop generation the native translator reads caller actions on the program side of the
+relay. That means a held or withdrawn line is not a delivery. A proposed replacement may produce
+output, but it cannot take the action socket until the launcher commits that replacement. A rejected
+replacement cannot claim it later. Each program gets its own pending questions and decoder.
+If the relay cuts a blocked stdout read, it retires the old program's questions and turn without
+interpreting an unfinished line as a result.
+
+Native messages are admitted at the writer. The ledger records the action before the write, but
+entry needs both a successful write and the program's acknowledgement. An echo can arrive first.
+A daemon line handed back during a switch has no receipt; a retry of an already dispatched line
+recovers its receipt without writing to the replacement.
+
 A native stream already speaks Desktop's protocol: preserve its envelopes, UUIDs, optional
 blocks and control exchanges. Desktop's own lines are read too, on the program's side of the relay: its
 answer settles a prompt, a message the program gives back is `withdrawn`, and the reply to a request for the
 window's size is a `usage` fact. What the session has used is counted from these facts and from nothing else, also
 when the launch has no journal, and reported to the daemon for fleet accounting. Desktop never sees a frame a bridge
 writes for seatd alone (`seatd_told`). For other protocols the `desktop` translator synthesizes
-the supported frames from negotiated facts; it cannot invent native-only extensions.
+the supported frames from negotiated facts; it cannot invent native-only extensions. With an explicit
+`--translator desktop`, a successful reply is available in `result`. Native Desktop already has the
+reply in its transcript and gets an empty result string.
 
 ## Running a driver
 
@@ -32,14 +47,16 @@ after `--` is the protocol program.
 bridge's own record of the session, the [interaction trace](pipe-interaction-identity.md): the bridge is
 started with `--acp-wire=record`, writes each fact of the trace as a JSON line, and reads each action as one
 (`{"action":"id","name":"set_model","payload":{"value":"…"}}`), answering a setting or a stop with
-`{"kind":"answer","action":"id","status":"done"}` or `"refused"` and a `detail`. Nothing it would draw for
-Desktop is written, so no fact is guessed from a drawing. The adapter does not report subagents' progress
-or the bridge's notices, and drops pictures from an `input`.
+`{"kind":"answer","action":"id","status":"done"}` or `"refused"` and a `detail`. A local Desktop launch runs the same
+`agy` adapter, record decoder and `desktop` translator together in the agent process. The launcher keeps its private drain
+handshake separate from the actions another consumer may request. Agent notices, task
+progress and MCP exchanges have named records. A notice cannot grant permission. A user
+message can carry pictures as well as text.
 
 Use
 `--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`
 for a selected adapter. Without any selection, the ordinary launcher still registers
-with the daemon when available and relays the original program bytes.
+with the daemon when available. The native Desktop translator preserves the original program bytes.
 
 Select `claude-stream`, `agy`, `codex`, `acp`, `raw`, or a JSON adapter object.
 Supply JSONL field selection, a declarative definition or an executable in a resolved
@@ -73,9 +90,11 @@ A message is in one turn. A program that is lost before it did anything with it 
 when it had `entered` or was `absorbed`, and its turn ends `requeued` too. The turn that runs it next answers it.
 
 `tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
-`toolEnded` with `ok`, `error` or `lost` and what the tool said. `task@1` is for what outlives the
-call that started it. A command in the foreground is a tool call and never a task, and a task has a
-`title` when the program gives it one. A `turnEnded` that did not succeed has no `reply`, and a
+`toolEnded` with `ok`, `error` or `lost` and what the tool said. `task@1` describes work with its own
+lifetime and, when the program supplies one, a `title`. A foreground command is a tool call.
+When AGY also tracks a separately stoppable row it reports a task of kind `foreground`.
+That row is not in the background list. A task left behind by the call has its own identity.
+A row shown for progress alone never grants Stop. A `turnEnded` that did not succeed has no `reply`, and a
 `detail` with what the program said of it. `agy` says that it could not go on, as when its quota is
 spent, in the text of a turn that ends like any other; the `agy` adapter reports that turn as failed.
 
@@ -90,6 +109,15 @@ spent, in the text of a turn that ends like any other; the `agy` adapter reports
 
 The action `stop_task` with `{"task":"…"}` stops one open task and leaves the turn alone. It is `applied` only
 when the program says that task was stopped, and `refused` when it says it cannot, or the task ends by itself first.
+
+A Desktop running inside the AGY session can also interrupt a message waiting for the agent or a prompt
+the agent still holds after its reply. The embedded session keeps client message UUIDs separate from
+generated action IDs: a message cannot consume a Stop or settle its receipt. A retry that sees a carried
+command exit before its watcher does reports it stopped only if a signal was known to have reached it.
+On resume, Desktop can ask the session to look up a row from before
+the reconnect. The session verifies the original command's ownership before acting. A missing or uncertain
+record never lets it signal a different command. Neither operation is available to a separate adapter client.
+
 A command `codex` leaves running after its turn is a task, and stopping it ends the processes it started. A workflow
 `agy` runs is a task of kind `workflow`; `agy` has no way to stop one alone, so that is refused.
 
@@ -136,13 +164,15 @@ Set `pipeTranslator` to a name, object, or a stack (array, base first). Required
 interfaces and actions are negotiated together; failure names the missing capability.
 The `acp` translator serves an editor; `desktop` synthesizes Desktop protocol frames.
 `desktop` lets a call run only when Desktop approved exactly the call its card showed: an edited argument, another
-call's id or an error refuses it. A call the program reports without its `input` is refused without a card, since
-nobody could see what they approve. What it shows for `agy` is held beside what the bridge shows by
-[the parity test](../apps/pipe/src/translators-v2/desktop-translator-parity.service.test.ts), whose lists are the
-differences left in the turns, cards, stops, settings and usage it covers. That each message is answered alike, in any
-ordering of what Desktop, the person and `agy` do, is held by
-[the model test](../apps/pipe/src/translators-v2/desktop-translator-model.service.test.ts). Beyond those, Desktop cannot move to it
-before the adapter has what the section above says it lacks, and MCP status.
+call's id or an error refuses it. A refusal preserves the distinction between the person's decision, an unavailable
+card and a different call or input. None grants permission. A call whose `input` is missing or clipped is refused
+without a card, since nobody could see what they approve. What it shows for `agy` is held beside what the bridge shows by
+[the parity test](../apps/pipe/src/translators-v2/desktop-translator-parity.service.test.ts).
+The [model test](../apps/pipe/src/translators-v2/desktop-translator-model.service.test.ts) compares the
+answers and session states across generated orderings. The ordinary Desktop route is also exercised
+by [real session tests](../apps/pipe/src/stream-v2/pipe-agy-desktop.service.test.ts)
+and the packaged Stop tests.
+
 The `filter` translator accepts one JSON client line like
 `{"id":"u1","name":"input","payload":{"text":"hello"}}`. A message that does nothing is answered
 with `{"kind":"refused","id":"u1","name":"input","reason":"…"}`: one that is not such a line, names

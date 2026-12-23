@@ -31,7 +31,7 @@ class ClaudeCaller {
   }
   said(frame: Fields, isTurnOpen: boolean): AdapterFact[] {
     if (frame.type === "control_response") {
-      return this.heard.requests.answered(frame.response);
+      return this.heard.requests.reserve(frame.response)?.(true) ?? [];
     }
     const { request, request_id: id } = frame;
     if (frame.type !== "control_request" || !isObject(request) || !isName(id)) {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
 import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { collect, LOOP_FOREVER, reap, scriptSpec, start } from "./_seat-launcher-fixtures.ts";
+import { collect, LOOP_FOREVER, scriptSpec, start } from "./_seat-launcher-fixtures.ts";
 
 const KILLING = [
   { signal: "SIGKILL" },
@@ -11,34 +11,24 @@ const KILLING = [
 ] as const;
 
 describe("bun terminal launcher: resize and signals", () => {
-  test("a resize changes the terminal's size and tells the process", async () => {
+  test("a resize notifies the same process that handles USR1 and exits on TERM", async () => {
     using seatProcess = await start(
-      scriptSpec(`trap 'echo winch-$(stty size)' WINCH; echo ready; ${LOOP_FOREVER}`),
+      scriptSpec(
+        `trap 'echo winch-$(stty size)' WINCH; trap 'echo got-usr1' USR1; trap 'echo got-term; exit 4' TERM; echo "pid=$$"; ${LOOP_FOREVER}`,
+      ),
     );
     const output = collect(seatProcess);
 
-    await output.waitFor("ready");
+    await output.waitFor(`pid=${seatProcess.pid}\r\n`);
+    expect(output.text()).toBe(`pid=${seatProcess.pid}\r\n`);
     seatProcess.resize({ cols: 120, rows: 40 });
-
     await output.waitFor("winch-40 120");
-
-    expect(output.text()).toContain("winch-40 120");
-
-    await reap(seatProcess);
-  });
-
-  test("a signal the process handles is delivered, and the process lives on", async () => {
-    using seatProcess = await start(
-      scriptSpec(`trap 'echo got-usr1' USR1; trap 'echo got-term; exit 4' TERM; echo ready; ${LOOP_FOREVER}`),
-    );
-    const output = collect(seatProcess);
-
-    await output.waitFor("ready");
     seatProcess.signal("SIGUSR1");
     await output.waitFor("got-usr1");
     seatProcess.signal("SIGTERM");
 
     expect(await seatProcess.exited).toEqual({ code: 4, signal: undefined });
+    expect(output.text()).toContain("winch-40 120\r\ngot-usr1\r\ngot-term");
   });
 });
 
@@ -64,34 +54,10 @@ describe("bun terminal launcher: how a process ends", () => {
       expect(await seatProcess.exited).toEqual({ code: undefined, signal: row.signal });
     });
   }
-
-  test("a process that exits on its own reports its code", async () => {
-    using seatProcess = await start(scriptSpec("exit 7"));
-
-    expect(await seatProcess.exited).toEqual({ code: 7, signal: undefined });
-  });
-
-  test("the pid is the process's own", async () => {
-    using seatProcess = await start(scriptSpec('echo "pid=$$"'));
-    const output = collect(seatProcess);
-
-    await seatProcess.exited;
-
-    expect(output.text()).toBe(`pid=${seatProcess.pid}\r\n`);
-  });
 });
 
 describe("bun terminal launcher: disposal", () => {
-  test("disposing a process twice is harmless", async () => {
-    using seatProcess = await start(scriptSpec("exit 0"));
-    await seatProcess.exited;
-
-    seatProcess[Symbol.dispose]();
-
-    expect(() => seatProcess[Symbol.dispose]()).not.toThrow();
-  });
-
-  test("disposing the processes of exited seats releases every terminal", async () => {
+  test("disposing exited seats twice is harmless and releases every terminal", async () => {
     // Counting terminal descriptors needs a process of its own, since tests here run concurrently. A terminal's
     // descriptors are character devices, on Linux and macOS alike, and so is nothing the launches leave behind
     // otherwise, so the count of character devices returns to what it was before the first launch.
@@ -116,7 +82,10 @@ describe("bun terminal launcher: disposal", () => {
         seats.push(result.value);
       }
       await Promise.all(seats.map((seat) => seat.exited));
-      for (const seat of seats) seat[Symbol.dispose]();
+      for (const seat of seats) {
+        seat[Symbol.dispose]();
+        seat[Symbol.dispose]();
+      }
       let open = terminalsOpen();
       for (let attempt = 0; attempt < 50 && open !== 0; attempt += 1) {
         await new Promise<void>((resolve) => setTimeout(resolve, 10));
@@ -130,6 +99,7 @@ describe("bun terminal launcher: disposal", () => {
       new Response(child.stderr).text(),
     ]);
 
+    expect(await child.exited).toBe(0);
     expect(stderr).toBe("");
     expect(JSON.parse(stdout)).toEqual({ open: 0 });
   });

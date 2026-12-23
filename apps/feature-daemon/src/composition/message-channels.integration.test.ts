@@ -73,9 +73,13 @@ test.each(["missing", "replaced"] as const)(
   },
 );
 
-test("a transient bound-seat observation miss is retryable and never redirects to its neighbor", async () => {
+test("pacing precedes observation and a transient miss retries only to the original bound seat", async () => {
   await withMessageChannelWorld("bound", async (world) => {
+    world.pacing.duplicateWindowMs = DUPLICATE_WINDOW_MS;
     world.setObservationMissing(true);
+    expect(world.channel.prepare(message(world), 0)).toEqual({ kind: "deferred" });
+    world.advance(DUPLICATE_WINDOW_MS);
+    expect(world.channel.prepare(message(world), 1)).toEqual({ kind: "deferred" });
     expect(await deliver(world)).toMatchObject({ kind: "refused", retryable: true });
     expect(world.wanted.frames).toEqual([]);
     expect(world.other.frames).toEqual([]);
@@ -83,20 +87,6 @@ test("a transient bound-seat observation miss is retryable and never redirects t
     expect(await deliver(world)).toEqual({ kind: "sent" });
     await world.wanted.received;
     expect(world.other.frames).toEqual([]);
-  });
-});
-
-test("cold start and outstanding capacity defer without requiring a fresh process observation", async () => {
-  await withMessageChannelWorld("bound", (world) => {
-    world.pacing.duplicateWindowMs = DUPLICATE_WINDOW_MS;
-    world.setObservationMissing(true);
-    expect(world.channel.prepare(message(world), 0)).toEqual({ kind: "deferred" });
-    world.advance(DUPLICATE_WINDOW_MS);
-    expect(world.channel.prepare(message(world), 1)).toEqual({ kind: "deferred" });
-    expect(world.channel.prepare(message(world), 0)).toMatchObject({ kind: "refused", retryable: true });
-    expect(world.wanted.frames).toEqual([]);
-    expect(world.other.frames).toEqual([]);
-    return Promise.resolve();
   });
 });
 

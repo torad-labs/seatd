@@ -14,19 +14,6 @@ import {
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 const Pinned = "11111111-1111-4111-8111-111111111111";
-const declaredChoices: readonly (readonly string[])[] = [
-  ["--session-id", "00000000-0000-4000-8000-0000000000aa"],
-  ["--session-id=00000000-0000-4000-8000-0000000000aa"],
-  ["--resume", "other"],
-  ["--resume=other"],
-  ["-r", "other"],
-  ["-rother"],
-  ["-r"],
-  ["--continue"],
-  ["-c"],
-  ["--resume", "other", "--fork-session"],
-  ["--session-id", "00000000-0000-4000-8000-0000000000aa", "-c", "--fork-session"],
-];
 
 describe("a declared --resume or -c is restarted by the one id", () => {
   test("a seat declared with -c is restarted by the session it was recorded to run", async () => {
@@ -115,29 +102,34 @@ describe("a declared --session-id is started as declared, and a seat with no ses
 });
 
 describe("a declared session choice is resumed and restarted with the one --resume", () => {
-  for (const choice of declaredChoices) {
-    test(`a seat declared with ${choice.join(" ")} is resumed and restarted with the one --resume, and its other flags kept`, async () => {
-      const world = createMemoryFeatures();
-      world.declarations.declare({
-        seat: "builder-a",
-        provider: "claude",
-        workDir: "/x",
-        extraArgs: ["--verbose", ...choice, "--model", "opus"],
-        harnessSessionId: "recorded",
-      });
-
-      // The resume leaves the seat running, so the restart that follows kills it first.
-      const resumed = await world.drive(world.declarations.resume({ seat: "builder-a" }));
-      const restarted = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-
-      expect(resumed.ok && restarted.ok).toBe(true);
-      expect(launchesOf(world, "builder-a").map(wasKilled)).toEqual([true, false]);
-      expect(argsOf(world, "builder-a")).toEqual([
-        [...CHOICE, "--verbose", "--model", "opus", "--resume", "recorded"],
-        [...CHOICE, "--verbose", "--model", "opus", "--resume", "recorded"],
-      ]);
+  test("repeated choices collapse to one recorded session without altering the stored arguments", async () => {
+    const world = createMemoryFeatures();
+    const extraArgs = [
+      "--verbose",
+      "--session-id=stale",
+      "-r",
+      "previous",
+      "--resume=old",
+      "--fork-session",
+      "--model",
+      "opus",
+      "-c",
+    ];
+    world.declarations.declare({
+      seat: "builder-a",
+      provider: "claude",
+      workDir: "/x",
+      extraArgs,
+      harnessSessionId: "recorded",
     });
-  }
+    const resumed = await world.drive(world.declarations.resume({ seat: "builder-a" }));
+    const restarted = await world.drive(world.declarations.restart({ seat: "builder-a" }));
+    expect(resumed.ok && restarted.ok).toBe(true);
+    expect(launchesOf(world, "builder-a").map(wasKilled)).toEqual([true, false]);
+    const expected = [...CHOICE, "--verbose", "--model", "opus", "--resume", "recorded"];
+    expect(argsOf(world, "builder-a")).toEqual([expected, expected]);
+    expect(storedBy(world, "builder-a")?.extraArgs).toEqual(extraArgs);
+  });
 
   test("a codex seat keeps its own -c and --resume arguments, which are not claude's session flags", async () => {
     const world = createMemoryFeatures();

@@ -36,8 +36,9 @@ function runOptions(argv: readonly string[] | undefined): readonly string[] {
 
 test("a seat in a group runs in the group's slice, under the weights it asks for", () => {
   const { scopes } = newScopes({ binaryDirectories: [toolsFolder] });
+  const seat = seatNamed("grouped");
   const launch = scopes.prepare(
-    seatNamed("grouped"),
+    seat,
     { ...LIMITS, cpuWeight: CPU_WEIGHT, ioWeight: IO_WEIGHT },
     { group: groupNamed("space-programs") },
   );
@@ -46,10 +47,9 @@ test("a seat in a group runs in the group's slice, under the weights it asks for
   const properties = options.map((argument) => argument.split("="));
   expect(properties).toContainEqual(["CPUWeight", String(CPU_WEIGHT)]);
   expect(properties).toContainEqual(["IOWeight", String(IO_WEIGHT)]);
-});
 
-test("a seat with no group names no slice, so it runs where every seat ran before groups", () => {
-  const { scopes } = newScopes({ binaryDirectories: [toolsFolder] });
-  const options = runOptions(scopes.prepare(seatNamed("ungrouped"), LIMITS, {})?.argvPrefix);
-  expect(options.filter((argument) => argument.startsWith("--slice"))).toEqual([]);
+  // A new launch of the same seat with no placement must not inherit its previous slice.
+  const ungrouped = scopes.prepare(seat, LIMITS, {});
+  expect(ungrouped).toBeDefined();
+  expect(runOptions(ungrouped?.argvPrefix).filter((argument) => argument.startsWith("--slice"))).toEqual([]);
 });

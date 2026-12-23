@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { ok } from "#kernel/result.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
@@ -62,53 +62,30 @@ function world(accounting?: "summed"): ReturnType<typeof usageVerbs> {
   return usageVerbs({ usage: service });
 }
 
-/** The reply to seatUsage for every seat. */
-async function usage(): Promise<unknown> {
-  return await world().seatUsage.run({ connectionLost: KEPT_CONNECTION, principal: HOST, args: {} });
-}
-
-describe("seatUsage", () => {
-  test("answers every seat in one reply, figures where the scope reads and a reason where it does not", async () => {
-    expect(await usage()).toEqual({
-      kind: "reply",
-      result: {
-        seats: [
-          {
-            seat: "files",
-            scope: scopeOf("files"),
-            memoryBytes: 1024,
-            cpuUsec: 30,
-            cpuUserUsec: 20,
-            cpuSystemUsec: 10,
-            tasks: 2,
-            memoryHigh: 4096,
-            memoryMax: null,
-          },
-          {
-            seat: "empty",
-            reason: `the seat's scope cannot be read: ${scopeOf("empty")} has no use laid for it`,
-          },
-          { seat: "gone", reason: "the seat has exited, and its scope ended with it" },
-          { seat: "bare", reason: "the seat runs in no scope of its own" },
-        ],
-      },
-    });
-  });
-});
-
-describe("seatUsage's accounting", () => {
-  test("is said only where the host sums a seat's use, so a host that keeps the account answers as it always did", async () => {
-    const summed = await world("summed").seatUsage.run({
-      connectionLost: KEPT_CONNECTION,
-      principal: HOST,
-      args: {},
-    });
-    const accounted = await world().seatUsage.run({
-      connectionLost: KEPT_CONNECTION,
-      principal: HOST,
-      args: {},
-    });
-    expect(summed).toMatchObject({ kind: "reply", result: { accounting: "summed" } });
-    expect(JSON.stringify(accounted)).not.toContain("accounting");
+test("the accounting marker distinguishes summed use without changing any seat, cap or gap", async () => {
+  const seats = [
+    {
+      seat: "files",
+      scope: scopeOf("files"),
+      memoryBytes: 1024,
+      cpuUsec: 30,
+      cpuUserUsec: 20,
+      cpuSystemUsec: 10,
+      tasks: 2,
+      memoryHigh: 4096,
+      memoryMax: null,
+    },
+    {
+      seat: "empty",
+      reason: `the seat's scope cannot be read: ${scopeOf("empty")} has no use laid for it`,
+    },
+    { seat: "gone", reason: "the seat has exited, and its scope ended with it" },
+    { seat: "bare", reason: "the seat runs in no scope of its own" },
+  ];
+  const request = { connectionLost: KEPT_CONNECTION, principal: HOST, args: {} };
+  expect<unknown>(await world().seatUsage.run(request)).toStrictEqual({ kind: "reply", result: { seats } });
+  expect<unknown>(await world("summed").seatUsage.run(request)).toStrictEqual({
+    kind: "reply",
+    result: { seats, accounting: "summed" },
   });
 });

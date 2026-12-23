@@ -97,69 +97,30 @@ describe("observed terminal activity", () => {
   });
 });
 
-describe("status of a seat resumed into its declared session, before its transcript exists", () => {
+describe("status of a seat resumed into its declared session", () => {
   test(
-    "reports process, screen and declaration, and the newest assistant text from the screen until a transcript exists",
+    "the declared transcript outranks the screen, never a neighbour's, without exposing the session",
     async () => {
       const { daemon, scene, pid } = await resumeBuilder();
-      expect(lastSpecOf(daemon.recording, "builder-a").args).toEqual([
-        "--effort",
-        "high",
-        "--resume",
-        BUILDER_SESSION,
-        "--name",
-        "builder-a",
-      ]);
-
-      // Until the declared session's transcript exists, the last line of the screen answers, and says so.
-      const fromScreen = unwrap(await daemon.host.status("builder-a"));
-      expect(fromScreen.process.pid).toBe(pid);
-      expect(fromScreen.process.hasExited).toBe(false);
-      expect(fromScreen.processSource).toBe("process");
-      expect(fromScreen.screenSource).toBe("screen");
-      expect(fromScreen.screen?.hash.length).toBeGreaterThan(0);
-      expect(fromScreen.episodeSource).toBe("none");
-      expect(fromScreen.episode).toBeUndefined();
-      expect(fromScreen.declarationSource).toBe("declaration");
-      expect(fromScreen.declaration?.provider).toBe("claude");
-      expect(fromScreen.declaration?.workDir).toBe(scene.workDir);
-      expect(fromScreen.declaration?.effort).toBe("high");
-      // The declared session finds the transcript, and status never hands it out.
-      expect(JSON.stringify(fromScreen)).not.toContain(BUILDER_SESSION);
-      // What it runs is still said, the session it resumes standing in its place.
-      expect(fromScreen.launch?.argv).toContain("{session}");
-      expect(fromScreen.lastAssistant).toEqual({ text: "ok", source: "screen" });
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("status of a seat started fresh, its new session pinned", () => {
-  test(
-    "says what it runs with the pinned session standing in its place, and never hands the session out",
-    async () => {
-      const scene = await world.newScene();
-      const daemon = await world.boot(scene.home, { scriptFor: scriptOf(["ok\r\n"]) });
-      unwrap(await daemon.host.declare({ seat: "builder-a", provider: "claude", workDir: scene.workDir }));
-      unwrap(await daemon.host.start({ seat: "builder-a" }));
-      const { args } = lastSpecOf(daemon.recording, "builder-a");
-      const pinned = args[args.indexOf("--session-id") + 1] ?? "";
-      expect(pinned).toMatch(UUID);
-      const status = unwrap(await daemon.host.status("builder-a"));
-      expect(status.launch?.argv).toContain("{session}");
-      expect(JSON.stringify(status)).not.toContain(pinned);
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("status of a seat resumed into its declared session, once transcripts exist", () => {
-  test(
-    "takes the newest assistant text from the declared session's transcript, never a neighbour's",
-    async () => {
-      const { daemon, scene } = await resumeBuilder();
       const { transcriptHome, workDir } = scene;
+      const { args } = lastSpecOf(daemon.recording, "builder-a");
+      expect(args).toEqual(["--effort", "high", "--resume", BUILDER_SESSION, "--name", "builder-a"]);
+
       const fromScreen = unwrap(await daemon.host.status("builder-a"));
+      expect(fromScreen).toMatchObject({
+        process: { pid, hasExited: false },
+        processSource: "process",
+        screenSource: "screen",
+        episodeSource: "none",
+        declarationSource: "declaration",
+        declaration: { provider: "claude", workDir, effort: "high" },
+        lastAssistant: { text: "ok", source: "screen" },
+      });
+      expect(fromScreen.screen?.hash.length).toBeGreaterThan(0);
+      expect(fromScreen.episode).toBeUndefined();
+      expect(JSON.stringify(fromScreen)).not.toContain(BUILDER_SESSION);
+      expect(fromScreen.launch?.argv).toContain("{session}");
+      expect(fromScreen.activity?.source).toBe("output");
 
       // A neighbour's transcript in the same folder is not this seat's, however new it is.
       await Bun.write(
@@ -183,36 +144,44 @@ describe("status of a seat resumed into its declared session, once transcripts e
         source: "transcript",
       });
 
-      // Activity is a separate observation; assistant text retains its original provenance.
-      expect(fromScreen.activity?.source).toBe("output");
       expect(fromTranscript.activity?.source).toBe("output");
+      expect(JSON.stringify(fromTranscript)).not.toContain(BUILDER_SESSION);
     },
     FAST_TEST_TIMEOUT_MS,
   );
 });
 
-describe("status of a seat with little to report", () => {
+describe("status of a seat started fresh, its new session pinned", () => {
   test(
-    "a seat with nothing on its screen and no transcript says there is nothing",
+    "only starting the declaration makes status available, with a redacted pin and no assistant text",
     async () => {
       const scene = await world.newScene();
       const daemon = await world.boot(scene.home, { scriptFor: scriptOf([]) });
       unwrap(await daemon.host.declare({ seat: "builder-a", provider: "claude", workDir: scene.workDir }));
+      expect(refusalOf(await daemon.host.status("ghost-seat")).error).toBe("UNKNOWN_SEAT");
+      expect(refusalOf(await daemon.host.status("builder-a")).error).toBe("UNKNOWN_SEAT");
       unwrap(await daemon.host.start({ seat: "builder-a" }));
-
+      const { args } = lastSpecOf(daemon.recording, "builder-a");
+      const pinned = args[args.indexOf("--session-id") + 1] ?? "";
+      expect(pinned).toMatch(UUID);
       const status = unwrap(await daemon.host.status("builder-a"));
-
+      expect(status.launch?.argv).toContain("{session}");
+      expect(JSON.stringify(status)).not.toContain(pinned);
       expect(status.lastAssistant).toEqual({ text: "No status available for builder-a.", source: "none" });
     },
     FAST_TEST_TIMEOUT_MS,
   );
+});
 
+describe("status distinguishes a spawn from a start", () => {
   test(
-    "a labeled episode is the episode section, and a seat spawned ad hoc has no declaration",
+    "a labeled ad hoc seat and a declared peer report only their own episode and declaration",
     async () => {
-      const home = await world.newHome();
+      const { home, workDir } = await world.newScene();
       const daemon = await world.boot(home, { scriptFor: scriptOf([]) });
       unwrap(await daemon.host.spawn({ seat: "gym-a", provider: "claude", episodeLabel: "ep-7" }));
+
+      unwrap(await daemon.host.start({ seat: "builder-a", provider: "claude", workDir, effort: "low" }));
 
       const status = unwrap(await daemon.host.status("gym-a"));
 
@@ -221,40 +190,13 @@ describe("status of a seat with little to report", () => {
       expect(status.episode?.startedAt).toBeGreaterThanOrEqual(0);
       expect(status.declarationSource).toBe("none");
       expect(status.declaration).toBeUndefined();
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-});
 
-describe("status of a seat that was started or declared", () => {
-  test(
-    "a start with its own provider and folder leaves a declaration behind",
-    async () => {
-      const scene = await world.newScene();
-      const daemon = await world.boot(scene.home, { scriptFor: scriptOf([]) });
-      const { workDir } = scene;
-      unwrap(await daemon.host.start({ seat: "builder-a", provider: "claude", workDir, effort: "low" }));
-
-      const status = unwrap(await daemon.host.status("builder-a"));
-
-      expect(status.declarationSource).toBe("declaration");
-      expect(status.declaration?.workDir).toBe(workDir);
-      expect(status.declaration?.effort).toBe("low");
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "a seat the daemon has never run is unknown, declared or not",
-    async () => {
-      const scene = await world.newScene();
-      const daemon = await world.boot(scene.home, { scriptFor: scriptOf([]) });
-      unwrap(
-        await daemon.host.declare({ seat: "declared-only", provider: "claude", workDir: scene.workDir }),
-      );
-
-      expect(refusalOf(await daemon.host.status("ghost-seat")).error).toBe("UNKNOWN_SEAT");
-      expect(refusalOf(await daemon.host.status("declared-only")).error).toBe("UNKNOWN_SEAT");
+      const started = unwrap(await daemon.host.status("builder-a"));
+      expect(started.episodeSource).toBe("none");
+      expect(started.episode).toBeUndefined();
+      expect(started.declarationSource).toBe("declaration");
+      expect(started.declaration?.workDir).toBe(workDir);
+      expect(started.declaration?.effort).toBe("low");
     },
     FAST_TEST_TIMEOUT_MS,
   );

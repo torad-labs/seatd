@@ -84,7 +84,12 @@ function turnEndingOf(options: {
   readonly reply: string | null;
   readonly detail?: string | undefined;
   readonly isToolCut?: boolean | undefined;
+  readonly hasTranscript?: boolean;
 }): TurnEndingFields {
+  // The transcript owns the answer. Incomplete reply evidence is not itself a failure of the program.
+  if (options.hasTranscript === true && (options.status === "succeeded" || options.status === "incomplete")) {
+    return { subtype: "success", result: "", stopReason: "end_turn" };
+  }
   if (options.status === "succeeded") {
     return { subtype: "success", result: options.reply ?? "", stopReason: "end_turn" };
   }
@@ -98,7 +103,10 @@ function turnEndingOf(options: {
   const error = options.detail ?? options.status;
   // Claude Code ends a turn the model's service failed as a `success` that is an error; the rest it could not finish.
   let subtype = "error_during_execution";
-  if (options.status === "failed") {
+  if (
+    options.status === "failed" ||
+    (options.hasTranscript === true && options.status === "lost" && options.detail !== undefined)
+  ) {
     subtype = "success";
   }
   return { subtype, result: error, stopReason: null, errors: [error] };
@@ -134,10 +142,22 @@ function unrunMessageFrame(
   );
 }
 
+/** An autonomous transcript turn names null explicitly. A stale opener may not claim any reply. */
+function resultOwnerOf(
+  opener: string | null,
+  isOwed: boolean,
+  hasTranscript: boolean,
+): string | null | undefined {
+  if (isOwed || (opener === null && hasTranscript)) {
+    return opener;
+  }
+  return undefined;
+}
+
 function turnResultFrame(options: {
   readonly sessionId: string;
   readonly uuid: string;
-  readonly userMessageUuid?: string | undefined;
+  readonly userMessageUuid?: string | null | undefined;
   readonly ending: TurnEndingFields;
   /** What it used, in the fields a result has for it. */
   readonly used: Fields;
@@ -167,6 +187,7 @@ function turnResultFrame(options: {
 
 export {
   assistantTextFrame,
+  resultOwnerOf,
   toolResultFrame,
   toolUseFrame,
   turnEndingOf,

@@ -28,11 +28,19 @@ async function run(
 }
 
 describe("a malformed global option", () => {
-  test("under --json, wherever it sits, is refused as one JSON line on stdout and the words on stderr", async () => {
+  test("--json adds one refusal envelope but does not change the diagnostic or exit status", async () => {
+    const plain = await run("list", "--root", "");
+    expect(plain.code).toBe(2);
+    expect(plain.out).toEqual([]);
+    expect(plain.err[0]).toBe("seatd: --root needs a folder");
     const lines = [
       ["list", "--json", "--root", ""],
       ["list", "--root", "", "--json"],
       ["--json", "list", "--root"],
+      ["--json", "list", "--root="],
+      ["list", "--root", "--json"],
+      ["--root", "--json", "list"],
+      ["sendMessage", "b", "--json", "--root", "", "hi"],
     ];
     const results = await Promise.all(lines.map((argv) => run(...argv)));
 
@@ -41,35 +49,36 @@ describe("a malformed global option", () => {
       expect(result.out.map((line) => JSON.parse(line))).toEqual([
         { ok: false, command: null, error: "USAGE", reason: "--root needs a folder", suggestion: null },
       ]);
-      expect(result.err[0]).toBe("seatd: --root needs a folder");
+      expect(result.err).toEqual(plain.err);
     }
-  });
-
-  test("without --json, is the words on stderr alone", async () => {
-    const result = await run("list", "--root", "");
-
-    expect(result.code).toBe(2);
-    expect(result.out).toEqual([]);
-    expect(result.err[0]).toBe("seatd: --root needs a folder");
   });
 });
 
-describe("a message whose text mentions the command's own option", () => {
-  test("is refused before anything is sent, and the refusal names the option", async () => {
-    const result = await run("--json", "sendMessage", "b", "please", "rerun", "with", "--wait");
-
-    expect(result.code).toBe(2);
-    expect(result.out.map((line) => JSON.parse(line))).toEqual([
+test("misplaced send options name the offending flag in a single usage refusal, never a send", async () => {
+  for (const [option, argv] of [
+    ["--wait", ["send-message", "b", "please", "rerun", "with", "--wait"]],
+    ["--wait", ["sendMessage", "b", "hello", "--wait", "now"]],
+    ["--delivery", ["sendMessage", "b", "hello", "--delivery", "terminal"]],
+    ["--idempotency-key", ["sendMessage", "b", "hi", "--idempotency-key", "k1"]],
+    ["--idempotency-key", ["sendMessage", "b", "hi", "--idempotency-key=k1"]],
+    ["--wait", ["sendMessage", "b", "-", "--wait"]],
+    ["--verbatim", ["sendMessage", "b", "hello", "--verbatim"]],
+  ] as const) {
+    const result = await run("--json", ...argv);
+    expect(result.code, argv.join(" ")).toBe(2);
+    expect(
+      result.out.map((line) => JSON.parse(line)),
+      argv.join(" "),
+    ).toEqual([
       {
         ok: false,
         command: "sendMessage",
         error: "USAGE",
-        reason:
-          "--wait follows the message text; put options before the text, or quote the text if --wait is part of it",
+        reason: `${option} follows the message text; put options before the text, or quote the text if ${option} is part of it`,
         suggestion: null,
       },
     ]);
-  });
+  }
 });
 
 describe("a command line that carries control characters", () => {
@@ -77,18 +86,16 @@ describe("a command line that carries control characters", () => {
   const clipboardWrite = `\u001b]52;c;${payload}\u0007`;
   const escapedClipboardWrite = `\\u001b]52;c;${payload}\\u0007`;
 
-  test("is printed back as escapes on stderr, so nothing it carries can act on the terminal", async () => {
-    const result = await run(clipboardWrite);
-
-    expect(result.code).toBe(2);
-    expect(result.err[0]).toBe(`seatd: unknown command ${escapedClipboardWrite}`);
-    expect(result.err.join("\n")).not.toContain("\u001b");
-    expect(result.err.join("\n")).not.toContain("\u0007");
-  });
-
-  test("keeps its --json line parseable, with the same reason", async () => {
+  test("stderr escapes the terminal command while JSON preserves the original operand", async () => {
+    const plain = await run(clipboardWrite);
     const result = await run("--json", clipboardWrite);
-
+    expect(plain.code).toBe(2);
+    expect(result.code).toBe(2);
+    expect(plain.out).toEqual([]);
+    expect(plain.err[0]).toBe(`seatd: unknown command ${escapedClipboardWrite}`);
+    expect(result.err[0]).toBe(plain.err[0]);
+    expect([...plain.err, ...result.err].join("\n")).not.toContain("\u001b");
+    expect([...plain.err, ...result.err].join("\n")).not.toContain("\u0007");
     expect(result.out.map((line) => JSON.parse(line))).toEqual([
       {
         ok: false,

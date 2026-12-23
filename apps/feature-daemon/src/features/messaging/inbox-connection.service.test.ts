@@ -60,67 +60,45 @@ describe("one connection to a seat's inbox", () => {
     ]);
   });
 
-  test("a message line is answered accepted, entering, entered, and two messages get their answers by id", async () => {
+  test("a malformed line does not lose a fragmented tail or split escaped newlines in the next batch", async () => {
     const { world, transport, connection } = connected();
-
-    connection.received(line({ v: 1, id: "m1", text: "first", from: "phone" }));
-    connection.received(line({ v: 1, id: "m2", text: "second\nline" }));
+    const first = line({ v: 1, id: "m1", text: "first", from: "phone" });
+    const second = line({ v: 1, id: "m2", text: "second\nline" });
+    const malformed = encoder.encode("this is not json\n");
+    connection.received(new Uint8Array([...malformed, ...first.slice(0, FIRST_CUT)]));
+    connection.received(first.slice(FIRST_CUT, SECOND_CUT));
+    expect(transport.lines()).toEqual([expect.objectContaining({ receipt: "refused", reason: "malformed" })]);
+    connection.received(new Uint8Array([...first.slice(SECOND_CUT), ...second]));
     await world.settle();
 
     expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "entering", "entered"]);
     expect(receiptsOf(transport.lines(), "m2")).toEqual(["accepted", "entering", "entered"]);
     expect(world.entry.entered().map((entered) => entered.text)).toEqual(["first", "second\nline"]);
   });
-
-  test("a line split over three chunks is read once", async () => {
-    const { world, transport, connection } = connected();
-    const whole = line({ v: 1, id: "m1", text: "split" });
-
-    connection.received(whole.slice(0, FIRST_CUT));
-    connection.received(whole.slice(FIRST_CUT, SECOND_CUT));
-    expect(transport.lines()).toEqual([]);
-    connection.received(whole.slice(SECOND_CUT));
-    await world.settle();
-
-    expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "entering", "entered"]);
-    expect(world.entry.entered()).toHaveLength(1);
-  });
-
-  test("a malformed line is answered and the next line is still read", async () => {
-    const { world, transport, connection } = connected();
-
-    connection.received(encoder.encode("this is not json\n"));
-    connection.received(line({ v: 1, id: "m1", text: "still read" }));
-    await world.settle();
-
-    expect(transport.lines()[0]).toMatchObject({ receipt: "refused", reason: "malformed" });
-    expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "entering", "entered"]);
-  });
 });
 
-describe("one connection to a seat's inbox (2)", () => {
-  test("a too-large line is answered with no id and the connection ends", async () => {
+describe("the per-connection line limit", () => {
+  test("an oversized frame closes only its own stream, with or without the final newline", async () => {
     const { world, transport, connection } = connected();
+    const partial = createInboxTransportMemory();
+    const peer = createInboxConnection({ queue: world.queue, transport: partial });
+    peer.received(encoder.encode("x".repeat(INBOX_MAX_LINE_BYTES)));
+    expect(partial.state.hasEnded).toBe(false);
+    expect(partial.lines()).toEqual([]);
 
-    connection.received(encoder.encode(`${"x".repeat(INBOX_MAX_LINE_BYTES + 1)}\n`));
+    connection.received(encoder.encode(`${"x".repeat(INBOX_MAX_LINE_BYTES + 1)}\n{"v":1,"hello":true}\n`));
     await world.settle();
-
     expect(transport.lines()).toEqual([expect.objectContaining({ receipt: "refused", reason: "too-large" })]);
     expect(transport.lines()[0]).not.toHaveProperty("id");
     expect(transport.state.hasEnded).toBe(true);
-  });
-
-  test("a line that never ends is cut off at the cap, not held without bound", () => {
-    const { transport, connection } = connected();
-
-    connection.received(encoder.encode("x".repeat(INBOX_MAX_LINE_BYTES + 1)));
-
-    expect(transport.lines()).toEqual([expect.objectContaining({ reason: "too-large" })]);
-    expect(transport.state.hasEnded).toBe(true);
+    expect(partial.state.hasEnded).toBe(false);
+    peer.received(encoder.encode("x"));
+    expect(partial.lines()).toEqual(transport.lines());
+    expect(partial.state.hasEnded).toBe(true);
   });
 });
 
-describe("a connection dropped, and a transport that takes nothing", () => {
+describe("replay across connections", () => {
   test("a connection closed after accepted loses nothing: status on a new one replays and follows to entered", async () => {
     const first = connected();
     first.world.entry.setBox("a draft");
@@ -138,49 +116,35 @@ describe("a connection dropped, and a transport that takes nothing", () => {
     await first.world.tick();
 
     expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "held", "entering", "entered"]);
-  });
-
-  test("a repeated id on a new connection replays and nothing is entered twice", async () => {
-    const first = connected();
-    first.connection.received(line({ v: 1, id: "m1", text: "once" }));
-    await first.world.settle();
-
-    const transport = createInboxTransportMemory();
-    const second = createInboxConnection({ queue: first.world.queue, transport });
-    second.received(line({ v: 1, id: "m1", text: "once" }));
-    await first.world.settle();
-
-    expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "entering", "entered"]);
-    expect(first.world.entry.entered()).toHaveLength(1);
+    expect(receiptsOf(first.transport.lines(), "m1")).toEqual(["accepted", "held"]);
   });
 });
 
-describe("a connection dropped, and a transport that takes nothing (2)", () => {
-  test("a transport that takes nothing until drained gets every answer, in order, after it drains", async () => {
+describe("backpressure", () => {
+  test("a blocked sender and a replaying peer see identical receipts from one entry, even with short writes", async () => {
     const { world, transport, connection } = connected();
     transport.limit(0);
-
-    connection.received(line({ v: 1, id: "m1", text: "hello" }));
+    const request = line({ v: 1, id: "m1", text: "once" });
+    connection.received(request);
     await world.settle();
     expect(transport.lines()).toEqual([]);
 
-    transport.release();
-    connection.drained();
-
-    expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "entering", "entered"]);
-  });
-
-  test("a transport that takes a few bytes at a time still gets every answer whole", async () => {
-    const { world, transport, connection } = connected();
-    transport.limit(BYTES_AT_A_TIME);
-
-    connection.received(line({ v: 1, id: "m1", text: "hello" }));
+    const replay = createInboxTransportMemory();
+    const peer = createInboxConnection({ queue: world.queue, transport: replay });
+    peer.received(request);
     await world.settle();
+    expect(receiptsOf(replay.lines(), "m1")).toEqual(["accepted", "entering", "entered"]);
+    expect(world.entry.entered()).toHaveLength(1);
+
+    transport.limit(BYTES_AT_A_TIME);
     for (let turn = 0; turn < DRAIN_TURNS; turn += 1) {
       connection.drained();
     }
-
-    expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "entering", "entered"]);
+    const drained = transport.lines();
+    expect(drained).toEqual(replay.lines());
+    transport.release();
+    connection.drained();
+    expect(transport.lines()).toEqual(drained);
   });
 
   test("end writes what is unsent, then ends the connection", async () => {
@@ -188,8 +152,10 @@ describe("a connection dropped, and a transport that takes nothing (2)", () => {
     world.entry.setBox("a draft");
     connection.received(line({ v: 1, id: "m1", text: "waiting" }));
     await world.settle();
+    transport.limit(0);
     world.queue.seatEnded("seat-gone");
-
+    expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "held"]);
+    transport.release();
     connection.end();
 
     expect(receiptsOf(transport.lines(), "m1")).toEqual(["accepted", "held", "refused"]);
@@ -211,24 +177,7 @@ describe("a connection that asks to follow what it already follows", () => {
     await world.tick();
 
     const live = transport.lines().slice(heardBefore);
-    expect(
-      live.filter(
-        (answer) =>
-          typeof answer === "object" &&
-          answer !== null &&
-          "receipt" in answer &&
-          answer.receipt === "entering",
-      ),
-    ).toHaveLength(1);
-    expect(
-      live.filter(
-        (answer) =>
-          typeof answer === "object" &&
-          answer !== null &&
-          "receipt" in answer &&
-          answer.receipt === "entered",
-      ),
-    ).toHaveLength(1);
+    expect(receiptsOf(live, "m1")).toEqual(["entering", "entered"]);
   });
 });
 

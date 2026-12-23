@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { parseWorkLabel } from "./work-label.ts";
 
 /*
@@ -10,42 +10,27 @@ import { parseWorkLabel } from "./work-label.ts";
 const LONGEST = 64;
 const LONGEST_LABEL = `a${"b1._/-".repeat(LONGEST)}`.slice(0, LONGEST);
 
-const ACCEPTED: readonly (readonly [why: string, label: string])[] = [
-  ["a branch name", "feature/staged-checks"],
-  ["a release", "rel-2"],
-  ["dots and underscores after the first", "spawned.x_1"],
-  ["a leading digit", "9lives"],
-  ["one character", "a"],
-  ["64 characters", LONGEST_LABEL],
-];
+const LATIN_1_SIZE = 256;
+const LETTER_OR_DIGIT = /^[a-z0-9]$/u;
 
-const REFUSED: readonly (readonly [why: string, label: string])[] = [
-  ["nothing", ""],
-  ["65 characters", `${LONGEST_LABEL}z`],
-  ["upper case", "Feature/x"],
-  ["a space", "two words"],
-  ["a colon", "feat:x"],
-  ["a leading dot", ".hidden"],
-  ["a leading slash", "/abs"],
-  ["a leading dash", "-dash"],
-  ["a leading underscore", "_under"],
-  ["a letter outside ASCII", "café"],
-  ["a control character", "work\n"],
-];
-
-describe("work labels", () => {
-  for (const [why, label] of ACCEPTED) {
-    test(`${why} is a label, as written`, () => {
-      expect(parseWorkLabel(label)).toMatchObject({ ok: true, value: label });
-    });
+function labelResult(value: string, isAllowed: boolean): unknown {
+  if (isAllowed) {
+    return { ok: true, value };
   }
+  return { ok: false, error: expect.stringContaining(JSON.stringify(value)) };
+}
 
-  for (const [why, label] of REFUSED) {
-    test(`${why} is refused, naming what was sent`, () => {
-      expect(parseWorkLabel(label)).toEqual({
-        ok: false,
-        error: expect.stringContaining(JSON.stringify(label)),
-      });
-    });
+test("work labels accept their exact alphabet up to 64 characters, with no leading separators", () => {
+  const over = `${LONGEST_LABEL}z`;
+  for (let length = 0; length <= over.length; length += 1) {
+    const label = over.slice(0, length);
+    expect<unknown>(parseWorkLabel(label)).toEqual(labelResult(label, length > 0 && length <= LONGEST));
+  }
+  for (let code = 0; code < LATIN_1_SIZE; code += 1) {
+    const character = String.fromCodePoint(code);
+    const last = LONGEST_LABEL.slice(0, -1) + character;
+    const allowed = LETTER_OR_DIGIT.test(character);
+    expect<unknown>(parseWorkLabel(character)).toEqual(labelResult(character, allowed));
+    expect<unknown>(parseWorkLabel(last)).toEqual(labelResult(last, allowed || "._/-".includes(character)));
   }
 });

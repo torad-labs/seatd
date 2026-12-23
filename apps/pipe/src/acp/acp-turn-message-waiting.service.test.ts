@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { replied, resultsOf } from "./_acp-background-turn-scene.ts";
 import { closeTurn, openTurn, settled } from "./_acp-background-turn-world.ts";
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { END_TURN } from "./_acp-model-answers.ts";
 import {
   agyReads,
   createSteerableAgy,
@@ -23,7 +24,6 @@ import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 
 /** Past any test here: a turn that ends ended without waiting for the reply to settle. */
 const NEVER_SETTLES_MS = 600_000;
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 /** Desktop says whether a person's message waits, and has its answer. */
 async function messageWaits(world: SteerWorld, id: string, isWaiting: boolean): Promise<void> {

@@ -20,12 +20,18 @@ function messageIdOf(sent: Result<SendReceipt, SendFailure>): string {
 
 const HIS_WORDS = "Ship it tonight.\n\nThen:\n- merge the PR\n- tell me when it's live";
 
-test("a verbatim turn is typed as written, newlines kept and no sender stamp, and confirmed", async () => {
+test("the queued and submitted verbatim turn keeps the original lines, unlike the stamped message", async () => {
   const rig = world({ hasChannel: false });
   const id = messageIdOf(rig.messaging.sendMessage({ recipient: rig.seat, text: HIS_WORDS, verbatim: true }));
+  expect(rig.messaging.deliveryStatus(id)?.text).toBe(HIS_WORDS);
   await rig.messaging.pump();
   expect(rig.terminal.turns).toEqual([HIS_WORDS]);
   expect(rig.messaging.deliveryStatus(id)?.state).toBe("confirmed");
+
+  const stamped = messageIdOf(rig.messaging.sendMessage({ recipient: rig.seat, text: HIS_WORDS }));
+  expect(rig.messaging.deliveryStatus(stamped)?.text).toBe(
+    "host: Ship it tonight. Then: - merge the PR - tell me when it's live",
+  );
 });
 
 test("a verbatim turn goes through the terminal even to a seat whose program has a message channel", async () => {
@@ -35,16 +41,4 @@ test("a verbatim turn goes through the terminal even to a seat whose program has
   await rig.messaging.pump();
   expect(rig.channelMessages).toEqual([]);
   expect(rig.terminal.turns).toEqual([HIS_WORDS]);
-});
-
-test("the outbox keeps a verbatim turn's text as written, where a message without it keeps the stamped line", () => {
-  const rig = world({ hasChannel: false });
-  const verbatim = messageIdOf(
-    rig.messaging.sendMessage({ recipient: rig.seat, text: HIS_WORDS, verbatim: true }),
-  );
-  const stamped = messageIdOf(rig.messaging.sendMessage({ recipient: rig.seat, text: HIS_WORDS }));
-  expect(rig.messaging.deliveryStatus(verbatim)?.text).toBe(HIS_WORDS);
-  expect(rig.messaging.deliveryStatus(stamped)?.text).toBe(
-    "host: Ship it tonight. Then: - merge the PR - tell me when it's live",
-  );
 });

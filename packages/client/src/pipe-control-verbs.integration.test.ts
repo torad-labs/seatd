@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
-import { connectTo, HELLO, startRecordingDaemon } from "./_fake-daemon.ts";
+import { connectTo, startRecordingDaemon } from "./_fake-daemon.ts";
 
 function helloWith(capabilities: readonly string[]): JsonValue {
   return {
@@ -56,7 +56,7 @@ describe("pipeControl setModel client helper", () => {
   });
 
   test("refuses locally without sending when daemon lacks pipe-control capability", async () => {
-    const { daemon, seen } = startRecordingDaemon([], HELLO);
+    const { daemon, seen } = startRecordingDaemon([], helloWith(["write-enc"]));
     const client = await connectTo(daemon);
     try {
       const result = await client.setModel("eli", "claude-opus-4-6");

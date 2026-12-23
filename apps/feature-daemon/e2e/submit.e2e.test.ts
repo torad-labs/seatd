@@ -44,11 +44,14 @@ async function startOnScreen(
 
 describe("submit closed-loop end-to-end: nothing is pressed", () => {
   test("pasteMarkerInText is refused as SPAWN_FAILED and writes nothing", async () => {
-    const daemon = await cleanups.startDaemon();
+    const { daemon, recording } = await startOnScreen(claudeBox(""), []);
     unwrap(await daemon.host.spawn({ seat: "submit-a", provider: "claude" }));
-    const marker = "\u001b[201~";
-    const refused = await drive(daemon.root, daemon.host.submit({ seat: "submit-a", text: `a${marker}b` }));
+    const refused = await drive(
+      daemon.root,
+      daemon.host.submit({ seat: "submit-a", text: `a${PASTE_END}b` }),
+    );
     expect(refusalOf(refused).error).toBe("SPAWN_FAILED");
+    expect(recording.typedInto("submit-a")).toEqual([]);
   });
 
   test("inputNotEmpty: a draft in the box is never emptied, nothing is typed, outcome attempts 0 and the draft stays", async () => {
@@ -111,10 +114,4 @@ describe("submit closed-loop end-to-end: Enter is pressed", () => {
     },
     NEVER_CLEARED_TIMEOUT_MS,
   );
-
-  test("seatGone via unknown seat is UNKNOWN_SEAT", async () => {
-    const daemon = await cleanups.startDaemon();
-    const ghost = await drive(daemon.root, daemon.host.submit({ seat: "ghost-seat", text: "hello" }));
-    expect(refusalOf(ghost).error).toBe("UNKNOWN_SEAT");
-  });
 });

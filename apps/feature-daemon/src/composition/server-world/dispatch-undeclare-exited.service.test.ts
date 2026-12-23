@@ -23,23 +23,13 @@ async function listedBuilder(world: Harness): Promise<JsonObject | undefined> {
   return rows.filter(isJsonObject).find((row) => row.seat === builder);
 }
 
-/** builder-a declared and started, then exited on its own with code 0. */
-async function exitedOnItsOwn(): Promise<Harness> {
-  const world = harness();
-  await world.run("start", DECLARE_ARGS);
-  world.features.processOf(builder).exit({ code: 0, signal: undefined });
-  await settle();
-  return world;
-}
-
 describe("an exited seat's row in list", () => {
-  test("stays while the seat is declared, so a person can see how it ended", async () => {
-    const world = await exitedOnItsOwn();
-    expect(await listedBuilder(world)).toMatchObject({ seat: "builder-a", exited: true, exitCode: 0 });
-  });
-
   test("leaves list when the seat is undeclared, and the undeclare answers the declaration removed", async () => {
-    const world = await exitedOnItsOwn();
+    const world = harness();
+    await world.run("start", DECLARE_ARGS);
+    world.features.processOf(builder).exit({ code: 0, signal: undefined });
+    await settle();
+    expect(await listedBuilder(world)).toMatchObject({ seat: "builder-a", exited: true, exitCode: 0 });
     expect(replyOf(await world.run("undeclare", { seat: "builder-a" }))).toEqual({
       seat: "builder-a",
       removed: true,

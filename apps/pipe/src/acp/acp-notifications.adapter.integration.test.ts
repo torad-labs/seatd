@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import type { ByteReader } from "../pipe/pipe-stream.types.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { inReconnectScene, runtimeEnvOf } from "./_acp-reconnect-scene.ts";
@@ -40,18 +41,15 @@ for await (const line of console) {
 `;
 
 /** Reads on until a whole line passes `isLast`, or the stream ends, and returns what it read. */
-async function readUntil(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  isLast: (line: string) => boolean,
-): Promise<string> {
+async function readUntil(reader: ByteReader, isLast: (line: string) => boolean): Promise<string> {
   const decoder = new TextDecoder();
   let text = "";
   while (!text.split("\n").some(isLast)) {
-    const { done, value } = await reader.read();
-    if (done) {
+    const chunk = await reader.read();
+    if (chunk.done) {
       return text;
     }
-    text += decoder.decode(value, { stream: true });
+    text += decoder.decode(chunk.value, { stream: true });
   }
   return text;
 }

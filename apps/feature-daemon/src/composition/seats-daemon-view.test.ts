@@ -145,28 +145,15 @@ describe("the daemon's foreign-scope scan and emergency stop", () => {
     world.seats.stampLiveSeats("faultTruncated");
     expect(world.stampOf(first.episode)?.reason).toBe("faultTruncated");
     expect(world.stampOf(second.episode)?.reason).toBe("natural");
-  });
 
-  test("killAllSeats signals every leader and stops every scope without waiting", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const attempt = world.processOf(seat);
-    const scope = scopeOf(world, seat);
     world.seats.killAllSeats();
-    expect(attempt.signals).toEqual(["SIGKILL"]);
-    expect(world.scopes.stops).toEqual([scope]);
+    expect(world.processOf(first).signals).toEqual(["SIGKILL"]);
+    expect(world.processOf(second).signals).toEqual([]);
+    expect(world.scopes.stops).toEqual([]);
   });
 });
 
 describe("killing every seat in an emergency", () => {
-  test("killAllSeats signals a scopeless seat's leader", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    world.seats.killAllSeats();
-    expect(world.processOf(seat).signals).toEqual(["SIGKILL"]);
-    expect(world.scopes.stops).toEqual([]);
-  });
-
   test("killAllSeats keeps killing when one seat's SIGKILL throws", async () => {
     const world = createSeatWorld({ isCapping: true });
     const first = await world.spawned(spawnRequest("eli-1"));
@@ -183,7 +170,7 @@ describe("killing every seat in an emergency", () => {
     // The throwing seat is warned about but does not stop the loop: the second seat is signaled and both scopes are stopped.
     expect(secondProcess.signals).toEqual(["SIGKILL"]);
     expect(world.logger.lines().some((line) => line.message.includes("emergency kill"))).toBe(true);
-    expect(world.scopes.stops).toEqual(expect.arrayContaining([firstScope, secondScope]));
+    expect([...world.scopes.stops].sort()).toEqual([firstScope, secondScope].sort());
     firstProcess.signal = originalSignal;
   });
 });

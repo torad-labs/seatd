@@ -131,9 +131,9 @@ async function ptyRun(
       terminal: {
         cols: shape.cols ?? DEFAULT_GRID.cols,
         rows: shape.rows ?? DEFAULT_GRID.rows,
-        data: (_terminal: Bun.Terminal, bytes: Uint8Array): void => {
+        data: (terminal: Bun.Terminal, bytes: Uint8Array): void => {
           raw += decoder.decode(bytes, { stream: true });
-          shape.onData?.(bytes);
+          shape.onData?.(raw, terminal);
         },
       },
     });
@@ -183,8 +183,8 @@ export interface PtyShape {
   readonly rows?: number;
   /** Standard error goes to the PTY too, as in a person's terminal. */
   readonly isErrOnTerminal?: boolean;
-  /** Called with each chunk as it arrives. */
-  onData?(bytes: Uint8Array): void;
+  /** All output so far, so a test can respond to text split over several reads. */
+  onData?(output: string, terminal: Bun.Terminal): void;
   readonly timeoutMs?: number;
   /** More environment for the program. */
   readonly env?: Readonly<Record<string, string>>;

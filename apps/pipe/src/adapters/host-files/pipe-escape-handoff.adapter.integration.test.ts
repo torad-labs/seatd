@@ -59,57 +59,48 @@ function ownUidOf(dir: string): number {
   return statSync(probe).uid;
 }
 
-test("makes a fresh owner-only folder under the prefix, and nothing where the parent is not", () => {
+test("only the owner can read a fresh private ticket; even a refused read leaves exactly one claim", () => {
   const root = scratchDirOf();
   const dir = createHandoffDirSync(`${root}/seatd-pipe-escape-`);
   expect(dir).toStartWith(`${root}/seatd-pipe-escape-`);
   expect(statSync(dir ?? "").mode % (PERMISSION_BITS + 1)).toBe(DIR_ONLY);
   expect(createHandoffDirSync(`${root}/missing/seatd-pipe-escape-`)).toBeUndefined();
-});
-
-test("writes the hand-off owner-only, refuses a second write over it, and reading leaves it to claim", () => {
-  const root = scratchDirOf();
+  if (dir === undefined) {
+    throw new Error("missing hand-off directory");
+  }
   const uid = ownUidOf(root);
-  const path = `${root}/env.json`;
+  const path = `${dir}/env.json`;
+  expect(readHandoffSync(path, uid)).toEqual({ kind: "absent" });
   expect(writeHandoffSync(path, CONTENTS)).toBe(true);
   expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY);
   expect(writeHandoffSync(path, "other")).toBe(false);
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "read", text: CONTENTS });
-  expect(existsSync(path)).toBe(true);
-  expect(claimHandoffSync(path)).toBe("claimed");
-  expect(existsSync(path)).toBe(false);
-});
-
-test("says absent for a hand-off that is not there", () => {
-  const root = scratchDirOf();
-  const uid = ownUidOf(root);
-  expect(readHandoffSync(`${root}/env.json`, uid)).toEqual({ kind: "absent" });
-  expect(readHandoffSync(`${root}/gone/env.json`, uid)).toEqual({ kind: "absent" });
-});
-
-test("refuses a hand-off of another owner unread, left for the launcher's claim, which lands once", () => {
-  const root = scratchDirOf();
-  const uid = ownUidOf(root);
-  const path = `${root}/env.json`;
-  writeHandoffSync(path, CONTENTS);
   expect(readHandoffSync(path, uid + 1)).toEqual({ kind: "refused" });
+  expect(existsSync(path)).toBe(true);
+  expect(readHandoffSync(path, uid)).toEqual({ kind: "read", text: CONTENTS });
   expect(existsSync(path)).toBe(true);
   expect(claimHandoffSync(path)).toBe("claimed");
   expect(claimHandoffSync(path)).toBe("absent");
   expect(existsSync(path)).toBe(false);
-});
 
-test("refuses a hand-off readable beyond its owner unread, and leaves it standing", () => {
-  const root = scratchDirOf();
-  const uid = ownUidOf(root);
-  const path = `${root}/env.json`;
-  writeFileSync(path, CONTENTS);
+  expect(writeHandoffSync(path, CONTENTS)).toBe(true);
   chmodSync(path, READABLE_BY_ALL);
   expect(readHandoffSync(path, uid)).toEqual({ kind: "refused" });
   expect(existsSync(path)).toBe(true);
+  expect(claimHandoffSync(path)).toBe("claimed");
+  expect(claimHandoffSync(path)).toBe("absent");
+  expect(existsSync(path)).toBe(false);
+  expect(readHandoffSync(path, uid)).toEqual({ kind: "absent" });
+
+  // Cleanup must also reclaim an abandoned ticket and any ready pid, and tolerate a second removal.
+  expect(writeHandoffSync(path, CONTENTS)).toBe(true);
+  expect(writeReadySync(`${dir}/ready`, CHILD_PID)).toBe(true);
+  removeHandoffDirSync(dir);
+  expect(existsSync(dir)).toBe(false);
+  expect(readHandoffSync(path, uid)).toEqual({ kind: "absent" });
+  removeHandoffDirSync(dir);
 });
 
-test("refuses a link in the hand-off's place unread; claiming it takes the link, never its target", () => {
+test("claim takes a refused link, not its target, and distinguishes absence from a failed unlink", () => {
   const root = scratchDirOf();
   const uid = ownUidOf(root);
   const target = `${root}/elsewhere.json`;
@@ -121,42 +112,13 @@ test("refuses a link in the hand-off's place unread; claiming it takes the link,
   expect(claimHandoffSync(path)).toBe("claimed");
   expect(existsSync(path)).toBe(false);
   expect(readFileSync(target, "utf8")).toBe(CONTENTS);
-});
-
-test("the claim lands for exactly one caller, and a hand-off claimed away is absent to its reader", () => {
-  const root = scratchDirOf();
-  const uid = ownUidOf(root);
-  const path = `${root}/env.json`;
-  writeHandoffSync(path, CONTENTS);
-  expect(claimHandoffSync(path)).toBe("claimed");
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "absent" });
-});
-
-test("a missing ticket and an unlink error are distinct from a successful claim", () => {
-  const root = scratchDirOf();
-  const path = `${root}/env.json`;
   expect(claimHandoffSync(path)).toBe("absent");
   mkdirSync(path);
   expect(claimHandoffSync(path)).toBe("failed");
   expect(statSync(path).isDirectory()).toBe(true);
 });
 
-test("the ready file is published whole over an earlier one, and reads back only for its owner", () => {
-  const root = scratchDirOf();
-  const uid = ownUidOf(root);
-  const path = `${root}/ready`;
-  expect(writeReadySync(path, CHILD_PID)).toBe(true);
-  expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
-  expect(writeReadySync(path, OTHER_PID)).toBe(true);
-  expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY);
-  expect(readReadySync(path, uid)).toBe(`${OTHER_PID}\n`);
-  expect(readReadySync(path, uid + 1)).toBeUndefined();
-  expect(readReadySync(`${root}/absent`, uid)).toBeUndefined();
-  expect(existsSync(path)).toBe(true);
-  expect(readdirSync(root).filter((name) => name.includes(".tmp"))).toEqual([]);
-});
-
-test("a dangling link at the ready file's place is replaced by the file itself, never followed", () => {
+test("a ready file atomically replaces even a dangling link without following it, and reads only for its owner", () => {
   const root = scratchDirOf();
   const uid = ownUidOf(root);
   const path = `${root}/ready`;
@@ -165,6 +127,13 @@ test("a dangling link at the ready file's place is replaced by the file itself, 
   expect(lstatSync(path).isSymbolicLink()).toBe(false);
   expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
   expect(existsSync(`${root}/missing-target`)).toBe(false);
+  expect(writeReadySync(path, OTHER_PID)).toBe(true);
+  expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY);
+  expect(readReadySync(path, uid)).toBe(`${OTHER_PID}\n`);
+  expect(readReadySync(path, uid + 1)).toBeUndefined();
+  expect(readReadySync(`${root}/absent`, uid)).toBeUndefined();
+  expect(existsSync(path)).toBe(true);
+  expect(readdirSync(root).filter((name) => name.includes(".tmp"))).toEqual([]);
 });
 
 test("something left at a name the pid could predict does not keep the run from saying where it is", () => {
@@ -175,17 +144,6 @@ test("something left at a name the pid could predict does not keep the run from 
   expect(writeReadySync(path, CHILD_PID)).toBe(true);
   expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
   expect(readFileSync(`${path}.${CHILD_PID}.tmp`, "utf8")).toBe("left by an earlier run of the same pid");
-});
-
-test("removing the folder takes everything in it, and says nothing when it is gone", () => {
-  const root = scratchDirOf();
-  const dir = `${root}/handoff`;
-  mkdirSync(dir);
-  writeFileSync(`${dir}/env.json`, CONTENTS);
-  writeFileSync(`${dir}/ready`, `${CHILD_PID}\n`);
-  removeHandoffDirSync(dir);
-  expect(existsSync(dir)).toBe(false);
-  removeHandoffDirSync(dir);
 });
 
 /**

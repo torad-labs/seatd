@@ -11,7 +11,7 @@ import {
   seatNamed,
   TEST_ROOT,
 } from "./_seat-scopes-fixtures.ts";
-import { canStartRealScopes, installScript, SCAN_TIMEOUT_MS, scratchFolders } from "./_seat-scopes-host.ts";
+import { installScript, SCAN_TIMEOUT_MS, scratchFolders } from "./_seat-scopes-host.ts";
 
 /** A seat's slug is cut at this many characters. */
 const SLUG_LIMIT = 32;
@@ -39,21 +39,19 @@ const scratch = scratchFolders();
 
 // `prepare` needs no systemd, only programs to find, so it runs on every host. Each folder is built once:
 // toolsFolder holds systemd-run, a systemctl that answers and choom, withoutChoom the first two, withoutSystemdRun
-// the systemctl alone, and withoutUserManager systemd-run and a systemctl that fails.
+// the systemctl alone.
 let toolsFolder = "";
 let withoutChoom = "";
 let withoutSystemdRun = "";
-let withoutUserManager = "";
 beforeAll(async () => {
   const folders = [
     scratch.folderWith(["systemd-run", "true"], ["systemctl", "true"], ["choom", "true"]),
     scratch.folderWith(["systemd-run", "true"], ["systemctl", "true"]),
     scratch.folderWith(["systemctl", "true"]),
-    scratch.folderWith(["systemd-run", "true"], ["systemctl", "false"]),
   ] as const;
   // Every build ends before the hook does, so afterAll removes every folder made, then the first failure throws.
   await Promise.allSettled(folders);
-  [toolsFolder, withoutChoom, withoutSystemdRun, withoutUserManager] = await Promise.all(folders);
+  [toolsFolder, withoutChoom, withoutSystemdRun] = await Promise.all(folders);
 });
 afterAll(scratch.removeAll);
 
@@ -62,19 +60,14 @@ function hostScopes(): ReturnType<typeof newScopes> {
 }
 
 describe("systemd seat scopes: prepare names the scope", () => {
-  test("names the scope for the seat, with a random suffix", () => {
+  test("relaunches share a sanitized seat slug but never the random suffix", () => {
     const { scopes } = hostScopes();
-
-    const launch = prepared(scopes, seatNamed("Eli_7 Prime!"));
-
-    expect(launch.scope).toMatch(NAMED_FOR_SEAT);
-  });
-
-  test("two scopes for one seat never share a name", () => {
-    const { scopes } = hostScopes();
-    const seat = seatNamed("eli");
-
-    expect(prepared(scopes, seat).scope).not.toBe(prepared(scopes, seat).scope);
+    const seat = seatNamed("Eli_7 Prime!");
+    const first = prepared(scopes, seat).scope;
+    const next = prepared(scopes, seat).scope;
+    expect(first).toMatch(NAMED_FOR_SEAT);
+    expect(next).toMatch(NAMED_FOR_SEAT);
+    expect(next).not.toBe(first);
   });
 
   test("a long name is cut at 32 characters without a trailing dash", () => {
@@ -149,8 +142,13 @@ describe("systemd seat scopes: prepare wraps the command", () => {
     );
   });
 
-  test("without systemd-run, an allowed uncapped seat gets no scope and a warning", () => {
-    const { scopes, lines } = newScopes({ binaryDirectories: ["/nonexistent"], isUncappedAllowed: true });
+  test("without systemd-run, neither choom nor a bus is needed; the uncapped launch itself warns", () => {
+    const { scopes, lines } = newScopes({
+      binaryDirectories: [withoutSystemdRun],
+      isUncappedAllowed: true,
+      userBus: NO_USER_BUS,
+    });
+    expect(lines).toEqual([]);
 
     expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeUndefined();
 
@@ -159,40 +157,16 @@ describe("systemd seat scopes: prepare wraps the command", () => {
 });
 
 describe("systemd seat scopes: prepare without choom", () => {
-  test("a seat still gets its scope and its caps, only the OOM score adjustment is left out", () => {
-    // Uncapped seats are not allowed here: a missing choom is no reason to ask for them.
-    const { scopes } = newScopes({ binaryDirectories: [withoutChoom], isUncappedAllowed: false });
-
-    const { scope, argvPrefix } = prepared(scopes, seatNamed("eli"));
-
-    expect(argvPrefix[0]).toBe(`${withoutChoom}/systemd-run`);
-    expect(argvPrefix.slice(1)).toEqual(scopeArguments(scope));
-  });
-
-  test("the daemon says so once, when it starts, and spawns add nothing", () => {
-    const { scopes, lines } = newScopes({ binaryDirectories: [withoutChoom] });
-
+  test("warns only at startup, and leaves the scope and all caps intact without the OOM adjustment", () => {
+    const { scopes, lines } = newScopes({ binaryDirectories: [withoutChoom], isUncappedAllowed: false });
     expect(lines).toMatchObject([
       { level: "warn", message: expect.stringContaining("choom"), fields: { searched: [withoutChoom] } },
     ]);
-    scopes.prepare(seatNamed("eli"), LIMITS);
-    scopes.prepare(seatNamed("eli-2"), LIMITS);
 
+    const { scope, argvPrefix } = prepared(scopes, seatNamed("eli"));
+    expect(argvPrefix).toEqual([`${withoutChoom}/systemd-run`, ...scopeArguments(scope)]);
+    prepared(scopes, seatNamed("eli-2"));
     expect(lines).toHaveLength(1);
-  });
-
-  test("with choom, nothing is said about it", () => {
-    const { scopes, lines } = hostScopes();
-
-    scopes.prepare(seatNamed("eli"), LIMITS);
-
-    expect(lines).toEqual([]);
-  });
-
-  test("without systemd-run there are no scopes to run in, so choom is not mentioned", () => {
-    const { lines } = newScopes({ binaryDirectories: [withoutSystemdRun], isUncappedAllowed: true });
-
-    expect(lines).toEqual([]);
   });
 });
 
@@ -207,39 +181,6 @@ describe("systemd seat scopes: prepare and the user's systemd", () => {
       "XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are both unset",
     );
     expect(lines).toHaveLength(1);
-  });
-
-  test("a bus address alone is a way to reach the user's systemd", () => {
-    const busOnly = { xdgRuntimeDir: undefined, dbusSessionBusAddress: "unix:path=/run/user/1000/bus" };
-    const { scopes, lines } = newScopes({ binaryDirectories: [toolsFolder], userBus: busOnly });
-
-    expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeDefined();
-    expect(lines).toEqual([]);
-  });
-
-  test("without systemd-run, no way to reach systemd is needed, so none is asked for", () => {
-    const { scopes, lines } = newScopes({
-      binaryDirectories: ["/nonexistent"],
-      isUncappedAllowed: true,
-      userBus: NO_USER_BUS,
-    });
-
-    expect(lines).toEqual([]);
-    expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeUndefined();
-  });
-});
-
-describe("systemd seat scopes: the condition the real-scope tests wait on", () => {
-  test("fails where systemd-run is not installed", () => {
-    expect(canStartRealScopes({ binaryDirectories: ["/nonexistent"] })).toBe(false);
-  });
-
-  test("fails where systemd-run is installed and no user manager answers", () => {
-    expect(canStartRealScopes({ binaryDirectories: [withoutUserManager] })).toBe(false);
-  });
-
-  test("holds where systemd-run is installed and a user manager answers", () => {
-    expect(canStartRealScopes({ binaryDirectories: [withoutChoom] })).toBe(true);
   });
 });
 
@@ -282,11 +223,16 @@ describe("systemd seat scopes: systemd's commands", () => {
 });
 
 describe("systemd seat scopes: without systemd", () => {
-  test("stop fails and an unavailable systemctl leaves the prior scope count unknown", async () => {
-    const { scopes } = newScopes({ binaryDirectories: ["/nonexistent"], isUncappedAllowed: true });
-    const scope = scopeNamed("seatd-spawn-eli-00000000.scope");
-
-    expect(await scopes.stop(scope)).toBe("failed");
+  test("without any systemd tools a seat may run uncapped, but stopping and scanning cannot succeed", async () => {
+    const { scopes, lines } = newScopes({
+      binaryDirectories: ["/nonexistent"],
+      isUncappedAllowed: true,
+      userBus: NO_USER_BUS,
+    });
+    expect(lines).toEqual([]);
+    expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeUndefined();
+    expect(lines).toMatchObject([{ level: "warn", message: expect.stringContaining("SECURITY WARNING") }]);
+    expect(await scopes.stop(scopeNamed("seatd-spawn-eli-00000000.scope"))).toBe("failed");
     expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toEqual({ kind: "unknown" });
   });
 

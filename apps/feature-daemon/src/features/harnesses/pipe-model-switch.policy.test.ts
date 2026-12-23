@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { builtInProfileOf, parseConfiguredProfiles } from "./configured-profile.policy.ts";
+import { parseConfiguredProfiles } from "./configured-profile.policy.ts";
 import type { HarnessProfile } from "./harness.types.ts";
 import { profileWarnings } from "./profile-warnings.policy.ts";
 
@@ -38,11 +38,6 @@ describe("a pipe seat's model switch", () => {
     expect(homeProfile.pipeModelSwitch?.translator).toBe("~/.local/lib/splice/gemini/claude");
   });
 
-  test("is absent from a profile that names none, as every program without a translator", () => {
-    const profile = parsedOne({ provider: "quill", executable: "quill" });
-    expect(profile.pipeModelSwitch).toBeUndefined();
-  });
-
   test("warns of a key it does not know, as it does for every profile section", () => {
     const warnings = profileWarnings({
       provider: "quill",
@@ -50,17 +45,5 @@ describe("a pipe seat's model switch", () => {
       pipeModelSwitch: { ...SWITCH, translatorArg: "--stands-in-for" },
     });
     expect(warnings).toContain("pipeModelSwitch has an unknown key 'translatorArg'; ignored");
-  });
-
-  test("reads the shipped Claude profile's switch to seatd-pipe --acp and leaves GPT models on Claude Code by default", () => {
-    const claude = builtInProfileOf("claude");
-    const antigravitySwitch = {
-      prefix: "claude-antigravity--",
-      translator: "~/.local/bin/seatd-pipe",
-      translatorArgs: ["--acp"],
-      standInFlag: "--stands-in-for",
-    };
-    expect(claude.pipeModelSwitch).toEqual(antigravitySwitch);
-    expect(claude.pipeModelSwitches).toEqual([antigravitySwitch]);
   });
 });

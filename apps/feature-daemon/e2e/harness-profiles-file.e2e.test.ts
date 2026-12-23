@@ -53,12 +53,8 @@ async function homeWithAgents(): Promise<DaemonHome> {
   return home;
 }
 
-function profilesFileOf(home: DaemonHome): string {
-  return `${home.rootDir}/${FILE_NAME}`;
-}
-
 async function writeProfiles(home: DaemonHome, text: string): Promise<void> {
-  await Bun.write(profilesFileOf(home), text);
+  await Bun.write(`${home.rootDir}/${FILE_NAME}`, text);
 }
 
 interface Booted {
@@ -88,7 +84,7 @@ function linesSaying(logger: MemoryLogger, message: string): readonly MemoryLogL
 const NOT_RELOADED = "the harness profiles file was not reloaded; the daemon keeps the profiles it had";
 const RELOADED = "reloaded the harness profiles file";
 
-test("a command launches with no profile, and a SIGHUP adds optional session data without touching it", async () => {
+test("one reload adds a new profile and patches a built-in without disturbing a plain seat; removal restores defaults", async () => {
   const home = await homeWithAgents();
   const { daemon, recording, logger } = await boot(home);
   unwrap(
@@ -101,26 +97,10 @@ test("a command launches with no profile, and a SIGHUP adds optional session dat
   );
   unwrap(await daemon.host.start({ seat: "plain" }));
   expect(lastSpecOf(recording, "plain").args).toEqual(["first\nsecond; $(literal)"]);
-  await writeProfiles(home, JSON.stringify([QUILL]));
-  await daemon.root.signals.reload();
-  unwrap(await daemon.host.declare({ seat: "profiled", provider: "quill", workDir: home.rootDir }));
-  unwrap(await daemon.host.start({ seat: "profiled" }));
-  expect(lastSpecOf(recording, "profiled").args[0]).toBe("--session");
-  expect(unwrap(await daemon.host.alive("plain")).isAlive).toBe(true);
-  expect(linesSaying(logger, RELOADED)).toHaveLength(1);
-  await Bun.file(profilesFileOf(home)).delete();
-  await daemon.root.signals.reload();
-  unwrap(await daemon.host.declare({ seat: "plain-again", provider: "quill", workDir: home.rootDir }));
-  unwrap(await daemon.host.start({ seat: "plain-again" }));
-  expect(lastSpecOf(recording, "plain-again").args).toEqual([]);
-});
-
-test("a built-in is patched field by field on SIGHUP, including optional UI and future grammar data", async () => {
-  const home = await homeWithAgents();
-  const { daemon, recording, logger } = await boot(home);
   await writeProfiles(
     home,
     JSON.stringify([
+      QUILL,
       {
         provider: "claude",
         sessions: { pin: ["--new-session", "{session}"] },
@@ -130,6 +110,12 @@ test("a built-in is patched field by field on SIGHUP, including optional UI and 
     ]),
   );
   await daemon.root.signals.reload();
+  unwrap(await daemon.host.declare({ seat: "profiled", provider: "quill", workDir: home.rootDir }));
+  unwrap(await daemon.host.start({ seat: "profiled" }));
+  expect(lastSpecOf(recording, "profiled").args[0]).toBe("--session");
+  expect(unwrap(await daemon.host.alive("plain")).isAlive).toBe(true);
+  expect(linesSaying(logger, RELOADED)).toHaveLength(1);
+
   unwrap(await daemon.host.declare({ seat: "new-claude", provider: "claude", workDir: home.rootDir }));
   unwrap(await daemon.host.start({ seat: "new-claude" }));
   // The start uses the session flag the patched profile names, right after the effort's flag and its value.
@@ -139,6 +125,12 @@ test("a built-in is patched field by field on SIGHUP, including optional UI and 
     logger.lines().some((line) => line.level === "warn" && line.message.includes("unknown key 'future'")),
   ).toBe(true);
   expect(linesSaying(logger, NOT_RELOADED)).toEqual([]);
+
+  await Bun.file(`${home.rootDir}/${FILE_NAME}`).delete();
+  await daemon.root.signals.reload();
+  unwrap(await daemon.host.declare({ seat: "plain-again", provider: "quill", workDir: home.rootDir }));
+  unwrap(await daemon.host.start({ seat: "plain-again" }));
+  expect(lastSpecOf(recording, "plain-again").args).toEqual([]);
 });
 
 test("malformed known fields and unreadable files retain the last good catalog", async () => {
@@ -150,8 +142,8 @@ test("malformed known fields and unreadable files retain the last good catalog",
   unwrap(await daemon.host.declare({ seat: "kept", provider: "quill", workDir: home.rootDir }));
   unwrap(await daemon.host.start({ seat: "kept" }));
   expect(lastSpecOf(recording, "kept").args[0]).toBe("--session");
-  await Bun.file(profilesFileOf(home)).delete();
-  await Bun.spawn(["mkdir", profilesFileOf(home)]).exited;
+  await Bun.file(`${home.rootDir}/${FILE_NAME}`).delete();
+  await Bun.spawn(["mkdir", `${home.rootDir}/${FILE_NAME}`]).exited;
   await daemon.root.signals.reload();
   expect(linesSaying(logger, NOT_RELOADED)).toHaveLength(2);
   expect(linesSaying(logger, RELOADED)).toEqual([]);
@@ -192,25 +184,32 @@ test("a malformed known field stops startup, while unknown keys alone do not", a
   ).toBe(true);
 });
 
-for (const endpointEnv of ["PATH", "SEATD_ROOT", "XDG_RUNTIME_DIR", "LD_PRELOAD"]) {
-  test(`an undeliverable file endpoint ${endpointEnv} stops startup and keeps the catalog on reload`, async () => {
-    const home = await homeWithAgents();
-    const invalid = JSON.stringify([{ ...QUILL, endpointEnv }]);
-    await writeProfiles(home, invalid);
+test("consecutive invalid endpoint patches leave the same running catalog intact until a valid patch", async () => {
+  const home = await homeWithAgents();
+  const endpoints = ["PATH", "SEATD_ROOT", "XDG_RUNTIME_DIR", "LD_PRELOAD"];
+  const patch = (endpointEnv: string): Promise<void> =>
+    writeProfiles(home, JSON.stringify([{ ...QUILL, endpointEnv }]));
+  for (const endpoint of endpoints) {
+    await patch(endpoint);
     await expect(
       createTestRoot({ rootDir: home.rootDir, providerBinDir: home.providerBinDir }),
-    ).rejects.toThrow(`endpointEnv '${endpointEnv}'`);
-    await writeProfiles(home, JSON.stringify([QUILL]));
-    const { daemon, recording, logger } = await boot(home);
-    await writeProfiles(home, invalid);
+    ).rejects.toThrow(`endpointEnv '${endpoint}'`);
+  }
+  await writeProfiles(home, JSON.stringify([QUILL]));
+  const { daemon, recording, logger } = await boot(home);
+  for (const [index, endpoint] of endpoints.entries()) {
+    await patch(endpoint);
     await daemon.root.signals.reload();
-    unwrap(await daemon.host.declare({ seat: "kept-endpoint", provider: "quill", workDir: home.rootDir }));
-    unwrap(await daemon.host.start({ seat: "kept-endpoint" }));
-    expect(lastSpecOf(recording, "kept-endpoint").args[0]).toBe("--session");
-    expect(linesSaying(logger, NOT_RELOADED)).toHaveLength(1);
-    expect(linesSaying(logger, RELOADED)).toEqual([]);
-  });
-}
+    expect(linesSaying(logger, NOT_RELOADED)).toHaveLength(index + 1);
+  }
+  expect(linesSaying(logger, RELOADED)).toEqual([]);
+  unwrap(await daemon.host.declare({ seat: "kept-endpoint", provider: "quill", workDir: home.rootDir }));
+  unwrap(await daemon.host.start({ seat: "kept-endpoint" }));
+  expect(lastSpecOf(recording, "kept-endpoint").args[0]).toBe("--session");
+  await patch("QUILL_BASE_URL");
+  await daemon.root.signals.reload();
+  expect(linesSaying(logger, RELOADED)).toHaveLength(1);
+});
 
 test("file endpoint validation shares the configured denylist through initial load and reload", async () => {
   const home = await homeWithAgents();

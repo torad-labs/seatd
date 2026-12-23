@@ -35,7 +35,7 @@ async function layer(value: unknown, signal?: AbortSignal): Promise<PipeTranslat
     case "acp":
       return acpTranslator();
     case "desktop":
-      return desktopTranslator();
+      return desktopTranslator({ shouldIncludeReply: true });
     case "passthrough":
       return passthroughTranslator();
     case "filter":

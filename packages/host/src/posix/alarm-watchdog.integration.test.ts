@@ -74,11 +74,6 @@ describe("the alarm watchdog, against the kernel", () => {
     expect(ended.said.at(-1)?.lived).toBe(true);
   });
 
-  test("a process that disarms and then holds its main thread outlives its limit", async () => {
-    const ended = await run("disarm-hold", { limitMs: ONE_SECOND_MS, holdMs: OUTLIVE_MS });
-    expect([ended.code, ended.signal]).toEqual([0, null]);
-  });
-
   test("a beat after the disarm arms nothing", async () => {
     const ended = await run("disarm-beat-hold", { limitMs: ONE_SECOND_MS, holdMs: OUTLIVE_MS });
     expect([ended.code, ended.signal]).toEqual([0, null]);

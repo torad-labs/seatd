@@ -136,6 +136,11 @@ test("priority now behind a queued control while a normal prompt opens runs clea
   expect(given).toHaveLength(SECOND);
   expect(given[0]).toContain("Preempt behind control");
   expect(given[1]).toContain("Opened first");
+  expect(
+    harness.transcriptLines.some(
+      (line) => line.includes('"operation":"enqueue"') && line.includes("u-first"),
+    ),
+  ).toBe(true);
 });
 
 test("a hook-held priority now during a selfTurn keeps the selfTurn alive when blocked and cancels it when allowed", async () => {

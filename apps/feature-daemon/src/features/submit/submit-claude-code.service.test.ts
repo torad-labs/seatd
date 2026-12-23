@@ -162,34 +162,18 @@ function claudeRig(
 }
 
 describe("submit into a Claude Code screen", () => {
-  test("an empty box reads empty through the banner and status rows, so the paste goes in and is submitted", async () => {
+  test("short, wrapped and prompt-shaped turns each submit once without replaying scrollback", async () => {
     const { clock, keyboard, service } = claudeRig();
-
-    const result = await settle(clock, service.submit(seat, "host: hello"));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}host: hello${PASTE_END}`, ENTER]);
-  });
-
-  test("a message longer than one row is seen echoed across the rows it wraps onto", async () => {
-    const { clock, keyboard, service } = claudeRig();
-    const text =
+    const wrapped =
       "host: refactor the screen model so the hash is computed natively and only when rows change, then rerun parity";
-
-    const result = await settle(clock, service.submit(seat, text));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${text}${PASTE_END}`, ENTER]);
-  });
-
-  test("text typed in the placeholder's shape is seen echoed and gets its Enter", async () => {
-    const { clock, keyboard, service } = claudeRig();
-    const text = 'Try "another command"';
-
-    const result = await settle(clock, service.submit(seat, text));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${text}${PASTE_END}`, ENTER]);
+    const prompt = 'Try "another command"';
+    const sent: string[] = [];
+    for (const text of ["host: hello", wrapped, prompt]) {
+      const result = await settle(clock, service.submit(seat, text));
+      expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
+      sent.push(`${PASTE_START}${text}${PASTE_END}`, ENTER);
+      expect(keyboard.sent(seat)).toEqual(sent);
+    }
   });
 
   test("text typed in the placeholder's shape that Enter never sent is not taken for an emptied box and gets only one Enter", async () => {
@@ -263,15 +247,6 @@ describe("permission dialog safety in a Claude Code screen", () => {
 });
 
 describe("submit of a message longer than a Claude Code box shows", () => {
-  test("a message longer than the box shows is seen echoed by its last rows, and gets its Enter", async () => {
-    const { clock, keyboard, service } = claudeRig();
-
-    const result = await settle(clock, service.submit(seat, LONG_TEXT));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`, ENTER]);
-  });
-
   test("a long message of lines alike that the seat cut short gets no Enter, though its rows end the message too", async () => {
     // The seat takes 606 of its 756 characters: the seven rows it shows are an end of the whole message as well.
     const { clock, keyboard, service } = claudeRig({ pasteCutAt: 606 });
@@ -282,30 +257,18 @@ describe("submit of a message longer than a Claude Code box shows", () => {
     expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LINES_ALIKE}${PASTE_END}`]);
   });
 
-  test("a long message the seat took only the start of is not seen echoed, so it gets no Enter", async () => {
-    const { clock, keyboard, service } = claudeRig({ pasteCutAt: 600 });
-
-    const result = await settle(clock, service.submit(seat, LONG_TEXT));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`]);
-  });
-
-  test("a long message Claude Code 2.1.326 draws scrolled under a counted rule is seen echoed by its last rows, and gets its Enter", async () => {
-    const { clock, keyboard, service } = claudeRig({ isScrollCounted: true });
-
-    const result = await settle(clock, service.submit(seat, LONG_TEXT));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`, ENTER]);
-  });
-
-  test("a long message the seat took only the start of gets no Enter when drawn scrolled under a counted rule", async () => {
-    const { clock, keyboard, service } = claudeRig({ isScrollCounted: true, pasteCutAt: 600 });
-
-    const result = await settle(clock, service.submit(seat, LONG_TEXT));
-
-    expect<unknown>(result.ok && result.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
-    expect(keyboard.sent(seat)).toEqual([`${PASTE_START}${LONG_TEXT}${PASTE_END}`]);
+  test("only a complete paste goes through, whether the scroll count is visible or not", async () => {
+    const cut = 600;
+    for (const isScrollCounted of [false, true]) {
+      const partial = claudeRig({ isScrollCounted, pasteCutAt: cut });
+      const full = claudeRig({ isScrollCounted });
+      const sent = [`${PASTE_START}${LONG_TEXT}${PASTE_END}`];
+      const blocked = await settle(partial.clock, partial.service.submit(seat, LONG_TEXT));
+      const accepted = await settle(full.clock, full.service.submit(seat, LONG_TEXT));
+      expect<unknown>(blocked.ok && blocked.value.outcome).toEqual({ kind: "pasteNotEchoed", attempts: 0 });
+      expect<unknown>(accepted.ok && accepted.value.outcome).toEqual({ kind: "submitted", attempts: 1 });
+      expect(partial.keyboard.sent(seat)).toEqual(sent);
+      expect(full.keyboard.sent(seat)).toEqual([...sent, ENTER]);
+    }
   });
 });

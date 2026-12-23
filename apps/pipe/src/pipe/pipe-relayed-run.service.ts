@@ -57,6 +57,21 @@ function registrationOf(deps: PipeRunDeps, input: RelayedInput): Registration {
   };
 }
 
+function desktopIdle(
+  relay: Relay,
+  facade: ReturnType<typeof createDesktopOutputFacade>,
+  options: { registration: Registration },
+): boolean {
+  return (
+    facade !== undefined &&
+    !relay.hasPendingInput() &&
+    !facade.openTurn.isTurnOpen() &&
+    !facade.openTurn.hasTurnStarted() &&
+    !facade.openTurn.hasQueuedMessages() &&
+    options.registration.swapInFlight === undefined
+  );
+}
+
 function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedProgram {
   const { child, options, executable, plan, extraSuffix, isStdoutRelayed } = input;
   const registration = registrationOf(deps, input);
@@ -83,7 +98,9 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     const insertLine = (line: string, isCurrent?: () => boolean): ReturnType<Relay["insert"]> =>
       attached.insert(line, isCurrent);
     facade?.bindInput(insertLine);
-    activeDeps.bindManagedRelay?.(attached.insertManaged);
+    activeDeps.bindManagedRelay?.(attached.insertManaged, () =>
+      desktopIdle(attached, facade, { registration }),
+    );
     relay = attached;
   }
   let pipeControl: PipeControlRunner | undefined;

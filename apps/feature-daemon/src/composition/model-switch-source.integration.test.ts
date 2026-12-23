@@ -33,7 +33,7 @@ test("with no map there, the plan carries the profile's own switches exactly as 
   expect(source.refresh()).toEqual([]);
 });
 
-test("even when Splice's map selects Codex for GPT models, shipped defaults keep GPT on Claude Code", async () => {
+test("shipped defaults keep GPT on Claude Code and disabling Antigravity changes the next plan without a reload", async () => {
   const home = await newHome();
   await home.writeMap(await fixtureText());
   const source = await home.source();
@@ -45,29 +45,13 @@ test("even when Splice's map selects Codex for GPT models, shipped defaults keep
     "claude: family 'openai' runs on 'codex', which pipeHarnessMap.harnesses has no translator for, so it has no switch",
   );
   expect(source.describe().some((line) => line.includes("--codex"))).toBe(false);
-});
-
-test("the keys seatd does not read, at either level, are passed over without a word", async () => {
-  const home = await newHome();
-  await home.writeMap(await fixtureText());
-  const source = await home.source();
-  await home.writeMap(await fixtureWithFamilies([{ ...AGY_ON, ...{ colour: "blue" } }]));
-
-  expect(source.refresh()).toEqual([
-    { level: "info", message: `Splice's harness map ${home.mapPath} is read: 1 row(s)` },
-  ]);
-});
-
-test("a map that turns Antigravity off, with GPT on Claude Code, leaves no switch at all", async () => {
-  const home = await newHome();
   await home.writeMap(await fixtureWithFamilies([GPT_ON_CLAUDE, AGY_OFF]));
-  const source = await home.source();
-
   expect(source.planSwitchesOf(CLAUDE)).toEqual({ modelSwitch: undefined, modelSwitches: undefined });
   expect(source.describe()).toContain("claude: no model switches");
+  expect(source.refresh()).toEqual([]);
 });
 
-test("GPT stays on Claude Code unless the map says Codex", async () => {
+test("GPT on Claude Code leaves only the Antigravity switch", async () => {
   const home = await newHome();
   await home.writeMap(await fixtureWithFamilies([GPT_ON_CLAUDE, AGY_ON]));
   const source = await home.source();
@@ -75,17 +59,6 @@ test("GPT stays on Claude Code unless the map says Codex", async () => {
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
     seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
   ]);
-});
-
-test("a change Splice makes reaches the next pipe seat's plan with no reload, and is logged once", async () => {
-  const home = await newHome();
-  await home.writeMap(await fixtureWithFamilies([GPT_ON_CLAUDE, AGY_ON]));
-  const source = await home.source();
-  expect(source.planSwitchesOf(CLAUDE).modelSwitches).toHaveLength(1);
-  await home.writeMap(await fixtureWithFamilies([GPT_ON_CLAUDE, AGY_OFF]));
-
-  expect(source.planSwitchesOf(CLAUDE)).toEqual({ modelSwitch: undefined, modelSwitches: undefined });
-  expect(source.refresh()).toEqual([]);
 });
 
 test("a reload looks at the map again and says what changed, once", async () => {
@@ -101,6 +74,16 @@ test("a reload looks at the map again and says what changed, once", async () => 
   ]);
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toBeUndefined();
   expect(source.refresh()).toEqual([]);
+
+  // A change with unknown fields at either level still reloads without warnings.
+  await home.writeMap(await fixtureWithFamilies([{ ...AGY_ON, ...{ colour: "blue" } }]));
+
+  expect(source.refresh()).toEqual([
+    { level: "info", message: `Splice's harness map ${home.mapPath} is read: 1 row(s)` },
+  ]);
+  expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
+    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+  ]);
 });
 
 test("version 1 written as a string is version 1", async () => {

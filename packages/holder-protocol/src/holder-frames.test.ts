@@ -8,9 +8,6 @@ const LENGTH_BYTES = 4;
 const KIND = 13;
 /** Cuts and counts the tests below use. */
 const INTO_NEXT_FRAME = 3;
-const HELD_BYTES = 7;
-const ANNOUNCED_LENGTH = 9;
-const PREFIX_PART = 2;
 const LARGEST_LENGTH = 0xff_ff_ff_ff;
 const FILL_BYTE = 7;
 
@@ -39,8 +36,15 @@ describe("holder frame encoding", () => {
     expect(frame.subarray(LENGTH_BYTES + 1)).toEqual(first);
   });
 
-  test("a frame of exactly 4 MiB is written, and one byte more is refused", () => {
-    expect(frameOf(new Uint8Array(MAX_FRAME_BYTES - LENGTH_BYTES - 1)).byteLength).toBe(MAX_FRAME_BYTES);
+  test("a frame of exactly 4 MiB round-trips, and one byte more is refused", () => {
+    const payload = new Uint8Array(MAX_FRAME_BYTES - LENGTH_BYTES - 1).fill(FILL_BYTE);
+    const encoded = frameOf(payload);
+    expect(encoded.byteLength).toBe(MAX_FRAME_BYTES);
+    expect(encoded).toEqual(handFrame(KIND, payload));
+    expect(createHolderFrameDecoder().push(encoded)).toEqual({
+      frames: [{ kind: KIND, payload }],
+      failure: undefined,
+    });
     const over = encodeRawFrame({ kind: KIND, payload: new Uint8Array(MAX_FRAME_BYTES - LENGTH_BYTES) });
     expect(over).toEqual({
       ok: false,
@@ -50,20 +54,6 @@ describe("holder frame encoding", () => {
 });
 
 describe("holder frame decoding", () => {
-  test("a whole frame in one chunk comes back with its kind and payload", () => {
-    expect(createHolderFrameDecoder().push(frameOf(first))).toEqual({
-      frames: [{ kind: KIND, payload: first }],
-      failure: undefined,
-    });
-  });
-
-  test("several frames packed in one chunk come back in order", () => {
-    const pushed = createHolderFrameDecoder().push(
-      concatBytes([frameOf(first), frameOf(second), frameOf(first)]),
-    );
-    expect(pushed.frames.map((frame) => frame.payload)).toEqual([first, second, first]);
-  });
-
   test("a frame arriving one byte at a time comes back whole on its last byte, and only then", () => {
     const decoder = createHolderFrameDecoder();
     const bytes = frameOf(first);
@@ -74,63 +64,46 @@ describe("holder frame decoding", () => {
     expect(counts.at(-1)).toBe(1);
   });
 
-  test("a chunk that ends one frame and starts the next keeps the start for the next push", () => {
+  test("a packed chunk delivers whole frames in order and keeps the next prefix for the next push", () => {
     const decoder = createHolderFrameDecoder();
-    const stream = concatBytes([frameOf(first), frameOf(second)]);
-    const cut = frameOf(first).byteLength + INTO_NEXT_FRAME;
-    expect(decoder.push(stream.subarray(0, cut)).frames.map((frame) => frame.payload)).toEqual([first]);
-    expect(decoder.push(stream.subarray(cut)).frames.map((frame) => frame.payload)).toEqual([second]);
+    const stream = concatBytes([frameOf(first), frameOf(second), frameOf(first)]);
+    const cut = frameOf(first).byteLength + frameOf(second).byteLength + INTO_NEXT_FRAME;
+    const firstPush = decoder.push(stream.subarray(0, cut));
+    expect(decoder.push(stream.subarray(cut)).frames.map((frame) => frame.payload)).toEqual([first]);
     expect(decoder.finish()).toEqual({ ok: true, value: undefined });
-  });
-
-  test("a frame never changes under its reader when the decoder reuses its buffer", () => {
-    const decoder = createHolderFrameDecoder();
-    const stream = concatBytes([frameOf(first), frameOf(second)]);
-    const [kept] = decoder.push(stream.subarray(0, frameOf(first).byteLength + 2)).frames;
-    decoder.push(stream.subarray(frameOf(first).byteLength + 2));
-    expect(kept?.payload).toEqual(first);
+    expect(firstPush).toEqual({
+      frames: [
+        { kind: KIND, payload: first },
+        { kind: KIND, payload: second },
+      ],
+      failure: undefined,
+    });
   });
 });
 
 describe("refused holder frames", () => {
-  test("a stream that ends inside a frame is truncated", () => {
-    const decoder = createHolderFrameDecoder();
-    decoder.push(frameOf(first).subarray(0, HELD_BYTES));
-    expect(decoder.finish()).toEqual({ ok: false, error: { kind: "truncated", heldBytes: HELD_BYTES } });
+  test("every incomplete prefix or body reports exactly the bytes left after the last complete frame", () => {
+    const complete = frameOf(first);
+    const partial = frameOf(second);
+    for (let heldBytes = 1; heldBytes < partial.length; heldBytes += 1) {
+      const decoder = createHolderFrameDecoder();
+      const pushed = decoder.push(concatBytes([complete, partial.subarray(0, heldBytes)]));
+      expect(pushed.frames).toEqual([{ kind: KIND, payload: first }]);
+      expect(decoder.finish()).toEqual({ ok: false, error: { kind: "truncated", heldBytes } });
+    }
   });
 
-  test("a stream that ends inside a length prefix is truncated too", () => {
-    const decoder = createHolderFrameDecoder();
-    decoder.push(prefixOf(ANNOUNCED_LENGTH).subarray(0, PREFIX_PART));
-    expect(decoder.finish()).toEqual({ ok: false, error: { kind: "truncated", heldBytes: PREFIX_PART } });
-  });
-
-  test("a length past 4 MiB is refused before its bytes arrive, after the frames ahead of it", () => {
-    const decoder = createHolderFrameDecoder();
-    const pushed = decoder.push(concatBytes([frameOf(first), prefixOf(MAX_FRAME_BYTES - LENGTH_BYTES + 1)]));
-    expect(pushed).toEqual({
-      frames: [{ kind: KIND, payload: first }],
-      failure: { kind: "oversized", byteLength: MAX_FRAME_BYTES + 1, maxByteLength: MAX_FRAME_BYTES },
-    });
-  });
-
-  test("once refused, the stream reads nothing more, since its frame boundaries are lost", () => {
-    const decoder = createHolderFrameDecoder();
-    decoder.push(prefixOf(LARGEST_LENGTH));
-    const later = decoder.push(frameOf(second));
-    expect(later.frames).toEqual([]);
-    expect(later.failure?.kind).toBe("oversized");
-    expect(decoder.finish().ok).toBe(false);
-  });
-
-  test("a length of zero, a frame with no kind byte, is refused", () => {
-    expect(createHolderFrameDecoder().push(prefixOf(0)).failure).toEqual({ kind: "empty" });
-  });
-
-  test("a frame of exactly 4 MiB is read", () => {
-    const payload = new Uint8Array(MAX_FRAME_BYTES - LENGTH_BYTES - 1).fill(FILL_BYTE);
-    const pushed = createHolderFrameDecoder().push(handFrame(KIND, payload));
-    expect(pushed.failure).toBeUndefined();
-    expect(pushed.frames[0]?.payload.byteLength).toBe(payload.byteLength);
+  test("invalid lengths stop the stream permanently after delivering earlier complete frames", () => {
+    for (const length of [0, MAX_FRAME_BYTES - LENGTH_BYTES + 1, LARGEST_LENGTH]) {
+      const decoder = createHolderFrameDecoder();
+      const pushed = decoder.push(concatBytes([frameOf(first), prefixOf(length)]));
+      let failure: unknown = { kind: "empty" };
+      if (length > 0) {
+        failure = { kind: "oversized", byteLength: length + LENGTH_BYTES, maxByteLength: MAX_FRAME_BYTES };
+      }
+      expect<unknown>(pushed).toEqual({ frames: [{ kind: KIND, payload: first }], failure });
+      expect<unknown>(decoder.push(frameOf(second))).toEqual({ frames: [], failure });
+      expect(decoder.finish().ok).toBe(false);
+    }
   });
 });

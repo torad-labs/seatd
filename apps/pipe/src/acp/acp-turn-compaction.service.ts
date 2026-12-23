@@ -53,6 +53,7 @@ function forgetWrittenToolUses(state: DrawerState): void {
     if (!stillOpen.has(toolCallId)) {
       state.unansweredToolUses.delete(toolCallId);
       state.compactedToolUses.add(toolCallId);
+      state.deps.onTurnOutput?.({ kind: "tool-compacted", call: toolCallId });
     }
   }
 }

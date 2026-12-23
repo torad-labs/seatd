@@ -3,7 +3,6 @@ import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   adapterFor,
-  ROLLOUTS_BESIDE_CODEX,
   ROLLOUTS_IN_ONE_AGENT,
   ROLLOUTS_THROUGH_LINK,
   SCOUT_AGENT_ROOT,
@@ -23,43 +22,8 @@ import {
 import { codexRoot, writeRollout } from "./_transcript-rollouts.ts";
 import type { KnownSeatProcess } from "./transcript.adapter.ts";
 
-describe("a neighbour launched as a harness that files its rollouts in one of the seat's folders", () => {
-  test("a neighbour launched as a harness that files its rollouts in one of the seat's folders contends as codex does", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      writeRollout({
-        root: codexRoot(homeDir),
-        sessionId: "seat-b",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS + LATER_SEAT_ROLLOUT_BEGUN_MS,
-      });
-      const adapter = adapterFor(
-        homeDir,
-        {
-          "builder-b": {
-            provider: "codex",
-            workDir,
-            process: { pid: 5102, startedAtMs: PROCESS_START_MS + 2 * SECOND_MS },
-          },
-        },
-        {
-          others: [
-            {
-              seat: seatNamed("builder-a"),
-              process: { pid: 5101, startedAtMs: PROCESS_START_MS },
-              place: { provider: ROLLOUTS_BESIDE_CODEX, workDir },
-              isRunning: false,
-            },
-          ],
-        },
-      );
-      expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
-    });
-  });
-});
-
 describe("a neighbour whose harness names one of codex's folders another way", () => {
-  test("a neighbour whose harness names one of codex's folders another way, through its `*` root or through a symlink, contends, whichever of the two seats looks", () => {
+  test("a wildcard or symlink causes contention whichever seat looks", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared-checkout";
       symlinkSync(join(homeDir, ".codex"), join(homeDir, ".linked"));

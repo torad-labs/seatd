@@ -50,20 +50,33 @@ test("reads user and project memory with their imports, leaving out what agy loa
   });
 });
 
-test("outside any repository every ancestor is read too, and a file agy loads in ~/.gemini is left out", async () => {
+test("outside a repository, ancestor memory and internal links load but symlink escapes and native files do not", async () => {
   await inTempRoot(async (root) => {
     const geminiFile = agyFixturePathOf(`${root}/home/user`, "GEMINI.md");
     await Bun.write(geminiFile, "Gemini's own.\n");
     await Bun.write(`${root}/config/CLAUDE.md`, `@${geminiFile}\n`);
     await Bun.write(`${root}/loose/CLAUDE.md`, "Loose folder law.\n");
     await Bun.write(`${root}/CLAUDE.md`, "Parent, not a repository.\n");
-    await Bun.write(`${root}/loose/deeper/CLAUDE.local.md`, "Deeper notes.\n");
+    const cwd = `${root}/loose/deeper`;
+    await Promise.all([
+      Bun.write(`${root}/secret.token`, "SUPER_SECRET_HOST_TOKEN\n"),
+      Bun.write(`${root}/outside.md`, "OUTSIDE_SECRET_NOTE\n"),
+      Bun.write(`${cwd}/internal.md`, "Safe internal link.\n"),
+      Bun.write(`${root}/outside/hidden.md`, "Outside the session."),
+    ]);
+    await Bun.$`mkdir -p ${cwd}/.claude && ln -s ${root}/secret.token ${cwd}/CLAUDE.md && ln -s ${root}/outside.md ${cwd}/.claude/CLAUDE.md && ln -s internal.md ${cwd}/CLAUDE.local.md`.quiet();
+    await Bun.$`ln -s ${root}/outside ${cwd}/.claude/rules`.quiet();
     const files = await readClaudeMemory({
-      cwd: `${root}/loose/deeper`,
+      cwd,
       configDir: `${root}/config`,
       home: `${root}/home/user`,
     });
     const inRoot = files.filter((file) => file.path.startsWith(root));
+    expect(inRoot.at(-1)).toEqual({
+      path: `${cwd}/CLAUDE.local.md`,
+      type: "Local",
+      text: "Safe internal link.\n",
+    });
     expect(inRoot.map((file) => file.path.slice(root.length))).toEqual([
       "/config/CLAUDE.md",
       "/CLAUDE.md",
@@ -73,7 +86,7 @@ test("outside any repository every ancestor is read too, and a file agy loads in
   });
 });
 
-test("a project's imports never leave the session's folder, by path, by link or by ~/; the user's own may", async () => {
+test("only user imports may leave the session: project instructions and rules stay inside even through links", async () => {
   await inTempRoot(async (root) => {
     const cwd = `${root}/repo`;
     await Bun.write(`${root}/home/user/.ssh/id_ed25519`, "PRIVATE KEY\n");
@@ -86,6 +99,18 @@ test("a project's imports never leave the session's folder, by path, by link or 
       `${cwd}/CLAUDE.md`,
       `@~/.ssh/id_ed25519\n@../outside.md\n@${root}/outside.md\n@linked.md\n@inside.md\n`,
     );
+    const rules = `${cwd}/.claude/rules`;
+    const outside = `${root}/outside`;
+    await Bun.write(`${outside}/hidden.md`, "Outside the session.");
+    await Bun.write(`${cwd}/inside.txt`, "@../outside.md\nInside the session.");
+    await Bun.write(`${cwd}/logical.txt`, "Reachable via an outside backlink.");
+    await Bun.write(
+      `${rules}/kept.md`,
+      `@../../inside.txt\n@escape/hidden.md\n@${cwd}/../backlink/logical.txt\nKeep.`,
+    );
+    await Bun.$`ln -s ${cwd} ${root}/backlink`.quiet();
+    await Bun.$`ln -s ${outside}/hidden.md ${rules}/file-link.md`.quiet();
+    await Bun.$`ln -s ${outside} ${rules}/escape`.quiet();
     const files = await readClaudeMemory({ cwd, configDir: `${root}/config`, home: `${root}/home/user` });
     const inRoot = files.filter((file) => file.path.startsWith(root));
     expect(inRoot.map((file) => file.path.slice(root.length))).toEqual([
@@ -93,21 +118,9 @@ test("a project's imports never leave the session's folder, by path, by link or 
       "/home/user/mine.md",
       "/repo/CLAUDE.md",
       "/repo/inside.md",
+      "/repo/.claude/rules/kept.md",
+      "/repo/inside.txt",
     ]);
-  });
-});
-
-test("a file past 256 KiB, one with a NUL byte, and one not text are skipped", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo`;
-    await Bun.write(`${cwd}/huge.md`, "x".repeat(OVER_FILE_CAP));
-    await Bun.write(`${cwd}/binary.md`, "text\u0000more\n");
-    await Bun.write(`${cwd}/image.png`, "not an image, but named one\n");
-    await Bun.write(`${cwd}/kept.md`, "Kept.\n");
-    await Bun.write(`${cwd}/CLAUDE.md`, "@huge.md @binary.md @image.png @kept.md\n");
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    const inRoot = files.filter((file) => file.path.startsWith(root));
-    expect(inRoot.map((file) => file.path.slice(root.length))).toEqual(["/repo/CLAUDE.md", "/repo/kept.md"]);
   });
 });
 
@@ -128,6 +141,9 @@ test("rules follow their scope's CLAUDE.md files in recursive relative path byte
     await Bun.write(`${rules}/a.md`, "Top-level rule.");
     await Bun.write(`${rules}/Z.md`, "Uppercase first.");
     await Bun.write(`${rules}/.hidden/deep.md`, "Hidden subdirectory.");
+    // UTF-16 order would put the astral code point before the private-use one.
+    await Bun.write(`${rules}/\u{10000}.md`, "Astral.");
+    await Bun.write(`${rules}/\u{E000}.md`, "Private use.");
     await Bun.write(`${rules}/ignored.txt`, "Not Markdown.");
     const files = await readClaudeMemory({ cwd, configDir, home: `${root}/home/user` });
     expect(
@@ -145,55 +161,27 @@ test("rules follow their scope's CLAUDE.md files in recursive relative path byte
       ["/repo/app/.claude/rules/Z.md", "Project"],
       ["/repo/app/.claude/rules/a.md", "Project"],
       ["/repo/app/.claude/rules/a/nested/b.md", "Project"],
+      ["/repo/app/.claude/rules/\u{E000}.md", "Project"],
+      ["/repo/app/.claude/rules/\u{10000}.md", "Project"],
       ["/repo/app/CLAUDE.local.md", "Local"],
     ]);
   });
 });
 
-test("project rules and their transitive imports cannot escape on disk or by logical path", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo/app`;
-    const rules = `${cwd}/.claude/rules`;
-    const outside = `${root}/outside`;
-    await Bun.write(`${outside}/hidden.md`, "Outside the session.");
-    await Bun.write(`${cwd}/inside.txt`, "@../outside.md\nInside the session.");
-    await Bun.write(`${cwd}/logical.txt`, "Reachable via an outside backlink.");
-    await Bun.write(`${root}/repo/outside.md`, "Outside the session.");
-    await Bun.write(
-      `${rules}/kept.md`,
-      `@../../inside.txt\n@escape/hidden.md\n@${cwd}/../backlink/logical.txt\nKeep.`,
-    );
-    await Bun.$`ln -s ${cwd} ${root}/repo/backlink`.quiet();
-    await Bun.$`ln -s ${outside}/hidden.md ${rules}/file-link.md`.quiet();
-    await Bun.$`ln -s ${outside} ${rules}/escape`.quiet();
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root)).map((file) => file.path)).toEqual([
-      `${rules}/kept.md`,
-      `${cwd}/inside.txt`,
-    ]);
-  });
-});
-
-test("a project rules directory that is itself linked outside the session is not traversed", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo`;
-    await Bun.write(`${root}/outside/hidden.md`, "Outside the session.");
-    await Bun.write(`${cwd}/.claude/CLAUDE.md`, "Project instructions.");
-    await Bun.$`ln -s ${root}/outside ${cwd}/.claude/rules`.quiet();
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root)).map((file) => file.path)).toEqual([
-      `${cwd}/.claude/CLAUDE.md`,
-    ]);
-  });
-});
-
-test("only unconditional rules and their imports load, even when scoped rules are imported directly or by symlink", async () => {
+test("only nonblank, unconditional rules load; aliases do not change which files are scoped", async () => {
   await inTempRoot(async (root) => {
     const cwd = `${root}/repo`;
     const rules = `${cwd}/.claude/rules`;
-    const instructions = "@.claude/rules/scoped.md\n@docs/link.md\nProject instructions.";
+    const instructions =
+      "---\npaths: [src/**]\n---\n@.claude/rules/scoped.md\n@docs/link.md\nProject instructions.";
     const body = "@../../kept.txt\nUnconditional rule.";
     await Bun.write(`${cwd}/CLAUDE.md`, instructions);
+    await Bun.write(`${cwd}/.claude/CLAUDE.md`, " \n\t");
+    await Bun.write(`${cwd}/CLAUDE.local.md`, "@blank.txt");
+    await Bun.write(`${cwd}/blank.txt`, "\n");
+    await Bun.write(`${rules}/blank.md`, " \t\n");
+    await Bun.write(`${rules}/metadata-only.md`, "---\ndescription: No body\n---\n \t\n");
+    await Bun.$`ln -s ../../CLAUDE.md ${rules}/alias.md`.quiet();
     await Bun.write(`${rules}/scoped.md`, "---\npaths:\n  - src/**\n---\n@../../skipped.txt");
     await Bun.write(`${rules}/globs.md`, "---\nglobs: [docs/**]\n---\nSkip.");
     await Bun.$`mkdir -p ${cwd}/docs && ln -s ../.claude/rules/globs.md ${cwd}/docs/link.md`.quiet();
@@ -201,20 +189,24 @@ test("only unconditional rules and their imports load, even when scoped rules ar
     await Bun.write(`${cwd}/kept.txt`, "Body import.");
     await Bun.write(`${cwd}/skipped.txt`, "Must not import.");
     const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root)).map((file) => [file.path, file.text])).toEqual([
-      [`${cwd}/CLAUDE.md`, instructions],
-      [`${rules}/kept.md`, body],
-      [`${cwd}/kept.txt`, "Body import."],
+    expect(files.filter((file) => file.path.startsWith(root))).toEqual([
+      { path: `${cwd}/CLAUDE.md`, type: "Project", text: instructions },
+      { path: `${rules}/kept.md`, type: "Project", text: body },
+      { path: `${cwd}/kept.txt`, type: "Project", text: "Body import." },
+      { path: `${cwd}/CLAUDE.local.md`, type: "Local", text: "@blank.txt" },
     ]);
   });
 });
 
-test("rules reject NUL and oversized files, and share the byte budget with ordinary memory", async () => {
+test("only text within the file cap counts toward the shared rule and import budget", async () => {
   await inTempRoot(async (root) => {
     const cwd = `${root}/repo`;
     const rules = `${cwd}/.claude/rules`;
     const reservedForHeaders = 1024;
-    await Bun.write(`${cwd}/CLAUDE.md`, "@large.txt");
+    await Bun.write(`${cwd}/CLAUDE.md`, "@huge.md @binary.md @image.png @large.txt");
+    await Bun.write(`${cwd}/huge.md`, "x".repeat(OVER_FILE_CAP));
+    await Bun.write(`${cwd}/binary.md`, "text\u0000more\n");
+    await Bun.write(`${cwd}/image.png`, "not an image, but named one\n");
     await Bun.write(`${cwd}/large.txt`, "x".repeat(FILE_CAP));
     await Bun.write(`${rules}/a-oversize.md`, "é".repeat(FILE_CAP / 2 + 1));
     await Bun.write(`${rules}/b-nul.md`, "text\u0000more");
@@ -253,52 +245,6 @@ test("rule aliases are loaded once across imports and discovery, and agy's own f
       `${cwd}/agy-import.md`,
       `${rules}/b-rule.md`,
       `${rules}/c-dir/linked.md`,
-    ]);
-  });
-});
-
-test("blank memory, imports and rule bodies are omitted from the memory files", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo`;
-    const rules = `${cwd}/.claude/rules`;
-    await Bun.write(`${cwd}/CLAUDE.md`, " \n\t");
-    await Bun.write(`${cwd}/CLAUDE.local.md`, "@blank.txt");
-    await Bun.write(`${cwd}/blank.txt`, "\n");
-    await Bun.write(`${rules}/blank.md`, " \t\n");
-    await Bun.write(`${rules}/metadata-only.md`, "---\ndescription: No body\n---\n \t\n");
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root)).map((file) => file.path)).toEqual([
-      `${cwd}/CLAUDE.local.md`,
-    ]);
-  });
-});
-
-test("a rules symlink to CLAUDE.md does not make that ordinary memory a scoped rule", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo`;
-    const rules = `${cwd}/.claude/rules`;
-    const text = "---\npaths: [src/**]\n---\nKeep ordinary memory intact.";
-    await Bun.write(`${cwd}/CLAUDE.md`, text);
-    await Bun.$`mkdir -p ${rules} && ln -s ../../CLAUDE.md ${rules}/alias.md`.quiet();
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root))).toEqual([
-      { path: `${cwd}/CLAUDE.md`, type: "Project", text },
-    ]);
-  });
-});
-
-test("symlinked project CLAUDE.md files cannot escape their folder to read outside secrets", async () => {
-  await inTempRoot(async (root) => {
-    const cwd = `${root}/repo`;
-    await Promise.all([
-      Bun.write(`${root}/secret.token`, "SUPER_SECRET_HOST_TOKEN\n"),
-      Bun.write(`${root}/outside.md`, "OUTSIDE_SECRET_NOTE\n"),
-      Bun.write(`${cwd}/internal.md`, "Safe internal link.\n"),
-    ]);
-    await Bun.$`mkdir -p ${cwd}/.claude && ln -s ${root}/secret.token ${cwd}/CLAUDE.md && ln -s ${root}/outside.md ${cwd}/.claude/CLAUDE.md && ln -s internal.md ${cwd}/CLAUDE.local.md`.quiet();
-    const files = await readClaudeMemory({ cwd, configDir: undefined, home: undefined });
-    expect(files.filter((file) => file.path.startsWith(root))).toEqual([
-      { path: `${cwd}/CLAUDE.local.md`, type: "Local", text: "Safe internal link.\n" },
     ]);
   });
 });

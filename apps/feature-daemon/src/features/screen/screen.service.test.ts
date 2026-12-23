@@ -10,176 +10,101 @@ beforeEach(() => {
   harness.screens.open(seat, CANONICAL);
 });
 
-describe("the chunk path", () => {
-  test("output reaches the events port once per chunk, as the bytes that arrived", () => {
-    const chunk = encoder.encode("hello");
-    harness.screens.feed(seat, chunk);
+describe("the per-turn hash", () => {
+  test("every chunk streams immediately, but only the final frame's hash is published at flush", () => {
+    const chunk = encoder.encode("one");
+    expect(harness.screens.feed(seat, chunk)).toHaveLength(0);
     expect(harness.outputs).toHaveLength(1);
     expect(harness.outputs[0]?.seat).toBe(seat);
     expect(harness.outputs[0]?.bytes).toBe(chunk);
-  });
-
-  test("an empty chunk is not published and does not touch the screen", () => {
-    harness.screens.feed(seat, new Uint8Array(0));
-    expect(harness.outputs).toHaveLength(0);
-    expect(harness.frameOf()).toBe("\n\n\n\n");
-  });
-
-  test("the engine's query replies come back from feed", () => {
-    const replies = harness.feed("hi\u001b[6n");
-    expect(decoder.decode(replies)).toBe("\u001b[1;3R");
-  });
-
-  test("a chunk with no query returns no replies", () => {
-    expect(harness.feed("hi").length).toBe(0);
-  });
-
-  test("text is parsed into the frame", () => {
-    harness.feed("one\r\ntwo");
+    expect(harness.frameOf()).toBe("one\n\n\n\n");
+    harness.feed("\r\n");
+    harness.feed("two");
     expect(harness.frameOf()).toBe("one\ntwo\n\n\n");
-  });
-
-  test("a chunk for a closed screen is dropped and logged, not thrown", () => {
-    harness.screens.close(seat);
-    expect(harness.feed("late").length).toBe(0);
-    expect(harness.warnings.map((line) => line.message)).toEqual(["chunk for a seat with no screen"]);
-  });
-});
-
-describe("the per-turn hash", () => {
-  test("damage publishes one hash change, once the turn's deferred work runs", () => {
-    harness.feed("hello");
+    expect(harness.outputs).toEqual([
+      { seat, bytes: chunk },
+      { seat, bytes: encoder.encode("\r\n") },
+      { seat, bytes: encoder.encode("two") },
+    ]);
     expect(harness.hashes).toHaveLength(0);
     harness.clock.runDeferred();
-    expect(harness.hashes).toHaveLength(1);
-    expect(harness.hashes[0]?.seat).toBe(seat);
+    expect(harness.hashes).toEqual([{ seat, hash: harness.hashOf() }]);
   });
 
-  test("many chunks in one turn publish one hash change", () => {
-    harness.feed("a");
-    harness.feed("b");
-    harness.feed("c");
-    harness.clock.runDeferred();
-    expect(harness.hashes).toHaveLength(1);
-  });
-
-  test("the published hash is the hash readFrame reports with the frame", () => {
-    harness.feed("hello");
-    harness.clock.runDeferred();
-    expect(harness.hashes[0]?.hash).toBe(harness.hashOf());
-  });
-
-  test("an undamaged chunk publishes nothing", () => {
-    harness.feed("hello");
-    harness.clock.runDeferred();
-    harness.hashes.length = 0;
-    // A cursor-position query answers the seat without changing a visible cell.
-    harness.feed("\u001b[6n");
-    harness.clock.runDeferred();
-    expect(harness.hashes).toHaveLength(0);
-  });
-
-  test("a chunk that redraws the same text publishes nothing", () => {
-    harness.feed("hello");
-    harness.clock.runDeferred();
-    harness.hashes.length = 0;
-    harness.feed("\u001b[1;1Hhello");
-    harness.clock.runDeferred();
-    expect(harness.hashes).toHaveLength(0);
-  });
-
-  test("each new frame publishes its own hash change", () => {
-    harness.feed("one");
-    harness.clock.runDeferred();
-    harness.feed("\r\ntwo");
-    harness.clock.runDeferred();
-    expect(harness.hashes).toHaveLength(2);
-    expect(harness.hashes[0]?.hash).not.toBe(harness.hashes[1]?.hash);
-  });
-
-  test("a screen closed before the flush publishes nothing", () => {
-    harness.feed("hello");
-    harness.screens.close(seat);
-    harness.clock.runDeferred();
-    expect(harness.hashes).toHaveLength(0);
-  });
-});
-
-describe("readFrame", () => {
-  test("the frame is read as it stands, before the turn's hash is published", () => {
-    harness.feed("hello");
-    expect(harness.frameOf()).toBe("hello\n\n\n\n");
-    expect(harness.hashes).toHaveLength(0);
-  });
-
-  test("the hash moves with the frame and stays with a redraw of it", () => {
+  test("a query gets its reply and a redraw keeps the hash, with no publication until content changes", () => {
     harness.feed("hello");
     const first = harness.hashOf();
+    harness.clock.runDeferred();
+    expect(decoder.decode(harness.feed("\u001b[6n"))).toBe("\u001b[1;6R");
+    harness.clock.runDeferred();
+    expect(harness.hashes).toEqual([{ seat, hash: first }]);
     harness.feed("\u001b[1;1Hhello");
     expect(harness.hashOf()).toBe(first);
-    harness.feed("\r\nmore");
-    expect(harness.hashOf()).not.toBe(first);
-  });
-
-  test("an unknown seat is a failure, not a throw", () => {
-    const reading = harness.screens.readFrame(seatNamed("nobody"));
-    expect(!reading.ok && reading.error).toEqual({ kind: "noScreen", seat: seatNamed("nobody") });
-  });
-});
-
-describe("readCells", () => {
-  test("the cells are the frame's own, row for row and column for column", () => {
-    harness.feed("hello\r\nworld");
-    const reading = harness.screens.readCells(seat);
-    if (!reading.ok) {
-      throw new Error("expected cells");
-    }
-    const rows = reading.value;
-    const text = rows.map((row) => row.map((cell) => cell.chars || " ").join(""));
-    expect(text.map((row) => row.trimEnd())).toEqual(harness.frameOf().split("\n").slice(0, CANONICAL.rows));
-    expect(rows.every((row) => row.length === CANONICAL.cols)).toBe(true);
-  });
-
-  test("an unknown seat is a failure, not a throw", () => {
-    const reading = harness.screens.readCells(seatNamed("nobody"));
-    expect(!reading.ok && reading.error).toEqual({ kind: "noScreen", seat: seatNamed("nobody") });
-  });
-});
-
-describe("resize", () => {
-  test("the frame follows the new grid", () => {
-    harness.feed("one\r\ntwo");
-    harness.screens.resize(seat, { cols: 20, rows: 2 });
-    expect(harness.frameOf()).toBe("one\ntwo\n");
-  });
-
-  test("a resize publishes the new hash on the next turn", () => {
-    harness.feed("one");
-    harness.clock.runDeferred();
-    harness.hashes.length = 0;
-    harness.screens.resize(seat, { cols: 20, rows: 2 });
     harness.clock.runDeferred();
     expect(harness.hashes).toHaveLength(1);
+    harness.feed("\r\nmore");
+    const second = harness.hashOf();
+    expect(second).not.toBe(first);
+    harness.clock.runDeferred();
+    expect(harness.hashes).toEqual([
+      { seat, hash: first },
+      { seat, hash: second },
+    ]);
+  });
+});
+
+describe("reading a screen", () => {
+  test("an unknown seat fails reads and warns on resize without touching a live screen", () => {
+    const unknown = seatNamed("nobody");
+    const missing = { ok: false, error: { kind: "noScreen", seat: unknown } } as const;
+    expect(harness.screens.readFrame(unknown)).toEqual(missing);
+    expect(harness.screens.readCells(unknown)).toEqual(missing);
+    expect(harness.screens.paint(unknown, CANONICAL)).toEqual(missing);
+    harness.screens.resize(unknown, { cols: 20, rows: 2 });
+    expect(harness.warnings.map((line) => line.message)).toEqual(["resize for a seat with no screen"]);
+    expect(harness.screens.sizeOf(seat)).toEqual(CANONICAL);
   });
 
-  test("a resize of an unknown seat is logged, not thrown", () => {
-    harness.screens.resize(seatNamed("nobody"), { cols: 20, rows: 2 });
-    expect(harness.warnings.map((line) => line.message)).toEqual(["resize for a seat with no screen"]);
+  test("cells and frame follow the resized grid immediately, its hash only on the next turn", () => {
+    harness.feed("one\r\ntwo");
+    harness.clock.runDeferred();
+    harness.hashes.length = 0;
+    const small = { cols: 20, rows: 2 };
+    for (const size of [CANONICAL, small]) {
+      harness.screens.resize(seat, size);
+      const reading = harness.screens.readCells(seat);
+      if (!reading.ok) {
+        throw new Error("expected cells");
+      }
+      const rows = reading.value;
+      const text = rows.map((row) =>
+        row
+          .map((cell) => cell.chars || " ")
+          .join("")
+          .trimEnd(),
+      );
+      expect(text).toEqual(harness.frameOf().split("\n").slice(0, size.rows));
+      expect(rows.every((row) => row.length === size.cols)).toBe(true);
+    }
+    expect(harness.frameOf()).toBe("one\ntwo\n");
+    expect(harness.hashes).toHaveLength(0);
+    harness.clock.runDeferred();
+    expect(harness.hashes).toEqual([{ seat, hash: harness.hashOf() }]);
   });
 });
 
 describe("open and close", () => {
-  test("opening a second screen for a live seat is a bug", () => {
-    expect(() => harness.screens.open(seat, CANONICAL)).toThrow();
-  });
-
-  test("closing a seat with no screen does nothing", () => {
-    expect(() => harness.screens.close(seatNamed("nobody"))).not.toThrow();
-  });
-
-  test("a seat reopened after a close starts blank", () => {
+  test("a live screen cannot be replaced; closing drops pending and late damage before a clean reopen", () => {
     harness.feed("hello");
+    expect(() => harness.screens.open(seat, CANONICAL)).toThrow();
+    expect(harness.frameOf()).toBe("hello\n\n\n\n");
     harness.screens.close(seat);
+    expect(harness.feed("late")).toHaveLength(0);
+    expect(harness.warnings.map((line) => line.message)).toEqual(["chunk for a seat with no screen"]);
+    expect(harness.outputs).toHaveLength(1);
+    harness.clock.runDeferred();
+    expect(harness.hashes).toHaveLength(0);
+    expect(() => harness.screens.close(seat)).not.toThrow();
     harness.screens.open(seat, CANONICAL);
     expect(harness.frameOf()).toBe("\n\n\n\n");
   });
@@ -187,28 +112,28 @@ describe("open and close", () => {
 
 describe("observed terminal activity", () => {
   test("cursor-only output counts as activity while empty input and replay do not", () => {
-    const activityHarness = createHarness(seat);
-    activityHarness.screens.open(seat, CANONICAL);
-    const openedAt = activityHarness.clock.now();
-    activityHarness.clock.advance(ACTIVITY_TEST_STEP_MS);
-    activityHarness.feed("");
-    expect(activityHarness.screens.activityOf(seat)).toEqual({ openedAt, lastOutputAt: undefined });
-    activityHarness.feed("\u001b[H");
-    expect(activityHarness.screens.activityOf(seat)).toEqual({
+    const openedAt = harness.clock.now();
+    harness.clock.advance(ACTIVITY_TEST_STEP_MS);
+    harness.feed("");
+    expect(harness.outputs).toHaveLength(0);
+    expect(harness.frameOf()).toBe("\n\n\n\n");
+    expect(harness.screens.activityOf(seat)).toEqual({ openedAt, lastOutputAt: undefined });
+    harness.feed("\u001b[H");
+    expect(harness.screens.activityOf(seat)).toEqual({
       openedAt,
-      lastOutputAt: activityHarness.clock.now(),
+      lastOutputAt: harness.clock.now(),
     });
-    activityHarness.clock.advance(ACTIVITY_TEST_STEP_MS);
-    activityHarness.screens.restore(seat, {
+    harness.clock.advance(ACTIVITY_TEST_STEP_MS);
+    harness.screens.restore(seat, {
       size: CANONICAL,
       steps: [{ kind: "output", bytes: encoder.encode("replayed") }],
     });
-    expect(activityHarness.screens.activityOf(seat)).toEqual({
-      openedAt: activityHarness.clock.now(),
+    expect(harness.screens.activityOf(seat)).toEqual({
+      openedAt: harness.clock.now(),
       lastOutputAt: undefined,
     });
-    activityHarness.screens.close(seat);
-    expect(activityHarness.screens.activityOf(seat)).toBeUndefined();
+    harness.screens.close(seat);
+    expect(harness.screens.activityOf(seat)).toBeUndefined();
   });
 
   test("a throwing revision listener on one seat is isolated and healthy seats still flush", () => {

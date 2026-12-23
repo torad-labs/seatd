@@ -56,6 +56,21 @@ function nonEmpty(reason: string | undefined): string | undefined {
   return reason;
 }
 
+/** The record wire can explain a refusal but never turn one into permission. */
+function refusedCard(body: JsonRecord): Exclude<CardOutcome, { kind: "approved" }> {
+  const reason = nonEmpty(stringField(body, "message"));
+  if (body.refusalKind === "unavailable") {
+    return { kind: "unavailable", reason };
+  }
+  if (body.refusalKind === "invalid") {
+    return { kind: "invalid" };
+  }
+  if (body.refusalKind === "mismatched" && (body.mismatch === "call" || body.mismatch === "input")) {
+    return { kind: "mismatched", what: body.mismatch };
+  }
+  return { kind: "denied", reason };
+}
+
 /** Desktop's `control_response` to a card showing `call`, read once into the outcome it decides. */
 function cardOutcomeOf(response: JsonRecord, call: CardCall): CardOutcome {
   if (response.subtype === "error") {
@@ -63,7 +78,7 @@ function cardOutcomeOf(response: JsonRecord, call: CardCall): CardOutcome {
   }
   const body = recordField(response, "response");
   if (response.subtype === "success" && body?.behavior === "deny") {
-    return { kind: "denied", reason: nonEmpty(stringField(body, "message")) };
+    return refusedCard(body);
   }
   if (response.subtype !== "success" || body?.behavior !== "allow") {
     return { kind: "invalid" };

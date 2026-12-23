@@ -38,33 +38,15 @@ async function inWorld(
 }
 
 function exclusionTests(makeWorld: () => LeaseWorld): void {
-  test.serial("a second acquire, from another process, is refused while the first holds the lease", () =>
+  test.serial("a competitor acquires only after the holder dies, even while its child is alive", () =>
     inWorld(makeWorld, async (world) => {
       const path = await world.path("held");
-      await world.holder(path, { hasChild: false });
-      const refused = await world.lease().acquire(path);
-      expect(refusalOf(refused)?.reason).toBe("held");
-    }),
-  );
-
-  test.serial("once the holder is killed outright, another process acquires the lease", () =>
-    inWorld(makeWorld, async (world) => {
-      const path = await world.path("killed");
-      const holder = await world.holder(path, { hasChild: false });
-      await holder.kill();
-      const acquired = await world.lease().acquire(path);
-      expect(acquired.ok, JSON.stringify(acquired)).toBe(true);
-      await released(acquired);
-    }),
-  );
-
-  test.serial("a child the holder started, which outlives it, does not keep the lease", () =>
-    inWorld(makeWorld, async (world) => {
-      const path = await world.path("child");
       const holder = await world.holder(path, { hasChild: true });
+      const lease = world.lease();
+      expect(refusalOf(await lease.acquire(path))?.reason).toBe("held");
       await holder.kill();
       expect(await holder.isChildAlive()).toBe(true);
-      const acquired = await world.lease().acquire(path);
+      const acquired = await lease.acquire(path);
       expect(acquired.ok, JSON.stringify(acquired)).toBe(true);
       await released(acquired);
     }),
@@ -86,31 +68,24 @@ function exclusionTests(makeWorld: () => LeaseWorld): void {
 }
 
 function pathTests(makeWorld: () => LeaseWorld): void {
-  test.serial("a stale socket left at the path is removed, so the listener can bind there", () =>
+  test.serial("a live listener survives refusal; the next lease clears a stale socket at the same path", () =>
     inWorld(makeWorld, async (world) => {
-      const path = await world.path("stale");
+      const path = await world.path("live");
+      const stopListening = await world.leave(path, "listening");
+      const lease = world.lease();
+      expect(refusalOf(await lease.acquire(path))?.reason).toBe("livePeer");
+      expect(await world.hasFileAt(path)).toBe(true);
+      stopListening();
+      const vacant = await lease.acquire(path);
+      expect(vacant.ok, JSON.stringify(vacant)).toBe(true);
+      await released(vacant);
       await world.leave(path, "stale");
-      const acquired = await world.lease().acquire(path);
+      expect(await world.hasFileAt(path)).toBe(true);
+      const acquired = await lease.acquire(path);
       expect(acquired.ok, JSON.stringify(acquired)).toBe(true);
       expect(await world.hasFileAt(path)).toBe(false);
       await released(acquired);
     }),
-  );
-
-  test.serial(
-    "a live listener at the path is a refusal, the listener is left alone, and the lease is free",
-    () =>
-      inWorld(makeWorld, async (world) => {
-        const path = await world.path("live");
-        const stopListening = await world.leave(path, "listening");
-        const lease = world.lease();
-        expect(refusalOf(await lease.acquire(path))?.reason).toBe("livePeer");
-        expect(await world.hasFileAt(path)).toBe(true);
-        stopListening();
-        const acquired = await lease.acquire(path);
-        expect(acquired.ok, JSON.stringify(acquired)).toBe(true);
-        await released(acquired);
-      }),
   );
 
   test.serial("a path longer than the host binds is refused before anything is held, naming the limit", () =>

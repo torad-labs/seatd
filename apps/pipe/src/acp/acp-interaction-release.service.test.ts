@@ -57,6 +57,23 @@ function released(): ReturnType<typeof traced> {
 
 const OPEN = ["generation bound g1", "input admitted a g-", "input dispatched a g1", "turn opened g1"];
 
+test("an unpaired tool result is display only and a retired connection cannot display it again", () => {
+  const { trace, facts } = traced();
+  const report = { kind: "tool-result", call: "c", text: "ok", isError: false, isUnpaired: true } as const;
+  trace.turnOutput(OLD, report);
+  trace.release(OLD);
+  trace.bind(NEW, "new");
+  trace.openTurn(NEW, null);
+  trace.turnOutput(NEW, { kind: "tool", call: "c", tool: "Bash", title: undefined, input: {} });
+  trace.turnOutput(OLD, report);
+  trace.turnOutput(NEW, { ...report, isUnpaired: false });
+  expect(facts.filter((fact) => fact.kind === "toolReport" || fact.kind === "tool")).toMatchObject([
+    { kind: "toolReport", status: "shown", call: "c", generation: 1 },
+    { kind: "tool", status: "started", call: "c_g2", generation: 2 },
+    { kind: "tool", status: "ended", call: "c_g2", generation: 2, outcome: "ok" },
+  ]);
+});
+
 test("the turn stays open until the bridge says how it ended, and the connection is retired with it", () => {
   const { trace, lines } = released();
   expect(lines()).toEqual(OPEN);
@@ -108,6 +125,36 @@ test("what shows that agy read the message still counts, as the bridge may see i
     "turn ended succeeded g1",
     "generation retired g1",
   ]);
+});
+
+test("an exact read after the result retires the retry only on the connection that still owns it", () => {
+  function stopped(): ReturnType<typeof traced> {
+    const scene = traced();
+    given(scene.trace, A, OLD);
+    scene.trace.dispatch(OLD, [B]);
+    scene.trace.requeue(B, "let go unread");
+    scene.trace.endTurn(OLD, { opener: A, outcome: "interrupted", stopReason: "cancelled" });
+    return scene;
+  }
+  const same = stopped();
+  const before = same.lines();
+  same.trace.confirm(OLD, { input: B, evidence: "protocol" });
+  expect(same.lines()).toEqual(before);
+  same.trace.confirm(OLD, { input: B, evidence: "read" });
+  same.trace.confirm(OLD, { input: B, evidence: "read" });
+  expect(same.lines()).toEqual([...before, "input withdrawn b g1"]);
+
+  const next = stopped();
+  next.trace.bind(NEW, "new");
+  const replaced = next.lines();
+  next.trace.confirm(OLD, { input: B, evidence: "read" });
+  next.trace.confirm(NEW, { input: B, evidence: "read" });
+  expect(next.lines()).toEqual(replaced);
+  given(next.trace, B, NEW);
+  next.trace.confirm(OLD, { input: B, evidence: "read" });
+  expect(next.lines().at(-1)).toBe("turn opened g2");
+  next.trace.confirm(NEW, { input: B, evidence: "read" });
+  expect(next.lines().at(-1)).toBe("input entered b g2");
 });
 
 test("a turn the bridge never says the end of is lost, once another connection opens or the session ends", () => {

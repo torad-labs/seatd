@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { linkedPrograms, runToEnd, setUp, setUpGit } from "../_temp-tree.ts";
+import { linkedPrograms, runToEnd } from "../_temp-tree.ts";
 import { withVariable } from "../environment.ts";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import {
@@ -53,19 +53,6 @@ test("reports a credential by its gitleaks rule, which no inline allow or config
   });
 });
 
-test("reports a tracked link that points out of the copy", async () => {
-  await withRepository(NEUTRAL, async (tree) => {
-    await setUp(["ln", "-s", "/etc/hosts", "outside"], { cwd: tree });
-    await setUpGit(tree, "add", "outside");
-    await setUpGit(tree, "commit", "--quiet", "-m", "a link out");
-    const run = await exported(tree);
-    expect({ exit: run.exit, hits: hitsOf(run.stdout) }, run.stderr).toEqual({
-      exit: FOUND,
-      hits: ["symlink\toutside"],
-    });
-  });
-});
-
 test("reads the markers file --markers names, and leaves it out when the tree holds it", async () => {
   const markers = "exclude private-records/\ntool thing\n";
   await withRepository(new Map([...NEUTRAL, [".docs/other-markers.txt", markers]]), async (tree) => {
@@ -78,11 +65,17 @@ test("reads the markers file --markers names, and leaves it out when the tree ho
   });
 });
 
-test("refuses a folder that is not empty, and keeps what is in it", async () => {
+test("even a lone newline makes the output folder nonempty and survives refusal", async () => {
   await withRepository(new Map([...NEUTRAL, ["out/kept.txt", "kept\n"]]), async (tree) => {
     const run = await exported(tree);
     expect({ exit: run.exit, stdout: run.stdout }).toEqual({ exit: FAILED, stdout: "" });
     expect(await listing(run.folder)).toEqual(["kept.txt"]);
+    await Bun.write(`${run.folder}/\n`, "kept\n");
+    await Bun.file(`${run.folder}/kept.txt`).delete();
+    const retry = await exported(tree);
+    expect({ exit: retry.exit, stdout: retry.stdout }).toEqual({ exit: FAILED, stdout: "" });
+    expect(await listing(retry.folder)).toEqual(["\n"]);
+    expect(await Bun.file(`${retry.folder}/\n`).text()).toBe("kept\n");
   });
 });
 

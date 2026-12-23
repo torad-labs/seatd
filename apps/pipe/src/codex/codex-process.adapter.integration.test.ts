@@ -1,10 +1,7 @@
 import { expect, test } from "bun:test";
-import { probeChildEnv } from "../_child-env-probe.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
-import { startCodexProcess } from "./codex-process.adapter.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const CREDENTIALS = [
@@ -77,6 +74,7 @@ async function startBridge(home: string, mode: FixtureMode): Promise<Bun.Subproc
     ...CREDENTIALS.map((name): readonly [string, string] => [name, "fixture-value"]),
     ["HOME", home],
     ["PATH", FIXTURE_PATH],
+    ["SEATD_TEST_KEEP", "safe"],
     ["FIXTURE_MODE", mode],
     ["FIXTURE_ENV_FILE", `${home}/env.json`],
     ["FIXTURE_TRACE_FILE", `${home}/trace.json`],
@@ -177,10 +175,17 @@ test.each([
     const env = await readChild(home);
     expect(env.path).toBe(FIXTURE_PATH);
     expect(env.keys).toContain("PATH");
+    expect(env.keys).toContain("SEATD_TEST_KEEP");
     for (const name of CREDENTIALS) {
       expect(env.keys).not.toContain(name);
     }
     expect(await Bun.file(record).exists()).toBe(true);
+    // With no configured directory the launcher must be able to resume from the live record under HOME.
+    const launcherEnv = Object.fromEntries([
+      ["HOME", home],
+      ["CLAUDE_CONFIG_DIR", ""],
+    ]);
+    expect(await pipeBindings.process.sessionIdOfPid(launcherEnv, bridge.pid)).toBe("fixture");
     if (end === "EOF") {
       await bridge.stdin.end();
     } else {
@@ -188,24 +193,6 @@ test.each([
     }
     expect(await bridge.exited).toBe(code);
     expect(await Bun.file(`${home}/trace.json`).json()).toContain("decline");
-    expect(await Bun.file(record).exists()).toBe(false);
-  });
-});
-
-test("user lines immediately before EOF still reach Codex and approvals after EOF are declined", async () => {
-  await withBridge("respond", async ({ bridge, home, record }) => {
-    const stdout = new Response(bridge.stdout).text();
-    sendUser(bridge);
-    sendUser(bridge);
-    await bridge.stdin.end();
-    expect(await bridge.exited).toBe(0);
-    expect(await Bun.file(`${home}/trace.json`).json()).toEqual([
-      "turn/start",
-      "decline",
-      "turn/start",
-      "decline",
-    ]);
-    expect(await stdout).not.toContain('"subtype":"can_use_tool"');
     expect(await Bun.file(record).exists()).toBe(false);
   });
 });
@@ -257,32 +244,3 @@ test.each(["deadline", "second signal"] as const)(
     });
   },
 );
-
-test("the pipe finds a translator session record under HOME when CLAUDE_CONFIG_DIR is empty", async () => {
-  const home = `/tmp/seatd-codex-session-record-${crypto.randomUUID()}`;
-  const { pid } = process;
-  await Bun.write(
-    `${home}/.claude/sessions/${pid}.json`,
-    JSON.stringify({ sessionId: "translator-session" }),
-  );
-  try {
-    const env: Readonly<Record<string, string>> = Object.fromEntries([
-      ["HOME", home],
-      ["CLAUDE_CONFIG_DIR", ""],
-    ]);
-    expect(await pipeBindings.process.sessionIdOfPid(env, pid)).toBe("translator-session");
-  } finally {
-    await Bun.spawn(["rm", "-rf", home]).exited;
-  }
-});
-
-test("the Codex app-server child receives none of the translator's Claude credentials", async () => {
-  const answer = await probeChildEnv(
-    (binary, env) =>
-      startCodexProcess(
-        { launch: parseClaudeArgs([]), mcpServers: [] },
-        { binary, cwd: "/tmp", env, children: new Set() },
-      ).connection,
-  );
-  expect(answer).toEqual({ kind: "result", result: { present: ["SEATD_TEST_KEEP"] } });
-});

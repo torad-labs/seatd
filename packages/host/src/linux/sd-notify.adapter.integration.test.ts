@@ -26,7 +26,11 @@ function systemdWorld(receiver: NotificationSocket): ManagerWorld {
   const received: ToldMessage[] = [];
   const drain = (): void => {
     for (const datagram of receiver.readAll()) {
-      received.push({ message: DATAGRAMS[datagram] ?? "ready", at: Date.now() });
+      const message = DATAGRAMS[datagram];
+      if (message === undefined) {
+        throw new Error(`unexpected manager notification: ${datagram}`);
+      }
+      received.push({ message, at: Date.now() });
     }
   };
   const reader = setInterval(drain, READ_EVERY_MS);
@@ -85,29 +89,20 @@ function failureReasonOf(result: Result<void, NotifyFailure>): string {
 
 /* What only systemd's notifier can get wrong. The limit's own parse is watchdog-limit.test.ts's. */
 describe("sd_notify: when a watchdog is armed", () => {
-  test("undefined outside systemd, whatever WATCHDOG_USEC says", () => {
-    expect(
-      serviceWith([
-        ["NOTIFY_SOCKET", undefined],
-        ["WATCHDOG_USEC", "60000000"],
-      ]).watchdogInterval(),
-    ).toBeUndefined();
-    expect(
-      serviceWith([
-        ["NOTIFY_SOCKET", "   "],
-        ["WATCHDOG_USEC", "60000000"],
-      ]).watchdogInterval(),
-    ).toBeUndefined();
-  });
-
-  test("undefined when WATCHDOG_PID names another pid, defined when absent, blank or this one", () => {
-    const nineSeconds: Variable = ["WATCHDOG_USEC", "9000000"];
-    for (const watchdogPid of [undefined, "   ", String(PID), `  ${PID}  `]) {
-      expect(serviceWith([nineSeconds, ["WATCHDOG_PID", watchdogPid]]).watchdogInterval()).toBe(
-        BEAT_OF_9_S_WATCHDOG_MS,
+  test("only a reachable manager address and an absent, blank or matching PID arm a watchdog", () => {
+    const pids = [undefined, "   ", String(PID), `  ${PID}  `, "99"];
+    const intervals = (address: string | undefined): readonly (number | undefined)[] =>
+      pids.map((pid) =>
+        serviceWith([
+          ["NOTIFY_SOCKET", address],
+          ["WATCHDOG_USEC", "9000000"],
+          ["WATCHDOG_PID", pid],
+        ]).watchdogInterval(),
       );
-    }
-    expect(serviceWith([nineSeconds, ["WATCHDOG_PID", "99"]]).watchdogInterval()).toBeUndefined();
+    expect(intervals(undefined).filter((value) => value !== undefined)).toEqual([]);
+    expect(intervals("   ")).toEqual(intervals(undefined));
+    const beat = BEAT_OF_9_S_WATCHDOG_MS;
+    expect(intervals("/run/notify.sock")).toEqual([beat, beat, beat, beat, undefined]);
   });
 });
 
@@ -121,37 +116,35 @@ describe("sd_notify: what systemd runs", () => {
 });
 
 describe("sd_notify: datagrams from this process", () => {
-  test("readiness, a beat and the stop arrive in order at an abstract socket", async () => {
-    using receiver = notificationSocket();
-    const service = serviceWith([["NOTIFY_SOCKET", receiver.path]]);
+  test("a missing manager reports errno; when it returns retries deliver one READY before the beat and stop", async () => {
+    const path = `@seatd-notify-${crypto.randomUUID()}`;
+    const service = serviceWith([["NOTIFY_SOCKET", path]]);
+    expect(failureReasonOf(await service.ready())).toContain("errno");
+    expect(failureReasonOf(await service.ready())).toContain("errno");
+    expect(failureReasonOf(await service.heartbeat())).toContain("errno");
+    expect(failureReasonOf(await service.stopping())).toContain("errno");
+
+    using receiver = notificationSocket(path);
+    expect((await service.ready()).ok).toBe(true);
     expect((await service.ready()).ok).toBe(true);
     expect((await service.heartbeat()).ok).toBe(true);
     expect((await service.stopping()).ok).toBe(true);
     expect(receiver.readAll()).toEqual(["READY=1", "WATCHDOG=1", "STOPPING=1"]);
   });
 
-  test("a missing receiver is a failure that names the errno, of the stop too", async () => {
-    const service = serviceWith([["NOTIFY_SOCKET", `@absent-seatd-${crypto.randomUUID()}`]]);
-    expect(failureReasonOf(await service.ready())).toContain("errno");
-    expect((await service.heartbeat()).ok).toBe(false);
-    expect((await service.stopping()).ok).toBe(false);
-  });
-
-  test("a readiness that failed is sent again, and one that arrived is not", async () => {
-    const absent = serviceWith([["NOTIFY_SOCKET", `@absent-seatd-${crypto.randomUUID()}`]]);
-    expect((await absent.ready()).ok).toBe(false);
-    expect((await absent.ready()).ok).toBe(false);
-    using receiver = notificationSocket();
-    const service = serviceWith([["NOTIFY_SOCKET", receiver.path]]);
-    await Promise.all([service.ready(), service.ready()]);
-    expect((await service.ready()).ok).toBe(true);
-    expect(receiver.readAll()).toEqual(["READY=1"]);
-  });
-
   test("a full queue is retried without holding up the event loop", async () => {
     using receiver = notificationSocket();
+    const service = serviceWith([["NOTIFY_SOCKET", receiver.path]]);
     expect(receiver.fill()).toBeGreaterThan(0);
-    const sending = serviceWith([["NOTIFY_SOCKET", receiver.path]]).heartbeat();
+    const readiness = Promise.all([service.ready(), service.ready()]);
+    await Bun.sleep(DRAIN_AFTER_MS);
+    expect(receiver.readAll().length).toBeGreaterThan(0);
+    const [first, concurrent] = await readiness;
+    expect([first.ok, concurrent.ok]).toEqual([true, true]);
+    expect((await service.ready()).ok).toBe(true);
+    expect(receiver.readAll()).toEqual(["READY=1"]);
+    expect(receiver.fill()).toBeGreaterThan(0);
+    const sending = service.heartbeat();
     await Bun.sleep(DRAIN_AFTER_MS);
     expect(receiver.readAll().length).toBeGreaterThan(0);
     expect((await sending).ok).toBe(true);

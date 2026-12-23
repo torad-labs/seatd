@@ -12,67 +12,47 @@ function modesAfter(...chunks: string[]): SeatMouseModes {
 }
 
 describe("the mouse modes the seat's output leaves on", () => {
-  test("a seat that set none leaves every mouse mode off", () => {
-    expect(modesAfter("plain text", `${CSI}1;1H`).restore()).toBe(MOUSE_MODES_OFF);
+  test("tracking and encoding are independent of grouping or chunk boundaries", () => {
+    for (const tracking of ["9", "1000", "1002", "1003"]) {
+      for (const encoding of ["1005", "1006", "1015"]) {
+        const grouped = `${CSI}?${tracking};${encoding}h`;
+        const separate = `${CSI}?${tracking}h${CSI}?${encoding}h`;
+        const expected = MOUSE_MODES_OFF + separate;
+        expect(modesAfter(grouped).restore(), grouped).toBe(expected);
+        expect(modesAfter(...`a${grouped} b`).restore(), grouped).toBe(expected);
+        expect(modesAfter(separate).restore(), separate).toBe(expected);
+      }
+    }
   });
 
-  test("tracking and encoding come back as the seat set them, together or apart", () => {
-    expect(modesAfter(`${CSI}?1002;1006h`).restore()).toBe(`${MOUSE_MODES_OFF}${CSI}?1002h${CSI}?1006h`);
-    expect(modesAfter(`${CSI}?1003h`, `x${CSI}?1015h`).restore()).toBe(
-      `${MOUSE_MODES_OFF}${CSI}?1003h${CSI}?1015h`,
-    );
-  });
-
-  test("a switch split across chunks is read whole", () => {
-    expect(modesAfter("a\u001b", "[", "?10", "00;10", "05h b").restore()).toBe(
-      `${MOUSE_MODES_OFF}${CSI}?1000h${CSI}?1005h`,
-    );
-  });
-
-  test("a later tracking mode replaces the one before, and resetting any turns tracking off", () => {
-    expect(modesAfter(`${CSI}?1000h${CSI}?1002h`).restore()).toBe(`${MOUSE_MODES_OFF}${CSI}?1002h`);
-    expect(modesAfter(`${CSI}?1003h${CSI}?1000l`).restore()).toBe(MOUSE_MODES_OFF);
-  });
-
-  test("resetting an encoding that is not in force leaves the one that is", () => {
-    expect(modesAfter(`${CSI}?9h${CSI}?1006h${CSI}?1005l`).restore()).toBe(
-      `${MOUSE_MODES_OFF}${CSI}?9h${CSI}?1006h`,
-    );
-    expect(modesAfter(`${CSI}?1000h${CSI}?1006h${CSI}?1006l`).restore()).toBe(
-      `${MOUSE_MODES_OFF}${CSI}?1000h`,
-    );
-  });
-
-  test("what is not a private mode switch changes nothing", () => {
-    const modes = modesAfter(`${CSI}1000h${CSI}?1000$p\u001b]0;${CSI}title\u0007${CSI}?1002m`);
+  test("only private mode switches affect tracking and only the matching reset drops the encoding", () => {
+    const inert = `${CSI}1000h${CSI}?1000$p\u001b]0;${CSI}title\u0007${CSI}?1002m`;
+    const modes = modesAfter(inert);
     expect(modes.restore()).toBe(MOUSE_MODES_OFF);
-  });
-
-  test("a full reset turns every mouse mode off", () => {
-    expect(modesAfter(`${CSI}?1002;1006h`, "\u001bc").restore()).toBe(MOUSE_MODES_OFF);
+    modes.accept(`${CSI}?1000h${CSI}?1002h`);
+    const tracking = `${MOUSE_MODES_OFF}${CSI}?1002h`;
+    expect(modes.restore()).toBe(tracking);
+    modes.accept(inert);
+    expect(modes.restore()).toBe(tracking);
+    modes.accept(`${CSI}?9h${CSI}?1006h${CSI}?1005l`);
+    expect(modes.restore()).toBe(`${MOUSE_MODES_OFF}${CSI}?9h${CSI}?1006h`);
+    modes.accept(`${CSI}?1000h${CSI}?1006l`);
+    expect(modes.restore()).toBe(`${MOUSE_MODES_OFF}${CSI}?1000h`);
+    modes.accept(`${CSI}?1003h${CSI}?1000l`);
+    expect(modes.restore()).toBe(MOUSE_MODES_OFF);
   });
 });
 
-describe("the terminal's alternate scroll", () => {
-  test("is turned off once at the start, since the terminal's default may be on", () => {
-    const modes = new SeatMouseModes();
-    expect(modes.takeCorrection()).toBe(ALTERNATE_SCROLL_OFF);
-    modes.accept(`${CSI}?1049h`);
-    expect(modes.takeCorrection()).toBe("");
-  });
-
-  test("is left as the seat set it, on or off", () => {
-    const modes = new SeatMouseModes();
-    modes.accept(`${CSI}?1049h${CSI}?1007h`);
-    expect(modes.takeCorrection()).toBe("");
-  });
-
-  test("is turned off again after a full reset puts the terminal back at its default", () => {
-    const modes = new SeatMouseModes();
-    modes.takeCorrection();
-    modes.accept(`${CSI}?1007hthen\u001b`);
-    modes.accept("cfresh");
-    expect(modes.takeCorrection()).toBe(ALTERNATE_SCROLL_OFF);
-    expect(modes.takeCorrection()).toBe("");
-  });
+test("alternate scroll is corrected once at startup and after full reset, never over an explicit setting", () => {
+  const modes = new SeatMouseModes();
+  expect(modes.takeCorrection()).toBe(ALTERNATE_SCROLL_OFF);
+  modes.accept(`${CSI}?1049h`);
+  expect(modes.takeCorrection()).toBe("");
+  modes.accept(`${CSI}?1002;1006h${CSI}?1007h`);
+  expect(modes.takeCorrection()).toBe("");
+  modes.accept("then\u001b");
+  modes.accept("cfresh");
+  expect(modes.restore()).toBe(MOUSE_MODES_OFF);
+  expect(modes.takeCorrection()).toBe(ALTERNATE_SCROLL_OFF);
+  expect(modes.takeCorrection()).toBe("");
 });

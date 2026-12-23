@@ -1,3 +1,4 @@
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -26,7 +27,6 @@ import type {
 import { envFileExportsOf } from "./acp-hook-env.policy.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * A Desktop session over a fake `agy` whose settings hooks run through a fake subprocess edge: each hook "command" is
@@ -178,7 +178,7 @@ function startHooksScene(options: SceneOptions): HooksScene {
     },
   };
   const stdin = createLineStream();
-  const running = runAcpSession(options.wrapDeps?.(deps) ?? deps, stdin.iterable);
+  const running = runAgyDesktop(options.wrapDeps?.(deps) ?? deps, stdin.iterable);
   return {
     agy,
     harness,

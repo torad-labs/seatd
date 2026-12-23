@@ -24,16 +24,18 @@ import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
  */
 
 const ACP_MODE_FLAG = "--acp";
+const CODEX_MODE_FLAG = "--codex";
 /** The translator's own hook for `agy`, started by `agy` itself (`acp/acp-launch-witness.adapter.ts`). */
 const ACP_LAUNCH_HOOK_FLAG = "--acp-launch-hook";
 /** The translator's own answer to a launch shim that asks for its start (`acp/acp-launch-start.adapter.ts`). */
 const ACP_LAUNCH_START_FLAG = "--acp-launch-start";
 
 /**
- * Where the mode flag of a `seatd-pipe --acp` translator is among `command`'s words; none for any other program. The
+ * Where the named mode flag of a translator is among `command`'s words; none for any other program. The
  * bridge executable is matched before its mode flag is read: a plain program can have a flag of the same name.
  */
-function acpModeAt(
+function modeAt(
+  mode: string,
   command: readonly string[],
   options: { readonly self: SelfCommand; readonly switches: readonly PipeModelSwitch[] },
 ): number | undefined {
@@ -50,17 +52,29 @@ function acpModeAt(
   if (self.leadingArgs.every((word, index) => args[index] === word)) {
     at = self.leadingArgs.length;
   }
-  if (args[at] !== ACP_MODE_FLAG) {
+  if (args[at] !== mode) {
     return undefined;
   }
   return at + 1;
+}
+
+/** Select only from the planned translator and its own flags. A program argument named --codex is just data. */
+function nativeAdapterOf(
+  command: readonly string[],
+  self: SelfCommand,
+  switches: readonly PipeModelSwitch[],
+): "codex" | "claude-stream" {
+  if (modeAt(CODEX_MODE_FLAG, command, { self, switches }) !== undefined) {
+    return "codex";
+  }
+  return "claude-stream";
 }
 
 function usesAcpMode(
   command: readonly string[],
   options: { readonly self: SelfCommand; readonly switches: readonly PipeModelSwitch[] },
 ): boolean {
-  return acpModeAt(command, options) !== undefined;
+  return modeAt(ACP_MODE_FLAG, command, options) !== undefined;
 }
 
 /**
@@ -80,7 +94,7 @@ function withLauncherFlags(
     readonly succeeds?: string | undefined;
   },
 ): readonly string[] {
-  const mode = acpModeAt(argv.slice(told.wrapper.length), told);
+  const mode = modeAt(ACP_MODE_FLAG, argv.slice(told.wrapper.length), told);
   const flags = launcherFlagsOf(told);
   if (mode === undefined || flags.length === 0) {
     return argv;
@@ -264,8 +278,10 @@ export {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
   ACP_MODE_FLAG,
+  CODEX_MODE_FLAG,
   initialLaunchArgvOf,
   isNativeDesktopProgram,
+  nativeAdapterOf,
   replacementArgvOf,
   rollbackArgvOf,
   usesAcpMode,

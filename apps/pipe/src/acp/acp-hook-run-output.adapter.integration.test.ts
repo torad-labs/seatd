@@ -16,7 +16,8 @@ test("drains hook output past 1 MiB without stack overflow", async () => {
   parentEnv.PATH = Bun.env.PATH ?? "/usr/bin:/bin";
   const runner = createHookRunner({ cwd: "/tmp", parentEnv, tempDir: "/tmp" });
   const noisy = await runner.run({
-    command: "perl -e 'print \"a\" x 4096 for 1..400'",
+    // Offset the output so the cap falls inside one of the later writes.
+    command: "printf x; perl -e 'print \"a\" x 4096 for 1..400'",
     timeoutMs: TIMEOUT_MS,
     stdin: "",
     env: {},
@@ -24,4 +25,5 @@ test("drains hook output past 1 MiB without stack overflow", async () => {
   expect(noisy.exitCode).toBe(0);
   expect(noisy.isTimedOut).toBe(false);
   expect(noisy.stdout.length).toBe(MAX_BYTES);
+  expect(noisy.stdout).toBe(`x${"a".repeat(MAX_BYTES - 1)}`);
 });

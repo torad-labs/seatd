@@ -15,7 +15,7 @@ import { type Ending, endingOf } from "./claude-turn-ending.policy.ts";
 import { openedTurn } from "./claude-turn-opening.policy.ts";
 import { ClaudeUsage } from "./claude-usage.service.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
-import { accepted, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
+import { accepted, type LineAdapter, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
 import { framed, recordOf } from "./pipe-lines.policy.ts";
@@ -269,17 +269,20 @@ class ClaudeStream implements Protocol {
   }
 }
 /** The adapter of a program that someone else drives, whose lines to it are read as they go by. */
-function claudeWire(
-  owner: string,
-  results: Set<string>,
-): { readonly adapter: PipeAdapter; said(frame: Fields): readonly AdapterFact[] } {
+interface ClaudeWire {
+  readonly adapter: LineAdapter;
+  said(frame: Fields): readonly AdapterFact[];
+  reserve(response: unknown): ((isWritten: boolean) => AdapterFact[]) | undefined;
+}
+function claudeWire(owner: string, results: Set<string>, name = CATALOG.adapter): ClaudeWire {
   let wire: ClaudeStream | undefined;
-  const adapter = lineAdapter(CATALOG, (source) => {
+  const adapter = lineAdapter(catalogOf(name), (source) => {
     wire = new ClaudeStream(source, owner, results);
     return wire;
   });
   return {
     adapter,
+    reserve: (response: unknown) => wire?.requests.reserve(response),
     said: (frame: Fields): readonly AdapterFact[] =>
       wire?.caller.said(frame, wire.active !== undefined) ?? [],
   };
@@ -289,8 +292,7 @@ function claudeStreamAdapter(owner: string, name = CATALOG.adapter): PipeAdapter
   if (!isName(owner)) {
     throw new Error("missing owner");
   }
-  const results = new Set<string>();
-  return lineAdapter(catalogOf(name), (source) => new ClaudeStream(source, owner, results));
+  return claudeWire(owner, new Set(), name).adapter;
 }
 
 export { claudeStreamAdapter, claudeWire };

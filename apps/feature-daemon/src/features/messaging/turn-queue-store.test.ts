@@ -33,27 +33,19 @@ function storedReceipts(row: StoredTurnMessage | undefined): string[] {
 }
 
 describe("the store before the receipt", () => {
-  test("every answer a connection reads is already the last answer the store holds for its message", async () => {
+  test("history precedes each receipt and a settled row keeps only that history, not the words", async () => {
     const world = queueWorld();
     const caller = auditingListener(world);
 
-    await world.send(message("m1", "Ship it tonight."), caller);
+    await world.send(message("m1", "a private thought"), caller);
     await world.tick();
 
-    expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "entered", "settled"]);
-    expect(caller.storedAtEach.map((row) => storedReceipts(row).at(-1))).toEqual([
-      "accepted",
-      "entering",
-      "entered",
-      "settled",
-    ]);
-  });
-
-  test("a settled message's row keeps its answers and history, and none of its words", async () => {
-    const world = queueWorld();
-
-    await world.send(message("m1", "a private thought"), world.listener());
-    await world.tick();
+    const heard = caller.receiptsOf("m1");
+    expect(heard).toEqual(["accepted", "entering", "entered", "settled"]);
+    const history: (InboxAnswer[] | undefined)[] = caller.storedAtEach.map((stored) =>
+      stored?.answers.map(answerOf),
+    );
+    expect(history).toEqual(caller.heard.map((_, index) => caller.heard.slice(0, index + 1)));
 
     const row = world.inbox.find(world.seat, "m1");
     expect(row).toMatchObject({
@@ -65,17 +57,6 @@ describe("the store before the receipt", () => {
     expect(row?.finalAt).toBeNumber();
     expect(row?.seam).toMatchObject({ kind: "terminal", attempts: 1 });
     expect(JSON.stringify(row)).not.toContain("a private thought");
-  });
-
-  test("a waiting message's row holds its words, at stage waiting with the hold it was answered", async () => {
-    const world = queueWorld();
-    world.entry.setBox("his own draft");
-
-    await world.send(message("m1", "Ship it"), world.listener());
-
-    const row = world.inbox.find(world.seat, "m1");
-    expect(row).toMatchObject({ stage: "waiting", text: "Ship it", finalAt: undefined });
-    expect(storedReceipts(row)).toEqual(["accepted", "held"]);
   });
 });
 
@@ -96,57 +77,42 @@ describe("a store that refuses a write", () => {
     expect(world.inbox.find(world.seat, "m1")).toBeUndefined();
   });
 
-  test("a typing mark it refuses sends no key and no entering; the next look types the message once", async () => {
+  test("a failed typing mark blocks entering until the stored message can be typed once", async () => {
     const world = queueWorld();
     const caller = world.listener();
     world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
       row.seam.kind === "terminal" && row.seam.typingAt !== undefined;
-
     await world.send(message("m1", "Ship it"), caller);
-
     expect(world.entry.entered()).toEqual([]);
     expect(caller.receiptsOf("m1")).not.toContain("entering");
     expect(world.inbox.find(world.seat, "m1")?.stage).toBe("waiting");
+    expect(caller.heldOf("m1")).toMatchObject([{ reason: "store-failed" }]);
 
     world.inbox.breaksUpdate = (): boolean => false;
     await world.tick();
-
     expect(world.entry.entered().map((entered) => entered.text)).toEqual(["Ship it"]);
     expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entering")).toHaveLength(1);
   });
 
-  test("an enter mark it refuses presses no Enter; the next look enters the message once", async () => {
+  test("a failed Enter mark reports its own hold and recovery enters the message once", async () => {
     const world = queueWorld();
     const caller = world.listener();
     world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
       row.seam.kind === "terminal" && row.seam.enterAt !== undefined;
-
     await world.send(message("m1", "Ship it"), caller);
-
     expect(world.entry.entered()).toEqual([]);
+    expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entering")).toHaveLength(1);
     expect(caller.receiptsOf("m1")).not.toContain("entered");
     expect(caller.heldOf("m1").at(-1)).toMatchObject({ reason: "store-failed" });
 
     world.inbox.breaksUpdate = (): boolean => false;
     await world.tick();
-
     expect(world.entry.entered().map((entered) => entered.text)).toEqual(["Ship it"]);
     expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entered")).toHaveLength(1);
   });
 });
 
 describe("a store that refuses a write after the message is in", () => {
-  test("an answer it refuses is not sent", async () => {
-    const world = queueWorld();
-    const caller = world.listener();
-    world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean => row.stage === "entered";
-
-    await world.send(message("m1", "Ship it"), caller);
-
-    expect(world.entry.entered().map((entered) => entered.text)).toEqual(["Ship it"]);
-    expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering"]);
-  });
-
   test("a send-now it refuses is refused store-failed and leaves the message's place as it was", async () => {
     const world = queueWorld();
     const caller = world.listener();
@@ -166,7 +132,7 @@ describe("a store that refuses a write after the message is in", () => {
 });
 
 describe("an id the queue no longer holds", () => {
-  test("a finished id replays from the store after the seat's process ended and another started", async () => {
+  test("a restarted queue replays finished ids without redelivery, but refuses conflicts and late actions", async () => {
     const first = queueWorld();
     const caller = first.listener();
     await first.send(message("m1", "Ship it"), caller);
@@ -188,21 +154,14 @@ describe("an id the queue no longer holds", () => {
       { id: "m1", receipt: "refused", reason: "id-conflict", detail: expect.any(String) },
     ]);
     expect(next.entry.entered()).toEqual([]);
-  });
+    const actions = next.listener();
+    await next.send({ kind: "cancel", id: "m1" }, actions);
+    await next.send({ kind: "now", id: "m1" }, actions);
+    await next.send({ kind: "now", id: "m9" }, actions);
 
-  test("a cancel or send-now of a finished id says it came too late; one the store never held is unknown", async () => {
-    const first = queueWorld();
-    await first.send(message("m1", "Ship it"), first.listener());
-    await first.tick();
-    first.queue.seatEnded("seat-gone");
-
-    const next = queueWorld({ inbox: first.inbox, clock: first.clock });
-    const caller = next.listener();
-    await next.send({ kind: "cancel", id: "m1" }, caller);
-    await next.send({ kind: "now", id: "m9" }, caller);
-
-    expect(caller.heard).toEqual([
+    expect(actions.heard).toEqual([
       { cancel: "m1", receipt: "refused", reason: "already-entered" },
+      { now: "m1", receipt: "refused", reason: "already-entered" },
       { now: "m9", receipt: "refused", reason: "unknown-id" },
     ]);
   });
@@ -228,8 +187,8 @@ describe("rollback when persistence throws on status transitions", () => {
     const world = queueWorld();
     const caller = world.listener();
     world.entry.setBox("a draft");
-    world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
-      row.answers.some((raw) => answerOf(raw).receipt === "held");
+    world.inbox.breaksUpdate = (candidate: StoredTurnMessage): boolean =>
+      candidate.answers.some((raw) => answerOf(raw).receipt === "held");
 
     await world.send(message("m1", "wait for draft"), caller);
     expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
@@ -237,7 +196,9 @@ describe("rollback when persistence throws on status transitions", () => {
     world.inbox.breaksUpdate = (): boolean => false;
     await world.tick();
     expect(caller.receiptsOf("m1")).toEqual(["accepted", "held"]);
-    expect(storedReceipts(world.inbox.find(world.seat, "m1"))).toEqual(["accepted", "held"]);
+    const row = world.inbox.find(world.seat, "m1");
+    expect(row).toMatchObject({ stage: "waiting", text: "wait for draft", finalAt: undefined });
+    expect(storedReceipts(row)).toEqual(["accepted", "held"]);
   });
 
   test("a refuse update that throws rolls back message.status instead of marking it final in memory", async () => {

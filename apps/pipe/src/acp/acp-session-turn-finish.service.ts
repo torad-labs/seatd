@@ -2,7 +2,7 @@ import type { AcpAnswer } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
-import { recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
+import { finishInboxPrompt, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
@@ -75,7 +75,7 @@ async function finishPromptTurn(
     dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    const isAnswered = await endPromptTurn(state, live, { answer, uuid, durationMs });
+    const isAnswered = await endPromptTurn(state, live, { ...finished, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
@@ -176,6 +176,7 @@ async function reviveAndResendPrompt(
   moveTurn(state, "lost");
   giveBackLostTurn(state, deadLive, options);
   detachDeadAcpSession(state, deadLive.connection);
+  flushPendingDeadAcpSession(state);
   const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);
   if (revived === undefined || state.isClosed) {
@@ -203,27 +204,17 @@ async function reviveAndResendPrompt(
   return { live: revived, answered, answer };
 }
 
-function forwardInboxSettlement(
-  state: AcpSessionState,
-  target: PromiseWithResolvers<AcpAnswer>,
-  answered: Promise<AcpAnswer>,
-): void {
-  void answered.then(
-    (settled: AcpAnswer): void => target.resolve(settled),
-    (error: unknown): void => {
-      state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
-      target.resolve({ kind: "ended" });
-    },
-  );
-}
-
 async function cleanupAbortedTurn(
   state: AcpSessionState,
   live: LiveSession,
-  options: { readonly hasStartedTurn: boolean },
+  options: { readonly hasStartedTurn: boolean; readonly pending: InboxPrompt | undefined },
 ): Promise<void> {
   if (options.hasStartedTurn) {
+    if (options.pending !== undefined) {
+      finishInboxPrompt(state, options.pending, { live, isRejected: false });
+    }
     moveTurn(state, "ended");
+    flushPendingDeadAcpSession(state);
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {
@@ -303,7 +294,6 @@ export {
   canReviveEndedPrompt,
   cleanupAbortedTurn,
   finishPromptTurn,
-  forwardInboxSettlement,
   reviveAndResendPrompt,
   savedPromptContextOf,
   stoppedAnswerOf,

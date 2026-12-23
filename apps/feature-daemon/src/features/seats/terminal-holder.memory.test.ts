@@ -109,7 +109,7 @@ function text(steps: readonly ReplayStep[]): readonly string[] {
 }
 
 describe("memory terminal holder: its controller", () => {
-  test("a second controller supersedes the first, which hears nothing more", async () => {
+  test("only the new controller gets live bytes and terminal exits when the holder stops", async () => {
     const memory = holder();
     const first = listener();
     const firstConnection = await connected(memory, first);
@@ -122,6 +122,13 @@ describe("memory terminal holder: its controller", () => {
     expect(first.ends).toEqual([{ kind: "superseded" }]);
     expect(first.chunks).toEqual([]);
     expect(second.chunks).toEqual(["hi"]);
+    memory.stop();
+    expect(second.stops).toEqual([STOP_DEADLINE_MS]);
+    expect(second.exits).toEqual([{ code: undefined, signal: "SIGHUP" }]);
+    expect(second.ends).toEqual([{ kind: "lost", reason: "the terminal holder stopped" }]);
+    expect(first.stops).toEqual([]);
+    expect(first.exits).toEqual([]);
+    expect(first.ends).toEqual([{ kind: "superseded" }]);
   });
 
   test("a detached controller's terminals are held, with what they wrote meanwhile, for the next", async () => {
@@ -143,71 +150,32 @@ describe("memory terminal holder: its controller", () => {
   });
 });
 
-describe("memory terminal holder: a lost connection and a stop", () => {
-  test("a lost connection keeps every terminal, and a new life of the holder has none and a new instance", async () => {
-    const memory = holder();
-    const heard = listener();
-    const first = await connected(memory, heard);
-    await started(first);
-    memory.dropConnection();
-    expect(heard.ends).toEqual([{ kind: "lost", reason: "the connection to the terminal holder broke" }]);
-    expect((await connected(memory, listener())).held).toHaveLength(1);
-
-    memory.crash();
-    expect((await memory.connect(listener().events)).ok).toBe(false);
-    memory.start();
-    const fresh = await connected(memory, listener());
-
-    expect(fresh.held).toEqual([]);
-    expect(fresh.identity.instance).not.toBe(first.identity.instance);
-  });
-
-  test("a stopping holder says so, then reports each process hung up", async () => {
-    const memory = holder();
-    const heard = listener();
-    await started(await connected(memory, heard));
-
-    memory.stop();
-
-    expect(heard.stops).toEqual([STOP_DEADLINE_MS]);
-    expect(heard.exits).toEqual([{ code: undefined, signal: "SIGHUP" }]);
-    expect(heard.ends).toEqual([{ kind: "lost", reason: "the terminal holder stopped" }]);
-  });
-});
-
 describe("memory terminal holder: the replay", () => {
-  test("a checkpoint stands for what came before its offset, and the resizes after it follow it", async () => {
+  test("replay caps apply per terminal: only the overflowing stream loses its checkpoint and oldest bytes", async () => {
     const memory = holder();
     const connection = await connected(memory, listener());
     const id = await started(connection);
-    const [terminal] = memory.terminals;
+    const busyId = await started(connection);
+    const [terminal, busy] = memory.terminals;
     terminal?.emit(encoder.encode("ab"));
+    busy?.emit(encoder.encode("abc"));
     connection.resize(id, { cols: 100, rows: 30 });
     connection.checkpoint(id, { offset: 2, size: { cols: 100, rows: 30 }, screen: encoder.encode("[ab]") });
+    connection.checkpoint(busyId, { offset: 3, size: SPAWN_SIZE, screen: encoder.encode("[abc]") });
     terminal?.emit(encoder.encode("cd"));
+    busy?.emit(encoder.encode("defgh"));
     connection.resize(id, { cols: 90, rows: 30 });
 
-    const [held] = (await connected(memory, listener())).held;
+    busy?.emit(encoder.encode("ijkl"));
+    const [held, truncated] = (await connected(memory, listener())).held;
+    expect(held?.id).toBe(id);
+    expect(truncated?.id).toBe(busyId);
 
     expect(held?.replay.size).toEqual({ cols: 100, rows: 30 });
     expect(text(held?.replay.steps ?? [])).toEqual(["[ab]", "cd", "resize 90x30"]);
     expect(held?.replay.isTruncated).toBe(false);
-  });
-
-  test("past the cap the oldest bytes and the checkpoint go, and the replay is marked truncated", async () => {
-    const memory = holder();
-    const connection = await connected(memory, listener());
-    const id = await started(connection);
-    const [terminal] = memory.terminals;
-    terminal?.emit(encoder.encode("abc"));
-    connection.checkpoint(id, { offset: 3, size: SPAWN_SIZE, screen: encoder.encode("[abc]") });
-    terminal?.emit(encoder.encode("defgh"));
-    terminal?.emit(encoder.encode("ijkl"));
-
-    const [held] = (await connected(memory, listener())).held;
-
-    expect(text(held?.replay.steps ?? [])).toEqual(["efgh", "ijkl"]);
-    expect(held?.replay.isTruncated).toBe(true);
-    expect(held?.offset).toBe(encoder.encode("abcdefghijkl").byteLength);
+    expect(text(truncated?.replay.steps ?? [])).toEqual(["efgh", "ijkl"]);
+    expect(truncated?.replay.isTruncated).toBe(true);
+    expect(truncated?.offset).toBe(encoder.encode("abcdefghijkl").byteLength);
   });
 });

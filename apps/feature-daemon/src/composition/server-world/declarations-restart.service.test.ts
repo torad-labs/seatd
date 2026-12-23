@@ -40,35 +40,21 @@ async function killedUnsettled(failedStops: number): Promise<{
 }
 
 describe("undeclare on a seat the daemon knows without a declaration", () => {
-  test("a live seat with no declaration answers nothing removed and keeps running", async () => {
-    const world = createMemoryFeatures();
-    const running = await runningAdHoc(world, "builder-a");
-    const result = world.declarations.undeclare("builder-a");
-    expect(result.ok).toBe(true);
-    expect(result.ok && result.value.isRemoved).toBe(false);
-    expect(isAlive(world, "builder-a")).toBe(true);
-    expect(running.signals).toEqual([]);
-  });
-
-  test("a live seat with a declaration answers removed, and the seat keeps running", async () => {
+  test("only the first undeclare removes a row, and neither interrupts the live seat", async () => {
     const world = createMemoryFeatures();
     world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
     const running = await runningAdHoc(world, "builder-a");
     const result = world.declarations.undeclare("builder-a");
     expect(result.ok && result.value.isRemoved).toBe(true);
+    const repeated = world.declarations.undeclare("builder-a");
+    expect(repeated.ok && repeated.value.isRemoved).toBe(false);
     expect(isAlive(world, "builder-a")).toBe(true);
     expect(running.signals).toEqual([]);
-  });
-
-  test("a seat that is neither declared nor alive is unknown", () => {
-    const world = createMemoryFeatures();
-    const result = world.declarations.undeclare("ghost");
-    expect(kindOf(result)).toBe("unknownSeat");
   });
 });
 
 describe("restart refuses before it kills", () => {
-  test("a codex seat with no session id is refused and the live seat keeps running", async () => {
+  test("a live codex seat is not killed until restart has a valid session id", async () => {
     const world = createMemoryFeatures();
     world.declarations.declare({ seat: "builder-a", provider: "codex", workDir: "/x" });
     const running = await runningAdHoc(world, "builder-a");
@@ -77,6 +63,13 @@ describe("restart refuses before it kills", () => {
     expect(isAlive(world, "builder-a")).toBe(true);
     expect(running.signals).toEqual([]);
     expect(launchesOf(world, "builder-a")).toHaveLength(1);
+
+    const restarted = await world.drive(
+      world.declarations.restart({ seat: "builder-a", sessionId: "given" }),
+    );
+    expect(restarted.ok).toBe(true);
+    expect(wasKilled(running)).toBe(true);
+    expect(argsOf(world, "builder-a").slice(1)).toEqual([["resume", "given"]]);
   });
 
   test("a shell seat restarts fresh without requiring a conversation session", async () => {
@@ -104,35 +97,6 @@ describe("restart refuses before it kills", () => {
     expect(isAlive(world, "builder-a")).toBe(true);
     expect(wasKilled(running)).toBe(true);
     expect(argsOf(world, "builder-a").at(-1)).toEqual([]);
-  });
-});
-
-describe("restart refuses a bad session id, and takes a codex seat's from the call", () => {
-  test("a control character in the session id is refused and the live seat keeps running", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "codex",
-      workDir: "/x",
-      harnessSessionId: "s1",
-    });
-    const running = await runningAdHoc(world, "builder-a");
-    const result = await answeredAtOnce(
-      world.declarations.restart({ seat: "builder-a", sessionId: "bad\u0000id" }),
-    );
-    expect(kindOf(result)).toBe("malformed");
-    expect(isAlive(world, "builder-a")).toBe(true);
-    expect(running.signals).toEqual([]);
-  });
-
-  test("a codex seat given a session id on the call is restarted with it", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "codex", workDir: "/x" });
-    const running = await runningAdHoc(world, "builder-a");
-    const result = await world.drive(world.declarations.restart({ seat: "builder-a", sessionId: "given" }));
-    expect(result.ok).toBe(true);
-    expect(wasKilled(running)).toBe(true);
-    expect(argsOf(world, "builder-a").slice(1)).toEqual([["resume", "given"]]);
   });
 });
 

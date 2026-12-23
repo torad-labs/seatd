@@ -8,23 +8,25 @@ import { describeConnectionFailure } from "./connection-failure.policy.ts";
  */
 
 describe("the one line a program says when its token stops it", () => {
-  test("a token file that is not there names the file and asks whether the daemon is running", () => {
-    expect(describeConnectionFailure({ kind: "noToken", tokenPath: "/r/host.token" })).toBe(
+  test("a missing token suggests starting the daemon, but a read failure gives its cause", () => {
+    const tokenPath = "/r/host.token";
+    expect(describeConnectionFailure({ kind: "noToken", tokenPath })).toBe(
       "no host token at /r/host.token; is the daemon running?",
     );
+    expect(
+      describeConnectionFailure({ kind: "tokenUnreadable", tokenPath, cause: "permission denied" }),
+    ).toBe("the host token at /r/host.token cannot be read: permission denied");
   });
 
-  test("a token file that cannot be read names the file and the cause", () => {
+  test("conflicting setting names are both reported without their values", () => {
     expect(
       describeConnectionFailure({
-        kind: "tokenUnreadable",
-        tokenPath: "/r/host.token",
-        cause: "EACCES: permission denied",
+        kind: "root",
+        refusal: { kind: "conflict", conflict: { names: ["SEATD_ROOT", "TORAD_FLEET_ROOT"] } },
       }),
-    ).toBe("the host token at /r/host.token cannot be read: EACCES: permission denied");
-  });
-
-  test("two names of one setting that disagree are both named, and neither value", () => {
+    ).toBe(
+      "SEATD_ROOT and TORAD_FLEET_ROOT name one setting and hold different values: unset one, or set both alike",
+    );
     const names = "SEATD_SEAT_TOKEN and TORAD_SEAT_TOKEN name one setting and hold different values";
     expect(
       describeConnectionFailure({
@@ -36,9 +38,9 @@ describe("the one line a program says when its token stops it", () => {
 });
 
 describe("the one line a program says when the root or the daemon stops it", () => {
-  test("a root that cannot be placed says what to set, or which two variables disagree", () => {
-    expect(describeConnectionFailure({ kind: "root", refusal: { kind: "noHome" } })).toBe(
-      "the daemon root cannot be placed: --root, SEATD_ROOT and HOME are all unset",
+  test("an absent root lists its sources; a relative one names the rejected value", () => {
+    expect(describeConnectionFailure({ kind: "root", refusal: { kind: "noHome" } })).toContain(
+      "--root, SEATD_ROOT and HOME are all unset",
     );
     expect(
       describeConnectionFailure({
@@ -46,14 +48,6 @@ describe("the one line a program says when the root or the daemon stops it", () 
         refusal: { kind: "relativeRoot", name: "TORAD_FLEET_ROOT", value: "rel" },
       }),
     ).toBe("TORAD_FLEET_ROOT must be an absolute path (got 'rel')");
-    expect(
-      describeConnectionFailure({
-        kind: "root",
-        refusal: { kind: "conflict", conflict: { names: ["SEATD_ROOT", "TORAD_FLEET_ROOT"] } },
-      }),
-    ).toBe(
-      "SEATD_ROOT and TORAD_FLEET_ROOT name one setting and hold different values: unset one, or set both alike",
-    );
   });
 
   test("a daemon that refuses, or a socket that will not open, is said in the client's own reason", () => {

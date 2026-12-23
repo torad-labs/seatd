@@ -18,9 +18,6 @@ const START_HINT = startDaemonHint(hostPlatform());
 const REFUSED_EXIT = 4;
 const SHORT_COMMIT = /^[0-9a-f]{7,40}$/u;
 const SEMVER = /^\d+\.\d+\.\d+/u;
-const VERSION_LINE = /^seatd \d+\.\d+\.\d+$/u;
-/** The human version's lines with no daemon: the version, the build, and the daemon unreachable. */
-const VERSION_LINES = 3;
 const FAILED_VERDICT = /^✗ \d+ of 8 checks failed$/u;
 
 interface Run {
@@ -70,6 +67,7 @@ interface Reply {
   readonly error?: string;
   readonly hint?: string;
   readonly result: {
+    readonly version?: string;
     readonly commit?: string | null;
     readonly daemon?: { readonly reason: string };
     readonly checks?: readonly WireCheck[];
@@ -82,18 +80,15 @@ function replyOf(result: Run): Reply {
   return JSON.parse(result.out.join("\n"));
 }
 
-/** The doctor's checks in a reply, by name. */
-function checkNamed(reply: Reply, name: string): WireCheck | undefined {
-  return reply.result.checks?.find((check) => check.name === name);
-}
-
-describe("version --json with no daemon", () => {
-  test("names the build, its host, its protocol and what its daemon serves, says the daemon is unreachable and why, and exits 0", async () => {
-    const result = await run(["version", "--json", "--root", nowhere()]);
+describe("version with no daemon", () => {
+  test("names the build, its host and its protocol, says the daemon is unreachable and why, and exits 0", async () => {
+    const root = nowhere();
+    const result = await run(["version", "--json", "--root", root]);
 
     expect(result.code).toBe(0);
     expect(result.out).toHaveLength(1);
     const reply = replyOf(result);
+    const { version } = reply.result;
     expect(reply).toMatchObject({
       ok: true,
       command: "version",
@@ -123,23 +118,20 @@ describe("version --json with no daemon", () => {
     const commit = reply.result.commit ?? null;
     expect(commit === null || SHORT_COMMIT.test(commit)).toBe(true);
     expect(reply.result.daemon?.reason).toContain("no host token");
-  });
-
-  test("the human version is three lines: the version, the build, and the daemon unreachable", async () => {
-    const result = await run(["version", "--root", nowhere()]);
-
-    expect(result.code).toBe(0);
-    expect(result.out).toHaveLength(VERSION_LINES);
-    expect(result.out[0]).toMatch(VERSION_LINE);
-    expect(result.out[1]).toBe(`  build   from source (Bun ${Bun.version})`);
-    expect(result.out[2]).toStartWith("  daemon  unreachable: no host token at ");
+    const human = await run(["version", "--root", root]);
+    expect(human.code).toBe(0);
+    expect(human.out).toEqual([
+      `seatd ${version}`,
+      `  build   from source (Bun ${Bun.version})`,
+      `  daemon  unreachable: ${reply.result.daemon?.reason}`,
+    ]);
   });
 });
 
 describe("doctor with no daemon", () => {
   test("every check has an ok, fail, warn or skipped status, and each one that did not pass says what to do", async () => {
-    const result = await run(["doctor", "--json", "--root", nowhere()]);
-
+    const root = nowhere();
+    const result = await run(["doctor", "--json", "--root", root]);
     expect(result.code).toBe(REFUSED_EXIT);
     const reply = replyOf(result);
     expect(reply).toMatchObject({ ok: false, command: "doctor", error: "DOCTOR_FAILED" });
@@ -159,35 +151,29 @@ describe("doctor with no daemon", () => {
       expect(["ok", "fail", "warn", "skipped"]).toContain(check.status);
       expect(check.remediation !== null).toBe(check.status === "fail" || check.status === "warn");
     }
-  });
-
-  test("the socket and the holder fail, and say the holder starts before the daemon", async () => {
-    const result = await run(["doctor", "--json", "--root", nowhere()]);
-
-    const reply = replyOf(result);
-    const socket = checkNamed(reply, "socket");
-    const holder = checkNamed(reply, "holder");
+    const socket = checks.find((check) => check.name === "socket");
+    const holder = checks.find((check) => check.name === "holder");
+    const nextStep = holder?.remediation;
     expect(socket).toMatchObject({ status: "fail", remediation: expect.stringContaining("holder first") });
     expect(holder).toMatchObject({
       status: "fail",
       detail: expect.stringContaining("seatd-holder starts first, then seatd-daemon"),
       remediation: expect.stringContaining("start the terminal holder before the daemon"),
     });
-  });
-
-  test("the human report puts each remediation on the line under its check", async () => {
-    const result = await run(["doctor", "--root", nowhere()]);
-
-    expect(result.code).toBe(REFUSED_EXIT);
-    const holderLine = result.out.findIndex((line) => line.startsWith("✗ holder"));
+    const human = await run(["doctor", "--root", root]);
+    expect(human.code).toBe(result.code);
+    expect(human.out[0]).toBe(`✗ socket        no socket at ${root}/seatd.sock; is the daemon running?`);
+    expect(human.out).toContain(`✗ token         no host token at ${root}/host.token`);
+    expect(human.out.some((line) => line.startsWith("○ hello"))).toBe(true);
+    const holderLine = human.out.findIndex((line) => line.startsWith("✗ holder"));
     expect(holderLine).toBeGreaterThan(-1);
-    expect(result.out[holderLine + 1]).toStartWith("    → start the terminal holder before the daemon: ");
-    expect(result.out.at(-1)).toMatch(FAILED_VERDICT);
+    expect(human.out[holderLine + 1]).toBe(`    → ${nextStep}`);
+    expect(human.out.at(-1)).toMatch(FAILED_VERDICT);
   });
 });
 
 describe("a command that finds no daemon", () => {
-  test("with no token keeps its refusal line and adds how to start the daemon", async () => {
+  test("list and workspace list share the same missing-token cause and next step", async () => {
     const root = nowhere();
     const result = await run(["list", "--root", root]);
 
@@ -198,6 +184,26 @@ describe("a command that finds no daemon", () => {
       "  NO_TOKEN · exit 4",
       `  → ${START_HINT}`,
     ]);
+    const json = await run(["list", "--json", "--root", root]);
+    expect(json.code).toBe(result.code);
+    expect(json.out).toHaveLength(1);
+    const refusal = replyOf(json);
+    expect(refusal).toMatchObject({ ok: false, error: "NO_TOKEN", hint: START_HINT });
+
+    const workspace = await run(["workspace", "list", "--json", "--root", root]);
+    expect(workspace.code).toBe(result.code);
+    expect(workspace.out).toHaveLength(1);
+    expect(replyOf(workspace)).toMatchObject({
+      ok: false,
+      command: "workspace",
+      action: "list",
+      error: "REFUSED",
+      cause: refusal.error,
+      hint: refusal.hint,
+    });
+    const human = await run(["workspace", "list", "--root", root]);
+    expect(human.code).toBe(result.code);
+    expect(human.err.slice(1)).toEqual(result.err.slice(1));
   });
 
   test("that cannot connect keeps 'cannot reach the daemon' and adds the same next step", async () => {
@@ -209,37 +215,5 @@ describe("a command that finds no daemon", () => {
     expect(result.code).toBe(REFUSED_EXIT);
     expect(result.err[0]).toStartWith("✗ seatd list: cannot reach the daemon: ");
     expect(result.err.slice(1)).toEqual(["  UNREACHABLE · exit 4", `  → ${START_HINT}`]);
-  });
-
-  test("under --json the next step is a hint field, and nothing is printed as prose on stdout", async () => {
-    const result = await run(["list", "--json", "--root", nowhere()]);
-
-    expect(result.code).toBe(REFUSED_EXIT);
-    expect(result.out).toHaveLength(1);
-    expect(replyOf(result)).toMatchObject({ ok: false, error: "NO_TOKEN", hint: START_HINT });
-  });
-});
-
-describe("a workspace command that finds no daemon", () => {
-  test("refuses with REFUSED as it always did, naming NO_TOKEN as the cause, with the same hint", async () => {
-    const result = await run(["workspace", "list", "--json", "--root", nowhere()]);
-
-    expect(result.code).toBe(REFUSED_EXIT);
-    expect(result.out).toHaveLength(1);
-    expect(replyOf(result)).toMatchObject({
-      ok: false,
-      command: "workspace",
-      action: "list",
-      error: "REFUSED",
-      cause: "NO_TOKEN",
-      hint: START_HINT,
-    });
-  });
-
-  test("in words keeps its cross line and adds the next step", async () => {
-    const result = await run(["workspace", "list", "--root", nowhere()]);
-
-    expect(result.code).toBe(REFUSED_EXIT);
-    expect(result.err.slice(1)).toEqual(["  NO_TOKEN · exit 4", `  → ${START_HINT}`]);
   });
 });

@@ -41,9 +41,6 @@ const SEATD_LINE_ID = "7";
 const TURN_LINES = [OLD_INIT, OLD_ECHO, OLD_STREAM] as const;
 const PAUSE_FOR_LINE_MS = 25;
 const THIRD_LAUNCH = 3;
-/** The program's two permission asks, and with them its answer to Desktop's context ask. */
-const ASKS = 2;
-const ANSWERED_LINES = 3;
 
 function permissionAsk(requestId: string): string {
   return `{"type":"control_request","request_id":"${requestId}","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}`;
@@ -57,7 +54,15 @@ function answer(requestId: string): string {
   return `{"type":"control_response","response":{"subtype":"success","request_id":"${requestId}","response":{}}}`;
 }
 
-test("a switch while a turn runs ends that turn once, between the stopped program's lines and the replacement's", async () => {
+// Desktop answered the second permission and asked three questions, of which only context was answered.
+const DESKTOP_REQUESTS = [
+  answer("perm-2"),
+  desktopAsk("int-1", "interrupt"),
+  desktopAsk("mode-1", "set_permission_mode"),
+  desktopAsk("ctx-1", "get_context_usage"),
+];
+
+test("a swap resolves outstanding control requests and ends the old turn once before handing off the next message", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
@@ -65,10 +70,18 @@ test("a switch while a turn runs ends that turn once, between the stopped progra
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
     const [first] = host.started;
-    for (const line of TURN_LINES) {
+    const opening = [...TURN_LINES, permissionAsk("perm-1"), permissionAsk("perm-2")];
+    for (const line of opening) {
       first?.say(line);
     }
-    await until(() => desktop.seen().length === TURN_LINES.length, "the turn's first lines");
+    await until(() => desktop.seen().length === opening.length, "the program's asks");
+    host.send(`${DESKTOP_REQUESTS.join("\n")}\n`);
+    await until(
+      () => first?.read?.join("").includes('"ctx-1"') === true,
+      "Desktop's asks reached the program",
+    );
+    first?.say(answer("ctx-1"));
+    await until(() => desktop.seen().length === opening.length + 1, "the program's answer");
 
     host.send(`${SET_TRANSLATOR}\n`);
     await until(() => host.started.length === 2, "the translator started");
@@ -78,54 +91,12 @@ test("a switch while a turn runs ends that turn once, between the stopped progra
     await until(() => desktop.seen().includes(answer("r1")), "the translator's answer to the switch");
     host.send(`${NEXT}\n`);
     await until(() => translator?.read?.join("").endsWith(`${NEXT}\n`) === true, "the next message");
-
     const seen = desktop.seen();
-    expect(seen.slice(0, TURN_LINES.length)).toEqual([...TURN_LINES]);
-    const [ended, idle, ...after] = seen.slice(TURN_LINES.length);
-    expect(summaryOf(ended)).toBe(`result error_during_execution ${SESSION_ID}`);
-    expect(ended).toContain("This turn was stopped to switch models.");
-    expect(summaryOf(idle)).toBe(`system session_state_changed idle ${SESSION_ID}`);
-    expect(after).toEqual([NEW_INIT, answer("r1")]);
-    expect(replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, NEXT])).toBe(true);
-    expect(first?.read?.join("")).not.toContain(NEXT);
-
-    translator?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-  });
-});
-
-test("what the stopped program left open is closed: Desktop's asks answered, its own asks withdrawn", async () => {
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
-    wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
-    host.send(`${INITIALIZE}\n${BRIEF}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
-    await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
-    const [first] = host.started;
-    for (const line of [...TURN_LINES, permissionAsk("perm-1"), permissionAsk("perm-2")]) {
-      first?.say(line);
-    }
-    await until(() => desktop.seen().length === TURN_LINES.length + ASKS, "the program's asks");
-    const asks = [
-      answer("perm-2"),
-      desktopAsk("int-1", "interrupt"),
-      desktopAsk("mode-1", "set_permission_mode"),
-    ];
-    host.send(`${[...asks, desktopAsk("ctx-1", "get_context_usage")].join("\n")}\n`);
-    await until(
-      () => first?.read?.join("").includes('"ctx-1"') === true,
-      "Desktop's asks reached the program",
-    );
-    first?.say(answer("ctx-1"));
-    await until(() => desktop.seen().length === TURN_LINES.length + ANSWERED_LINES, "the program's answer");
-
-    host.send(`${SET_TRANSLATOR}\n`);
-    await until(() => host.started.length === 2, "the translator started");
-    const [, translator] = host.started;
-    translator?.say(NEW_INIT);
-    await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
-
-    const closed = desktop.seen().slice(TURN_LINES.length + ANSWERED_LINES, -1);
+    const prefix = [...opening, answer("ctx-1")];
+    expect(seen.slice(0, prefix.length)).toEqual(prefix);
+    const replacement = [NEW_INIT, answer("r1")];
+    expect(seen.slice(-replacement.length)).toEqual(replacement);
+    const closed = seen.slice(prefix.length, -replacement.length);
     expect(closed.map(summaryOf)).toEqual([
       "control_response success int-1",
       "control_response error mode-1",
@@ -135,7 +106,10 @@ test("what the stopped program left open is closed: Desktop's asks answered, its
     ]);
     expect(closed[1]).toContain("The session was switching models before the program answered");
 
-    await acceptSwitch(translator, "r1");
+    expect(closed.at(-2)).toContain("This turn was stopped to switch models.");
+    expect(replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, NEXT])).toBe(true);
+    expect(first?.read?.join("")).not.toContain(NEXT);
+
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });

@@ -40,10 +40,14 @@ flowchart LR
   the daemon socket on the network. Local invitation and revoke commands use `web.sock`.
 - **`seatd-pipe`** connects to `seatd.sock` as a wire-protocol-1 client. For a registered seat,
   it gets the launch plan with `pipeSpawn`, relays caller input and seatd's `pipeInput` lines
-  to the child's stdin pipe, and reports its PID and exit with `pipeReport`. Normally the child
-  inherits stdout and stderr directly. When Claude Desktop launched the wrapper
-  (`CLAUDE_CODE_HOST_SESSION_ID` set), it relays stdout instead so it can add its own
-  stream-JSON events. The wrapper can re-register a live child after daemon restart.
+  to the child's stdin pipe, and reports its PID and exit with `pipeReport`. One child capture owns
+  stdin, stdout, stderr and exit. It feeds the journal and any Pipe Events subscriber from the same
+  physical reads and completed writes. If the journal is unavailable, an ordinary program still runs
+  through the same stream. A managed program needs its journal.
+  For Desktop, the launcher binds the [adapter and translator](pipe-adapters-v2.md) to each new child,
+  including a replacement. If a descendant holds the old stdout open beyond the drain grace,
+  the relay cancels that capture's reader and reports incomplete output before publishing the exit.
+  It can re-register a live child after daemon restart.
   A caller may rename the seat while it runs (capability `pipe-seat-rename`). The wrapper still registers and
   reports under the launch name, which stays the seat's key: a re-registration of a process the daemon still holds,
   under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks a new pid in the
@@ -79,7 +83,9 @@ flowchart LR
   program ending before it answers, or a failed write to a program that stopped taking input
   before it answered, starts the program it replaced again, as when the replacement
   cannot start, so Desktop and the running program agree. If that program cannot start either, the
-  launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
+  launcher tells Desktop the session ended and exits 1. If a replacement accepts but the launcher
+  cannot publish its ownership, queued messages fail and the launcher exits nonzero even when
+  the child exits cleanly. No holder or screen parser is involved.
   The permission mode a replacement is started in follows what became of each mode Desktop asked
   for, not the asking (`pipe-mode-record.policy.ts`). An accepted mode, or the mode the program
   last said it is in, is carried. A mode the program refused, or left unanswered when it was
@@ -124,6 +130,15 @@ an agent notification is never a Desktop control request. Model and effort readb
 applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
+A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
+not proof of a read. Those records follow the answer, so a turn that ends on a bare `end_turn`
+waits up to a second for them; EOF or new output ends the wait, and a finish with usage has none.
+If EOF comes first, the turn keeps its watcher through the final transcript
+poll. A matching read confirms that input, not the success of the cancelled turn. Read evidence
+for a joined retry is checked before any resend. A connection kept for this poll cannot serve
+an MCP refresh: reconnection waits for its replacement. An unread inbox opener or steer stays
+unconfirmed and is not replayed. A definitive refusal drops the opener in both the transcript
+and the interaction trace even if another prompt is outstanding at launcher shutdown.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so
@@ -231,8 +246,9 @@ of running that message under the previous mode. A later accepted mode admits ne
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
-after it. A turn lasts from the moment `agy` is given its message until Desktop has its result, and
-covers a turn `agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
+after it. Each Stop gets its own action ID even when Desktop reuses a request ID. A turn lasts
+from the moment `agy` is given its message until Desktop has its result, and covers a turn
+`agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
 is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
 was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
 for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A
@@ -270,8 +286,10 @@ reason; a request with nothing to do on agy is answered done. A line naming no r
 is a broken line: it is refused at once, like malformed input, with no `error_code`, and never
 queued. A control request never waits for a turn to end unless the person expects later messages to
 wait for it: a model, effort, MCP server or mode change still queued keeps its place ahead of later
-messages, and any other control left in the queue lets a later message join the running turn. Send
-now (`update_queued_message`, priority `now`), and a message sent at priority "now", is decided by
+messages, and any other control left in the queue lets a later message join the running turn.
+Repeating the same change under the same request ID while it is being served, including while
+the queue runner opens the agent, owes a reply but creates no new barrier for Send now.
+Send now (`update_queued_message`, priority `now`), and a message sent at priority "now", is decided by
 `acp-send-now.policy.ts` from whether a turn is in progress and where the message stands. Whether a
 turn is in progress is one definition, `isTurnInProgress` (`acp-turn-progress.service.ts`), that a
 Stop reads too: Desktop's turn, one `agy` began itself, a prompt it still holds, or a message given

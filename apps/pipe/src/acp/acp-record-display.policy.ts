@@ -1,0 +1,157 @@
+import type { JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+
+/*
+ * Display information the session publishes beside the interaction trace. Only these fields cross the record wire.
+ * None of them can open or close a turn, task or prompt, authorize a call, or change the session's settings.
+ */
+
+function noticeOf(line: JsonRecord): JsonRecord | undefined {
+  switch (line.subtype) {
+    case "informational": {
+      const text = stringField(line, "content");
+      if (text === undefined) {
+        return undefined;
+      }
+      return {
+        kind: "notice",
+        status: "message",
+        text,
+        level: stringField(line, "level"),
+        plan: line.seatd_plan,
+        settings: recordField(line, "seatd_settings"),
+      };
+    }
+    case "session_state_changed":
+      // A wake can be visible before the agent says anything. It is not an open turn.
+      if (line.state === "running" || line.state === "idle") {
+        return { kind: "notice", status: "activity", state: line.state };
+      }
+      return undefined;
+    case "session_title_changed":
+      return { kind: "notice", status: "title", title: stringField(line, "title") };
+    case "commands_changed":
+      return { kind: "notice", status: "commands", commands: arrayField(line, "commands") };
+    case "init":
+      return {
+        kind: "notice",
+        status: "opened",
+        model: stringField(line, "model"),
+        mode: stringField(line, "permissionMode"),
+        cwd: stringField(line, "cwd"),
+        version: stringField(line, "claude_code_version"),
+        commands: arrayField(line, "slash_commands"),
+        skills: arrayField(line, "skills"),
+        servers: arrayField(line, "mcp_servers"),
+      };
+    default:
+      return undefined;
+  }
+}
+
+/** A subagent's displayed calls are not calls of the parent, and never ask leave to run. */
+function childTools(line: JsonRecord): JsonRecord | undefined {
+  const parent = stringField(line, "parent_tool_use_id");
+  if (parent === undefined) {
+    return undefined;
+  }
+  const tools = arrayField(recordField(line, "message"), "content")
+    .filter(isJsonRecord)
+    .flatMap((block) => {
+      const name = stringField(block, "name");
+      const input = recordField(block, "input");
+      if (block.type !== "tool_use" || name === undefined || input === undefined) {
+        return [];
+      }
+      return [{ name, input }];
+    });
+  if (tools.length === 0) {
+    return undefined;
+  }
+  return { kind: "childTools", call: parent, tools };
+}
+
+/** Desktop also lists foreground calls and carried rows, neither of which implies a new background task. */
+function taskDisplay(line: JsonRecord): JsonRecord | undefined {
+  const task = stringField(line, "task_id");
+  const call = stringField(line, "tool_use_id");
+  const work = stringField(line, "task_type");
+  if (task === undefined || call === undefined || work === undefined) {
+    return undefined;
+  }
+  const row = { task, call, work, isBackgrounded: line.is_backgrounded === true };
+  const title = stringField(line, "description");
+  const summary = stringField(line, "summary");
+  switch (line.subtype) {
+    case "task_started":
+      return {
+        kind: "taskRow",
+        status: "started",
+        ...row,
+        title,
+        subagent: stringField(line, "subagent_type"),
+      };
+    case "task_progress":
+      return { kind: "taskProgress", ...row, title, summary };
+    case "task_notification":
+      return { kind: "taskRow", status: "ended", ...row, outcome: line.status, summary };
+    default:
+      return undefined;
+  }
+}
+
+/** The transcript owns the message id and final line uuid. No text or tool input comes from this metadata. */
+function messageOf(line: JsonRecord): JsonRecord | undefined {
+  if (
+    (line.parent_tool_use_id !== undefined && line.parent_tool_use_id !== null) ||
+    line.isSidechain === true
+  ) {
+    return childTools(line);
+  }
+  if (line.type === "stream_event") {
+    const event = recordField(line, "event");
+    const id = stringField(recordField(event, "message"), "id");
+    if (event?.type === "message_start" && id !== undefined) {
+      return { kind: "messageBoundary", status: "opened", id };
+    }
+    return undefined;
+  }
+  const message = recordField(line, "message");
+  const id = stringField(message, "id");
+  if (id === undefined || typeof line.uuid !== "string") {
+    return undefined;
+  }
+  return { kind: "messageBoundary", status: "closed", id, uuid: line.uuid, reason: message?.stop_reason };
+}
+
+function displayOf(line: JsonRecord): JsonRecord | undefined {
+  if (line.type === "user" && line.isReplay === true && typeof line.uuid === "string") {
+    // A steer may be shown before the session knows if it entered. This is no entry evidence.
+    const origin = recordField(line, "origin");
+    const content = stringField(recordField(line, "message"), "content");
+    if (line.isMeta === true && origin?.kind === "peer" && content !== undefined) {
+      // The peer socket, not this client, supplied the message. Its sender and text are part of the display.
+      return { kind: "inputShown", input: line.uuid, peer: { origin, content } };
+    }
+    return { kind: "inputShown", input: line.uuid };
+  }
+  if (line.type === "assistant" || line.type === "stream_event") {
+    return messageOf(line);
+  }
+  if (line.type !== "system") {
+    return undefined;
+  }
+  if (line.subtype === "background_tasks_changed") {
+    const rows = arrayField(line, "tasks")
+      .filter(isJsonRecord)
+      .map((row) => ({
+        task: stringField(row, "task_id"),
+        work: stringField(row, "task_type"),
+        title: stringField(row, "description"),
+      }));
+    return { kind: "taskList", rows };
+  }
+  return taskDisplay(line) ?? noticeOf(line);
+}
+
+export { displayOf };

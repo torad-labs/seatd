@@ -3,7 +3,6 @@ import { symlinkSync } from "node:fs";
 import { testsOn } from "../_platform-tests.ts";
 import { createRealProcessWorld } from "../_process-world.ts";
 import { processFactsContract } from "../process-facts.contract.ts";
-import type { ProcessFact, Read } from "../process-facts.port.ts";
 import { type ProcessStart, parseProcessStart } from "../process-start.ts";
 import { writeOwnSelf } from "./_own-proc.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
@@ -55,10 +54,7 @@ function startOf(text: string): ProcessStart {
 
 /** Pids the written /proc holds, each for one case. */
 const SLEEPER = 4242;
-const ZOMBIE = 4243;
-const LONG_LINE = 4244;
 const NOBODY = 4245;
-const HIGH_TERMINAL = 4246;
 const THREADED = 4247;
 /** A terminal device number proc(5) prints negative, and the unsigned number stat(2) gives for that device. */
 const PRINTED_NEGATIVE_TERMINAL = -2_147_450_880;
@@ -75,22 +71,14 @@ const WRITTEN_TICKS = 10;
 const WRITTEN_BOOT_SECOND = 1_795_278_000;
 const WRITTEN_START_TICKS = startOf("15399");
 
-/**
- * Reads one pid from a folder laid out as /proc, with its own `self` and these stat lines, or with no table at all
- * when `stats` is undefined, and removes the folder. Integration tests run concurrently, so each has its own.
- */
-async function readFrom(
-  stats: Readonly<Record<number, string>> | undefined,
-  pid: number,
-): Promise<Read<ProcessFact>> {
+/** Keep the same reader as records in one private process table change. */
+async function withProc(
+  body: (root: string, facts: ReturnType<typeof createLinuxProcessFacts>) => Promise<void>,
+): Promise<void> {
   const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
   try {
-    await Bun.write(`${root}/.keep`, "");
-    if (stats !== undefined) {
-      await writeOwnSelf(root, "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n");
-      await Promise.all(Object.entries(stats).map(([key, line]) => Bun.write(`${root}/${key}/stat`, line)));
-    }
-    return createLinuxProcessFacts({ procRoot: root }).fact(pid);
+    await writeOwnSelf(root, "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n");
+    await body(root, createLinuxProcessFacts({ procRoot: root }));
   } finally {
     await Bun.spawn(["rm", "-rf", root]).exited;
   }
@@ -103,81 +91,50 @@ const statLine = (
 ): string =>
   `${pid} (${options.command}) ${options.state} 1 ${pid} ${pid} ${options.terminal ?? 0} -1 4194560 0 0 0 0 7 3 0 0 20 0 1 0 ${WRITTEN_START} 0 0\n`;
 
-/** The threads `pid` has in a folder laid out as /proc whose task folder holds `tids`, and removes the folder. */
-async function threadsFrom(pid: number, tids: readonly string[]): Promise<Read<readonly string[]>> {
-  const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
-  try {
-    await writeOwnSelf(root, "");
-    await Promise.all(tids.map((tid) => Bun.write(`${root}/${pid}/task/${tid}/stat`, "")));
-    return createLinuxProcessFacts({ procRoot: root }).threads(pid);
-  } finally {
-    await Bun.spawn(["rm", "-rf", root]).exited;
-  }
-}
-
 describe("Linux's /proc reader", () => {
-  test("a command that holds spaces and a closing parenthesis is read whole, and the fields after it in place", async () => {
-    const read = await readFrom(
-      { [SLEEPER]: statLine(SLEEPER, { command: "we) ird (name", state: "S" }) },
-      SLEEPER,
-    );
-    expect<unknown>(read).toEqual({
-      kind: "known",
-      value: {
-        pid: SLEEPER,
-        start: WRITTEN_START,
-        parent: 1,
-        group: SLEEPER,
-        terminal: 0,
-        foregroundGroup: 0,
-        isSessionLeader: true,
-        run: "sleeping",
-        cpuTicks: WRITTEN_TICKS,
-        command: "we) ird (name",
-      },
-    });
-  });
+  test("a name with parentheses does not shift the fields, including a signed terminal device", () =>
+    withProc(async (root, facts) => {
+      const path = `${root}/${SLEEPER}/stat`;
+      const options = { command: "we) ird (name", state: "S" };
+      await Bun.write(path, statLine(SLEEPER, options));
+      expect<unknown>(facts.fact(SLEEPER)).toEqual({
+        kind: "known",
+        value: {
+          pid: SLEEPER,
+          start: WRITTEN_START,
+          parent: 1,
+          group: SLEEPER,
+          isSessionLeader: true,
+          terminal: 0,
+          foregroundGroup: 0,
+          run: "sleeping",
+          cpuTicks: WRITTEN_TICKS,
+          command: options.command,
+        },
+      });
+      await Bun.write(path, statLine(SLEEPER, { ...options, terminal: PRINTED_NEGATIVE_TERMINAL }));
+      expect(facts.fact(SLEEPER)).toMatchObject({ kind: "known", value: { terminal: UNSIGNED_TERMINAL } });
+    }));
 
-  test("a terminal proc(5) prints negative reads as the unsigned device number stat(2) gives", async () => {
-    const read = await readFrom(
-      {
-        [HIGH_TERMINAL]: statLine(HIGH_TERMINAL, {
-          command: "sh",
-          state: "S",
-          terminal: PRINTED_NEGATIVE_TERMINAL,
-        }),
-      },
-      HIGH_TERMINAL,
-    );
-    expect(read).toMatchObject({ kind: "known", value: { terminal: UNSIGNED_TERMINAL } });
-  });
+  test("threads are the task folder's entries, sorted, and a process with no folder has none", () =>
+    withProc(async (root, facts) => {
+      await Promise.all(WRITTEN_THREADS.map((tid) => Bun.write(`${root}/${THREADED}/task/${tid}/stat`, "")));
+      expect(facts.threads(THREADED)).toEqual({ kind: "known", value: ["4247", "4249", "4250"] });
+      expect(facts.threads(NOBODY).kind).toBe("absent");
+    }));
 
-  test("threads are the task folder's entries, sorted, and a process with no folder has none", async () => {
-    expect(await threadsFrom(THREADED, WRITTEN_THREADS)).toEqual({
-      kind: "known",
-      value: ["4247", "4249", "4250"],
-    });
-    expect((await threadsFrom(NOBODY, [])).kind).toBe("absent");
-  });
-
-  test("a zombie is absent, as a process that is gone", async () => {
-    const read = await readFrom({ [ZOMBIE]: statLine(ZOMBIE, { command: "done", state: "Z" }) }, ZOMBIE);
-    expect(read.kind).toBe("absent");
-  });
-
-  test("a stat line longer than the bounded read is unreadable, never a guess", async () => {
-    const read = await readFrom({ [LONG_LINE]: `${LONG_LINE} (${LONG_COMMAND}) S 1\n` }, LONG_LINE);
-    expect(read.kind).toBe("unreadable");
-  });
-
-  test("where no process table can be read, every pid is unreadable and none absent", async () => {
-    expect((await readFrom(undefined, 1)).kind).toBe("unreadable");
-    expect((await readFrom(undefined, NOBODY)).kind).toBe("unreadable");
-  });
-
-  test("a process missing from a readable table is absent", async () => {
-    expect((await readFrom({}, NOBODY)).kind).toBe("absent");
-  });
+  test("an oversized stat is unreadable, not absent like a zombie or a missing pid in a readable table", () =>
+    withProc(async (root, facts) => {
+      const path = `${root}/${SLEEPER}/stat`;
+      expect(facts.fact(SLEEPER).kind).toBe("absent");
+      await Bun.write(path, statLine(SLEEPER, { command: LONG_COMMAND, state: "S" }));
+      expect(facts.fact(SLEEPER).kind).toBe("unreadable");
+      await Bun.write(path, statLine(SLEEPER, { command: "done", state: "Z" }));
+      expect(facts.fact(SLEEPER).kind).toBe("absent");
+      const noTable = createLinuxProcessFacts({ procRoot: `${root}/self` });
+      expect(noTable.fact(1).kind).toBe("unreadable");
+      expect(noTable.fact(NOBODY).kind).toBe("unreadable");
+    }));
 });
 
 describe("a /proc of another pid namespace", () => {

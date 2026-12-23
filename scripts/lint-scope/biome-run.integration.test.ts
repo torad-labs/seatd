@@ -13,36 +13,23 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const REPO = Bun.fileURLToPath(new URL("../..", import.meta.url));
 
-/** What `noneLinted` makes of Biome's report on `paths` of a tree holding `files` and this repository's config. */
-async function verdictOn(
-  files: Readonly<Record<string, string>>,
-  paths: readonly string[],
-): Promise<string | undefined> {
-  const config = { "biome.jsonc": await Bun.file(`${REPO}biome.jsonc`).text() };
-  return await withTree({ ...files, ...config }, async (tree) => {
-    await linkNodeModules(tree);
-    const run = await runToEnd(toolCommand("biome", ...BIOME_FLAGS, "--", ...paths), { cwd: tree });
-    return noneLinted(`${run.stdout}\n${run.stderr}`);
-  });
+async function verdictOn(tree: string, paths: readonly string[]): Promise<string | undefined> {
+  const run = await runToEnd(toolCommand("biome", ...BIOME_FLAGS, "--", ...paths), { cwd: tree });
+  return noneLinted(`${run.stdout}\n${run.stderr}`);
 }
 
 describe("noneLinted, on what Biome read of the paths a change reaches", () => {
-  test("names the whole tree's reason when the change is Markdown alone, which Biome reads none of", async () => {
-    expect(await verdictOn({ "README.md": "# seatd\n" }, ["README.md"])).toBe(
-      "Biome lints none of the paths a change reaches",
-    );
-  });
-
-  test("names it when every changed source is in a folder biome.jsonc leaves out", async () => {
-    expect(await verdictOn({ "fixtures/a.ts": "export const a = 1;\n" }, ["fixtures/a.ts"])).toBe(
-      "Biome lints none of the paths a change reaches",
-    );
-  });
-
-  test("names none when Biome reads a source beside the Markdown", async () => {
-    const files = { "README.md": "# seatd\n", "scripts/a.ts": "export const a = 1;\n" };
-
-    expect(await verdictOn(files, ["README.md", "scripts/a.ts"])).toBeUndefined();
+  test("a change needs at least one lintable source beside Markdown and excluded fixtures", async () => {
+    const ignored = { "README.md": "# seatd\n", "fixtures/a.ts": "export const a = 1;\n" };
+    const files = { ...ignored, "scripts/a.ts": "export const a = 1;\n" };
+    const config = await Bun.file(`${REPO}biome.jsonc`).text();
+    await withTree({ ...files, "biome.jsonc": config }, async (tree) => {
+      await linkNodeModules(tree);
+      expect(await verdictOn(tree, Object.keys(ignored))).toBe(
+        "Biome lints none of the paths a change reaches",
+      );
+      expect(await verdictOn(tree, Object.keys(files))).toBeUndefined();
+    });
   });
 
   test("names the whole tree's reason when the report holds no count, so what Biome read is unknown", () => {

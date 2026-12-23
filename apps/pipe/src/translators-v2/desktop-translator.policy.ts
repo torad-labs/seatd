@@ -1,5 +1,9 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { canUseToolRequest } from "../acp/acp-control-frames.policy.ts";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
+import type { CanUseToolMcpMetadata } from "../acp/acp-mcp-cards.policy.ts";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
 
 const CLEAR_COMMAND_PATTERN = /^\/(?<name>[\w:-]+)(?=\s|$)/u;
@@ -11,6 +15,14 @@ interface DesktopClearRequest {
   readonly line: string;
   readonly oldSessionId: string;
   readonly fromGeneration: number;
+}
+
+/** A connection may name a call differently from the session. Only the scoped call is ever an action target. */
+function displayedCallOf({ call, nativeCall }: Fields & { readonly call: string }): string {
+  if (isName(nativeCall)) {
+    return nativeCall;
+  }
+  return call;
 }
 
 function desktopTextOf(content: unknown): string {
@@ -100,6 +112,24 @@ function noticeFrame(sessionId: string, content: string, options: { readonly uui
   );
 }
 
+function serverPolicyOf({ server, isAskOnly, cause }: Fields): CanUseToolMcpMetadata {
+  if (!(isObject(server) && isName(server.name))) {
+    return {};
+  }
+  const { name, source } = server;
+  if (source === "dynamic" || source === "user") {
+    return { mcpServer: { name, source } };
+  }
+  if (source !== "sdk") {
+    return {};
+  }
+  return {
+    mcpServer: { name, source },
+    ...(typeof isAskOnly === "boolean" && { isServerPolicyAskOnly: isAskOnly }),
+    ...(cause === "other" && { askOnlyFalseCause: cause }),
+  };
+}
+
 function canUseToolFrame(options: {
   readonly requestId: string;
   readonly toolUseId: string;
@@ -107,6 +137,7 @@ function canUseToolFrame(options: {
   readonly tool?: string | undefined;
   readonly title?: string | undefined;
   readonly input: Fields;
+  readonly policy?: unknown;
 }): string {
   let toolName = "ToolPermission";
   if (options.kind === "question") {
@@ -114,6 +145,17 @@ function canUseToolFrame(options: {
   }
   if (options.tool !== undefined) {
     toolName = options.tool;
+  }
+  const { policy, input, title, requestId, toolUseId } = options;
+  if (isObject(policy) && isJsonRecord(input) && title !== undefined) {
+    return framedWire(
+      canUseToolRequest(requestId, {
+        toolUseId,
+        card: { name: toolName, title, input, trackedTask: undefined },
+        ...serverPolicyOf(policy),
+        isRuleAsk: policy.isRuleAsk === true,
+      }),
+    );
   }
   return framedWire(
     wireObject([
@@ -148,6 +190,7 @@ export {
   cancelCardFrame,
   canUseToolFrame,
   desktopTextOf,
+  displayedCallOf,
   noticeFrame,
   parseDesktopClear,
   sessionStateFrame,

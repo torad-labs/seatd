@@ -51,40 +51,30 @@ function hostFacts(): ProcessFacts {
   return ofThisPlatform({ linux: createLinuxProcessFacts, darwin: createDarwinProcessFacts })();
 }
 
-/**
- * Asks the registry, over Claude Code's shipped registry layout and a home of the test's own, whether the conversation is held when
- * a live child's record names it with `procStart` (from the child's pid), and ends the child and the home.
- */
-async function heldWith(procStartOf: (pid: number) => Promise<string>): Promise<number | undefined> {
+test("a registry record holds a session only for the matching life of its pid", async () => {
   const home = `/tmp/seatd-live-registry-${crypto.randomUUID()}`;
   const child = Bun.spawn(["sleep", "600"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   try {
-    const record = { pid: child.pid, sessionId: SESSION, procStart: await procStartOf(child.pid) };
-    await Bun.write(`${home}/.claude/sessions/${child.pid}.json`, JSON.stringify(record));
+    const path = `${home}/.claude/sessions/${child.pid}.json`;
     const registry = createLiveSessionRegistry({
       homeDir: home,
       registryOf: (): SessionRegistryLayout => CLAUDE_REGISTRY,
       facts: hostFacts(),
     });
-    return registry.holderOf("claude", SESSION)?.pid;
-  } finally {
+    const record = { pid: child.pid, sessionId: SESSION };
+    await Bun.write(path, JSON.stringify({ ...record, procStart: ofThisPlatform(ANOTHER_START) }));
+    expect(registry.holderOf("claude", SESSION)).toBeUndefined();
+    const recorded = ofThisPlatform({ linux: linuxRecordedStart, darwin: darwinRecordedStart });
+    await Bun.write(path, JSON.stringify({ ...record, procStart: await recorded(child.pid) }));
+    expect(registry.holderOf("claude", SESSION)?.pid).toBe(child.pid);
     child.kill("SIGKILL");
     await child.exited;
+    expect(registry.holderOf("claude", SESSION)).toBeUndefined();
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await child.exited;
+    }
     await Bun.spawn(["rm", "-rf", "--", home]).exited;
   }
-}
-
-test("a live Claude Code's record, its start written as Claude Code writes it here, holds its conversation", async () => {
-  const recorded = ofThisPlatform({ linux: linuxRecordedStart, darwin: darwinRecordedStart });
-  let started = 0;
-  const held = await heldWith(async (pid: number) => {
-    started = pid;
-    return await recorded(pid);
-  });
-  expect(held).toBe(started);
-});
-
-test("a record whose pid now names another life of that pid holds nothing", async () => {
-  const another = ofThisPlatform(ANOTHER_START);
-  expect(await heldWith(() => Promise.resolve(another))).toBeUndefined();
 });

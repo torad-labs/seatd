@@ -8,7 +8,6 @@ import { TURN_INBOX_MIGRATION_SQL } from "./turn-inbox.sqlite.ts";
 /** Migration 21 is the turn inbox's (35-durable-turn-inbox.md section 3.1), so a store from before it is at 20. */
 const BEFORE_TURN_INBOX = 20;
 const TURN_INBOX_VERSION: number = BEFORE_TURN_INBOX + 1;
-/** Each test owns a file of its own under this folder. */
 /** The outbox rows the schema-20 store holds, and the row id of the one episode it holds, its seat's. */
 const OUTBOX_ROWS = 3;
 const SEAT_EPISODE: number = 1;

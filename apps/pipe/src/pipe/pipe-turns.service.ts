@@ -241,8 +241,8 @@ async function putIn(
   // news is not heard then, so the old clock reads the program's seats, and the next ask reads them once more.
   asking.childSeats?.hearsNews(false);
   const isCurrent = (): boolean => next.isPinned !== true || childId === asking.program.childId();
-  const insertion = await (deps.putManagedLine?.({ id: next.id, line: next.line, isCurrent }) ??
-    asking.relay.insert(next.line, isCurrent));
+  const offer = { ...next, isCurrent, insert: asking.relay.insertDaemon };
+  const insertion = await (deps.putManagedLine?.(offer) ?? asking.relay.insert(next.line, isCurrent));
   return afterInsertion(deps, asking, { id: next.id, insertion });
 }
 

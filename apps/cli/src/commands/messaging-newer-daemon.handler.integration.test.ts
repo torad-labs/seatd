@@ -33,57 +33,50 @@ const ROW_IN_A_NEW_STATE: JsonValue = {
   result: { ...ACTUATED_RESULT, state: "cancelled", lastCheck: "looked fine", cancelledBy: "host" },
 };
 
-describe("a message the daemon accepts in a state this build does not know", () => {
-  test("is printed as unknown and exits 0, as an accepted message in the state a fresh one has does", async () => {
-    const run = await withDaemon({ reaction: "answer", acceptedAnswer: ACCEPTED_IN_A_NEW_STATE }, (daemon) =>
-      runSend({ daemon, isJson: false, text: { kind: "words", text: "hello builder" }, isWait: false }),
-    );
+test("a newer daemon's receipt and status preserve the same id and report unknown values in both views", async () => {
+  await withDaemon(
+    {
+      reaction: "answer",
+      acceptedAnswer: ACCEPTED_IN_A_NEW_STATE,
+      statusAnswer: ROW_IN_A_NEW_STATE,
+    },
+    async (daemon) => {
+      const message = { daemon, isWait: false, text: { kind: "words", text: "hello builder" } } as const;
+      const queued = await runSend({ ...message, isJson: false });
+      expect(queued).toEqual({
+        code: OK_EXIT,
+        err: [],
+        out: [
+          "✓ accepted a message for builder-a; not delivered yet",
+          `  message  ${MESSAGE_ID}`,
+          "  state    unknown",
+          `  verdict  seatd delivery-status ${MESSAGE_ID}`,
+        ],
+      });
+      const receipt = await runSend({ ...message, isJson: true });
+      expect(receipt.code).toBe(queued.code);
+      expect(receipt.out.map((line) => JSON.parse(line))).toEqual([
+        { ok: true, command: "sendMessage", result: { messageId: MESSAGE_ID, state: "unknown" } },
+      ]);
 
-    expect(run.code).toBe(OK_EXIT);
-    expect(run.out).toContain(`  message  ${MESSAGE_ID}`);
-    expect(run.out).toContain("  state    unknown");
-    expect(run.err).toEqual([]);
-  });
-
-  test("is unknown under --json too, and the one line is an ok result", async () => {
-    const run = await withDaemon({ reaction: "answer", acceptedAnswer: ACCEPTED_IN_A_NEW_STATE }, (daemon) =>
-      runSend({ daemon, isJson: true, text: { kind: "words", text: "hello builder" }, isWait: false }),
-    );
-
-    expect(run.code).toBe(OK_EXIT);
-    expect(run.out.map((line) => JSON.parse(line))).toEqual([
-      { ok: true, command: "sendMessage", result: { messageId: MESSAGE_ID, state: "unknown" } },
-    ]);
-  });
-});
-
-describe("deliveryStatus on a row in a state this build does not know", () => {
-  test("prints the state and the last check as unknown, the rest of the row as it is, and exits 0 as it does for every row", async () => {
-    const run = await withDaemon({ reaction: "answer", statusAnswer: ROW_IN_A_NEW_STATE }, (daemon) =>
-      runDeliveryStatus(daemon, false),
-    );
-
-    expect(run.code).toBe(OK_EXIT);
-    expect(run.out.some((line) => line.startsWith("  ▶ unknown "))).toBe(true);
-    expect(run.out).toContain("  last check  unknown");
-    expect(run.out).toContain("  attempts    1");
-    expect(run.err).toEqual([]);
-  });
-
-  test("is unknown under --json, and the field it does not read is left aside", async () => {
-    const run = await withDaemon({ reaction: "answer", statusAnswer: ROW_IN_A_NEW_STATE }, (daemon) =>
-      runDeliveryStatus(daemon, true),
-    );
-
-    expect(run.code).toBe(OK_EXIT);
-    const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
-    expect(reply).toMatchObject({
-      ok: true,
-      command: "deliveryStatus",
-      result: { messageId: MESSAGE_ID, state: "unknown", lastCheck: "unknown", attempts: 1 },
-    });
-    expect(JSON.stringify(reply)).not.toContain("cancelledBy");
-  });
+      const status = await runDeliveryStatus(daemon, true);
+      expect(status.code).toBe(OK_EXIT);
+      expect(status.out.map((line) => JSON.parse(line))).toEqual([
+        {
+          ok: true,
+          command: "deliveryStatus",
+          result: { ...ACTUATED_RESULT, state: "unknown", lastCheck: "unknown" },
+        },
+      ]);
+      const human = await runDeliveryStatus(daemon, false);
+      expect(human.code).toBe(status.code);
+      expect(human.err).toEqual([]);
+      expect(human.out[0]).toBe(`message ${MESSAGE_ID}`);
+      expect(human.out.some((line) => line.startsWith("  ▶ unknown "))).toBe(true);
+      expect(human.out).toContain("  last check  unknown");
+      expect(human.out).toContain("  attempts    1");
+    },
+  );
 });
 
 describe("sendMessage --wait on a state this build does not know", () => {
@@ -110,30 +103,35 @@ describe("sendMessage --wait on a state this build does not know", () => {
   );
 });
 
-describe("a refusal whose code this build does not know", () => {
-  test("exits 4 as any refusal that is not a missing seat does, names the code as unknown, and keeps the reason and the accepted message", async () => {
-    const refused: JsonValue = { ok: false, error: "RATE_LIMITED", reason: "slow down", retryAfterMs: 500 };
-    const run = await runSendWait({ reaction: "answer", statusAnswer: refused }, true);
-
-    expect(run.code).toBe(REFUSED_EXIT);
-    const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
+test("an unknown refusal preserves the reason and, only after acceptance, the receipt", async () => {
+  const statusAnswer: JsonValue = {
+    ok: false,
+    error: "RATE_LIMITED",
+    reason: "slow down",
+    retryAfterMs: 500,
+  };
+  await withDaemon({ reaction: "answer", statusAnswer }, async (daemon) => {
+    const direct = await runDeliveryStatus(daemon, false);
+    expect(direct).toEqual({
+      code: REFUSED_EXIT,
+      out: [],
+      err: ["✗ seatd deliveryStatus: unknown: slow down", "  unknown · exit 4"],
+    });
+    const waited = await runSend({
+      daemon,
+      isJson: true,
+      text: { kind: "words", text: "hello builder" },
+      isWait: true,
+    });
+    expect(waited.code).toBe(direct.code);
+    expect(waited.out).toHaveLength(1);
+    const reply: JsonObject = JSON.parse(waited.out[0] ?? "null");
     expect(reply).toMatchObject({
       ok: false,
-      command: "sendMessage",
       error: "unknown",
       result: { messageId: MESSAGE_ID, state: "queued" },
     });
     expect(reasonOf(reply)).toStartWith("slow down");
-  });
-
-  test("is told to a person on stderr in the words of any refusal, with the code as unknown", async () => {
-    const refused: JsonValue = { ok: false, error: "RATE_LIMITED", reason: "slow down" };
-    const run = await withDaemon({ reaction: "answer", statusAnswer: refused }, (daemon) =>
-      runDeliveryStatus(daemon, false),
-    );
-
-    expect(run.code).toBe(REFUSED_EXIT);
-    expect(run.out).toEqual([]);
-    expect(run.err).toEqual(["✗ seatd deliveryStatus: unknown: slow down", "  unknown · exit 4"]);
+    expect(reasonOf(reply)).toContain(`seatd deliveryStatus ${MESSAGE_ID}`);
   });
 });

@@ -6,7 +6,6 @@ import { paintViewport } from "../../../feature-daemon/src/features/screen/viewp
 import { inSession } from "./_attach-fixture.ts";
 import { createFakeTerminal, until } from "./_fake-terminal.ts";
 import type { StandInDaemon } from "./_stand-in-daemon.ts";
-import { ALTERNATE_SCROLL_OFF } from "./seat-mouse-modes.policy.ts";
 import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
 
 /**
@@ -110,37 +109,8 @@ test(
   }),
 );
 
-/** The two ways a seat's output travels, and what a `--raw` attach writes to the terminal ahead of it. */
-const TRANSPORTS = [
-  { name: "viewport", isViewport: true, mouseOn: "" },
-  { name: "raw", isViewport: false, mouseOn: ALTERNATE_SCROLL_OFF },
-] as const;
-
 /** A clipboard write between text and a colour change: only the clipboard write is hostile. */
 const HOSTILE = `before${ESC}]52;c;c2VjcmV0\u0007${ESC}[1;31mred${ESC}[0mafter`;
-
-describe("--safe on each transport", () => {
-  for (const transport of TRANSPORTS) {
-    test(
-      `drops a clipboard write on the ${transport.name} transport and says so once`,
-      inSession(async (attach) => {
-        const { daemon, tty, ending, reports } = await attach({
-          isViewport: transport.isViewport,
-          isSafeRender: true,
-        });
-        daemon.output(HOSTILE);
-        daemon.output(`${ESC}]52;c;again\u0007`);
-        daemon.exit();
-        expect(await ending).toEqual({ cause: "seat-exited" });
-        expect(tty.written.join("")).toBe(
-          `${transport.mouseOn}before${ESC}[1;31mred${ESC}[0mafter${TERMINAL_RESTORE}`,
-        );
-        expect(reports.filter((line) => line.includes("blocked terminal OSC"))).toHaveLength(1);
-        expect(reports.join("\n")).not.toContain("c2VjcmV0");
-      }),
-    );
-  }
-});
 
 describe("--safe and what it leaves alone", () => {
   test(
@@ -161,21 +131,10 @@ describe("--safe and what it leaves alone", () => {
       const { daemon, tty, ending } = await attach({ isSafeRender: true });
       daemon.output(`${ESC}]52;c;`);
       daemon.diverged();
-      daemon.output("repainted");
+      daemon.output(`${ESC}]0;title\u0007repainted`);
       daemon.exit();
       expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(tty.written.join("")).toBe(`repainted${TERMINAL_RESTORE}`);
-    }),
-  );
-
-  test(
-    "the terminal restore is the client's own, so the sanitizer never drops a byte of it",
-    inSession(async (attach) => {
-      const { daemon, tty, ending, reports } = await attach({ isSafeRender: true });
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(tty.written).toEqual([TERMINAL_RESTORE]);
-      expect(reports).toEqual([]);
+      expect(tty.written.join("")).toBe(`${ESC}]0;title\u0007repainted${TERMINAL_RESTORE}`);
     }),
   );
 });

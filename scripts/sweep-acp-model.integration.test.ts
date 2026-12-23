@@ -6,14 +6,23 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const script = "scripts/sweep-acp-model.ts";
-const sizing = "scripts/host-sizing.ts";
 const root = Bun.fileURLToPath(new URL("..", import.meta.url));
+
+async function sweepFiles(): Promise<Record<string, string>> {
+  const files = [script, "scripts/host-sizing.ts", "scripts/environment.ts", "scripts/skipped-tests.ts"];
+  return Object.fromEntries(
+    await Promise.all(files.map(async (path) => [path, await Bun.file(root + path).text()])),
+  );
+}
+
 const env: Environment = {
   ...RUNNING_BUN_ENV,
   ...Object.fromEntries([
     ["ACP_SWEEP_SEEDS", "9"],
     ["ACP_SWEEP_RUNS", "1"],
     ["ACP_MODEL_PATH", "not-a-replay"],
+    // Bun suppresses passing names under an agent; the verdict must not depend on console verbosity.
+    ["CLAUDECODE", "1"],
   ]),
 };
 const NINE_SEEDS = 9;
@@ -29,13 +38,13 @@ test("a sweep covers distinct seeds beyond one batch and ignores an inherited re
   expect(run.stdout).toContain("9 of 9 seeds held");
 });
 
-test("a green Bun exit with no matching property is not a successful sweep", async () => {
+test("a green Bun exit with only a skipped matching property is not a successful sweep", async () => {
   const files = {
-    [script]: await Bun.file(root + script).text(),
-    [sizing]: await Bun.file(root + sizing).text(),
+    ...(await sweepFiles()),
     ".env.test": "ACP_MODEL_PATH=0:0\n",
     "apps/pipe/src/acp/acp-session-model.service.test.ts": [
       'import { expect, test } from "bun:test";',
+      'test.skip("every invariant holds (ACP_MODEL_SEED=" + Bun.env.ACP_MODEL_SEED + ", 1 orderings)", () => {});',
       'test("every invariant holds elsewhere", () => {',
       "  expect(Bun.env.ACP_MODEL_PATH).toBeUndefined();",
       "});",
@@ -53,8 +62,7 @@ test("the first failing seed stops remaining and in-flight sibling seeds instead
   const startedDir = "sibling.started";
   const failedDir = "first.failed";
   const files = {
-    [script]: await Bun.file(root + script).text(),
-    [sizing]: await Bun.file(root + sizing).text(),
+    ...(await sweepFiles()),
     "apps/pipe/src/acp/acp-session-model.service.test.ts": [
       'import { test } from "bun:test";',
       'const seed = Bun.env.ACP_MODEL_SEED ?? "0";',

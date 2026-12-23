@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import {
   CARRIED_TEST_MS,
   endsOf,
@@ -8,12 +9,21 @@ import {
   saidOf,
   TASK,
 } from "./_acp-carried-rows-scene.ts";
+import { inCarriedWorld, SERVE } from "./_acp-carried-scene.ts";
+import { createFakeAgy, createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
+import { repliesTo, stopLine } from "./_acp-stop-connection-scene.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
+import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
+import { runAcpSession } from "./acp-session.service.ts";
+import type { CarriedLaunches } from "./acp-session-deps.types.ts";
+import { STOP_SETTLE_MS } from "./acp-session-stop.policy.ts";
 
 /*
  * What Desktop is told of commands that outlived their connection while no `agy` is open: after the connection was
@@ -110,6 +120,92 @@ test(
         expect(listed).toContain(fillerRow(MANY_ROWS - 1));
       } finally {
         endEach(started);
+      }
+    });
+  },
+  CARRIED_TEST_MS,
+);
+
+/** Delay only delivery of the real watch's result, so the retry sees the group's exit first. */
+function heldWatch(carried: CarriedLaunches, release: Promise<void>): CarriedLaunches {
+  return {
+    ...carried,
+    stop: async (id: string): ReturnType<CarriedLaunches["stop"]> => {
+      const result = await carried.stop(id);
+      if (result?.outcome === "pending" || result?.outcome === "uncertain") {
+        return { ...result, ended: release.then(() => result.ended) };
+      }
+      return result;
+    },
+  };
+}
+
+test.each([
+  {
+    first: "pending",
+    command: `trap '' TERM; ${SERVE}`,
+    answer: expect.stringContaining("was sent SIGTERM"),
+    end: expect.objectContaining({ subtype: "task_notification", status: "stopped" }),
+  },
+  {
+    first: "uncertain",
+    command: SERVE,
+    answer: UNCERTAIN,
+    end: expect.objectContaining({ subtype: "task_progress", summary: GONE }),
+  },
+])(
+  "a retry finds a carried command gone before its $first Stop's watch: only a known signal earns one stopped notification",
+  async ({ first, command, answer, end }) => {
+    await inCarriedWorld(async (world) => {
+      const translator = world.translator();
+      const witness = translator.connect();
+      const rowId = `acp-task-${crypto.randomUUID()}`;
+      const shell = await world.serve(witness, { rowId, callId: "call-a", command });
+      if (first === "uncertain") {
+        await intentLeftIn(witness.dir);
+      }
+      // Keeping another row in the folder lets the watch finish even after the retry retires this one.
+      const other = `acp-task-${crypto.randomUUID()}`;
+      await world.serve(witness, { rowId: other, callId: "call-b" });
+      witness.close();
+
+      const release = Promise.withResolvers<void>();
+      const carriedLaunches = heldWatch(translator.witnesses.carried, release.promise);
+      const turnTimer = manualPipeTimer();
+      const agy = createFakeAgy(() => ({ kind: "result", result: {} }));
+      const { deps, emitted } = createSessionHarness({ argv: [], agy });
+      const input = createLineStream();
+      const running = runAcpSession({ ...deps, carriedLaunches, turnTimer }, input.iterable);
+      const stop = async (): Promise<unknown> => {
+        const index = repliesTo(emitted, "same-stop").length;
+        input.push(stopLine("same-stop", rowId));
+        await waitUntil(() => repliesTo(emitted, "same-stop").length > index, "the Stop's own reply");
+        return recordField(repliesTo(emitted, "same-stop")[index], "response");
+      };
+      const endings = (): readonly JsonRecord[] => emitted.filter((line) => line.task_id === rowId);
+      try {
+        expect(await stop()).toMatchObject({ subtype: "error", error: answer });
+        expect(endings()).toEqual([]);
+        shell.kill("SIGKILL");
+        await shell.exited;
+        await untilGroupGone(process, shell.pid);
+        expect(await stop()).toMatchObject({
+          subtype: "error",
+          error: "stop_task: the command is no longer running",
+        });
+        expect(endings()).toEqual([end]);
+        expect(listedRowsOf(emitted)).toEqual([other]);
+
+        release.resolve();
+        await waitUntil(() => turnTimer.pending() > 0, "the first Stop's late settlement");
+        turnTimer.advance(STOP_SETTLE_MS);
+        await Bun.sleep(0);
+        expect(endings()).toEqual([end]);
+        expect(listedRowsOf(emitted)).toEqual([other]);
+      } finally {
+        release.resolve();
+        input.end();
+        await running;
       }
     });
   },

@@ -58,30 +58,6 @@ function pushPeer(world: SteerWorld, uuid: string, content: string): void {
   });
 }
 
-test("a peer message whose request failed is given again at agy's next reply, without waiting for the background work to end", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const steered = Promise.withResolvers<AcpAnswer>();
-  const again = Promise.withResolvers<AcpAnswer>();
-  const asked = [steered, again] as const;
-  const agy = createSteerableAgy(firstPrompt, (index) => asked[index - SECOND]?.promise ?? END);
-  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-  pushPeer(world, "t-1", "First peer");
-  await waitUntil(() => promptCalls(agy).length === SECOND);
-  steered.resolve(UNEXPLAINED_ERROR);
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  backgroundTheSuite(world);
-  try {
-    await waitUntil(() => promptCalls(agy).length === THIRD, "the message given again at the reply");
-  } finally {
-    again.resolve(END);
-    firstPrompt.resolve(END);
-    world.stdin.end();
-    await world.running;
-  }
-
-  expect(JSON.stringify(promptCalls(agy)[THIRD - 1]?.prompt)).toContain("First peer");
-});
-
 test("a peer message given again after its request failed is waited on once: the turn ends at agy's reply once agy read it", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const steered = Promise.withResolvers<AcpAnswer>();
@@ -111,6 +87,7 @@ test("a peer message given again after its request failed is waited on once: the
     await world.running;
   }
 
+  expect(JSON.stringify(promptCalls(agy)[THIRD - 1]?.prompt)).toContain("First peer");
   expect(resultsBeforeItsRead).toBe(0);
   expect(resultsAfterItsRead).toBe(1);
 });
@@ -231,7 +208,7 @@ test("a read that names no message counts for one whose request failed unexplain
   expect(resultsAfterItsRead).toBe(1);
 });
 
-test("a read of an earlier turn's message, written late, is not counted as the running turn's: the turn does not end at agy's reply before agy read its own message", async () => {
+test("a prior turn’s late read cannot end a chat answer’s turn; its own askQuestionInChat A1 can", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const second = Promise.withResolvers<AcpAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => second.promise);
@@ -243,15 +220,21 @@ test("a read of an earlier turn's message, written late, is not counted as the r
   });
   firstPrompt.resolve(END);
   await waitUntil(() => results(world) === 1, "the first turn's end");
-  world.stdin.push({ type: "user", uuid: "t-2", message: { role: "user", content: "Second typed" } });
+  world.stdin.push({ type: "user", uuid: "t-chat", message: { role: "user", content: "AC Comp first" } });
   await waitUntil(() => promptCalls(agy).length === SECOND);
   // The first turn's read reaches the transcript only now.
   agyReads(world, 1);
   world.wakeup.emit(reply("Looking."));
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const resultsBeforeItsRead = results(world);
-  agyReads(world, SECOND);
-  world.wakeup.emit(reply("Done."));
+  world.wakeup.emit({
+    kind: "tool_result",
+    status: "DONE",
+    content: "User responded to your questions:\nQ1: Approach?\nA1: AC Comp first",
+    backgroundTaskId: undefined,
+    backgroundDescription: undefined,
+  });
+  world.wakeup.emit(reply("Launching direction board."));
   let resultsAfterItsRead = 0;
   try {
     await waitUntil(() => results(world) === SECOND, "the second turn's end at agy's reply");
@@ -264,38 +247,4 @@ test("a read of an earlier turn's message, written late, is not counted as the r
 
   expect(resultsBeforeItsRead).toBe(1);
   expect(resultsAfterItsRead).toBe(SECOND);
-});
-
-test("an askQuestionInChat GENERIC tool_result carrying A1 marks the turn's prompt read so a backgrounded turn ends at its reply", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const second = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => second.promise);
-  const world = await startTurn(agy, {
-    firstPrompt,
-    canSteerTurns: true,
-    canSeeReads: false,
-    replySettleMs: REPLY_SETTLE_MS,
-  });
-  agyReads(world, 1);
-  firstPrompt.resolve(END);
-  await waitUntil(() => results(world) === 1, "the first turn's end");
-  world.stdin.push({ type: "user", uuid: "t-chat", message: { role: "user", content: "AC Comp first" } });
-  await waitUntil(() => promptCalls(agy).length === SECOND);
-  world.wakeup.emit({
-    kind: "tool_result",
-    status: "DONE",
-    content: "User responded to your questions:\nQ1: Approach?\nA1: AC Comp first",
-    backgroundTaskId: undefined,
-    backgroundDescription: undefined,
-  });
-  world.wakeup.emit(reply("Launching direction board."));
-  try {
-    await waitUntil(() => results(world) === SECOND, "chat-fallback answer ended turn at reply");
-  } finally {
-    second.resolve(END);
-    world.stdin.end();
-    await world.running;
-  }
-
-  expect(results(world)).toBe(SECOND);
 });

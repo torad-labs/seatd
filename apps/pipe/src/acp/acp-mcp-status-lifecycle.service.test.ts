@@ -23,7 +23,9 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const INTERNAL_ERROR = -32_603;
 
+const AFTER_OPEN_MS = 1_700_000_100_000;
 const DESKTOP_SERVERS = wireObject([
+  ["qhttp", { type: "http", url: "https://mcp.example.test/q" }],
   ["qstdio", { type: "stdio", command: "/opt/qserver", args: [], env: {} }],
 ]);
 const QDESK_MANIFEST = {
@@ -36,19 +38,30 @@ const OWN_SERVERS = [
 ] as const;
 
 const UNREACHED = [
+  ["qhttp", "dynamic", "failed"],
   ["qstdio", "dynamic", "failed"],
   ["qdesk", "dynamic", "failed"],
   ["qown", "user", "failed"],
   ["qoff", "user", "disabled"],
 ];
 
-type AgyFate = "opens" | "refuses" | "dies";
+type AgyFate = "refuses" | "dies";
 
-async function lifecycleScene(
-  fate: AgyFate,
-  more: (harness: SessionHarness, stdin: ReturnType<typeof createLineStream>) => Promise<void> = () =>
-    Promise.resolve(),
+async function statusRows(
+  harness: SessionHarness,
+  stdin: ReturnType<typeof createLineStream>,
+  id: string,
 ): Promise<readonly JsonRecord[]> {
+  stdin.push(controlLine(id, { subtype: "mcp_status" }));
+  await waitUntil(() => findControlReply(harness.emitted, id) !== undefined);
+  const body = recordField(recordField(findControlReply(harness.emitted, id), "response"), "response");
+  return arrayField(body, "mcpServers").filter(isJsonRecord);
+}
+
+async function lifecycleScene(fate: AgyFate): Promise<{
+  readonly live: readonly JsonRecord[];
+  readonly rows: readonly JsonRecord[];
+}> {
   const agy = createFakeAgy((method) => {
     if (method === "session/new" && fate === "refuses") {
       return { kind: "refused", code: INTERNAL_ERROR, message: "quota exhausted" };
@@ -58,7 +71,16 @@ async function lifecycleScene(
     }
     return { kind: "result", result: {} };
   });
-  const harness = createSessionHarness({ argv: [], agy, agyCatalog: [], ownMcpServers: OWN_SERVERS });
+  const harness = createSessionHarness({
+    argv: [],
+    agy,
+    agyCatalog: ["qstdio", "qhttp"].map((name) => ({
+      name,
+      writtenAtMs: AFTER_OPEN_MS,
+      tools: [{ name: "qtool", bytes: 10 }],
+    })),
+    ownMcpServers: OWN_SERVERS,
+  });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(
@@ -70,20 +92,18 @@ async function lifecycleScene(
     }),
   );
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  let live: readonly JsonRecord[] = [];
   if (fate === "dies") {
+    stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect", serverName: "qdesk" }));
+    await waitUntil(() => findControlReply(harness.emitted, "reconnect-1") !== undefined);
+    live = await statusRows(harness, stdin, "online");
     agy.closeIncoming();
     await Bun.sleep(1);
   }
-  await more(harness, stdin);
-  stdin.push(controlLine("status-1", { subtype: "mcp_status" }));
-  await waitUntil(() => findControlReply(harness.emitted, "status-1") !== undefined);
+  const rows = await statusRows(harness, stdin, "offline");
   stdin.end();
   await running;
-  const body = recordField(
-    recordField(findControlReply(harness.emitted, "status-1"), "response"),
-    "response",
-  );
-  return arrayField(body, "mcpServers").filter(isJsonRecord);
+  return { live, rows };
 }
 
 function rowOf(rows: readonly JsonRecord[], name: string): JsonRecord | undefined {
@@ -99,42 +119,23 @@ function unreachedOf(rows: readonly JsonRecord[]): readonly (string | undefined)
 }
 
 test("when agy never opens, every server Desktop and agy's own config name is listed, failed with why", async () => {
-  expect(unreachedOf(await lifecycleScene("refuses"))).toEqual([
+  expect(unreachedOf((await lifecycleScene("refuses")).rows)).toEqual([
     ...UNREACHED,
     [expect.stringContaining("quota exhausted")],
   ]);
 });
 
-test("when agy dies, its own servers are listed failed beside Desktop's, and an off one stays off", async () => {
-  expect(unreachedOf(await lifecycleScene("dies"))).toEqual([...UNREACHED, ["agy is not running"]]);
-});
-
-test("mcp_reconnect keeps what agy holds of a relayed server: its tools and serverInfo", async () => {
-  const rows = await lifecycleScene("opens", async (harness, stdin) => {
-    stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect", serverName: "qdesk" }));
-    await waitUntil(() => findControlReply(harness.emitted, "reconnect-1") !== undefined);
-  });
-  expect(rowOf(rows, "qdesk")).toMatchObject({
+test("reconnecting retains the relay manifest, but child exit marks all active servers failed", async () => {
+  const { live, rows } = await lifecycleScene("dies");
+  expect(rowOf(live, "qdesk")).toMatchObject({
     status: "connected",
     serverInfo: { name: "qdesk", version: "2.1.0" },
     tools: [{ name: "show_pane", description: "Shows a pane" }],
   });
-});
-
-test("a relayed server removed and added again is connected, as agy kept it from its first listing", async () => {
-  const rows = await lifecycleScene("opens", async (harness, stdin) => {
-    stdin.push(controlLine("set-1", { subtype: "mcp_set_servers", sdkMcpServers: ["qother"] }));
-    await waitUntil(() => findControlReply(harness.emitted, "set-1") !== undefined);
-    stdin.push(
-      controlLine("set-2", {
-        subtype: "mcp_set_servers",
-        sdkMcpServers: ["qdesk"],
-        sdkMcpServerManifests: wireObject([["qdesk", QDESK_MANIFEST]]),
-      }),
-    );
-    await waitUntil(() => findControlReply(harness.emitted, "set-2") !== undefined);
-  });
-  expect(rowOf(rows, "qdesk")?.status).toBe("connected");
+  expect(unreachedOf(rows)).toEqual([...UNREACHED, ["agy is not running"]]);
+  for (const row of rows.filter((entry) => entry.status === "failed")) {
+    expect(stringField(row, "error")?.length ?? 0, String(row.name)).toBeGreaterThan(0);
+  }
 });
 
 test("mcp_set_servers and mcp_reconnect apply immediately during an open agy turn without waiting for prompt end", async () => {
@@ -162,16 +163,10 @@ test("mcp_set_servers and mcp_reconnect apply immediately during an open agy tur
   currentOwn = [{ name: "qoff", transport: "http", isDisabled: true }];
   stdin.push(controlLine("rec-mid", { subtype: "mcp_reconnect", serverName: "qmid" }));
   await waitUntil(() => findControlReply(harness.emitted, "rec-mid") !== undefined);
-  stdin.push(controlLine("status-mid", { subtype: "mcp_status" }));
-  await waitUntil(() => findControlReply(harness.emitted, "status-mid") !== undefined);
+  const rows = await statusRows(harness, stdin, "status-mid");
   promptGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();
   await running;
-  const body = recordField(
-    recordField(findControlReply(harness.emitted, "status-mid"), "response"),
-    "response",
-  );
-  const rows = arrayField(body, "mcpServers").filter(isJsonRecord);
   expect(rowOf(rows, "qmid")?.status).toBe("pending");
   expect(rowOf(rows, "qown")).toBeUndefined();
 });

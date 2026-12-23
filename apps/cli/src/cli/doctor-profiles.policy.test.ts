@@ -20,63 +20,60 @@ function sessionFilesAt(path: string): unknown {
 }
 
 describe("what the daemon would take", () => {
-  test("a built-in patched by provider or by executable, and a new profile with both", () => {
-    expect(judged([{ provider: "claude", wakeText: "wake up" }])).toMatchObject({ ok: true });
-    expect(judged([{ executable: "codex", wakeText: "wake up" }])).toMatchObject({ ok: true });
-    expect(judged([{ provider: "goose", executable: { kind: "bareName", name: "goose" } }])).toEqual({
-      ok: true,
-      value: `built-in profiles, and 1 configured profile(s) in ${PATH}`,
-    });
-  });
-
-  test("a later entry may patch a profile an earlier entry declared", () => {
+  test("patches may name built-ins or a new profile declared earlier in the file", () => {
+    const declared = { provider: "goose", executable: { kind: "bareName", name: "goose" } };
+    const patch = { provider: "goose", wakeText: "go" };
+    const shell = { provider: "shell", wakeText: "hi" };
     expect(
       judged([
-        { provider: "goose", executable: "goose" },
-        { provider: "goose", wakeText: "go" },
+        { executable: "codex", wakeText: "wake up" },
+        { provider: "claude", wakeText: "wake up" },
+        declared,
+        patch,
       ]),
-    ).toMatchObject({ ok: true });
-  });
-
-  test("a session file path under an absolute or a home folder", () => {
-    expect(judged(sessionFilesAt(`/var/goose/sessions/${SESSION_FILE}`))).toMatchObject({ ok: true });
-    expect(judged(sessionFilesAt(`~/.goose/sessions/${SESSION_FILE}`))).toMatchObject({ ok: true });
+    ).toEqual({ ok: true, value: `built-in profiles, and 4 configured profile(s) in ${PATH}` });
+    expect(judged([patch, declared, shell])).toEqual({
+      ok: false,
+      error: `${PATH} profile 1 (goose): has no executable and patches no profile declared before it`,
+    });
+    expect(judged([declared, patch, shell])).toEqual({
+      ok: false,
+      error: `${PATH} profile 3 (shell): has no executable and patches no profile declared before it`,
+    });
   });
 });
 
 describe("what the daemon would refuse", () => {
-  test("shell is no built-in profile a file can patch by name", () => {
-    expect(judged([{ provider: "shell", wakeText: "hi" }])).toMatchObject({
-      ok: false,
-      error: expect.stringContaining("patches no profile declared before it"),
-    });
-  });
-
-  test("a new profile with no provider", () => {
+  test("a new executable needs a plain provider, not a path or a blank", () => {
     expect(judged([{ executable: "goose" }])).toMatchObject({
       ok: false,
       error: expect.stringContaining("no provider"),
     });
-  });
-
-  test("a provider with a slash, untrimmed, or empty", () => {
     for (const provider of ["team/goose", " goose", "goose ", ""]) {
-      expect(judged([{ provider, executable: "goose" }])).toMatchObject({
+      expect(judged([{ provider, executable: "goose" }]), provider).toMatchObject({
         ok: false,
         error: expect.stringContaining("provider must be a plain name"),
       });
     }
   });
 
-  test("a session file path with a '.', '..', '*' or empty segment, or a trailing slash", () => {
+  test("absolute and home session templates must have safe segments and a session placeholder", () => {
+    const homeFallback = ["$", "{GOOSE_HOME:-~/.goose}/sessions/", SESSION_FILE].join("");
+    expect(judged(sessionFilesAt(homeFallback))).toEqual({
+      ok: true,
+      value: `built-in profiles, and 1 configured profile(s) in ${PATH}`,
+    });
+    expect(judged(sessionFilesAt(`/var/goose/sessions/${SESSION_FILE}`))).toMatchObject({ ok: true });
+    expect(judged(sessionFilesAt(`~/.goose/sessions/${SESSION_FILE}`))).toMatchObject({ ok: true });
     for (const path of [
       `~/.goose/../sessions/${SESSION_FILE}`,
       `~/.goose/./sessions/${SESSION_FILE}`,
       `~/.goose/*/${SESSION_FILE}`,
       `~/.goose//sessions/${SESSION_FILE}`,
       "~/.goose/sessions/",
+      "~/.goose/static.jsonl",
     ]) {
-      expect(judged(sessionFilesAt(path))).toMatchObject({ ok: false });
+      expect(judged(sessionFilesAt(path)), path).toMatchObject({ ok: false });
     }
   });
 });

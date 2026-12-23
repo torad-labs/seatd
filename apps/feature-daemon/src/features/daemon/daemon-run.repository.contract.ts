@@ -12,100 +12,54 @@ const USER_MANAGER_STOP = 8000;
 const LATER_USER_MANAGER_STOP = 8500;
 
 function startAndEndTests(create: () => DaemonRunRepository): void {
-  test("a first start finds no previous run", () => {
-    expect(create().previous()).toBeUndefined();
-  });
-
-  test("a started run is the previous run, with its pid and start time, not ended", () => {
+  test("only the first end is recorded, and the next run starts with no shutdown markers", () => {
     const runs = create();
+    expect(runs.previous()).toBeUndefined();
     const id = runs.start(FIRST_START, RUN_PID);
-    expect(runs.previous()).toEqual({
+    const first = {
       id,
       pid: RUN_PID,
       bootId: undefined,
       startedAt: FIRST_START,
       endedGracefullyAt: undefined,
       userManagerStopAt: undefined,
-    });
+    };
+    expect(runs.previous()).toEqual(first);
+    runs.endGracefully(id, FIRST_END);
+    runs.endGracefully(id, REPEATED_END);
+    expect(runs.previous()).toEqual({ ...first, endedGracefullyAt: FIRST_END });
+    const next = runs.start(SECOND_START, 2);
+    expect(next).not.toBe(id);
+    expect(runs.previous()).toEqual({ ...first, id: next, startedAt: SECOND_START, pid: 2 });
   });
 
-  test("a graceful end is recorded with its time", () => {
+  test("after a reboot with the same pid, only the new run's own first stop and graceful end count", () => {
     const runs = create();
-    const id = runs.start(FIRST_START, RUN_PID);
-    runs.endGracefully(id, GRACEFUL_END);
-    expect(runs.previous()?.endedGracefullyAt).toBe(GRACEFUL_END);
-  });
-
-  test("the previous run is the one started last, ended or not", () => {
-    const runs = create();
-    const first = runs.start(FIRST_START, 1);
-    runs.endGracefully(first, FIRST_END);
-    const second = runs.start(SECOND_START, 2);
-    expect(second).not.toBe(first);
+    const first = runs.start(FIRST_START, RUN_PID, { bootId: "first-boot" });
+    expect(runs.previous()?.bootId).toBe("first-boot");
+    const second = runs.start(SECOND_START, RUN_PID, { bootId: "next-boot" });
+    runs.endGracefully(first, EARLIER_RUN_END);
+    runs.recordUserManagerStop(first, USER_MANAGER_STOP);
     expect(runs.previous()).toEqual({
       id: second,
-      pid: 2,
-      bootId: undefined,
+      pid: RUN_PID,
+      bootId: "next-boot",
       startedAt: SECOND_START,
       endedGracefullyAt: undefined,
       userManagerStopAt: undefined,
     });
-  });
 
-  test("ending an earlier run leaves the latest one as it was", () => {
-    const runs = create();
-    const first = runs.start(FIRST_START, 1);
-    runs.start(SECOND_START, 2);
-    runs.endGracefully(first, EARLIER_RUN_END);
-    expect(runs.previous()?.endedGracefullyAt).toBeUndefined();
-  });
-
-  test("the first graceful end wins", () => {
-    const runs = create();
-    const id = runs.start(FIRST_START, 1);
-    runs.endGracefully(id, FIRST_END);
-    runs.endGracefully(id, REPEATED_END);
-    expect(runs.previous()?.endedGracefullyAt).toBe(FIRST_END);
-  });
-}
-
-function userManagerStopTests(create: () => DaemonRunRepository): void {
-  test("a run records the kernel boot identity independently of its shutdown markers", () => {
-    const runs = create();
-    runs.start(FIRST_START, RUN_PID, { bootId: "first-boot" });
-    expect(runs.previous()?.bootId).toBe("first-boot");
-    runs.start(SECOND_START, RUN_PID, { bootId: "next-boot" });
-    expect(runs.previous()?.bootId).toBe("next-boot");
-  });
-  test("a run whose stop was the user manager's says when that stop began, ended gracefully or not", () => {
-    const runs = create();
-    const id = runs.start(FIRST_START, 1);
-    runs.recordUserManagerStop(id, USER_MANAGER_STOP);
+    runs.recordUserManagerStop(second, USER_MANAGER_STOP);
     expect(runs.previous()).toMatchObject({
       endedGracefullyAt: undefined,
       userManagerStopAt: USER_MANAGER_STOP,
     });
-    runs.endGracefully(id, GRACEFUL_END);
+    runs.recordUserManagerStop(second, LATER_USER_MANAGER_STOP);
+    runs.endGracefully(second, GRACEFUL_END);
     expect(runs.previous()).toMatchObject({
       endedGracefullyAt: GRACEFUL_END,
       userManagerStopAt: USER_MANAGER_STOP,
     });
-  });
-
-  test("the first record of the user manager's stop wins", () => {
-    const runs = create();
-    const id = runs.start(FIRST_START, 1);
-    runs.recordUserManagerStop(id, USER_MANAGER_STOP);
-    runs.recordUserManagerStop(id, LATER_USER_MANAGER_STOP);
-    expect(runs.previous()?.userManagerStopAt).toBe(USER_MANAGER_STOP);
-  });
-
-  test("the user manager's stop recorded on an earlier run leaves the latest one stopped on its own", () => {
-    const runs = create();
-    const first = runs.start(FIRST_START, 1);
-    runs.start(SECOND_START, 2);
-    runs.recordUserManagerStop(first, USER_MANAGER_STOP);
-    expect(runs.previous()?.userManagerStopAt).toBeUndefined();
   });
 }
 
@@ -116,6 +70,5 @@ export function describeDaemonRunRepositoryContract(
 ): void {
   describe(`DaemonRunRepository contract: ${adapterName}`, () => {
     startAndEndTests(create);
-    userManagerStopTests(create);
   });
 }

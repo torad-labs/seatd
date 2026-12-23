@@ -80,21 +80,6 @@ function recordSession(home: string, options: { configDir: string; pid: number; 
   return transcript;
 }
 
-test("a seat whose wrapper runs Claude Code as its child finds the transcript the child's record names", async () => {
-  await withAsyncHome(async (home) => {
-    await using harness = await holdSeat(home, 1);
-    const seat = wrappedSeat(home, harness);
-    const [child] = seat.kids;
-    expect(child).toBeDefined();
-    const transcript = recordSession(home, {
-      configDir: seat.configDir,
-      pid: child ?? 0,
-      sessionId: "wrapped-session",
-    });
-    expect(seat.adapter.locate(seatNamed("claude-eli-2"))?.path).toBe(transcript);
-  });
-});
-
 test("a recorded child outside the seat's scope is not taken for its harness", async () => {
   await withAsyncHome(async (home) => {
     await using harness = await holdSeat(home, 1);
@@ -105,21 +90,7 @@ test("a recorded child outside the seat's scope is not taken for its harness", a
   });
 });
 
-test("the leader's own record wins over a child's", async () => {
-  await withAsyncHome(async (home) => {
-    await using harness = await holdSeat(home, 1);
-    const seat = wrappedSeat(home, harness);
-    const own = recordSession(home, {
-      configDir: seat.configDir,
-      pid: seat.leader,
-      sessionId: "leader-session",
-    });
-    recordSession(home, { configDir: seat.configDir, pid: seat.kids[0] ?? 0, sessionId: "child-session" });
-    expect(seat.adapter.locate(seatNamed("direct-seat"))?.path).toBe(own);
-  });
-});
-
-test("two children that both keep a record name no transcript, rather than a guess between them", async () => {
+test("a unique child can name a session, competing children cannot, and the leader resolves the ambiguity", async () => {
   await withAsyncHome(async (home) => {
     await using harness = await holdSeat(home, 2);
     const seat = wrappedSeat(home, harness);
@@ -130,6 +101,13 @@ test("two children that both keep a record name no transcript, rather than a gue
     expect(seat.adapter.locate(seatNamed("two-harnesses"))?.path).toBe(only);
     recordSession(home, { configDir: seat.configDir, pid: second, sessionId: "child-1" });
     expect(seat.adapter.locate(seatNamed("two-harnesses"))).toBeUndefined();
+
+    const own = recordSession(home, {
+      configDir: seat.configDir,
+      pid: seat.leader,
+      sessionId: "leader-session",
+    });
+    expect(seat.adapter.locate(seatNamed("two-harnesses"))?.path).toBe(own);
   });
 });
 
@@ -196,37 +174,19 @@ test("a Desktop child under its own config folder is found by the start it stamp
   });
 });
 
-test("an SDK-driven child under its own config folder is found by the start it stamped", async () => {
+test("the child's start stamp identifies its config folder only with a stream-json entrypoint", async () => {
   await withAsyncHome(async (home) => {
     const configDir = `${home}/claude-config`;
     await using harness = await holdSplitConfig(home, configDir);
     const seat = wrappedSeat(home, harness);
-    const [driven = 0] = seat.kids;
-    // Splice's Desktop bridge runs Claude Code over stream-json with no Desktop entrypoint: the SDK's.
-    const own = recordDesktopSession(home, {
-      configDir,
-      pid: driven,
-      sessionId: "sdk",
-      stampedAt: Date.now(),
-      entrypoint: "sdk-cli",
-    });
-    expect(seat.adapter.locate(seatNamed("sdk-seat"))?.path).toBe(own);
-  });
-});
+    expect(seat.kids).toHaveLength(2);
+    const [child = 0] = seat.kids;
+    const record = { configDir, pid: child, sessionId: "sdk", stampedAt: Date.now() };
+    recordDesktopSession(home, { ...record, entrypoint: "cli" });
+    expect(seat.adapter.locate(seatNamed("sdk-seat"))).toBeUndefined();
 
-test("a terminal session's record that writes no start never names its child's config folder", async () => {
-  await withAsyncHome(async (home) => {
-    const configDir = `${home}/claude-config`;
-    await using harness = await holdSplitConfig(home, configDir);
-    const seat = wrappedSeat(home, harness);
-    const [terminal = 0] = seat.kids;
-    recordDesktopSession(home, {
-      configDir,
-      pid: terminal,
-      sessionId: "terminal",
-      stampedAt: Date.now(),
-      entrypoint: "cli",
-    });
-    expect(seat.adapter.locate(seatNamed("terminal-seat"))).toBeUndefined();
+    // The only new evidence in the updated registration is the stream-json entrypoint.
+    const own = recordDesktopSession(home, { ...record, entrypoint: "sdk-cli" });
+    expect(seat.adapter.locate(seatNamed("sdk-seat"))?.path).toBe(own);
   });
 });

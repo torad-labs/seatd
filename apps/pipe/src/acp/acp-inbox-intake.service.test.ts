@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { settled } from "./_acp-background-turn-world.ts";
 import {
   B,
   close,
@@ -97,34 +98,82 @@ test("a read that could be either of two prompts with the same words takes neith
   expect(promptCalls(agy)).toHaveLength(THIRD);
 });
 
-test("a message that starts a turn of its own enters when agy reads it, while agy still holds its request open", async () => {
-  const { world, submitted } = await standaloneInbox();
-  agyReads(world, SECOND);
-  let whileHeldOpen: readonly (string | undefined)[] = [];
-  try {
-    await waitUntil(() => removals(world).length > 0, "its verdict while agy holds the request");
-    whileHeldOpen = removals(world);
-  } finally {
-    submitted.resolve(END);
+for (const scenario of [
+  { name: "stops", answer: STOPPED, expected: "inbox_unconfirmed" },
+  { name: "finishes", answer: END, expected: "absorbed_mid_turn" },
+]) {
+  test(`a handoff cannot confirm an unread inbox steer before the running prompt ${scenario.name}`, async () => {
+    const firstPrompt = Promise.withResolvers<AcpAnswer>();
+    const running = Promise.withResolvers<AcpAnswer>();
+    const handedOff = Promise.withResolvers<AcpAnswer>();
+    const agy = createSteerableAgy(firstPrompt, (index) => {
+      if (index === SECOND) {
+        return running.promise;
+      }
+      return handedOff.promise;
+    });
+    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, readSettleMs: REPLY_SETTLE_MS });
+    submit(world);
+    submit(world, { uuid: B, words: "A second note" });
+    await waitUntil(() => promptCalls(agy).length === THIRD);
+    firstPrompt.resolve(END);
+    handedOff.resolve(END);
+    await settled(world);
+    const before = removals(world, B);
+    running.resolve(scenario.answer);
+    await waitUntil(() => removals(world).length > 0 && removals(world, B).length > 0);
     await close(world);
-  }
 
-  expect(whileHeldOpen).toEqual(["inbox_entered"]);
-  expect(removals(world)).toEqual(["inbox_entered"]);
+    expect(before).toEqual([]);
+    expect(removals(world)).toEqual([scenario.expected]);
+    expect(removals(world, B)).toEqual([scenario.expected]);
+  });
+}
+
+test("an inbox opener's handoff to a later prompt is not entry when neither was read before Stop", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const opener = Promise.withResolvers<AcpAnswer>();
+  const steer = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, (index) => {
+    if (index === SECOND) {
+      return opener.promise;
+    }
+    return steer.promise;
+  });
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, readSettleMs: REPLY_SETTLE_MS });
+  firstPrompt.resolve(END);
+  await waitUntil(() => desktopResults(world) === 1);
+  submit(world);
+  await waitUntil(() => promptCalls(agy).length === SECOND);
+  submit(world, { uuid: B, words: "A second note" });
+  await waitUntil(() => promptCalls(agy).length === THIRD);
+  opener.resolve(END);
+  steer.resolve(STOPPED);
+  await waitUntil(() => removals(world).length > 0 && removals(world, B).length > 0);
+  await close(world);
+
+  expect(removals(world)).toEqual(["inbox_unconfirmed"]);
+  expect(removals(world, B)).toEqual(["inbox_unconfirmed"]);
 });
 
-test("a message agy read before its own turn was stopped has entered, and a conversation opened later is told its words", async () => {
+test("of two stopped turns, only the message agy read is confirmed and handed on", async () => {
   const { world, submitted } = await standaloneInbox();
   world.wakeup.write(readStepOf(world.agy, SECOND));
   submitted.resolve(STOPPED);
   try {
-    await waitUntil(() => removals(world).length > 0, "its verdict");
+    await waitUntil(() => removals(world).length > 0, "the stopped turn with a read");
+    // The same agent answers the next request with 'cancelled' too, but never reads its words.
+    submit(world, { uuid: B, words: "Do not hand this on" });
+    await waitUntil(() => removals(world, B).length > 0, "the stopped turn without a read");
   } finally {
     await close(world);
   }
 
   expect(removals(world)).toEqual(["inbox_entered"]);
-  expect(laterHandoff(world)).toContain(WORDS);
+  expect(removals(world, B)).toEqual(["inbox_unconfirmed"]);
+  const handoff = laterHandoff(world);
+  expect(handoff).toContain(WORDS);
+  expect(handoff).not.toContain("Do not hand this on");
 });
 
 test("a message whose own turn was stopped enters when agy writes its read only after it answered", async () => {
@@ -158,19 +207,6 @@ test("a message that starts a turn of its own and agy turns away at the door is 
 
 test("where the bridge cannot see what agy reads, a message whose own turn was stopped is uncertain, and its words are not handed on as agy's", async () => {
   const { world, submitted } = await standaloneInbox({ canSeeReads: false });
-  submitted.resolve(STOPPED);
-  try {
-    await waitUntil(() => removals(world).length > 0, "its verdict");
-  } finally {
-    await close(world);
-  }
-
-  expect(removals(world)).toEqual(["inbox_unconfirmed"]);
-  expect(laterHandoff(world)).not.toContain(WORDS);
-});
-
-test("a message whose own turn was stopped before agy read it is not called entered, and its words are not handed on as agy's", async () => {
-  const { world, submitted } = await standaloneInbox();
   submitted.resolve(STOPPED);
   try {
     await waitUntil(() => removals(world).length > 0, "its verdict");

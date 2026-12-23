@@ -3,9 +3,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { jsonStringBytes } from "#kernel/json-string-bytes.ts";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import {
-  arrayAt,
   builder,
-  compareText,
   DECLARE_ARGS,
   gym,
   type Harness,
@@ -70,7 +68,7 @@ describe("status answers", () => {
       lastAssistant: { text: "ran the tests", source: "transcript" },
       // Behind `work-label`, and null for a seat no caller labelled.
       work: null,
-      // Last: what the seat runs, where, who started it and since when.
+      // What the seat runs, where, who started it and since when.
       launch: {
         argv: ["/usr/bin/claude"],
         isArgvCut: false,
@@ -82,17 +80,13 @@ describe("status answers", () => {
       ephemeral: false,
       tags: {},
     });
+    const wire = JSON.stringify(reply);
+    expect(wire).not.toContain("session-secret");
+    expect(wire).not.toContain("--dangerously-skip-permissions");
+    expect(wire).not.toMatch(CLAIMED_STATE);
     // The wire carries the screen's own hash, in hex.
     const wireHash = stringAt(objectAt(reply, "screen"), "hash");
     expect(Number.parseInt(wireHash, 16)).toBe(unsigned32(frame.value.hash));
-  });
-
-  test("an operational seat, spawned with no label, reads as having no episode", async () => {
-    const world = harness();
-    await world.features.spawnSeat("builder-a");
-    const reply = replyOf(await world.run("status", { seat: "builder-a" }));
-    expect(reply.episode).toBeNull();
-    expect(reply.episodeSource).toBe("none");
   });
 });
 
@@ -100,6 +94,10 @@ describe("status for a seat with nothing behind a section", () => {
   test("a section with nothing behind it is null and its source says none", async () => {
     const world = harness();
     const exited = await world.features.spawnSeat("builder-a");
+    expect(replyOf(await world.run("status", { seat: "builder-a" }))).toMatchObject({
+      episode: null,
+      episodeSource: "none",
+    });
     exited.process.exit({ code: 1, signal: undefined });
     const killed = await world.features.spawnSeat("reviewer-b");
     killed.process.exit({ code: undefined, signal: "SIGKILL" });
@@ -166,40 +164,24 @@ describe("status for a seat under pressure", () => {
   });
 });
 
-describe("what status leaves out", () => {
-  test("the declaration section never carries the extra args or the harness session id", async () => {
-    const { world } = await describedWorld();
-    const reply = replyOf(await world.run("status", { seat: "builder-a" }));
-    expect(Object.keys(objectAt(reply, "declaration")).sort(compareText)).toEqual([
-      "effort",
-      "model",
-      "provider",
-      "workDir",
-    ]);
-    expect(JSON.stringify(reply)).not.toContain("session-secret");
-    expect(JSON.stringify(reply)).not.toContain("--dangerously-skip-permissions");
-  });
-
-  test("the reply claims no thinking, idle or done state", async () => {
-    const { world } = await describedWorld();
-    const reply = replyOf(await world.run("status", { seat: "builder-a" }));
-    expect(JSON.stringify(reply)).not.toMatch(CLAIMED_STATE);
-  });
-
-  test("a seat the daemon does not know is UNKNOWN_SEAT", async () => {
-    const world = harness();
-    expect(refusalOf(await world.run("status", { seat: "builder-a" }))).toEqual({
-      code: "UNKNOWN_SEAT",
-      reason: "unknown seat: builder-a",
-    });
+test("a seat the daemon does not know is UNKNOWN_SEAT", async () => {
+  const world = harness();
+  expect(refusalOf(await world.run("status", { seat: "builder-a" }))).toEqual({
+    code: "UNKNOWN_SEAT",
+    reason: "unknown seat: builder-a",
   });
 });
 
 describe("status's assistant text", () => {
-  test("an assistant text past 64 KiB keeps its newest end, marked where it was cut", async () => {
+  test("64 KiB fits exactly; longer turns retain the newest complete suffix and a cut marker", async () => {
     const { world } = await describedWorld();
     const newest = "the newest line of the turn";
-    world.features.transcripts.set(builder, `${"older output ".repeat(OLDER_OUTPUT_REPEATS)}${newest}`);
+    const text = newest.padStart(ASSISTANT_TEXT_BOUND, "z");
+    world.features.transcripts.set(builder, text);
+    expect(objectAt(replyOf(await world.run("status", { seat: "builder-a" })), "lastAssistant").text).toBe(
+      text,
+    );
+    world.features.transcripts.set(builder, `${"older output ".repeat(OLDER_OUTPUT_REPEATS)}${text}`);
     const lastAssistant = objectAt(
       replyOf(await world.run("status", { seat: "builder-a" })),
       "lastAssistant",
@@ -210,17 +192,6 @@ describe("status's assistant text", () => {
     expect(jsonStringBytes(kept)).toBeLessThanOrEqual(ASSISTANT_TEXT_BOUND);
     expect(jsonStringBytes(kept)).toBeGreaterThan(ASSISTANT_TEXT_BOUND - ASSISTANT_FILL_SLACK_BYTES);
     expect(lastAssistant.source).toBe("transcript");
-  });
-
-  test("an assistant text at 64 KiB is answered whole", async () => {
-    const { world } = await describedWorld();
-    const text = "z".repeat(ASSISTANT_TEXT_BOUND);
-    world.features.transcripts.set(builder, text);
-    const lastAssistant = objectAt(
-      replyOf(await world.run("status", { seat: "builder-a" })),
-      "lastAssistant",
-    );
-    expect(lastAssistant.text).toBe(text);
   });
 });
 
@@ -241,11 +212,9 @@ describe("a new seat's name past 64 UTF-8 bytes", () => {
     ]);
     expect(world.features.declarations.listDeclarations()).toEqual([]);
     expect(world.features.launcher.processes).toEqual([]);
-  });
 
-  test("is only unknown where a verb addresses a seat, since no seat can have it", async () => {
-    const world = harness();
-    const stopped = await world.run("stop", { seat: "x".repeat(OVERLONG_SEAT_NAME_LENGTH) });
+    // Addressing that name is a lookup, not another attempt to mint it.
+    const stopped = await world.run("stop", { seat });
     expect(refusalOf(stopped).code).toBe("UNKNOWN_SEAT");
   });
 });
@@ -266,12 +235,10 @@ describe("a name that is not a canonical seat", () => {
     expect(world.features.declarations.listDeclarations()).toEqual([]);
     expect(world.features.launcher.processes).toEqual([]);
     expect(outbox(world)).toEqual([]);
-  });
 
-  test("recover and deliveryStatus address no seat, so a stray seat argument is not judged", async () => {
-    const world = harness();
-    expect(arrayAt(replyOf(await world.run("recover", { seat: "bad:seat" })), "recovered")).toEqual([]);
+    // In contrast a stray seat field is irrelevant to verbs that address no seat.
+    expect(replyOf(await world.run("recover", { seat: "bad:seat" }))).toEqual({ recovered: [], failed: [] });
     const refusal = refusalOf(await world.run("deliveryStatus", { messageId: "x", seat: "bad:seat" }));
-    expect(refusal.reason).toBe("unknown message id");
+    expect(refusal).toEqual({ code: "BACKEND_DENIED", reason: "unknown message id" });
   });
 });

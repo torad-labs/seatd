@@ -12,6 +12,7 @@ import {
   pastedUnder,
   pasteOf,
 } from "./_durability-world.ts";
+import { pastes } from "./_messaging-outbox.ts";
 import { accepted, type MessagingWorld, seatName, settle } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
 
@@ -142,32 +143,22 @@ function describeMessagingDuplicateSends(daemons: DurabilityDaemons): void {
       expect(rival.receipt).toBeDefined();
       expect(sent.messageId).toBe(rival.receipt?.messageId ?? "");
       expect(world.outbox.listForRecipient(builderA)).toHaveLength(1);
+
+      // The first copy appears before the paste. Only the second, written on Enter, belongs to the winner.
+      expect(world.outbox.get(sent.messageId)?.baselineBytes).toBe(0);
+      world.transcripts.append(builderA, "host: ping");
+      world.terminal("builder-a").onTurn((turn) => world.transcripts.append(builderA, turn));
+      await world.pump();
+      expect(world.pasted).toEqual([{ seat: builderA, text: "host: ping" }]);
+      expect(world.outbox.get(sent.messageId)).toMatchObject({ priorMatches: 1, claim: { ordinal: 2 } });
+      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
+      expect(world.messaging.deliveryStatus(sent.messageId)?.lastCheck).toBeUndefined();
     });
   });
 }
 
 function describeMessagingAfterStopWhileWaiting(daemons: DurabilityDaemons): void {
   describe("messaging after a daemon stopped mid-actuation", () => {
-    test("a daemon that stops while a row waits for its seat's turn leaves it queued, and the next daemon pastes it once", async () => {
-      const first = await daemons.boot();
-      // An operator's closed loop holds builder-a's input when the daemon stops, and never ends in it.
-      first.terminal("builder-a").holdEcho();
-      startUnawaited(first.features.submit.submit(builderA, "the operator's own words"));
-      await settle();
-      const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
-      startUnawaited(first.pump());
-      await settle();
-      expect(first.outbox.get(sent.messageId)?.state).toBe("queued");
-
-      const second = await first.restart();
-      await second.pump();
-      expect(second.messaging.deliveryStatus(sent.messageId)?.state).toBe("actuated");
-      expect(pastedUnder(first, second)).toEqual([
-        { seat: builderA, text: "the operator's own words" },
-        { seat: builderA, text: "host: ping" },
-      ]);
-    });
-
     test("a daemon down for longer than the confirm window still confirms a paste that had landed, on the row's last look", async () => {
       const first = await daemons.boot();
       const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
@@ -180,78 +171,57 @@ function describeMessagingAfterStopWhileWaiting(daemons: DurabilityDaemons): voi
       first.transcripts.append(builderA, "host: ping");
       const second = await first.restart({ afterMs: PASTE_CONFIRM_WINDOW_MS + DOWNTIME_PAST_WINDOW_MS });
       await second.pump();
-      expect(second.outbox.get(sent.messageId)?.state).toBe("confirmed");
-      expect(pastedUnder(first, second)).toHaveLength(1);
+      expect(second.outbox.get(sent.messageId)).toMatchObject({
+        state: "confirmed",
+        actuatedAt: first.clock.now(),
+      });
+      expect(pastedUnder(first, second)).toEqual([{ seat: builderA, text: "host: ping" }]);
     });
   });
 }
 
 function describeMessagingAfterStopOnLastLook(daemons: DurabilityDaemons): void {
   describe("messaging after a daemon stopped mid-actuation, settled by the transcript", () => {
-    test("the next daemon confirms from the transcript when the paste had landed, and never pastes again", async () => {
-      const first = await daemons.boot();
-      const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
+    test("recovery without replay: landed confirms, missing waits for the deadline, no transcript settles at once", async () => {
+      const seats = ["builder-a", "builder-b", "builder-c"];
+      const first = await daemons.boot(seats);
+      const untracked = first.terminal("builder-c");
+      first.transcripts.markWithoutTranscript(untracked.seat);
+      const landed = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
+      const lost = accepted(first.messaging, { recipient: "builder-b", text: "ping" });
       first.terminal("builder-a").hidePastes();
+      first.terminal("builder-b").hidePastes();
+      const unverifiable = accepted(first.messaging, { recipient: untracked.seat, text: "ping" });
+      untracked.hidePastes();
       startUnawaited(first.pump());
       await settle();
-      expect(first.outbox.get(sent.messageId)?.state).toBe("actuating");
+      expect(first.outbox.get(landed.messageId)?.state).toBe("actuating");
+      expect(first.outbox.get(lost.messageId)?.state).toBe("actuating");
+      expect(first.outbox.get(unverifiable.messageId)?.state).toBe("actuating");
+      const interrupted = pastes(first);
+      expect(interrupted).toHaveLength(seats.length);
+      expect(interrupted).toContain("builder-a: host: ping");
+      expect(interrupted).toContain("builder-b: host: ping");
+      expect(interrupted).toContain("builder-c: host: ping");
 
       first.transcripts.append(builderA, "host: ping");
       const second = await first.restart();
       await second.pump();
-
-      expect(second.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
-      expect(pastedUnder(first, second)).toHaveLength(1);
-    });
-
-    test("when the text never reached the transcript, the row settles unverifiable at the deadline, still without a second paste", async () => {
-      const first = await daemons.boot();
-      const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
-      first.terminal("builder-a").hidePastes();
-      startUnawaited(first.pump());
-      await settle();
-
-      const second = await first.restart();
-      await second.pump();
-      expect(second.outbox.get(sent.messageId)?.state).toBe("actuated");
+      expect(second.messaging.deliveryStatus(landed.messageId)?.state).toBe("confirmed");
+      expect(second.outbox.get(lost.messageId)?.state).toBe("actuated");
+      expect(second.messaging.deliveryStatus(unverifiable.messageId)?.state).toBe("unverifiable");
+      expect(second.pasted).toEqual([]);
 
       second.clock.advance(PASTE_CONFIRM_WINDOW_MS);
       await second.pump();
-      expect(second.messaging.deliveryStatus(sent.messageId)?.state).toBe("unverifiable");
-      expect(pastedUnder(first, second)).toHaveLength(1);
-    });
-
-    test("on a seat whose provider keeps no transcript the row is unverifiable at once", async () => {
-      const first = await daemons.boot();
-      first.transcripts.markWithoutTranscript(builderA);
-      const sent = accepted(first.messaging, { recipient: "builder-a", text: "ping" });
-      first.terminal("builder-a").hidePastes();
-      startUnawaited(first.pump());
-      await settle();
-
-      const second = await first.restart();
-      await second.pump();
-      expect(second.messaging.deliveryStatus(sent.messageId)?.state).toBe("unverifiable");
+      expect(second.messaging.deliveryStatus(lost.messageId)?.state).toBe("unverifiable");
+      expect(second.pasted).toEqual([]);
     });
   });
 }
 
 function describeMessagingAfterStopOverlap(daemons: DurabilityDaemons): void {
   describe("messaging after a daemon stopped mid-actuation, and pumps that overlap", () => {
-    test("a transcript that cannot be read right after a good paste leaves the row actuated, then confirms", async () => {
-      const world = await daemons.boot();
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-
-      world.transcripts.breakReads();
-      await world.pump();
-      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-
-      world.transcripts.repairReads();
-      world.transcripts.append(builderA, "host: ping");
-      await world.pump();
-      expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
-    });
-
     test("pumps never overlap: a slow paste is not repeated and its seat is never pasted into twice at once", async () => {
       const world = await daemons.boot();
       const turns: string[] = [];

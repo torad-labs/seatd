@@ -1,5 +1,7 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { drawnCallOf } from "../../acp/acp-interaction-calls.policy.ts";
 import type {
   NoteFact,
   TaskEndedFact,
@@ -29,6 +31,8 @@ class AgyWork {
   /** The fact that started each call and each task still running, by its id. */
   readonly #calls = new Map<string, string>();
   readonly #tasks = new Map<string, string>();
+  /** The drawer's label for a task. Only the trace can make it live. */
+  readonly #rows = new Map<string, string | null>();
   /** The task each stop still unanswered was asked of, by the stop's id. */
   readonly #stops = new Map<string, { readonly task: string; readonly start: string }>();
   readonly #session: ClaudeSessionFacts;
@@ -44,11 +48,22 @@ class AgyWork {
     if (fact.status === "started") {
       const { tool, input } = fact;
       const turn = turns.active?.turn ?? null;
-      this.#calls.set(call, turns.emit("toolStarted", { call, tool, turn, input }, turns.parents));
+      this.#calls.set(
+        call,
+        turns.emit("toolStarted", { call, nativeCall: drawnCallOf(call), tool, turn, input }, turns.parents),
+      );
       turns.facts.push(...this.#session.called(tool, input, turns.active?.turn));
       return;
     }
-    const { outcome: result, output } = fact;
+    const { outcome: result } = fact;
+    let { output } = fact;
+    if (result === "lost" && fact.isCompacted === true) {
+      this.#endCall(call, { result, isCompacted: true });
+      return;
+    }
+    if (result === "lost") {
+      output ??= "The turn ended while agy was still running this call.";
+    }
     this.#endCall(call, { result, ...(output !== undefined && { output }) });
   }
 
@@ -56,7 +71,7 @@ class AgyWork {
     const start = this.#calls.get(call);
     if (start !== undefined) {
       this.#calls.delete(call);
-      this.turns.emit("toolEnded", { call, ...end }, [start]);
+      this.turns.emit("toolEnded", { call, nativeCall: drawnCallOf(call), ...end }, [start]);
     }
   }
 
@@ -64,33 +79,100 @@ class AgyWork {
     return `${this.turns.source.generation}:task:`;
   }
 
+  display({ kind, ...display }: Fields): boolean {
+    if (
+      (kind === "inputShown" && isName(display.input)) ||
+      (kind === "messageBoundary" && isName(display.id) && isName(display.status))
+    ) {
+      this.turns.emit(kind, display, this.turns.parents);
+      return true;
+    }
+    if (kind === "notice" && isName(display.status)) {
+      this.turns.emit("notice", display);
+      return true;
+    }
+    if (kind === "taskList" && Array.isArray(display.rows)) {
+      this.turns.emit("taskList", { rows: display.rows });
+      return true;
+    }
+    const { call, task, tools } = display;
+    if (!isName(call)) {
+      return false;
+    }
+    if (kind === "childTools" && Array.isArray(tools)) {
+      this.#childTools(call, tools.filter(isObject));
+      return true;
+    }
+    if (!(isName(task) && (kind === "taskRow" || kind === "taskProgress"))) {
+      return false;
+    }
+    this.#row(kind, task, call, display);
+    return true;
+  }
+
+  /** A row is a label only; the trace’s separate taskStarted is the authority for Stop. */
+  #row(kind: string, row: string, native: string, display: Fields): void {
+    const task = this.#prefix + row;
+    // A resumed session may resolve a carried command before it opens its agent. Its first
+    // display can be its last. Keep a closed row distinct from one we have never seen.
+    const known = this.#rows.get(task);
+    if (known === undefined && (display.status === "started" || display.work === "local_bash")) {
+      this.#rows.set(task, native);
+    }
+    if (this.#rows.get(task) !== native) {
+      return;
+    }
+    const parents = [this.#tasks.get(task)].filter((id) => id !== undefined);
+    this.turns.emit(kind, { ...display, row, task, call: native }, parents);
+    if (display.status === "ended") {
+      this.#rows.set(task, null);
+    }
+  }
+
+  #childTools(call: string, tools: readonly Fields[]): void {
+    for (const [task, row] of this.#rows) {
+      const parent = this.#tasks.get(task);
+      if (row === call && parent !== undefined) {
+        this.turns.emit("taskProgress", { task, tools }, [parent], "transcript");
+        return;
+      }
+    }
+  }
+
   task(fact: TaskStartedFact | TaskEndedFact): void {
     const { turns, owner } = this;
     const task = `${this.#prefix}${fact.task}`;
     if (fact.status === "ended") {
-      this.#endTask(task, ENDS.get(fact.outcome) ?? "lost");
+      this.#endTask(task, ENDS.get(fact.outcome) ?? "lost", fact.summary);
       return;
     }
     const { title } = fact;
+    const row = this.#rows.get(task) ?? undefined;
+    let kind = TASKS.get(fact.work) ?? "background";
+    if (fact.isForeground === true) {
+      kind = "foreground";
+    }
     const id = turns.emit(
       "taskStarted",
       {
         task,
-        kind: TASKS.get(fact.work) ?? "background",
+        kind,
         owner,
         parent: turns.active?.turn ?? owner,
         ...(isName(title) && { title }),
+        stop: task,
+        ...(row !== undefined && { call: row, row: fact.task }),
       },
       turns.parents,
     );
     this.#tasks.set(task, id);
   }
 
-  #endTask(task: string, status: string): void {
+  #endTask(task: string, status: string, summary?: string): void {
     const start = this.#tasks.get(task);
     if (start !== undefined) {
       this.#tasks.delete(task);
-      this.turns.emit("taskEnded", { task, status }, [start]);
+      this.turns.emit("taskEnded", { task, status, ...(isName(summary) && { summary }) }, [start]);
     }
   }
 
@@ -108,11 +190,13 @@ class AgyWork {
   }
 
   /** The bridge's answer to a stop. A yes proves nothing: the task's own end does. */
-  stopAnswered(action: string, detail: string | undefined): void {
+  stopAnswered(action: string, detail: string | undefined, code?: string): void {
     const stop = this.#stops.get(action);
     this.#stops.delete(action);
     if (stop !== undefined && detail !== undefined) {
-      this.turns.emit("taskStopRefused", { task: stop.task, action, detail }, [stop.start]);
+      this.turns.emit("taskStopRefused", { task: stop.task, action, detail, ...(isName(code) && { code }) }, [
+        stop.start,
+      ]);
     }
   }
 
@@ -173,6 +257,7 @@ class AgyWork {
       measurement: "time",
       mode: "incremental",
       provenance: "turn",
+      ...(!hasCount(context) && { contextWindow: window }),
       // Counts by kind that make up no total bill nobody, so they go with the one fact that is no count of tokens.
       ...(!(hasCount(billed) || hasCount(context)) && Object.values(parts).some(hasCount) && { parts }),
     });

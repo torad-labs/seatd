@@ -9,6 +9,7 @@ import type { ModelOp } from "../acp/_acp-session-model-ops.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import type { SessionFact } from "../acp/acp-interaction-work.types.ts";
 import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
+import { displayOf } from "../acp/acp-record-display.policy.ts";
 import { agyAdapter } from "../adapters-v2/agy/agy-adapter.service.ts";
 import { holdTogether } from "../adapters-v2/pipe-adapter.contract.ts";
 import type { DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
@@ -22,8 +23,8 @@ import { openTranslator } from "./pipe-translator.service.ts";
  * in the order it was made. What each told Desktop of its messages' answers and of the session's state is set side by
  * side, in order, once all is quiet and again once the session is over.
  *
- * When a message is shown is not compared: the bridge shows some as they are given to `agy`, while it can see no read
- * of theirs, and the record says only that `agy` read them. That the translator shows each it answers once is.
+ * Replay the display records in their original positions as well: seeing the user's line in Desktop is
+ * separate from evidence of entry. Every successful answer must still have exactly one visible message.
  */
 
 const OWNER = "desktop";
@@ -51,11 +52,7 @@ interface Recorded {
   readonly fact: SessionFact;
 }
 
-/**
- * How a result says its turn ended, in the fields Desktop tells a finished turn from a stopped or failed one by. Its
- * `subtype` is left out: the routes name a turn a lost `agy` left differently on purpose, which
- * `desktop-translator-lost-agy.service.test.ts` pins.
- */
+/** The fields Desktop uses to distinguish a finished turn from a stopped or failed one. */
 function endOf(result: JsonRecord): string {
   const { is_error: error, stop_reason: stop = null, terminal_reason: by = null } = result;
   return JSON.stringify({ error, stop, by });
@@ -132,7 +129,7 @@ class Replay {
     this.show(await this.session.onClient(`${JSON.stringify({ type: "user", uuid, message })}\n`));
   }
 
-  async hears(fact: SessionFact): Promise<void> {
+  async hears(fact: SessionFact | JsonRecord): Promise<void> {
     await this.report(
       await this.adapter.driver.receive({ generation: 1, chunk: `${JSON.stringify(fact)}\n` }),
     );
@@ -193,6 +190,10 @@ async function toldAgain(trace: Trace, recorded: readonly Recorded[]): Promise<B
       await replay.sends(event.uuid);
     } else if (event.kind === "frame") {
       drawn.push(event.line);
+      const display = displayOf(event.line);
+      if (display !== undefined) {
+        await replay.hears(display);
+      }
     } else if (event.kind === "ops_end") {
       quiet = told();
     }

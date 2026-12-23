@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { JsonValue } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 
@@ -7,25 +8,42 @@ import { toolCardOf } from "./acp-tool-cards.policy.ts";
  * `mcp__<server>__<tool>`. Until the session's server names were used, such a call was drawn under `agy`'s own name.
  */
 
-const SERVERS = ["ccd_session", "ccd_session_mgmt", "exa"];
+const SERVERS = ["ccd_session", "ccd_session_mgmt", "Claude Browser", "team-memory"];
 
-test("a direct call of a declared MCP tool is drawn as that server's tool, without agy's summary", () => {
-  const card = toolCardOf(
-    {
-      toolCallId: "call-1",
-      name: "mcp_ccd_session_mgmt_get_session",
-      title: "Run mcp_ccd_session_mgmt_get_session",
-      kind: "other",
-      rawInput: wireObject([
-        ["session_id", "self"],
-        ["toolSummary", "Inspect this session"],
-      ]),
-    },
-    SERVERS,
-  );
-  expect(card).toEqual({
+test("only a declared server turns an MCP name into an action card, even with delegation-like arguments", () => {
+  const input = wireObject([
+    ["session_id", "self"],
+    ["Prompt", "x"],
+    ["Role", "caption"],
+    ["extra", "k"],
+  ]);
+  const call = {
+    toolCallId: "call-1",
+    name: "mcp_ccd_session_mgmt_get_session",
+    title: "Run mcp_ccd_session_mgmt_get_session",
+    kind: "other",
+    rawInput: { ...input, toolSummary: "Inspect this session" },
+  };
+  expect(toolCardOf(call, ["ccd_turn"])).toEqual({
+    name: call.name,
+    input: call.rawInput,
+    title: call.title,
+    trackedTask: undefined,
+  });
+  expect(toolCardOf({ name: call.name, rawInput: {} }).name).toBe(call.name);
+  expect(
+    toolCardOf({ name: "mcp_unlisted_render_caption", kind: "other", title: "fixture", rawInput: {} }, [
+      "ccd_turn",
+    ]),
+  ).toEqual({
+    name: "mcp_unlisted_render_caption",
+    input: {},
+    title: "fixture",
+    trackedTask: undefined,
+  });
+  expect(toolCardOf(call, SERVERS)).toEqual({
     name: "mcp__ccd_session_mgmt__get_session",
-    input: wireObject([["session_id", "self"]]),
+    input,
     title: "Inspect this session",
     trackedTask: undefined,
     mcpServerName: "ccd_session_mgmt",
@@ -33,30 +51,12 @@ test("a direct call of a declared MCP tool is drawn as that server's tool, witho
   expect(toolCardOf({ name: "mcp_ccd_session_start_session", rawInput: {} }, SERVERS).name).toBe(
     "mcp__ccd_session__start_session",
   );
-});
-
-test("a name that matches no server of the session is left as agy named it", () => {
-  expect(toolCardOf({ name: "mcp_unknown_tool", rawInput: { a: 1 } }, SERVERS).name).toBe("mcp_unknown_tool");
-  expect(toolCardOf({ name: "mcp_ccd_session_mgmt_get_session", rawInput: {} }).name).toBe(
-    "mcp_ccd_session_mgmt_get_session",
+  expect(toolCardOf({ name: "mcp_team-memory_recall", rawInput: {} }, SERVERS).name).toBe(
+    "mcp__team-memory__recall",
   );
 });
 
-test("call_mcp_tool's arguments are the card's input whether agy sent them as an object or as JSON text", () => {
-  const card = toolCardOf({
-    name: "call_mcp_tool",
-    title: "Plan",
-    rawInput: wireObject([
-      ["ServerName", "ccd_turn"],
-      ["ToolName", "update_plan"],
-      ["Arguments", '{"items":[]}'],
-    ]),
-  });
-  expect(card).toMatchObject({ name: "mcp__ccd_turn__update_plan", input: { items: [] } });
-});
-
-test("a server whose name holds a space or a hyphen is matched as agy writes it in a direct call's name", () => {
-  const servers = ["Claude Browser", "team-memory"];
+test("a normalized server alias matches unless its exact spelling is also present, regardless of order", () => {
   const card = toolCardOf(
     {
       name: "mcp_Claude_Browser_navigate",
@@ -65,7 +65,7 @@ test("a server whose name holds a space or a hyphen is matched as agy writes it 
         ["toolSummary", "Open the preview"],
       ]),
     },
-    servers,
+    SERVERS,
   );
   expect(card).toEqual({
     name: "mcp__Claude_Browser__navigate",
@@ -74,34 +74,6 @@ test("a server whose name holds a space or a hyphen is matched as agy writes it 
     trackedTask: undefined,
     mcpServerName: "Claude_Browser",
   });
-  expect(toolCardOf({ name: "mcp_team-memory_recall", rawInput: {} }, servers).name).toBe(
-    "mcp__team-memory__recall",
-  );
-});
-
-test("an mcp_ name no server explains keeps agy's name and arguments, never read as a subagent or given a description", () => {
-  const call = { name: "mcp_unlisted_render_caption", kind: "other", title: "fixture" };
-  const delegationLike = wireObject([
-    ["Prompt", "x"],
-    ["Role", "caption"],
-    ["toolSummary", "r"],
-    ["extra", "k"],
-  ]);
-  expect(toolCardOf({ ...call, rawInput: delegationLike }, ["ccd_turn"])).toEqual({
-    name: "mcp_unlisted_render_caption",
-    input: delegationLike,
-    title: "fixture",
-    trackedTask: undefined,
-  });
-  expect(toolCardOf({ ...call, rawInput: {} }, ["ccd_turn"])).toEqual({
-    name: "mcp_unlisted_render_caption",
-    input: {},
-    title: "fixture",
-    trackedTask: undefined,
-  });
-});
-
-test("of two servers agy writes alike, the one already named as agy writes it names the call, in either order", () => {
   for (const servers of [
     ["Claude Browser", "Claude_Browser"],
     ["Claude_Browser", "Claude Browser"],
@@ -111,6 +83,45 @@ test("of two servers agy writes alike, the one already named as agy writes it na
       title: "Claude_Browser/navigate",
     });
   }
+});
+
+function indirect(server: string, tool: string, args: JsonValue): ReturnType<typeof toolCardOf> {
+  return toolCardOf({
+    name: "call_mcp_tool",
+    rawInput: wireObject([
+      ["ServerName", server],
+      ["ToolName", tool],
+      ["Arguments", args],
+    ]),
+  });
+}
+
+test("call_mcp_tool preserves the title and renders object and JSON arguments identically", () => {
+  const titled = toolCardOf({
+    toolCallId: "call-mcp-1",
+    name: "call_mcp_tool",
+    title: "Start linked session",
+    rawInput: wireObject([
+      ["ServerName", "ccd_session"],
+      ["ToolName", "start_session"],
+      ["Arguments", { title: "Audit", prompt: "Inspect logs" }],
+    ]),
+  });
+  expect(titled).toEqual({
+    name: "mcp__ccd_session__start_session",
+    input: { title: "Audit", prompt: "Inspect logs" },
+    title: "Start linked session",
+    trackedTask: undefined,
+    mcpServerName: "ccd_session",
+  });
+  expect(indirect("ccd_session", "start_session", JSON.stringify(titled.input))).toEqual({
+    ...titled,
+    title: "ccd_session/start_session",
+  });
+  const input = { items: [] };
+  const card = indirect("ccd_turn", "update_plan", input);
+  expect(card).toMatchObject({ name: "mcp__ccd_turn__update_plan", input });
+  expect(indirect("ccd_turn", "update_plan", JSON.stringify(input))).toEqual(card);
 });
 
 test("a call through call_mcp_tool is drawn as Desktop's own mcp__<server>__<tool> card, a spaced server name included", () => {

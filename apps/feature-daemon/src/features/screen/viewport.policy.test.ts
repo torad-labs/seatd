@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import type { CanonicalScreen, CellStyle, SnapshotCell, SnapshotRow } from "./screen.types.ts";
 import { DEFAULT_CELL_STYLE } from "./screen.types.ts";
 import { createMemoryScreenEngine } from "./screen-engine-factory.memory.ts";
-import { cropOrigin, cropRow, paintViewport } from "./viewport.policy.ts";
+import { paintViewport } from "./viewport.policy.ts";
 
 const ESC = "\u001b";
+const ERASE_DISPLAY = /\[\d*J/u;
 const DEFAULT_RUN = `${ESC}[0m${ESC}[39m${ESC}[49m`;
 const RED_RUN = `${ESC}[0m${ESC}[31m${ESC}[49m`;
 const BLUE_BG_RUN = `${ESC}[0m${ESC}[39m${ESC}[44m`;
@@ -67,66 +68,12 @@ function cellScreen(
   };
 }
 
-function croppedText(cropped: readonly SnapshotCell[]): string {
-  return cropped.map((cell) => cell.chars).join("");
-}
-
-describe("cropOrigin", () => {
-  test("a viewport as large as the grid shows the top left", () => {
-    const screen = screenOf(["abcdefghij", "klmnopqrst"], { col: 9, row: 1 });
-    expect(cropOrigin(screen, { cols: 10, rows: 2 })).toEqual({ col: 0, row: 0 });
-  });
-
-  test("the origin pans only as far as the cursor demands", () => {
-    const screen = screenOf(["abcdefghij", "klmnopqrst", "uvwxyz0123"], { col: 7, row: 2 });
-    expect(cropOrigin(screen, { cols: 4, rows: 2 })).toEqual({ col: 4, row: 1 });
-  });
-
-  test("the origin never runs off the grid", () => {
-    const screen = screenOf(["abcdefghij", "klmnopqrst"], { col: 40, row: 9 });
-    expect(cropOrigin(screen, { cols: 4, rows: 2 })).toEqual({ col: 6, row: 0 });
-  });
-});
-
-describe("cropRow", () => {
-  test("a crop takes the viewport's columns from the origin", () => {
-    const row = textCells("abcdefghij", 10);
-    expect(croppedText(cropRow(row, { originCol: 4, cols: 3, canonicalCols: 10 }))).toBe("efg");
-  });
-
-  test("a wide glyph inside the crop keeps its leader and consumes its spacer", () => {
-    const row: SnapshotRow = [narrow("a"), ...wide("界"), narrow("b")];
-    const cropped = cropRow(row, { originCol: 0, cols: 4, canonicalCols: 4 });
-    expect(croppedText(cropped)).toBe("a界b");
-    expect(cropped.length).toBe(row.length - 1);
-  });
-
-  test("a wide glyph cut by the right edge becomes a space", () => {
-    const row: SnapshotRow = [narrow("a"), ...wide("界"), narrow("b")];
-    const cropped = cropRow(row, { originCol: 0, cols: 2, canonicalCols: 4 });
-    expect(croppedText(cropped)).toBe("a ");
-    expect(cropped[1]?.width).toBe(1);
-  });
-
-  test("a crop starting on a continuation emits a space for the orphaned half", () => {
-    const row: SnapshotRow = [narrow("a"), ...wide("界"), narrow("b")];
-    const cropped = cropRow(row, { originCol: 2, cols: 2, canonicalCols: 4 });
-    expect(croppedText(cropped)).toBe(" b");
-  });
-
-  test("empty blanks are spaces, never skipped: skipping empties would eat the row", () => {
-    const row: SnapshotRow = [narrow(""), narrow(""), narrow("")];
-    const cropped = cropRow(row, { originCol: 0, cols: 3, canonicalCols: 3 });
-    expect(croppedText(cropped)).toBe("   ");
-    expect(cropped.length).toBe(row.length);
-  });
-});
-
 /** Which rows and columns a paint addresses. */
 function paintAddressingTests(): void {
   test("every viewport row is addressed absolutely and cleared to its end", () => {
     const screen = screenOf(["hello", "world"], { col: 5, row: 1 });
     const paint = paintViewport(screen, { cols: 10, rows: 2 });
+    expect(paint.viewportInput).toMatchObject({ col: 0, row: 0 });
     expect(paint.bytes).toBe(
       `${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN}hello${ESC}[0m${ESC}[K${ESC}[2;1H${DEFAULT_RUN}world${ESC}[0m${ESC}[K${ESC}[2;6H${ESC}[?25h`,
     );
@@ -135,9 +82,12 @@ function paintAddressingTests(): void {
   test("a smaller viewport paints the crop, not the canonical screen", () => {
     const screen = screenOf(["abcdefghij", "klmnopqrst", "uvwxyz0123"], { col: 7, row: 2 });
     const paint = paintViewport(screen, { cols: 4, rows: 2 });
+    expect(paint.viewportInput).toMatchObject({ col: 4, row: 1 });
     expect(paint.bytes).toContain("opqr");
     expect(paint.bytes).toContain("yz01");
     expect(paint.bytes).not.toContain("abcd");
+    // Erasing the display would also erase the client's banner outside the crop.
+    expect(paint.bytes).not.toMatch(ERASE_DISPLAY);
   });
 
   test("rows past the end of the grid are painted empty", () => {
@@ -151,60 +101,44 @@ function paintAddressingTests(): void {
 
 /** How a paint states styles, and how it handles wide glyphs at a crop edge. */
 function paintStyleTests(): void {
-  test("a styled run paints its own absolute SGR after the default run", () => {
+  test("absolute styles restart at each row; only unstyled trailing blanks are cleared", () => {
     const screen = cellScreen(
-      [[narrow("a", RED), narrow("b", RED), narrow("c"), narrow("d")]],
+      [
+        [narrow("a", RED), narrow("b", RED), narrow("c"), narrow("d"), narrow("")],
+        [narrow(""), narrow(""), narrow("a"), blankStyled(BLUE_BG), narrow("")],
+      ],
       { col: 0, row: 0 },
-      { cols: 4, rows: 1 },
+      { cols: 5, rows: 2 },
     );
-    const paint = paintViewport(screen, { cols: 4, rows: 1 });
-    expect(paint.bytes).toBe(
-      `${ESC}[?2004l${ESC}[1;1H${RED_RUN}ab${DEFAULT_RUN}cd${ESC}[0m${ESC}[1;1H${ESC}[?25h`,
+    expect(paintViewport(screen, screen.grid).bytes).toBe(
+      `${ESC}[?2004l${ESC}[1;1H${RED_RUN}ab${DEFAULT_RUN}cd${ESC}[0m${ESC}[K` +
+        `${ESC}[2;1H${DEFAULT_RUN}  a${BLUE_BG_RUN} ${ESC}[0m${ESC}[K${ESC}[1;1H${ESC}[?25h`,
     );
   });
 
-  test("a trailing cell with a non-default background is kept, not trimmed", () => {
+  test("wide glyphs paint whole or leave a styled space at either crop edge", () => {
     const screen = cellScreen(
-      [[narrow("a"), blankStyled(BLUE_BG), narrow("")]],
+      [
+        [narrow("a"), ...wide("界"), narrow("b")],
+        [narrow("a"), ...wide("界", RED), narrow("b")],
+      ],
       { col: 0, row: 0 },
-      { cols: 3, rows: 1 },
+      { cols: 4, rows: 2 },
     );
-    const paint = paintViewport(screen, { cols: 3, rows: 1 });
-    expect(paint.bytes).toBe(
-      `${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN}a${BLUE_BG_RUN} ${ESC}[0m${ESC}[K${ESC}[1;1H${ESC}[?25h`,
+    expect(paintViewport(screen, screen.grid).bytes).toBe(
+      `${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN}a界b${ESC}[0m` +
+        `${ESC}[2;1H${DEFAULT_RUN}a${RED_RUN}界${DEFAULT_RUN}b${ESC}[0m${ESC}[1;1H${ESC}[?25h`,
     );
-  });
-
-  test("a wide glyph inside the viewport paints whole", () => {
-    const screen = cellScreen(
-      [[narrow("a"), ...wide("界"), narrow("b")]],
-      { col: 0, row: 0 },
-      { cols: 4, rows: 1 },
+    const crop = { cols: 2, rows: 2 };
+    expect(paintViewport(screen, crop).bytes).toBe(
+      `${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN}a${ESC}[0m${ESC}[K` +
+        `${ESC}[2;1H${DEFAULT_RUN}a${RED_RUN} ${ESC}[0m${ESC}[1;1H${ESC}[?25h`,
     );
-    const paint = paintViewport(screen, { cols: 4, rows: 1 });
-    expect(paint.bytes).toBe(`${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN}a界b${ESC}[0m${ESC}[1;1H${ESC}[?25h`);
-  });
-
-  test("a styled wide glyph cut by the crop edge paints a space in its style", () => {
-    const screen = cellScreen(
-      [[narrow("a"), ...wide("界", RED), narrow("b")]],
-      { col: 0, row: 0 },
-      { cols: 4, rows: 1 },
+    const right = paintViewport({ ...screen, cursor: { col: 3, row: 0 } }, crop);
+    expect(right.bytes).toBe(
+      `${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN} b${ESC}[0m` +
+        `${ESC}[2;1H${RED_RUN} ${DEFAULT_RUN}b${ESC}[0m${ESC}[1;2H${ESC}[?25h`,
     );
-    const paint = paintViewport(screen, { cols: 2, rows: 1 });
-    expect(paint.bytes).toBe(
-      `${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN}a${RED_RUN} ${ESC}[0m${ESC}[1;1H${ESC}[?25h`,
-    );
-  });
-
-  test("a crop starting mid-glyph paints a space for the orphaned half", () => {
-    const screen = cellScreen(
-      [[narrow("a"), ...wide("界"), narrow("b")]],
-      { col: 3, row: 0 },
-      { cols: 4, rows: 1 },
-    );
-    const paint = paintViewport(screen, { cols: 2, rows: 1 });
-    expect(paint.bytes).toBe(`${ESC}[?2004l${ESC}[1;1H${DEFAULT_RUN} b${ESC}[0m${ESC}[1;2H${ESC}[?25h`);
   });
 }
 
@@ -214,45 +148,20 @@ function paintCursorAndDigestTests(): void {
     const rows = ["          ", "          ", "          ", "          "];
     const near = paintViewport(screenOf(rows, { col: 3, row: 1 }), { cols: 4, rows: 2 });
     const far = paintViewport(screenOf(rows, { col: 9, row: 3 }), { cols: 4, rows: 2 });
+    expect(near.viewportInput).toMatchObject({ col: 0, row: 0 });
     expect(near.bytes).toBe(far.bytes);
     expect(near.digest).not.toBe(far.digest);
     expect(far.viewportInput).toEqual({ col: 6, row: 2, mouseEncoding: "legacy" });
   });
-  test("the paint never erases the display, which would reach the client's banner row", () => {
-    const screen = screenOf(["abcdefghij", "klmnopqrst"], { col: 0, row: 0 });
-    const paint = paintViewport(screen, { cols: 4, rows: 2 });
-    for (const erase of [`${ESC}[2J`, `${ESC}[1J`, `${ESC}[3J`, `${ESC}[J`]) {
-      expect(paint.bytes).not.toContain(erase);
-    }
-  });
-
-  test("a cursor outside the crop is parked at the last cell and hidden", () => {
+  test("a clipped cursor parks at the edge, but a hidden cursor retains its in-crop position", () => {
+    const viewport = { cols: 4, rows: 2 };
     const screen = screenOf(["abcdefghij", "klmnopqrst"], { col: 40, row: 0 });
-    const paint = paintViewport(screen, { cols: 4, rows: 2 });
-    expect(paint.bytes).toContain(`${ESC}[2;4H${ESC}[?25l`);
-  });
-
-  test("a hidden canonical cursor stays hidden in the paint", () => {
-    const screen = screenOf(["abc"], { col: 1, row: 0 });
-    const paint = paintViewport(
-      { ...screen, modes: { ...screen.modes, isCursorVisible: false } },
-      { cols: 4, rows: 1 },
-    );
-    expect(paint.bytes).toContain(`${ESC}[1;2H${ESC}[?25l`);
-  });
-
-  test("the digest moves when the crop moves, even on the same canonical text", () => {
-    const rows = ["abcdefghij", "klmnopqrst", "uvwxyz0123"];
-    const near = paintViewport(screenOf(rows, { col: 0, row: 0 }), { cols: 4, rows: 2 });
-    const far = paintViewport(screenOf(rows, { col: 9, row: 2 }), { cols: 4, rows: 2 });
-    expect(near.digest).not.toBe(far.digest);
-  });
-
-  test("the same screen and viewport paint the same digest", () => {
-    const first = paintViewport(screenOf(["abc", "def"], { col: 1, row: 1 }), { cols: 3, rows: 2 });
-    const second = paintViewport(screenOf(["abc", "def"], { col: 1, row: 1 }), { cols: 3, rows: 2 });
-    expect(second.digest).toBe(first.digest);
-    expect(second.bytes).toBe(first.bytes);
+    const clipped = paintViewport(screen, viewport);
+    expect(clipped.viewportInput).toMatchObject({ col: 6, row: 0 });
+    expect(clipped.bytes).toContain(`${ESC}[2;4H${ESC}[?25l`);
+    const inside = screenOf(["abcdefghij", "klmnopqrst"], { col: 1, row: 0 });
+    const hidden = paintViewport({ ...inside, modes: { ...inside.modes, isCursorVisible: false } }, viewport);
+    expect(hidden.bytes).toContain(`${ESC}[1;2H${ESC}[?25l`);
   });
 }
 

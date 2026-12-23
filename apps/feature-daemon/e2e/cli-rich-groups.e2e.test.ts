@@ -71,75 +71,66 @@ async function statusOf(group: string): Promise<string[]> {
 }
 
 describe("groupStatus draws what the group uses against its caps", () => {
-  test("the group, its slice and whether the slice is active head the view", async () => {
-    expect((await statusOf("team"))[0]).toBe("team · app-seatd-team.slice · active");
-    expect((await statusOf("idle"))[0]).toBe("idle · app-seatd-idle.slice · inactive");
-  });
-
-  test("memory is a bar against memoryMax with memoryHigh marked where it falls, in human sizes", async () => {
-    expect((await statusOf("team"))[1]).toBe("  memory  █████████████░░╎░░░░┃  5.2G of 8G max · high 6G");
-    expect((await statusOf("twin-b"))[1]).toBe("  memory  █████████████░░░░░░░┃  5.2G of 8G max");
-  });
-
-  test("a figure whose cap is not set is shown with no limit drawn", async () => {
-    const lines = await statusOf("twin-c");
-    expect(lines[1]).toBe("  memory  5.2G  no limit");
-    expect(lines[2]).toBe("  tasks   12  no limit");
-  });
-
-  test("tasks are a bar against tasksMax, and CPU time is its user and system totals", async () => {
+  test("the active slice's meters, caps and nested scopes match in a pipe and on a terminal", async () => {
     const lines = await statusOf("team");
-    expect(lines[2]).toBe("  tasks   ██░░░░░░░░░░░░░░░░░░┃  12 of 100 max");
-    expect(lines[3]).toBe("  cpu     user 1m30s · system 4.5s");
-  });
-
-  test("the six caps are a table, none for each cap that is not set", async () => {
-    const lines = await statusOf("team");
-    const table = lines.slice(lines.indexOf("caps") + 1, lines.indexOf("seats"));
-    expect(table).toEqual([
+    expect(lines).toEqual([
+      "team · app-seatd-team.slice · active",
+      "  memory  █████████████░░╎░░░░┃  5.2G of 8G max · high 6G",
+      "  tasks   ██░░░░░░░░░░░░░░░░░░┃  12 of 100 max",
+      "  cpu     user 1m30s · system 4.5s",
+      "caps",
       "  memoryHigh  6G",
       "  memoryMax   8G",
       "  cpuQuota    400%",
       "  tasksMax    100",
       "  cpuWeight   200",
       "  ioWeight    none",
-    ]);
-    const idle = await statusOf("idle");
-    expect(
-      idle.slice(idle.indexOf("caps") + 1, idle.indexOf("seats")).every((row) => row.endsWith(" none")),
-    ).toBe(true);
-  });
-
-  test("the seats are a tree by nested group, with each scope, and a scope no seat runs as another daemon's", async () => {
-    const lines = await statusOf("team");
-    expect(lines.slice(lines.indexOf("seats") + 1)).toEqual([
+      "seats",
       "  team",
       `  ├─ alpha  ${scopes.alpha}`,
       "  └─ team-api",
       `     ├─ beta  ${scopes.beta}`,
       `     └─ another daemon's  ${GHOST}`,
     ]);
+    const termed = await cli.pty(["groupStatus", "team"], GRID);
+    expect(termed.code).toBe(EXIT.ok);
+    expect(hasSgr(termed.raw)).toBe(true);
+    expect(stripEscapes(termed.out)).toBe(`${lines.join("\n")}\n`);
+    const ascii = await cli.pipe(["groupStatus", "team"], { env: envOf("SEATD_ASCII=1") });
+    expect(ascii.code).toBe(EXIT.ok);
+    expect([...ascii.out].every((ch) => (ch.codePointAt(0) ?? 0) < FIRST_NON_ASCII)).toBe(true);
+    expect(linesOf(ascii.out)[1]).toBe("  memory  #############..:....|  5.2G of 8G max - high 6G");
+    const localized = await cli.pipe(["groupStatus", "team"], { env: envOf("LANG=C", "LC_ALL=C") });
+    expect(localized.out).toBe(ascii.out);
+  });
+
+  test("an inactive slice has no caps or seats", async () => {
+    const idle = await statusOf("idle");
+    expect(idle[0]).toBe("idle · app-seatd-idle.slice · inactive");
+    expect(idle.slice(idle.indexOf("caps"))).toEqual([
+      "caps",
+      "  memoryHigh  none",
+      "  memoryMax   none",
+      "  cpuQuota    none",
+      "  tasksMax    none",
+      "  cpuWeight   none",
+      "  ioWeight    none",
+      "seats",
+      "  none",
+    ]);
+  });
+});
+
+describe("groupStatus without a soft limit", () => {
+  test("the same use draws a bar without a high marker for a hard cap and no bar without a limit", async () => {
+    expect((await statusOf("twin-b"))[1]).toBe("  memory  █████████████░░░░░░░┃  5.2G of 8G max");
+    const lines = await statusOf("twin-c");
+    expect(lines[1]).toBe("  memory  5.2G  no limit");
+    expect(lines[2]).toBe("  tasks   12  no limit");
   });
 });
 
 describe("groupStatus is styled on a terminal and plain in a pipe", () => {
-  test("a terminal colors it and shows the same text a pipe prints with no escape codes", async () => {
-    const termed = await cli.pty(["groupStatus", "team"], GRID);
-    expect(termed.code).toBe(EXIT.ok);
-    expect(hasSgr(termed.raw)).toBe(true);
-    const piped = await cli.pipe(["groupStatus", "team"]);
-    expect(hasEscape(piped.out)).toBe(false);
-    expect(stripEscapes(termed.out)).toBe(piped.out);
-  });
-
-  test("ASCII is drawn when asked, the figures kept", async () => {
-    for (const extra of [envOf("SEATD_ASCII=1"), envOf("LANG=C", "LC_ALL=C")]) {
-      const run = await cli.pipe(["groupStatus", "team"], { env: extra });
-      expect([...run.out].every((ch) => (ch.codePointAt(0) ?? 0) < FIRST_NON_ASCII)).toBe(true);
-      expect(linesOf(run.out)[1]).toBe("  memory  #############..:....|  5.2G of 8G max - high 6G");
-    }
-  });
-
   test("--json is the reply as it always was, on a pipe and on a colored terminal", async () => {
     const expected = JSON.stringify({
       ok: true,
@@ -174,7 +165,7 @@ describe("groupStatus is styled on a terminal and plain in a pipe", () => {
 });
 
 describe("groupSet shows each cap it changed before and after", () => {
-  test("a check mark says what was set where, then each asked cap's amount before and after", async () => {
+  test("a cap change shows the old and new values and a later reset returns null in JSON", async () => {
     const run = await cli.pipe(["groupSet", "tune", "--memory-high", "6G", "--tasks-max", "50"]);
     expect(run.code).toBe(EXIT.ok);
     expect(linesOf(run.out)).toEqual([
@@ -182,18 +173,29 @@ describe("groupSet shows each cap it changed before and after", () => {
       "  memoryHigh  4G    →  6G",
       "  tasksMax    none  →  50",
     ]);
-  });
-
-  test("it is colored on a terminal, plain in a pipe, and its --json is the slice's caps after the call", async () => {
-    expect(hasSgr((await cli.pty(["groupSet", "tune", "--cpu-weight", "50"])).raw)).toBe(true);
-    expect(hasEscape((await cli.pipe(["groupSet", "tune", "--cpu-weight", "60"])).out)).toBe(false);
-    const json = await cli.pipe(["groupSet", "fresh", "--memory-high", "7G", "--json"]);
+    expect(hasEscape(run.out)).toBe(false);
+    const changed = await cli.pty(["groupSet", "tune", "--cpu-weight", "50"]);
+    expect(changed.code).toBe(EXIT.ok);
+    expect(hasSgr(changed.raw)).toBe(true);
+    expect(stripEscapes(changed.out)).toContain("cpuWeight  none  →  50");
+    const json = await cli.pipe([
+      "groupSet",
+      "tune",
+      "--memory-high",
+      "7G",
+      "--tasks-max",
+      "none",
+      "--cpu-weight",
+      "none",
+      "--json",
+    ]);
+    expect(json.code).toBe(EXIT.ok);
     expect(JSON.parse(json.out)).toEqual({
       ok: true,
       command: "groupSet",
       result: {
-        group: "fresh",
-        slice: "app-seatd-fresh.slice",
+        group: "tune",
+        slice: "app-seatd-tune.slice",
         caps: {
           memoryHigh: CAPS.freshHigh * GIB,
           memoryMax: null,
@@ -207,8 +209,12 @@ describe("groupSet shows each cap it changed before and after", () => {
   });
 
   test("exit codes do not change: a bad group is refused, a missing one is a usage error", async () => {
-    expect((await cli.pipe(["groupStatus", "Bad!"])).code).toBe(EXIT.refused);
-    expect((await cli.pipe(["groupStatus"])).code).toBe(EXIT.usage);
+    const missing = await cli.pipe(["groupStatus"]);
+    expect(missing.code).toBe(EXIT.usage);
+    expect(missing.err).toContain("missing <group>");
+    const invalid = await cli.pipe(["groupStatus", "Bad!"]);
+    expect(invalid.code).toBe(EXIT.refused);
+    expect(invalid.err).toContain("Bad!");
     const refused = await cli.pipe(["groupSet", "Bad!", "--memory-high", "1G"]);
     expect(refused.code).toBe(EXIT.refused);
     expect(refused.out).toBe("");

@@ -23,8 +23,12 @@ function socketPathInNewFolder(): string {
 }
 
 describe("sealing the holder's bound socket file", () => {
-  test("the socket is left owner-only, whatever the umask bound it with", () => {
+  test("a missing path is named on refusal and sealed owner-only as soon as it is bound", () => {
     const path = socketPathInNewFolder();
+    expect(sealSocketFile(path)).toMatchObject({
+      ok: false,
+      error: { reason: expect.stringContaining("holder.sock") },
+    });
     const bound = Bun.listen({ unix: path, socket: { data: (): void => undefined } });
     try {
       expect(sealSocketFile(path).ok).toBe(true);
@@ -33,11 +37,5 @@ describe("sealing the holder's bound socket file", () => {
     } finally {
       bound.stop();
     }
-  });
-
-  test("no socket there refuses, with the reason", () => {
-    const sealed = sealSocketFile(socketPathInNewFolder());
-    expect(sealed.ok).toBe(false);
-    expect(sealed.ok === false && sealed.error.reason.includes("holder.sock")).toBe(true);
   });
 });

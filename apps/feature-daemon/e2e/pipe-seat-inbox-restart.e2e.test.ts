@@ -67,7 +67,7 @@ test(
     const sender = await connected(first);
     await startDesktopTurn(first, desktop);
     sender.send({ id: ID, text: WORDS, from: "chat-app" });
-    await untilReceipt(first, sender, { id: ID, receipt: "held" });
+    await untilReceipt(first, sender, { id: ID, receipt: "held", clockSliceMs: 1 });
 
     await first.stop();
     const second = await rig.bootOver(home, holder, options);

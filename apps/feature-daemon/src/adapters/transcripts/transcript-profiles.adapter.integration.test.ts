@@ -77,32 +77,25 @@ const QUILL_PROCESS_AGE_MS = 10_000;
 const QUILL_RECORD_DELAY_MS = 400;
 
 describe("a configured harness's pinned session", () => {
-  test("a pinned session is found under the projects folder its profile names, and nowhere else", () => {
+  test("a harness uses its own project folder, following its process record after a clear", () => {
     withHome((homeDir) => {
       const pinned = join(homeDir, ".quill", "state", "projects", slugifyWorkDir(workDir), "pinned.jsonl");
       writeTranscript(pinned, [userLine("[from lead] task"), assistantLine("on it")]);
       writeTranscript(claudePathFor(homeDir, { workDir, sessionId: "pinned" }), [
         userLine("a claude seat's turn"),
       ]);
+      const startedAtMs = Date.now() - QUILL_PROCESS_AGE_MS;
+      const quillProcess = { pid: QUILL_PID, startedAtMs };
+      const record = join(homeDir, ".quill", "sessions", `${QUILL_PID}.json`);
       const adapter = hostAdapter({
         homeDir,
         layoutOf: quillLayoutOf,
         getDeclaration: () => ({ provider: "quill", workDir, harnessSessionId: "pinned" }),
+        getProcess: () => quillProcess,
       });
-
-      const source = adapter.locate(seatNamed("quill-a"));
-      expect(source).toEqual({ path: pinned });
+      expect(adapter.locate(seatNamed("quill-a"))).toEqual({ path: pinned });
       expect(adapter.readLatestAssistantText(pinned)).toBe("on it");
-    });
-  });
-});
 
-describe("a configured harness's live process", () => {
-  test("a live process's record in the records folder its profile names says the session it is in now", () => {
-    withHome((homeDir) => {
-      const startedAtMs = Date.now() - QUILL_PROCESS_AGE_MS;
-      const quillProcess = { pid: QUILL_PID, startedAtMs };
-      const record = join(homeDir, ".quill", "sessions", `${QUILL_PID}.json`);
       writeTranscript(record, [
         {
           pid: QUILL_PID,
@@ -114,13 +107,6 @@ describe("a configured harness's live process", () => {
       ]);
       const now = join(homeDir, ".quill", "state", "projects", slugifyWorkDir(workDir), "after-clear.jsonl");
       writeTranscript(now, [userLine("[from lead] next task")]);
-      const adapter = hostAdapter({
-        homeDir,
-        layoutOf: quillLayoutOf,
-        getDeclaration: () => ({ provider: "quill", workDir, harnessSessionId: "before-clear" }),
-        getProcess: () => quillProcess,
-      });
-
       expect(adapter.locate(seatNamed("quill-a"))).toEqual({ path: now });
     });
   });

@@ -5,6 +5,8 @@ import { framedWire, wireObject } from "./translator-wire.policy.ts";
 
 interface DesktopTaskRecord {
   readonly taskId: string;
+  /** Scoped action target when the program supplies its own display row. */
+  readonly target?: string;
   readonly toolUseId: string;
   readonly taskType: string;
   readonly description: string;

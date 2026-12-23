@@ -192,13 +192,17 @@ describe("viewport divergence recovery", () => {
 });
 
 describe("a viewport paint that throws", () => {
-  test("a screen change whose paint keeps failing ends the stream and the connection answers", async () => {
+  test("persistent paint failure ends the stream, keeps the peer usable and releases the idle lease", async () => {
     const { world, peer, seat, process } = await failingViewport();
     world.features.engines.failCellReads({ count: 1000, after: 0 });
     await printed(process, "changed");
     expect(world.logger.errors()).toContain("viewport paint failed; stream dropped");
     expect(eventsRead(peer)).toEqual([{ kind: "exit", seat }]);
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
+    world.clock.advance(NEARLY_IDLE_MS);
+    expect(peer.connection.transport.isDestroyed).toBe(false);
+    world.clock.advance(LEASE_OVERRUN_MS);
+    expect(peer.connection.transport.isDestroyed).toBe(true);
     await world.server.close();
   });
 
@@ -209,6 +213,8 @@ describe("a viewport paint that throws", () => {
     // The screen library recovered at once, yet the stream was ended: no snapshot may follow it.
     expect(eventsRead(peer)).toEqual([{ kind: "exit", seat }]);
     await printed(process, "changed again");
+    expect(peer.unreadCount()).toBe(0);
+    expect(world.logger.errors()).toEqual(["viewport paint failed; stream dropped"]);
     await printed(process, "\u0007");
     expect(peer.unreadCount()).toBe(0);
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
@@ -229,7 +235,7 @@ describe("a viewport paint that throws", () => {
   });
 });
 
-describe("a viewport paint that throws after a stall or as the last stream", () => {
+describe("a viewport paint that throws after a stall", () => {
   test("a divergence repaint that fails ends the stream the same way", async () => {
     const { world, peer, seat, process } = await failingViewport();
     stallTransport(peer, STALLED_WRITES);
@@ -251,17 +257,6 @@ describe("a viewport paint that throws after a stall or as the last stream", () 
     await printed(process, "\rafter the end");
     expect(peer.unreadCount()).toBe(0);
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-
-  test("the idle lease is handed back once the failed stream was the last", async () => {
-    const { world, peer, process } = await failingViewport();
-    world.features.engines.failCellReads({ count: 1, after: 0 });
-    await printed(process, "changed");
-    world.clock.advance(NEARLY_IDLE_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(false);
-    world.clock.advance(LEASE_OVERRUN_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(true);
     await world.server.close();
   });
 });

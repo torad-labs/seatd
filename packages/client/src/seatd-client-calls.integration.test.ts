@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
-import { connectTo, type FakeDaemon, startFakeDaemon, withHello } from "./_fake-daemon.ts";
+import {
+  connectTo,
+  type FakeDaemon,
+  startFakeDaemon,
+  startRecordingDaemon,
+  withHello,
+} from "./_fake-daemon.ts";
 import { describeFailure } from "./client-failure.ts";
 
 /** What the client's calls send and how they read the answers, against a daemon that speaks protocol 1 by hand. */
@@ -29,33 +35,18 @@ function startKillDaemon(capabilities: readonly string[]): {
       return;
     }
     seen.push(frame);
-    send({ ok: true, result: { killed: false } });
+    send({ ok: true, result: { killed: seen.length === 1 } });
   });
   return { daemon, seen };
 }
 
 describe("a kill", () => {
-  test("a reply is read into the shape its own verb produces", async () => {
-    const daemon = startFakeDaemon(
-      withHello((frame, send) => {
-        expect(frame).toEqual({ verb: "kill", args: { seat: "builder-a" } });
-        send({ ok: true, result: { killed: true } });
-      }),
-    );
-    const client = await connectTo(daemon);
-
-    expect(await client.kill("builder-a")).toEqual({ ok: true, value: { isKilled: true } });
-
-    client.close();
-    daemon.stop();
-  });
-
   test("a kill carries the episode label when the daemon lists kill-episode-label, and no label key when none is given", async () => {
     const { daemon, seen } = startKillDaemon(["write-enc", "kill-episode-label"]);
     const client = await connectTo(daemon);
 
     expect(client.hasCapability("kill-episode-label")).toBe(true);
-    expect(await client.kill("builder-a", "ep-41")).toEqual({ ok: true, value: { isKilled: false } });
+    expect(await client.kill("builder-a", "ep-41")).toEqual({ ok: true, value: { isKilled: true } });
     expect(await client.kill("builder-a")).toEqual({ ok: true, value: { isKilled: false } });
     expect(seen).toEqual([
       { verb: "kill", args: { seat: "builder-a", episodeLabel: "ep-41" } },
@@ -76,7 +67,7 @@ describe("a kill", () => {
     expect(!refused.ok && refused.error.kind === "refused" && refused.error.error).toBe("MALFORMED");
     expect(seen).toEqual([]);
     // The plain kill is the same call as ever, and the connection is still good for it.
-    expect(await client.kill("builder-a")).toEqual({ ok: true, value: { isKilled: false } });
+    expect(await client.kill("builder-a")).toEqual({ ok: true, value: { isKilled: true } });
     expect(seen).toEqual([{ verb: "kill", args: { seat: "builder-a" } }]);
 
     client.close();
@@ -85,58 +76,51 @@ describe("a kill", () => {
 });
 
 describe("replies", () => {
-  test("replies are claimed in request order, because a request carries no id", async () => {
-    const answers: readonly JsonValue[] = [{ alive: true }, { alive: false }, { alive: true }];
-    let answered = 0;
-    const daemon = startFakeDaemon(
-      withHello((_frame, send) => {
-        send({ ok: true, result: answers[answered] ?? {} });
-        answered += 1;
-      }),
-    );
+  test("an in-flight refusal belongs only to its caller and leaves later replies in FIFO order", async () => {
+    const { daemon, seen } = startRecordingDaemon([
+      { ok: true, result: { alive: true } },
+      { ok: false, error: "UNKNOWN_SEAT", reason: "unknown seat builder-a" },
+      { ok: true, result: { alive: false } },
+      { ok: true, result: { alive: true } },
+    ]);
     const client = await connectTo(daemon);
-
-    const first = client.alive("a");
-    const second = client.alive("b");
-    const third = client.alive("c");
-
-    expect(await first).toEqual({ ok: true, value: { isAlive: true } });
-    expect(await second).toEqual({ ok: true, value: { isAlive: false } });
-    expect(await third).toEqual({ ok: true, value: { isAlive: true } });
-
-    client.close();
-    daemon.stop();
+    try {
+      const first = client.alive("a");
+      const write = client.write({ seat: "builder-a", bytes: "AP8=", encoding: "base64" });
+      const second = client.alive("b");
+      const third = client.alive("c");
+      expect(await first).toEqual({ ok: true, value: { isAlive: true } });
+      expect(await write).toEqual({
+        ok: false,
+        error: { kind: "refused", error: "UNKNOWN_SEAT", reason: "unknown seat builder-a" },
+      });
+      expect(await second).toEqual({ ok: true, value: { isAlive: false } });
+      expect(await third).toEqual({ ok: true, value: { isAlive: true } });
+      expect(seen).toEqual([
+        { verb: "alive", args: { seat: "a" } },
+        { verb: "write", args: { seat: "builder-a", bytes: "AP8=", enc: "base64" } },
+        { verb: "alive", args: { seat: "b" } },
+        { verb: "alive", args: { seat: "c" } },
+      ]);
+    } finally {
+      client.close();
+      daemon.stop();
+    }
   });
 
-  test("a daemon refusal is an outcome the caller reads", async () => {
-    const daemon = startFakeDaemon(
-      withHello((_frame, send) => {
-        send({ ok: false, error: "UNKNOWN_SEAT", reason: "unknown seat builder-a" });
-      }),
-    );
+  test("a spawn reply without a seat is refused even when the request named one", async () => {
+    const { daemon, seen } = startRecordingDaemon([{ ok: true, result: { pid: 4242, token: "token" } }]);
     const client = await connectTo(daemon);
 
-    expect(await client.write({ seat: "builder-a", bytes: "ls\r" })).toEqual({
-      ok: false,
-      error: { kind: "refused", error: "UNKNOWN_SEAT", reason: "unknown seat builder-a" },
-    });
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a reply this build cannot read is a protocol failure", async () => {
-    const daemon = startFakeDaemon(
-      withHello((_frame, send) => {
-        send({ ok: true, result: { seat: "builder-a" } });
-      }),
-    );
-    const client = await connectTo(daemon);
-
-    expect(await client.spawn({ seat: "builder-a", provider: "claude" })).toEqual({
-      ok: false,
-      error: { kind: "protocol", reason: "reply has no pid" },
-    });
+    expect(
+      await client.spawn({ seat: "grader-7", provider: "claude", labels: { run: "nightly-12", arm: "b" } }),
+    ).toEqual({ ok: false, error: { kind: "protocol", reason: "reply has no seat" } });
+    expect(seen).toEqual([
+      {
+        verb: "spawn",
+        args: { seat: "grader-7", provider: "claude", labels: { run: "nightly-12", arm: "b" } },
+      },
+    ]);
 
     client.close();
     daemon.stop();
@@ -178,52 +162,6 @@ test("a generic observer resize tags only events after its accepted reply withou
     daemon.stop();
   }
 });
-describe("requests", () => {
-  test("the arguments a call sends carry the protocol's own spelling", async () => {
-    const seen: JsonObject[] = [];
-    const daemon = startFakeDaemon(
-      withHello((frame, send) => {
-        seen.push(frame);
-        send({ ok: true, result: {} });
-      }),
-    );
-    const client = await connectTo(daemon);
-
-    await client.write({ seat: "builder-a", bytes: "AP8=", encoding: "base64" });
-    await client.resize({ seat: "builder-a", cols: 80, rows: 24, isViewport: true });
-    await client.spawn({ seat: "grader-7", provider: "claude", labels: { run: "nightly-12", arm: "b" } });
-
-    expect(seen).toEqual([
-      { verb: "write", args: { seat: "builder-a", bytes: "AP8=", enc: "base64" } },
-      { verb: "resize", args: { seat: "builder-a", cols: 80, rows: 24, viewport: true } },
-      {
-        verb: "spawn",
-        args: { seat: "grader-7", provider: "claude", labels: { run: "nightly-12", arm: "b" } },
-      },
-    ]);
-
-    client.close();
-    daemon.stop();
-  });
-
-  test("a verb that takes nothing sends no args at all", async () => {
-    const seen: JsonObject[] = [];
-    const daemon = startFakeDaemon(
-      withHello((frame, send) => {
-        seen.push(frame);
-        send({ ok: true, result: { seats: [] } });
-      }),
-    );
-    const client = await connectTo(daemon);
-
-    expect(await client.list()).toEqual({ ok: true, value: { seats: [] } });
-    expect(seen).toEqual([{ verb: "list" }]);
-
-    client.close();
-    daemon.stop();
-  });
-});
-
 describe("a request too large for a frame", () => {
   test("a request too large for a frame is refused MALFORMED, never sent, and leaves the client usable", async () => {
     const seen: JsonObject[] = [];

@@ -50,26 +50,13 @@ describe("the inbox folder on disk", () => {
     expect(created.prepare().ok).toBe(true);
     expect(modeOf(created.path)).toBe(OWNER_ONLY_DIRECTORY_MODE);
 
-    const existing = createInboxFolder({ root: freshRoot("wide") });
-    mkdirSync(existing.path, { mode: READABLE_DIRECTORY_MODE });
-    expect(existing.prepare().ok).toBe(true);
-    expect(modeOf(existing.path)).toBe(OWNER_ONLY_DIRECTORY_MODE);
+    chmodSync(created.path, READABLE_DIRECTORY_MODE);
+    expect(modeOf(created.path)).toBe(READABLE_DIRECTORY_MODE);
+    expect(created.prepare().ok).toBe(true);
+    expect(modeOf(created.path)).toBe(OWNER_ONLY_DIRECTORY_MODE);
   });
 
-  test("a bound socket is 0600 after seal", () => {
-    const folder = createInboxFolder({ root: freshRoot("seal") });
-    expect(folder.prepare().ok).toBe(true);
-    const socketPath = folder.socketPathOf("builder-a");
-    const server = Bun.listen({ unix: socketPath, socket: QUIET });
-    try {
-      expect(folder.seal(socketPath).ok).toBe(true);
-      expect(modeOf(socketPath)).toBe(OWNER_ONLY_SOCKET_MODE);
-    } finally {
-      server.stop(true);
-    }
-  });
-
-  test("a connection through an alias link reaches the socket it names", async () => {
+  test("an alias reaches its sealed socket and both can be removed without deleting unrelated files", async () => {
     const folder = createInboxFolder({ root: freshRoot("link") });
     expect(folder.prepare().ok).toBe(true);
     const socketPath = folder.socketPathOf("builder-a");
@@ -85,46 +72,33 @@ describe("the inbox folder on disk", () => {
       },
     });
     try {
+      expect(folder.seal(socketPath).ok).toBe(true);
+      expect(modeOf(socketPath)).toBe(OWNER_ONLY_SOCKET_MODE);
       expect(folder.link("alias", "builder-a").ok).toBe(true);
       expect(lstatSync(`${folder.path}/alias.sock`).isSymbolicLink()).toBe(true);
       await Bun.connect({ unix: `${folder.path}/alias.sock`, socket: QUIET });
       expect(reached).toBe(true);
+
+      writeFileSync(`${folder.path}/readme.txt`, "not an entry");
+      const listed = folder.entries();
+      expect(listed.ok && [...listed.value].sort()).toEqual(["alias", "builder-a"]);
+
+      writeFileSync(`${folder.path}/note.sock`, "not a socket");
+      expect(folder.remove("note").ok).toBe(true);
+      expect(statSync(`${folder.path}/note.sock`).isFile()).toBe(true);
+      expect(folder.remove("builder-a").ok).toBe(true);
+      expect(folder.remove("alias").ok).toBe(true);
+      expect(folder.remove("builder-a").ok).toBe(true);
+      expect(() => lstatSync(socketPath)).toThrow();
+      expect(() => lstatSync(`${folder.path}/alias.sock`)).toThrow();
     } finally {
       server.stop(true);
     }
   });
 });
 
-describe("what the folder removes and lists", () => {
-  test("remove leaves a regular file and removes the daemon's own socket and link", () => {
-    const folder = createInboxFolder({ root: freshRoot("remove") });
-    expect(folder.prepare().ok).toBe(true);
-    writeFileSync(`${folder.path}/note.sock`, "not a socket");
-    const socketPath = folder.socketPathOf("builder-a");
-    const server = Bun.listen({ unix: socketPath, socket: QUIET });
-    expect(folder.link("alias", "builder-a").ok).toBe(true);
-    expect(folder.remove("note").ok).toBe(true);
-    expect(statSync(`${folder.path}/note.sock`).isFile()).toBe(true);
-    expect(folder.remove("builder-a").ok).toBe(true);
-    expect(folder.remove("alias").ok).toBe(true);
-    expect(folder.remove("builder-a").ok).toBe(true);
-    expect(() => statSync(socketPath)).toThrow();
-    expect(() => statSync(`${folder.path}/alias.sock`)).toThrow();
-    server.stop(true);
-  });
-
-  test("entries lists the sockets and links present, without the suffix", () => {
-    const folder = createInboxFolder({ root: freshRoot("entries") });
-    expect(folder.prepare().ok).toBe(true);
-    const server = Bun.listen({ unix: folder.socketPathOf("builder-a"), socket: QUIET });
-    expect(folder.link("alias", "builder-a").ok).toBe(true);
-    writeFileSync(`${folder.path}/readme.txt`, "not an entry");
-    const listed = folder.entries();
-    expect(listed.ok && [...listed.value].sort()).toEqual(["alias", "builder-a"]);
-    server.stop(true);
-  });
-
-  test("isSocketAlive distinguishes a listening socket from a dead or missing socket path", async () => {
+describe("probing for a stale socket", () => {
+  test("a listening socket stays alive even when access is denied; missing and stopped sockets do not", async () => {
     const folder = createInboxFolder({ root: freshRoot("probe") });
     expect(folder.prepare().ok).toBe(true);
     const socketPath = folder.socketPathOf("builder-a");
@@ -132,23 +106,12 @@ describe("what the folder removes and lists", () => {
     const server = Bun.listen({ unix: socketPath, socket: QUIET });
     try {
       expect(await folder.isSocketAlive?.(socketPath)).toBe(true);
-    } finally {
-      server.stop(true);
-    }
-    expect(await folder.isSocketAlive?.(socketPath)).toBe(false);
-  });
-
-  test("isSocketAlive counts a listening socket it may not connect to as alive, never as stale", async () => {
-    const folder = createInboxFolder({ root: freshRoot("refused") });
-    expect(folder.prepare().ok).toBe(true);
-    const socketPath = folder.socketPathOf("builder-a");
-    const server = Bun.listen({ unix: socketPath, socket: QUIET });
-    try {
       chmodSync(socketPath, NO_PERMISSION_MODE);
       expect(await folder.isSocketAlive?.(socketPath)).toBe(true);
     } finally {
       chmodSync(socketPath, OWNER_ONLY_SOCKET_MODE);
       server.stop(true);
     }
+    expect(await folder.isSocketAlive?.(socketPath)).toBe(false);
   });
 });

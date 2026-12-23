@@ -20,43 +20,8 @@ const OWNER_SEARCHES_MODE = 0o755;
 // Permissions do not stop root, so these run only where they can show anything.
 const isRoot = process.getuid?.() === 0;
 
-describe("transcript adapter sizing a transcript", () => {
-  test("size returns byte size and undefined for missing file", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-size";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      expect(adapter.size(path)).toBeUndefined();
-
-      writeTranscript(path, [userLine("hello"), assistantLine("world")]);
-      const bytes = readFileSync(path).length;
-      expect(adapter.size(path)).toBe(bytes);
-    });
-  });
-
-  test("size returns 0 for empty file", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-empty";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, []);
-      expect(adapter.size(path)).toBe(0);
-    });
-  });
-});
-
 describe("transcript adapter on a file not written yet", () => {
-  test("a file not written yet has no size, and counting it throws rather than answer 0", () => {
+  test("a missing transcript cannot be counted and has no size until its empty file appears", () => {
     withHome((homeDir) => {
       const adapter = adapterFor(homeDir, () => ({
         provider: "claude",
@@ -72,6 +37,10 @@ describe("transcript adapter on a file not written yet", () => {
           normalized: adapter.normalize("hello world"),
         }),
       ).toThrow();
+      expect(adapter.readLatestAssistantText(path)).toBeUndefined();
+
+      writeTranscript(path, []);
+      expect(adapter.size(path)).toBe(0);
       expect(adapter.readLatestAssistantText(path)).toBeUndefined();
     });
   });
@@ -102,20 +71,7 @@ describe.skipIf(isRoot)("transcript adapter on a transcript that cannot be read"
         chmodSync(path, OWNER_WRITES_MODE);
       }
       expect(adapter.countMatches(path, { fromByte: 0, toByte: bytes, normalized })).toBe(1);
-    });
-  });
-});
 
-describe.skipIf(isRoot)("transcript adapter on a transcript in a folder that cannot be searched", () => {
-  test("a transcript in a folder that cannot be searched cannot be sized, and is not reported absent", () => {
-    withHome((homeDir) => {
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir: "/home/m/x",
-        harnessSessionId: "hidden",
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [userLine("host: hello there")]);
       const folder = path.slice(0, path.lastIndexOf("/"));
 
       chmodSync(folder, NO_ACCESS_MODE);
@@ -130,48 +86,21 @@ describe.skipIf(isRoot)("transcript adapter on a transcript in a folder that can
   });
 });
 
-describe("transcript adapter on lines that are not whole", () => {
-  test("unparseable lines are skipped, never thrown", () => {
+describe("transcript adapter on a last line the harness has not finished", () => {
+  test("malformed records and a truncated last line do not hide valid turns", () => {
     withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-broken";
       const adapter = adapterFor(homeDir, () => ({
         provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
+        workDir: "/home/m/x",
+        harnessSessionId: "sess-trunc",
       }));
       const path = locatedPath(adapter, "builder-a");
       writeTranscript(path, [
-        userLine("good message"),
+        userLine("first"),
         "this is not json",
-        "{ broken json",
-        assistantLine("ok"),
+        "{ broken json with first",
+        assistantLine("answer one"),
       ]);
-      const size = sizeOf(adapter, path);
-      expect(
-        adapter.countMatches(path, {
-          fromByte: 0,
-          toByte: size,
-          normalized: adapter.normalize("good message"),
-        }),
-      ).toBe(1);
-      expect(adapter.readLatestAssistantText(path)).toBe("ok");
-    });
-  });
-});
-
-describe("transcript adapter on a last line the harness has not finished", () => {
-  test("truncated last line is ignored", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-trunc";
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-      writeTranscript(path, [userLine("first"), assistantLine("answer one")]);
       const sizeBefore = sizeOf(adapter, path);
       expect(
         adapter.countMatches(path, {

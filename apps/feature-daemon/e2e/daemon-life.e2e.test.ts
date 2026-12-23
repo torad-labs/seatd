@@ -43,10 +43,12 @@ async function connectRawWhenFree(daemon: BootedDaemon): Promise<RawConnection> 
 }
 
 describe("error codes", () => {
-  test("an unknown seat, an untrusted provider, and a seat's token that is refused nothing", async () => {
+  test("after seat and frame errors the host reconnects and still sees the peer spawned by a seat token", async () => {
     const daemon = await cleanups.startDaemon();
     expect(refusalOf(await daemon.host.write({ seat: "ghost", bytes: "boo" })).error).toBe("UNKNOWN_SEAT");
     expect(refusalOf(await daemon.host.readScreen("ghost")).error).toBe("UNKNOWN_SEAT");
+    const submitted = await drive(daemon.root, daemon.host.submit({ seat: "ghost", text: "hello" }));
+    expect(refusalOf(submitted).error).toBe("UNKNOWN_SEAT");
     // A kill of a seat that is not there is an answer, not a refusal.
     expect(unwrap(await daemon.host.kill("ghost")).isKilled).toBe(false);
     expect(refusalOf(await daemon.host.spawn({ seat: "bad", provider: "emacs" })).error).toBe("SPAWN_FAILED");
@@ -58,10 +60,7 @@ describe("error codes", () => {
     expect(unwrap(await seatClient.spawn({ seat: "other", provider: "claude" })).seat).toBe("other");
     expect(refusalOf(await seatClient.readScreen("ghost")).error).toBe("UNKNOWN_SEAT");
     seatClient.close();
-  });
 
-  test("malformed frames and unregistered verbs, the legacy's handler-less ones too, over a raw connection", async () => {
-    const daemon = await cleanups.startDaemon();
     // The host token holds one active connection: the library client lets go before the raw
     // connection takes its place, and the token frees when the daemon sees the socket close.
     daemon.host.close();
@@ -87,22 +86,14 @@ describe("error codes", () => {
     raw.send({ verb: "frob" });
     const unregistered = await raw.next();
     expect(unregistered.error).toBe("MALFORMED");
+    raw.send({ verb: "alive", args: { seat: "other" } });
+    expect(await raw.next()).toEqual({ ok: true, result: { alive: true } });
     raw.close();
   });
 });
 
 describe("daemon life: refusing", () => {
-  test("quiesce refuses new work", async () => {
-    const daemon = await cleanups.startDaemon();
-    unwrap(await daemon.host.spawn({ seat: "early", provider: "claude" }));
-    const quiesced = unwrap(await drive(daemon.root, daemon.host.quiesce()));
-    expect(quiesced.isQuiesced).toBe(true);
-    expect(refusalOf(await daemon.host.spawn({ seat: "late", provider: "claude" })).error).toBe(
-      "BACKEND_DENIED",
-    );
-  });
-
-  test("a second daemon on the same socket is refused the lease", async () => {
+  test("only the lease holder can serve: a rival fails and the incumbent accepts work until quiesce", async () => {
     const daemon = await cleanups.startDaemon();
     const rival = await createTestRoot({
       rootDir: daemon.home.rootDir,
@@ -113,6 +104,12 @@ describe("daemon life: refusing", () => {
     });
     expect(await drive(rival, rival.run())).toBe(1);
     expect(unwrap(await daemon.host.list()).seats).toHaveLength(0);
+    unwrap(await daemon.host.spawn({ seat: "early", provider: "claude" }));
+    const quiesced = unwrap(await drive(daemon.root, daemon.host.quiesce()));
+    expect(quiesced.isQuiesced).toBe(true);
+    expect(refusalOf(await daemon.host.spawn({ seat: "late", provider: "claude" })).error).toBe(
+      "BACKEND_DENIED",
+    );
   });
 });
 

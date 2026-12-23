@@ -8,7 +8,7 @@ import {
   type FakeAgy,
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
-import { AFTER, at, COMPACTED, EARLY, MIDWAY, said } from "./_acp-transcript-lines.ts";
+import { AFTER, at, COMPACTED, EARLY, MIDWAY, recordsOf, said } from "./_acp-transcript-lines.ts";
 import type { JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { createSessionMapStore, createTranscriptStore } from "./acp-files.adapter.ts";
@@ -100,7 +100,11 @@ async function resumeOver(
 test("a warm resume after agy's compaction is mended in at the tail hands agy nothing of its own", async () => {
   const resumed = await resumeOver([said("a", null, EARLY), said("b", "a", MIDWAY)], "b");
 
-  expect(resumed.transcript).toContain(AGY_SUMMARY);
+  const [first, second, boundary, summary] = recordsOf(resumed.transcript.trimEnd().split("\n"));
+  expect([first?.uuid, second?.uuid]).toEqual(["a", "b"]);
+  expect(boundary).toMatchObject({ subtype: "compact_boundary", logicalParentUuid: "b" });
+  expect(summary).toMatchObject({ isCompactSummary: true, parentUuid: boundary?.uuid });
+  expect(JSON.stringify(summary)).toContain(AGY_SUMMARY);
   expect(resumed.prompt).toContain("Back on Gemini");
   expect(resumed.prompt).not.toContain(AGY_SUMMARY);
   expect(resumed.prompt).not.toContain("another model");

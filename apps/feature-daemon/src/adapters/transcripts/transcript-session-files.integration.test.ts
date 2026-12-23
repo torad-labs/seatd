@@ -44,18 +44,6 @@ function transcriptUnder(gooseHome: string): string {
   return file;
 }
 
-test("a launch value with a trailing slash names the file with one slash between folders", () => {
-  withHome((homeDir) => {
-    const gooseHome = join(homeDir, ".goose-custom");
-    const file = transcriptUnder(gooseHome);
-    expect(locatedWith(homeDir, `${gooseHome}/`)).toBe(file);
-    expect(resolveTranscriptLayout(LAYOUT, { homeDir, env: gooseEnv(`${gooseHome}//`) })).toEqual({
-      format: "sessionFiles",
-      path: `${gooseHome}/projects/{workDirSlug}/{session}.jsonl`,
-    });
-  });
-});
-
 test("a launch value with a '.' or '..' segment, or a placeholder or wildcard of its own, names no transcript", () => {
   withHome((homeDir) => {
     const gooseHome = join(homeDir, ".goose-custom");
@@ -87,11 +75,18 @@ test("a file the kernel names by its real path is a candidate of a template writ
     mkdirSync(real, { recursive: true });
     const linked = join(homeDir, "linked-goose");
     symlinkSync(real, linked);
-    const layout = resolveTranscriptLayout(LAYOUT, { homeDir, env: gooseEnv(linked) });
+    const file = transcriptUnder(linked);
+    expect(locatedWith(homeDir, `${linked}/`)).toBe(file);
+    const layout = resolveTranscriptLayout(LAYOUT, { homeDir, env: gooseEnv(`${linked}//`) });
+    expect(layout).toEqual({
+      format: "sessionFiles",
+      path: `${linked}/projects/{workDirSlug}/{session}.jsonl`,
+    });
     if (layout?.format !== "sessionFiles") {
       throw new Error("the template resolved to no sessionFiles layout");
     }
-    const kernelPath = join(real, "projects", slugifyWorkDir(WORK_DIR), `${SESSION}.jsonl`);
+    const kernelPath = realpathSync(file);
+    expect(kernelPath).toBe(join(real, "projects", slugifyWorkDir(WORK_DIR), `${SESSION}.jsonl`));
     expect(isSessionFilesCandidate(layout, homeDir, kernelPath)).toBe(true);
     expect(isSessionFilesCandidate(layout, homeDir, join(homeDir, "other", `${SESSION}.jsonl`))).toBe(false);
   });

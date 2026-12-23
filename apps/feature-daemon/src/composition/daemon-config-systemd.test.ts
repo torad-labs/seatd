@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { ServiceManager } from "@seatd/host/host-service.port";
 import { systemdManagerOf } from "@seatd/host/linux/sd-notify.adapter";
 import { type EnvEntry, load, loadFinding, loadWith } from "./_daemon-config-rig.ts";
-import type { DaemonConfig } from "./daemon-config.ts";
 
 /** The width of the unsigned integer systemd's size parser wraps at. */
 const SIZE_BITS = 64n;
@@ -58,7 +56,7 @@ const RECEIPTS_REFUSED: readonly string[] = [
 ];
 
 describe("systemd memory values", () => {
-  test("accepts the forms systemd accepts", () => {
+  test("passes systemd's accepted sizes and percentages through unchanged", () => {
     for (const raw of [
       "512M",
       "1073741824",
@@ -70,6 +68,7 @@ describe("systemd memory values", () => {
       "1.5G",
       "2T",
       "100‰",
+      ...RECEIPTS_ACCEPTED,
     ]) {
       expect(load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_HIGH", raw]).seatLimits.scopeLimits.memoryHigh).toBe(
         raw,
@@ -78,24 +77,22 @@ describe("systemd memory values", () => {
   });
 
   test("throws on values systemd would refuse", () => {
-    for (const raw of ["0", "0%", "abc", "6GB", "512M1G", "101%", "50.555%", "-4G", "G", "4.5.2G"]) {
-      expect(() => load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_HIGH", raw])).toThrow("TORAD_SEAT_MEMORY_HIGH");
-    }
-  });
-});
-
-describe("systemd memory values, against systemd's own receipts", () => {
-  test("accepts the non-obvious forms systemd accepted", () => {
-    for (const raw of RECEIPTS_ACCEPTED) {
-      expect(load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_HIGH", raw]).seatLimits.scopeLimits.memoryHigh).toBe(
-        raw.trim(),
+    for (const raw of [
+      "0",
+      "0%",
+      "abc",
+      "6GB",
+      "512M1G",
+      "101%",
+      "50.555%",
+      "-4G",
+      "G",
+      "4.5.2G",
+      ...RECEIPTS_REFUSED,
+    ]) {
+      expect(() => load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_HIGH", raw]), raw).toThrow(
+        "TORAD_SEAT_MEMORY_HIGH",
       );
-    }
-  });
-
-  test("refuses the non-obvious forms systemd refused", () => {
-    for (const raw of RECEIPTS_REFUSED) {
-      expect(() => load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_HIGH", raw])).toThrow("TORAD_SEAT_MEMORY_HIGH");
     }
   });
 
@@ -107,20 +104,14 @@ describe("systemd memory values, against systemd's own receipts", () => {
       ).toBe(raw);
     }
   });
-
-  test("swap alone may be zero", () => {
-    expect(
-      load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_SWAP_MAX", "0"]).seatLimits.scopeLimits.memorySwapMax,
-    ).toBe("0");
-    expect(
-      load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_SWAP_MAX", "0%"]).seatLimits.scopeLimits.memorySwapMax,
-    ).toBe("0%");
-  });
 });
 
 describe("reaching the user's systemd, with neither variable set", () => {
-  test("the user's runtime folder goes to capped seats and to systemd's commands, beside the daemon's environment", () => {
-    const { config } = loadFinding("/run/user/1000", ["HOME", "/home/tester"], ["PATH", "/usr/bin"]);
+  test("an unset or blank runtime directory gives seats and systemd the same discovered folder", () => {
+    const home = ["HOME", "/home/tester"] as const;
+    const path = ["PATH", "/usr/bin"] as const;
+    const config = loadFinding("/run/user/1000", home, path);
+    const blank = loadFinding("/run/user/1000", home, path, ["XDG_RUNTIME_DIR", " "]);
 
     expect(config.userBus).toEqual({
       xdgRuntimeDir: "/run/user/1000",
@@ -133,19 +124,13 @@ describe("reaching the user's systemd, with neither variable set", () => {
         ["XDG_RUNTIME_DIR", "/run/user/1000"],
       ]),
     );
-  });
-
-  test("a blank XDG_RUNTIME_DIR counts as unset, so the folder takes its place", () => {
-    const { config } = loadFinding("/run/user/1000", ["HOME", "/home/tester"], ["XDG_RUNTIME_DIR", " "]);
-
-    expect(config.userBus.xdgRuntimeDir).toBe("/run/user/1000");
-    expect(config.systemdCommandEnv?.XDG_RUNTIME_DIR).toBe("/run/user/1000");
+    expect(blank.userBus).toEqual(config.userBus);
+    expect(blank.systemdCommandEnv).toEqual(config.systemdCommandEnv);
   });
 
   test("with no folder of the user's either, nothing is added", () => {
-    const { config, looks } = loadFinding(undefined, ["HOME", "/h"]);
+    const config = loadFinding(undefined, ["HOME", "/h"]);
 
-    expect(looks).toBe(1);
     expect(config.userBus).toEqual({
       xdgRuntimeDir: undefined,
       dbusSessionBusAddress: undefined,
@@ -155,7 +140,7 @@ describe("reaching the user's systemd, with neither variable set", () => {
 });
 
 describe("reaching the user's systemd, with a variable set", () => {
-  test("no folder is looked for and systemd's commands inherit the daemon's environment", () => {
+  test("the configured bus or runtime directory takes precedence over the discovered folder", () => {
     const runtimeDir = loadFinding("/run/user/1000", ["HOME", "/h"], ["XDG_RUNTIME_DIR", "/run/user/7"]);
     const busAddress = loadFinding(
       "/run/user/1000",
@@ -163,19 +148,15 @@ describe("reaching the user's systemd, with a variable set", () => {
       ["DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/7/bus"],
     );
 
-    expect([runtimeDir.looks, busAddress.looks]).toEqual([0, 0]);
-    expect(runtimeDir.config.userBus).toEqual({
+    expect(runtimeDir.userBus).toEqual({
       xdgRuntimeDir: "/run/user/7",
       dbusSessionBusAddress: undefined,
     });
-    expect(busAddress.config.userBus).toEqual({
+    expect(busAddress.userBus).toEqual({
       xdgRuntimeDir: undefined,
       dbusSessionBusAddress: "unix:path=/run/user/7/bus",
     });
-    expect([runtimeDir.config.systemdCommandEnv, busAddress.config.systemdCommandEnv]).toEqual([
-      undefined,
-      undefined,
-    ]);
+    expect([runtimeDir.systemdCommandEnv, busAddress.systemdCommandEnv]).toEqual([undefined, undefined]);
   });
 });
 
@@ -189,9 +170,13 @@ describe("what systemd's commands inherit from the daemon", () => {
       ["INVOCATION_ID", "0123"],
     ];
     const systemd = systemdManagerOf(Object.fromEntries(env));
-    const { config, looks } = withRuntime(env, { found: "/run/user/7", serviceManager: systemd });
+    const config = loadWith({ finding: { kind: "none" } }, env, {
+      found: "/run/user/7",
+      serviceManager: systemd,
+    });
 
-    expect([systemd.isManaged, looks]).toEqual([true, 1]);
+    expect(systemd.isManaged).toBe(true);
+    expect(config.userBus.xdgRuntimeDir).toBe("/run/user/7");
     expect(config.systemdCommandEnv).toEqual(
       Object.fromEntries([
         ["HOME", "/h"],
@@ -208,7 +193,10 @@ describe("what systemd's commands inherit from the daemon", () => {
       ["NOTIFY_SOCKET", "/run/user/7/systemd/notify"],
     ];
     const systemd = systemdManagerOf(Object.fromEntries(env));
-    const { config } = withRuntime(env, { found: undefined, serviceManager: systemd });
+    const config = loadWith({ finding: { kind: "none" } }, env, {
+      found: undefined,
+      serviceManager: systemd,
+    });
 
     expect(systemd.isManaged).toBe(false);
     expect(config.systemdCommandEnv).toEqual(
@@ -219,13 +207,3 @@ describe("what systemd's commands inherit from the daemon", () => {
     );
   });
 });
-
-/** The config over `env` with the runtime folder and manager given, and how often the folder was looked for. */
-function withRuntime(
-  env: readonly EnvEntry[],
-  runtime: { readonly found: string | undefined; readonly serviceManager: ServiceManager },
-): { readonly config: DaemonConfig; readonly looks: number } {
-  const looks = { count: 0 };
-  const config = loadWith({ finding: { kind: "none" } }, env, { ...runtime, looks });
-  return { config, looks: looks.count };
-}

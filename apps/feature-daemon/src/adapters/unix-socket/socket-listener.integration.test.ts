@@ -59,14 +59,7 @@ function absolute(raw: string): AbsolutePath {
 /** Each test owns a path of its own, so the concurrent integration tests never share a name. */
 function socketPathFor(caseName: string): AbsolutePath {
   const unique = crypto.randomUUID().slice(0, UNIQUE_SUFFIX_LENGTH);
-  return absolute(`${ROOT}/${caseName}/${unique}.sock`);
-}
-
-/** `Bun.write` creates the parent folders, so one sibling file ensures the test's directory. */
-async function ensureRootFor(socketPath: AbsolutePath): Promise<void> {
-  const marker = `${socketPath}.init`;
-  await Bun.write(marker, "x");
-  await Bun.file(marker).delete();
+  return absolute(`${ROOT}/${caseName}-${unique}.sock`);
 }
 
 async function removeQuietly(raw: string): Promise<void> {
@@ -157,45 +150,17 @@ interface TrackedListen {
 }
 
 /** Binds a listener at a path of the case's own, with its server side tracked. */
-async function listenTracked(caseName: string): Promise<TrackedListen> {
+async function listenTracked(
+  caseName: string,
+  listener = createUnixSocketListener(),
+): Promise<TrackedListen> {
   const socketPath = socketPathFor(caseName);
-  await ensureRootFor(socketPath);
   const { seen, opened } = trackServer();
-  const bound = await createUnixSocketListener().listen({ socketPath, handler: { opened } });
+  const bound = await listener.listen({ socketPath, handler: { opened } });
   return { socketPath, seen, bound };
 }
 
 describe("unix socket listener", () => {
-  test("binds, accepts, and moves bytes both ways", async () => {
-    const { socketPath, seen, bound } = await listenTracked("exchange");
-    expect(bound.ok).toBe(true);
-    if (!bound.ok) {
-      return;
-    }
-    const clientReceived: string[] = [];
-    let isClientClosed = false;
-    const client = await connectClient({
-      socketPath,
-      received: clientReceived,
-      onClosed: () => {
-        isClientClosed = true;
-      },
-    });
-    try {
-      await untilTrue(() => seen.transport !== undefined, "the server opens the connection");
-      client.write(encoder.encode("hello"));
-      await untilTrue(() => seen.received.join("").includes("hello"), "the server sees the client's bytes");
-      seen.transport?.write(encoder.encode("world"));
-      await untilTrue(() => clientReceived.join("").includes("world"), "the client sees the server's bytes");
-      expect(isClientClosed).toBe(false);
-      expect(seen.isClosed).toBe(false);
-    } finally {
-      client.terminate();
-      await bound.value.stop();
-      await removeQuietly(socketPath);
-    }
-  });
-
   test("signals drain after the socket stops taking bytes", async () => {
     const { socketPath, seen, bound } = await listenTracked("drain");
     expect(bound.ok).toBe(true);
@@ -218,42 +183,40 @@ describe("unix socket listener", () => {
 });
 
 describe("unix socket listener binding", () => {
-  test("a second bind is refused while the first is held, then granted after stop", async () => {
-    const socketPath = socketPathFor("rebind");
-    await ensureRootFor(socketPath);
+  test("only stop frees the path for rebinding, without interrupting the existing connection", async () => {
     const listener = createUnixSocketListener();
-
-    const first = await listener.listen({ socketPath, handler: IDLE_HANDLER });
-    expect(first.ok).toBe(true);
-    if (!first.ok) {
-      return;
-    }
-    const second = await listener.listen({ socketPath, handler: IDLE_HANDLER });
-    expect(second.ok).toBe(false);
-
-    await first.value.stop();
-    const third = await listener.listen({ socketPath, handler: IDLE_HANDLER });
-    expect(third.ok).toBe(true);
-    if (third.ok) {
-      await third.value.stop();
-    }
-    await removeQuietly(socketPath);
-  });
-
-  test("stop unbinds the path while open connections keep theirs", async () => {
-    const { socketPath, seen, bound } = await listenTracked("lingering");
+    const { socketPath, seen, bound } = await listenTracked("lingering", listener);
     expect(bound.ok).toBe(true);
     if (!bound.ok) {
       return;
     }
     const clientReceived: string[] = [];
-    const client = await connectClient({ socketPath, received: clientReceived, onClosed: () => undefined });
+    let isClientClosed = false;
+    const client = await connectClient({
+      socketPath,
+      received: clientReceived,
+      onClosed: () => {
+        isClientClosed = true;
+      },
+    });
     try {
       await untilTrue(() => seen.transport !== undefined, "the server opens the connection");
       client.write(encoder.encode("before"));
       await untilTrue(() => seen.received.join("").includes("before"), "bytes flow before the stop");
 
+      seen.transport?.write(encoder.encode("ready"));
+      await untilTrue(() => clientReceived.join("") === "ready", "the client sees the server's bytes");
+      expect(isClientClosed).toBe(false);
+      expect(seen.isClosed).toBe(false);
+
+      const rival = await listener.listen({ socketPath, handler: IDLE_HANDLER });
+      expect(rival.ok).toBe(false);
       await bound.value.stop();
+      const rebound = await listener.listen({ socketPath, handler: IDLE_HANDLER });
+      expect(rebound.ok).toBe(true);
+      if (rebound.ok) {
+        await rebound.value.stop();
+      }
 
       client.write(encoder.encode("after"));
       await untilTrue(
@@ -265,6 +228,9 @@ describe("unix socket listener binding", () => {
         () => clientReceived.join("").includes("back"),
         "server bytes still land after the stop",
       );
+      expect(seen.received.join("")).toBe("beforeafter");
+      expect(clientReceived.join("")).toBe("readyback");
+      expect(isClientClosed).toBe(false);
       expect(seen.isClosed).toBe(false);
     } finally {
       client.terminate();
@@ -276,7 +242,6 @@ describe("unix socket listener binding", () => {
 describe("unix socket listener sealing", () => {
   test("a refused seal refuses the listen with its reason and leaves the path free to bind", async () => {
     const socketPath = socketPathFor("refused-seal");
-    await ensureRootFor(socketPath);
     const refusingSeal = (): Result<void, ListenRefusal> => err({ reason: "cannot seal the socket" });
 
     const refused = await createUnixSocketListener({ seal: refusingSeal }).listen({

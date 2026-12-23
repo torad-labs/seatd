@@ -1,45 +1,21 @@
 import { expect, test } from "bun:test";
-import { exitsOnItsOwn, kindOf, runningAdHoc, seatNamed, storedBy } from "./_declarations-world.ts";
+import { exitsOnItsOwn, kindOf, newestOf, seatNamed, storedBy } from "./_declarations-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
-test("an unstarted durable declaration rejects a create-only collision without changing it", () => {
+test("a create-only collision preserves the declaration both before launch and after exit", async () => {
   const world = createMemoryFeatures();
-  world.declarations.declare({
-    seat: "builder-a",
-    provider: "claude",
-    workDir: "/original",
-    model: "first",
-  });
+  world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/original", model: "first" });
+  const collision = { seat: "builder-a", provider: "codex", workDir: "/replacement", ifAbsent: true };
   const before = storedBy(world, "builder-a");
-
-  const result = world.declarations.declare({
-    seat: "builder-a",
-    provider: "codex",
-    workDir: "/replacement",
-    ifAbsent: true,
-  });
-
-  expect(kindOf(result)).toBe("declarationExists");
+  expect(kindOf(world.declarations.declare(collision))).toBe("declarationExists");
   expect(storedBy(world, "builder-a")).toEqual(before);
-});
 
-test("a stopped durable declaration rejects a create-only collision without changing it", async () => {
-  const world = createMemoryFeatures();
-  world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/original" });
-  await world.drive(world.declarations.start({ seat: "builder-a" }));
+  expect((await world.drive(world.declarations.start({ seat: "builder-a" }))).ok).toBe(true);
   await exitsOnItsOwn(world, "builder-a");
-  const before = storedBy(world, "builder-a");
-
-  const result = world.declarations.declare({
-    seat: "builder-a",
-    provider: "codex",
-    workDir: "/replacement",
-    ifAbsent: true,
-  });
-
+  const stopped = storedBy(world, "builder-a");
   expect(world.seats.isAlive(seatNamed("builder-a"))).toBe(false);
-  expect(kindOf(result)).toBe("declarationExists");
-  expect(storedBy(world, "builder-a")).toEqual(before);
+  expect(kindOf(world.declarations.declare(collision))).toBe("declarationExists");
+  expect(storedBy(world, "builder-a")).toEqual(stopped);
 });
 
 test("a corrupt durable row rejects a create-only collision without repair or replacement", () => {
@@ -59,24 +35,7 @@ test("a corrupt durable row rejects a create-only collision without repair or re
   expect(world.declarationRows.get(seat)).toEqual(before);
 });
 
-test("a live ad-hoc seat rejects a create-only declaration without adding a row or stopping it", async () => {
-  const world = createMemoryFeatures();
-  const process = await runningAdHoc(world, "builder-a");
-
-  const result = world.declarations.declare({
-    seat: "builder-a",
-    provider: "claude",
-    workDir: "/replacement",
-    ifAbsent: true,
-  });
-
-  expect(kindOf(result)).toBe("declarationExists");
-  expect(world.declarationRows.get(seatNamed("builder-a"))).toBeUndefined();
-  expect(world.seats.isAlive(seatNamed("builder-a"))).toBe(true);
-  expect(process.hasExited).toBe(false);
-});
-
-test("an ad-hoc spawn awaiting admission keeps its name from a create-only declaration", async () => {
+test("an ad-hoc seat blocks a create-only declaration both while awaiting admission and while running", async () => {
   const world = createMemoryFeatures();
   const releaseScan = world.scopes.holdSurvivorScans();
   const seat = seatNamed("builder-a");
@@ -108,4 +67,15 @@ test("an ad-hoc spawn awaiting admission keeps its name from a create-only decla
   }
 
   expect((await world.drive(spawn)).ok).toBe(true);
+  const process = newestOf(world, "builder-a");
+  const live = world.declarations.declare({
+    seat: "builder-a",
+    provider: "claude",
+    workDir: "/replacement",
+    ifAbsent: true,
+  });
+  expect(kindOf(live)).toBe("declarationExists");
+  expect(world.declarationRows.get(seat)).toBeUndefined();
+  expect(world.seats.isAlive(seat)).toBe(true);
+  expect(process.hasExited).toBe(false);
 });

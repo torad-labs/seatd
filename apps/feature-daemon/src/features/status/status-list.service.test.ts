@@ -18,6 +18,7 @@ import { createStatusTranscriptMemory } from "./status-transcript.memory.ts";
 
 const printer = seatNamed("printer");
 const slow = seatNamed("slow");
+const stuck = seatNamed("stuck");
 /** A reading of a seat whose files answer each read after about 1.4 s, a little under the 2 s that pauses it. */
 const READ_MS = 1400;
 /** A seat's reading reads its processes and then its transcript. */
@@ -49,6 +50,7 @@ function world(): World {
   const process = createStatusProcessMemory();
   process.set(printer, { ...LIVE_PROCESS, pid: 1 });
   process.set(slow, { ...LIVE_PROCESS, pid: 2 });
+  process.set(stuck, { ...LIVE_PROCESS, pid: 3 });
   const activity = createStatusActivityMemory(clock);
   const service = createStatusService({
     process,
@@ -89,36 +91,24 @@ async function answeredAtOnce(
   return states;
 }
 
-/** What the lists asked beside the slow seat answered, and how long the printer took to show it started working. */
-interface Listed {
-  /** The rows of the list asked while both seats' files answered. */
-  readonly before: readonly StatusActivityState[] | undefined;
-  /** Each list's rows, or undefined for one that had not answered without the clock moving on. */
-  readonly rows: readonly (readonly StatusActivityState[] | undefined)[];
-  readonly workingAfterMs: number;
-}
-
-/**
- * Both seats are read while their files answer, nobody asks list for a while, then the slow seat's readings take
- * `readingMs` from then on, and one client asks list again and again while a watcher asks the slow seat's status.
- */
-async function listsBesideSlowSeat(readingMs: number): Promise<Listed> {
+test("lists never block as a slow seat refreshes, a stalled seat expires and a third starts working", async () => {
   const { service, activity, clock } = world();
-  const before = await answeredAtOnce(service.activityStatesOf([printer, slow]));
+  const seats = [printer, slow, stuck];
+  expect(await answeredAtOnce(service.activityStatesOf(seats))).toEqual(["idle", "idle", "idle"]);
   clock.advance(QUIET_MS);
-  activity.readsTake(slow, readingMs);
+  activity.readsTake(slow, READING_MS);
+  activity.readsTake(stuck, NEVER_MS);
   const rows: (readonly StatusActivityState[] | undefined)[] = [];
+  const pending: Promise<unknown>[] = [];
   let workingAfterMs = Number.POSITIVE_INFINITY;
   for (let at = 0; at < LISTING_MS; at += LIST_EVERY_MS) {
     if (at % STATUS_EVERY_MS === 0) {
-      void service.status(slow).catch((error: unknown) => {
-        reportError(error);
-      });
+      pending.push(service.status(slow), service.status(stuck));
     }
     if (at === STARTS_AT_MS) {
       activity.set(printer, "working");
     }
-    const states = await answeredAtOnce(service.activityStatesOf([printer, slow]));
+    const states = await answeredAtOnce(service.activityStatesOf(seats));
     rows.push(states);
     if (at >= STARTS_AT_MS && states?.[0] === "working") {
       workingAfterMs = Math.min(workingAfterMs, at - STARTS_AT_MS);
@@ -126,25 +116,15 @@ async function listsBesideSlowSeat(readingMs: number): Promise<Listed> {
     clock.advance(LIST_EVERY_MS);
     await settled();
   }
-  return { before, rows, workingAfterMs };
-}
-
-test("beside a seat whose files turn slow after a quiet while, every list answers at once with the seat's last reading", async () => {
-  const { before, rows, workingAfterMs } = await listsBesideSlowSeat(READING_MS);
-  expect(before).toEqual(["idle", "idle"]);
-  // A list that waited on the slow seat's reading would not have answered without the clock moving on.
+  // Drain the last status requests as well, so a late rejection cannot escape this test.
+  clock.advance(NEVER_MS);
+  await Promise.all(pending);
   expect(rows.filter((states) => states?.[1] !== "idle")).toEqual([]);
-  expect(workingAfterMs).toBeLessThanOrEqual(WORKING_WITHIN_MS);
-});
-
-test("beside a seat whose files stop answering, every list answers at once, its row held back and then unknown", async () => {
-  const { before, rows, workingAfterMs } = await listsBesideSlowSeat(NEVER_MS);
-  expect(before).toEqual(["idle", "idle"]);
-  expect(rows.filter((states) => states === undefined)).toEqual([]);
-  const slowRows = rows.map((states) => states?.[1]);
-  expect(slowRows[0]).toBe("idle");
-  expect(slowRows.at(-1)).toBe("unknown");
-  expect(slowRows.filter((state) => state !== "idle" && state !== "unknown")).toEqual([]);
+  const stalled = rows.map((states) => states?.[2]);
+  expect(stalled[0]).toBe("idle");
+  expect(stalled.at(-1)).toBe("unknown");
+  expect(new Set(stalled)).toEqual(new Set(["idle", "unknown"]));
+  expect(stalled.lastIndexOf("idle")).toBe(stalled.indexOf("unknown") - 1);
   expect(workingAfterMs).toBeLessThanOrEqual(WORKING_WITHIN_MS);
 });
 
@@ -164,17 +144,11 @@ test("a list row carries what the daemon assessed beside the word protocol 1 rep
   const { service, activity } = world();
   activity.set(printer, "working");
   activity.set(slow, "unobserved");
-  const listed = await service.listedActivitiesOf([printer, slow]);
-  expect(listed).toEqual([
+  const seats = [printer, seatNamed("nobody"), slow];
+  expect(await service.listedActivitiesOf(seats)).toEqual([
     { reported: "working", assessed: "working" },
+    { reported: "unknown", assessed: undefined },
     { reported: "working", assessed: "unknown" },
   ]);
-  expect(await service.activityStatesOf([printer, slow])).toEqual(["working", "working"]);
-});
-
-test("a seat with no reading to list has no assessed state, and is reported unknown", async () => {
-  const { service } = world();
-  expect(await service.listedActivitiesOf([seatNamed("nobody")])).toEqual([
-    { reported: "unknown", assessed: undefined },
-  ]);
+  expect(await service.activityStatesOf(seats)).toEqual(["working", "unknown", "working"]);
 });

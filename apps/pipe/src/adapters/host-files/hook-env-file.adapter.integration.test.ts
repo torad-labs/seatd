@@ -26,41 +26,21 @@ afterAll(() => {
   }
 });
 
-test("readBoundedTextSync loops across short reads including split UTF-8 until EOF", () => {
-  const source = new TextEncoder().encode("export ALPHA='héllo-wörld'\nexport BETA='done'\n");
+test("short reads stop at the byte cap, then resume without losing split UTF-8 through EOF", () => {
+  const tail = "export NAME='héllo-wörld'\nexport BETA='done'\n";
+  const source = new TextEncoder().encode(`aaaaabbbbbcc${tail}`);
   let cursor = 0;
-
-  const text = readBoundedTextSync((buffer, offset, length) => {
-    const remaining = source.byteLength - cursor;
-    if (remaining <= 0) {
-      return 0;
-    }
-    const count = Math.min(SHORT_READ_STEP, remaining, length);
+  const read = (buffer: Uint8Array, offset: number, length: number): number => {
+    const count = Math.min(SHORT_READ_STEP, source.byteLength - cursor, length);
     buffer.set(source.subarray(cursor, cursor + count), offset);
     cursor += count;
     return count;
-  }, source.byteLength * 2);
+  };
 
-  expect(text).toBe("export ALPHA='héllo-wörld'\nexport BETA='done'\n");
-});
-
-test("readBoundedTextSync stops at maxBytes without reading past the cap", () => {
-  const source = new TextEncoder().encode("aaaaabbbbbcccccddddd");
-  let cursor = 0;
-
-  const text = readBoundedTextSync((buffer, offset, length) => {
-    const remaining = source.byteLength - cursor;
-    if (remaining <= 0) {
-      return 0;
-    }
-    const count = Math.min(SHORT_READ_STEP, remaining, length);
-    buffer.set(source.subarray(cursor, cursor + count), offset);
-    cursor += count;
-    return count;
-  }, SMALL_CAP);
-
-  expect(text).toBe("aaaaabbbbbcc");
+  expect(readBoundedTextSync(read, SMALL_CAP)).toBe("aaaaabbbbbcc");
   expect(cursor).toBe(SMALL_CAP);
+  expect(readBoundedTextSync(read, source.byteLength * 2)).toBe(tail);
+  expect(cursor).toBe(source.byteLength);
 });
 
 test("reads multi-chunk env files, caps huge files, and refuses symlinks", async () => {

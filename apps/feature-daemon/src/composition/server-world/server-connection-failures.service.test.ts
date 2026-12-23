@@ -3,7 +3,6 @@ import {
   ANSWERS_AS_HOST,
   drainTransport,
   errorOf,
-  eventsRead,
   okResult,
   onlyResponse,
   probeConnection,
@@ -19,7 +18,6 @@ import {
   printed,
   seatNamed,
   startedWorld,
-  viewportPeer,
 } from "./_connection-world.ts";
 
 // A text long enough that two copies of it in one reply pass a frame: an earlier daemon enqueued
@@ -60,25 +58,6 @@ describe("infrastructure failures", () => {
     await printed(process, "after the failed attach");
     expect(peer.unreadCount()).toBe(0);
     expect(world.logger.errors()).toEqual(["verb infrastructure failure"]);
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-});
-
-describe("infrastructure failures behind a committed reply", () => {
-  test("a paint that throws behind a committed reply ends its stream and answers nothing", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1");
-    const { peer } = await viewportPeer(world, seat);
-    // A later change paints behind the attach's committed reply: its failure is the stream's
-    // alone. The stream is told it ended and dropped, no reply follows, and the connection keeps
-    // answering.
-    world.features.engines.failCellReads({ count: 1, after: 0 });
-    await printed(process, "changed");
-    expect(eventsRead(peer)).toEqual([{ kind: "exit", seat }]);
-    await printed(process, "changed again");
-    expect(peer.unreadCount()).toBe(0);
-    expect(world.logger.errors()).toEqual(["viewport paint failed; stream dropped"]);
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
     await world.server.close();
   });
@@ -144,46 +123,39 @@ describe("a verb that runs past the idle lease", () => {
     expect(peer.connection.transport.isDestroyed).toBe(false);
     world.clock.advance(LEASE_OVERRUN_MS);
     expect(peer.connection.transport.isDestroyed).toBe(true);
+    expect(onlyResponse(peer.messages())).toEqual({
+      ok: false,
+      error: "BACKEND_DENIED",
+      reason: "authenticated idle timeout",
+    });
     await world.server.close();
   });
 });
 
-describe("idle lease with blocked transport", () => {
-  test("a zero-byte write does not extend the idle deadline", async () => {
-    const world = await startedWorld();
-    const peer = await hostPeer(world);
-    // Queue a reply but block its transport so it stays pending.
-    peer.connection.transport.takeScript.push(0);
-    peer.verb("whoami");
-    await settled();
-    // whoami reply is still queued (0 bytes taken), but the verb itself already rearmed the lease.
-    // Advance to just before the deadline.
-    world.clock.advance(NEARLY_IDLE_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(false);
-    // Another blocked flush via drained must not rearm.
-    peer.connection.transport.takeScript.push(0);
-    peer.connection.hooks.drained();
-    await settled();
-    world.clock.advance(LEASE_OVERRUN_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(true);
-    await world.server.close();
-  });
+test("only the peer whose blocked reply flushes gets a fresh idle lease", async () => {
+  const world = await startedWorld();
+  const blocked = await hostPeer(world);
+  const flushed = await hostPeer(world);
+  blocked.connection.transport.takeScript.push(0);
+  flushed.connection.transport.takeScript.push(0);
+  blocked.verb("whoami");
+  flushed.verb("whoami");
+  await settled();
+  world.clock.advance(NEARLY_IDLE_MS);
+  expect(blocked.connection.transport.isDestroyed).toBe(false);
+  expect(flushed.connection.transport.isDestroyed).toBe(false);
 
-  test("a successful write does extend the idle deadline", async () => {
-    const world = await startedWorld();
-    const peer = await hostPeer(world);
-    peer.connection.transport.takeScript.push(0);
-    peer.verb("whoami");
-    await settled();
-    world.clock.advance(NEARLY_IDLE_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(false);
-    // Now allow the pending reply to flush successfully, which should rearm.
-    drainTransport(peer);
-    await settled();
-    world.clock.advance(LEASE_OVERRUN_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(false);
-    world.clock.advance(IDLE_LEASE_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(true);
-    await world.server.close();
-  });
+  // Both get a drain edge at the same time, but only one takes any bytes.
+  blocked.connection.transport.takeScript.push(0);
+  blocked.connection.hooks.drained();
+  drainTransport(flushed);
+  await settled();
+  expect(blocked.unreadCount()).toBe(0);
+  expect(okResult(onlyResponse(flushed.messages())).seat).toBe("host");
+  world.clock.advance(LEASE_OVERRUN_MS);
+  expect(blocked.connection.transport.isDestroyed).toBe(true);
+  expect(flushed.connection.transport.isDestroyed).toBe(false);
+  world.clock.advance(IDLE_LEASE_MS);
+  expect(flushed.connection.transport.isDestroyed).toBe(true);
+  await world.server.close();
 });

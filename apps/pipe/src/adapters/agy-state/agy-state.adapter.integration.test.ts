@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
 import { agyFixturePathOf, agyFixtureRootOf, fixtureBrainOf } from "./_agy-state-fixture.ts";
+import { statOf } from "./agy-file.adapter.ts";
 import { createAgyState } from "./agy-state.adapter.ts";
 
 const TRANSCRIPT_DIR = "conv/.system_generated/logs";
@@ -50,10 +51,15 @@ test("session mode reads only its designated transcripts, catalog, config and me
     expect(await agy.readMcpConfig()).toBe('{"mcpServers":{}}');
     expect((await agy.ruleRealPath("GEMINI.md"))?.endsWith("/GEMINI.md")).toBe(true);
     expect((await agy.readRule("GEMINI.md"))?.text).toBe("User rules");
+
+    const path = `${fixtureBrainOf(home)}/${TRANSCRIPT_DIR}/transcript.jsonl`;
+    await Bun.file(path).delete();
+    expect(await statOf(path)).toBeUndefined();
+    expect(await agy.statTranscript("conv")).toBeUndefined();
   });
 });
 
-test("session reads follow a linked Gemini root and refuse a credential path in its target", async () => {
+test("a linked Gemini root respects read mode: only an explicit outside config remains accessible when off", async () => {
   await withFixture(async (home) => {
     const target = await linkFixtureRoot(home);
     const credentials = `${target}/oauth_creds.json`;
@@ -64,6 +70,10 @@ test("session reads follow a linked Gemini root and refuse a credential path in 
     expect(await agy.readMcpConfig(`${target}/config/mcp_config.json`)).toBe('{"mcpServers":{}}');
     expect((await agy.readRule("GEMINI.md"))?.text).toBe("User rules");
     expect(await agy.readMcpConfig(credentials)).toBeUndefined();
+    const off = createTranslatorAgyState(home, "off");
+    expect(off.canRead).toBe(false);
+    expect(await off.readMcpConfig(`${target}/config/mcp_config.json`)).toBeUndefined();
+    expect(await off.readMcpConfig(`${home}/explicit.json`)).toBe('{"mcpServers":{"local":{}}}');
   });
 });
 
@@ -89,6 +99,7 @@ test("off does not resolve, read or watch session state even with a linked Gemin
       statFile: unexpectedIo,
       watchFile: unexpectedIo,
     });
+    expect(await agy.listTranscriptIds()).toEqual([]);
     expect(await agy.readTranscript("conv", { head: 4 })).toBeUndefined();
     expect(await agy.statTranscript("conv")).toBeUndefined();
     expect(
@@ -96,27 +107,9 @@ test("off does not resolve, read or watch session state even with a linked Gemin
     ).toBeUndefined();
     expect(await agy.readFullTranscriptTail("conv", Number.MAX_SAFE_INTEGER)).toBeUndefined();
     expect(await agy.listCatalogServers()).toEqual([]);
-    expect(await agy.readMcpConfig()).toBeUndefined();
-    expect(await agy.ruleRealPath("AGENTS.md")).toBeUndefined();
-    expect(await agy.readRule("GEMINI.md")).toBeUndefined();
-  });
-});
-
-test("off mode returns no Gemini state but honors a config explicitly outside the tree", async () => {
-  await withFixture(async (home) => {
-    const agy = createTranslatorAgyState(home, "off");
-    expect(agy.canRead).toBe(false);
-    expect(await agy.listTranscriptIds()).toEqual([]);
-    expect(await agy.readTranscript("conv", { head: 3 })).toBeUndefined();
-    expect(await agy.readFullTranscriptTail("conv", Number.MAX_SAFE_INTEGER)).toBeUndefined();
-    expect(await agy.statTranscript("conv")).toBeUndefined();
-    const noop = (): undefined => undefined;
-    expect(await agy.watchTranscript("conv", { onEvent: noop, onError: noop })).toBeUndefined();
-    expect(await agy.listCatalogServers()).toEqual([]);
     expect(await agy.readCatalog("caps", true)).toBeUndefined();
     expect(await agy.readMcpConfig()).toBeUndefined();
-    expect(await agy.readMcpConfig(`${home}/explicit.json`)).toBe('{"mcpServers":{"local":{}}}');
-    expect(await agy.ruleRealPath("GEMINI.md")).toBeUndefined();
+    expect(await agy.ruleRealPath("AGENTS.md")).toBeUndefined();
     expect(await agy.readRule("GEMINI.md")).toBeUndefined();
   });
 });

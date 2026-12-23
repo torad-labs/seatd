@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { selfCommandOf } from "./pipe-self.adapter.ts";
 
 /*
@@ -22,19 +22,16 @@ function scratchDirOf(): string {
   return root;
 }
 
-test("names the compiled launcher by the file it is, its links followed", () => {
+test("a launcher follows a usable link but falls back to its given path once the binary is gone", () => {
   const dir = scratchDirOf();
   const realPath = `${dir}/seatd-pipe`;
   writeFileSync(realPath, "binary");
   const linkPath = `${dir}/seatd-pipe-link`;
   symlinkSync(realPath, linkPath);
   expect(selfCommandOf({ execPath: linkPath })).toEqual({ path: realpathSync(realPath), leadingArgs: [] });
-});
-
-test("names a launcher whose path has gone by the path as it stands", () => {
-  const dir = scratchDirOf();
-  const gonePath = `${dir}/gone/seatd-pipe`;
-  expect(selfCommandOf({ execPath: gonePath })).toEqual({ path: gonePath, leadingArgs: [] });
+  unlinkSync(realPath);
+  expect(selfCommandOf({ execPath: linkPath })).toEqual({ path: linkPath, leadingArgs: [] });
+  expect(selfCommandOf({ execPath: realPath })).toEqual({ path: realPath, leadingArgs: [] });
 });
 
 test("routes a multi-call seatd binary via leading pipe subcommand unless dereferenced as seatd-pipe", () => {

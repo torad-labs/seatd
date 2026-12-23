@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type Attached, inSession } from "./_attach-fixture.ts";
 import { createFakeTerminal, until } from "./_fake-terminal.ts";
+import type { RecordedResize } from "./_stand-in-daemon.ts";
 import { type AttachEnd, STREAM_ENDED_BY_DAEMON } from "./attach-end.policy.ts";
 import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
 
@@ -14,16 +15,31 @@ const ESC = "\u001b";
 
 describe("read-only viewers", () => {
   test(
-    "shows live output, drops input and held prefixes, and preserves local detach",
+    "losing the stream during a viewport resize neither forwards held input nor reports a refusal",
     inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach({ isReadOnly: true });
+      const pending = Promise.withResolvers<{ ok: true; result: Record<string, never> }>();
+      const width = 90;
+      const { daemon, tty, ending, reports } = await attach({
+        isReadOnly: true,
+        daemon: {
+          answerResize: ({ cols }: RecordedResize) => {
+            if (cols === width) {
+              return pending.promise;
+            }
+            return { ok: true, result: {} };
+          },
+        },
+      });
       daemon.output("still visible");
       await until(() => tty.written.includes("still visible"), "the viewer's live output");
-      tty.type("do not type this\r\u0001");
-      tty.type("d");
-      expect(await ending).toEqual({ cause: "detached" });
+      tty.type("held\r\u0001");
+      tty.resize({ cols: width, rows: 24 });
+      await until(() => daemon.resizes.some((resize) => resize.cols === width), "the pending resize");
+      daemon.drop();
+      expect(await ending).toEqual({ cause: "disconnected", detail: "the daemon closed the connection" });
       expect(daemon.writes).toEqual([]);
-      expect(tty.isRaw).toBe(false);
+      expect(reports).toEqual([]);
+      expect(tty.isRaw).toBe(true);
     }),
   );
 
@@ -31,7 +47,8 @@ describe("read-only viewers", () => {
     "on raw transport, sends the seat no mouse report and still detaches locally",
     inSession(async (attach) => {
       const { daemon, tty, ending } = await attach({ isViewport: false, isReadOnly: true });
-      tty.type(`${ESC}[<64;10;5M\u0001d`);
+      tty.type(`${ESC}[<64;10;5Mdo not type this\r\u0001`);
+      tty.type("d");
       expect(await ending).toEqual({ cause: "detached" });
       expect(daemon.writes).toEqual([]);
       expect(tty.isRaw).toBe(false);
@@ -39,128 +56,54 @@ describe("read-only viewers", () => {
   );
 });
 
-describe("how an attach ends", () => {
-  test(
-    "the daemon closing the connection without an exit is a disconnect: the seat's modes are put back and raw mode stays on for the reconnect",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      expect(tty.isRaw).toBe(true);
-      daemon.drop();
-      expect(await ending).toEqual({ cause: "disconnected", detail: "the daemon closed the connection" });
-      expect(tty.written.at(-1)).toBe(TERMINAL_RESTORE);
-      expect(tty.isRaw).toBe(true);
-    }),
-  );
-
-  test(
-    "a connection that fails names its own failure in the lost line",
-    inSession(async (attach) => {
-      const { daemon, ending } = await attach();
-      daemon.sendMalformed();
-      expect(await ending).toEqual({ cause: "lost", detail: "seatd sent a malformed frame" });
-    }),
-  );
-
-  test(
-    "an exit event says the seat exited",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(tty.isRaw).toBe(false);
-    }),
-  );
-
-  test(
-    "an exit without an exit code is the daemon dropping the stream, a lost attach and never a seat exit",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      daemon.streamEnded();
-      expect(await ending).toEqual({ cause: "lost", detail: STREAM_ENDED_BY_DAEMON });
-      expect(tty.isRaw).toBe(false);
-    }),
-  );
-
-  test(
-    "output drawn before the exit reaches the terminal, and another seat's output never does",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      daemon.output("not yours", "agent-2");
-      daemon.output("hello");
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(tty.written).toEqual(["hello", TERMINAL_RESTORE]);
-    }),
-  );
-});
-
-describe("the detach chord and the signals that stop the process", () => {
-  test(
-    "the detach chord detaches",
-    inSession(async (attach) => {
-      const { tty, ending } = await attach();
-      tty.type("\u0001d");
-      expect(await ending).toEqual({ cause: "detached" });
-      expect(tty.isRaw).toBe(false);
-    }),
-  );
-
-  test(
-    "a signal that stops the process detaches and puts the terminal back",
-    inSession(async (attach) => {
-      const { tty, ending } = await attach();
-      tty.signal();
-      expect(await ending).toEqual({ cause: "detached" });
-      expect(tty.isRaw).toBe(false);
-    }),
-  );
-
-  test(
-    "the session holds the signals that stop the process only while it runs",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      expect(tty.isHoldingSignals).toBe(true);
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(tty.isHoldingSignals).toBe(false);
-    }),
-  );
-
-  test(
-    "a bare prefix held when a signal ends the session still reaches the seat",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach();
-      tty.type("\u0001");
-      tty.signal();
-      expect(await ending).toEqual({ cause: "detached" });
-      await until(() => daemon.writes.length === 1, "the held prefix");
-      expect(daemon.writes[0]?.bytes).toBe("\u0001");
-    }),
-  );
-});
-
 interface Ending {
   readonly name: string;
   end(attached: Attached): void;
-  readonly cause: AttachEnd["cause"];
+  readonly expected: AttachEnd;
+  readonly forwarded?: readonly string[];
   /** Only a disconnect keeps raw mode on, because the attach goes on to reconnect. */
   readonly isRawAfter?: boolean;
 }
 
 const ENDINGS: readonly Ending[] = [
-  { name: "the detach chord", end: ({ tty }: Attached): void => tty.type("\u0001d"), cause: "detached" },
-  { name: "a signal", end: ({ tty }: Attached): void => tty.signal(), cause: "detached" },
-  { name: "the seat's exit", end: ({ daemon }: Attached): void => daemon.exit(), cause: "seat-exited" },
+  {
+    name: "the detach chord",
+    end: ({ tty }: Attached): void => tty.type("hello\u0001d"),
+    forwarded: ["hello"],
+    expected: { cause: "detached" },
+  },
+  {
+    name: "a signal with a pending prefix",
+    end: ({ tty }: Attached): void => {
+      tty.type("\u0001");
+      tty.signal();
+    },
+    forwarded: ["\u0001"],
+    expected: { cause: "detached" },
+  },
+  {
+    name: "the seat's exit",
+    end: ({ daemon }: Attached): void => {
+      daemon.output("hello");
+      daemon.exit();
+    },
+    expected: { cause: "seat-exited" },
+  },
   {
     name: "a dropped connection",
     end: ({ daemon }: Attached): void => daemon.drop(),
-    cause: "disconnected",
+    expected: { cause: "disconnected", detail: "the daemon closed the connection" },
     isRawAfter: true,
+  },
+  {
+    name: "a malformed frame",
+    end: ({ daemon }: Attached): void => daemon.sendMalformed(),
+    expected: { cause: "lost", detail: "seatd sent a malformed frame" },
   },
   {
     name: "the daemon ending the stream",
     end: ({ daemon }: Attached): void => daemon.streamEnded(),
-    cause: "lost",
+    expected: { cause: "lost", detail: STREAM_ENDED_BY_DAEMON },
   },
 ];
 
@@ -170,12 +113,24 @@ describe("the terminal put back", () => {
       `${ending.name} puts the terminal back, last of all, before the session returns`,
       inSession(async (attach) => {
         const attached = await attach();
-        attached.daemon.output(`seat${ESC}[?1049h${ESC}[?25l${ESC}[31m`);
+        const screen = `seat${ESC}[?1049h${ESC}[?25l${ESC}[31m`;
+        attached.daemon.output("not yours", "agent-2");
+        attached.daemon.output(screen);
         await until(() => attached.tty.written.length === 1, "the seat's output");
+        expect(attached.tty.isRaw).toBe(true);
+        expect(attached.tty.isHoldingSignals).toBe(true);
         ending.end(attached);
-        expect((await attached.ending).cause).toBe(ending.cause);
-        expect(attached.tty.written.at(-1)).toBe(TERMINAL_RESTORE);
-        expect(attached.tty.written.filter((segment) => segment === TERMINAL_RESTORE)).toHaveLength(1);
+        expect(await attached.ending).toEqual(ending.expected);
+        expect(attached.tty.isHoldingSignals).toBe(false);
+        const shown = [screen];
+        if (ending.expected.cause === "seat-exited") {
+          shown.push("hello");
+        }
+        expect(attached.tty.written).toEqual([...shown, TERMINAL_RESTORE]);
+        if (ending.forwarded !== undefined) {
+          await until(() => attached.daemon.writes.length > 0, "keys held at detach");
+        }
+        expect(attached.daemon.writes.map((write) => write.bytes)).toEqual([...(ending.forwarded ?? [])]);
         expect(attached.tty.isRaw).toBe(ending.isRawAfter === true);
       }),
     );
@@ -190,9 +145,7 @@ describe("the terminal put back", () => {
     // The line state a raw seat leaves comes after the cursor restore, which brings back the seat's character sets.
     const lineState = `${ESC}[?2026l${ESC}[?7h${ESC}[4l${ESC}(B\u000f${ESC}[0 q`;
     expect(TERMINAL_RESTORE.endsWith(`${ESC}8${ESC}[?2004l${lineState}${ESC}[0m${ESC}[?25h`)).toBe(true);
-  });
-
-  test("the restore empties the kitty keyboard stack on the seat's screen and on the normal one, and resets modifyOtherKeys", () => {
+    // Keyboard protocol state belongs to each screen independently.
     const [onSeatScreen, onNormalScreen] = TERMINAL_RESTORE.split(`${ESC}[?1049l`);
     expect(onSeatScreen).toContain(`${ESC}[<99u`);
     expect(onNormalScreen).toContain(`${ESC}[<99u`);

@@ -9,6 +9,8 @@ import type { SessionFact } from "../../acp/acp-interaction-work.types.ts";
 interface RecordAnswer {
   readonly action: string;
   readonly refusal: string | undefined;
+  readonly result?: Fields;
+  readonly code?: string;
 }
 
 type Check = (value: unknown) => boolean;
@@ -44,6 +46,11 @@ const HOLDS: ReadonlyMap<string, Readonly<Record<string, Check>>> = new Map(
     said: { turn: isName, text: isText },
     "tool started": { call: isName, tool: isName, turn: isName, input: isObject },
     "tool ended": { call: isName, outcome: isName },
+    "toolReport shown": {
+      call: isName,
+      text: isText,
+      isError: (value: unknown) => typeof value === "boolean",
+    },
     "task started": { task: isName, work: isName, turn: isMaybeTurn },
     "task ended": { task: isName, outcome: isName },
     plan: { steps: Array.isArray },
@@ -80,7 +87,12 @@ function answerIn(line: Fields): RecordAnswer | undefined {
       refusal = detail;
     }
   }
-  return { action, refusal };
+  return {
+    action,
+    refusal,
+    ...(isObject(line.result) && { result: line.result }),
+    ...(isName(line.code) && { code: line.code }),
+  };
 }
 
 export type { RecordAnswer };

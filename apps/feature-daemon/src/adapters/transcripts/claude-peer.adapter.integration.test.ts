@@ -13,25 +13,31 @@ const PUBLIC_FILE = 0o666;
 const PUBLIC_DIRECTORY = 0o755;
 // The temporary folder is reached through a link on macOS (/var/folders… is /private/var/folders…), as a Claude Code
 // inbox under it is, so these state a path through a system link as well as a canonical one.
-test("writes the native frame and auth line without treating a full write as acknowledgment", async () => {
-  const root = mkdtempSync(join(tmpdir(), "seatd-peer-"));
-  mkdirSync(join(root, "inbox"), { mode: 0o700 });
-  const path = join(root, "inbox", "receiver.sock");
-  const lines: string[] = [];
-  let received: (() => void) | undefined;
-  const arrived = new Promise<void>((resolve) => {
-    received = resolve;
-  });
+// The socket can split an auth line or message across arbitrary reads.
+function receiveLines(path: string, count: number): { readonly arrived: Promise<string>; stop(): void } {
+  const arrived = Promise.withResolvers<string>();
+  const decoder = new TextDecoder();
+  let text = "";
   const server = Bun.listen({
     unix: path,
     socket: {
       data(socket: Bun.Socket, bytes: Uint8Array): void {
-        lines.push(new TextDecoder().decode(bytes));
-        socket.end();
-        received?.();
+        text += decoder.decode(bytes, { stream: true });
+        if (text.split("\n").length > count) {
+          arrived.resolve(text);
+          socket.end();
+        }
       },
     },
   });
+  return { arrived: arrived.promise, stop: (): void => server.stop(true) };
+}
+
+test("writes the native frame and auth line without treating a full write as acknowledgment", async () => {
+  const root = mkdtempSync(join(tmpdir(), "seatd-peer-"));
+  mkdirSync(join(root, "inbox"), { mode: 0o700 });
+  const path = join(root, "inbox", "receiver.sock");
+  const receiver = receiveLines(path, 2);
   chmodSync(path, OWNER_ONLY_FILE);
   try {
     const sender = createClaudePeerSender({ timeoutMs: 1000 });
@@ -43,10 +49,8 @@ test("writes the native frame and auth line without treating a full write as ack
       token: "fake-recipient-key",
       isCurrent: () => true,
     });
-    await arrived;
     expect(result).toEqual({ kind: "sent" });
-    const [auth, message] = lines
-      .join("")
+    const [auth, message] = (await receiver.arrived)
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
@@ -60,12 +64,12 @@ test("writes the native frame and auth line without treating a full write as ack
     expect(message.session_id).toBe("session-1");
     expect(message.message.content).toContain("<\\/cross-session-message>");
   } finally {
-    server.stop(true);
+    receiver.stop();
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("delivers to a socket whose folder is reached through a link, checked where the link leads", async () => {
+test("permits a linked folder, not a linked socket, and rechecks permissions on every send", async () => {
   const root = mkdtempSync(join(tmpdir(), "seatd-peer-folder-link-"));
   mkdirSync(join(root, "inbox"), { mode: 0o700 });
   symlinkSync(join(root, "inbox"), join(root, "linked-inbox"));
@@ -88,65 +92,29 @@ test("delivers to a socket whose folder is reached through a link, checked where
     isCurrent: () => true,
   };
   try {
-    expect(await createClaudePeerSender().send(request)).toEqual({ kind: "sent" });
+    const sender = createClaudePeerSender();
+    expect(await sender.send(request)).toEqual({ kind: "sent" });
+    const alias = join(root, "alias.sock");
+    symlinkSync(path, alias);
+    expect(await sender.send({ ...request, socketPath: alias })).toMatchObject({
+      kind: "refused",
+      reason: expect.stringContaining("not this user's socket"),
+    });
+    const exposed = { kind: "refused", reason: expect.stringContaining("accessible to other users") };
+    chmodSync(path, PUBLIC_FILE);
+    expect(await sender.send({ ...request, socketPath: path })).toMatchObject(exposed);
+    chmodSync(path, OWNER_ONLY_FILE);
+    expect(await sender.send(request)).toEqual({ kind: "sent" });
     chmodSync(join(root, "inbox"), PUBLIC_DIRECTORY);
-    expect(await createClaudePeerSender().send(request)).toMatchObject({ kind: "refused" });
+    expect(await sender.send(request)).toMatchObject(exposed);
+    expect(await sender.send({ ...request, socketPath: path })).toMatchObject(exposed);
   } finally {
     server.stop(true);
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test.each(["linked", "publicSocket", "publicDirectory", "pasteEnd", "pasteEndC1", "envelopeTooLarge"])(
-  "refuses unsafe native delivery: %s",
-  async (unsafe) => {
-    const root = mkdtempSync(join(tmpdir(), "seatd-peer-unsafe-"));
-    const path = join(root, "receiver.sock");
-    const server = Bun.listen({
-      unix: path,
-      socket: {
-        data(socket: Bun.Socket): void {
-          socket.end();
-        },
-      },
-    });
-    chmodSync(path, OWNER_ONLY_FILE);
-    let requested = path;
-    if (unsafe === "linked") {
-      requested = join(root, "alias.sock");
-      symlinkSync(path, requested);
-    } else if (unsafe === "publicSocket") {
-      chmodSync(path, PUBLIC_FILE);
-    } else if (unsafe === "publicDirectory") {
-      chmodSync(root, PUBLIC_DIRECTORY);
-    }
-    let text = "host: do not write here";
-    if (unsafe === "pasteEnd") {
-      text += START;
-    } else if (unsafe === "pasteEndC1") {
-      text += START_C1;
-    } else if (unsafe === "envelopeTooLarge") {
-      text = "x".repeat(MAX_TEXT_BYTES);
-    }
-    try {
-      expect(
-        await createClaudePeerSender().send({
-          socketPath: requested,
-          messageId: "unsafe",
-          sessionId: "session-1",
-          text,
-          token: undefined,
-          isCurrent: () => true,
-        }),
-      ).toMatchObject({ kind: "refused" });
-    } finally {
-      server.stop(true);
-      rmSync(root, { recursive: true, force: true });
-    }
-  },
-);
-
-test("a missing socket can recover through the same native sender without terminal fallback", async () => {
+test("a recovered socket accepts the current message but not stale ownership, end markers or oversized text", async () => {
   const root = mkdtempSync(join(tmpdir(), "seatd-peer-missing-"));
   const path = join(root, "receiver.sock");
   const sender = createClaudePeerSender();
@@ -160,39 +128,32 @@ test("a missing socket can recover through the same native sender without termin
   };
   try {
     expect(await sender.send(request)).toMatchObject({ kind: "refused", retryable: true });
-    const frames: string[] = [];
-    const server = Bun.listen({
-      unix: path,
-      socket: {
-        data(socket: Bun.Socket, bytes: Uint8Array): void {
-          frames.push(new TextDecoder().decode(bytes));
-          socket.end();
-        },
-      },
-    });
+    const receiver = receiveLines(path, 1);
     chmodSync(path, OWNER_ONLY_FILE);
     try {
+      expect(await sender.send({ ...request, isCurrent: () => false })).toEqual({
+        kind: "refused",
+        retryable: true,
+        reason: "native session ownership could not be revalidated before connecting",
+      });
+      for (const marker of [START, START_C1]) {
+        expect(await sender.send({ ...request, text: `host: ${marker}` })).toMatchObject({
+          kind: "refused",
+          reason: expect.stringContaining("paste end marker"),
+        });
+      }
+      expect(await sender.send({ ...request, text: "x".repeat(MAX_TEXT_BYTES) })).toMatchObject({
+        kind: "refused",
+        reason: expect.stringContaining("peer text limit"),
+      });
       expect(await sender.send(request)).toEqual({ kind: "sent" });
+      expect(await receiver.arrived).toContain(request.text);
     } finally {
-      server.stop(true);
+      receiver.stop();
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("refuses a changed session before connecting", async () => {
-  const sender = createClaudePeerSender({ timeoutMs: 1000 });
-  expect(
-    await sender.send({
-      socketPath: "/no-such-socket",
-      messageId: "stale",
-      sessionId: "session-1",
-      text: "host: never deliver to a replacement",
-      token: undefined,
-      isCurrent: () => false,
-    }),
-  ).toMatchObject({ kind: "refused" });
 });
 
 /* A socket whose end fails is one no real peer gives, so a child makes the connect give it one. */

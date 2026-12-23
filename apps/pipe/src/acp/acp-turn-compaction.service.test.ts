@@ -130,12 +130,13 @@ test("what agy drew after it compacted follows the boundary when the compaction 
   expect(idsOf(records.slice(0, boundaryAt))).not.toContain(again);
 });
 
-test("agy's CHECKPOINT line reads as a compaction with what it held before and whether its summary was cut", () => {
+test("a cut CHECKPOINT preserves the pre-token count and identifies the full summary by step", () => {
   const line =
     '{"step_index":446,"source":"SYSTEM","type":"CHECKPOINT","created_at":"2026-11-22T13:01:16Z","input_tokens":20309,"cache_read_tokens":500276,' +
     '"content":"# Resuming from a compaction","truncated_fields":["content"]}';
 
-  expect(parseWakeupStepsFromChunk(line)).toEqual([
+  const steps = parseWakeupStepsFromChunk(line);
+  expect(steps).toEqual([
     {
       kind: "checkpoint",
       stepIndex: CHECKPOINT_STEP,
@@ -145,9 +146,10 @@ test("agy's CHECKPOINT line reads as a compaction with what it held before and w
       createdAtMs: Date.parse("2026-11-22T13:01:16Z"),
     },
   ]);
-});
-
-test("a cut summary is read whole from the full transcript, by its own step", () => {
+  const stepIndex = steps[0]?.stepIndex;
+  if (stepIndex === undefined) {
+    throw new Error("checkpoint lost its transcript position");
+  }
   const full = [
     "ed line of an earlier step",
     '{"step_index":174,"type":"CHECKPOINT","content":"older summary"}',
@@ -155,6 +157,6 @@ test("a cut summary is read whole from the full transcript, by its own step", ()
     '{"step_index":447,"type":"PLANNER_RESPONSE","content":"mentions CHECKPOINT"}',
   ].join("\n");
 
-  expect(fullCheckpointSummaryOf(full, CHECKPOINT_STEP)).toBe("the whole summary");
+  expect(fullCheckpointSummaryOf(full, stepIndex)).toBe("the whole summary");
   expect(fullCheckpointSummaryOf(full, UNWRITTEN_STEP)).toBeUndefined();
 });

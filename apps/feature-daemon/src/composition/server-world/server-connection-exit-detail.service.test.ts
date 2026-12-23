@@ -44,36 +44,32 @@ async function subscribedWithDetail(peer: Peer, seat: SeatName): Promise<void> {
 }
 
 describe("a subscription with exitDetail (17-evaluation-layer.md section 4)", () => {
-  test("a plain subscription's ack and exit stay the bytes protocol 1 wrote", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1", { episodeLabel: "ep-41" });
-    const peer = await hostPeer(world);
-    peer.verb("subscribe", { seat });
-    await untilUnread(peer, 1);
-    expect(freshWireText(peer)).toEqual(['{"ok":true,"result":{"subscribed":true,"seat":"agent-1"}}']);
-    process.exit({ code: 0, signal: undefined });
-    await untilUnread(peer, 1);
-    expect(freshWireText(peer)).toEqual(['{"type":"event","event":"exit","seat":"agent-1"}']);
-    await world.server.close();
-  });
-
-  test("a detailed subscription's ack and notifications are the plain ones, and its exit adds the end, the pid and the labels", async () => {
+  test("two subscribers see identical protocol 1 frames until the detailed exit adds end, pid and labels", async () => {
     const world = await startedWorld();
     const { seat, process } = await liveSeat(world, "agent-1", {
       episodeLabel: "ep-41",
       labels: { "policyLineage.modelId": "m-3" },
     });
+    const plain = await hostPeer(world);
     const peer = await hostPeer(world);
+    plain.verb("subscribe", { seat });
     peer.verb("subscribe", { seat, exitDetail: true });
-    await untilUnread(peer, 1);
-    expect(freshWireText(peer)).toEqual(['{"ok":true,"result":{"subscribed":true,"seat":"agent-1"}}']);
+    await Promise.all([untilUnread(peer, 1), untilUnread(plain, 1)]);
+    const ack = freshWireText(plain);
+    expect(ack).toEqual(['{"ok":true,"result":{"subscribed":true,"seat":"agent-1"}}']);
+    expect(freshWireText(peer)).toEqual(ack);
+
     await printed(process, "some output");
-    expect(freshWireText(peer)).toEqual([
+    const output = freshWireText(plain);
+    expect(output).toEqual([
       '{"type":"event","event":"output","seat":"agent-1"}',
       '{"type":"event","event":"screen-hash-change","seat":"agent-1"}',
     ]);
+    expect(freshWireText(peer)).toEqual(output);
+
     process.exit({ code: 0, signal: undefined });
-    await untilUnread(peer, 1);
+    await Promise.all([untilUnread(peer, 1), untilUnread(plain, 1)]);
+    expect(freshWireText(plain)).toEqual(['{"type":"event","event":"exit","seat":"agent-1"}']);
     expect(freshWireText(peer)).toEqual([
       `{"type":"event","event":"exit","seat":"agent-1","end":"natural","pid":${process.pid},` +
         '"labels":{"policyLineage.modelId":"m-3","episodeLabel":"ep-41"}}',
@@ -82,6 +78,7 @@ describe("a subscription with exitDetail (17-evaluation-layer.md section 4)", ()
     const next = await liveSeat(world, "agent-1");
     await printed(next.process, "after the end");
     expect(peer.unreadCount()).toBe(0);
+    expect(plain.unreadCount()).toBe(0);
     await world.server.close();
   });
 });
@@ -107,24 +104,6 @@ describe("a subscription with exitDetail: how the episode ended", () => {
     expect(eventsRead(peer)).toEqual([
       { kind: "exit", seat: "agent-2", end: "killed", pid: killed.process.pid, labels: {} },
     ]);
-    await world.server.close();
-  });
-
-  test("after the seat exited, a detailed subscription is accepted and receives the retained exit right after its ack", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1", { episodeLabel: "ep-41" });
-    process.exit({ code: 0, signal: undefined });
-    await settled();
-    const peer = await hostPeer(world);
-    peer.verb("subscribe", { seat, exitDetail: true });
-    await untilUnread(peer, 2);
-    expect(freshWireText(peer)).toEqual([
-      '{"ok":true,"result":{"subscribed":true,"seat":"agent-1"}}',
-      `{"type":"event","event":"exit","seat":"agent-1","end":"natural","pid":${process.pid},` +
-        '"labels":{"episodeLabel":"ep-41"}}',
-    ]);
-    // The retained exit ended the subscription it was delivered to, and the connection goes on.
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
     await world.server.close();
   });
 });
@@ -172,6 +151,10 @@ describe("a subscription with exitDetail: a label that fills its frame, and a se
     peer.verb("subscribe", { seat });
     await untilUnread(peer, 1);
     expect(errorOf(onlyResponse(peer.messages())).error).toBe("UNKNOWN_SEAT");
+    peer.verb("subscribe", { seat: "ghost-9" });
+    await untilUnread(peer, 1);
+    expect(errorOf(onlyResponse(peer.messages())).error).toBe("UNKNOWN_SEAT");
+    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
     peer.verb("subscribe", { seat: "ghost-9", exitDetail: true });
     await untilUnread(peer, 1);
     expect(errorOf(onlyResponse(peer.messages())).error).toBe("UNKNOWN_SEAT");
@@ -181,13 +164,23 @@ describe("a subscription with exitDetail: a label that fills its frame, and a se
 });
 
 describe("a subscription with exitDetail: a later generation, and a raw attach", () => {
-  test("a spawn under the name forgets the retained exit, so a detailed subscription hears the new generation's exit only", async () => {
+  test("replays a retained exit after the detailed ack, then forgets it when a new generation spawns", async () => {
     const world = await startedWorld();
-    const first = await liveSeat(world, "agent-1", { episodeLabel: "ep-41" });
-    first.process.exit({ code: 0, signal: undefined });
+    const { seat, process } = await liveSeat(world, "agent-1", { episodeLabel: "ep-41" });
+    process.exit({ code: 0, signal: undefined });
     await settled();
-    const second = await liveSeat(world, "agent-1", { episodeLabel: "ep-42" });
     const peer = await hostPeer(world);
+    peer.verb("subscribe", { seat, exitDetail: true });
+    await untilUnread(peer, 2);
+    expect(freshWireText(peer)).toEqual([
+      '{"ok":true,"result":{"subscribed":true,"seat":"agent-1"}}',
+      `{"type":"event","event":"exit","seat":"agent-1","end":"natural","pid":${process.pid},` +
+        '"labels":{"episodeLabel":"ep-41"}}',
+    ]);
+    // The retained exit ended the subscription it was delivered to, and the connection goes on.
+    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
+
+    const second = await liveSeat(world, "agent-1", { episodeLabel: "ep-42" });
     peer.verb("subscribe", { seat: "agent-1", exitDetail: true });
     await untilUnread(peer, 1);
     subscribeAckOf(onlyResponse(peer.messages()));

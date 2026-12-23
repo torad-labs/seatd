@@ -31,15 +31,12 @@ function mapPathInNewFolder(): AbsolutePath {
   return parsed.value;
 }
 
-test("no file there is absent, to the look and to the read", () => {
+test("the stamp and exact bytes follow the map from absent through creation and a BOM rewrite", async () => {
   const path = mapPathInNewFolder();
 
   expect(files.look(path)).toEqual({ kind: "absent" });
   expect(files.read(path)).toEqual({ kind: "absent" });
-});
 
-test("a file there is read whole, and its look changes when the file is written again", async () => {
-  const path = mapPathInNewFolder();
   await Bun.write(path, '{"version":1}');
   const first = files.look(path);
 
@@ -47,22 +44,17 @@ test("a file there is read whole, and its look changes when the file is written 
   expect(files.look(path)).toEqual(first);
   expect(files.read(path)).toEqual({ kind: "read", text: '{"version":1}' });
 
-  await Bun.write(path, '{"version":1,"families":[]}');
+  const rewritten = "\uFEFF{}";
+  await Bun.write(path, rewritten);
   expect(files.look(path)).not.toEqual(first);
-});
+  expect(files.read(path)).toEqual({ kind: "read", text: rewritten });
 
-test("a file that opens with a byte-order mark reads with the mark kept, as the file holds it", async () => {
-  const path = mapPathInNewFolder();
-  await Bun.write(path, "\uFEFF{}");
-
-  expect(files.read(path)).toEqual({ kind: "read", text: "\uFEFF{}" });
-});
-
-test("a file past the cap is unreadable to the read, with the reason", async () => {
-  const path = mapPathInNewFolder();
   await Bun.write(path, "x".repeat(OVER_CAP_BYTES));
-
-  expect(files.read(path)).toMatchObject({ kind: "unreadable" });
+  expect(files.look(path)).toMatchObject({ kind: "present" });
+  expect(files.read(path)).toEqual({
+    kind: "unreadable",
+    reason: `is larger than ${OVER_CAP_BYTES - 1} bytes`,
+  });
 });
 
 test("a folder in the file's place is unreadable, with the reason", async () => {

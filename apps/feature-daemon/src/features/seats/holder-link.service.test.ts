@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { Result } from "#kernel/result.ts";
 import {
   connected,
   decoder,
@@ -14,12 +13,12 @@ import {
 } from "./_held-terminals-world.ts";
 import { DEFAULT_HOLDING_LIMITS } from "./held-terminals.service.ts";
 import type { SeatSignal } from "./seat.types.ts";
-import type { HolderConnection, HolderEvents, HolderRefusal, ReplayStep } from "./terminal-holder.port.ts";
+import type { ReplayStep } from "./terminal-holder.port.ts";
 
 /*
  * A lost connection to the terminal holder (20-terminal-holder.md section 6.4), over the memory holder:
- * it is retried for 10 s, after which the seats that lived through it carry on, those a new holder does
- * not know end, and past the window every seat ends while retrying goes on in the background.
+ * the same holder replays its seats' output and takes their pending controls; a new holder ends the
+ * old seats. The cases past the retry window live in holder-presence.service.test.ts.
  */
 
 /** A replay step as the test reads it: an output's text, or `resize`. */
@@ -68,31 +67,24 @@ describe("a lost connection to the same holder", () => {
 });
 
 describe("what changed while the connection was down", () => {
-  test("a process that exited while the connection was down is handed the exit it had", async () => {
+  test("reconnect delivers the actual exit of one seat and releases only the seat disposed while offline", async () => {
     const world = await connected();
     const { process } = await spawned(world, "eli-1");
+    const { process: released } = await spawned(world, "eli-2");
+    const terminal = terminalOf(world, released.pid);
     const seen = exitOf(process);
     world.holder.isReachable = false;
     world.holder.dropConnection();
     await settle();
     terminalOf(world, process.pid).end({ code: 3, signal: undefined });
+    released[Symbol.dispose]();
+    expect(terminal.isOpen).toBe(true);
     world.holder.isReachable = true;
     await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
     expect(seen.exit).toEqual({ code: 3, signal: undefined });
     expect(world.heard.endings).toEqual([]);
-  });
-
-  test("a terminal let go while the connection was down is released once the holder answers", async () => {
-    const world = await connected();
-    const { process } = await spawned(world, "eli-1");
-    world.holder.isReachable = false;
-    world.holder.dropConnection();
-    await settle();
-    process[Symbol.dispose]();
-    expect(world.holder.terminals).toHaveLength(1);
-    world.holder.isReachable = true;
-    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
-    expect(world.holder.terminals).toEqual([]);
+    expect(terminal.isOpen).toBe(false);
+    expect(world.holder.terminals.map((seat) => seat.pid)).toEqual([process.pid]);
   });
 });
 
@@ -115,30 +107,8 @@ describe("a holder that came back as a new instance", () => {
   });
 });
 
-describe("pending controls replayed across reconnect", () => {
-  test("latest resize and queued signals sent during disconnect are replayed on reconnect to the same holder", async () => {
-    const world = await connected();
-    const { process } = await spawned(world, "eli-1");
-    const terminal = terminalOf(world, process.pid);
-    world.holder.isReachable = false;
-    world.holder.dropConnection();
-    await settle();
-
-    process.resize({ cols: 100, rows: 30 });
-    process.resize({ cols: 120, rows: 40 });
-    process.signal("SIGINT");
-    process.signal("SIGKILL");
-
-    world.holder.isReachable = true;
-    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
-
-    expect(terminal.size).toEqual({ cols: 120, rows: 40 });
-    expect(terminal.signals).toEqual(["SIGINT", "SIGKILL"]);
-  });
-});
-
 describe("untracked terminals cleaned up on reconnect", () => {
-  test("an untracked terminal left on the holder (such as an in-flight spawn) is released on reconnect while left terminals stay untouched", async () => {
+  test("a reconnect closes an orphan but preserves tracked and deliberately left terminals", async () => {
     const world = await connected();
     const { process: tracked } = await spawned(world, "eli-1");
     const { process: leftProcess } = await spawned(world, "eli-2");
@@ -146,44 +116,32 @@ describe("untracked terminals cleaned up on reconnect", () => {
     const leftTerminal = terminalOf(world, leftProcess.pid);
     world.holding.leave(leftProcess);
 
-    const released: number[] = [];
-    const baseConnect = world.holder.connect;
-    const orphanId = 999;
-    world.holder.connect = async (events: HolderEvents): Promise<Result<HolderConnection, HolderRefusal>> => {
-      const result = await baseConnect(events);
-      if (!result.ok) {
-        return result;
-      }
-      const inner = result.value;
-      return {
-        ok: true,
-        value: {
-          ...inner,
-          held: [
-            ...inner.held,
-            {
-              id: orphanId,
-              pid: 9999,
-              size: { cols: 80, rows: 24 },
-              tag: { seat: "eli-orphan" },
-              spawnedAt: 1,
-              offset: 0,
-              exit: undefined,
-              replay: { size: { cols: 80, rows: 24 }, steps: [], isTruncated: false },
-            },
-          ],
-          release: (id: number): void => {
-            released.push(id);
-            inner.release(id);
-          },
-        },
-      };
-    };
-
+    world.holder.isReachable = false;
     world.holder.dropConnection();
     await settle();
 
-    expect(released).toEqual([orphanId]);
+    // Another controller creates a real terminal the disconnected daemon knows nothing about.
+    world.holder.isReachable = true;
+    const guest = await world.holder.connect({
+      output: () => undefined,
+      exited: () => undefined,
+      stopping: () => undefined,
+      disconnected: () => undefined,
+    });
+    if (!guest.ok) {
+      throw new Error(guest.error.reason);
+    }
+    const orphan = await guest.value.spawn({ ...trackedTerminal.spawn, tag: { seat: "eli-orphan" } });
+    if (!orphan.ok) {
+      throw new Error(orphan.error.reason);
+    }
+    guest.value.detach();
+    const orphanTerminal = terminalOf(world, orphan.value.pid);
+    expect(orphanTerminal.isOpen).toBe(true);
+    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
+
+    expect(orphanTerminal.isOpen).toBe(false);
+    expect(world.holder.terminals.map(({ pid }) => pid)).toEqual([tracked.pid, leftProcess.pid]);
     expect(trackedTerminal.isOpen).toBe(true);
     expect(leftTerminal.isOpen).toBe(true);
   });
@@ -196,16 +154,21 @@ const SIGNALS_PAST_THE_CAP = 100;
 const ALTERNATING: readonly SeatSignal[] = ["SIGHUP", "SIGQUIT"];
 
 describe("bounded pending signals across a long outage", () => {
-  test("the same signal twice in a row is kept once, and only the latest signals are replayed", async () => {
+  test("a signal flood cannot evict a peer's controls; each seat keeps its last size and coalesces repeats", async () => {
     const world = await connected();
     const { process } = await spawned(world, "eli-1");
     const terminal = terminalOf(world, process.pid);
+    const { process: peer } = await spawned(world, "eli-2");
+    const peerTerminal = terminalOf(world, peer.pid);
     world.holder.isReachable = false;
     world.holder.dropConnection();
     await settle();
 
-    process.signal("SIGINT");
-    process.signal("SIGINT");
+    peer.resize({ cols: 100, rows: 30 });
+    peer.resize({ cols: 120, rows: 40 });
+    peer.signal("SIGINT");
+    peer.signal("SIGINT");
+    peer.signal("SIGKILL");
     process.signal("SIGTERM");
     for (let index = 0; index < SIGNALS_PAST_THE_CAP; index += 1) {
       process.signal(ALTERNATING[index % ALTERNATING.length] ?? "SIGHUP");
@@ -215,19 +178,21 @@ describe("bounded pending signals across a long outage", () => {
     await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
 
     expect(terminal.signals).toHaveLength(MAX_PENDING_SIGNALS);
-    expect(terminal.signals.at(-1)).toBe("SIGQUIT");
-    expect(terminal.signals).not.toContain("SIGINT");
+    expect(terminal.signals).toEqual(
+      Array.from({ length: MAX_PENDING_SIGNALS / 2 }, () => ALTERNATING).flat(),
+    );
+    expect(peerTerminal.size).toEqual({ cols: 120, rows: 40 });
+    expect(peerTerminal.signals).toEqual(["SIGINT", "SIGKILL"]);
 
-    const next = await spawned(world, "eli-2");
-    const nextTerminal = terminalOf(world, next.process.pid);
+    // A second outage cannot replay the first outage's controls.
     world.holder.isReachable = false;
     world.holder.dropConnection();
     await settle();
-    next.process.signal("SIGINT");
-    next.process.signal("SIGINT");
-    next.process.signal("SIGTERM");
+    process.signal("SIGINT");
+    process.signal("SIGINT");
+    process.signal("SIGTERM");
     world.holder.isReachable = true;
     await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
-    expect(nextTerminal.signals).toEqual(["SIGINT", "SIGTERM"]);
+    expect(terminal.signals.slice(MAX_PENDING_SIGNALS)).toEqual(["SIGINT", "SIGTERM"]);
   });
 });

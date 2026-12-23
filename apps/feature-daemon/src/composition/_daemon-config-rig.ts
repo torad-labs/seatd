@@ -23,20 +23,13 @@ function entriesOrHome(entries: readonly EnvEntry[]): readonly EnvEntry[] {
 /** An environment variable and its value, or `undefined` for one the daemon does not have. */
 export type EnvEntry = readonly [string, string | undefined];
 
-/** The user's runtime folder as the host has it, and how many times the daemon looked for it. */
+/** The user's runtime folder as the host has it. */
 export interface RuntimeOptions {
   readonly found: string | undefined;
   /** The service manager that runs the daemon; absent, none does. */
   readonly serviceManager?: ServiceManager;
   /** The longest socket path the host binds; absent, the config bounds no name by it. */
   readonly socketPathBytes?: number;
-  readonly looks?: { count: number };
-}
-
-/** The config the daemon loads where the runtime folder was looked for, and how often it was. */
-export interface FoundRuntime {
-  readonly config: DaemonConfig;
-  readonly looks: number;
 }
 
 /** The pid the daemon is told it runs as. */
@@ -62,18 +55,14 @@ export function absolute(raw: string): AbsolutePath {
   return parsed.value;
 }
 
-/**
- * The config over an environment, with the legacy root's host token found as `finding` says and
- * each path looked at kept in `asked`, and the user's runtime folder as `runtime` says. The looks
- * are the filesystem's, so they are the one thing faked.
- */
 export function loadWith(
-  proof: { readonly finding: ProofFinding; readonly asked?: string[] },
+  proof: { readonly finding: ProofFinding },
   entries: readonly EnvEntry[],
   runtime: RuntimeOptions = { found: undefined },
 ): DaemonConfig {
+  const env = Object.fromEntries(entriesOrHome(entries));
   return loadDaemonConfig({
-    env: Object.fromEntries(entriesOrHome(entries)),
+    env,
     pid: DAEMON_PID,
     cwd: "/work",
     execPath: "/opt/seatd/bin/seatd",
@@ -81,15 +70,12 @@ export function loadWith(
     serviceManager: runtime.serviceManager ?? UNMANAGED,
     socketPathBytes: runtime.socketPathBytes,
     findLegacyProof: (path: string): ProofFinding => {
-      proof.asked?.push(path);
-      return proof.finding;
-    },
-    findUserRuntimeDir: (): string | undefined => {
-      if (runtime.looks !== undefined) {
-        runtime.looks.count += 1;
+      if (path === `${env.HOME}/.torad/host.token`) {
+        return proof.finding;
       }
-      return runtime.found;
+      return { kind: "none" };
     },
+    findUserRuntimeDir: (): string | undefined => runtime.found,
   });
 }
 
@@ -122,8 +108,6 @@ export function refusalOf(...entries: readonly EnvEntry[]): string {
 }
 
 /** The config over an environment, on a host where the user's runtime folder is `found`. */
-export function loadFinding(found: string | undefined, ...entries: readonly EnvEntry[]): FoundRuntime {
-  const looks = { count: 0 };
-  const config = loadWith({ finding: { kind: "none" } }, entries, { found, looks });
-  return { config, looks: looks.count };
+export function loadFinding(found: string | undefined, ...entries: readonly EnvEntry[]): DaemonConfig {
+  return loadWith({ finding: { kind: "none" } }, entries, { found });
 }

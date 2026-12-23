@@ -98,32 +98,49 @@ function exitedOf(controller: TestController, id: number): Promise<HolderMessage
 
 describe("a real holder", () => {
   test(
-    "spawns a process on a real terminal, streams its output, takes a write, a resize and a signal, and reports the exit",
+    "a resized terminal keeps its output, size and live process across a controller detach",
     async () => {
       const holder = await holderForTest();
-      const controller = await controllerOf(holder);
-      expect(kindsOf(controller)).toEqual(["welcome", "heldEnd"]);
+      const first = await controllerOf(holder);
+      expect(kindsOf(first)).toEqual(["welcome", "heldEnd"]);
       const id = await spawned(
-        controller,
-        spawnOf(1, "stty size; while read line; do printf 'got:%s;' \"$line\"; stty size; done"),
+        first,
+        spawnOf(1, "stty size; while read line; do stty size; printf 'got:%s;' \"$line\"; done"),
       );
-      await sawOutput(controller, id, "24 80");
-      controller.send(encodeWrite({ id, bytes: textEncoder.encode("hello\r") }));
-      await sawOutput(controller, id, "got:hello;");
-      controller.send(encodeResize({ id, ...RESIZED }));
-      controller.send(encodeWrite({ id, bytes: textEncoder.encode("again\r") }));
-      await sawOutput(controller, id, `${RESIZED.rows} ${RESIZED.cols}`);
-      controller.send(encodeSignal({ id, signal: "SIGTERM" }));
-      expect(await exitedOf(controller, id)).toEqual({
-        kind: "exited",
+      await sawOutput(first, id, "24 80");
+      first.send(encodeWrite({ id, bytes: textEncoder.encode("one\r") }));
+      await sawOutput(first, id, "got:one;");
+      first.send(encodeResize({ id, ...RESIZED }));
+      first.send(encodeWrite({ id, bytes: textEncoder.encode("again\r") }));
+      // The marker comes after stty, so the byte count is stable before detach.
+      await sawOutput(first, id, "got:again;");
+      const seen = outputOf(first.messages, { id });
+      expect(seen).toContain(`${RESIZED.rows} ${RESIZED.cols}`);
+      first.send(encodeDetach());
+      await first.closed;
+
+      const next = await controllerOf(holder);
+      const terminal = next.messages.find((message: HolderMessage): boolean => message.kind === "terminal");
+      expect(terminal).toMatchObject({
         id,
-        code: undefined,
-        signal: "SIGTERM",
+        tag: { seat: "e2e-1" },
+        exit: undefined,
+        offset: textEncoder.encode(seen).byteLength,
+        replay: { isTruncated: false },
+        ...RESIZED,
       });
+      expect(outputOf(next.messages, { id, kind: "replayData" })).toBe(seen);
+      next.send(encodeWrite({ id, bytes: textEncoder.encode("two\r") }));
+      await sawOutput(next, id, "got:two;");
+      expect(outputOf(next.messages, { id })).toContain(`${RESIZED.rows} ${RESIZED.cols}`);
+      next.send(encodeSignal({ id, signal: "SIGTERM" }));
+      expect(await exitedOf(next, id)).toEqual({ kind: "exited", id, code: undefined, signal: "SIGTERM" });
     },
     TEST_MS,
   );
+});
 
+describe("a real holder with concurrent exits", () => {
   test(
     "a chunk each process writes just before it exits reaches the controller before its exited",
     async () => {
@@ -154,9 +171,9 @@ describe("a real holder", () => {
   );
 });
 
-describe("a real holder that cannot start a process", () => {
+describe("a real holder's controllers", () => {
   test(
-    "a spawn the system refuses answers spawnFailed with the reason, and starts nothing",
+    "a failed spawn leaves nothing to hand over and only a valid controller can supersede the old one",
     async () => {
       const holder = await holderForTest();
       const controller = await controllerOf(holder);
@@ -167,51 +184,8 @@ describe("a real holder that cannot start a process", () => {
       expect(answer).toMatchObject({ request: 1, reason: expect.stringContaining("/no/such/program") });
       const next = await controllerOf(holder);
       expect(kindsOf(next)).toEqual(["welcome", "heldEnd"]);
-    },
-    TEST_MS,
-  );
-});
-
-describe("a real holder's controllers", () => {
-  test(
-    "a terminal is kept across a detach and handed to the next controller with its replay",
-    async () => {
-      const holder = await holderForTest();
-      const first = await controllerOf(holder);
-      const id = await spawned(
-        first,
-        spawnOf(1, "printf ready; while read line; do printf 'got:%s;' \"$line\"; done"),
-      );
-      first.send(encodeWrite({ id, bytes: textEncoder.encode("one\r") }));
-      await sawOutput(first, id, "got:one;");
-      first.send(encodeDetach());
-      await first.closed;
-
-      const next = await controllerOf(holder);
-      const terminal = next.messages.find((message: HolderMessage): boolean => message.kind === "terminal");
-      const seen = outputOf(first.messages, { id });
-      expect(terminal).toMatchObject({
-        id,
-        tag: { seat: "e2e-1" },
-        exit: undefined,
-        replay: { isTruncated: false },
-      });
-      expect(terminal).toMatchObject({ offset: textEncoder.encode(seen).byteLength });
-      expect(outputOf(next.messages, { id, kind: "replayData" })).toBe(seen);
-      next.send(encodeWrite({ id, bytes: textEncoder.encode("two\r") }));
-      await sawOutput(next, id, "got:two;");
-    },
-    TEST_MS,
-  );
-
-  test(
-    "a newer controller supersedes the older, and a wrong token is refused",
-    async () => {
-      const holder = await holderForTest();
-      const older = await controllerOf(holder);
-      await controllerOf(holder);
-      await older.waitFor((message: HolderMessage): boolean => message.kind === "superseded");
-      await older.closed;
+      await controller.waitFor((message: HolderMessage): boolean => message.kind === "superseded");
+      await controller.closed;
       const stranger = await connect(holder.socketPath);
       stranger.send(
         encodeHello({ protocol: HOLDER_PROTOCOL_VERSION, token: "not-the-token", capabilities: [] }),
@@ -222,6 +196,7 @@ describe("a real holder's controllers", () => {
         reason: expect.stringContaining("holder.token"),
       });
       await stranger.closed;
+      expect(kindsOf(next)).toEqual(["welcome", "heldEnd"]);
     },
     TEST_MS,
   );
@@ -229,30 +204,26 @@ describe("a real holder's controllers", () => {
 
 describe("a real holder's socket", () => {
   test(
-    "its socket is owner-only once it listens, whatever umask started it",
+    "a second holder cannot take over the owner-only socket or disrupt its listener",
     async () => {
       const holder = await holderForTest();
       const stats = await Bun.file(holder.socketPath).stat();
       expect(stats.isSocket()).toBe(true);
       // Distinct bits make the low three octal digits the remainder; the rules refuse bitwise operators.
       expect(stats.mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY_SOCKET_MODE);
+      const second = await startHolder(holder.root);
+      expect(await second.exited).toBe(1);
+      expect(second.logs()).toContain("another process holds the lease");
+      const first = await controllerOf(holder);
+      expect(kindsOf(first)).toEqual(["welcome", "heldEnd"]);
+      first.send(encodeDetach());
+      await first.closed;
     },
     TEST_MS,
   );
 });
 
 describe("a real holder's life", () => {
-  test(
-    "a second holder for the same root exits 1",
-    async () => {
-      const holder = await holderForTest();
-      const second = await startHolder(holder.root);
-      expect(await second.exited).toBe(1);
-      expect(second.logs()).toContain("another process holds the lease");
-    },
-    TEST_MS,
-  );
-
   test(
     "a root too long for its socket stops the start with one line naming the path and the host's limit",
     async () => {

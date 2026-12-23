@@ -19,7 +19,6 @@ import {
   BUILDER_SESSION,
   createFleetWorld,
   DELIVERY_SCRIPT,
-  FAST_TEST_TIMEOUT_MS,
   SLOW_TEST_TIMEOUT_MS,
   userTurn,
 } from "./_fleet.ts";
@@ -57,12 +56,18 @@ afterEach(world.runAll);
 
 describe("a message queued by command", () => {
   test(
-    "text piped on stdin is queued, stamped by the daemon from the token, and visible in deliveryStatus",
+    "blank stdin is refused and a nonempty message is queued with the sender identified by the token",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
       await startSeat(daemon, workDir);
 
-      const queued = await seatd(daemon, ["--json", "sendMessage", "builder-a"], {
+      const args = ["sendMessage", "builder-a"];
+      const empty = await seatd(daemon, args, { stdin: "  \n" });
+      expect(empty.exitCode).toBe(EXIT_BAD_INVOCATION);
+      expect(empty.stderr).toContain("the message is empty");
+      expect(empty.stdout).toBe("");
+
+      const queued = await seatd(daemon, ["--json", ...args], {
         stdin: "hello\nbuilder\n",
       });
       expect(queued.exitCode).toBe(0);
@@ -101,54 +106,6 @@ describe("a message queued by command", () => {
       expect(row.result).toMatchObject({ text: "host: --force now", idempotencyKey: "k1" });
     },
     SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("a message that is refused before it is queued", () => {
-  test(
-    "an empty message on standard input is a bad invocation, exit 2, that says the message is empty and prints no queued message",
-    async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
-      await startSeat(daemon, workDir);
-
-      const run = await seatd(daemon, ["sendMessage", "builder-a"], { stdin: "  \n" });
-
-      expect(run.exitCode).toBe(EXIT_BAD_INVOCATION);
-      expect(run.stderr).toContain("the message is empty");
-      expect(run.stdout).toBe("");
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "--wait after the message text is a bad invocation that names it, and nothing is queued",
-    async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, {
-        scriptFor: scriptOf(DELIVERY_SCRIPT),
-        pasteConfirmWindowMs: SHORT_CONFIRM_WINDOW_MS,
-      });
-      await startSeat(daemon, workDir);
-
-      const json = await seatdDriven(daemon, LATE_WAIT_JSON);
-      expect(json.exitCode).toBe(EXIT_BAD_INVOCATION);
-      expect(jsonOf(json)).toMatchObject({
-        ok: false,
-        command: "sendMessage",
-        error: "USAGE",
-        reason: expect.stringContaining("--wait follows the message text"),
-      });
-      const words = await seatdDriven(daemon, LATE_WAIT_WORDS);
-      expect(words.exitCode).toBe(EXIT_BAD_INVOCATION);
-      expect(words.stderr).toContain("put options before the text");
-
-      // The same words with --wait first are one message, and the only text the seat is ever given.
-      const sent = await seatdDriven(daemon, EARLY_WAIT_JSON);
-      expect(jsonOf(sent).result).toMatchObject({ recipient: "builder-a", text: "host: hello builder" });
-      const typed = daemon.recording.typedInto("builder-a").join("");
-      expect(typed.split("host: hello builder")).toHaveLength(2);
-      expect(typed).not.toContain("--wait");
-    },
-    LONG_TEST_TIMEOUT_MS,
   );
 });
 
@@ -235,7 +192,7 @@ describe("--wait follows a message to its end", () => {
 
 describe("--wait on a message no transcript shows", () => {
   test(
-    "--wait ends 5 with the row when the message reached the seat but no transcript ever showed it",
+    "only a correctly positioned --wait queues the message; without a transcript it exits 5 with the row",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, {
         scriptFor: scriptOf(TWO_DELIVERIES_SCRIPT),
@@ -243,25 +200,42 @@ describe("--wait on a message no transcript shows", () => {
       });
       await startSeat(daemon, workDir);
 
-      const json = await seatdDriven(daemon, [
-        "--json",
-        "sendMessage",
-        "builder-a",
-        "--wait",
-        "hello builder",
-      ]);
+      const invalid = await seatdDriven(daemon, LATE_WAIT_JSON);
+      expect(invalid.exitCode).toBe(EXIT_BAD_INVOCATION);
+      expect(jsonOf(invalid)).toMatchObject({
+        ok: false,
+        command: "sendMessage",
+        error: "USAGE",
+        reason: expect.stringContaining("--wait follows the message text"),
+      });
+      const invalidText = await seatdDriven(daemon, LATE_WAIT_WORDS);
+      expect(invalidText.exitCode).toBe(EXIT_BAD_INVOCATION);
+      expect(invalidText.stderr).toContain("put options before the text");
+
+      // Moving --wait before the words should produce the first and only delivery so far.
+      const json = await seatdDriven(daemon, EARLY_WAIT_JSON);
+      const typed = daemon.recording.typedInto("builder-a").join("");
+      expect(typed.split("host: hello builder")).toHaveLength(2);
+      expect(typed).not.toContain("--wait");
       expect(json.exitCode).toBe(EXIT_NOT_CONFIRMED);
       expect(jsonOf(json)).toMatchObject({
         ok: false,
         command: "sendMessage",
         error: "DELIVERY_UNVERIFIABLE",
-        result: { state: "unverifiable", recipient: "builder-a", failureReason: null },
+        result: {
+          state: "unverifiable",
+          recipient: "builder-a",
+          text: "host: hello builder",
+          failureReason: null,
+        },
       });
 
       const words = await seatdDriven(daemon, ["sendMessage", "builder-a", "--wait", "hello", "builder"]);
       expect(words.exitCode).toBe(EXIT_NOT_CONFIRMED);
       expect(words.stderr).toContain("was never confirmed in the seat's transcript");
       expect(words.stdout).toBe("");
+      expect(words.stderr).not.toContain("\r");
+      expect(words.stderr).not.toContain("\u001b");
     },
     LONG_TEST_TIMEOUT_MS,
   );
@@ -269,7 +243,7 @@ describe("--wait on a message no transcript shows", () => {
 
 describe("--wait and deliveryStatus on a message that fails or is unknown", () => {
   test(
-    "--wait ends 5 when the explicit profiles policy refuses a message to a login shell, which is never woken",
+    "a shell refusal stores a failed row (exit 5), unlike an unissued message id (exit 3)",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
       unwrap(await daemon.host.declare({ seat: "shell-a", provider: "/bin/bash", workDir }));
@@ -280,29 +254,31 @@ describe("--wait and deliveryStatus on a message that fails or is unknown", () =
       const run = await seatdDriven(daemon, ["--json", "sendMessage", "shell-a", "--wait", "ls"]);
 
       expect(run.exitCode).toBe(EXIT_NOT_CONFIRMED);
-      expect(jsonOf(run)).toMatchObject({
+      const failed = jsonOf(run);
+      expect(failed).toMatchObject({
         ok: false,
         error: "DELIVERY_FAILED",
         reason: expect.stringContaining("shell seat: submit types and executes"),
         result: { state: "failed", failureReason: "shell seat: submit types and executes" },
       });
+      const stored = unwrap(await daemon.host.deliveryStatus(String(failed.result?.messageId)));
+      expect(stored.state).toBe("failed");
+      expect(stored.failureReason).toBe("shell seat: submit types and executes");
       // Typing into a bash prompt executes it, so nothing was typed at all.
       expect(daemon.recording.typedInto("shell-a")).toEqual([]);
+      const unknown = await seatd(daemon, [
+        "--json",
+        "deliveryStatus",
+        `${String(failed.result?.messageId)}-other`,
+      ]);
+      expect(unknown.exitCode).toBe(EXIT_UNKNOWN_SEAT);
+      expect(jsonOf(unknown)).toMatchObject({
+        ok: false,
+        command: "deliveryStatus",
+        error: "BACKEND_DENIED",
+        reason: expect.stringContaining("unknown message id"),
+      });
     },
     LONG_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "a message id the outbox never issued is exit 3",
-    async () => {
-      const { daemon } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
-
-      const run = await seatd(daemon, ["--json", "deliveryStatus", "no-such-message"]);
-
-      expect(run.exitCode).toBe(EXIT_UNKNOWN_SEAT);
-      expect(jsonOf(run)).toMatchObject({ ok: false, command: "deliveryStatus", error: "BACKEND_DENIED" });
-      expect(jsonOf(run).reason).toContain("unknown message id");
-    },
-    FAST_TEST_TIMEOUT_MS,
   );
 });

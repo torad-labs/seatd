@@ -115,12 +115,16 @@ for (const transport of TRANSPORTS) {
       // A completed paint grants no mode permission to the next ordinary frame. Raw output never gains it.
       daemon.output(`${ESC}[?1004`);
       daemon.output(`h${ESC}=${ESC}[20hafter`);
+      daemon.output(` before${ESC}]52;c;c2VjcmV0\u0007${ESC}[1;31mred${ESC}[0mafter`);
+      daemon.output(`${ESC}]52;c;again\u0007`);
       daemon.exit();
       expect(await ending).toEqual({ cause: "seat-exited" });
       // The full reset is no control a seat may send, but its stand-in, the allowlist's own resets, is drawn.
       expect(tty.written.join("")).toBe(
-        `${transport.mouseOn}${SAFE_FULL_RESET}visibleafter${TERMINAL_RESTORE}`,
+        `${transport.mouseOn}${SAFE_FULL_RESET}visibleafter before${ESC}[1;31mred${ESC}[0mafter${TERMINAL_RESTORE}`,
       );
+      expect(reports.join("\n")).not.toContain("c2VjcmV0");
+      expect(reports.join("\n")).not.toContain("secret");
       expect(reports.map((line) => line.match(BLOCKED_FAMILY)?.groups?.family)).toEqual([
         "CSI",
         "OSC",

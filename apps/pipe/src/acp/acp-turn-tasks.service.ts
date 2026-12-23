@@ -88,9 +88,10 @@ function startTrackedToolTask(state: DrawerState, toolCallId: string, card: Tool
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, { taskId: rowId, toolUseId: toolCallId, ...card.trackedTask }),
   );
-  if (card.trackedTask.taskType === "local_agent" || card.trackedTask.isBackgrounded) {
-    emitBackgroundTasksSnapshot(state);
-  }
+  emitBackgroundTasksSnapshot(
+    state,
+    card.trackedTask.taskType === "local_agent" || card.trackedTask.isBackgrounded,
+  );
   startSubagentWatch(state, toolCallId, card);
 }
 

@@ -45,9 +45,13 @@ async function renamedSeat(world: SeatWorld): Promise<Awaited<ReturnType<SeatWor
 }
 
 describe("a running seat renamed", () => {
-  test("is listed by its new name and reached by both, its process keeping the name it was launched under", async () => {
+  test("owns both names against spawn and rename while its process keeps its launch identity", async () => {
     const world = createSeatWorld();
-    const spawned = await renamedSeat(world);
+    const spawned = await world.spawned(spawnRequest("eli-1"));
+    expect(world.seats.rename(LAUNCHED, RENAMED)).toEqual({
+      ok: true,
+      value: { seat: LAUNCHED, from: LAUNCHED, to: RENAMED },
+    });
     expect(world.seats.list().map((row) => [row.seat, row.name])).toEqual([[LAUNCHED, RENAMED]]);
     expect(world.seats.seatOf(RENAMED)).toBe(LAUNCHED);
     expect(world.seats.seatOf(LAUNCHED)).toBe(LAUNCHED);
@@ -56,33 +60,18 @@ describe("a running seat renamed", () => {
     expect(world.processOf(spawned).spec.env.SEATD_SEAT).toBe(LAUNCHED);
     expect(world.isTokenLive(spawned.token)).toBe(true);
     expect(world.journalKinds()).toContain("seat_renamed");
-  });
 
-  test("answers the rename with the name it was launched under and the one it had", async () => {
-    const world = createSeatWorld();
-    await world.spawned(spawnRequest("eli-1"));
-    expect(world.seats.rename(LAUNCHED, RENAMED)).toEqual({
-      ok: true,
-      value: { seat: LAUNCHED, from: LAUNCHED, to: RENAMED },
-    });
-  });
-});
-
-describe("a running seat's two names", () => {
-  test("holds both names: no spawn takes either while it runs", async () => {
-    const world = createSeatWorld();
-    await renamedSeat(world);
     expect(world.seats.isNameHeld(RENAMED)).toBe(true);
     expect(await world.seats.spawn(spawnRequest(RENAMED))).toEqual({
       ok: false,
       error: { kind: "alreadyLive", seat: RENAMED },
     });
-    expect((await world.seats.spawn(spawnRequest(LAUNCHED))).ok).toBe(false);
-  });
+    expect(await world.seats.spawn(spawnRequest(LAUNCHED))).toEqual({
+      ok: false,
+      error: { kind: "alreadyLive", seat: LAUNCHED },
+    });
 
-  test("is refused a name another seat holds or answers to, one no seat may have, and while it is not running", async () => {
-    const world = createSeatWorld();
-    await renamedSeat(world);
+    // Both names are just as exclusive for a rename as for a spawn.
     await world.spawned(spawnRequest("eli-2"));
     expect(world.seats.rename(OTHER, RENAMED)).toEqual({
       ok: false,
@@ -104,11 +93,11 @@ describe("a running seat's two names", () => {
   });
 });
 
-describe("a running seat renamed past its root's inbox socket", () => {
-  test("is refused a name past the longest its root allows, since the alias would get an inbox socket too", async () => {
+describe("the inbox socket under a long root", () => {
+  test("spawn and rename enforce the same last byte for the launch name and its alias", async () => {
     const world = createSeatWorld({ nameMaxBytes: ROOT_LONGEST_NAME_BYTES });
-    await world.spawned(spawnRequest("eli-1"));
-    expect(world.seats.rename(LAUNCHED, seatNamed("x".repeat(ROOT_LONGEST_NAME_BYTES + 1)))).toEqual({
+    const tooLong = "x".repeat(ROOT_LONGEST_NAME_BYTES + 1);
+    const refused = {
       ok: false,
       error: {
         kind: "nameRefused",
@@ -118,8 +107,15 @@ describe("a running seat renamed past its root's inbox socket", () => {
           longest: ROOT_LONGEST_NAME_BYTES,
         },
       },
-    });
-    expect(world.seats.rename(LAUNCHED, seatNamed("x".repeat(ROOT_LONGEST_NAME_BYTES))).ok).toBe(true);
+    } as const;
+    expect(await world.seats.spawn(spawnRequest(tooLong))).toEqual(refused);
+    expect(world.launcher.processes).toEqual([]);
+    const spawned = await world.spawned(spawnRequest("x".repeat(ROOT_LONGEST_NAME_BYTES)));
+    expect(world.isTokenLive(spawned.token)).toBe(true);
+    expect(world.seats.rename(spawned.seat, seatNamed(tooLong))).toEqual(refused);
+    const alias = seatNamed("y".repeat(ROOT_LONGEST_NAME_BYTES));
+    expect(world.seats.rename(spawned.seat, alias).ok).toBe(true);
+    expect(world.seats.seatOf(alias)).toBe(spawned.seat);
   });
 });
 
@@ -140,13 +136,6 @@ describe("a running seat's rename, kept and undone", () => {
     expect(world.seats.isNameHeld(again)).toBe(false);
     expect(world.seatNames.list()).toEqual([]);
   });
-
-  test("is stored for the daemon that takes it over, for the episode that was running", async () => {
-    const world = createSeatWorld();
-    const spawned = await renamedSeat(world);
-    expect(world.seatNames.list()).toMatchObject([{ seat: LAUNCHED, name: RENAMED }]);
-    expect(world.seatNames.list()[0]?.episode).toBe(spawned.episode);
-  });
 });
 
 describe("a renamed seat whose process ended", () => {
@@ -163,14 +152,7 @@ describe("a renamed seat whose process ended", () => {
       [LAUNCHED, RENAMED, true],
     ]);
     expect(world.seats.seatOf(RENAMED)).toBe(LAUNCHED);
-  });
 
-  test("starts its next episode under the new name, which reaps the ended record and frees the old one", async () => {
-    const world = createSeatWorld();
-    const spawned = await renamedSeat(world);
-    const watched = world.watch(LAUNCHED);
-    world.processOf(spawned).exit({ code: 0, signal: undefined });
-    await until(() => exitsHeard(watched).length === 1);
     const next = await world.spawned(spawnRequest(RENAMED));
     expect(world.processOf(next).spec.env.SEATD_SEAT).toBe(RENAMED);
     expect(world.seats.list().map((row) => [row.seat, row.name])).toEqual([[RENAMED, RENAMED]]);
@@ -199,6 +181,7 @@ describe("a renamed seat started again", () => {
     const spawned = await renamedSeat(earlier);
     const stored = earlier.seatNames.list();
     expect(stored).toHaveLength(1);
+    expect(stored).toMatchObject([{ seat: LAUNCHED, name: RENAMED, episode: spawned.episode }]);
     const world = createSeatWorld({ seatNames: earlier.seatNames });
     await world.seats.takeOver();
     expect(world.folds).toMatchObject([{ seat: LAUNCHED, name: RENAMED }]);

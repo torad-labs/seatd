@@ -3,6 +3,7 @@ import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { announced, replied, transcriptLines, written } from "./_acp-background-turn-scene.ts";
 import { quiet, settled } from "./_acp-background-turn-world.ts";
 import { updateEnvelope } from "./_acp-fake.ts";
+import { END_TURN } from "./_acp-model-answers.ts";
 import { drawnTextOf } from "./_acp-model-trace.ts";
 import { agyReads, createSteerableAgy, promptCalls, type SteerWorld, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -18,7 +19,6 @@ const SLEEP = "sleep 420";
 const REPLY = "The tests are running in the background.";
 /** The reply's settle wait, on the scene's manual clock. */
 const SETTLE_MS = 2000;
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 interface Scene {
   readonly world: SteerWorld;

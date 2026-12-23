@@ -2,6 +2,7 @@ import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import {
+  nativeAdapterOf,
   replacementArgvOf,
   rollbackArgvOf,
   usesAcpMode,
@@ -68,6 +69,11 @@ async function tryStartChild(
       env: state.env,
       isRelayed: true,
       isCandidate: true,
+      nativeAdapter: nativeAdapterOf(
+        options.argv.slice(state.wrapper.length),
+        state.deps.self(),
+        [options.targetSwitch].filter((route) => route !== undefined),
+      ),
       isStdoutRelayed: state.isStdoutRelayed,
     });
     state.spawningChild = spawned;

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { WorkspaceWindow } from "@seatd/protocol/workspace.types";
 import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
@@ -42,79 +42,65 @@ const activities = new Map([
   ["b", "idle"],
 ]);
 
-function drawn(look: Look): string[] {
-  return windowDiagram({ window, activities, width: WIDTH, look }).map(plainText);
-}
+test("the same panes share split borders when they fit and stack at full width when they do not", () => {
+  const drawn = (width: number): string[] =>
+    windowDiagram({ window, activities, width, look: PLAIN }).map(plainText);
+  expect(drawn(WIDTH)).toEqual([
+    "┌──────────────┬ split-ab ───┐",
+    "│ pane-a00     │ pane-b00    │",
+    "│ a            │ b           │",
+    "│ working      │ idle        │",
+    "│              ├─ split-bc ──┤",
+    "│              │ pane-c00    │",
+    "│              │ c           │",
+    "│              │ no seat     │",
+    "└──────────────┴─────────────┘",
+  ]);
 
-describe("a window's diagram", () => {
-  test("draws the panes as boxes that share their borders, each split's id on its divider", () => {
-    expect(drawn(PLAIN)).toEqual([
-      "┌──────────────┬ split-ab ───┐",
-      "│ pane-a00     │ pane-b00    │",
-      "│ a            │ b           │",
-      "│ working      │ idle        │",
-      "│              ├─ split-bc ──┤",
-      "│              │ pane-c00    │",
-      "│              │ c           │",
-      "│              │ no seat     │",
-      "└──────────────┴─────────────┘",
-    ]);
-  });
-
-  test("is as wide as it is asked to be, in ASCII when the look is", () => {
-    const lines = drawn({ ...PLAIN, isAscii: true });
-    expect(lines[0]).toBe("+--------------+ split-ab ---+");
-    expect(lines.every((line) => Bun.stringWidth(line) === WIDTH)).toBe(true);
-  });
+  const lines = drawn(NARROW_WIDTH);
+  expect(lines[0]).toBe("too narrow for its splits: each pane in turn".slice(0, NARROW_WIDTH));
+  expect(lines.slice(1).filter((line) => line.startsWith("├"))).toHaveLength(2);
+  expect(lines.slice(1).every((line) => Bun.stringWidth(line) === NARROW_WIDTH)).toBe(true);
+  for (const seat of ["a", "b", "c"]) {
+    expect(lines).toContain(`│ ${seat.padEnd(NARROW_WIDTH - BOX_EDGES)} │`);
+  }
 });
 
-describe("a window's diagram at any width", () => {
-  test("gives a nested split the room its panes need, whatever ratio the outer split asks for", () => {
-    const nested: WorkspaceWindow = {
-      id: "w",
-      name: "code",
-      root: {
+test("gives a nested split the room its panes need, whatever ratio the outer split asks for", () => {
+  const nested: WorkspaceWindow = {
+    id: "w",
+    name: "code",
+    root: {
+      kind: "split",
+      id: "outer000",
+      axis: "horizontal",
+      ratio: 0.1,
+      first: {
         kind: "split",
-        id: "outer000",
+        id: "inner000",
         axis: "horizontal",
-        ratio: 0.1,
-        first: {
-          kind: "split",
-          id: "inner000",
-          axis: "horizontal",
-          ratio: 0.5,
-          first: { kind: "pane", id: "pane-alpha", seat: "alpha" },
-          second: { kind: "pane", id: "pane-beta", seat: "beta" },
-        },
-        second: { kind: "pane", id: "pane-gamma", seat: "gamma" },
+        ratio: 0.5,
+        first: { kind: "pane", id: "pane-alpha", seat: "alpha" },
+        second: { kind: "pane", id: "pane-beta", seat: "beta" },
       },
-    };
-    const lines = windowDiagram({ window: nested, activities, width: NESTED_WIDTH, look: PLAIN }).map(
-      plainText,
-    );
-    expect(lines[0]).toBe("┌──────────┬ inner000 ┬ outer000 ──────────────────────────┐");
-    expect(lines[2]).toBe("│ alpha    │ beta     │ gamma                              │");
-    expect(lines.every((line) => Bun.stringWidth(line) === NESTED_WIDTH)).toBe(true);
-  });
+      second: { kind: "pane", id: "pane-gamma", seat: "gamma" },
+    },
+  };
+  const lines = windowDiagram({ window: nested, activities, width: NESTED_WIDTH, look: PLAIN }).map(
+    plainText,
+  );
+  expect(lines[0]).toBe("┌──────────┬ inner000 ┬ outer000 ──────────────────────────┐");
+  expect(lines[2]).toBe("│ alpha    │ beta     │ gamma                              │");
+  expect(lines.every((line) => Bun.stringWidth(line) === NESTED_WIDTH)).toBe(true);
+});
 
-  test("cuts a wide seat name in cells, so its row stays as wide as the diagram", () => {
-    const wide: WorkspaceWindow = {
-      id: "w",
-      name: "code",
-      root: { kind: "pane", id: "pane-wide", seat: WIDE_SEAT },
-    };
-    const lines = windowDiagram({ window: wide, activities, width: WIDTH, look: PLAIN }).map(plainText);
-    expect(lines[2]).toBe(`│ ${"界".repeat(WIDE_KEPT)} │`);
-    expect(lines.every((line) => Bun.stringWidth(line) === WIDTH)).toBe(true);
-  });
-
-  test("draws each pane at the full width, one under another, where the width cannot hold the splits", () => {
-    const lines = windowDiagram({ window, activities, width: NARROW_WIDTH, look: PLAIN }).map(plainText);
-    expect(lines[0]).toBe("too narrow for its splits: each pane in turn".slice(0, NARROW_WIDTH));
-    expect(lines.slice(1).filter((line) => line.startsWith("├"))).toHaveLength(2);
-    expect(lines.slice(1).every((line) => Bun.stringWidth(line) === NARROW_WIDTH)).toBe(true);
-    for (const seat of ["a", "b", "c"]) {
-      expect(lines).toContain(`│ ${seat.padEnd(NARROW_WIDTH - BOX_EDGES)} │`);
-    }
-  });
+test("cuts a wide seat name in cells, so its row stays as wide as the diagram", () => {
+  const wide: WorkspaceWindow = {
+    id: "w",
+    name: "code",
+    root: { kind: "pane", id: "pane-wide", seat: WIDE_SEAT },
+  };
+  const lines = windowDiagram({ window: wide, activities, width: WIDTH, look: PLAIN }).map(plainText);
+  expect(lines[2]).toBe(`│ ${"界".repeat(WIDE_KEPT)} │`);
+  expect(lines.every((line) => Bun.stringWidth(line) === WIDTH)).toBe(true);
 });

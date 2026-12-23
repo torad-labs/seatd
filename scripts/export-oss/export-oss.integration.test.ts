@@ -21,7 +21,7 @@ import {
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-test("copies the tracked files but the private ones, keeps a link a link, and drops the tool block", async () => {
+test("the report covers exactly the public tracked copy, preserving links and modes without leaking values", async () => {
   await withRepository(TRACKED, async (tree) => {
     const run = await exported(tree);
     expect(run.exit, run.stderr).toBe(FOUND);
@@ -44,13 +44,6 @@ test("copies the tracked files but the private ones, keeps a link a link, and dr
       ),
     );
     expect(isRunnable).toEqual([true, false]);
-  });
-});
-
-test("reports each marker once a file by class and path, counts the held paths apart, and prints no value", async () => {
-  await withRepository(TRACKED, async (tree) => {
-    const run = await exported(tree);
-    expect(run.exit, run.stderr).toBe(FOUND);
     expect(hitsOf(run.stdout)).toEqual([
       "home-path\tapps/pipe/src/acp/held.test.ts",
       "home-path\tfixtures/screen-corpus/session.json",
@@ -79,8 +72,11 @@ test("reports each marker once a file by class and path, counts the held paths a
 });
 
 test("passes a tree of neutral homes, example mailboxes and allowed tool words, and exits 0", async () => {
-  await withRepository(NEUTRAL, async (tree) => {
+  const tracked = new Map(NEUTRAL);
+  tracked.set("src/api.ts", 'const URL = "https://example.com/api/home/status";\n');
+  await withRepository(tracked, async (tree) => {
     const run = await exported(tree);
+    expect(await listing(run.folder)).toContain("src/api.ts");
     expect({ exit: run.exit, stdout: run.stdout }, run.stderr).toEqual({
       exit: CLEAN,
       stdout: `summary: 0 hits under held paths (${HELD_PATHS}), 0 hits elsewhere\n`,

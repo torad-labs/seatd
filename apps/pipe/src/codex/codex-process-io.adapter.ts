@@ -1,6 +1,7 @@
 import type { SessionRecordStore, UserSessionTitle } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { linesOfBytes } from "../acp/acp-files.adapter.ts";
+import type { ByteReader } from "../pipe/pipe-stream.types.ts";
 import { isClosedPipeError } from "./codex-channel-io.adapter.ts";
 
 /*
@@ -64,7 +65,7 @@ function closeCodexProcess(
   );
 }
 
-function stdinBytes(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncIterable<Uint8Array> {
+function stdinBytes(reader: ByteReader): AsyncIterable<Uint8Array> {
   return {
     [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
       next: async (): Promise<IteratorResult<Uint8Array>> => {

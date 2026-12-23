@@ -112,29 +112,19 @@ afterAll(async () => {
 });
 
 describe("systemd group slices: setting caps", () => {
-  test("sets each cap asked on the group's slice for this boot, in systemd's units", async () => {
+  test("empty updates leave a nested slice alone, explicit removals undo each runtime cap", async () => {
     const stand = await standIn({ folder });
-    expect(await slicesOver(stand).setCaps(groupNamed("space"), ALL_CAPS)).toEqual({
-      ok: true,
-      value: undefined,
-    });
+    const slices = slicesOver(stand);
+    const group = groupNamed("space-programs");
+    const success = { ok: true, value: undefined } as const;
+    expect(await slices.setCaps(group, {})).toEqual(success);
+    expect(await stand.asked()).toEqual([]);
+    expect(await slices.setCaps(group, ALL_CAPS)).toEqual(success);
+    expect(await slices.setCaps(group, EVERY_CAP_REMOVED)).toEqual(success);
     expect(await stand.asked()).toEqual([
-      ["--user", "set-property", "--runtime", "app-seatd-space.slice", ...ALL_ASSIGNMENTS],
-    ]);
-  });
-
-  test("removes a cap set to none: no limit for a limit, systemd's default for a weight", async () => {
-    const stand = await standIn({ folder });
-    await slicesOver(stand).setCaps(groupNamed("space-programs"), EVERY_CAP_REMOVED);
-    expect(await stand.asked()).toEqual([
+      ["--user", "set-property", "--runtime", "app-seatd-space-programs.slice", ...ALL_ASSIGNMENTS],
       ["--user", "set-property", "--runtime", "app-seatd-space-programs.slice", ...REMOVALS],
     ]);
-  });
-
-  test("with no cap asked, asks systemd nothing", async () => {
-    const stand = await standIn({ folder });
-    expect(await slicesOver(stand).setCaps(groupNamed("space"), {})).toEqual({ ok: true, value: undefined });
-    expect(await stand.asked()).toEqual([]);
   });
 
   test("a refusal from systemd is answered with what systemd said", async () => {
@@ -220,25 +210,23 @@ describe("systemd group slices: reading a running slice", () => {
 });
 
 describe("systemd group slices: reading a slice that is not running", () => {
-  test("it uses nothing and holds no scope, and still answers its caps", async () => {
+  test("retains caps but reports no use or scopes, and a sentinel weight means unset", async () => {
     const stand = await standIn({
       folder,
-      shown: shownFor([...NOT_RUNNING, ["MemoryHigh", String(GIBIBYTE)]]),
+      shown: shownFor([
+        ...NOT_RUNNING,
+        ["MemoryHigh", String(GIBIBYTE)],
+        ["CPUWeight", LARGEST_U64],
+        ["IOWeight", String(OTHER_IO_WEIGHT)],
+      ]),
     });
     expect(await slicesOver(stand).read(groupNamed("space"))).toEqual({
       ok: true,
-      value: { ...NO_USE, caps: { ...NO_CAPS, memoryHigh: GIBIBYTE }, scopes: [] },
-    });
-  });
-
-  test("a weight systemd writes as the largest number it holds is no weight set", async () => {
-    const stand = await standIn({
-      folder,
-      shown: shownFor([...NOT_RUNNING, ["CPUWeight", LARGEST_U64], ["IOWeight", String(OTHER_IO_WEIGHT)]]),
-    });
-    expect(await slicesOver(stand).read(groupNamed("space"))).toEqual({
-      ok: true,
-      value: { ...NO_USE, caps: { ...NO_CAPS, ioWeight: OTHER_IO_WEIGHT }, scopes: [] },
+      value: {
+        ...NO_USE,
+        caps: { ...NO_CAPS, memoryHigh: GIBIBYTE, ioWeight: OTHER_IO_WEIGHT },
+        scopes: [],
+      },
     });
   });
 

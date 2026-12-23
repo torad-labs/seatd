@@ -8,22 +8,39 @@ import { createRelay, type Relay } from "./pipe-relay.service.ts";
 
 const SHORT_TIMEOUT_MS = 40;
 
-test("desktopSetModel calls set_session_model with pickerModelIdOf even when the seat runs --acp", async () => {
+function desktopScene(options?: {
+  readonly id?: string;
+  readonly desktopTimeoutMs?: number;
+  readonly relay?: Relay;
+}): {
+  readonly control: PipeControlRunner;
+  readonly interceptor: DesktopCalls;
+  readonly toDesktop: string[];
+} {
   const bridge = pipeBindings.process.desktop.startSession;
   const toDesktop: string[] = [];
   const interceptor = createDesktopCalls({
     writeToDesktop: (line: string): number => toDesktop.push(line),
-    uuid: (): string => "u-1",
   });
   const control = createPipeControl({
     desktopMcp: {
       bridge,
-      forwardMcp: (serverName: string, message: DesktopRecord, options?: { readonly timeoutMs?: number }) =>
-        interceptor.forward(serverName, message, options),
+      forwardMcp: (
+        serverName: string,
+        message: DesktopRecord,
+        callOptions?: { readonly timeoutMs?: number },
+      ) => interceptor.forward(serverName, message, callOptions),
     },
-    uuid: (): string => "u-1",
+    uuid: (): string => options?.id ?? "test",
+    ...(options?.relay !== undefined && { relay: options.relay }),
+    ...(options?.desktopTimeoutMs !== undefined && { desktopTimeoutMs: options.desktopTimeoutMs }),
   });
+  return { control, interceptor, toDesktop };
+}
 
+test("desktopSetModel calls set_session_model with pickerModelIdOf even when the seat runs --acp", async () => {
+  const bridge = pipeBindings.process.desktop.startSession;
+  const { control, interceptor, toDesktop } = desktopScene({ id: "u-1" });
   const pending = control.execute({
     id: "ctrl-1",
     kind: "desktopSetModel",
@@ -58,22 +75,10 @@ test("desktopSetModel calls set_session_model with pickerModelIdOf even when the
 });
 
 test("desktopSetModel returns refused on explicit Desktop MCP error, and a call that may still land on timeout", async () => {
-  const bridge = pipeBindings.process.desktop.startSession;
-  const toDesktop: string[] = [];
-  const interceptor = createDesktopCalls({
-    writeToDesktop: (line: string): number => toDesktop.push(line),
-    uuid: (): string => "u-err",
-  });
-  const control = createPipeControl({
-    desktopMcp: {
-      bridge,
-      forwardMcp: (serverName: string, message: DesktopRecord, options?: { readonly timeoutMs?: number }) =>
-        interceptor.forward(serverName, message, options),
-    },
+  const { control, interceptor, toDesktop } = desktopScene({
+    id: "u-err",
     desktopTimeoutMs: SHORT_TIMEOUT_MS,
-    uuid: (): string => "u-err",
   });
-
   const refusedCall = control.execute({
     id: "ctrl-err",
     kind: "desktopSetModel",
@@ -106,48 +111,6 @@ test("desktopSetModel returns refused on explicit Desktop MCP error, and a call 
   interceptor.stop();
 });
 
-function desktopScene(options?: { readonly desktopTimeoutMs?: number; readonly relay?: Relay }): {
-  readonly control: PipeControlRunner;
-  readonly interceptor: DesktopCalls;
-  readonly toDesktop: string[];
-} {
-  const bridge = pipeBindings.process.desktop.startSession;
-  const toDesktop: string[] = [];
-  const interceptor = createDesktopCalls({
-    writeToDesktop: (line: string): number => toDesktop.push(line),
-    uuid: (): string => "u-scene",
-  });
-  const control = createPipeControl({
-    desktopMcp: {
-      bridge,
-      forwardMcp: (
-        serverName: string,
-        message: DesktopRecord,
-        callOptions?: { readonly timeoutMs?: number },
-      ) => interceptor.forward(serverName, message, callOptions),
-    },
-    uuid: (): string => "test",
-    ...(options?.relay !== undefined && { relay: options.relay }),
-    ...(options?.desktopTimeoutMs !== undefined && { desktopTimeoutMs: options.desktopTimeoutMs }),
-  });
-  return { control, interceptor, toDesktop };
-}
-
-test("Desktop's answer to a set_session_model call that already gave up is never passed to the program", async () => {
-  const scene = desktopScene({ desktopTimeoutMs: SHORT_TIMEOUT_MS });
-  const outcome = await scene.control.execute({
-    id: "ctrl-late",
-    kind: "desktopSetModel",
-    hostSession: "local_target",
-    model: "claude-opus-4-6",
-  });
-  expect(outcome).toMatchObject({ ok: false, errorKind: "uncertain" });
-  const sent = parseSentMcp(scene.toDesktop[0] ?? "");
-  const late = mcpReplyLine(sent.requestId, { jsonrpc: "2.0", id: "x", result: { content: [] } });
-  expect(scene.interceptor.tryTakeAnswer(late)).toBe(true);
-  scene.interceptor.stop();
-});
-
 test("a Desktop seat advertises desktop-set-model before Desktop's first line arrives, not pipe-set-model", () => {
   const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
   const scene = desktopScene({ relay });
@@ -156,8 +119,8 @@ test("a Desktop seat advertises desktop-set-model before Desktop's first line ar
   scene.interceptor.stop();
 });
 
-test("Desktop's JSON-RPC error says why a switch was refused, and a suffix alone names no model", async () => {
-  const scene = desktopScene();
+test("Desktop refusals and empty model IDs settle immediately; a later timed-out reply is still absorbed", async () => {
+  const scene = desktopScene({ desktopTimeoutMs: SHORT_TIMEOUT_MS });
   const refusing = scene.control.execute({
     id: "ctrl-rpc",
     kind: "desktopSetModel",
@@ -188,6 +151,16 @@ test("Desktop's JSON-RPC error says why a switch was refused, and a suffix alone
     }),
   ).toMatchObject({ ok: false, errorKind: "refused" });
   expect(scene.toDesktop).toHaveLength(1);
+  const outcome = await scene.control.execute({
+    id: "ctrl-late",
+    kind: "desktopSetModel",
+    hostSession: "local_target",
+    model: "claude-opus-4-6",
+  });
+  expect(outcome).toMatchObject({ ok: false, errorKind: "uncertain" });
+  const timedOut = parseSentMcp(scene.toDesktop[1] ?? "");
+  const late = mcpReplyLine(timedOut.requestId, { jsonrpc: "2.0", id: "x", result: { content: [] } });
+  expect(scene.interceptor.tryTakeAnswer(late)).toBe(true);
   scene.interceptor.stop();
 });
 

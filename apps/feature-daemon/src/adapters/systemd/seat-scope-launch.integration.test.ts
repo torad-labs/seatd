@@ -21,34 +21,21 @@ afterAll(scratch.removeAll);
 describe("systemd seat scopes: what a launch sets", () => {
   const runtimeDir = "/run/user/1000";
   const busAddress = "unix:path=/run/user/1000/bus";
-  const rows = [
-    {
-      name: "both of the daemon's ways to the user's systemd, when it has both",
-      userBus: { xdgRuntimeDir: runtimeDir, dbusSessionBusAddress: busAddress },
-      expected: Object.fromEntries([
-        ["XDG_RUNTIME_DIR", runtimeDir],
-        ["DBUS_SESSION_BUS_ADDRESS", busAddress],
-      ]),
-    },
-    {
-      name: "the runtime dir alone, so the seat's systemd-run finds the daemon's manager there and no bus is set",
-      userBus: { xdgRuntimeDir: runtimeDir, dbusSessionBusAddress: undefined },
-      expected: Object.fromEntries([["XDG_RUNTIME_DIR", runtimeDir]]),
-    },
-    {
-      name: "the bus address alone, and no runtime dir",
-      userBus: { xdgRuntimeDir: undefined, dbusSessionBusAddress: busAddress },
-      expected: Object.fromEntries([["DBUS_SESSION_BUS_ADDRESS", busAddress]]),
-    },
-  ];
-  test.each(rows)("a launch sets $name", ({ userBus, expected }) => {
-    const { scopes } = newScopes({ binaryDirectories: [toolsFolder], userBus });
-    expect(prepared(scopes, seatNamed("eli")).env).toEqual(expected);
-  });
-
-  test("names both variables as its own, so no caller's value of either reaches a capped seat", () => {
-    const { scopes } = newScopes({ binaryDirectories: [toolsFolder] });
-    expect(scopes.variables).toEqual(["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]);
+  test("the manager variables are always reserved but exported only when supplied", () => {
+    const runtime = ["XDG_RUNTIME_DIR", runtimeDir];
+    const bus = ["DBUS_SESSION_BUS_ADDRESS", busAddress];
+    const names = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
+    for (const entries of [[runtime], [bus], [runtime, bus]]) {
+      const expected = Object.fromEntries(entries);
+      const userBus = {
+        xdgRuntimeDir: expected.XDG_RUNTIME_DIR,
+        dbusSessionBusAddress: expected.DBUS_SESSION_BUS_ADDRESS,
+      };
+      const { scopes, lines } = newScopes({ binaryDirectories: [toolsFolder], userBus });
+      expect(scopes.variables).toEqual(names);
+      expect(prepared(scopes, seatNamed("eli")).env).toEqual(expected);
+      expect(lines).toEqual([]);
+    }
   });
 
   test("holds every cap, caps groups, keeps every process in its scope and accounts its use", () => {

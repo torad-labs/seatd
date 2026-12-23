@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { runRows as runArgumentRows } from "./_verb-argument-rows.ts";
-import { accepts, refusal, runRows, without } from "./_verb-result-rows.ts";
+import { accepts, refusal, without } from "./_verb-result-rows.ts";
 import { helloCapabilities } from "./capabilities.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { SEAT_GROUPS_CAPABILITY } from "./seat-placement.ts";
@@ -45,119 +44,43 @@ const STATUS: JsonObject = {
   ],
 };
 
-describe("a launch's group and caps", () => {
-  test("spawn carries a group and its seat's caps as sent", () => {
-    const parsed = parseSpawn({
-      seat: "files",
-      provider: "/usr/bin/bun",
-      group: "space-programs",
-      limits: { memoryMax: "512M", cpuWeight: 20 },
-    });
-    expect(parsed).toMatchObject({
-      ok: true,
-      value: { group: "space-programs", limits: { memoryMax: "512M", cpuWeight: 20 } },
-    });
-  });
-
-  test("a spawn that names no group and no caps carries neither", () => {
-    const parsed = parseSpawn({ seat: "files", provider: "/usr/bin/bun" });
-    expect(parsed.ok && "group" in parsed.value).toBe(false);
-    expect(parsed.ok && "limits" in parsed.value).toBe(false);
-  });
-
-  test("a group that is not a string, or caps that are not an object, are refused", () => {
-    expect<unknown>(parseSpawn({ seat: "s", provider: "p", group: 7 })).toEqual(
-      refusal("group must be a string"),
-    );
-    expect<unknown>(parseSpawn({ seat: "s", provider: "p", limits: "512M" })).toEqual(
-      refusal("limits must be an object"),
-    );
-    expect<unknown>(parseDeclare({ seat: "s", provider: "p", workDir: "/w", group: ["a"] })).toEqual(
-      refusal("group must be a string"),
-    );
-    expect<unknown>(parseStart({ seat: "s", group: false })).toEqual(refusal("group must be a string"));
-  });
-
-  test("declare and start carry a group, and one left out keeps what is stored", () => {
-    expect<unknown>(
-      parseDeclare({ seat: "s", provider: "p", workDir: "/w", group: "space-sessions" }),
-    ).toMatchObject({
-      ok: true,
-      value: { group: "space-sessions" },
-    });
-    expect<unknown>(parseStart({ seat: "s", group: "space-sessions" })).toMatchObject({
-      ok: true,
-      value: { group: "space-sessions" },
-    });
-    expect<unknown>(parseStart({ seat: "s" })).toMatchObject({ ok: true, value: { group: undefined } });
-  });
+test("every launch accepts the same group and rejects non-strings rather than dropping them", () => {
+  const launch = { seat: "files", provider: "/usr/bin/bun", workDir: "/w" };
+  const group = "space-programs";
+  for (const parse of [parseSpawn, parseDeclare, parseStart]) {
+    expect(parse({ ...launch, group })).toMatchObject({ ok: true, value: { group } });
+    expect<unknown>(parse({ ...launch, group: 7 })).toEqual(refusal("group must be a string"));
+  }
+  expect<unknown>(parseStart({ seat: "files" })).toMatchObject({ ok: true, value: { group: undefined } });
+  const limits = { memoryMax: "512M", cpuWeight: 20 };
+  expect(parseSpawn({ ...launch, group, limits })).toMatchObject({ ok: true, value: { group, limits } });
+  expect<unknown>(parseSpawn({ ...launch, limits: "512M" })).toEqual(refusal("limits must be an object"));
 });
 
-describe("groupSet's and groupStatus's arguments", () => {
-  runArgumentRows(GROUP_SET_VERB.parseArguments, [
-    {
-      name: "a group and its caps",
-      args: { group: "space", caps: { memoryHigh: "8G", cpuQuota: "none" } },
-      expected: accepts({ group: "space", caps: { memoryHigh: "8G", cpuQuota: "none" } }),
-    },
-    { name: "no group", args: { caps: {} }, expected: refusal("missing group") },
-    { name: "no caps", args: { group: "space" }, expected: refusal("caps must be an object") },
-    {
-      name: "caps that are not an object",
-      args: { group: "space", caps: [] },
-      expected: refusal("caps must be an object"),
-    },
-  ]);
-  runArgumentRows(GROUP_STATUS_VERB.parseArguments, [
-    { name: "a group", args: { group: "space" }, expected: accepts({ group: "space" }) },
-    { name: "no group", args: {}, expected: refusal("missing group") },
-  ]);
+test("a group is mandatory for both verbs but only groupSet takes caps", () => {
+  const group = "space";
+  const caps = { memoryHigh: "8G", cpuQuota: "none" };
+  const request = { group, caps };
+  expect<unknown>(GROUP_SET_VERB.parseArguments({ caps })).toEqual(refusal("missing group"));
+  expect<unknown>(GROUP_STATUS_VERB.parseArguments({})).toEqual(refusal("missing group"));
+  expect<unknown>(GROUP_STATUS_VERB.parseArguments(request)).toEqual(accepts({ group }));
+  expect<unknown>(GROUP_SET_VERB.parseArguments(request)).toEqual(accepts(request));
+  expect<unknown>(GROUP_SET_VERB.parseArguments({ group, caps: [] })).toEqual(
+    refusal("caps must be an object"),
+  );
 });
 
-describe("groupSet's reply", () => {
-  runRows(readGroupSetResult, [
-    {
-      name: "the group, its slice and its caps as now set",
-      result: { group: "space", slice: "app-seatd-space.slice", caps: CAPS },
-      expected: accepts({ group: "space", slice: "app-seatd-space.slice", caps: CAPS }),
-    },
-    {
-      name: "a field this build does not know is left out",
-      result: { group: "space", slice: "app-seatd-space.slice", caps: { ...CAPS, swapMax: 1 }, later: true },
-      expected: accepts({ group: "space", slice: "app-seatd-space.slice", caps: CAPS }),
-    },
-    {
-      name: "a reply with no caps",
-      result: { group: "space", slice: "app-seatd-space.slice" },
-      expected: refusal("reply has no caps"),
-    },
-    {
-      name: "a cap that is neither a number nor null",
-      result: { group: "space", slice: "app-seatd-space.slice", caps: { ...CAPS, tasksMax: "4096" } },
-      expected: refusal("reply has no tasksMax"),
-    },
-  ]);
-});
-
-describe("groupStatus's reply", () => {
-  runRows(readGroupStatusResult, [
-    { name: "a group's use, caps and seats", result: STATUS, expected: accepts(STATUS) },
-    {
-      name: "a field this build does not know is left out",
-      result: { ...STATUS, memoryPeakBytes: 4096 },
-      expected: accepts(STATUS),
-    },
-    {
-      name: "a reply with no memory",
-      result: without(STATUS, "memoryBytes"),
-      expected: refusal("reply has no memoryBytes"),
-    },
-    {
-      name: "a seat with no scope",
-      result: { ...STATUS, seats: [{ seat: "files", group: "space" }] },
-      expected: refusal("reply has no scope"),
-    },
-  ]);
+test("a caps reply ignores future fields, not missing caps or string-valued limits", () => {
+  const target = { group: "space", slice: "app-seatd-space.slice" };
+  expect<unknown>(readGroupSetResult({ ...target, caps: { ...CAPS, swapMax: 1 }, later: true })).toEqual(
+    accepts({ ...target, caps: CAPS }),
+  );
+  expect<unknown>(readGroupSetResult(target)).toEqual(refusal("reply has no caps"));
+  for (const key of Object.keys(CAPS)) {
+    expect<unknown>(readGroupSetResult({ ...target, caps: { ...CAPS, [key]: "4096" } }), key).toEqual(
+      refusal(`reply has no ${key}`),
+    );
+  }
 });
 
 describe("seat-groups", () => {
@@ -174,4 +97,14 @@ describe("seat-groups", () => {
     const hello = helloCapabilities(VERB_CAPABILITIES);
     expect(hello.indexOf(SEAT_GROUPS_CAPABILITY)).toBe(hello.indexOf("spawn-detached") + 1);
   });
+});
+
+test("group status ignores added counters but requires memory and every member's scope", () => {
+  expect<unknown>(readGroupStatusResult({ ...STATUS, memoryPeakBytes: 4096 })).toEqual(accepts(STATUS));
+  expect<unknown>(readGroupStatusResult(without(STATUS, "memoryBytes"))).toEqual(
+    refusal("reply has no memoryBytes"),
+  );
+  expect<unknown>(readGroupStatusResult({ ...STATUS, seats: [{ seat: "files", group: "space" }] })).toEqual(
+    refusal("reply has no scope"),
+  );
 });

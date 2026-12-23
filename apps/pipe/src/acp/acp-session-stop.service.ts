@@ -1,6 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { stopCarriedRow } from "./acp-carried-stop.service.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { diagnosticIdOf } from "./acp-input-admission.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { stopOwnedSchedule } from "./acp-owned-schedule-mcp.service.ts";
@@ -67,6 +68,7 @@ const DEFAULT_STOP_CONFIRM_MS = 2000;
 /** One `stop_task`, as Desktop asked it. */
 interface StopAsk {
   readonly requestId: string;
+  readonly diagnosticId: string;
   /** The row Desktop named. */
   readonly rowId: string;
   /** The task behind the row, by the session's own name for it; none when the row is no task's. */
@@ -95,7 +97,7 @@ function note(
   if (isRowStop(ask)) {
     ({ live } = ask);
   }
-  const { requestId, taskId } = ask;
+  const { diagnosticId: requestId, taskId } = ask;
   state.deps.log(stopDiagnosticOf({ ...said, requestId, generation: live?.connection.generation, taskId }));
 }
 
@@ -283,25 +285,26 @@ async function handleStopTaskControl(
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
+  const identity = { requestId, diagnosticId: diagnosticIdOf(request, requestId) };
   const rowId = stringField(request, "task_id");
   if (rowId === undefined || rowId.length === 0) {
-    answer(state, { requestId, rowId: "" }, { owner: "none", outcome: "malformed" });
+    answer(state, { ...identity, rowId: "" }, { owner: "none", outcome: "malformed" });
     return;
   }
   const { live } = state;
   if (stopOwnedSchedule(state, rowId)) {
-    answer(state, { requestId, rowId, taskId: rowId }, { owner: "owned_schedule", outcome: "stopped" });
+    answer(state, { ...identity, rowId, taskId: rowId }, { owner: "owned_schedule", outcome: "stopped" });
     return;
   }
   const target = live?.drawer.taskToStop(rowId);
   if (live === undefined || target === undefined || target.kind === "not_found") {
     // No open drawer has the row. It may be a command's that outlived the connection it was started on.
-    if (!(await stopCarriedRow(state, { requestId, rowId }))) {
-      answer(state, { requestId, rowId }, { owner: "none", outcome: "not_found" });
+    if (!(await stopCarriedRow(state, { ...identity, rowId }))) {
+      answer(state, { ...identity, rowId }, { owner: "none", outcome: "not_found" });
     }
     return;
   }
-  const stop: RowStop = { requestId, rowId, live, taskId: target.taskId };
+  const stop: RowStop = { ...identity, rowId, live, taskId: target.taskId };
   if (target.kind === "native_schedule" || target.kind === "workflow") {
     answer(state, stop, { owner: target.kind, outcome: "uncancellable" });
     return;

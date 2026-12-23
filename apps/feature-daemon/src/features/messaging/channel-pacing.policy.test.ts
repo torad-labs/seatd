@@ -8,15 +8,11 @@ const limits: { readonly minIntervalMs: number; readonly duplicateWindowMs: numb
   minIntervalMs: INTERVAL_MS,
   duplicateWindowMs: DUPLICATE_MS,
 };
-test("cold start waits out an unknown previous daemon's duplicate window", () => {
+test("cold start, bursts and duplicates respect their windows without spending a refused reservation", () => {
   const pacer = createChannelPacer(START_MS);
-  expect(pacer.reserve("session", "message", { now: START_MS + DUPLICATE_MS - 1, limits })).toBe(false);
-  expect(pacer.reserve("session", "message", { now: START_MS + DUPLICATE_MS, limits })).toBe(true);
-});
-test("bursts and consecutive duplicates wait without spending another reservation", () => {
-  const pacer = createChannelPacer(0);
-  const first = DUPLICATE_MS;
+  const first = START_MS + DUPLICATE_MS;
   const second = first + INTERVAL_MS;
+  expect(pacer.reserve("session", "one", { now: first - 1, limits })).toBe(false);
   expect(pacer.reserve("session", "one", { now: first, limits })).toBe(true);
   expect(pacer.reserve("session", "two", { now: second - 1, limits })).toBe(false);
   expect(pacer.reserve("session", "two", { now: second, limits })).toBe(true);

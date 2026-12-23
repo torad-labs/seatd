@@ -2,6 +2,7 @@ import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { PromptOpenedFact, PromptSettledFact } from "../../acp/acp-interaction.types.ts";
+import { drawnCallOf } from "../../acp/acp-interaction-calls.policy.ts";
 import type { Conversation } from "../acp/rpc-turns.service.ts";
 import type { DriverAction } from "../pipe-adapter.types.ts";
 
@@ -23,10 +24,25 @@ interface Card {
 function decisionIn(name: string, payload: Fields): Fields | undefined {
   if (name === "question") {
     if (isObject(payload.answers)) {
-      return { answers: payload.answers };
+      if (payload.decision === "deny") {
+        return { decision: "deny", answers: {} };
+      }
+      if (payload.decision !== undefined && payload.decision !== "allow") {
+        return undefined;
+      }
+      return {
+        answers: payload.answers,
+        ...(isObject(payload.annotations) && { annotations: payload.annotations }),
+        ...(typeof payload.response === "string" && { response: payload.response }),
+      };
     }
-  } else if (payload.decision === "allow" || payload.decision === "deny") {
-    return { decision: payload.decision };
+    return undefined;
+  }
+  if (payload.decision === "deny") {
+    return { decision: "deny", ...(isObject(payload.refusal) && { refusal: payload.refusal }) };
+  }
+  if (payload.decision === "allow") {
+    return { decision: "allow" };
   }
   return undefined;
 }
@@ -48,7 +64,16 @@ class AgyCards {
     const callFingerprint = Bun.CryptoHasher.hash("sha256", JSON.stringify([tool, call, input]), "hex");
     const id = this.turns.emit(
       "promptOpened",
-      { ...identity, tool, ...(isName(title) && { title }), input, callFingerprint, owner: this.owner },
+      {
+        ...identity,
+        nativeCall: drawnCallOf(call),
+        ...("policy" in fact && isObject(fact.policy) && { policy: fact.policy }),
+        tool,
+        ...(isName(title) && { title }),
+        input,
+        callFingerprint,
+        owner: this.owner,
+      },
       this.turns.parents,
     );
     this.#open.set(fact.prompt, { identity, input, callFingerprint, id, actor: undefined });

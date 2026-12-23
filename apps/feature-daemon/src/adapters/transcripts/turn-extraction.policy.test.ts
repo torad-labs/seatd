@@ -21,15 +21,18 @@ test("a GenAI model record's thought parts are no reply, and a record of thought
   ).toBeUndefined();
 });
 
-test.each(["thinking", "reasoning", "redacted_thinking"])("a %s block is no words of the reply", (type) => {
+test("only spoken blocks survive in order across interleaved reasoning", () => {
   const record = {
     role: "assistant",
     content: [
-      { type, text: "internal" },
+      { type: "thinking", text: "internal" },
+      { type: "text", text: "Checked" },
+      { type: "reasoning", text: "internal step" },
+      { type: "redacted_thinking", text: "hidden" },
       { type: "text", text: "done" },
     ],
   };
-  expect(extractAssistantText(record)).toBe("done");
+  expect(extractAssistantText(record)).toBe("Checked\ndone");
 });
 
 test("a user record that returns a tool's result holds no words of the person's, whatever text it carries", () => {
@@ -55,7 +58,13 @@ test("an assistant record that calls a tool beside its content is a step of a ru
     }),
   ).toBeUndefined();
   expect(
-    extractAssistantText({ role: "assistant", content: [{ type: "tool_call", text: preamble }] }),
+    extractAssistantText({
+      role: "assistant",
+      content: [
+        { type: "text", text: preamble },
+        { type: "tool_call", text: "ls" },
+      ],
+    }),
   ).toBeUndefined();
   expect(extractAssistantText({ role: "assistant", content: preamble, [TOOL_CALLS_KEY]: [] })).toBe(preamble);
 });

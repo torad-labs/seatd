@@ -8,17 +8,16 @@ import {
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, DiscoveredSkills, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { createTurnDrawer } from "./acp-turn.service.ts";
 
 /*
- * Resilience tests for desktop commands, skill reload & resumed-turn expansion grace, transcript `parentUuid`
+ * Resilience tests for desktop commands, transcript `parentUuid`
  * failure safety, and inbox cancel persistence ordering in `seatd-pipe --acp`.
  */
 
-const SHORT_ROSTER_SETTLE_MS = 20;
 const CLOCK_START = 1_700_000_000_000;
 
 test("rename_session writes custom-title before live open and returns controlError when appendLine fails", async () => {
@@ -56,91 +55,6 @@ test("rename_session writes custom-title before live open and returns controlErr
   expect(harness.transcriptLines.map((line) => JSON.parse(line))).toContainEqual(
     expect.objectContaining({ type: "custom-title", customTitle: "Before open", sessionId: "pre-open-1" }),
   );
-});
-
-test("reload_skills returns controlError on discovery failure and prepends skills refresh once when changed", async () => {
-  const prompts: JsonRecord[] = [];
-  const agy = createFakeAgy((method, params) => {
-    if (method === "session/new") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "session/prompt") {
-      prompts.push(params);
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  let calls = 0;
-  const discoverSkills = (): Promise<DiscoveredSkills> => {
-    calls += 1;
-    if (calls === 1) {
-      return Promise.resolve({
-        commands: [{ name: "alpha", description: "Alpha", hint: "", body: "Alpha body." }],
-        skillNames: ["alpha"],
-      });
-    }
-    if (calls === 2) {
-      return Promise.reject(new Error("permission denied"));
-    }
-    return Promise.resolve({
-      commands: [{ name: "beta", description: "Beta", hint: "", body: "Beta body." }],
-      skillNames: ["beta"],
-    });
-  };
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
-  const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, discoverSkills }, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push(controlLine("reload-fail", { subtype: "reload_skills" }));
-  await waitUntil(() => findControlReply(harness.emitted, "reload-fail") !== undefined);
-  stdin.push(controlLine("reload-ok", { subtype: "reload_skills" }));
-  await waitUntil(() => findControlReply(harness.emitted, "reload-ok") !== undefined);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "First after reload" } });
-  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Second after reload" } });
-  stdin.end();
-  await running;
-
-  expect(findControlReply(harness.emitted, "reload-fail")).toMatchObject({
-    response: { subtype: "error", error: expect.stringContaining("permission denied") },
-  });
-  expect(JSON.stringify(prompts[0])).toContain("<skills_refreshed>");
-  expect(JSON.stringify(prompts[0])).toContain("beta");
-  expect(JSON.stringify(prompts[1])).not.toContain("<skills_refreshed>");
-});
-
-test("resumed session expands local Claude skill reliably on turn 1 after bounded roster settle grace", async () => {
-  const prompts: JsonRecord[] = [];
-  const agy = createFakeAgy((method, params) => {
-    if (method === "session/resume") {
-      return { kind: "result", result: { ...ROSTER_RESULT, sessionId: "resumed-1" } };
-    }
-    if (method === "session/prompt") {
-      prompts.push(params);
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  const harness = createSessionHarness({
-    argv: ["--resume=resumed-1", "--model=claude-antigravity--gem-4-neon"],
-    agy,
-  });
-  const discoverSkills = (): Promise<DiscoveredSkills> =>
-    Promise.resolve({
-      commands: [{ name: "audit", description: "Audit", hint: "", body: "Run audit on $ARGUMENTS." }],
-      skillNames: ["audit"],
-    });
-  const stdin = createLineStream();
-  const running = runAcpSession(
-    { ...harness.deps, discoverSkills, rosterSettleMs: SHORT_ROSTER_SETTLE_MS },
-    stdin.iterable,
-  );
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "/audit src/a.ts" } });
-  stdin.end();
-  await running;
-
-  expect(JSON.stringify(prompts[0])).toContain("Run audit on src/a.ts.");
 });
 
 test("does not advance drawer parentUuid when transcript appendLine fails", async () => {

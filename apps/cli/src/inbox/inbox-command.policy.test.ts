@@ -6,24 +6,15 @@ import { parseInboxCommand } from "./inbox-command.policy.ts";
  * takes every word after `--` as an operand, so a seat whose name starts with a dash is still reachable.
  */
 
-test("an unknown single-dash option before the seat is a usage failure, not a seat named -w", () => {
-  expect(parseInboxCommand(["inbox", "send", "-w", "builder", "hi"])).toMatchObject({ ok: false });
-  expect(parseInboxCommand(["inbox", "pending", "-v", "builder"])).toMatchObject({ ok: false });
-  expect(parseInboxCommand(["inbox", "cancel", "-x", "builder"])).toMatchObject({ ok: false });
-});
-
-test("after -- a dash word is the seat, for send and for an action", () => {
+test("send treats a dash word as an option before the seat, a name after -- and text after the seat", () => {
+  expect(parseInboxCommand(["inbox", "send", "-w", "builder", "hi"])).toMatchObject({
+    ok: false,
+    error: { reason: expect.stringContaining("a seat that starts with a dash goes after --") },
+  });
   expect(parseInboxCommand(["inbox", "send", "--now", "--", "-w", "hi", "there"])).toMatchObject({
     ok: true,
     value: { action: "send", seat: "-w", isNow: true, textWords: ["hi", "there"] },
   });
-  expect(parseInboxCommand(["inbox", "cancel", "--", "-w", "m1"])).toMatchObject({
-    ok: true,
-    value: { action: "cancel", seat: "-w", messageId: "m1" },
-  });
-});
-
-test("a dash word after the seat is still text, and a lone dash still reads the text from stdin", () => {
   expect(parseInboxCommand(["inbox", "send", "builder", "-1", "is", "the", "answer"])).toMatchObject({
     ok: true,
     value: { seat: "builder", textWords: ["-1", "is", "the", "answer"] },
@@ -34,8 +25,23 @@ test("a dash word after the seat is still text, and a lone dash still reads the 
   });
 });
 
-test("an action still takes exactly its operands, whether they come before or after --", () => {
-  expect(parseInboxCommand(["inbox", "stop", "builder", "--", "extra"])).toMatchObject({ ok: false });
+test("the separator allows dash-prefixed operands, not extra operands or options before it", () => {
+  expect(parseInboxCommand(["inbox", "pending", "-v", "builder"])).toMatchObject({
+    ok: false,
+    error: { reason: "unexpected option -v" },
+  });
+  expect(parseInboxCommand(["inbox", "cancel", "-x", "builder"])).toMatchObject({
+    ok: false,
+    error: { reason: "unexpected option -x" },
+  });
+  expect(parseInboxCommand(["inbox", "cancel", "--", "-w", "m1"])).toMatchObject({
+    ok: true,
+    value: { action: "cancel", seat: "-w", messageId: "m1" },
+  });
+  expect(parseInboxCommand(["inbox", "stop", "builder", "--", "extra"])).toMatchObject({
+    ok: false,
+    error: { reason: "inbox stop needs 1 operand(s); see seatd inbox --help" },
+  });
   expect(parseInboxCommand(["inbox", "now", "builder", "--", "m1"])).toMatchObject({
     ok: true,
     value: { action: "now", seat: "builder", messageId: "m1" },

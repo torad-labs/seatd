@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  ProcessExit,
-  ProcessSpec,
-  SeatLauncher,
-  SeatProcess,
-} from "#features/seats/seat-launcher.port.ts";
+import type { ProcessSpec, SeatLauncher, SeatProcess } from "#features/seats/seat-launcher.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createSimBackend, type SimScript, type SimTurn } from "./sim-backend.adapter.ts";
@@ -56,47 +51,33 @@ const SPEC: ProcessSpec = {
 interface SpawnedSim {
   readonly process: SeatProcess;
   readonly output: string[];
-  readonly backend: SeatLauncher;
 }
 
 async function spawnWith(turns: readonly SimTurn[]): Promise<SpawnedSim> {
   const script: SimScript = { turns };
   const backend = createSimBackend({ scriptFor: () => script, firstPid: FIRST_PID });
-  const spawned = await backend.spawn(SPEC);
+  return await spawnSeat(backend, SPEC);
+}
+
+async function spawnSeat(backend: SeatLauncher, spec: ProcessSpec): Promise<SpawnedSim> {
+  const spawned = await backend.spawn(spec);
   if (!spawned.ok) {
     throw new Error("the sim backend never fails a spawn");
   }
   const output: string[] = [];
   spawned.value.onData((chunk) => output.push(decoder.decode(chunk)));
-  return { process: spawned.value, output, backend };
-}
-
-async function exitOf(seatProcess: SeatProcess): Promise<ProcessExit> {
-  return await seatProcess.exited;
+  return { process: spawned.value, output };
 }
 
 describe("sim backend", () => {
-  test("each write plays the next turn's output", async () => {
-    const { process: seat, output } = await spawnWith([turn("one"), turn("two")]);
-    seat.write(encoder.encode("go\r"), "caller");
-    expect(output).toEqual(["one"]);
-    seat.write(encoder.encode("again\r"), "caller");
-    expect(output).toEqual(["one", "two"]);
-  });
-
-  test("writes after the last turn do nothing", async () => {
-    const { process: seat, output } = await spawnWith([turn("only")]);
-    seat.write(encoder.encode("a"), "caller");
-    seat.write(encoder.encode("b"), "caller");
-    expect(output).toEqual(["only"]);
-  });
-
-  test("a terminal reply plays no turn, so the caller's writes still line up with the turns", async () => {
+  test("only caller writes consume turns and nothing plays once the script is exhausted", async () => {
     const { process: seat, output } = await spawnWith([turn(WHERE_OUTPUT), turn("done!")]);
     seat.write(encoder.encode("go\r"), "caller");
     seat.write(encoder.encode("\u001b[1;1R"), "terminalReply");
     expect(output).toEqual([WHERE_OUTPUT]);
     seat.write(encoder.encode("next\r"), "caller");
+    expect(output).toEqual([WHERE_OUTPUT, "done!"]);
+    seat.write(encoder.encode("again\r"), "caller");
     expect(output).toEqual([WHERE_OUTPUT, "done!"]);
   });
 
@@ -105,7 +86,7 @@ describe("sim backend", () => {
     seat.write(encoder.encode("a"), "caller");
     seat.write(encoder.encode("b"), "caller");
     expect(output).toEqual(["bye"]);
-    expect(await exitOf(seat)).toEqual({ code: 3, signal: undefined });
+    expect(await seat.exited).toEqual({ code: 3, signal: undefined });
   });
 
   test("SIGKILL ends the seat, and any other signal leaves it playing, as the legacy's signal verb does", async () => {
@@ -116,22 +97,22 @@ describe("sim backend", () => {
     seat.write(encoder.encode("a"), "caller");
     expect(output).toEqual(["still here"]);
     seat.signal("SIGKILL");
-    expect(await exitOf(seat)).toEqual({ code: undefined, signal: "SIGKILL" });
+    expect(await seat.exited).toEqual({ code: undefined, signal: "SIGKILL" });
   });
 
   test("pids count up from the first pid, and the script is chosen per spawn", async () => {
-    const chosen: string[] = [];
     const backend = createSimBackend({
-      scriptFor: (spec: ProcessSpec): SimScript => {
-        chosen.push(spec.executable);
-        return { turns: [] };
-      },
+      scriptFor: (spec: ProcessSpec) => ({ turns: [turn(spec.executable)] }),
       firstPid: FIRST_PID,
     });
-    const pids = (await Promise.all([backend.spawn(SPEC), backend.spawn(SPEC)])).map(
-      (spawned) => spawned.ok && spawned.value.pid,
-    );
-    expect(pids).toEqual([FIRST_PID, FIRST_PID + 1]);
-    expect(chosen).toEqual(["/usr/bin/claude", "/usr/bin/claude"]);
+    const [first, second] = await Promise.all([
+      spawnSeat(backend, SPEC),
+      spawnSeat(backend, { ...SPEC, executable: absolute("/usr/bin/other") }),
+    ]);
+    first.process.write(encoder.encode("go"), "caller");
+    second.process.write(encoder.encode("go"), "caller");
+    expect([first.process.pid, second.process.pid]).toEqual([FIRST_PID, FIRST_PID + 1]);
+    expect(first.output).toEqual(["/usr/bin/claude"]);
+    expect(second.output).toEqual(["/usr/bin/other"]);
   });
 });

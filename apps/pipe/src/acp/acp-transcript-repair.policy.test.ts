@@ -83,56 +83,35 @@ test("a transcript with no boundary yet ends at the first turn written after agy
     lines.filter((line) => line !== rechained),
   );
   expect(repaired.reparented).toBe(1);
+  // Only cursors behind the boundary move to the synthetic summary.
+  const cursor = (lastSyncedUuid: string | null): string | undefined =>
+    syncedUuidAfterMend(repaired, { summaryUuid: "summary-new", lastSyncedUuid });
+  expect(cursor(null)).toBe("summary-new");
+  expect(cursor("c")).toBe("summary-new");
+  expect(cursor("d")).toBeUndefined();
+  expect(cursor("gone")).toBeUndefined();
 });
 
-test("a transcript whose last boundary is older than agy's compaction gets a new one after it", () => {
+test("an undated or stale checkpoint leaves a live boundary alone; a newer one appends at the tail", () => {
+  const lines = [said("a", null, EARLY), boundary("live", JUST_AFTER), said("b", "live", AFTER)];
+  const undated = repair(lines, { ...COMPACTION, createdAtMs: undefined });
+  expect(undated.isChanged).toBe(false);
+  expect(undated.lines).toEqual(lines);
+
+  const stale = repair(undated.lines, COMPACTION);
+  expect(stale.isChanged).toBe(false);
+  expect(stale.filledResults).toBe(0);
+  expect(stale.lines).toEqual(lines);
+
+  const repaired = repair(stale.lines, { ...COMPACTION, createdAtMs: Date.parse(at(LATER)) });
+  expect(uuidsOf(repaired.lines)).toEqual(["a", "live", "b", "boundary-new", "summary-new"]);
+  expect(lineWithUuid(repaired.lines, "boundary-new")).toMatchObject({ logicalParentUuid: "b" });
+});
+
+test("repair fills only live empty failures; a result for a pre-boundary call cannot delay the next compaction", () => {
   const lines = [
-    called("a", null, EARLY, "t0"),
-    boundary("old", OLD_BOUNDARY),
-    said("x", "old", MIDWAY),
-    said("d", "x", AFTER),
-    answered("r", "d", LATER, { toolUseId: "t0" }),
-  ];
-  const repaired = repair(lines, COMPACTION);
-
-  expect(uuidsOf(repaired.lines)).toEqual(["a", "old", "x", "boundary-new", "summary-new", "d", "r"]);
-  expect(lineWithUuid(repaired.lines, "boundary-new")).toMatchObject({ logicalParentUuid: "x" });
-  expect(lineWithUuid(repaired.lines, "d")).toMatchObject({ parentUuid: "summary-new" });
-  expect(lineWithUuid(repaired.lines, "r")).toMatchObject({ parentUuid: "d" });
-});
-
-test("a result written after agy compacted, for a call made before, stays before the boundary with its call", () => {
-  const lines = [
-    said("a", null, EARLY),
-    called("b", "a", LATE, "t1"),
-    said("d", "b", AFTER),
-    answered("r", "d", LATER, { toolUseId: "t1" }),
-    said("e", "r", LATEST),
-  ];
-  const repaired = repair(lines, COMPACTION);
-
-  expect(uuidsOf(repaired.lines)).toEqual(["a", "b", "d", "r", "boundary-new", "summary-new", "e"]);
-  expect(lineWithUuid(repaired.lines, "boundary-new")).toMatchObject({ logicalParentUuid: "r" });
-  expect(lineWithUuid(repaired.lines, "e")).toMatchObject({ parentUuid: "summary-new" });
-});
-
-test("a transcript with nothing written since agy compacted ends with the boundary and summary", () => {
-  const repaired = repair([said("a", null, EARLY), said("b", "a", MIDWAY)], COMPACTION);
-
-  expect(uuidsOf(repaired.lines)).toEqual(["a", "b", "boundary-new", "summary-new"]);
-});
-
-test("a compaction agy gave no time for is left alone, since nothing says where it belongs", () => {
-  const lines = [said("a", null, EARLY), said("b", "a", AFTER)];
-  const repaired = repair(lines, { ...COMPACTION, createdAtMs: undefined });
-
-  expect(repaired.isChanged).toBe(false);
-  expect(repaired.lines).toEqual(lines);
-});
-
-test("each empty failed result after the last boundary says the tool failed; earlier and other results are kept", () => {
-  const lines = [
-    answered("x", null, EARLY, { toolUseId: "t0", content: "", isError: true }),
+    called("prior", null, OLD_BOUNDARY, "t0"),
+    answered("x", "prior", OLD_BOUNDARY, { toolUseId: "older", content: "", isError: true }),
     boundary("old", EARLY),
     called("a", "old", EARLY, "t1"),
     answered("b", "a", EARLY, { toolUseId: "t1", content: " ", isError: true }),
@@ -147,36 +126,24 @@ test("each empty failed result after the last boundary says the tool failed; ear
   expect(repaired.isChanged).toBe(true);
   expect(repaired.boundaryLine).toBeUndefined();
   expect(repaired.filledResults).toBe(emptyFailed.length);
+  expect(syncedUuidAfterMend(repaired, { summaryUuid: "summary-new", lastSyncedUuid: null })).toBeUndefined();
   for (const uuid of emptyFailed) {
     expect(resultContentOf(lineWithUuid(repaired.lines, uuid))).toBe("Tool failed");
   }
   const kept = lines.filter((line) => !emptyFailed.some((uuid) => line.includes(`"uuid":"${uuid}"`)));
   expect(repaired.lines.filter((line) => lines.includes(line))).toEqual(kept);
+
+  const compacted = repair(
+    [...repaired.lines, said("g", "f", AFTER), answered("r", "g", LATER, { toolUseId: "t0" })],
+    COMPACTION,
+  );
+  expect(uuidsOf(compacted.lines)).toEqual([...uuidsOf(lines), "boundary-new", "summary-new", "g", "r"]);
+  expect(lineWithUuid(compacted.lines, "boundary-new")).toMatchObject({ logicalParentUuid: "f" });
+  expect(lineWithUuid(compacted.lines, "g")).toMatchObject({ parentUuid: "summary-new" });
+  expect(lineWithUuid(compacted.lines, "r")).toMatchObject({ parentUuid: "g" });
 });
 
-test("empty failed results written after agy compacted are filled once the new boundary is in", () => {
-  const lines = [
-    answered("x", null, EARLY, { toolUseId: "t0", content: "", isError: true }),
-    answered("y", "x", AFTER, { toolUseId: "t1", content: "", isError: true }),
-  ];
-  const repaired = repair(lines, COMPACTION);
-
-  expect(uuidsOf(repaired.lines)).toEqual(["x", "boundary-new", "summary-new", "y"]);
-  expect(repaired.filledResults).toBe(1);
-  expect(repaired.lines[0]).toBe(lines[0]);
-  expect(resultContentOf(lineWithUuid(repaired.lines, "y"))).toBe("Tool failed");
-});
-
-test("a transcript the live bridge already compacted, with no empty failed results, comes back as it was", () => {
-  const lines = [said("a", null, EARLY), boundary("live", JUST_AFTER), said("b", "live", AFTER)];
-  const repaired = repair(lines, COMPACTION);
-
-  expect(repaired.isChanged).toBe(false);
-  expect(repaired.filledResults).toBe(0);
-  expect(repaired.lines).toEqual(lines);
-});
-
-test("a repaired transcript needs nothing a second time", () => {
+test("repair keeps a late reply with its call, fills failures past that boundary and is idempotent", () => {
   const lines = [
     said("a", null, EARLY),
     called("b", "a", LATE, "t1"),
@@ -194,36 +161,13 @@ test("a repaired transcript needs nothing a second time", () => {
   });
 
   expect(first.isChanged).toBe(true);
+  expect(uuidsOf(first.lines)).toEqual(["a", "b", "d", "r", "boundary-new", "summary-new", "s"]);
+  expect(lineWithUuid(first.lines, "boundary-new")).toMatchObject({ logicalParentUuid: "r" });
+  expect(lineWithUuid(first.lines, "s")).toMatchObject({ parentUuid: "summary-new" });
+  expect(first.lines.slice(0, lines.length - 1)).toEqual(lines.slice(0, -1));
+  expect(first.filledResults).toBe(1);
+  expect(resultContentOf(lineWithUuid(first.lines, "r"))).toBe("");
+  expect(resultContentOf(lineWithUuid(first.lines, "s"))).toBe("Tool failed");
   expect(second.isChanged).toBe(false);
   expect(second.lines).toEqual(first.lines);
-});
-
-test("agy last handed a line before its own compaction stands at the summary once the compaction is in", () => {
-  const repaired = repair(
-    [said("a", null, EARLY), said("b", "a", MIDWAY), said("c", "b", AFTER)],
-    COMPACTION,
-  );
-
-  expect(syncedUuidAfterMend(repaired, { summaryUuid: "summary-new", lastSyncedUuid: "b" })).toBe(
-    "summary-new",
-  );
-  expect(syncedUuidAfterMend(repaired, { summaryUuid: "summary-new", lastSyncedUuid: null })).toBe(
-    "summary-new",
-  );
-});
-
-test("agy's place is kept when it was handed lines past its compaction, or when none went in", () => {
-  const compacted = repair([said("a", null, EARLY), said("c", "a", AFTER)], COMPACTION);
-  const filledOnly = repair(
-    [answered("x", null, EARLY, { toolUseId: "t0", content: "", isError: true })],
-    undefined,
-  );
-
-  expect(syncedUuidAfterMend(compacted, { summaryUuid: "summary-new", lastSyncedUuid: "c" })).toBeUndefined();
-  expect(
-    syncedUuidAfterMend(compacted, { summaryUuid: "summary-new", lastSyncedUuid: "gone" }),
-  ).toBeUndefined();
-  expect(
-    syncedUuidAfterMend(filledOnly, { summaryUuid: "summary-new", lastSyncedUuid: null }),
-  ).toBeUndefined();
 });

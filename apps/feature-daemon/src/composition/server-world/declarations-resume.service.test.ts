@@ -5,6 +5,7 @@ import {
   argsOf,
   CHOICE,
   CODEX,
+  exitsOnItsOwn,
   isAlive,
   kindOf,
   launchedAs,
@@ -13,6 +14,8 @@ import {
   runningAdHoc,
   SETTLE_DEADLINE_MS,
   storedBy,
+  typedInto,
+  WAKE_TEXT,
   wasKilled,
 } from "./_declarations-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
@@ -21,101 +24,67 @@ import { createMemoryFeatures } from "./feature-ports.memory.ts";
 const EXIT_SEEN_AFTER_MS = 300;
 
 describe("resume refuses a seat it cannot resume", () => {
-  test("resume with no declaration is malformed", async () => {
+  test("codex needs both a declaration and a session id before resume launches it", async () => {
     const world = createMemoryFeatures();
-    const result = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
-    expect(kindOf(result)).toBe("malformed");
-  });
-
-  test("resume when live is alreadyLive", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    await runningAdHoc(world, "builder-a");
-    const result = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
-    expect(kindOf(result)).toBe("alreadyLive");
-    expect(launchesOf(world, "builder-a")).toHaveLength(1);
-  });
-
-  test("resume codex without session id is resumeRefused, and starts nothing", async () => {
-    const world = createMemoryFeatures();
+    const call = { seat: "builder-a" };
+    expect(kindOf(await answeredAtOnce(world.declarations.resume(call)))).toBe("malformed");
     world.declarations.declare({ seat: "builder-a", provider: "codex", workDir: "/x" });
-    const result = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
-    expect(kindOf(result)).toBe("resumeRefused");
+    expect(kindOf(await answeredAtOnce(world.declarations.resume(call)))).toBe("resumeRefused");
     expect(world.launcher.processes).toEqual([]);
-  });
-});
 
-describe("plain terminals restart fresh and session ids reject control characters", () => {
-  test("an explicit conversation id needs a configured resume recipe", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "shell", workDir: "/x" });
-    const result = await answeredAtOnce(world.declarations.resume({ seat: "builder-a", sessionId: "any" }));
-    expect(kindOf(result)).toBe("resumeRefused");
-    expect(world.launcher.processes).toEqual([]);
-  });
-
-  test("resume of a shell seat sends no lifecycle turn", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "shell", workDir: "/x" });
-    const result = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
-    expect(result.ok).toBe(true);
-    expect(world.launcher.processes).toHaveLength(1);
-  });
-
-  test("resume with control characters is malformed", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    const result = await answeredAtOnce(
-      world.declarations.resume({ seat: "builder-a", sessionId: "bad\u0000id" }),
-    );
-    expect(kindOf(result)).toBe("malformed");
-  });
-});
-
-describe("resume continues a session", () => {
-  test("resume claude continues the session given on the call, and the declaration then names it", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      harnessSessionId: "stored",
-    });
-    const result = await world.drive(world.declarations.resume({ seat: "builder-a", sessionId: "explicit" }));
-    expect(result.ok).toBe(true);
-    expect(result.ok && result.value.warnings).toEqual([]);
-    expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--resume", "explicit"]]);
-    expect(storedBy(world, "builder-a")?.harnessSessionId).toBe("explicit");
-  });
-
-  test("resume claude with no session to continue falls back to -c, and a blank id on the call is none", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "bare", provider: "claude", workDir: "/x" });
-    world.declarations.declare({
-      seat: "pinned",
-      provider: "claude",
-      workDir: "/x",
-      harnessSessionId: "stored",
-    });
-    expect((await world.drive(world.declarations.resume({ seat: "bare", sessionId: "  " }))).ok).toBe(true);
-    expect((await world.drive(world.declarations.resume({ seat: "pinned", sessionId: "" }))).ok).toBe(true);
-    expect(argsOf(world, "bare")).toEqual([[...CHOICE, "-c"]]);
-    expect(argsOf(world, "pinned")).toEqual([[...CHOICE, "--resume", "stored"]]);
-    expect(storedBy(world, "bare")?.harnessSessionId).toBeUndefined();
-  });
-
-  test("resume codex with session id opens its interactive resume", async () => {
-    const world = createMemoryFeatures();
     world.declarations.declare({
       seat: "builder-a",
       provider: "codex",
       workDir: "/x",
       harnessSessionId: "sess-1",
     });
-    const result = await world.drive(world.declarations.resume({ seat: "builder-a" }));
-    expect(result.ok).toBe(true);
+    expect((await world.drive(world.declarations.resume(call))).ok).toBe(true);
     expect(launchedAs(newestOf(world, "builder-a")).executable).toBe(CODEX);
     expect(argsOf(world, "builder-a")).toEqual([["resume", "sess-1"]]);
+
+    // Starting fresh invalidates the conversation that made that resume possible.
+    await exitsOnItsOwn(world, "builder-a");
+    expect((await world.drive(world.declarations.start(call))).ok).toBe(true);
+    await exitsOnItsOwn(world, "builder-a");
+    expect(argsOf(world, "builder-a")).toEqual([["resume", "sess-1"], []]);
+    expect(storedBy(world, "builder-a")?.harnessSessionId).toBeUndefined();
+    expect(kindOf(await answeredAtOnce(world.declarations.resume(call)))).toBe("resumeRefused");
+  });
+});
+
+describe("plain terminals restart fresh", () => {
+  test("an explicit conversation id needs a configured resume recipe", async () => {
+    const world = createMemoryFeatures();
+    world.declarations.declare({ seat: "builder-a", provider: "shell", workDir: "/x" });
+    const refused = await answeredAtOnce(world.declarations.resume({ seat: "builder-a", sessionId: "any" }));
+    expect(kindOf(refused)).toBe("resumeRefused");
+    expect(world.launcher.processes).toEqual([]);
+
+    const result = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
+    expect(result.ok && result.value.isWakeSent).toBe(false);
+    expect(typedInto(world, "builder-a")).toBe("");
+    expect(world.launcher.processes).toHaveLength(1);
+  });
+});
+
+describe("resume continues a session", () => {
+  test("an explicit ID replaces the stored choice; a blank one uses it, or -c on a bare seat", async () => {
+    const world = createMemoryFeatures();
+    const seat = "builder-a";
+    world.declarations.declare({ seat, provider: "claude", workDir: "/x", harnessSessionId: "stored" });
+    world.declarations.declare({ seat: "bare", provider: "claude", workDir: "/x" });
+    const result = await world.drive(world.declarations.resume({ seat, sessionId: "explicit" }));
+    expect(result.ok && result.value.isWakeSent).toBe(true);
+    expect(typedInto(world, seat)).toBe(WAKE_TEXT);
+    expect(result.ok && result.value.warnings).toEqual([]);
+    expect(storedBy(world, seat)?.harnessSessionId).toBe("explicit");
+    await exitsOnItsOwn(world, seat);
+    expect((await world.drive(world.declarations.resume({ seat: "bare", sessionId: "  " }))).ok).toBe(true);
+    expect((await world.drive(world.declarations.resume({ seat, sessionId: "" }))).ok).toBe(true);
+    expect(argsOf(world, "bare")).toEqual([[...CHOICE, "-c"]]);
+    const resume = [...CHOICE, "--resume", "explicit"];
+    expect(argsOf(world, seat)).toEqual([resume, resume]);
+    expect(storedBy(world, "bare")?.harnessSessionId).toBeUndefined();
   });
 });
 
@@ -129,6 +98,14 @@ describe("restart kills a live seat and resumes it", () => {
       harnessSessionId: "s1",
     });
     const running = await runningAdHoc(world, "builder-a");
+    // A malformed explicit id must not fall back to the usable stored session and kill this process.
+    const invalid = await answeredAtOnce(
+      world.declarations.restart({ seat: "builder-a", sessionId: "bad\u0000id" }),
+    );
+    expect(kindOf(invalid)).toBe("malformed");
+    expect(isAlive(world, "builder-a")).toBe(true);
+    expect(running.signals).toEqual([]);
+
     const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
     expect(result.ok).toBe(true);
     expect(wasKilled(running)).toBe(true);
@@ -136,22 +113,22 @@ describe("restart kills a live seat and resumes it", () => {
     expect(isAlive(world, "builder-a")).toBe(true);
   });
 
-  test("restart when not alive just starts, resuming rather than starting fresh", async () => {
+  test("restart resumes a stopped seat and alone can immediately replace its live process", async () => {
     const world = createMemoryFeatures();
     world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-    expect(result.ok).toBe(true);
+    expect((await world.drive(world.declarations.restart({ seat: "builder-a" }))).ok).toBe(true);
     expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "-c"]]);
-  });
+    const running = newestOf(world, "builder-a");
+    const resumed = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
+    expect(kindOf(resumed)).toBe("alreadyLive");
+    expect(launchesOf(world, "builder-a")).toHaveLength(1);
+    expect(running.signals).toEqual([]);
 
-  test("restart that sees the exit as the kill answers starts at once", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    const running = await runningAdHoc(world, "builder-a");
     const result = await answeredAtOnce(world.declarations.restart({ seat: "builder-a" }));
-    expect(result.ok).toBe(true);
+    expect(result.ok && result.value.isWakeSent).toBe(true);
     expect(wasKilled(running)).toBe(true);
     expect(launchesOf(world, "builder-a")).toHaveLength(2);
+    expect(typedInto(world, "builder-a")).toBe(WAKE_TEXT);
   });
 });
 

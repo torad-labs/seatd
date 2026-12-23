@@ -25,9 +25,9 @@ const DRAGGED_WINDOW = { cols: 120, rows: 40 };
 const REFUSED_COLUMNS = 100;
 
 test(
-  "a late dimension query cannot send an older viewport after a newer local resize",
+  "neither stale dimensions nor a daemon repaint can displace the newest viewport",
   inSession(async (attach) => {
-    const { client, daemon, tty, ending } = await attach();
+    const { client, daemon, tty, ending, reports } = await attach();
     const older = Promise.withResolvers<{ cols: number; rows: number }>();
     tty.getDimensions = (): Promise<{ cols: number; rows: number }> => older.promise;
     tty.resize({ cols: 40, rows: 24 });
@@ -37,9 +37,13 @@ test(
     await until(() => daemon.resizes.length === 2, "the newest dimension query");
     older.resolve({ cols: 40, rows: 24 });
     await client.readScreen("agent-1");
-    expect(daemon.resizes).toEqual([VIEWPORT_START, { cols: 60, rows: 24, isViewport: true }]);
+    daemon.diverged();
+    daemon.output("painted");
     daemon.exit();
-    await ending;
+    expect(await ending).toEqual({ cause: "seat-exited" });
+    expect(daemon.resizes).toEqual([VIEWPORT_START, { cols: 60, rows: 24, isViewport: true }]);
+    expect(tty.written).toContain("painted");
+    expect(reports).toEqual([]);
   }),
 );
 
@@ -94,35 +98,9 @@ describe("a viewport window past the bounds", () => {
       expect(await ending).toEqual({ cause: "seat-exited" });
     }),
   );
-
-  test(
-    "a window narrower than a viewport may be is still a crop, at the narrowest one",
-    inSession(async (attach) => {
-      const tty = createFakeTerminal({ size: { cols: 1, rows: 24 } });
-      const { daemon, ending, reports } = await attach({ isViewport: true, tty });
-      await until(() => daemon.resizes.length === 1, "the initial resize");
-      expect(daemon.resizes).toEqual([{ cols: 2, rows: 24, isViewport: true }]);
-      expect(reports).toHaveLength(1);
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-    }),
-  );
 });
 
-describe("a window under --raw and a refused resize", () => {
-  test(
-    "a --raw window past the seat's grid's bounds sizes the seat as far as it may go",
-    inSession(async (attach) => {
-      const { daemon, tty, ending } = await attach({ isViewport: false });
-      await until(() => daemon.resizes.length === 1, "the initial resize");
-      tty.resize({ cols: 1200, rows: 60 });
-      await until(() => daemon.resizes.length === 2, "the resize");
-      expect(daemon.resizes[1]).toEqual({ cols: 1000, rows: 60, isViewport: false });
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-    }),
-  );
-
+describe("a refused resize", () => {
   test(
     "a refused resize is said once for each run of refusals, and the attach goes on",
     inSession(async (attach) => {
@@ -153,32 +131,21 @@ describe("dropped output", () => {
   test(
     "on --raw the seat is resized one row short and back, and the operator is told once",
     inSession(async (attach) => {
-      const { daemon, ending, reports } = await attach({ isViewport: false });
+      const { daemon, tty, ending, reports } = await attach({ isViewport: false });
       const afterFirstRepaint = [RAW_START, RAW_ONE_ROW_SHORT, RAW_START];
-      const afterSecondRepaint = [...afterFirstRepaint, RAW_ONE_ROW_SHORT, RAW_START];
+      const fitted = { cols: 1000, rows: 60, isViewport: false };
+      const afterSecondRepaint = [...afterFirstRepaint, fitted, { ...fitted, rows: 59 }, fitted];
       await until(() => daemon.resizes.length === 1, "the initial resize");
       daemon.diverged();
       await until(() => daemon.resizes.length === afterFirstRepaint.length, "the first repaint");
+      tty.resize({ cols: 1200, rows: 60 });
+      await until(() => daemon.resizes.length === afterFirstRepaint.length + 1, "the fitted window");
       daemon.diverged();
       await until(() => daemon.resizes.length === afterSecondRepaint.length, "the second repaint");
       expect(daemon.resizes).toEqual(afterSecondRepaint);
       expect(reports.filter((line) => line.includes("repaint"))).toHaveLength(1);
       daemon.exit();
       expect(await ending).toEqual({ cause: "seat-exited" });
-    }),
-  );
-
-  test(
-    "on a viewport the daemon repaints, so the seat is not resized and nothing is said",
-    inSession(async (attach) => {
-      const { daemon, ending, reports } = await attach({ isViewport: true });
-      await until(() => daemon.resizes.length === 1, "the initial resize");
-      daemon.diverged();
-      daemon.output("painted");
-      daemon.exit();
-      expect(await ending).toEqual({ cause: "seat-exited" });
-      expect(daemon.resizes).toEqual([VIEWPORT_START]);
-      expect(reports).toEqual([]);
     }),
   );
 });

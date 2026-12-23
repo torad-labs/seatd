@@ -26,12 +26,17 @@ import {
  * and the context Desktop is told of is the size Codex reports for the thread, cached tokens counted once.
  */
 
-test("the transcript ends where Codex compacted and continues from what Codex kept in the clear", async () => {
+test("the transcript and Desktop usage reflect the same Codex compaction, counting cached tokens once", async () => {
   const world = await startTurn(rolloutWithCompaction);
   await runCommand(world, "cmd-1");
   modelCall(world, PRE_TOKENS);
+  world.stdin.push(controlLine("ctx-before", { subtype: "get_context_usage" }));
+  await waitUntil(() => findControlReply(world.emitted, "ctx-before") !== undefined);
   compact(world);
   await say(world, "Linux next.");
+  await waitUntil(() => boundariesOf(world).length === 1);
+  world.stdin.push(controlLine("ctx-after", { subtype: "get_context_usage" }));
+  await waitUntil(() => findControlReply(world.emitted, "ctx-after") !== undefined);
   await endTurn(world);
 
   const records = transcriptRecords(world);
@@ -54,18 +59,6 @@ test("the transcript ends where Codex compacted and continues from what Codex ke
   expect(summary).toContain(TRANSCRIPT_PATH);
   const frame = world.emitted.find((line) => line.subtype === "compact_boundary");
   expect(recordField(frame, "compact_metadata")?.pre_tokens).toBe(PRE_TOKENS);
-});
-
-test("after a compaction Desktop is told the size Codex reports for the thread, cached tokens counted once", async () => {
-  const world = await startTurn(rolloutWithCompaction);
-  modelCall(world, PRE_TOKENS);
-  world.stdin.push(controlLine("ctx-before", { subtype: "get_context_usage" }));
-  await waitUntil(() => findControlReply(world.emitted, "ctx-before") !== undefined);
-  compact(world);
-  await waitUntil(() => boundariesOf(world).length === 1);
-  world.stdin.push(controlLine("ctx-after", { subtype: "get_context_usage" }));
-  await waitUntil(() => findControlReply(world.emitted, "ctx-after") !== undefined);
-  await endTurn(world);
 
   const usedOf = (requestId: string): unknown =>
     recordField(recordField(findControlReply(world.emitted, requestId), "response"), "response")?.totalTokens;

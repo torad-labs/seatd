@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import {
+  adapterFor,
   claudeTranscriptPath,
   claudeTurns,
   layoutOf,
@@ -72,76 +73,63 @@ function workDirOf(homeDir: string): string {
   return workDir;
 }
 
-describe("session inspection answers from the process record when no open transcript is observed", () => {
-  test("a busy seat whose open files show nothing answers known with the session its record names", async () => {
-    await withAsyncHome(async (homeDir) => {
-      const workDir = workDirOf(homeDir);
-      await using writer = await holdRollouts([]);
-      writeClaudeRecord(homeDir, {
-        pid: writer.process.pid,
-        sessionId: RUNNING,
-        cwd: workDir,
-        writtenAtMs: Date.now(),
-      });
-      writeFile(claudeTranscriptPath(homeDir, workDir, RUNNING), claudeTurns("task", "reply"));
-      const inspected = await settledInspect(adapterOver({ homeDir, workDir, process: writer.process }));
-      expect(inspected.state).toBe("known");
-      expect(inspected.sessionId).toBe(RUNNING);
-      expect(inspected.reason).toBe("the session its process's record names");
-      expect(inspected.candidates).toEqual([]);
+test("a busy process without an open file needs both its own record and the named transcript", async () => {
+  await withAsyncHome(async (homeDir) => {
+    const workDir = workDirOf(homeDir);
+    await using writer = await holdRollouts([]);
+    const adapter = adapterOver({ homeDir, workDir, process: writer.process });
+    // The same complete descriptor scan, but a day-folder layout has no process record to consult.
+    const days = adapterFor(homeDir, { [SEAT]: { provider: "codex", workDir, process: writer.process } });
+    expect(await settledInspect(days)).toMatchObject({
+      state: "none",
+      sessionId: null,
+      candidates: [],
+      reason: "no writable session file was observed",
     });
-  });
+    const absent = await settledInspect(adapter);
+    expect(absent.state).toBe("none");
+    expect(absent.sessionId).toBeNull();
+    expect(absent.reason).toContain(`pid ${writer.process.pid}`);
+    expect(absent.reason).toContain("no session record named a session");
 
-  test("a seat with an open writable transcript answers from it, not from its record", async () => {
-    await withAsyncHome(async (homeDir) => {
-      const workDir = workDirOf(homeDir);
-      const openPath = claudeTranscriptPath(homeDir, workDir, RUNNING);
-      writeFile(openPath, claudeTurns("task", "reply"));
-      await using writer = await holdRollouts([openPath]);
-      writeClaudeRecord(homeDir, {
-        pid: writer.process.pid,
-        sessionId: LAUNCHED,
-        cwd: workDir,
-        writtenAtMs: Date.now(),
-      });
-      writeFile(claudeTranscriptPath(homeDir, workDir, LAUNCHED), claudeTurns("old", "old reply"));
-      const inspected = await settledInspect(adapterOver({ homeDir, workDir, process: writer.process }));
-      expect(inspected.state).toBe("known");
-      expect(inspected.sessionId).toBe(RUNNING);
-      expect(inspected.reason).toBe("exclusive writable session file");
-      expect(inspected.candidates.map((candidate) => candidate.sessionId)).toEqual([RUNNING]);
+    writeClaudeRecord(homeDir, {
+      pid: writer.process.pid,
+      sessionId: RUNNING,
+      cwd: workDir,
+      writtenAtMs: Date.now(),
     });
+    const pending = await settledInspect(adapter);
+    expect(pending.state).toBe("none");
+    expect(pending.sessionId).toBeNull();
+    expect(pending.reason).toContain(`pid ${writer.process.pid}`);
+    expect(pending.reason).toContain("no transcript under the home");
+
+    writeFile(claudeTranscriptPath(homeDir, workDir, RUNNING), claudeTurns("task", "reply"));
+    const inspected = await settledInspect(adapter);
+    expect(inspected.state).toBe("known");
+    expect(inspected.sessionId).toBe(RUNNING);
+    expect(inspected.reason).toBe("the session its process's record names");
+    expect(inspected.candidates).toEqual([]);
   });
 });
 
-describe("session inspection says what it looked for when nothing answers", () => {
-  test("a seat with neither open files nor a record names its pid and stays none", async () => {
-    await withAsyncHome(async (homeDir) => {
-      const workDir = workDirOf(homeDir);
-      await using writer = await holdRollouts([]);
-      const inspected = await settledInspect(adapterOver({ homeDir, workDir, process: writer.process }));
-      expect(inspected.state).toBe("none");
-      expect(inspected.sessionId).toBeNull();
-      expect(inspected.reason).toContain(`pid ${writer.process.pid}`);
-      expect(inspected.reason).toContain("no session record named a session");
+test("a seat with an open writable transcript answers from it, not from its record", async () => {
+  await withAsyncHome(async (homeDir) => {
+    const workDir = workDirOf(homeDir);
+    const openPath = claudeTranscriptPath(homeDir, workDir, RUNNING);
+    writeFile(openPath, claudeTurns("task", "reply"));
+    await using writer = await holdRollouts([openPath]);
+    writeClaudeRecord(homeDir, {
+      pid: writer.process.pid,
+      sessionId: LAUNCHED,
+      cwd: workDir,
+      writtenAtMs: Date.now(),
     });
-  });
-
-  test("a record naming a session with no transcript under the home is refused with that reason", async () => {
-    await withAsyncHome(async (homeDir) => {
-      const workDir = workDirOf(homeDir);
-      await using writer = await holdRollouts([]);
-      writeClaudeRecord(homeDir, {
-        pid: writer.process.pid,
-        sessionId: RUNNING,
-        cwd: workDir,
-        writtenAtMs: Date.now(),
-      });
-      const inspected = await settledInspect(adapterOver({ homeDir, workDir, process: writer.process }));
-      expect(inspected.state).toBe("none");
-      expect(inspected.sessionId).toBeNull();
-      expect(inspected.reason).toContain(`pid ${writer.process.pid}`);
-      expect(inspected.reason).toContain("no transcript under the home");
-    });
+    writeFile(claudeTranscriptPath(homeDir, workDir, LAUNCHED), claudeTurns("old", "old reply"));
+    const inspected = await settledInspect(adapterOver({ homeDir, workDir, process: writer.process }));
+    expect(inspected.state).toBe("known");
+    expect(inspected.sessionId).toBe(RUNNING);
+    expect(inspected.reason).toBe("exclusive writable session file");
+    expect(inspected.candidates.map((candidate) => candidate.sessionId)).toEqual([RUNNING]);
   });
 });

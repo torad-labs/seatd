@@ -13,16 +13,7 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 
 const LONG_POLL_MS = 60_000;
 const FAST_POLL_MS = 10;
-const WAIT_LIMIT = 100;
 const encoder = new TextEncoder();
-
-async function waitUntil(predicate: () => boolean, attempts = WAIT_LIMIT): Promise<void> {
-  if (predicate() || attempts <= 0) {
-    return;
-  }
-  await Bun.sleep(FAST_POLL_MS);
-  await waitUntil(predicate, attempts - 1);
-}
 
 function stubAgy(overrides: {
   readonly listTranscriptIds?: AgyState["listTranscriptIds"];
@@ -100,46 +91,87 @@ test("wakeup watcher recovers after watchTranscript and statTranscript throw wit
   }
 });
 
-test("subagent watcher catches unexpected poll errors without leaking rejections", async () => {
-  const discoveryGate = Promise.withResolvers<readonly string[]>();
-  const line = `${JSON.stringify({ type: "PLANNER_RESPONSE", thinking: "Bound immediately" })}\n`;
-  const bytes = encoder.encode(line);
-  let listCalls = 0;
-  let readCalls = 0;
-  const watcher = createSubagentWatchPort(
-    stubAgy({
-      listTranscriptIds: () => {
-        listCalls += 1;
-        if (listCalls === 1) {
-          return discoveryGate.promise;
-        }
-        return Promise.reject(new Error("brain directory unreadable"));
-      },
-      readTranscript: (id: string) => {
-        if (id === "sub-bound") {
-          readCalls += 1;
-          if (readCalls === 1) {
-            return Promise.reject(new Error("transient read failure"));
-          }
-          return Promise.resolve({ bytes, from: 0, size: bytes.byteLength });
-        }
+test("an append while the first wakeup is delivered is not lost or replayed", async () => {
+  let notify: (() => void) | undefined;
+  const complete = Promise.withResolvers<void>();
+  const line = (content: string): string => `${JSON.stringify({ type: "PLANNER_RESPONSE", content })}\n`;
+  let bytes = encoder.encode("");
+  const agy = stubAgy({
+    watchTranscript: (_id: string, callbacks: Parameters<AgyState["watchTranscript"]>[1]) => {
+      notify = callbacks.onEvent;
+      return Promise.resolve({ close: (): void => undefined });
+    },
+    statTranscript: () => Promise.resolve({ size: bytes.byteLength, mtimeMs: Date.now(), ino: 1, dev: 1 }),
+    readTranscript: (_id: string, range: Parameters<AgyState["readTranscript"]>[1]) => {
+      let from = 0;
+      if ("from" in range) {
+        ({ from } = range);
+      }
+      return Promise.resolve({ bytes: bytes.subarray(from), from });
+    },
+  });
+  const events: WakeupTranscriptStep[] = [];
+  const watcher = createWakeupWatchPort(agy, { pollMs: LONG_POLL_MS }).watch({
+    agySessionId: "wakeup",
+    onStep: (step: WakeupTranscriptStep): void => {
+      events.push(step);
+      if (events.length === 1) {
+        bytes = encoder.encode(`${line("one")}${line("two")}`);
+        notify?.();
+      } else {
+        complete.resolve();
+      }
+    },
+  });
+  try {
+    await watcher.resumeFromEnd();
+    bytes = encoder.encode(line("one"));
+    if (notify === undefined) {
+      throw new Error("the transcript is not watched");
+    }
+    notify();
+    await complete.promise;
+    await watcher.pollNow?.();
+    expect(events).toMatchObject([
+      { kind: "planner", content: "one" },
+      { kind: "planner", content: "two" },
+    ]);
+  } finally {
+    watcher.stop();
+  }
+});
+
+test("a stalled discovery and a transient read error do not lose an authoritative subagent bind", async () => {
+  const discovery = Promise.withResolvers<readonly string[]>();
+  const delivered = Promise.withResolvers<SubagentStepEvent>();
+  const bytes = encoder.encode(`${JSON.stringify({ type: "PLANNER_RESPONSE", thinking: "Recovered" })}\n`);
+  let isUnreadable = true;
+  const agy = stubAgy({
+    listTranscriptIds: () => discovery.promise,
+    readTranscript: (id: string, range: Parameters<AgyState["readTranscript"]>[1]) => {
+      if (id !== "sub-bound" || !("from" in range) || range.from !== 0) {
         return Promise.resolve(undefined);
-      },
-    }),
-    { pollMs: LONG_POLL_MS },
-  ).watch({
+      }
+      if (isUnreadable) {
+        isUnreadable = false;
+        return Promise.reject(new Error("transient read failure"));
+      }
+      return Promise.resolve({ bytes, from: 0 });
+    },
+  });
+  const watcher = createSubagentWatchPort(agy, { pollMs: FAST_POLL_MS }).watch({
     taskId: "sub-race",
     prompt: "Check race",
     parentSessionId: "parent-1",
     mcpServerNames: () => [],
-    onStep: (): void => undefined,
+    onStep: (step: SubagentStepEvent): void => delivered.resolve(step),
   });
   try {
-    await waitUntil(() => listCalls === 1);
+    // Hold discovery over a poll interval, then release it with a newer authoritative binding.
+    await Bun.sleep(FAST_POLL_MS * 2);
     watcher.bindConversationId("sub-bound");
-    discoveryGate.resolve([]);
-    await waitUntil(() => readCalls === 1);
-    expect(readCalls).toBe(1);
+    discovery.resolve([]);
+    expect((await delivered.promise).summary).toBe("Recovered");
   } finally {
     watcher.stop();
   }
@@ -149,12 +181,12 @@ test("subagent watcher immediately re-polls when bindConversationId arrives duri
   const fastGate = Promise.withResolvers<readonly string[]>();
   const line = `${JSON.stringify({ type: "PLANNER_RESPONSE", thinking: "Bound immediately" })}\n`;
   const bytes = encoder.encode(line);
-  let fastListCalls = 0;
-  const fastSteps: SubagentStepEvent[] = [];
+  const started = Promise.withResolvers<void>();
+  const delivered = Promise.withResolvers<SubagentStepEvent>();
   const fastWatcher = createSubagentWatchPort(
     stubAgy({
       listTranscriptIds: () => {
-        fastListCalls += 1;
+        started.resolve();
         return fastGate.promise;
       },
       readTranscript: (id: string) => {
@@ -171,15 +203,14 @@ test("subagent watcher immediately re-polls when bindConversationId arrives duri
     parentSessionId: "parent-1",
     mcpServerNames: () => [],
     onStep: (step: SubagentStepEvent): void => {
-      fastSteps.push(step);
+      delivered.resolve(step);
     },
   });
   try {
-    await waitUntil(() => fastListCalls === 1);
+    await started.promise;
     fastWatcher.bindConversationId("sub-fast");
     fastGate.resolve([]);
-    await waitUntil(() => fastSteps.length === 1);
-    expect(fastSteps[0]?.summary).toBe("Bound immediately");
+    expect((await delivered.promise).summary).toBe("Bound immediately");
   } finally {
     fastWatcher.stop();
   }

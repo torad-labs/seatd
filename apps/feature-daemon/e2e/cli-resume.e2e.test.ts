@@ -27,45 +27,6 @@ const WARNING_FIELD = /^ +warning +/mu;
 const world = createFleetWorld();
 afterEach(world.runAll);
 
-describe("start, resume and restart by command", () => {
-  test(
-    "start with its own provider and folder leaves a declaration, and never resumes",
-    async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(["ok\r\n"]) });
-
-      const started = jsonOf(
-        await seatd(daemon, [
-          "--json",
-          "start",
-          "builder-a",
-          ...providerFlags(workDir),
-          "--effort",
-          "low",
-          "--session",
-          "an-old-session",
-        ]),
-      );
-
-      expect(started.ok).toBe(true);
-      // start never resumes: the session given to it is dropped, the reply warns of it, and the seat is
-      // pinned to a new session of its own instead.
-      expect(started.result).toMatchObject({ warnings: ["discardedSessionIdWarning"] });
-      const spec = lastSpecOf(daemon.recording, "builder-a");
-      expect(spec.args).toEqual([
-        "--effort",
-        "low",
-        "--session-id",
-        pinnedSessionOf(spec),
-        "--name",
-        "builder-a",
-      ]);
-      const stored = jsonOf(await seatd(daemon, ["--json", "status", "builder-a"]));
-      expect(stored.result).toMatchObject({ declaration: { workDir, effort: "low" } });
-    },
-    LONG_TEST_TIMEOUT_MS,
-  );
-});
-
 describe("resume and restart by command", () => {
   test(
     "a live seat has nothing to resume, and resume and restart follow the provider's rules",
@@ -116,53 +77,72 @@ describe("resume and restart by command", () => {
   );
 });
 
-describe("recover by command", () => {
-  test(
-    "recover starts every declared seat that is not live, after a restart of a daemon that resumes, over the real database, brought the started one back",
-    async () => {
-      const scene = await world.newScene();
-      const { home, workDir } = scene;
-      const recording = createRecording();
-      // The host turned the resume on: by default a seat with a conversation stays stopped (drain-resume-off).
-      const options = {
-        scriptFor: scriptOf(["ok\r\n"]),
-        storage: "sqlite-file",
-        recording,
-        resumeAfterDrain: "on",
-      } as const;
-      const before = await bootCli(world, home, options);
-      const declaredA = await seatd(before, declareArgs("builder-a", { workDir, extra: [] }));
-      const declaredB = await seatd(before, declareArgs("builder-b", { workDir, extra: [] }));
-      expect([declaredA.exitCode, declaredB.exitCode]).toEqual([0, 0]);
-      expect((await seatd(before, ["start", "builder-a"])).exitCode).toBe(0);
-      expect(await before.stop()).toBe(0);
+function freshStart(workDir: string): string[] {
+  return [
+    "--json",
+    "start",
+    "builder-a",
+    ...providerFlags(workDir),
+    "--effort",
+    "low",
+    "--session",
+    "an-old-session",
+  ];
+}
 
-      const after = await bootCli(world, home, options);
-      // The seat the graceful stop ended resumes on its own, on this host (15-fleet-commands.md section 2.5).
-      await awaitAlive(after, "builder-a", { isAlive: true });
-      const listedBefore = (await seatd(after, ["list"])).stdout;
-      expect(listedBefore).toContain("builder-a");
-      expect(listedBefore).not.toContain("builder-b");
+test(
+  "start persists a fresh session; after daemon restart recover launches only the declaration not already resumed",
+  async () => {
+    const { home, workDir } = await world.newScene();
+    const recording = createRecording();
+    // The host turned the resume on: by default a seat with a conversation stays stopped (drain-resume-off).
+    const options = {
+      scriptFor: scriptOf(["ok\r\n"]),
+      storage: "sqlite-file",
+      recording,
+      resumeAfterDrain: "on",
+    } as const;
+    const before = await bootCli(world, home, options);
+    const declaration = await seatd(before, declareArgs("builder-b", { workDir, extra: [] }));
+    expect(declaration.exitCode).toBe(0);
+    const launch = await seatd(before, freshStart(workDir));
+    expect(launch.exitCode).toBe(0);
+    expect(jsonOf(launch)).toMatchObject({ ok: true, result: { warnings: ["discardedSessionIdWarning"] } });
+    const spec = lastSpecOf(recording, "builder-a");
+    const pinned = pinnedSessionOf(spec);
+    expect(pinned).not.toBe("an-old-session");
+    expect(spec.args).toEqual(["--effort", "low", "--session-id", pinned, "--name", "builder-a"]);
+    const stored = jsonOf(await seatd(before, ["--json", "status", "builder-a"]));
+    expect(stored.result).toMatchObject({ declaration: { workDir, effort: "low" } });
+    expect(await before.stop()).toBe(0);
 
-      // Each recovered seat is started fresh, woken as a start wakes it, and the CLI says so per seat.
-      const recovered = await seatd(after, ["recover"]);
-      expect(recovered.exitCode).toBe(0);
-      expect(recovered.stdout).not.toMatch(RECOVERED_A_LINE);
-      expect(recovered.stdout).toMatch(RECOVERED_B_LINE);
-      expect(recovered.stdout).toStartWith("✓ recovered 1 declared seat\n");
-      expect(recording.typedInto("builder-b")).toEqual([WAKE_TURN]);
-      const recoveredSpec = lastSpecOf(recording, "builder-b");
-      const [pin, named] = [pinnedSessionOf(recoveredSpec), ["--name", "builder-b"]] as const;
-      expect(recoveredSpec.args).toEqual(["--effort", "high", "--session-id", pin, ...named]);
+    const after = await bootCli(world, home, options);
+    // The seat the graceful stop ended resumes on its own, on this host (15-fleet-commands.md section 2.5).
+    await awaitAlive(after, "builder-a", { isAlive: true });
+    const restarted = lastSpecOf(recording, "builder-a");
+    expect(restarted.args).toEqual(["--effort", "low", "--resume", pinned, "--name", "builder-a"]);
+    const listedBefore = (await seatd(after, ["list"])).stdout;
+    expect(listedBefore).toContain("builder-a");
+    expect(listedBefore).not.toContain("builder-b");
 
-      const nothing = await seatd(after, ["--json", "recover"]);
-      expect(nothing.exitCode).toBe(0);
-      expect(jsonOf(nothing).result).toEqual({ recovered: [], failed: [] });
-      expect((await seatd(after, ["recover"])).stdout).toBe("✓ nothing to recover\n");
-      const listed = await seatd(after, ["list"]);
-      expect(listed.stdout).toContain("builder-a");
-      expect(listed.stdout).toContain("builder-b");
-    },
-    LONG_TEST_TIMEOUT_MS,
-  );
-});
+    // Each recovered seat is started fresh, woken as a start wakes it, and the CLI says so per seat.
+    const recovered = await seatd(after, ["recover"]);
+    expect(recovered.exitCode).toBe(0);
+    expect(recovered.stdout).not.toMatch(RECOVERED_A_LINE);
+    expect(recovered.stdout).toMatch(RECOVERED_B_LINE);
+    expect(recovered.stdout).toStartWith("✓ recovered 1 declared seat\n");
+    expect(recording.typedInto("builder-b")).toEqual([WAKE_TURN]);
+    const recoveredSpec = lastSpecOf(recording, "builder-b");
+    const [pin, named] = [pinnedSessionOf(recoveredSpec), ["--name", "builder-b"]] as const;
+    expect(recoveredSpec.args).toEqual(["--effort", "high", "--session-id", pin, ...named]);
+
+    const nothing = await seatd(after, ["--json", "recover"]);
+    expect(nothing.exitCode).toBe(0);
+    expect(jsonOf(nothing).result).toEqual({ recovered: [], failed: [] });
+    expect((await seatd(after, ["recover"])).stdout).toBe("✓ nothing to recover\n");
+    const listed = await seatd(after, ["list"]);
+    expect(listed.stdout).toContain("builder-a");
+    expect(listed.stdout).toContain("builder-b");
+  },
+  LONG_TEST_TIMEOUT_MS,
+);

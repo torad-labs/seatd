@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
+import type { AcpSessionDeps } from "./acp.types.ts";
+import { agyEdgesOf } from "./acp-agy-edges.adapter.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { readAgyCatalog } from "./acp-context.adapter.ts";
 
 /*
  * Integration test for reading `agy`'s MCP catalog on a real folder tree: a server is found in the folder `agy` names
@@ -21,7 +22,7 @@ async function inTempRoot(run: (root: string) => Promise<void>): Promise<void> {
   }
 }
 
-test("a server whose name agy rewrites is read from the folder agy wrote, under Desktop's name", async () => {
+test("only session mode exposes the agy catalog, under Desktop names and with optional descriptions", async () => {
   await inTempRoot(async (root) => {
     await Bun.write(
       `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Claude_Browser/navigate.json`,
@@ -31,29 +32,23 @@ test("a server whose name agy rewrites is read from the folder agy wrote, under 
       `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Desktop_Commander/read_file.json`,
       JSON.stringify({ description: "Reads a file" }),
     );
-    const catalog = await readAgyCatalog(createTranslatorAgyState(root, "session"), [
-      "Claude Browser",
-      "Desktop Commander",
-      "never connected",
-    ]);
+    const catalogFor = (mode: "off" | "session"): AcpSessionDeps["readAgyCatalog"] =>
+      agyEdgesOf({ cwd: root, configDir: undefined, agy: createTranslatorAgyState(root, mode) })
+        .readAgyCatalog;
+    expect(catalogFor("off")).toBeUndefined();
+    const readCatalog = catalogFor("session");
+    if (readCatalog === undefined) {
+      throw new Error("session mode did not expose the catalog");
+    }
+    const catalog = await readCatalog(["Claude Browser", "Desktop Commander", "never connected"]);
     expect(catalog.map((server) => [server.name, server.tools.map((tool) => tool.description)])).toEqual([
       ["Claude Browser", ["Opens a page"]],
       ["Desktop Commander", ["Reads a file"]],
     ]);
-  });
-});
-
-test("a status read takes each tool file's size and write time alone, never its text", async () => {
-  await inTempRoot(async (root) => {
-    await Bun.write(
-      `${agyFixturePathOf(root, "antigravity-cli/mcp")}/Claude_Browser/navigate.json`,
-      JSON.stringify({ description: "Opens a page" }),
-    );
-    const [server] = await readAgyCatalog(createTranslatorAgyState(root, "session"), ["Claude Browser"], {
-      isDescribed: false,
-    });
-    expect(server?.tools).toEqual([{ name: "navigate", bytes: NAVIGATE_BYTES }]);
-    expect(server?.writtenAtMs ?? 0).toBeGreaterThan(0);
+    // A status read of that very same tool must not surface the description.
+    const [status] = await readCatalog(["Claude Browser"], { isDescribed: false });
+    expect(status?.tools).toEqual([{ name: "navigate", bytes: NAVIGATE_BYTES }]);
+    expect(status?.writtenAtMs ?? 0).toBeGreaterThan(0);
   });
 });
 

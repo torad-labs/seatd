@@ -1,9 +1,8 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
-import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
-import { launchDriven } from "../stream-v2/pipe-driven-launch.service.ts";
 import { launchRecorded } from "../stream-v2/pipe-stream-launch.service.ts";
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
@@ -11,15 +10,19 @@ import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { report, reportExit } from "./pipe-exit-report.service.ts";
 import { withGroupCpus } from "./pipe-group-cpus.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
-import { runLocal, runUnseated } from "./pipe-local-run.service.ts";
-import { initialLaunchArgvOf, wrapperOf } from "./pipe-model-launch.policy.ts";
-import { openPipeObservation } from "./pipe-observation.adapter.ts";
+import { runLocal } from "./pipe-local-run.service.ts";
+import { initialLaunchArgvOf, nativeAdapterOf, wrapperOf } from "./pipe-model-launch.policy.ts";
 import { PIPE_USAGE, type PipeOptions, pipeOptionsOf } from "./pipe-options.policy.ts";
 import { keepRegistered, reportStart, type StartReport } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import { attachRelayedProgram, exitCodeOf, type RelayedProgram } from "./pipe-relayed-run.service.ts";
-import type { ModelSwitchController, PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
+import type {
+  ModelSwitchController,
+  PipeChild,
+  PipeLaunchDeps,
+  PipeRunDeps,
+  Registration,
+} from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
 import { startArgsOf } from "./pipe-start-launch.service.ts";
@@ -28,8 +31,8 @@ import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 import { carryTurns, startRelay } from "./pipe-turns.service.ts";
 
 /*
- * `seatd-pipe`: runs a program as a pipe seat (32-pipe-seats.md). Ordinary pipe seats inherit stdout/stderr
- * unchanged; Desktop stream-json seats relay stdout newline-safely so child seats project into Desktop task panes.
+ * `seatd-pipe`: runs a program as a pipe seat (32-pipe-seats.md). The stream forwards ordinary output unchanged.
+ * Desktop relays stdout at line boundaries so child seats can appear in its task panes.
  */
 
 const NOT_FOUND_EXIT = 127;
@@ -145,6 +148,7 @@ function startSeatedChild(
     readonly launched: readonly string[];
     readonly plan: PipeSpawnResult;
     readonly isStdoutRelayed: boolean;
+    readonly nativeAdapter: "claude-stream" | "codex";
   },
 ): { readonly child: PipeChild } | { readonly error: string } {
   try {
@@ -154,6 +158,7 @@ function startSeatedChild(
         env: seatEnvOf(deps.env, options.plan),
         isRelayed: true,
         isStdoutRelayed: options.isStdoutRelayed,
+        nativeAdapter: options.nativeAdapter,
       }),
     };
   } catch (error) {
@@ -191,13 +196,14 @@ async function runMarked(
 ): Promise<number> {
   const { options, executable, client, plan } = input;
   const { planned, extraSuffix, launched, mark } = marked;
-  const argv = [executable, ...options.args];
   const hostSession = hostSessionOf(deps.env);
   const isStdoutRelayed =
     (hostSession !== undefined && deps.desktop !== undefined) ||
     (options.record !== undefined && deps.appendRecordLine !== undefined && deps.writeStdout !== undefined);
   deps.namePipeSource?.(plan.seat);
+  const command = planned.slice(wrapperOf(plan, executable, options.args).length);
   const started = startSeatedChild(deps, {
+    nativeAdapter: nativeAdapterOf(command, deps.self(), modelSwitchesOf(plan)),
     launched,
     plan,
     isStdoutRelayed,
@@ -206,7 +212,7 @@ async function runMarked(
     await report(client, plan, { kind: "failed", reason: started.error });
     client.close();
     deps.err(`seatd-pipe: ${started.error}; it runs without a seat`);
-    return await runUnseated(deps, argv);
+    return await runLocal(deps, input);
   }
   const { child } = started;
   let signalTarget = (signal: string): void => child.signal(signal);
@@ -223,7 +229,7 @@ async function runMarked(
   return await runStarted(client, attached);
 }
 
-async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<number> {
+async function runPipe(argv: readonly string[], deps: PipeLaunchDeps): Promise<number> {
   const asked = pipeOptionsOf(argv);
   if (asked === "version") {
     const text = versionText(ownBuildIdentity(Bun.version), manifest.version);
@@ -238,32 +244,7 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
     deps.err(PIPE_USAGE);
     return USAGE_EXIT;
   }
-  if (asked.managedV2 !== undefined) {
-    return await launchDriven(asked, asked.managedV2, deps);
-  }
-  return await launchRecorded(asked, deps, { recorded: launch, unrecorded: launchObserved });
-}
-
-/** Starts the program with no journal, and with its `--events` directory where one was asked for. */
-async function launchObserved(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
-  const eventsDir = asked.events;
-  if (eventsDir === undefined) {
-    return await launch(asked, deps);
-  }
-  let observer: ReturnType<typeof openPipeObservation>;
-  try {
-    observer = openPipeObservation(eventsDir, deps.signals, deps.timer);
-  } catch (error) {
-    deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
-    return USAGE_EXIT;
-  }
-  let code: number | undefined;
-  try {
-    code = await launch(asked, { ...deps, start: observer.start });
-    return code;
-  } finally {
-    await observer.close(code);
-  }
+  return await launchRecorded(asked, deps, launch);
 }
 
 async function launch(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {

@@ -75,18 +75,28 @@ describe("an attach the daemon goes away under", () => {
     }),
   );
   test(
-    "never hands the seat the keys typed while the daemon was down",
+    "waits for the restarted daemon to find the seat without forwarding keys typed while down",
     isolated(async (cleanups) => {
       const { daemon, tty, exit } = await attachFast(cleanups);
       daemon.stop();
       await until(() => saysReconnecting(tty.notices), "the reconnecting notice");
       tty.type("typed-while-down\r");
-      const back = restartOn(cleanups, daemon.socketPath);
+      let refusals = 2;
+      const back = restartOn(cleanups, daemon.socketPath, {
+        refuseAttach: () => {
+          if (refusals === 0) {
+            return;
+          }
+          refusals -= 1;
+          return UNKNOWN_SEAT;
+        },
+      });
       await until(() => back.attachRequests.length === 1, "the attach to come back");
       await untilRetrying(() => back.writes.length > 0, {
         attempt: () => tty.type("x"),
         label: "the key typed after the reconnect",
       });
+      expect(back.attachRequests).toEqual(daemon.attachRequests);
       expect(new Set(back.writes.map((write) => write.bytes))).toEqual(new Set(["x"]));
       tty.type(DETACH_CHORD);
       expect(await exit).toBe(0);
@@ -120,40 +130,17 @@ describe("the terminal while an attach reconnects", () => {
   test(
     "is out of the kitty keyboard mode a seat pushed in its alternate screen, so keys arrive as a shell's",
     isolated(async (cleanups) => {
-      const { daemon, tty, exit } = await attachFast(cleanups);
+      const { daemon, tty, exit, errLines } = await attachFast(cleanups);
       daemon.output(`${ESC}[?1049h${ESC}[>1u`);
       await until(() => kittyDepth(tty.written.join("")) === 1, "the seat's kitty keyboard push");
       daemon.stop();
       await until(() => saysReconnecting(tty.notices), "the reconnecting notice");
       expect(kittyDepth(tty.written.join(""))).toBe(0);
-      tty.type(DETACH_CHORD);
-      expect(await exit).toBe(0);
-    }),
-  );
-});
-
-describe("while an attach reconnects", () => {
-  test(
-    "it says it is reconnecting, that keys are dropped and how to detach, with the seat's modes put back",
-    isolated(async (cleanups) => {
-      const { daemon, tty, exit } = await attachFast(cleanups);
-      daemon.stop();
-      await until(() => saysReconnecting(tty.notices), "the reconnecting notice");
       const notice = tty.notices.find((line) => RECONNECTING.test(line)) ?? "";
       expect(notice).toContain("dropped");
       expect(notice).toContain("Ctrl-A d");
       expect(tty.isRaw).toBe(true);
       expect(tty.written).toContain(TERMINAL_RESTORE);
-      tty.type(DETACH_CHORD);
-      expect(await exit).toBe(0);
-    }),
-  );
-  test(
-    "the detach chord exits 0 and prints the detach line on a terminal that is back",
-    isolated(async (cleanups) => {
-      const { daemon, tty, exit, errLines } = await attachFast(cleanups);
-      daemon.stop();
-      await until(() => saysReconnecting(tty.notices), "the reconnecting notice");
       tty.type(DETACH_CHORD);
       expect(await exit).toBe(0);
       expect(errLines).toEqual([
@@ -162,39 +149,27 @@ describe("while an attach reconnects", () => {
     }),
   );
   test(
-    "a signal that stops the process detaches",
+    "a signal during a successful reattach detaches and closes the late socket",
     isolated(async (cleanups) => {
       const { daemon, tty, exit } = await attachFast(cleanups);
       daemon.stop();
-      await until(() => saysReconnecting(tty.notices), "the reconnecting notice");
-      tty.signal();
+      const closed = Promise.withResolvers<void>();
+      const back = restartOn(cleanups, daemon.socketPath, {
+        refuseAttach: (): undefined => {
+          tty.signal();
+        },
+        onClose: closed.resolve,
+      });
       expect(await exit).toBe(0);
       expect(tty.isRaw).toBe(false);
+      await closed.promise;
+      expect(back.attachRequests).toEqual(daemon.attachRequests);
+      expect(back.writes).toEqual([]);
     }),
   );
 });
 
 describe("a daemon that comes back refusing the attach", () => {
-  test(
-    "is waited out while it does not know the seat yet, and the attach comes back once it does",
-    isolated(async (cleanups) => {
-      const { daemon, tty, exit } = await attachFast(cleanups);
-      daemon.stop();
-      let refusals = 2;
-      const back = restartOn(cleanups, daemon.socketPath, {
-        refuseAttach: () => {
-          if (refusals === 0) {
-            return;
-          }
-          refusals -= 1;
-          return UNKNOWN_SEAT;
-        },
-      });
-      await until(() => back.attachRequests.length === 1, "the attach to come back");
-      tty.type(DETACH_CHORD);
-      expect(await exit).toBe(0);
-    }),
-  );
   test(
     "ends the attach with exit 1 and says the seat is gone when it still does not know it",
     isolated(async (cleanups) => {

@@ -9,19 +9,11 @@ const NAME_LIMIT = 64;
 const COUNTED_KEEPS = 62;
 
 describe("a seat is named project-worktree-session", () => {
-  test("the repository's remote name, the branch, and the program's name until a person names the session", () => {
-    expect(seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd/apps", session: programNameOf("claude") })).toBe(
-      "seatd-dev-claude",
-    );
-  });
-
-  test("a person's session name takes the program's place, cleaned to letters, digits, _ and .", () => {
-    expect(seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: "Fix the Codex composer!" })).toBe(
-      "seatd-dev-fix-the-codex-composer",
-    );
-  });
-
-  test("a session name that already starts with the seat's project and worktree is not given them twice", () => {
+  test("cleaning and adding the project prefix is idempotent only at a whole-name boundary", () => {
+    const input = { place: SEATD_DEV, cwd: "/w/seatd" };
+    const name = seatNameFor({ ...input, session: "Fix the Codex composer!" });
+    expect(name).toBe("seatd-dev-fix-the-codex-composer");
+    expect(seatNameFor({ ...input, session: name })).toBe(name);
     expect(seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: "seatd-dev-claude-2" })).toBe(
       "seatd-dev-claude-2",
     );
@@ -44,9 +36,11 @@ describe("the project and worktree parts", () => {
     ).toBe("web-app-ask-cards-bash");
   });
 
-  test("without a remote the repository's folder names the project", () => {
+  test("without a remote the repository folder names the project, suppressing a duplicate branch", () => {
     const place = { kind: "repository", folder: "/w/Docs Dev", origin: undefined, checkout: "main" } as const;
     expect(seatNameFor({ place, cwd: "/w/Docs Dev", session: "codex" })).toBe("docs-dev-main-codex");
+    const matching = { ...place, folder: "/w/splice", checkout: "splice" };
+    expect(seatNameFor({ place: matching, cwd: "/w/splice", session: "claude" })).toBe("splice-claude");
   });
 
   test("a detached head's commit is a code, so the name leaves the worktree out", () => {
@@ -61,11 +55,6 @@ describe("the project and worktree parts", () => {
     );
     expect(seatNameFor({ place: { kind: "unknown" }, cwd: "/", session: "top" })).toBe("top");
   });
-
-  test("a part the project already says is not said twice", () => {
-    const place = { kind: "repository", folder: "/w/splice", origin: undefined, checkout: "splice" } as const;
-    expect(seatNameFor({ place, cwd: "/w/splice", session: "claude" })).toBe("splice-claude");
-  });
 });
 
 describe("what a name holds at its edges", () => {
@@ -78,6 +67,11 @@ describe("what a name holds at its edges", () => {
     expect(name.length).toBeLessThanOrEqual(NAME_LIMIT);
     expect(name.startsWith("seatd-dev-review-the-whole-inkling")).toBe(true);
     expect(name.endsWith("-")).toBe(false);
+    // A single session part is capped before the whole name. Put a separator exactly at byte 64.
+    const prefix = "seatd-dev-";
+    const head = prefix + "a".repeat(NAME_LIMIT - prefix.length - 1);
+    const clipped = seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: `${head}-suffix` });
+    expect(clipped).toBe(head);
   });
 
   test("a session name with nothing a name can hold leaves the project and worktree", () => {
@@ -87,19 +81,20 @@ describe("what a name holds at its edges", () => {
 });
 
 describe("a name another seat holds gets the next count", () => {
-  test("the name itself while it is free", () => {
-    expect(freeNameOf("seatd-dev-claude", new Set(["seatd-dev-bash"]))).toBe("seatd-dev-claude");
-  });
-
-  test("-2, then -3, past every count already held", () => {
-    expect(freeNameOf("seatd-dev-claude", new Set(["seatd-dev-claude"]))).toBe("seatd-dev-claude-2");
-    expect(freeNameOf("seatd-dev-claude", new Set(["seatd-dev-claude", "seatd-dev-claude-2"]))).toBe(
-      "seatd-dev-claude-3",
-    );
-  });
-
-  test("a count on a name at the length limit cuts the name to make room for it", () => {
+  test("a free name fills the first gap and reserves space for the count at the length limit", () => {
+    const base = "seatd-dev-claude";
     const long = "a".repeat(NAME_LIMIT);
-    expect(freeNameOf(long, new Set([long]))).toBe(`${"a".repeat(COUNTED_KEEPS)}-2`);
+    const stem = long.slice(0, COUNTED_KEEPS);
+    const held = new Set([`${base}-3`, `${stem}-3`]);
+    expect(freeNameOf(base, held)).toBe(base);
+    expect(freeNameOf(long, held)).toBe(long);
+    held.add(base);
+    held.add(long);
+    expect(freeNameOf(base, held)).toBe(`${base}-2`);
+    expect(freeNameOf(long, held)).toBe(`${stem}-2`);
+    held.add(`${base}-2`);
+    held.add(`${stem}-2`);
+    expect(freeNameOf(base, held)).toBe(`${base}-4`);
+    expect(freeNameOf(long, held)).toBe(`${stem}-4`);
   });
 });

@@ -1,20 +1,15 @@
 import { expect, test } from "bun:test";
 import { controlLine } from "../acp/_acp-fake.ts";
-import { barrier, END_TURN, readStep, say } from "../acp/_acp-interaction-scene.ts";
+import { barrier, END_TURN, readStep, say, update } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import { compared, linesOf } from "./_desktop-comparison.ts";
 import type { DesktopRoute } from "./_desktop-routes.ts";
-import { ended, FIRST, message, NO_WINDOW, SAYS_REPLY, SECOND, started } from "./_desktop-scenario.ts";
+import { ended, FIRST, message, SECOND, started } from "./_desktop-scenario.ts";
 
 /*
  * What Desktop is shown when `agy` is lost in a turn, by the translator beside the bridge. The bridge gives a message
- * nothing was done with to another `agy`, and Desktop is shown one turn and one answer. `-` is what only the bridge
- * shows: no fact says that a connection was lost.
+ * nothing was done with to another `agy`, and Desktop is shown one turn and one answer, including the loss notice.
  */
-
-const NOTICE = "- notice The connection to the agent closed unexpectedly.";
-/** The bridge ends every turn that went wrong as a `success` that is an error; the translator one that was cut off as such. */
-const CUT_OFF = [`- ended ${FIRST} success`, `+ ended ${FIRST} error_during_execution`];
 
 /** Lost as a process is, whose output ends as its last prompt does; or its prompt alone ends, as the bridge may see it. */
 const LOSSES = [
@@ -58,8 +53,8 @@ for (const { how, isOutputFirst } of LOSSES) {
         { agyCount: 2 },
       );
       expect(told.translator).toEqual(told.bridge);
-      expect(gaps).toEqual([NOTICE]);
-      expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+      expect(gaps).toEqual([]);
+      expect(fields).toEqual([]);
     });
   }
 
@@ -76,7 +71,7 @@ for (const { how, isOutputFirst } of LOSSES) {
       { agyCount: 2 },
     );
     // The bridge says the connection was lost when it sees that, which may be before or after the turn's result.
-    expect(gaps.toSorted()).toEqual([NOTICE, ...CUT_OFF].toSorted());
+    expect(gaps).toEqual([]);
   });
 
   test(`a second message given in the turn ends with it when ${how}`, async () => {
@@ -91,7 +86,7 @@ for (const { how, isOutputFirst } of LOSSES) {
       },
       { agyCount: 2 },
     );
-    expect(gaps.toSorted()).toEqual([NOTICE, ...CUT_OFF].toSorted());
+    expect(gaps).toEqual([]);
   });
 
   test(`a turn Desktop stopped ends as stopped when ${how}`, async () => {
@@ -109,8 +104,8 @@ for (const { how, isOutputFirst } of LOSSES) {
       },
       { agyCount: 2 },
     );
-    expect(gaps).toEqual([NOTICE]);
-    expect(fields).toEqual([`ended ${FIRST} error_during_execution: ${NO_WINDOW}`]);
+    expect(gaps).toEqual([]);
+    expect(fields).toEqual([]);
   });
 
   test(`a message no other agy can be opened for is answered as not run when ${how}`, async () => {
@@ -123,9 +118,39 @@ for (const { how, isOutputFirst } of LOSSES) {
       },
       { workingStarts: 1 },
     );
-    expect(gaps.toSorted()).toEqual([NOTICE, ...CUT_OFF].toSorted());
+    expect(gaps).toEqual([]);
   });
 }
+
+test("a new connection's call and its visible row have the same name, without reusing the old target", async () => {
+  const { gaps, fields } = await compared(
+    async (route) => {
+      await started(route, "Go");
+      await lose(route, true);
+      await waitUntil(() => route.scene.prompts.length === 2, "the new agent has the turn");
+      const [, next] = route.scene.agys;
+      const toolCallId = "command";
+      update(next, {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        kind: "execute",
+        name: "run_command",
+        title: "Build",
+        status: "in_progress",
+        rawInput: Object.fromEntries([["CommandLine", "build"]]),
+      });
+      update(next, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+      await barrier(next);
+      route.scene.prompts[1]?.resolve(END_TURN);
+      await ended(route);
+      const row = route.shown.find((line) => line.subtype === "task_started");
+      expect(row?.tool_use_id).toBe(toolCallId);
+    },
+    { agyCount: 2 },
+  );
+  expect(fields).toEqual([]);
+  expect(gaps).toEqual([]);
+});
 
 test("a message whose next agy fails as it is opened is answered once, as not run", async () => {
   await compared(
@@ -152,6 +177,6 @@ test("a turn agy answered as it was lost is the answer it gave", async () => {
     },
     { agyCount: 2 },
   );
-  expect(gaps).toEqual([NOTICE]);
-  expect(fields).toEqual([`ended ${FIRST} success: ${SAYS_REPLY} ${NO_WINDOW}`]);
+  expect(gaps).toEqual([]);
+  expect(fields).toEqual([]);
 });

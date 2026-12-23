@@ -15,6 +15,7 @@ import type { EffortRefusal } from "./acp-open.types.ts";
 import { adoptOrRollback, type OpenedSnapshot } from "./acp-session-adopt.service.ts";
 import { resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
+import { waitForFinalization } from "./acp-session-detach.service.ts";
 import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
 import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
 import { takeOpeningCommands } from "./acp-session-notices.service.ts";
@@ -212,6 +213,11 @@ async function ensureLiveSession(
 ): Promise<LiveSession | undefined> {
   if (state.isClosed) {
     return undefined;
+  }
+  // A connection retained for its final transcript poll cannot serve another request.
+  if (state.pendingDeadConnection !== undefined) {
+    await waitForFinalization(state);
+    return await ensureLiveSession(state, wakeup, parsedMcp);
   }
   if (state.live !== undefined) {
     return state.live;

@@ -45,12 +45,14 @@ function createTurnSteerState(): TurnSteerState {
     background: createBackgroundTies(),
     unshown: [],
     readSteers: new Set(),
-    isFinishedByAgy: false,
+    nativeFinish: undefined,
     isPlannerCancelled: false,
     readAtFinish: new Set(),
     turnedAway: new Set(),
     turnedAwayGive: new Set(),
     inboxPrompts: new Map(),
+    inboxAtEnd: new Set(),
+    inboxByRead: new Set(),
     activePrompt: undefined,
     unreadPrompts: [],
     parked: [],
@@ -95,16 +97,15 @@ function submitSteer(
     };
   }
   const answer = sendUserPrompt(state, live, entry);
-  const steered: ActivePrompt = { uuid: entry.uuid, answer, previous: state.steer.activePrompt };
+  const previous = state.steer.activePrompt;
+  const steered: ActivePrompt = { uuid: entry.uuid, answer, isAnswered: false, previous };
   state.steer.activePrompt = steered;
   watchFinish(state, steered);
   state.steer.unreadPrompts = [
     ...state.steer.unreadPrompts.filter((uuid) => uuid !== entry.uuid),
     entry.uuid,
   ];
-  // Shown once `agy` reads it (`acp-steer-read.service.ts`), which is not before the step it is in ends. One steered
-  // for the first time to an `agy` that has shown no read of its own yet is shown as it is given; one given again is
-  // held for its read, unless no read can be seen at all.
+  // First sends wait for a read only if we have seen this agent read. Retries use the whole session.
   let isWatched = state.steer.isAgyWatched;
   if (entry.steerOrder !== undefined || entry.isHeldByAgy === true) {
     isWatched = isReadWatchable(state);
@@ -263,9 +264,11 @@ function observeInputRead(
 
 function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, uuid: string): void {
   endSteerableTurn(state);
-  const opener: ActivePrompt = { uuid, answer, previous: undefined };
+  const opener: ActivePrompt = { uuid, answer, isAnswered: false, previous: undefined };
   state.steer.activePrompt = opener;
-  state.steer.isFinishedByAgy = false;
+  state.steer.inboxAtEnd.clear();
+  state.steer.inboxByRead.clear();
+  state.steer.nativeFinish = undefined;
   state.steer.isPlannerCancelled = false;
   state.steer.readAtFinish = new Set();
   watchFinish(state, opener);

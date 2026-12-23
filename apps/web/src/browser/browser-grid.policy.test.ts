@@ -1,12 +1,26 @@
 import { expect, test } from "bun:test";
 import { fitBrowserViewport } from "./browser-grid.policy.ts";
 
-test.each([
-  { size: { cols: 80, rows: 24 }, expected: { cols: 80, rows: 24 } },
-  { size: { cols: 800, rows: 500 }, expected: { cols: 500, rows: 200 } },
-  { size: { cols: 0, rows: -1 }, expected: { cols: 2, rows: 1 } },
-  { size: { cols: 80.75, rows: 24.5 }, expected: { cols: 80, rows: 24 } },
-  { size: { cols: Number.NaN, rows: Number.POSITIVE_INFINITY }, expected: { cols: 2, rows: 1 } },
-])("browser grid $size fits the finite integer viewport tier", ({ size, expected }) => {
-  expect(fitBrowserViewport(size)).toEqual(expected);
+test("browser viewport axes clamp independently and fitting twice cannot move the grid", () => {
+  const columns = [
+    { raw: 0, expected: 2 },
+    { raw: 80.75, expected: 80 },
+    { raw: Number.NaN, expected: 2 },
+    { raw: Number.POSITIVE_INFINITY, expected: 2 },
+    { raw: 501, expected: 500 },
+  ];
+  const heights = [
+    { raw: -1, expected: 1 },
+    { raw: 24.5, expected: 24 },
+    { raw: Number.POSITIVE_INFINITY, expected: 1 },
+    { raw: Number.NaN, expected: 1 },
+    { raw: 201, expected: 200 },
+  ];
+  for (const col of columns) {
+    for (const row of heights) {
+      const actual = fitBrowserViewport({ cols: col.raw, rows: row.raw });
+      expect(actual).toEqual({ cols: col.expected, rows: row.expected });
+      expect(fitBrowserViewport(actual)).toEqual(actual);
+    }
+  }
 });

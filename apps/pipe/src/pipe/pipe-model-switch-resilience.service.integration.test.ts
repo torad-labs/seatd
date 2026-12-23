@@ -155,7 +155,7 @@ test("settles cleanly without deadlock when both replacement and rollback fail t
 });
 
 test("settles cleanly without deadlock when writing replayed init to replacement fails post-swap", async () => {
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps, lines }) => {
     wireHost(host);
     let launches = 0;
     const brokenInputDeps = {
@@ -184,6 +184,7 @@ test("settles cleanly without deadlock when writing replayed init to replacement
 
     host.send(`${SET_TRANSLATOR}\n`);
     expect(await running).toBe(SIGTERM_EXIT);
+    await until(() => lines.some((line) => line.includes("EPIPE post-swap")), "replay failure reported");
   });
 });
 

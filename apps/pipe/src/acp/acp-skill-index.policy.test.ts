@@ -12,45 +12,21 @@ import type { LocalSkillItem } from "./acp-skills.types.ts";
 const HEADER =
   "Local skills available (read the SKILL.md at the path when a task matches; do not load them otherwise):";
 
-interface SkillShape {
-  readonly name: string;
-  readonly description: string;
-  readonly fallbackDescription?: string | undefined;
-  readonly folder: string | undefined;
-  readonly file: string;
-  readonly root: string;
-  readonly indexPath: string | undefined;
-  readonly unaccountedFile?: string | undefined;
-  readonly isUserInvocable?: boolean | undefined;
-  readonly isModelInvocable?: boolean | undefined;
-}
-
-function skillOf(shape: SkillShape): LocalSkillItem {
-  return {
-    name: shape.name,
-    description: shape.description,
-    fallbackDescription: shape.fallbackDescription ?? "",
-    hint: "",
-    body: undefined,
-    file: shape.file,
-    folder: shape.folder,
-    root: shape.root,
-    indexPath: shape.indexPath,
-    unaccountedFile: shape.unaccountedFile,
-    isUserInvocable: shape.isUserInvocable ?? true,
-    isModelInvocable: shape.isModelInvocable ?? true,
-  };
-}
-
 function inFolder(name: string, description: string, folder: string): LocalSkillItem {
-  return skillOf({
+  return {
     name,
     description,
     folder,
     file: `${folder}/SKILL.md`,
     root: folder.slice(0, folder.lastIndexOf("/")),
     indexPath: `${folder}/SKILL.md`,
-  });
+    hint: "",
+    fallbackDescription: "",
+    body: undefined,
+    unaccountedFile: undefined,
+    isUserInvocable: true,
+    isModelInvocable: true,
+  };
 }
 
 function indexOf(
@@ -61,119 +37,31 @@ function indexOf(
   return skillIndexOf({ skills, nativeRoots, nativeSkills });
 }
 
-test("commands and skills under agy's own folders stay out of the index", () => {
+test("native roots, folder aliases and name twins of a skill agy serves stay out", () => {
   const native = "/work/.agents/skills";
-  const skills = [
-    inFolder("mine", "Mine", "/home/user/.claude/skills/mine"),
-    inFolder("theirs", "Theirs", `${native}/theirs`),
-    skillOf({
-      name: "cmd",
-      description: "A command",
-      folder: undefined,
-      file: "/home/user/.claude/commands/cmd.md",
-      root: "/home/user/.claude/commands",
-      indexPath: undefined,
-    }),
-  ];
-  const index = indexOf(skills, [native]);
-  expect(index).toBeDefined();
-  expect(index?.split("\n")).toEqual([HEADER, "- mine: Mine (/home/user/.claude/skills/mine/SKILL.md)"]);
-  expect(indexOf([inFolder("theirs", "Theirs", `${native}/theirs`)], [native])).toBeUndefined();
-});
-
-test("a folder alias or name twin of a skill agy serves stays out", () => {
-  const served = inFolder("shared", "Served", "/work/.agents/skills/shared");
-  const alias = skillOf({
-    name: "alias",
-    description: "Alias",
-    folder: "/work/.agents/skills/shared",
-    file: "/work/.claude/skills/alias/SKILL.md",
-    root: "/work/.claude/skills",
-    indexPath: "/work/.claude/skills/alias/SKILL.md",
-  });
+  const served = inFolder("shared", "Served", `${native}/shared`);
+  const alias = { ...inFolder("alias", "Alias", "/work/.claude/skills/alias"), folder: served.folder };
   const twin = inFolder("shared", "Twin", "/work/.claude/skills/shared");
-  expect(indexOf([alias, twin], [], [served])).toBeUndefined();
+  const other = inFolder("native", "Native", `${native}/native`);
+  expect(indexOf([alias, twin, other], [native], [served])).toBeUndefined();
 });
 
-test("a skill is named by the path its folder gives it, never where its link lands, and left out with none", () => {
-  const ownLink = skillOf({
-    name: "toolkit",
-    description: "Linked by a toolkit",
-    folder: "/elsewhere/toolkit",
-    file: "/elsewhere/toolkit/SKILL.md",
-    root: "/home/user/.claude/skills",
-    indexPath: "/home/user/.claude/skills/toolkit/SKILL.md",
-  });
-  const projectEscape = skillOf({
-    name: "escape",
-    description: "Linked out of the project",
-    folder: "/elsewhere/escape",
-    file: "/elsewhere/escape/SKILL.md",
-    root: "/work/.claude/skills",
-    indexPath: undefined,
-  });
-  expect(indexOf([ownLink, projectEscape])?.split("\n")).toEqual([
-    HEADER,
-    "- toolkit: Linked by a toolkit (/home/user/.claude/skills/toolkit/SKILL.md)",
-  ]);
-  expect(indexOf([projectEscape])).toBeUndefined();
-});
-
-test("the model flags decide the index, not who can type the skill", () => {
-  const hidden = skillOf({
-    name: "hidden",
-    description: "Hidden helper",
-    folder: "/s/hidden",
-    file: "/s/hidden/SKILL.md",
-    root: "/s",
-    indexPath: "/s/hidden/SKILL.md",
+test("the model sees one line per eligible skill, never menu summaries or extra lines from paths", () => {
+  const hidden = {
+    ...inFolder("audit", "Run an audit\nin  depth", "/elsewhere/audit"),
+    indexPath: "/s/odd\nfolder/SKILL.md",
     isUserInvocable: false,
-  });
-  const personOnly = skillOf({
-    name: "manual",
-    description: "Manual helper",
-    folder: "/s/manual",
-    file: "/s/manual/SKILL.md",
-    root: "/s",
-    indexPath: "/s/manual/SKILL.md",
-    isModelInvocable: false,
-  });
-  expect(indexOf([hidden, personOnly])?.split("\n")).toEqual([
-    HEADER,
-    "- hidden: Hidden helper (/s/hidden/SKILL.md)",
-  ]);
-});
-
-test("a description's whitespace folds to one line, and a summary taken from the body stays out", () => {
-  const spaced = inFolder("audit", "Run an audit\nin  depth", "/s/audit");
-  const fromBody = skillOf({
-    name: "plain",
-    description: "",
-    fallbackDescription: "Deploy the site",
-    folder: "/s/plain",
-    file: "/s/plain/SKILL.md",
-    root: "/s",
-    indexPath: "/s/plain/SKILL.md",
-  });
+  };
+  const manual = { ...inFolder("manual", "Manual helper", "/s/manual"), isModelInvocable: false };
+  const plain = { ...inFolder("plain", "", "/s/plain"), fallbackDescription: "Deploy the site" };
+  const command = { ...inFolder("cmd", "", "/s/cmd"), folder: undefined, indexPath: undefined };
   const blank = inFolder("silent", "", "/s/silent");
-  expect(indexOf([spaced, fromBody, blank])?.split("\n")).toEqual([
+  expect(indexOf([hidden, manual, command, plain, blank])?.split("\n")).toEqual([
     HEADER,
-    "- audit: Run an audit in depth (/s/audit/SKILL.md)",
+    "- audit: Run an audit in depth (/s/odd folder/SKILL.md)",
     "- plain (/s/plain/SKILL.md)",
     "- silent (/s/silent/SKILL.md)",
   ]);
-});
-
-test("a line break in a skill's path cannot add a line to the index", () => {
-  const broken = skillOf({
-    name: "odd",
-    description: "Odd path",
-    folder: "/s/odd\nfolder",
-    file: "/s/odd\nfolder/SKILL.md",
-    root: "/s",
-    indexPath: "/s/odd\nfolder/SKILL.md",
-  });
-  expect(indexOf([broken])?.split("\n")).toEqual([HEADER, "- odd: Odd path (/s/odd folder/SKILL.md)"]);
 });
 
 test("a long description is cut to one line and a large library ends with what was left out", () => {

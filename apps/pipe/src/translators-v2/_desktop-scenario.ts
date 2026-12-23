@@ -1,4 +1,5 @@
-import { results } from "../acp/_acp-interaction-scene.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
+import { barrier, CANCELLED, results, say } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { linesOf } from "./_desktop-comparison.ts";
@@ -9,10 +10,6 @@ import type { DesktopRoute } from "./_desktop-routes.ts";
 const FIRST = "5eed0000-0000-4000-8000-0000000000a1";
 const SECOND = "5eed0000-0000-4000-8000-0000000000b2";
 const MODEL = "claude-antigravity--gem-4-neon";
-/** How much context the model has is told with how much of it is used, and `agy` said neither. */
-const NO_WINDOW = `-modelUsage.${MODEL}.contextWindow`;
-/** The bridge leaves a result's text out, which Claude Code says there. */
-const SAYS_REPLY = "~result";
 
 function message(uuid: string, content: string): JsonRecord {
   return { type: "user", uuid, message: { role: "user", content } };
@@ -30,4 +27,21 @@ async function started(route: DesktopRoute, text: string): Promise<void> {
   await route.settled();
 }
 
-export { ended, FIRST, MODEL, message, NO_WINDOW, SAYS_REPLY, SECOND, started };
+async function stopRunningTurn(route: DesktopRoute, id: string): Promise<void> {
+  const [agy] = route.scene.agys;
+  say(agy, "Working");
+  await barrier(agy);
+  await route.settled();
+  const before = agy?.calls.length;
+  await route.say(controlLine(id, { subtype: "interrupt" }));
+  await waitUntil(
+    () => agy?.calls.slice(before).some((call) => call.method === "session/cancel") === true,
+    "this turn's stop reached agy",
+  );
+  const previous = results(route.scene).length;
+  route.scene.prompts.at(-1)?.resolve(CANCELLED);
+  await waitUntil(() => results(route.scene).length > previous, "this turn ended");
+  await route.settled();
+}
+
+export { ended, FIRST, MODEL, message, SECOND, started, stopRunningTurn };

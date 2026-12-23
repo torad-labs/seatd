@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createExitPatience, readPatiently } from "./pipe-exit-patience.service.ts";
+import type { ByteRead } from "./pipe-stream.types.ts";
 import type { TimeoutOutcome } from "./pipe-stream-drain.service.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
@@ -7,9 +8,7 @@ const GRACE_MS = 300;
 const HOLD_MS = 800;
 const SETTLE_MS = 300;
 
-type Read = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
-
-function textOf(outcome: TimeoutOutcome<Read>): string {
+function textOf(outcome: TimeoutOutcome<ByteRead>): string {
   if (outcome.kind !== "value" || outcome.value.done) {
     throw new Error("the read was given up or the stream ended");
   }

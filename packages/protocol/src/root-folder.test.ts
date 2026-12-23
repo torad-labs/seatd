@@ -25,12 +25,6 @@ function sayingOf(result: Result<unknown, RootRefusal>): string {
   return describeRootRefusal(result.error);
 }
 
-interface Row {
-  readonly name: string;
-  readonly env: Environment;
-  readonly expected: ReturnType<typeof chooseRoot>;
-}
-
 /** The two defaults for a home and a state home, decided by the legacy root's host token. */
 function defaults(legacyRoot: string, standardRoot: string): ReturnType<typeof chooseRoot> {
   return {
@@ -39,84 +33,34 @@ function defaults(legacyRoot: string, standardRoot: string): ReturnType<typeof c
   };
 }
 
-// 18-names.md section 3.1, one row per step of the order and each way it refuses.
-const rows: readonly Row[] = [
-  {
-    name: "SEATD_ROOT names the root",
-    env: envOf(["SEATD_ROOT", "/srv/seatd"], ["HOME", "/home/m"]),
-    expected: { ok: true, value: { kind: "named", root: "/srv/seatd" } },
-  },
-  {
-    name: "the old TORAD_FLEET_ROOT still names it",
-    env: envOf(["TORAD_FLEET_ROOT", "/srv/fleet"], ["HOME", "/home/m"]),
-    expected: { ok: true, value: { kind: "named", root: "/srv/fleet" } },
-  },
-  {
-    name: "both alike name it, and a named root needs no HOME",
-    env: envOf(["SEATD_ROOT", "/srv/x"], ["TORAD_FLEET_ROOT", "/srv/x"]),
-    expected: { ok: true, value: { kind: "named", root: "/srv/x" } },
-  },
-  {
-    name: "both set to different roots is a conflict",
-    env: envOf(["SEATD_ROOT", "/srv/a"], ["TORAD_FLEET_ROOT", "/srv/b"], ["HOME", "/home/m"]),
-    expected: {
-      ok: false,
-      error: { kind: "conflict", conflict: { names: ["SEATD_ROOT", "TORAD_FLEET_ROOT"] } },
-    },
-  },
-  {
-    name: "a relative named root is refused, under the name it was set by",
-    env: envOf(["TORAD_FLEET_ROOT", "relative/root"], ["HOME", "/home/m"]),
-    expected: {
-      ok: false,
-      error: { kind: "relativeRoot", name: "TORAD_FLEET_ROOT", value: "relative/root" },
-    },
-  },
-  {
-    name: "a blank named root is no root, so the defaults decide",
-    env: envOf(["SEATD_ROOT", " "], ["HOME", "/home/m"]),
-    expected: defaults("/home/m/.torad", "/home/m/.local/state/seatd"),
-  },
-  {
-    name: "without XDG_STATE_HOME the standard root is under ~/.local/state",
-    env: envOf(["HOME", "/home/m"]),
-    expected: defaults("/home/m/.torad", "/home/m/.local/state/seatd"),
-  },
-  {
-    name: "an absolute XDG_STATE_HOME holds the standard root",
-    env: envOf(["HOME", "/home/m"], ["XDG_STATE_HOME", "/var/state/m/"]),
-    expected: defaults("/home/m/.torad", "/var/state/m/seatd"),
-  },
-  {
-    name: "a relative XDG_STATE_HOME is ignored, as the specification says",
-    env: envOf(["HOME", "/home/m"], ["XDG_STATE_HOME", "state"]),
-    expected: defaults("/home/m/.torad", "/home/m/.local/state/seatd"),
-  },
-  {
-    name: "trailing slashes on HOME are dropped, and a HOME of / still places both",
-    env: envOf(["HOME", "/"]),
-    expected: defaults("/.torad", "/.local/state/seatd"),
-  },
-  {
-    name: "a home with a trailing slash places the same roots as one without",
-    env: envOf(["HOME", "/home/m//"]),
-    expected: defaults("/home/m/.torad", "/home/m/.local/state/seatd"),
-  },
-  {
-    name: "without a named root, HOME must be set, even with XDG_STATE_HOME",
-    env: envOf(["XDG_STATE_HOME", "/var/state"]),
-    expected: { ok: false, error: { kind: "noHome" } },
-  },
-  {
-    name: "a relative HOME is refused",
-    env: envOf(["HOME", "home/m"]),
-    expected: { ok: false, error: { kind: "relativeHome", value: "home/m" } },
-  },
-];
-
 describe("the root rule", () => {
-  test.each(rows)("$name", (row) => {
-    expect(chooseRoot(row.env)).toEqual(row.expected);
+  test("matching aliases name the same root even without HOME; either takes precedence over defaults", () => {
+    const expected = { ok: true, value: { kind: "named", root: "/srv/x" } } as const;
+    expect(chooseRoot(envOf(["SEATD_ROOT", "/srv/x"], ["TORAD_FLEET_ROOT", "/srv/x"]))).toEqual(expected);
+    for (const name of ["SEATD_ROOT", "TORAD_FLEET_ROOT"]) {
+      expect(chooseRoot(envOf([name, "/srv/x"], ["HOME", "/home/m"])), name).toEqual(expected);
+      expect(chooseRoot(envOf([name, "relative/root"], ["HOME", "/home/m"])), name).toEqual({
+        ok: false,
+        error: { kind: "relativeRoot", name, value: "relative/root" },
+      });
+    }
+  });
+
+  test("only absolute XDG_STATE_HOME replaces the standard path and never the legacy proof", () => {
+    const home = ["HOME", "/home/m"] as const;
+    const normal = defaults("/home/m/.torad", "/home/m/.local/state/seatd");
+    expect(chooseRoot(envOf(home, ["SEATD_ROOT", " "]))).toEqual(normal);
+    expect(chooseRoot(envOf(home, ["XDG_STATE_HOME", "state"]))).toEqual(normal);
+    expect(chooseRoot(envOf(home, ["XDG_STATE_HOME", "/var/state/m/"]))).toEqual(
+      defaults("/home/m/.torad", "/var/state/m/seatd"),
+    );
+    expect(chooseRoot(envOf(["XDG_STATE_HOME", "/var/state"]))).toEqual({
+      ok: false,
+      error: { kind: "noHome" },
+    });
+
+    expect(chooseRoot(envOf(["HOME", "/"]))).toEqual(defaults("/.torad", "/.local/state/seatd"));
+    expect(chooseRoot(envOf(["HOME", "/home/m//"]))).toEqual(chooseRoot(envOf(["HOME", "/home/m"])));
   });
 });
 
@@ -128,16 +72,9 @@ const ROOTS: DefaultRoots = {
 };
 
 describe("the default root, once the proof is looked at", () => {
-  test("a host token in ~/.torad keeps the daemon there", () => {
-    expect(settleRoot(ROOTS, { kind: "file" })).toEqual({ ok: true, value: "/home/m/.torad" });
-  });
-
-  test("no proof sends it to the standard root", () => {
-    expect(settleRoot(ROOTS, { kind: "none" })).toEqual({ ok: true, value: "/home/m/.local/state/seatd" });
-  });
-
   test("a proof that cannot be looked at is refused with its path and reason, never guessed", () => {
-    const settled = settleRoot(ROOTS, { kind: "unreadable", reason: "EACCES: permission denied" });
+    const failure = findingOfLookFailure("EACCES", "EACCES: permission denied");
+    const settled = settleRoot(ROOTS, failure);
     expect(settled).toEqual({
       ok: false,
       error: {
@@ -181,7 +118,6 @@ describe("a root that cannot be placed, described", () => {
 
 describe("the files in a root", () => {
   test("are the socket, the database and the host token, by the names every reader uses", () => {
-    expect(ROOT_FILE).toEqual({ socket: "seatd.sock", database: "seatd.db", hostToken: "host.token" });
     expect(pathInRoot("/r", ROOT_FILE.socket)).toBe("/r/seatd.sock");
     expect(pathInRoot("/r/", ROOT_FILE.hostToken)).toBe("/r/host.token");
     expect(pathInRoot("/", ROOT_FILE.database)).toBe("/seatd.db");

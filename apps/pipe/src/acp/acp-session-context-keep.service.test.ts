@@ -30,6 +30,8 @@ const REPLACEMENT_SIZE = 18_000;
 const SPENT = 21_662;
 const SESSION_NOT_FOUND = -32_002;
 const STEP_SIZE = 52_000;
+const USAGE_TOKENS = 420;
+const USAGE_OUTPUT_TOKENS = 10;
 /** How long the transcript read takes to find the step, longer than the answer takes without waiting for it. */
 const READ_MS = 30;
 
@@ -71,7 +73,7 @@ test("the first turn of a conversation the bridge opened keeps its baseline, tho
   expect(baselines.get("agy-sess-1")).toBe(FIRST_CALL_TOKENS - PROMPT_TOKENS);
 });
 
-test("a dead conversation's size never answers for the one that replaced it", async () => {
+test("a replacement gets the whole brief again but never reports the dead session's usage", async () => {
   const first = conversationAgy({ agySessionId: "agy-sess-1", contextUsed: DEAD_CONVERSATION_SIZE });
   const second = conversationAgy({ agySessionId: "agy-sess-2" });
   const spawnOrder = [first.connection, second.connection];
@@ -92,7 +94,13 @@ test("a dead conversation's size never answers for the one that replaced it", as
   const results = (): number => harness.emitted.filter((line) => line.type === "result").length;
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  stdin.push(
+    controlLine("init-1", {
+      subtype: "initialize",
+      sdkMcpServers: ["ccd_turn"],
+      appendSystemPrompt: "Answer in haiku.",
+    }),
+  );
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "First" } });
   await waitUntil(() => results() === 1);
   first.closeIncoming();
@@ -103,13 +111,20 @@ test("a dead conversation's size never answers for the one that replaced it", as
   await waitUntil(() => findControlReply(harness.emitted, "ctx-1") !== undefined);
   stdin.end();
   await running;
+  const firstPrompt = first.calls.find((call) => call.method === "session/prompt");
+  const secondPrompt = second.calls.find((call) => call.method === "session/prompt");
   expect(second.calls.some((call) => call.method === "session/new")).toBe(true);
+  for (const prompt of [firstPrompt, secondPrompt]) {
+    expect(JSON.stringify(prompt?.params.prompt)).toContain("<bridge_instructions>");
+    expect(JSON.stringify(prompt?.params.prompt)).toContain("Answer in haiku.");
+    expect(JSON.stringify(prompt?.params.prompt)).toContain("### Server `ccd_turn`");
+  }
   const answer = recordField(recordField(findControlReply(harness.emitted, "ctx-1"), "response"), "response");
   expect(answer?.totalTokens).toBe(REPLACEMENT_SIZE);
 });
 
 /** A transcript whose next read, when asked for, finds one planner step that held `STEP_SIZE` tokens. */
-function slowTranscript(): WakeupWatchPort {
+function slowTranscript(current: { inputTokens: number; outputTokens: number }): WakeupWatchPort {
   return {
     watch: (options: Parameters<WakeupWatchPort["watch"]>[0]) => ({
       resumeFromEnd: (): Promise<void> => Promise.resolve(),
@@ -121,8 +136,7 @@ function slowTranscript(): WakeupWatchPort {
           content: "Done.",
           toolCalls: [],
           usage: {
-            inputTokens: STEP_SIZE,
-            outputTokens: 0,
+            ...current,
             cacheReadInputTokens: 0,
             cacheCreationInputTokens: 0,
           },
@@ -134,16 +148,28 @@ function slowTranscript(): WakeupWatchPort {
   };
 }
 
-test("get_context_usage answers after the transcript read it asks for, with the size that read found", async () => {
+test("usage and context each wait for a fresh transcript read, even when an earlier total is available", async () => {
+  const current = { inputTokens: USAGE_TOKENS, outputTokens: USAGE_OUTPUT_TOKENS };
   const harness = createSessionHarness({
-    argv: [],
+    argv: ["--model=claude-antigravity--gem-4-neon"],
     agy: conversationAgy({ agySessionId: "agy-sess-1" }),
-    wakeupWatch: slowTranscript(),
+    wakeupWatch: slowTranscript(current),
   });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  stdin.push(controlLine("usage-1", { subtype: "get_usage" }));
+  await waitUntil(() => findControlReply(harness.emitted, "usage-1") !== undefined);
+  const usage = recordField(findControlReply(harness.emitted, "usage-1"), "response");
+  expect(usage?.subtype).toBe("success");
+  const session = recordField(recordField(usage, "response"), "session");
+  expect(Object.values(recordField(session, "model_usage") ?? {})).toEqual([
+    expect.objectContaining({ inputTokens: USAGE_TOKENS, outputTokens: USAGE_OUTPUT_TOKENS }),
+  ]);
+
+  current.inputTokens = STEP_SIZE;
+  current.outputTokens = 0;
   stdin.push(controlLine("ctx-1", { subtype: "get_context_usage" }));
   await waitUntil(() => findControlReply(harness.emitted, "ctx-1") !== undefined);
   stdin.end();

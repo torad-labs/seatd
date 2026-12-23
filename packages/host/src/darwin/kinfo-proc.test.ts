@@ -80,16 +80,14 @@ describe("a kinfo_proc's identity", () => {
     );
   });
 
-  test("an empty answer, the kernel's for a pid no process has, and a zombie are absent", () => {
-    expect(identityIn(PID, { bytes: written(), length: 0 }).kind).toBe("absent");
+  test("empty and zombie replies mean absent; a partial or mismatched record is unreadable", () => {
+    const bytes = written();
+    expect(identityIn(PID, { bytes, length: 0 }).kind).toBe("absent");
+    expect(identityIn(PID, { bytes, length: SHORTER }).kind).toBe("unreadable");
+    expect(identityIn(PID + 1, { bytes, length: KINFO_PROC_BYTES }).kind).toBe("unreadable");
     expect(identityIn(PID, { bytes: written({ status: ZOMBIE }), length: KINFO_PROC_BYTES }).kind).toBe(
       "absent",
     );
-  });
-
-  test("a structure of another size, or one naming another pid, is unreadable", () => {
-    expect(identityIn(PID, { bytes: written(), length: SHORTER }).kind).toBe("unreadable");
-    expect(identityIn(PID + 1, { bytes: written(), length: KINFO_PROC_BYTES }).kind).toBe("unreadable");
   });
 });
 
@@ -117,12 +115,9 @@ describe("a kinfo_proc's translation mark", () => {
 });
 
 describe("the kinfo_proc layout canary", () => {
-  test("a layout whose pid, parent and start are the reading process's own holds", () => {
-    expect(kinfoRefusal({ bytes: written(), length: KINFO_PROC_BYTES }, OWN)).toBeUndefined();
-  });
-
   test("a structure of another size, or a field that moved, is refused with the field's name", () => {
     const read = { bytes: written(), length: KINFO_PROC_BYTES };
+    expect(kinfoRefusal(read, OWN)).toBeUndefined();
     expect(kinfoRefusal({ ...read, length: SHORTER }, OWN)).toContain("kinfo_proc is");
     expect(kinfoRefusal(read, { ...OWN, pid: PID + 1 })).toContain("p_pid");
     expect(kinfoRefusal(read, { ...OWN, parent: 1 })).toContain("e_ppid");

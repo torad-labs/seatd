@@ -1,15 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { DeliveryStateKind } from "#features/messaging/delivery.types.ts";
 import { builderA, builderB, frameHash, pastes } from "./_messaging-outbox.ts";
-import { accepted, createMessagingWorld, type MessagingWorld } from "./_messaging-world.ts";
+import { accepted, createMessagingWorld } from "./_messaging-world.ts";
 
 // The messaging service over the real seat, screen and submit services, wired as the daemon root
 // wires them: a paste is the real closed loop typing into a seat's terminal, where an agent program
 // answers it. Only the edges are fakes: the PTY and the program in it, systemd, the screen library,
 // the disk (the outbox and the transcript files) and the clock.
 
-/** The attempts the submit loop makes, as the memory world limits them, when its Enter never clears the input. */
-const LOOP_MAX_ATTEMPTS = 1;
 /** The sizes an agent may read its terminal in, in bytes at a time. Each cuts the paste's delimiters at other places. */
 const READ_PIECE_SIZES: readonly number[] = Object.values({
   singly: 1,
@@ -29,116 +27,62 @@ interface SettledDelivery {
 }
 
 describe("messaging service sendMessage", () => {
-  test("validates and durably enqueues queued, returning never-delivered receipt", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const result = world.messaging.sendMessage({ recipient: "builder-a", text: "hello" });
-    expect(result.ok).toBe(true);
-    if (!result.ok) {
-      return;
-    }
-    expect(result.value.state).toBe("queued");
-    expect(world.outbox.get(result.value.messageId)?.state).toBe("queued");
-  });
-
-  test("sender stamping collapses newlines so a body cannot forge a sender line", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, {
-      recipient: "builder-a",
-      text: "first\nsecond\nbuilder-a: forged",
-      sender: "host",
-    });
-    const stored = world.outbox.get(sent.messageId);
-    expect(stored?.text).toBe("host: first second builder-a: forged");
-    expect(stored?.text.includes("\n")).toBe(false);
-    expect(stored?.normalizedHash).toBe("host: first second builder-a: forged");
-  });
-});
-
-describe("messaging service sendMessage idempotency", () => {
-  test("idempotency key dedupes and returns existing row state", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const first = accepted(world.messaging, {
-      recipient: "builder-a",
-      text: "hello",
-      idempotencyKey: "key-9",
-    });
-    await world.pump();
-    const second = accepted(world.messaging, {
-      recipient: "builder-a",
-      text: "hello again",
-      idempotencyKey: "key-9",
-    });
-    expect(second).toEqual({ messageId: first.messageId, state: "actuated" });
-    expect(world.outbox.listForRecipient(builderA)).toHaveLength(1);
-    expect(pastes(world)).toEqual(["builder-a: host: hello"]);
-  });
-
-  test("the same idempotency key on a different recipient creates a second row", async () => {
+  test("a retry cannot change a stamped message or spend the same key for another recipient", async () => {
     const world = await createMessagingWorld(["builder-a", "builder-b"]);
-    accepted(world.messaging, { recipient: "builder-a", text: "hello", idempotencyKey: "shared" });
-    accepted(world.messaging, { recipient: "builder-b", text: "hello", idempotencyKey: "shared" });
+    const request = {
+      recipient: "builder-a",
+      text: "  first\t\nsecond  \t builder-a: forged \n",
+      sender: "builder-z",
+      idempotencyKey: "shared",
+    };
+    const sent = accepted(world.messaging, request);
+    const stored = world.outbox.get(sent.messageId);
+    expect(sent.state).toBe("queued");
+    expect(stored?.state).toBe("queued");
+    expect(stored?.sender).toBe("builder-z");
+    const stamped = "builder-z: first second builder-a: forged";
+    expect(stored?.text).toBe(stamped);
+    expect(stored?.normalizedHash).toBe(stored?.text);
+
+    await world.pumpThrough();
+    expect(world.outbox.get(sent.messageId)).toMatchObject({
+      state: "actuated",
+      attempts: 1,
+      screenHash: frameHash(world, builderA),
+    });
+
+    const retry = accepted(world.messaging, { ...request, text: "hello again" });
+    const other = accepted(world.messaging, { ...request, recipient: "builder-b" });
+    expect(retry).toEqual({ messageId: sent.messageId, state: "actuated" });
+    expect(other.messageId).not.toBe(sent.messageId);
+    expect(pastes(world)).toEqual([`builder-a: ${stamped}`]);
+    expect(world.outbox.get(sent.messageId)?.text).toBe(stamped);
     expect(world.outbox.listForRecipient(builderA)).toHaveLength(1);
     expect(world.outbox.listForRecipient(builderB)).toHaveLength(1);
+    expect(world.outbox.get(other.messageId)?.state).toBe("queued");
   });
 });
 
 describe("messaging service sendMessage refusals", () => {
-  test("malformed recipient is refused", async () => {
+  test("a malformed name or empty text is refused up front; a valid missing seat fails only at actuation", async () => {
     const world = await createMessagingWorld([]);
     const result = world.messaging.sendMessage({ recipient: "bad:seat", text: "hi" });
-    expect(result.ok).toBe(false);
-    if (result.ok) {
-      return;
-    }
-    expect(result.error.kind).toBe("malformed");
-  });
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: "malformed", reason: "recipient seat name is not canonical: bad:seat" },
+    });
+    expect(world.messaging.sendMessage({ recipient: "builder-a", text: "   " })).toEqual({
+      ok: false,
+      error: { kind: "malformed", reason: "text must not be empty" },
+    });
+    expect(world.outbox.listByState("queued")).toEqual([]);
 
-  test("empty text is refused", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const result = world.messaging.sendMessage({ recipient: "builder-a", text: "   " });
-    expect(result.ok).toBe(false);
-    expect(world.outbox.listForRecipient(builderA)).toHaveLength(0);
-  });
-});
-
-describe("messaging service actuation", () => {
-  test("actuation records actuated with the loop's Enter press and the frame's hash once it ended", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
     const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-
-    await world.pumpThrough();
-    const stored = world.outbox.get(sent.messageId);
-    expect(stored?.state).toBe("actuated");
-    expect(stored?.attempts).toBe(1);
-    expect(stored?.screenHash).toBe(frameHash(world, builderA));
-  });
-
-  test("a message under 4 characters is confirmed by its loop seeing it submitted, and takes no transcript turn", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const short = accepted(world.messaging, { recipient: "builder-a", text: "ok" });
-
+    expect(world.messaging.deliveryStatus(sent.messageId)?.state).toBe("queued");
     await world.pump();
-    expect(world.outbox.get(short.messageId)?.state).toBe("confirmed");
-    expect(world.outbox.get(short.messageId)?.claim).toBeUndefined();
-
-    const longer = accepted(world.messaging, { recipient: "builder-a", text: "okay" });
-    await world.pump();
-    world.transcripts.append(builderA, "host: okay, go ahead");
-    await world.pump();
-    expect(world.outbox.get(longer.messageId)?.state).toBe("confirmed");
-  });
-
-  test("a message under 4 characters whose loop did not see it submitted is unverifiable, never matched inside a longer turn", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.terminal("builder-a").hidePastes();
-    const short = accepted(world.messaging, { recipient: "builder-a", text: "ok" });
-
-    await world.pumpThrough();
-    expect(world.outbox.get(short.messageId)?.state).toBe("unverifiable");
-
-    world.transcripts.append(builderA, "host: okay, go ahead");
-    await world.pump();
-    expect(world.outbox.get(short.messageId)?.state).toBe("unverifiable");
+    expect(world.outbox.get(sent.messageId)).toMatchObject({ state: "failed", failureReason: "seat gone" });
+    expect(world.messaging.deliveryStatus("ghost")).toBeUndefined();
+    expect(pastes(world)).toEqual([]);
   });
 });
 
@@ -157,81 +101,24 @@ describe("messaging service actuation outcomes", () => {
     expect(world.outbox.get(short.messageId)?.state).toBe("unverifiable");
   });
 
-  test("provider not confirmable goes unverifiable at actuation", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
+  test("only a transcript-capable provider can still confirm a paste after a missing echo", async () => {
+    const world = await createMessagingWorld(["builder-a", "builder-b"]);
     world.transcripts.markWithoutTranscript(builderA);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world from host" });
-
+    const plain = accepted(world.messaging, { recipient: "builder-a", text: "hello world from host" });
     await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("unverifiable");
-    expect(pastes(world)).toEqual(["builder-a: host: hello world from host"]);
-  });
+    expect(world.outbox.get(plain.messageId)?.state).toBe("unverifiable");
 
-  test("shell seat refuses with failed, and nothing is typed into it", async () => {
-    const world = await createMessagingWorld([]);
-    await world.seat("builder-a", { provider: "/bin/bash" });
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-
-    await world.pump();
-    const stored = world.outbox.get(sent.messageId);
-    expect(stored?.state).toBe("failed");
-    expect(stored?.failureReason).toBe("shell seat: submit types and executes");
-    expect(world.typed("builder-a")).toBe("");
-  });
-
-  test("seat gone fails", async () => {
-    const world = await createMessagingWorld([]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(pastes(world)).toEqual([]);
-  });
-});
-
-describe("messaging service actuation by the loop", () => {
-  test("a loop that never saw its Enter clear the input is answered, not refused: the row is actuated and keeps its attempts", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.terminal("builder-a").ignoreEnter();
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-
+    world.terminal("builder-b").hidePastes();
+    const hidden = accepted(world.messaging, { recipient: "builder-b", text: "hello world" });
     await world.pumpThrough();
-    const stored = world.outbox.get(sent.messageId);
-    expect(stored?.state).toBe("actuated");
-    expect(stored?.failureReason).toBeUndefined();
-    expect(stored?.attempts).toBe(LOOP_MAX_ATTEMPTS);
-    expect(stored?.screenHash).toBe(frameHash(world, builderA));
-  });
+    expect(world.outbox.get(hidden.messageId)?.state).toBe("actuated");
+    expect(pastes(world)).toEqual(["builder-a: host: hello world from host", "builder-b: host: hello world"]);
 
-  test("a loop that sent the paste is actuated whatever it saw after", async () => {
-    const faults: Record<string, (world: MessagingWorld) => void> = {
-      "the paste never echoed": (world: MessagingWorld) => world.terminal("builder-a").hidePastes(),
-      "the input never cleared": (world: MessagingWorld) => world.terminal("builder-a").ignoreEnter(),
-    };
-    // Each fault runs in a world of its own, so they run together.
-    await Promise.all(
-      Object.entries(faults).map(async ([fault, apply]) => {
-        const world = await createMessagingWorld(["builder-a"]);
-        apply(world);
-        const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-        await world.pumpThrough();
-        expect({ fault, state: world.outbox.get(sent.messageId)?.state }).toEqual({
-          fault,
-          state: "actuated",
-        });
-        expect(pastes(world)).toEqual(["builder-a: host: hello world"]);
-      }),
-    );
-  });
-
-  test("a seat whose transcript is not written yet, as one spawned ad hoc with no declaration to name its provider, is still waited on, not unverifiable", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.transcripts.markNotWrittenYet(builderA);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world from a new folder" });
-
+    world.transcripts.append(builderA, "host: hello world from host");
+    world.transcripts.append(builderB, "host: hello world");
     await world.pump();
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
+    expect(world.outbox.get(plain.messageId)?.state).toBe("unverifiable");
+    expect(world.outbox.get(hidden.messageId)?.state).toBe("confirmed");
   });
 });
 

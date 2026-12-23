@@ -124,6 +124,15 @@ describe("a damaged stored row is refused by start, declare, get, resume and res
     }
     expect(world.launcher.processes).toEqual([]);
     expect(world.declarationRows.get(seatNamed("builder-a"))?.ok).toBe(false);
+
+    expect(world.declarations.undeclare("builder-a").ok).toBe(true);
+    const fresh = world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
+    expect(fresh.ok).toBe(true);
+    const started = await world.drive(world.declarations.start({ seat: "builder-a" }));
+
+    expect(started.ok).toBe(true);
+    expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--session-id", NEW_PIN]]);
+    expect(storedBy(world, "builder-a")?.extraArgs).toEqual([]);
   });
 
   test("declare, get, resume and restart refuse it, and restart leaves a live seat running", async () => {
@@ -142,45 +151,12 @@ describe("a damaged stored row is refused by start, declare, get, resume and res
     expect(isAlive(world, "builder-a")).toBe(true);
     expect(running.signals).toEqual([]);
     expect(world.declarationRows.get(seatNamed("builder-a"))?.ok).toBe(false);
-  });
-});
-
-describe("a damaged stored row is listed, skipped by recover and removed by undeclare", () => {
-  test("listDeclarations shows the damaged row beside the healthy ones", () => {
-    const world = worldAt(WORLD_START_MS);
-    healthy(world, "builder-a", ["--a"]);
-    world.declarationRows.damage(seatNamed("builder-b"), DAMAGED_REASON);
-
-    const reads = world.declarations.listDeclarations();
-
-    expect(reads.map((read) => read.ok)).toEqual([true, false]);
-    expect(reads.map(seatOf)).toEqual([seatNamed("builder-a"), seatNamed("builder-b")]);
-  });
-
-  test("recover skips a damaged row whose seat is already alive", async () => {
-    const world = worldAt(WORLD_START_MS);
-    world.declarationRows.damage(seatNamed("builder-a"), DAMAGED_REASON);
-    await runningAdHoc(world, "builder-a");
 
     const result = await world.drive(world.declarations.recover());
 
     expect(result.recovered).toEqual([]);
     expect(result.failed).toEqual([]);
-  });
-
-  test("undeclare removes a damaged row, and the seat can then be declared and started", async () => {
-    const world = worldAt(WORLD_START_MS);
-    world.declarationRows.damage(seatNamed("builder-a"), DAMAGED_REASON);
-
-    expect(world.declarations.undeclare("builder-a").ok).toBe(true);
-    expect(world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" }).ok).toBe(
-      true,
-    );
-    const started = await world.drive(world.declarations.start({ seat: "builder-a" }));
-
-    expect(started.ok).toBe(true);
-    expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--session-id", NEW_PIN]]);
-    expect(storedBy(world, "builder-a")?.extraArgs).toEqual([]);
+    expect(running.signals).toEqual([]);
   });
 });
 
@@ -189,6 +165,10 @@ describe("recover starts the healthy seats around a damaged row", () => {
     const world = worldAt(WORLD_START_MS);
     healthy(world, "builder-a", ["--a"]);
     world.declarationRows.damage(seatNamed("builder-b"), DAMAGED_REASON);
+    const reads = world.declarations.listDeclarations();
+
+    expect(reads.map((read) => read.ok)).toEqual([true, false]);
+    expect(reads.map(seatOf)).toEqual([seatNamed("builder-a"), seatNamed("builder-b")]);
     healthy(world, "builder-c", ["--c"]);
 
     const result = await world.drive(world.declarations.recover());

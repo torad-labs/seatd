@@ -1,4 +1,4 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import {
   astGrepFindings,
@@ -15,7 +15,7 @@ const RULE_ID = "no-swallowed-errors";
 
 const CATCH_CASES: readonly SourceLine[] = [
   { code: "declare const work: () => void;" },
-  { code: "declare const report: (failure: unknown) => void;" },
+  { code: "declare const report: (failure: unknown) => number;" },
   { code: "try { work(); } catch {}", reports: 1 },
   { code: "try { work(); } catch { /* ignore */ }", reports: 1 },
   { code: "try { work(); } catch { report('lost'); }", reports: 1 },
@@ -39,7 +39,6 @@ const THEN_KEY = JSON.stringify("then");
 
 const PROMISE_CASES: readonly SourceLine[] = [
   { code: "declare const pending: Promise<number>;" },
-  { code: "declare const report: (failure: unknown) => number;" },
   { code: "void pending.catch(() => undefined);", reports: 1 },
   { code: "void pending.catch(() => {});", reports: 1 },
   { code: "void pending.catch(() => { /* ignore */ });", reports: 1 },
@@ -68,26 +67,13 @@ const PROMISE_CASES: readonly SourceLine[] = [
   { code: "void pending.then((value) => value, report);" },
 ];
 
-describe("no-swallowed-errors rule", () => {
-  test("refuses parameterless, underscore-ignored, void-discarded, and empty catch clauses", async () => {
-    const file = `${FEATURE}/catch-cases.ts`;
-    const findings = await astGrepFindings({ [file]: sourceOf(CATCH_CASES) });
-
-    expect(linesReportedBy(findings, { ruleId: RULE_ID, file })).toEqual(expectedLinesOf(CATCH_CASES));
-  });
-
-  test("refuses silent .catch and .then rejection handlers across production, tests, and scripts", async () => {
-    const files = [
-      `${FEATURE}/promise-cases.ts`,
-      `${FEATURE}/promise-cases.test.ts`,
-      "scripts/promise-cases.ts",
-    ];
-    const sample = sourceOf(PROMISE_CASES);
-    const tree = Object.fromEntries(files.map((file) => [file, sample]));
-    const findings = await astGrepFindings(tree);
-
-    for (const file of files) {
-      expect(linesReportedBy(findings, { ruleId: RULE_ID, file })).toEqual(expectedLinesOf(PROMISE_CASES));
-    }
-  });
+test("no-swallowed-errors reports silent catches and rejections in production, tests and scripts", async () => {
+  const cases = [...CATCH_CASES, ...PROMISE_CASES];
+  const sample = sourceOf(cases);
+  const files = [`${FEATURE}/errors.ts`, `${FEATURE}/errors.test.ts`, "scripts/errors.ts"];
+  const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, sample])));
+  const expected = expectedLinesOf(cases);
+  for (const file of files) {
+    expect(linesReportedBy(findings, { ruleId: RULE_ID, file }), file).toEqual(expected);
+  }
 });

@@ -212,4 +212,18 @@ async function closeAcpSession(
   await runAsyncCloseStep(log, "run SessionEnd hooks", (): Promise<void> => runSessionEnd(state));
 }
 
-export { closeAcpSession, drainBeforeClose, recoverFailedAction };
+function forceCloseSession(state: AcpSessionState): void {
+  // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
+  state.isClosed = true;
+  state.ownedSchedules?.close();
+  state.hookState.ending.abort();
+  state.deps.hooks?.runner.stopSync?.();
+  for (const connection of state.openingConnections) {
+    connection.close();
+  }
+  state.openingConnections.clear();
+  state.live?.connection.close();
+  state.sessionRecord.removeSync();
+}
+
+export { closeAcpSession, drainBeforeClose, forceCloseSession, recoverFailedAction };

@@ -30,10 +30,11 @@ describe("a claude seat with no pinned session finds the session its own process
         "builder-a": { provider: "claude", workDir, process: { pid: 4101, startedAtMs: PROCESS_START_MS } },
         "builder-b": {
           provider: "claude",
-          workDir,
+          workDir: `${workDir}/`,
           process: { pid: 4102, startedAtMs: SECOND_SEAT_STARTS_AT_MS },
         },
       } as const;
+      const adapter = adapterFor(homeDir, seats);
       const ownA = claudeTranscriptPath(homeDir, workDir, "aaaaaaaa-0000-4000-8000-000000000001");
       const ownB = claudeTranscriptPath(homeDir, workDir, "bbbbbbbb-0000-4000-8000-000000000002");
       writeFile(ownA, claudeTurns("[from lead] task for a", "a's reply"));
@@ -52,12 +53,8 @@ describe("a claude seat with no pinned session finds the session its own process
         startedAt: SECOND_SEAT_STARTS_AT_MS + SESSION_BEGUN_AFTER_START_MS,
         writtenAtMs: SECOND_SEAT_STARTS_AT_MS + SECOND_MS,
       });
-      const adapter = adapterFor(homeDir, seats);
-
-      const locatedA = adapter.locate(seatNamed("builder-a"));
-      const locatedB = adapter.locate(seatNamed("builder-b"));
-      expect(locatedA).toEqual({ path: ownA });
-      expect(locatedB).toEqual({ path: ownB });
+      expect(adapter.locate(seatNamed("builder-a"))).toEqual({ path: ownA });
+      expect(adapter.locate(seatNamed("builder-b"))).toEqual({ path: ownB });
       expect(adapter.readLatestAssistantText(ownA)).toBe("a's reply");
       const forA = adapter.normalize("[from lead] task for a");
       expect(
@@ -66,27 +63,8 @@ describe("a claude seat with no pinned session finds the session its own process
       expect(
         adapter.countMatches(ownB, { fromByte: 0, toByte: adapter.size(ownB) ?? 0, normalized: forA }),
       ).toBe(0);
-    });
-  });
-});
 
-describe("a claude seat with no pinned session follows the record of its process", () => {
-  test("the transcript follows the session the process records now, as after a /clear", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      const seats = {
-        "builder-a": { provider: "claude", workDir, process: { pid: 4101, startedAtMs: PROCESS_START_MS } },
-      } as const;
-      const adapter = adapterFor(homeDir, seats);
-      writeClaudeRecord(homeDir, {
-        pid: 4101,
-        sessionId: "first-session",
-        cwd: workDir,
-        writtenAtMs: PROCESS_START_MS + SECOND_MS,
-      });
-      expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(
-        claudeTranscriptPath(homeDir, workDir, "first-session"),
-      );
+      // Clearing A in the shared directory must not move B.
       writeClaudeRecord(homeDir, {
         pid: 4101,
         sessionId: "second-session",
@@ -96,58 +74,27 @@ describe("a claude seat with no pinned session follows the record of its process
       expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(
         claudeTranscriptPath(homeDir, workDir, "second-session"),
       );
-    });
-  });
-
-  test("a record whose cwd is another workDir is not the seat's", () => {
-    withHome((homeDir) => {
-      const seats = {
-        "builder-a": {
-          provider: "claude",
-          workDir: "/home/m/shared-checkout",
-          process: { pid: 4101, startedAtMs: PROCESS_START_MS },
-        },
-      } as const;
-      writeClaudeRecord(homeDir, {
-        pid: 4101,
-        sessionId: "elsewhere",
-        cwd: "/home/m/other-checkout",
-        writtenAtMs: PROCESS_START_MS + SECOND_MS,
-      });
-      expect(adapterFor(homeDir, seats).locate(seatNamed("builder-a"))).toBeUndefined();
+      expect(adapter.locate(seatNamed("builder-b"))).toEqual({ path: ownB });
     });
   });
 });
 
 describe("a claude seat with no pinned session reads a record by its workDir and its process", () => {
-  test("a trailing slash on the workDir names the same folder, and the transcript sits where Claude files it", () => {
-    withHome((homeDir) => {
-      const seats = {
-        "builder-a": {
-          provider: "claude",
-          workDir: "/home/m/shared-checkout/",
-          process: { pid: 4101, startedAtMs: PROCESS_START_MS },
-        },
-      } as const;
-      writeClaudeRecord(homeDir, {
-        pid: 4101,
-        sessionId: "same-dir",
-        cwd: "/home/m/shared-checkout",
-        writtenAtMs: PROCESS_START_MS + SECOND_MS,
-      });
-      expect(adapterFor(homeDir, seats).locate(seatNamed("builder-a"))?.path).toBe(
-        claudeTranscriptPath(homeDir, "/home/m/shared-checkout", "same-dir"),
-      );
-    });
-  });
-
-  test("a record an earlier process with the same pid left behind is not taken", () => {
+  test("the same pid in another directory or in an earlier life does not give a seat a session", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared-checkout";
       const seats = {
         "builder-a": { provider: "claude", workDir, process: { pid: 4101, startedAtMs: PROCESS_START_MS } },
       } as const;
       const adapter = adapterFor(homeDir, seats);
+      writeClaudeRecord(homeDir, {
+        pid: 4101,
+        sessionId: "elsewhere",
+        cwd: "/home/m/other-checkout",
+        writtenAtMs: PROCESS_START_MS + SECOND_MS,
+      });
+      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
+
       // Written an hour before this process started.
       writeClaudeRecord(homeDir, {
         pid: 4101,

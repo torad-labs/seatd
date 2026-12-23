@@ -3,7 +3,6 @@ import {
   ANSWERS_AS_HOST,
   attachAckOf,
   drainTransport,
-  errorOf,
   joinedOutput,
   leadingResponse,
   onlyEvent,
@@ -47,22 +46,7 @@ function emitLines(process: SeatProcess, count: number): void {
 }
 
 describe("a raw attach", () => {
-  test("streams output to its peer in order", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1");
-    const peer = await attachedPeer(world, seat);
-    process.emit(utf8("first"));
-    process.emit(utf8("second"));
-    await untilUnread(peer, 2);
-    await settled();
-    const events = peer.messages();
-    expect(events).toHaveLength(2);
-    expect(outputChunk(onlyEvent(events, 0))).toBe("first");
-    expect(outputChunk(onlyEvent(events, 1))).toBe("second");
-    await world.server.close();
-  });
-
-  test("the ack precedes retained replay, in order", async () => {
+  test("delivers the ack, replay and live output in order, stopping at this generation's exit", async () => {
     const world = await startedWorld();
     const { seat, process } = await liveSeat(world, "agent-1");
     // An already-populated replay ring: retained before the attach verb ever runs.
@@ -79,23 +63,20 @@ describe("a raw attach", () => {
     const output = joinedOutput(messages.slice(1));
     expect(output).toStartWith("firstsecond");
     expect(output).toContain("\u001b[24;1H");
-    await world.server.close();
-  });
-});
 
-describe("a raw attach that ends or is refused", () => {
-  test("an exit reaches the peer and ends its stream", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1");
-    const peer = await attachedPeer(world, seat);
+    process.emit(utf8("third"));
+    process.emit(utf8("fourth"));
+    await untilUnread(peer, 2);
+    await settled();
+    const events = peer.messages();
+    expect(events).toHaveLength(2);
+    expect(outputChunk(onlyEvent(events, 0))).toBe("third");
+    expect(outputChunk(onlyEvent(events, 1))).toBe("fourth");
+
     process.exit({ code: 0, signal: undefined });
     await untilUnread(peer, 1);
-    const event = onlyEvent(peer.messages(), 0);
-    if (event.kind !== "exit") {
-      throw new Error(`expected an exit, got ${event.kind}`);
-    }
-    expect(event.seat).toBe("agent-1");
-    expect(event.exitCode).toBe(0);
+    expect(onlyEvent(peer.messages(), 0)).toMatchObject({ kind: "exit", seat: "agent-1", exitCode: 0 });
+
     // The next seat under the name prints, and the ended stream hears none of it.
     const next = await liveSeat(world, "agent-1");
     await printed(next.process, "after the end");
@@ -108,7 +89,11 @@ describe("a raw attach that ends or is refused", () => {
     const peer = await hostPeer(world);
     peer.verb("attach", { seat: "ghost-9" });
     await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("UNKNOWN_SEAT");
+    expect(onlyResponse(peer.messages())).toEqual({
+      ok: false,
+      error: "UNKNOWN_SEAT",
+      reason: "no screen for seat: ghost-9",
+    });
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
     await world.server.close();
   });

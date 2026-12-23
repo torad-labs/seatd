@@ -31,60 +31,48 @@ function readable(entries: readonly ReplayEntry[]): (string | GridSize)[] {
 }
 
 describe("a terminal with no checkpoint", () => {
-  test("replays from its first byte: every chunk and resize in the order they came, at its starting size", () => {
+  test("empty reads neither advance the stream nor separate resizes at the same offset", () => {
     const replay = replayWith(LARGE_CAP_BYTES);
+    replay.chunkRead(new Uint8Array());
+    expect(replay.snapshot().entries).toEqual([]);
+    expect(replay.offset()).toBe(0);
+
     replay.chunkRead(bytesOf("one"));
     replay.resized(WIDE);
+    replay.chunkRead(new Uint8Array());
+    replay.resized(TALL);
     replay.chunkRead(bytesOf("two"));
 
     const snapshot = replay.snapshot();
     expect(snapshot.size).toEqual(START);
     expect(snapshot.screen).toBeUndefined();
     expect(snapshot.isTruncated).toBe(false);
-    expect(readable(snapshot.entries)).toEqual(["one", WIDE, "two"]);
+    expect(readable(snapshot.entries)).toEqual(["one", TALL, "two"]);
     expect(replay.offset()).toBe("onetwo".length);
-  });
-
-  test("an empty read adds nothing", () => {
-    const replay = replayWith(LARGE_CAP_BYTES);
-    replay.chunkRead(new Uint8Array());
-    expect(replay.snapshot().entries).toEqual([]);
-    expect(replay.offset()).toBe(0);
-  });
-
-  test("two resizes with no output between them keep only the later size", () => {
-    const replay = replayWith(LARGE_CAP_BYTES);
-    replay.chunkRead(bytesOf("one"));
-    replay.resized(WIDE);
-    replay.resized(TALL);
-    expect(readable(replay.snapshot().entries)).toEqual(["one", TALL]);
   });
 });
 
 describe("the cap", () => {
-  test("past the cap the oldest bytes go, the replay is marked truncated, and the offset still counts every byte", () => {
-    const replay = replayWith(CAP_BYTES);
-    replay.chunkRead(bytesOf("abcdef"));
-    replay.chunkRead(bytesOf("ghijkl"));
-
-    const snapshot = replay.snapshot();
-    expect(snapshot.isTruncated).toBe(true);
-    expect(readable(snapshot.entries)).toEqual(["cdef", "ghijkl"]);
-    expect(replay.offset()).toBe("abcdefghijkl".length);
-  });
-
-  test("a resize before every byte kept becomes the size the replay opens at", () => {
+  test("a sliding byte cap promotes a resize only once every byte before it is gone", () => {
     const replay = replayWith(CAP_BYTES);
     replay.chunkRead(bytesOf("abcdef"));
     replay.resized(WIDE);
-    replay.chunkRead(bytesOf("ghijklmnop"));
+    replay.chunkRead(bytesOf("ghijkl"));
 
-    const snapshot = replay.snapshot();
-    expect(snapshot.size).toEqual(WIDE);
-    expect(readable(snapshot.entries)).toEqual(["ghijklmnop"]);
+    const partial = replay.snapshot();
+    expect(partial.isTruncated).toBe(true);
+    expect(partial.size).toEqual(START);
+    expect(readable(partial.entries)).toEqual(["cdef", WIDE, "ghijkl"]);
+    expect(replay.offset()).toBe("abcdefghijkl".length);
+
+    replay.chunkRead(bytesOf("mnop"));
+    const trimmed = replay.snapshot();
+    expect(trimmed.size).toEqual(WIDE);
+    expect(readable(trimmed.entries)).toEqual(["ghijkl", "mnop"]);
+    expect(replay.offset()).toBe("abcdef".length + CAP_BYTES);
   });
 
-  test("the bytes that pass the cap take the checkpoint with them", () => {
+  test("a truncated replay loses its checkpoint and only recovers from a retained offset", () => {
     const replay = replayWith(CAP_BYTES);
     replay.chunkRead(bytesOf("abc"));
     expect(replay.checkpoint({ offset: 3, size: WIDE, screen: bytesOf("screen") }).ok).toBe(true);
@@ -95,6 +83,16 @@ describe("the cap", () => {
     expect(snapshot.isTruncated).toBe(true);
     expect(snapshot.size).toEqual(WIDE);
     expect(readable(snapshot.entries)).toEqual(["efghijklmn"]);
+    const tooOld = replay.checkpoint({ offset: 3, size: WIDE, screen: bytesOf("lost") });
+    expect(tooOld).toMatchObject({ ok: false, error: { reason: expect.stringContaining("precedes") } });
+    expect(replay.snapshot()).toEqual(snapshot);
+    expect(replay.checkpoint({ offset: 14, size: START, screen: bytesOf("drawn") }).ok).toBe(true);
+    expect(replay.snapshot()).toMatchObject({
+      isTruncated: false,
+      entries: [],
+      size: START,
+      screen: bytesOf("drawn"),
+    });
   });
 });
 
@@ -114,44 +112,22 @@ describe("a checkpoint", () => {
     expect(readable(snapshot.entries)).toEqual([TALL, "three"]);
   });
 
-  test("makes a truncated replay whole again", () => {
-    const replay = replayWith(CAP_BYTES);
-    replay.chunkRead(bytesOf("abcdefghijklmn"));
-    expect(replay.snapshot().isTruncated).toBe(true);
-    expect(replay.checkpoint({ offset: 14, size: START, screen: bytesOf("drawn") }).ok).toBe(true);
-    expect(replay.snapshot().isTruncated).toBe(false);
-    expect(replay.snapshot().entries).toEqual([]);
-  });
-
-  test("inside a chunk keeps the part of the chunk past its offset", () => {
-    const replay = replayWith(LARGE_CAP_BYTES);
-    replay.chunkRead(bytesOf("abcdef"));
-    expect(replay.checkpoint({ offset: 4, size: START, screen: bytesOf("drawn") }).ok).toBe(true);
-    expect(readable(replay.snapshot().entries)).toEqual(["ef"]);
-  });
-
-  test("is refused when its offset lies past what the terminal has read", () => {
+  test("a checkpoint is refused before its offset arrives and cannot be replaced by an older one", () => {
     const replay = replayWith(LARGE_CAP_BYTES);
     replay.chunkRead(bytesOf("abc"));
-    const checkpointed = replay.checkpoint({ offset: 4, size: START, screen: bytesOf("drawn") });
-    expect(checkpointed).toMatchObject({ ok: false, error: { reason: expect.stringContaining("past") } });
+    const checkpoint = { offset: 4, size: START, screen: bytesOf("drawn") };
+    expect(replay.checkpoint(checkpoint)).toMatchObject({
+      ok: false,
+      error: { reason: expect.stringContaining("past") },
+    });
     expect(replay.snapshot().screen).toBeUndefined();
-  });
-
-  test("is refused when it is older than the one held", () => {
-    const replay = replayWith(LARGE_CAP_BYTES);
-    replay.chunkRead(bytesOf("abcdef"));
-    expect(replay.checkpoint({ offset: 6, size: START, screen: bytesOf("later") }).ok).toBe(true);
-    const checkpointed = replay.checkpoint({ offset: 3, size: START, screen: bytesOf("earlier") });
-    expect(checkpointed).toMatchObject({ ok: false, error: { reason: expect.stringContaining("older") } });
-    expect(textDecoder.decode(replay.snapshot().screen)).toBe("later");
-  });
-
-  test("is refused when it comes before the oldest byte the replay keeps", () => {
-    const replay = replayWith(CAP_BYTES);
-    replay.chunkRead(bytesOf("abcdefghijklmn"));
-    const checkpointed = replay.checkpoint({ offset: 2, size: START, screen: bytesOf("drawn") });
-    expect(checkpointed).toMatchObject({ ok: false, error: { reason: expect.stringContaining("precedes") } });
-    expect(replay.snapshot().isTruncated).toBe(true);
+    replay.chunkRead(bytesOf("def"));
+    expect(replay.checkpoint(checkpoint).ok).toBe(true);
+    const stale = replay.checkpoint({ offset: 3, size: WIDE, screen: bytesOf("earlier") });
+    expect(stale).toMatchObject({ ok: false, error: { reason: expect.stringContaining("older") } });
+    const held = replay.snapshot();
+    expect(textDecoder.decode(held.screen)).toBe("drawn");
+    expect(held.size).toEqual(START);
+    expect(readable(held.entries)).toEqual(["ef"]);
   });
 });

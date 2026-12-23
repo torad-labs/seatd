@@ -32,37 +32,35 @@ function createWorld(): {
   };
 }
 
-test("exchanges an invitation once without exposing its daemon role token", () => {
-  const { access } = createWorld();
+test("an invitation works only once and its observer lives exactly one session lifetime from exchange", () => {
+  const world = createWorld();
+  const { access } = world;
   const invitation = access.invite("observer", "watch");
+  const unused = access.invite("host", "control");
+  world.advance(INVITATION_LIFETIME_MS - 1);
   const session = access.exchange(invitation.credential);
   if (session === undefined) {
     throw new Error("Expected invitation to exchange");
   }
   expect(session).toMatchObject({ role: "observer", mode: "watch" });
-  expect(session?.credential).not.toBe(invitation.credential);
+  expect(session.credential).not.toBe(invitation.credential);
   expect(access.exchange(invitation.credential)).toBeUndefined();
   expect(access.authenticate(invitation.credential)).toBeUndefined();
-  expect(access.authenticate(session?.credential ?? "")).toEqual({
-    role: "observer",
-    mode: "watch",
-    expiresAt: session?.expiresAt,
-  });
-});
-
-test("expires invitations and established sessions", () => {
-  const world = createWorld();
-  const expired = world.access.invite("host", "control");
-  world.advance(INVITATION_LIFETIME_MS);
-  expect(world.access.exchange(expired.credential)).toBeUndefined();
-  const invitation = world.access.invite("host", "control");
-  const session = world.access.exchange(invitation.credential);
   let hasDisconnected = false;
-  world.access.observe(session?.credential ?? "", () => {
+  access.observe(session.credential, () => {
     hasDisconnected = true;
   });
-  world.advance(SESSION_LIFETIME_MS);
-  expect(world.access.authenticate(session?.credential ?? "")).toBeUndefined();
+  world.advance(1);
+  expect(access.exchange(unused.credential)).toBeUndefined();
+  world.advance(SESSION_LIFETIME_MS - 2);
+  expect(access.authenticate(session.credential)).toEqual({
+    role: "observer",
+    mode: "watch",
+    expiresAt: session.expiresAt,
+  });
+  expect(hasDisconnected).toBe(false);
+  world.advance(1);
+  expect(access.authenticate(session.credential)).toBeUndefined();
   expect(hasDisconnected).toBe(true);
 });
 

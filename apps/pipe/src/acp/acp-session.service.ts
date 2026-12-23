@@ -6,14 +6,19 @@ import { tellStateAfterMessage } from "./acp-desktop-state.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
-import { translatorInput } from "./acp-input-admission.service.ts";
+import { fromClient, readAcpInput } from "./acp-input-admission.service.ts";
 import { sessionInteractionTrace } from "./acp-interaction.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
 import { createQueue, releaseReadyHead, takeFromQueue } from "./acp-scheduler.service.ts";
-import { closeAcpSession, drainBeforeClose, recoverFailedAction } from "./acp-session-close.service.ts";
+import {
+  closeAcpSession,
+  drainBeforeClose,
+  forceCloseSession,
+  recoverFailedAction,
+} from "./acp-session-close.service.ts";
 import { createSessionCollections } from "./acp-session-collections.service.ts";
 import {
   dispatchControlRequest,
@@ -24,7 +29,7 @@ import {
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
-import type { AcpSessionState, QueuedControlAction } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, noteServing, type QueuedControlAction } from "./acp-session-mcp.service.ts";
 import { withPendingControls } from "./acp-session-pending-controls.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { tellSettings } from "./acp-session-settings-told.service.ts";
@@ -79,8 +84,11 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
   enqueueUserLine(state, line, delivery);
 }
 
-function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: () => void): void {
-  const parsed = translatorInput(state, rawLine);
+function dispatchInputLine(
+  state: AcpSessionState,
+  parsed: JsonRecord | undefined,
+  sealInbox: () => void,
+): void {
   if (parsed === undefined) {
     return;
   }
@@ -112,7 +120,9 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
       state.dispatching = { entry: next, phase: "taken" };
       await runUserTurn(state, next);
     } else if (next.beginMode === undefined) {
-      await handleQueuedControl(state, next.requestId, next.request);
+      // A repeat while the runner is opening agy is the same change, just as when served in place.
+      const served = noteServing(state, next.requestId, next.request);
+      await handleQueuedControl(state, next.requestId, next.request).finally(served);
     } else {
       next.beginMode();
     }
@@ -216,17 +226,11 @@ function createActionDrain(
   return { kick, finish: () => draining, failure: failed.promise };
 }
 
-async function readAcpInput(
-  state: AcpSessionState,
-  inputLines: AsyncIterable<string>,
-  sealInbox: () => void,
-): Promise<void> {
-  for await (const rawLine of inputLines) {
-    if (state.isClosed) {
-      return;
-    }
-    dispatchInputLine(state, rawLine, sealInbox);
-  }
+type TakeLine = (line: string, original?: JsonRecord) => void;
+interface SessionOptions {
+  readonly shutdown?: Promise<void>;
+  onPart?(withdraw: () => void): void;
+  bindInput?(dispatch: TakeLine): TakeLine;
 }
 
 /**
@@ -238,7 +242,7 @@ async function readAcpInput(
 async function runAcpSession(
   deps: AcpSessionDeps,
   inputLines: AsyncIterable<string>,
-  options: { readonly shutdown?: Promise<void>; onPart?(withdraw: () => void): void } = {},
+  options: SessionOptions = {},
 ): Promise<void> {
   let isPublished = false;
   const state = createAcpSessionState(deps, {
@@ -257,19 +261,7 @@ async function runAcpSession(
   state.wakeup = wakeup;
   const sealInbox = (): void => inbox?.beginShutdown();
   const drain = createActionDrain(state, sealInbox);
-  options.onPart?.((): void => {
-    // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
-    state.isClosed = true;
-    state.ownedSchedules?.close();
-    state.hookState.ending.abort();
-    deps.hooks?.runner.stopSync?.();
-    for (const connection of state.openingConnections) {
-      connection.close();
-    }
-    state.openingConnections.clear();
-    state.live?.connection.close();
-    state.sessionRecord.removeSync();
-  });
+  options.onPart?.(() => forceCloseSession(state));
   const inbox = await deps.openPeerInbox?.(deps.peerEnv ?? {}, {
     enqueue: (message: PeerWireMessage, delivery: PeerDelivery): void =>
       admitUser(state, peerUserLine(message, deps.uuid(), { isWorking: isTurnInProgress(state) }), delivery),
@@ -279,7 +271,12 @@ async function runAcpSession(
     options.onPart?.(inbox.closeSync);
   }
   const readSession = async (): Promise<void> => {
-    await readAcpInput(state, inputLines, sealInbox);
+    const dispatch = (line: string, original?: JsonRecord): void => {
+      if (!state.isClosed) {
+        dispatchInputLine(state, fromClient(state, line, original), sealInbox);
+      }
+    };
+    await readAcpInput(state, inputLines, options.bindInput?.(dispatch) ?? dispatch);
     inbox?.beginShutdown();
     await drainBeforeClose(state, drain);
     await finishImmediateControls(state);

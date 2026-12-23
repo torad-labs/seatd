@@ -1,28 +1,18 @@
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { isManagedName } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
-import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { bridgedCommand, isBridged } from "../adapters-v2/bridged-program.policy.ts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { openAdapter } from "../adapters-v2/pipe-profile.adapter.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import type { PipeLaunchDeps } from "../pipe/pipe-run.types.ts";
 import { bridgeFlagsOf } from "../pipe/pipe-translator-args.policy.ts";
-import { releaseEvents } from "../processes/observe-processes.service.ts";
 import { TERMINAL_ADAPTER } from "../terminal/terminal-adapter.service.ts";
 import { terminalCommand } from "../terminal/terminal-command.policy.ts";
 import { openTranslator } from "../translators-v2/pipe-translator.service.ts";
 import { selectTranslator } from "../translators-v2/pipe-translator-profile.adapter.ts";
-import {
-  type Configured,
-  type DrivenOptions,
-  drive,
-  type Opened,
-  RAW,
-} from "./pipe-driven-session.service.ts";
-import { catalogBody, launchProfileOf } from "./pipe-launch-profile.adapter.ts";
-import { openPipeStreamV2, type PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
+import { type Configured, type DrivenOptions, type Opened, RAW } from "./pipe-driven-session.service.ts";
+import { launchProfileOf } from "./pipe-launch-profile.adapter.ts";
 
 /** Adapters that hold the program's own conversation, which no client's lines may come between. */
 const SPEAKS_ALONE: ReadonlySet<unknown> = new Set(["acp", "agy"]);
@@ -56,70 +46,8 @@ async function translationOf(
 
 type Unopened = Omit<Configured, "unrecorded">;
 
-function openStream(
-  deps: PipeRunDeps,
-  options: Unopened,
-  onUnhealthy: (reason: string) => void,
-): PipeStreamV2Session {
-  const { directory, source, episode, argv, owner, isManaged } = options;
-  const catalog = options.adapter?.catalog ?? RAW;
-  const parentSource = deps.env[SEATD_VARIABLE.pipeParentSource.current];
-  if (deps.pathLease === undefined) {
-    throw new Error("host does not support an exclusive action writer");
-  }
-  return openPipeStreamV2({
-    directory,
-    folder: options.folder,
-    source,
-    episode,
-    argv,
-    seat: owner,
-    ...(parentSource !== undefined && { parentSource }),
-    cwd: deps.cwd,
-    pathLease: deps.pathLease,
-    signals: deps.signals,
-    timer: deps.timer,
-    parentPid: deps.launcher?.pid ?? null,
-    journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
-    err: deps.err,
-    processes: deps.processes,
-    processEvents: options.processEvents,
-    isDriven: options.adapter !== undefined,
-    hasTranslator: options.opened !== undefined,
-    isManaged,
-    ...(isManaged && { onUnhealthy }),
-    catalog: catalogBody(catalog),
-    ...(!isManaged && { callerInput: deps.callerInput }),
-  });
-}
-
-/**
- * Opens the record an adapter and a translator write to. A launch that named no place for it may have it in the
- * system's temporary folder when its own cannot take it.
- */
-function openSomewhere(
-  deps: PipeRunDeps,
-  options: Unopened,
-): { readonly stream: PipeStreamV2Session; readonly configured: Configured } {
-  const lost = Promise.withResolvers<string>();
-  const open = (given: Unopened): ReturnType<typeof openSomewhere> => ({
-    stream: openStream(deps, given, lost.resolve),
-    configured: { ...given, unrecorded: lost.promise },
-  });
-  try {
-    return open(options);
-  } catch (error) {
-    const directory = `${sourceRoot({})}/${options.source}`;
-    if (options.folder !== "sources" || directory === options.directory) {
-      throw error;
-    }
-    deps.err(`seatd-pipe: the journal goes to ${directory}: ${describeError(error)}`);
-    return open({ ...options, directory });
-  }
-}
-
 /** The command a launch runs: the program itself, or the bridge that speaks for it. */
-function commandOf(asked: PipeOptions, deps: PipeRunDeps, adapter: unknown): string[] {
+function commandOf(asked: PipeOptions, deps: PipeLaunchDeps, adapter: unknown): string[] {
   const path = deps.resolve(asked.command);
   if (path === undefined) {
     throw new Error(`${asked.command}: program not found`);
@@ -139,7 +67,7 @@ function commandOf(asked: PipeOptions, deps: PipeRunDeps, adapter: unknown): str
 
 function drivenOptions(
   asked: PipeOptions,
-  deps: PipeRunDeps,
+  deps: PipeLaunchDeps,
   details: { readonly directory: string; readonly adapter: unknown },
 ): DrivenOptions {
   const { env } = deps;
@@ -167,50 +95,45 @@ function drivenOptions(
     isManaged,
     isProgramRecorded: asked.isProgramRecorded === true,
     isBridge: details.adapter === TERMINAL_ADAPTER || isBridged(details.adapter),
-    processEvents: deps.openProcessEvents?.(asked.root),
     argv: commandOf(asked, deps, details.adapter),
   };
 }
 
-async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRunDeps): Promise<number> {
+/** Establish the adapter/translator contract before any program starts. */
+async function withProfile(
+  asked: PipeOptions,
+  deps: PipeLaunchDeps,
+  directory: string,
+  run: (profile: Unopened) => Promise<number>,
+): Promise<number> {
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  let adapter: PipeAdapter | undefined;
+  let opened: Opened | undefined;
   try {
     const profile = launchProfileOf(asked, deps.env);
     const options = drivenOptions(asked, deps, { directory, adapter: profile.adapter });
-    let adapter: PipeAdapter | undefined;
-    let opened: Opened | undefined;
-    let isStreaming = false;
-    try {
-      adapter = await openAdapter(profile.adapter, { owner: options.owner, signal });
-      const catalog = adapter?.catalog ?? RAW;
-      let spec = profile.translator;
-      if (spec === undefined && adapter !== undefined) {
-        spec = "filter";
-      }
-      opened = await translationOf(spec, catalog, { options, signal });
-      if (opened?.session.name === "passthrough" && SPEAKS_ALONE.has(profile.adapter)) {
-        throw new Error(
-          `passthrough and the ${String(profile.adapter)} adapter would both speak to the program; use another translator`,
-        );
-      }
-      const { stream, configured } = openSomewhere(deps, { ...options, adapter, opened });
-      isStreaming = true;
-      await options.processEvents;
-      return await drive(deps, stream, configured);
-    } finally {
-      if (!isStreaming) {
-        await releaseEvents(options.processEvents);
-      }
-      await opened?.session.close();
-      await adapter?.driver.close();
+    adapter = await openAdapter(profile.adapter, { owner: options.owner, signal });
+    let spec = profile.translator;
+    if (spec === undefined && adapter !== undefined) {
+      spec = "filter";
     }
-  } catch (error) {
-    deps.err(`seatd-pipe: driven launch failed: ${describeError(error)}`);
-    return 1;
+    opened = await translationOf(spec, adapter?.catalog ?? RAW, { options, signal });
+    if (opened?.session.name === "passthrough" && SPEAKS_ALONE.has(profile.adapter)) {
+      throw new Error(
+        `passthrough and the ${String(profile.adapter)} adapter would both speak to the program; use another translator`,
+      );
+    }
+    return await run({ ...options, adapter, opened });
   } finally {
     lifetime.abort();
+    try {
+      await opened?.session.close();
+    } finally {
+      await adapter?.driver.close();
+    }
   }
 }
 
-export { launchDriven };
+export type { Unopened };
+export { withProfile };

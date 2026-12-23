@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { usageOfSessionUpdate } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
-import { normalizeTranscriptArgs } from "./acp-subagent-transcript.policy.ts";
 import {
   backgroundTaskFromText,
   chatQuestionReadOf,
@@ -19,6 +18,8 @@ const SAMPLE_OUTPUT_TOKENS = 858;
 const USAGE_USED = 45_000;
 const USAGE_WINDOW = 500_000;
 const TIMEOUT_MS = 10_000;
+const STEP_INDEX_BG = 4276;
+const STEP_INDEX_FINAL = 4277;
 
 function sampleWakeupChunk(): string {
   return [
@@ -46,20 +47,33 @@ function sampleWakeupChunk(): string {
               args: wireObject([
                 ["CommandLine", '"gh pr create --base main"'],
                 ["TimeoutMs", String(TIMEOUT_MS)],
+                ["Overwrite", "true"],
+                ["Plain", "already plain"],
               ]),
             },
           ],
         ],
       ]),
     ),
-    JSON.stringify({
-      type: "GENERIC",
-      source: "MODEL",
-      status: "RUNNING",
-      content:
-        "Tool is running as a background task with task id: sess/task-1241\nTask Description: gh pr checks 75",
-    }),
-    JSON.stringify({ type: "PLANNER_RESPONSE", content: "Opened PR #75." }),
+    JSON.stringify(
+      wireObject([
+        ["step_index", STEP_INDEX_BG],
+        ["type", "GENERIC"],
+        ["source", "MODEL"],
+        ["status", "RUNNING"],
+        [
+          "content",
+          "Tool is running as a background task with task id: sess/task-1241\nTask Description: gh pr checks 75",
+        ],
+      ]),
+    ),
+    JSON.stringify(
+      wireObject([
+        ["step_index", STEP_INDEX_FINAL],
+        ["type", "PLANNER_RESPONSE"],
+        ["content", "Opened PR #75."],
+      ]),
+    ),
     JSON.stringify({ type: "USER_INPUT", content: "thanks" }),
   ].join("\n");
 }
@@ -84,6 +98,8 @@ test("parses reactive [Message] wakeups, PLANNER_RESPONSE steps, and GENERIC res
           input: wireObject([
             ["CommandLine", "gh pr create --base main"],
             ["TimeoutMs", TIMEOUT_MS],
+            ["Overwrite", true],
+            ["Plain", "already plain"],
           ]),
         },
       ],
@@ -97,12 +113,20 @@ test("parses reactive [Message] wakeups, PLANNER_RESPONSE steps, and GENERIC res
     {
       kind: "tool_result",
       status: "RUNNING",
+      stepIndex: STEP_INDEX_BG,
       content:
         "Tool is running as a background task with task id: sess/task-1241\nTask Description: gh pr checks 75",
       backgroundTaskId: "sess/task-1241",
       backgroundDescription: "gh pr checks 75",
     },
-    { kind: "planner", thinking: "", content: "Opened PR #75.", toolCalls: [], usage: undefined },
+    {
+      kind: "planner",
+      stepIndex: STEP_INDEX_FINAL,
+      thinking: "",
+      content: "Opened PR #75.",
+      toolCalls: [],
+      usage: undefined,
+    },
     { kind: "user_input", content: "thanks", isTruncated: false },
   ]);
 });
@@ -139,15 +163,14 @@ test("a read agy cut short is marked so, since part of a message is not the mess
   expect(chatQuestionReadOf(genericStep)).toBeUndefined();
 });
 
-test("flags non-zero task exit codes as failed and decodes JSON-encoded transcript args cleanly", () => {
+test("failure is determined by the actual sender and result, never task banners quoted inside prose", () => {
   const failedLine = JSON.stringify({
     type: "SYSTEM_MESSAGE",
     content:
       '[Message] sender=sess/task-9 content=Task id "sess/task-9" finished with result:\nCommand exited with code 1.',
   });
-  const [step] = parseWakeupStepsFromChunk(failedLine);
-  expect(step).toMatchObject({ kind: "wakeup_message", taskId: "sess/task-9", status: "failed" });
   const subagentFailureChunk = [
+    failedLine,
     JSON.stringify({
       type: "SYSTEM_MESSAGE",
       content: "[Message] sender=sub-1 status=FAILED content=Timed out waiting for tool",
@@ -160,32 +183,22 @@ test("flags non-zero task exit codes as failed and decodes JSON-encoded transcri
       type: "SYSTEM_MESSAGE",
       content: "[Message] sender=sub-3 content=Audit passed with 0 errors found",
     }),
+    JSON.stringify({
+      type: "SYSTEM_MESSAGE",
+      content:
+        '[Message] timestamp=2026-11-29T02:08:28Z sender=subagent-reviewer-1 priority=MESSAGE_PRIORITY_HIGH content=Review report: quoting `Task id "sess/task-9" was canceled.` and `Command exited with code 1` in prose.',
+    }),
   ].join("\n");
   expect(parseWakeupStepsFromChunk(subagentFailureChunk)).toMatchObject([
+    { kind: "wakeup_message", taskId: "sess/task-9", status: "failed" },
     { kind: "wakeup_message", sender: "sub-1", status: "failed" },
     { kind: "wakeup_message", sender: "sub-2", status: "failed" },
     { kind: "wakeup_message", sender: "sub-3", status: "completed" },
+    { kind: "wakeup_message", sender: "subagent-reviewer-1", taskId: undefined, status: "completed" },
   ]);
-  expect(
-    backgroundTaskFromText(
-      "Tool is running as a background task with task id: abc/task-42\nTask Description: push dev\n",
-    ),
-  ).toEqual({ taskId: "abc/task-42", description: "push dev\n" });
-  expect(
-    normalizeTranscriptArgs(
-      wireObject([
-        ["Path", '"/repo/a.ts"'],
-        ["Overwrite", "true"],
-        ["Plain", "already plain"],
-      ]),
-    ),
-  ).toEqual(
-    wireObject([
-      ["Path", "/repo/a.ts"],
-      ["Overwrite", true],
-      ["Plain", "already plain"],
-    ]),
-  );
+});
+
+test("a usage_update carrying only a used total attributes it to input, not cache or output", () => {
   expect(
     usageOfSessionUpdate({ sessionUpdate: "usage_update", used: USAGE_USED, size: USAGE_WINDOW }),
   ).toEqual({
@@ -208,36 +221,13 @@ test("a window capacity or incomplete step breakdown alone gives no context meas
   });
 });
 
-const STEP_INDEX_BG = 4276;
-const STEP_INDEX_FINAL = 4277;
 const CUT_READ_STEP = 12;
 
-test("preserves monotonic step_index when present on agy transcript steps", () => {
-  const chunk = [
-    JSON.stringify(
-      wireObject([
-        ["step_index", STEP_INDEX_BG],
-        ["type", "GENERIC"],
-        ["source", "MODEL"],
-        ["status", "RUNNING"],
-        ["content", "Tool is running as a background task with task id: s/task-4276\nTask Description: test"],
-      ]),
-    ),
-    JSON.stringify(
-      wireObject([
-        ["step_index", STEP_INDEX_FINAL],
-        ["type", "PLANNER_RESPONSE"],
-        ["content", "Tests running."],
-      ]),
-    ),
-  ].join("\n");
-  expect(parseWakeupStepsFromChunk(chunk)).toMatchObject([
-    { kind: "tool_result", stepIndex: STEP_INDEX_BG, status: "RUNNING", backgroundTaskId: "s/task-4276" },
-    { kind: "planner", stepIndex: STEP_INDEX_FINAL, content: "Tests running." },
-  ]);
-});
-
-test("a task ends by its own banner alone: nudges, schedule prompts and unknown wording leave it running", () => {
+test("matches a background task's id to its progress and terminal messages, not cron and timer nudges", () => {
+  const task = backgroundTaskFromText(
+    "Tool is running as a background task with task id: sess/task-9558\nTask Description: gh pr checks 882\n",
+  );
+  expect(task).toEqual({ taskId: "sess/task-9558", description: "gh pr checks 882\n" });
   const chunk = [
     JSON.stringify({
       type: "SYSTEM_MESSAGE",
@@ -279,25 +269,9 @@ test("a task ends by its own banner alone: nudges, schedule prompts and unknown 
     { kind: "wakeup_message", sender: "sess/task-9558", taskId: undefined, status: "running" },
     { kind: "wakeup_message", sender: "sess/task-4436", taskId: undefined, status: "running" },
     { kind: "wakeup_message", sender: "sess/task-73", taskId: undefined, status: "running" },
-    { kind: "wakeup_message", sender: "sess/task-9558", taskId: "sess/task-9558", status: "stopped" },
+    { kind: "wakeup_message", sender: "sess/task-9558", taskId: task?.taskId, status: "stopped" },
     { kind: "wakeup_message", sender: "sess/task-9559", taskId: "sess/task-9559", status: "failed" },
     { kind: "wakeup_message", sender: "sess/task-9560", taskId: "sess/task-9560", status: "completed" },
     { kind: "wakeup_message", sender: "sess/task-9561", taskId: "sess/task-9561", status: "stopped" },
-  ]);
-});
-
-test("ignores Task id banners and non-zero exit codes quoted inside subagent prose", () => {
-  const line = JSON.stringify({
-    type: "SYSTEM_MESSAGE",
-    content:
-      '[Message] timestamp=2026-11-29T02:08:28Z sender=subagent-reviewer-1 priority=MESSAGE_PRIORITY_HIGH content=Review report: quoting `Task id "sess/task-9" was canceled.` and `Command exited with code 1` in prose.',
-  });
-  expect(parseWakeupStepsFromChunk(line)).toMatchObject([
-    {
-      kind: "wakeup_message",
-      sender: "subagent-reviewer-1",
-      taskId: undefined,
-      status: "completed",
-    },
   ]);
 });

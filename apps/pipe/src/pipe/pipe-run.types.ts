@@ -12,7 +12,7 @@ import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
-import type { Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
+import type { Insertion, Relay, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
 import type { UnnamedSeat } from "./pipe-seat-name.service.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
@@ -23,14 +23,14 @@ export interface ChildExit {
   readonly signal: string | undefined;
 }
 
-/** The program, started with the launcher's own standard output and error, and its input as it was asked for. */
+/** A single child stream. Capture forwards any descriptor that the supervisor does not relay. */
 export interface PipeChild {
   readonly pid: number;
   /** Commit a candidate only after its model switch is accepted (or rolled back). */
   commitDriver?(): void;
   /** The program's input when the launcher relays it; undefined when it has the launcher's own. */
   readonly input: RelaySink | undefined;
-  /** The program's stdout stream when `isStdoutRelayed` was requested; undefined when inherited directly. */
+  /** The program's stdout when `isStdoutRelayed` was requested; otherwise capture forwards it. */
   readonly output?: AsyncIterable<Uint8Array> | undefined;
   /** Admission failed: this stdout will never be given to a relay. */
   abandonOutput?(): void;
@@ -88,6 +88,10 @@ export interface ProgramFacts {
   onFacts(listener: (facts: readonly AdapterFact[]) => void): void;
 }
 
+/** The process host does not spawn programs. Stream setup supplies the one child factory. A test host can
+ * supply its own process edge when no journal is available. */
+export type PipeLaunchDeps = Omit<PipeRunDeps, "start"> & Partial<Pick<PipeRunDeps, "start">>;
+
 /** What `seatd-pipe` runs over: its process's environment and folder, the daemon, and the program. */
 export interface PipeRunDeps {
   readonly env: Environment;
@@ -113,6 +117,7 @@ export interface PipeRunDeps {
       readonly cwd: string;
       readonly env: Record<string, string>;
       readonly isCandidate?: boolean;
+      readonly nativeAdapter?: "claude-stream" | "codex";
       readonly isRelayed?: boolean;
       readonly isStdoutRelayed?: boolean;
     },
@@ -162,11 +167,12 @@ export interface PipeRunDeps {
   openProcessEvents?(root: string | undefined): Promise<ProcessEvents | undefined>;
   /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
   namePipeSource?(seat: string): void;
-  bindManagedRelay?(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
+  bindManagedRelay?(insert: Relay["insertManaged"], isIdle: () => boolean): void;
   /** Routes daemon `pipeInput` lines through the Stream v2 durable action ledger. */
   putManagedLine?(input: {
     readonly id: string;
     readonly line: string;
+    readonly insert: Relay["insertDaemon"];
     isCurrent(): boolean;
   }): Promise<Insertion>;
   /** Routes daemon `pipeInput` control commands through the Stream v2 durable action ledger. */

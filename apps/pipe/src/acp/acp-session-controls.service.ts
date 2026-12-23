@@ -237,40 +237,34 @@ function dispatchControlRequest(state: AcpSessionState, line: JsonRecord, sealIn
   }
 }
 
-/**
- * Where `asked` waits in the queue: at its end, or, sent again under the id of one still waiting, right behind that one,
- * as the same request, so it is served with it and holds nothing the first one's answer frees.
- */
-function queuedPlaceOf(state: AcpSessionState, asked: Asked): number {
-  const sent = JSON.stringify(asked.request);
-  const first = state.queuedActions.findLastIndex(
-    (action) =>
-      action.kind === "control" &&
-      action.requestId === asked.requestId &&
-      JSON.stringify(action.request) === sent,
+/** A resend waits right behind the last matching request still queued, never behind intervening messages. */
+function queuedMatchOf(state: AcpSessionState, asked: QueuedControlAction): number {
+  return state.queuedActions.findLastIndex(
+    (action) => action.kind === "control" && action.repeatKey === asked.repeatKey,
   );
-  if (first < 0) {
-    return state.queuedActions.length;
-  }
-  return first + 1;
 }
 
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
-  // A resend must not leave the same change behind initialize holding steers past the reply.
-  const prior = state.queuedActions[queuedPlaceOf(state, asked) - 1];
+  let action = queuedControlOf(state, asked.requestId, asked.request);
+  let match = queuedMatchOf(state, action);
+  const prior = state.queuedActions[match];
   if (
     prior?.kind === "control" &&
-    prior.requestId === asked.requestId &&
     prior.serving === undefined &&
     isHeldWhileServed(prior) &&
-    JSON.stringify(prior.request) === JSON.stringify(asked.request)
+    serveReadyControl(state, prior)
   ) {
-    serveReadyControl(state, prior);
+    // The earlier change is now being served and may already have left the queue.
+    action = queuedControlOf(state, asked.requestId, asked.request);
+    match = queuedMatchOf(state, action);
   }
-  const action = queuedControlOf(state, asked.requestId, asked.request);
   if (!canServeNow(state, name) || isHeldWhileServed(action)) {
-    admitToQueue(state, action, { at: queuedPlaceOf(state, asked) });
+    let at = state.queuedActions.length;
+    if (match >= 0) {
+      at = match + 1;
+    }
+    admitToQueue(state, action, { at });
   }
   if (!canServeNow(state, name)) {
     state.kickActions();

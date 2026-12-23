@@ -1,10 +1,12 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import {
+  agyState,
   answer,
   closeSession,
   control,
   emit,
+  held,
   heldPromptsOf,
   inSession,
   type Session,
@@ -12,7 +14,7 @@ import {
   turnEnd,
 } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * A Gemini session in Claude Desktop served by the `desktop` translator over agy's own adapter: the packaged launcher,
@@ -41,7 +43,14 @@ function results(session: Session): readonly JsonRecord[] {
 
 test("a message is streamed, answered and followed by another, and Desktop's Stop ends that one", async () => {
   await inSession(async (session) => {
+    await emit(session, { sessionUpdate: "session_info_update", title: "My conversation" });
+    const status = await control(session, { subtype: "mcp_status" });
     await answer(session, "On it.");
+    const title = session.world.frames.find((frame) => frame.subtype === "session_title_changed");
+    expect(title?.title).toBe("My conversation");
+    expect(status).toMatchObject({
+      response: { subtype: "success", response: { mcpServers: expect.any(Array) } },
+    });
     expect(streamed(session)).toBe("On it.");
     expect(results(session)).toMatchObject([{ subtype: "success", result: "On it." }]);
 
@@ -63,6 +72,36 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
       errors: ["interrupted"],
     });
     expect(await heldPromptsOf(session)).toEqual([]);
+    expect(await closeSession(session)).toBe(0);
+  }, TRANSLATED);
+});
+
+test("an attached picture reaches agy intact across process boundaries", async () => {
+  await inSession(async (session) => {
+    await answer(session, "Ready.");
+    const base64Groups = 24_000;
+    const picture = "AQID".repeat(base64Groups);
+    const source = wireObject([
+      ["type", "base64"],
+      ["media_type", "image/jpeg"],
+      ["data", picture],
+    ]);
+    const text = "Describe this picture.";
+    const content = [
+      { type: "text", text },
+      { type: "image", source },
+    ];
+    session.world.send({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content } });
+    await held(session, text);
+    const prompts = arrayField(await agyState(session), "requests")
+      .filter(isJsonRecord)
+      .filter((request) => request.method === "session/prompt");
+    expect(arrayField(recordField(prompts.at(-1), "params"), "prompt").at(-1)).toEqual({
+      type: "image",
+      mimeType: "image/jpeg",
+      data: picture,
+    });
+    await answer(session, "A picture.");
     expect(await closeSession(session)).toBe(0);
   }, TRANSLATED);
 });

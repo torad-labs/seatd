@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { inScene, PROGRAM, until, WRAPPER } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
+import { cliArgv, replayedLinesMatch, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 const ARGS = ["--input-format", "stream-json", "--resume=cfb182dd-0000-4000-8000-000000000001"];
@@ -11,11 +11,15 @@ const TO_ACP =
 const TO_NATIVE =
   '{"type":"control_request","request_id":"to-native","request":{"subtype":"set_model","model":"claude-sonnet-4-6"}}';
 
-test("the relay advertises UUID cancellation for ACP and won't carry a pinned line into native Claude", async () => {
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, ARGS), pipeInput: [] }, async ({ daemon, host, deps }) => {
+const PINNED_LINE = '{"type":"user","message":{"role":"user","content":"stale pinned"}}';
+const FOLLOW_LINE = '{"type":"user","message":{"role":"user","content":"follow-up"}}';
+
+test("only the actual ACP child gets a cancel scope, and rejecting its stale input preserves the next turn", async () => {
+  const args = ["--acp", ...ARGS]; // The native program also accepts its own --acp flag.
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, args), pipeInput: [] }, async ({ daemon, host, deps }) => {
     wireHost(host);
     host.send(`${INIT}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, ARGS), deps);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, args), deps);
     const currentScope = (): unknown => daemon.sent("pipeInput").at(-1)?.cancelScope;
 
     await until(() => daemon.sent("pipeInput").length === 1, "first child asks for input");
@@ -33,7 +37,7 @@ test("the relay advertises UUID cancellation for ACP and won't carry a pinned li
       () => host.started.at(-1)?.read?.includes(`${TO_NATIVE}\n`) === true,
       "native child receives input",
     );
-    const pinned = { id: "old-cancel", line: "cancel on the replaced bridge", isPinned: true };
+    const pinned = { id: "p-1", line: PINNED_LINE, isPinned: true };
     daemon.offer({ ok: true, result: pinned });
     await until(
       () => daemon.sent("pipeInput").at(-1)?.unwritten === pinned.id,
@@ -41,8 +45,10 @@ test("the relay advertises UUID cancellation for ACP and won't carry a pinned li
     );
     expect(currentScope()).toBeUndefined();
     const native = host.started.at(-1);
+    daemon.offer({ ok: true, result: { id: "p-2", line: FOLLOW_LINE } });
+    await until(() => daemon.sent("pipeInput").at(-1)?.written === "p-2", "the follow-up acknowledged");
     expect(native?.read?.join("")).not.toContain(pinned.line);
-    daemon.offer({ ok: true, result: {} });
+    expect(replayedLinesMatch(native?.read?.join("") ?? "", INIT, [TO_NATIVE, FOLLOW_LINE])).toBe(true);
     native?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -61,12 +67,6 @@ const CODEX_SWITCH: JsonObject = {
 };
 
 for (const variant of [
-  {
-    name: "ACP with Codex first in the plan",
-    modeArgs: ["--acp"],
-    modelSwitches: [CODEX_SWITCH, ACP_SWITCH],
-    isScoped: true,
-  },
   {
     name: "Codex with ACP first in the plan",
     modeArgs: ["--codex", "--acp"],
@@ -99,10 +99,10 @@ for (const variant of [
   });
 }
 
-test("a direct ACP launch swaps back to plain Claude without translator flags or a cancel scope", async () => {
+test("direct ACP advertises a cancel scope despite Codex listed first and drops it and translator flags on return", async () => {
   const args = ["--acp", "--agy-reads=off", `--stands-in-for=${PROGRAM}`, ...ARGS];
   await inScene(
-    { pipeSpawn: switchPlan(TRANSLATOR, args), pipeInput: [] },
+    { pipeSpawn: switchPlan(TRANSLATOR, args, { modelSwitches: [CODEX_SWITCH, ACP_SWITCH] }), pipeInput: [] },
     async ({ daemon, host, deps }) => {
       wireHost(host);
       host.send(`${INIT}\n`);
@@ -124,17 +124,4 @@ test("a direct ACP launch swaps back to plain Claude without translator flags or
       expect(daemon.sent("pipeInput").at(-1)?.cancelScope).toBeUndefined();
     },
   );
-});
-
-test("a plain program's own --acp option does not make it a capable translator", async () => {
-  const args = ["--acp", ...ARGS];
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, args), pipeInput: [] }, async ({ daemon, host, deps }) => {
-    wireHost(host);
-    host.send(`${INIT}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, args), deps);
-    await until(() => daemon.sent("pipeInput").length === 1, "plain launcher asks for input");
-    host.started[0]?.end({ code: 0, signal: undefined });
-    expect(await running).toBe(0);
-    expect(daemon.sent("pipeInput")[0]?.cancelScope).toBeUndefined();
-  });
 });

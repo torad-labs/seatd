@@ -12,7 +12,7 @@ import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import type { OpenTranslatorResult } from "../translators-v2/pipe-translator.service.ts";
 import { LiveDriver } from "./pipe-live-driver.service.ts";
 import { nativeInput } from "./pipe-native-input.service.ts";
-import type { PipeStreamV2Options, PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
+import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
 import { Translation } from "./pipe-translate.service.ts";
 import { followUsage } from "./pipe-usage.service.ts";
 
@@ -62,7 +62,6 @@ interface DrivenOptions {
   readonly isProgramRecorded: boolean;
   /** Whether what is started is a bridge of seatd's own, whose exit says nothing of the program behind it. */
   readonly isBridge: boolean;
-  readonly processEvents: PipeStreamV2Options["processEvents"];
 }
 const FAILED = 1;
 type Configured = DrivenOptions & {

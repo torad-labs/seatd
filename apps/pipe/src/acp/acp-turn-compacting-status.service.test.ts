@@ -61,13 +61,15 @@ function compactingStatusesOf(world: CompactionWorld): readonly JsonRecord[] {
   );
 }
 
-test("a turn begun with agy's context at its compaction point tells Desktop agy is compacting, until it has", async () => {
-  const world = await startTurn(PAST_COMPACT_AT);
+test("at the threshold, compaction ends before the boundary and stays cleared even if the turn is interrupted", async () => {
+  const world = await startTurn(COMPACT_AT);
   const whileWaiting = compactingStatusesOf(world);
   compact(world);
   await waitUntil(() => transcriptRecords(world).some((line) => line.isCompactSummary === true));
   await say(world, "Linux next.");
-  await endTurn(world);
+  await answerTurn(world, "cancelled");
+  await askAgain(world);
+  await closeSession(world);
 
   const { emitted } = world.harness;
   const closedAt = emitted.findIndex((line) => isStatus(line) && line.status === null);
@@ -77,14 +79,6 @@ test("a turn begun with agy's context at its compaction point tells Desktop agy 
   // Claude Code says its compaction is over before it draws the boundary, and so does the bridge.
   expect(closedAt).toBeGreaterThanOrEqual(0);
   expect(emitted.findIndex((line) => line.subtype === "compact_boundary")).toBeGreaterThan(closedAt);
-});
-
-test("a turn begun with exactly the compaction point's tokens tells Desktop agy is compacting too", async () => {
-  const world = await startTurn(COMPACT_AT);
-  const whileWaiting = compactingStatusesOf(world);
-  await endTurn(world);
-
-  expect(whileWaiting).toEqual([COMPACTING]);
 });
 
 test("a turn begun below agy's compaction point says nothing of compacting", async () => {
@@ -121,19 +115,19 @@ test("an interrupt while agy compacts ends the status before the turn's result, 
   expect(compactionsOf(world)).toEqual(["started", "over", "started", "over"]);
 });
 
-test("a turn interrupted once agy has compacted leaves the next turn nothing to say of compacting", async () => {
+test("a command ending doesn't dismiss compacting; the next model answer dismisses it once", async () => {
   const world = await startTurn(PAST_COMPACT_AT);
-  compact(world);
-  await waitUntil(() => transcriptRecords(world).some((line) => line.isCompactSummary === true));
-  await answerTurn(world, "cancelled");
-  await askAgain(world);
-  await closeSession(world);
-
-  expect(compactingStatusesOf(world)).toEqual([COMPACTING, COMPACTED]);
-});
-
-test("agy answering with no compaction seen ends the compacting status once", async () => {
-  const world = await startTurn(PAST_COMPACT_AT);
+  // The bridge shows the result of a call it never saw begin, which is the moment this test looks at.
+  world.agy.emit(
+    updateEnvelope({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "cmd-0",
+      status: "completed",
+      rawOutput: "ok",
+    }),
+  );
+  await waitUntil(() => world.harness.emitted.some((line) => isResultOf(line, "cmd-0")));
+  expect(compactingStatusesOf(world)).toEqual([COMPACTING]);
   await say(world, "Linux next.");
   const onceAnswering = compactingStatusesOf(world);
   await endTurn(world);
@@ -163,24 +157,6 @@ test("agy asking permission for a call it has not drawn ends the compacting stat
 
   expect(whenAsked).toEqual([COMPACTING, NO_LONGER]);
   expect(askedAt).toBeGreaterThan(endedAt);
-});
-
-test("a command's end, which no model call draws, does not end the compacting status", async () => {
-  const world = await startTurn(PAST_COMPACT_AT);
-  // The bridge shows the result of a call it never saw begin, which is the moment this test looks at.
-  world.agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "cmd-0",
-      status: "completed",
-      rawOutput: "ok",
-    }),
-  );
-  await waitUntil(() => world.harness.emitted.some((line) => isResultOf(line, "cmd-0")));
-  const afterTheCommand = compactingStatusesOf(world);
-  await endTurn(world);
-
-  expect(afterTheCommand).toEqual([COMPACTING]);
 });
 
 test("agy's transcript says nothing of its context's size once a compaction follows its last call", () => {

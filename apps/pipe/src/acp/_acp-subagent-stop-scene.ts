@@ -1,3 +1,4 @@
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -13,7 +14,6 @@ import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpConnection, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * The scene of Desktop's `stop_task` of a subagent whose conversation `agy` has named
@@ -184,7 +184,7 @@ async function namedSubagent(stopConfirmMs: number, pipe?: FlushedWrite): Promis
     logs.push(line);
   };
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, stopConfirmMs, log }, stdin.iterable);
+  const running = runAgyDesktop({ ...harness.deps, stopConfirmMs, log }, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Have it reviewed" } });
   const { emitted } = harness;
   await waitUntil(() => emitted.some((line) => line.subtype === "task_progress"), "the named subagent");

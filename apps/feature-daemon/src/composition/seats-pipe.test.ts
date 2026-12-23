@@ -40,49 +40,23 @@ const IDENTITY_AND_BUS = new Set([
   SCOPE_VARIABLE,
 ]);
 
-describe("a pipe seat's plan", () => {
-  test("starts the program in its scope's wrapper, and starts no terminal", async () => {
+describe("a pipe seat's start", () => {
+  test("issues only identity and containment settings, releasing the reservation if launch fails", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const { plan } = await planned(world);
+    const pipe = await planned(world);
+    const { plan } = pipe;
     expect(plan.seat).toBe(SEAT);
     expect(plan.argv.slice(0, SCOPE_WRAPPER.length)).toEqual(SCOPE_WRAPPER);
     expect(plan.argv.at(-1)).toBe(world.seats.executableOf(SEAT));
     expect(world.launcher.processes).toHaveLength(0);
     expect(world.seats.isNameHeld(SEAT)).toBe(true);
-  });
-
-  test("sets the seat's identity and what its containment sets, and nothing of its caller's environment", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const { plan } = await planned(world);
     expect(Object.keys(plan.env).every((name) => IDENTITY_AND_BUS.has(name))).toBe(true);
     expect(plan.env.SEATD_SEAT).toBe(SEAT);
     expect(plan.env.SEATD_SEAT_TOKEN).toBe(plan.token);
     expect(Object.values(plan.env)).not.toContain(CALLER_SECRET);
-  });
-});
 
-describe("a pipe seat's start", () => {
-  test("brings it up live as a pipe seat once its caller reports the process", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const { plan, scope } = await started(world);
-    expect(world.seats.list()).toMatchObject([
-      { seat: SEAT, pid: CALLER_PID, scope, hasExited: false, isPipe: true },
-    ]);
-    expect(world.seats.isPipeSeat(SEAT)).toBe(true);
-    expect(world.access.identify(plan.token)).toBe(SEAT);
-  });
-
-  test("leaves it refusing to be typed into", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await started(world);
-    expect(() => world.seats.write(SEAT, new TextEncoder().encode("hi\r"))).toThrow(pipeInputRefusal(SEAT));
-  });
-
-  test("fails when its caller reports the process could not start, and frees the name and the scope", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const pipe = await planned(world);
     world.seats.pipes.report(SEAT, {
-      token: pipe.plan.token,
+      token: plan.token,
       event: { kind: "failed", reason: "no systemd-run" },
     });
     expect(await pipe.spawning).toEqual({
@@ -93,31 +67,38 @@ describe("a pipe seat's start", () => {
     expect(world.access.identify(pipe.plan.token)).toBeUndefined();
   });
 
-  test("fails when its caller never reports the process, once the start timeout passes", async () => {
+  test("an invalid report cannot claim the process or extend the original start deadline", async () => {
     const world = createSeatWorld({ isCapping: true });
     const pipe = await planned(world);
-    world.clock.advance(PIPE_START_TIMEOUT_MS);
-    expect((await pipe.spawning).ok).toBe(false);
-    await until(() => !world.seats.isNameHeld(SEAT));
-    expect(world.access.identify(pipe.plan.token)).toBeUndefined();
-  });
-
-  test("takes no report under another token", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await planned(world);
+    world.clock.advance(PIPE_START_TIMEOUT_MS - 1);
+    expect(world.seats.isNameHeld(SEAT)).toBe(true);
     const report = world.seats.pipes.report(SEAT, {
       token: "not-its-token",
       event: { kind: "started", pid: CALLER_PID },
     });
     expect(report.ok).toBe(false);
     expect(world.seats.summary(SEAT)?.pid).toBeUndefined();
+
+    world.clock.advance(1);
+    expect((await pipe.spawning).ok).toBe(false);
+    await until(() => !world.seats.isNameHeld(SEAT));
+    expect(world.access.identify(pipe.plan.token)).toBeUndefined();
   });
 });
 
 describe("a running pipe seat", () => {
-  test("ends with the exit its caller reports, its scope is stopped, and it leaves the list", async () => {
+  test("is live but refuses terminal input until its reported exit removes the seat and stops the scope", async () => {
     const world = createSeatWorld({ isCapping: true });
     const { plan, scope, spawned } = await started(world);
+    expect(world.seats.list()).toMatchObject([
+      { seat: SEAT, pid: CALLER_PID, scope, hasExited: false, isPipe: true },
+    ]);
+    expect(world.seats.isPipeSeat(SEAT)).toBe(true);
+    expect(world.access.identify(plan.token)).toBe(SEAT);
+    expect(world.seats.summary(SEAT)?.hostSession).toBeUndefined();
+    expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(DESKTOP_ADDRESS);
+    expect(() => world.seats.write(SEAT, new TextEncoder().encode("hi\r"))).toThrow(pipeInputRefusal(SEAT));
+
     const watched = world.watch(spawned.seat);
     world.seats.pipes.report(SEAT, {
       token: plan.token,
@@ -131,16 +112,9 @@ describe("a running pipe seat", () => {
     expect(world.seats.list().map(({ seat }) => seat)).not.toContain(spawned.seat);
   });
 
-  test("is stopped by a kill, which stops its scope", async () => {
+  test("allows a kill to stop the scope but only its caller can restart the process", async () => {
     const world = createSeatWorld({ isCapping: true });
     const { scope } = await started(world);
-    expect((await world.seats.kill(SEAT)).ok).toBe(true);
-    expect(world.scopes.stops).toContain(scope);
-  });
-
-  test("is not started again by a respawn: its caller owns its process", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await started(world);
     const respawned = await world.seats.respawn(SEAT, {
       argv: undefined,
       workDir: undefined,
@@ -152,102 +126,65 @@ describe("a running pipe seat", () => {
     });
     expect(respawned).toEqual({ ok: false, error: { kind: "pipeSeat", seat: SEAT } });
     expect(world.seats.isAlive(SEAT)).toBe(true);
+    expect(world.scopes.stops).not.toContain(scope);
+    expect((await world.seats.kill(SEAT)).ok).toBe(true);
+    expect(world.scopes.stops).toContain(scope);
   });
 });
 
 describe("a pipe seat a Claude Desktop session started", () => {
-  test("is listed and described with the session, and a verb that names the session reaches it", async () => {
+  test("the Desktop session follows the newest surviving process until the last one exits", async () => {
     const world = createSeatWorld({ isCapping: true });
-    await started(world, { hostSession: DESKTOP_SESSION });
+    const { plan } = await started(world, { hostSession: DESKTOP_SESSION });
     expect(world.seats.summary(SEAT)).toMatchObject({ seat: SEAT, hostSession: DESKTOP_SESSION });
     expect(await world.seats.info(SEAT)).toMatchObject({ seat: SEAT, hostSession: DESKTOP_SESSION });
     expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(SEAT);
-  });
 
-  test("leaves the session naming no seat once it ends", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const { plan } = await started(world, { hostSession: DESKTOP_SESSION });
-    world.seats.pipes.report(SEAT, {
-      token: plan.token,
-      event: { kind: "exited", exit: { code: 0, signal: undefined } },
-    });
+    const later = seatNamed("desk-2");
+    const newer = await started(world, { seat: later, hostSession: DESKTOP_SESSION, pid: LATER_PID });
+    expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(later);
+    const event = { kind: "exited", exit: { code: 0, signal: undefined } } as const;
+    world.seats.pipes.report(later, { token: newer.plan.token, event });
+    await until(() => world.seats.summary(later) === undefined);
+    expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(SEAT);
+
+    world.seats.pipes.report(SEAT, { token: plan.token, event });
     await until(() => world.seats.summary(SEAT) === undefined);
     expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(DESKTOP_ADDRESS);
-  });
-
-  test("whose launcher named no session has none, and no session reaches it", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await started(world);
-    expect(world.seats.summary(SEAT)?.hostSession).toBeUndefined();
-    expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(DESKTOP_ADDRESS);
-  });
-
-  test("is reached by the session after the newer process Desktop started for it, while both run", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const later = seatNamed("desk-2");
-    await started(world, { hostSession: DESKTOP_SESSION });
-    await started(world, { seat: later, hostSession: DESKTOP_SESSION, pid: LATER_PID });
-    expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(later);
-  });
-
-  test("keeps the session when its launcher registers it again after a restart", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const scope = scopeNamed("seatd-spawn-desk-1-0abc.scope");
-    world.scopes.seedSurvivor(scope);
-    const adopted = await world.seats.pipes.adopt({
-      requester: { kind: "host" },
-      seat: SEAT,
-      pid: CALLER_PID,
-      scope,
-      token: KEPT_TOKEN,
-    });
-    if (!adopted.ok) {
-      throw new Error(adopted.error);
-    }
-    const external = { ...adopted.value.external, hostSession: DESKTOP_SESSION };
-    expect((await world.seats.spawn(spawnRequest(SEAT), external)).ok).toBe(true);
-    expect(world.seats.summary(SEAT)).toMatchObject({ hostSession: DESKTOP_SESSION });
-    expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(SEAT);
   });
 });
 
 describe("a pipe seat registered again", () => {
   const scope = scopeNamed("seatd-spawn-desk-1-0abc.scope");
 
-  test("keeps the scope it runs in and the token it carries, and prepares no new scope", async () => {
+  test("requires the named scope to exist and reuses it and the carried token", async () => {
     const world = createSeatWorld({ isCapping: true });
-    world.scopes.seedSurvivor(scope);
-    const adopted = await world.seats.pipes.adopt({
+    const registration = {
       requester: { kind: "host" },
       seat: SEAT,
       pid: CALLER_PID,
       scope,
       token: KEPT_TOKEN,
-    });
+    } as const;
+    const missing = await world.seats.pipes.adopt(registration);
+    expect(missing.ok).toBe(false);
+
+    world.scopes.seedSurvivor(scope);
+    const adopted = await world.seats.pipes.adopt(registration);
     if (!adopted.ok) {
       throw new Error(adopted.error);
     }
-    const spawned = await world.seats.spawn(spawnRequest(SEAT), adopted.value.external);
+    const external = { ...adopted.value.external, hostSession: DESKTOP_SESSION };
+    const spawned = await world.seats.spawn(spawnRequest(SEAT), external);
     expect(spawned).toMatchObject({
       ok: true,
       value: { seat: SEAT, pid: CALLER_PID, token: KEPT_TOKEN },
     });
     expect((await adopted.value.planned).argv).not.toContain(SCOPE_WRAPPER[0]);
-    expect(world.seats.summary(SEAT)).toMatchObject({ scope, isPipe: true });
+    expect(world.seats.summary(SEAT)).toMatchObject({ scope, isPipe: true, hostSession: DESKTOP_SESSION });
+    expect(world.seats.seatOf(DESKTOP_ADDRESS)).toBe(SEAT);
     expect(world.access.identify(KEPT_TOKEN)).toBe(SEAT);
     expect(world.scopes.running).toEqual([scope]);
-  });
-
-  test("is refused when its process does not run in the scope it names", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const adopted = await world.seats.pipes.adopt({
-      requester: { kind: "host" },
-      seat: SEAT,
-      pid: CALLER_PID,
-      scope,
-      token: KEPT_TOKEN,
-    });
-    expect(adopted.ok).toBe(false);
   });
 });
 
@@ -259,13 +196,7 @@ describe("a pipe seat across a restart of the daemon", () => {
     const again = await registerAgain(first, seat, RESTART);
     expect(episodeStartOf(again.next, again.spawned)).toBe(launched);
     expect(again.next.clock.now()).toBeGreaterThan(launched + RESTART.ranMs);
-  });
 
-  test("keeps its process's start through each restart after", async () => {
-    const first = createSeatWorld({ isCapping: true, holding: HOLDING });
-    const seat = await started(first);
-    const launched = episodeStartOf(first, seat.spawned);
-    const again = await registerAgain(first, seat, RESTART);
     const later = await registerAgain(again.next, seat, RESTART);
     expect(episodeStartOf(later.next, later.spawned)).toBe(launched);
   });

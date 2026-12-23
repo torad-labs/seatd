@@ -14,8 +14,11 @@ function stateOf(host: DesktopHost): SessionStateTold {
 }
 
 /** Tells Desktop the state the session is in now, unless it was told so last. */
-function tellState(host: DesktopHost): string[] {
-  const state = stateOf(host);
+function tellState(host: DesktopHost, isWaking = false): string[] {
+  let state = stateOf(host);
+  if (isWaking && state === "idle") {
+    state = "running";
+  }
   if (host.toldState === state) {
     return [];
   }

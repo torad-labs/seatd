@@ -1,3 +1,4 @@
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   createFakeAgy,
   createLineStream,
@@ -22,7 +23,6 @@ import { createTranscriptStore } from "./acp-files.adapter.ts";
 import type { SettingsHooks } from "./acp-hook-edge.types.ts";
 import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { discoverClaudeSkills } from "./acp-skills.adapter.ts";
 
@@ -188,7 +188,7 @@ async function startPeerSession(
   if (options.failedInput !== undefined) {
     input = failingInput(options.failedInput);
   }
-  const running = runAcpSession(sceneDeps(harness, { ...options, root, pid, record: store, env }), input, {
+  const running = runAgyDesktop(sceneDeps(harness, { ...options, root, pid, record: store, env }), input, {
     ...(options.shutdown !== undefined && { shutdown: options.shutdown }),
   });
   void running.catch((error: unknown) => {

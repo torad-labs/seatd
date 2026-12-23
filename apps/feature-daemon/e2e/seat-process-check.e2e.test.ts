@@ -141,7 +141,7 @@ test("the public daemon socket distinguishes owned, foreign, missing and exited 
   });
 });
 
-test("seatProcessCheck proves an owned descendant and a foreground member that is not its leader", async () => {
+test("seatProcessCheck identifies a foreground child but refuses a foreign PID or a reused identity", async () => {
   await withLaunchedChild(FOREGROUND_CHILD_SCRIPT, async ({ seat, child }) => {
     const root = statOf(seat.pid);
     const member = statOf(child);
@@ -154,19 +154,8 @@ test("seatProcessCheck proves an owned descendant and a foreground member that i
       state: "owned",
       isForeground: true,
     });
-  });
-});
-
-test("seatProcessCheck refuses a foreign neighbor and a reused PID identity", async () => {
-  await withLaunchedChild(FOREGROUND_CHILD_SCRIPT, async ({ seat, child }) => {
-    const foreign = Bun.spawn(["sleep", String(HOLD_SECONDS)], {
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
-    });
+    const foreign = sleeper();
     try {
-      const inspection = hostInspection();
-      const member = statOf(child);
       const foreignStart = statOf(foreign.pid).start;
       expect(
         await inspection.check({ pid: seat.pid }, { pid: foreign.pid, procStart: foreignStart }),
@@ -174,17 +163,11 @@ test("seatProcessCheck refuses a foreign neighbor and a reused PID identity", as
         state: "not-owned",
         isForeground: undefined,
       });
-      expect(
-        await inspection.check(
-          {
-            pid: seat.pid,
-          },
-          {
-            pid: child,
-            procStart: String(BigInt(member.start) + NEXT_TICK),
-          },
-        ),
-      ).toEqual({ state: "not-owned", isForeground: undefined });
+      const reused = { pid: child, procStart: String(BigInt(member.start) + NEXT_TICK) };
+      expect(await inspection.check({ pid: seat.pid }, reused)).toEqual({
+        state: "not-owned",
+        isForeground: undefined,
+      });
     } finally {
       foreign.kill("SIGTERM");
       await foreign.exited;

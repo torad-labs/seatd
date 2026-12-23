@@ -38,46 +38,23 @@ function defineWatchTests(create: CreateRepository): void {
 }
 
 function defineInsertTests(create: CreateRepository): void {
-  test("an inserted delivery is found by id and by idempotency key", () => {
+  test("deduplication is per recipient but message ids are global, even after a rejected insert", () => {
     const repository = create();
-    const row = deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1" });
-    repository.insert(row);
-    expect(repository.get("msg-1")).toEqual(row);
-    expect(repository.findByIdempotency(seatName("builder-a"), "key-1")).toEqual(row);
-  });
-
-  test("a delivery without an idempotency key needs no dedup", () => {
-    const repository = create();
-    const first = deliveryFor("msg-1", "builder-a");
-    const second = deliveryFor("msg-2", "builder-a");
+    const key = "shared";
+    const first = deliveryFor("msg-1", "builder-a", { idempotencyKey: key });
+    const second = deliveryFor("msg-2", "builder-b", { idempotencyKey: key });
+    expect(repository.get("msg-1")).toBeUndefined();
+    expect(repository.findByIdempotency(first.recipient, key)).toBeUndefined();
     repository.insert(first);
+    expect(() => repository.insert({ ...first, messageId: "msg-2" })).toThrow();
+    expect(repository.get("msg-2")).toBeUndefined();
+    expect(() => repository.insert({ ...second, messageId: "msg-1" })).toThrow();
+    expect(repository.findByIdempotency(second.recipient, key)).toBeUndefined();
     repository.insert(second);
     expect(repository.get("msg-1")).toEqual(first);
     expect(repository.get("msg-2")).toEqual(second);
-  });
-
-  test("two deliveries with the same recipient and idempotency key: the second insert throws and the first stays", () => {
-    const repository = create();
-    repository.insert(deliveryFor("msg-1", "builder-a", { idempotencyKey: "dup-key" }));
-    expect(() =>
-      repository.insert(deliveryFor("msg-2", "builder-a", { idempotencyKey: "dup-key" })),
-    ).toThrow();
-    expect(repository.get("msg-1")?.messageId).toBe("msg-1");
-    expect(repository.get("msg-2")).toBeUndefined();
-  });
-
-  test("the same idempotency key on different recipients is allowed", () => {
-    const repository = create();
-    repository.insert(deliveryFor("msg-1", "builder-a", { idempotencyKey: "shared" }));
-    repository.insert(deliveryFor("msg-2", "builder-b", { idempotencyKey: "shared" }));
-    expect(repository.findByIdempotency(seatName("builder-a"), "shared")?.messageId).toBe("msg-1");
-    expect(repository.findByIdempotency(seatName("builder-b"), "shared")?.messageId).toBe("msg-2");
-  });
-
-  test("duplicate message id throws", () => {
-    const repository = create();
-    repository.insert(deliveryFor("msg-1", "builder-a", { idempotencyKey: "k1" }));
-    expect(() => repository.insert(deliveryFor("msg-1", "builder-b", { idempotencyKey: "k2" }))).toThrow();
+    expect(repository.findByIdempotency(first.recipient, key)).toEqual(first);
+    expect(repository.findByIdempotency(second.recipient, key)).toEqual(second);
   });
 }
 
@@ -99,70 +76,46 @@ function defineKeyTests(create: CreateRepository): void {
     );
     expect(answers).toEqual([undefined, undefined]);
   });
-
-  test("a missing message and idempotency lookup is undefined", () => {
-    const repository = create();
-    expect(repository.get("nope")).toBeUndefined();
-    expect(repository.findByIdempotency(seatName("builder-a"), "nope")).toBeUndefined();
-  });
 }
 
 function defineUpdateAndListTests(create: CreateRepository): void {
-  test("an updated delivery replaces the stored row", () => {
+  test("keyless duplicates keep their enqueue order in both indexes across an update", () => {
     const repository = create();
-    const row = deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1" });
+    const row = deliveryFor("msg-1", "builder-a", { enqueuedAt: 3000 });
+    const tied = deliveryFor("msg-4", "builder-a", { enqueuedAt: 3000 });
+    const older = deliveryFor("msg-2", "builder-a", {
+      idempotencyKey: "k2",
+      state: "actuated",
+      enqueuedAt: 1000,
+    });
+    const other = deliveryFor("msg-3", "builder-b", { idempotencyKey: "k3", enqueuedAt: 2000 });
+    expect(() => repository.update(row)).toThrow();
     repository.insert(row);
+    repository.insert(older);
+    repository.insert(other);
+    repository.insert(tied);
+    expect(repository.get(row.messageId)).toEqual(row);
+    expect(repository.get(tied.messageId)).toEqual(tied);
+    expect(repository.listByState("queued")).toEqual([other, row, tied]);
+    expect(repository.listForRecipient(row.recipient)).toEqual([older, row, tied]);
     const updated: StoredDelivery = {
       ...row,
       state: "actuated",
       attempts: 2,
       screenHash: 0x9f_2c,
-      actuatedAt: 2000,
-      updatedAt: 2000,
+      actuatedAt: 4000,
+      updatedAt: 4000,
     };
     repository.update(updated);
     expect(repository.get("msg-1")).toEqual(updated);
-  });
-
-  test("updating a missing delivery throws", () => {
-    const repository = create();
-    expect(() => repository.update(deliveryFor("ghost", "builder-a"))).toThrow();
-  });
-
-  test("listByState returns only rows in that state, ordered by enqueuedAt", () => {
-    const repository = create();
-    repository.insert(
-      deliveryFor("msg-1", "builder-a", { idempotencyKey: "k1", state: "queued", enqueuedAt: 3000 }),
-    );
-    repository.insert(
-      deliveryFor("msg-2", "builder-a", { idempotencyKey: "k2", state: "actuated", enqueuedAt: 1000 }),
-    );
-    repository.insert(
-      deliveryFor("msg-3", "builder-b", { idempotencyKey: "k3", state: "queued", enqueuedAt: 2000 }),
-    );
-    expect(repository.listByState("queued").map((row) => row.messageId)).toEqual(["msg-3", "msg-1"]);
-  });
-
-  test("listForRecipient returns only that recipient, ordered by enqueuedAt", () => {
-    const repository = create();
-    repository.insert(
-      deliveryFor("msg-1", "builder-a", { idempotencyKey: "k1", state: "queued", enqueuedAt: 3000 }),
-    );
-    repository.insert(
-      deliveryFor("msg-2", "builder-b", { idempotencyKey: "k2", state: "queued", enqueuedAt: 1000 }),
-    );
-    repository.insert(
-      deliveryFor("msg-3", "builder-a", { idempotencyKey: "k3", state: "queued", enqueuedAt: 2000 }),
-    );
-    expect(repository.listForRecipient(seatName("builder-a")).map((row) => row.messageId)).toEqual([
-      "msg-3",
-      "msg-1",
-    ]);
+    expect(repository.listByState("queued")).toEqual([other, tied]);
+    expect(repository.listByState("actuated")).toEqual([older, updated]);
+    expect(repository.listForRecipient(row.recipient)).toEqual([older, updated, tied]);
   });
 }
 
 function defineHoldTests(create: CreateRepository): void {
-  test("the hold stamp, its reason and the transcript claim survive a round trip and can be cleared again", () => {
+  test("a held delivery clears its hold on actuation and its last check on confirmation", () => {
     const repository = create();
     const row = deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1", state: "actuating" });
     repository.insert(row);
@@ -175,52 +128,41 @@ function defineHoldTests(create: CreateRepository): void {
     };
     repository.update(held);
     expect(repository.get("msg-1")).toEqual(held);
-    expect(repository.listByState("actuating")[0]?.heldAt).toBe(HELD_AT);
-    expect(repository.listByState("actuating")[0]?.holdReason).toBe("modal-probe-failed");
+    expect(repository.listByState("actuating")).toEqual([held]);
 
     repository.update({ ...held, holdReason: "modal-held", updatedAt: 1550 });
     expect(repository.get("msg-1")?.holdReason).toBe("modal-held");
 
     const released: StoredDelivery = {
       ...held,
+      state: "actuated",
       heldAt: undefined,
       holdReason: undefined,
       updatedAt: 1600,
     };
     repository.update(released);
-    expect(repository.get("msg-1")?.heldAt).toBeUndefined();
-    expect(repository.get("msg-1")?.holdReason).toBeUndefined();
+    expect(repository.get("msg-1")).toEqual(released);
+    expect(repository.get("msg-1")?.lastCheck).toBeUndefined();
+
+    const unreadable: StoredDelivery = { ...released, lastCheck: "transcript-unreadable", updatedAt: 1650 };
+    repository.update(unreadable);
+    expect(repository.get("msg-1")).toEqual(unreadable);
+    expect(repository.listByState("actuated")).toEqual([unreadable]);
+
+    const unmatched: StoredDelivery = { ...unreadable, lastCheck: "no-new-match", updatedAt: 1680 };
+    repository.update(unmatched);
+    expect(repository.findByIdempotency(row.recipient, "key-1")).toEqual(unmatched);
 
     const claimed: StoredDelivery = {
-      ...released,
+      ...unmatched,
       state: "confirmed",
       claim: { path: "/t/a.jsonl", ordinal: 2 },
+      lastCheck: undefined,
       updatedAt: 1700,
     };
     repository.update(claimed);
     expect(repository.get("msg-1")).toEqual(claimed);
-  });
-}
-
-function defineLastCheckTests(create: CreateRepository): void {
-  test("the last confirmation check survives a round trip, changes, and is cleared again", () => {
-    const repository = create();
-    const row = deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1", state: "actuated" });
-    repository.insert(row);
-    expect(repository.get("msg-1")?.lastCheck).toBeUndefined();
-
-    const unreadable: StoredDelivery = { ...row, lastCheck: "transcript-unreadable", updatedAt: 1500 };
-    repository.update(unreadable);
-    expect(repository.get("msg-1")).toEqual(unreadable);
-    expect(repository.listByState("actuated")[0]?.lastCheck).toBe("transcript-unreadable");
-
-    const unmatched: StoredDelivery = { ...unreadable, lastCheck: "no-new-match", updatedAt: 1600 };
-    repository.update(unmatched);
-    expect(repository.findByIdempotency(seatName("builder-a"), "key-1")?.lastCheck).toBe("no-new-match");
-
-    repository.update({ ...unmatched, state: "confirmed", lastCheck: undefined, updatedAt: 1700 });
-    expect(repository.get("msg-1")?.lastCheck).toBeUndefined();
-    expect(repository.get("msg-1")?.state).toBe("confirmed");
+    expect(repository.claimedOrdinals("/t/a.jsonl", row.normalizedHash)).toEqual([2]);
   });
 }
 
@@ -285,7 +227,6 @@ export function runDeliveryRepositoryContract(name: string, create: CreateReposi
     defineKeyTests(create);
     defineUpdateAndListTests(create);
     defineHoldTests(create);
-    defineLastCheckTests(create);
     defineClaimTests(create);
     defineNativeTargetTests(create);
     defineManagedTests(create);

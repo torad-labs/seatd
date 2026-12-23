@@ -7,12 +7,7 @@ import { until } from "./_holder-activity-rig.ts";
 import { type RosterDaemon, rosterDaemon, standInDaemon } from "./_roster-rig.ts";
 import { stopRunSlices } from "./_seat-run-slices.ts";
 
-/*
- * `seatd list --json` says, for every seat, the folder its program was launched in, its resource group and what
- * it is doing, in the one `list` call, and a client of this build or an earlier one reads the reply. A real daemon
- * and terminal holder on a private root, real seats that sleep, a second private daemon that keeps its seats'
- * terminals itself, and a daemon played by hand where only the requests a command sends are under test.
- */
+// A real holder, a daemon holding its own seats, and a stand-in that records the list request.
 
 const TEST_MS = 60_000;
 const SETUP_MS = 120_000;
@@ -20,6 +15,8 @@ const ID_LENGTH = 10;
 /** What `false` exits with. */
 const FALSE_EXIT_CODE = 1;
 const FIFTY = 50;
+const NUMBERED_SEAT = /seat-\d+/gu;
+const PLAIN_IDLE = /seat-01 +idle +running/u;
 const FIRST_PID = 50_000;
 const NAME_DIGITS = 2;
 
@@ -128,48 +125,27 @@ async function clientRows(client: SeatdClient): Promise<readonly SeatRow[]> {
   return listed.value.seats;
 }
 
-describe("where each seat works", () => {
-  test("a spawned seat and a declared one name the folder their program was launched in", async () => {
-    expect((await rig().row("spawned")).workDir).toBe(folderOf("spawned"));
-    expect((await rig().row("declared")).workDir).toBe(folderOf("declared"));
-  });
-
-  test("a spawn that names no folder runs in the daemon's own, and its row says so", async () => {
-    expect((await rig().row("nowhere")).workDir).toBe(REPOSITORY);
-  });
-
-  test("a seat whose program exited keeps its folder while the daemon lists it", async () => {
-    expect(await rig().row("exited")).toMatchObject({
+describe("launch metadata in list --json", () => {
+  test("list preserves the launch folder, group and status activity even after exit", async () => {
+    const rows = new Map((await rig().cli.rows()).map((row) => [row.seat, row]));
+    expect(rows.get("spawned")).toMatchObject({ workDir: folderOf("spawned") });
+    expect(rows.get("declared")).toMatchObject({ workDir: folderOf("declared") });
+    expect(rows.get("nowhere")).toMatchObject({ workDir: REPOSITORY });
+    expect(rows.get("grouped")).toMatchObject({ workDir: folderOf("grouped"), group: GROUP });
+    expect(rows.get("declared-grouped")).toMatchObject({
+      workDir: folderOf("declared-grouped"),
+      group: GROUP,
+    });
+    expect(await rig().statusActivity("exited")).toBe("dead");
+    expect(rows.get("exited")).toMatchObject({
       exited: true,
+      activity: "dead",
       exitCode: FALSE_EXIT_CODE,
       workDir: folderOf("exited"),
     });
-  });
-});
-
-describe("each seat's resource group", () => {
-  test("a seat in a group names it, from its spawn and from its declaration", async () => {
-    expect((await rig().row("grouped")).group).toBe(GROUP);
-    expect((await rig().row("declared-grouped")).group).toBe(GROUP);
-  });
-
-  test("the daemon sends no group for a seat in none", async () => {
-    const spawned = (await rig().rawRows()).find((row) => row.seat === "spawned");
-    expect(spawned).toBeDefined();
-    expect(Object.keys(spawned ?? {})).not.toContain("group");
-  });
-});
-
-describe("what each seat is doing", () => {
-  test("a running seat's activity is the state status reports for it", async () => {
     const readings = await rig().activityReadings("spawned");
     expect(readings.at(-1) ?? "never read").toEndWith("matches");
-    expect((await rig().row("spawned")).activity).toBeOneOf(ACTIVITIES);
-  });
-
-  test("an exited seat is dead in its row, as status says", async () => {
-    expect(await rig().statusActivity("exited")).toBe("dead");
-    expect((await rig().row("exited")).activity).toBe("dead");
+    expect(rows.get("spawned")?.activity).toBeOneOf(ACTIVITIES);
   });
 });
 
@@ -211,18 +187,24 @@ describe("a daemon that keeps its seats' terminals itself", () => {
 });
 
 describe("a reply grows at its end", () => {
-  test("every row the daemon sends keeps the legacy's fields first, as it always sent them, and the new ones after", async () => {
-    for (const row of await rig().rawRows()) {
+  test("the client reads the appended fields without displacing the legacy prefix", async () => {
+    const rows = await rig().rawRows();
+    const spawned = rows.find((row) => row.seat === "spawned");
+    expect(spawned).toBeDefined();
+    expect(Object.keys(spawned ?? {})).not.toContain("group");
+    const seats = await clientRows(rig().rig.host);
+    for (const row of rows) {
       const keys = Object.keys(row);
       const legacy = keys.filter((key) => LEGACY_FIELDS.includes(key));
       expect(keys.slice(0, legacy.length)).toEqual(legacy);
       expect(keys.slice(legacy.length).every((key) => ADDED_FIELDS.includes(key))).toBe(true);
       expect(keys).toContain("activity");
+      expect(seats.find((seat) => seat.seat === row.seat)).toMatchObject({
+        workDir: row.workDir,
+        group: row.group,
+        id: row.id,
+      });
     }
-  });
-
-  test("the client reads each seat's folder, group and activity", async () => {
-    const seats = await clientRows(rig().rig.host);
     const grouped = seats.find((row) => row.seat === "grouped");
     expect(grouped).toMatchObject({ workDir: folderOf("grouped"), group: GROUP });
     expect(grouped?.id).toMatch(SEAT_ID_PATTERN);
@@ -233,18 +215,25 @@ describe("a reply grows at its end", () => {
   });
 });
 
-describe("a new daemon that takes running seats over", () => {
-  test("keeps each seat's folder and group", async () => {
-    const before = await rig().row("grouped");
-    await rig().rig.restart();
-    const after = await until(
-      async () => [await rig().row("grouped")].find((row) => row.pid === before.pid && row.exited === false),
-      "the new daemon to take the grouped seat over",
-    );
-    expect(after).toMatchObject({ workDir: folderOf("grouped"), group: GROUP });
-    expect((await rig().row("declared")).workDir).toBe(folderOf("declared"));
-    expect((await rig().row("nowhere")).workDir).toBe(REPOSITORY);
+test("a new daemon taking over running seats keeps each seat's folder and group", async () => {
+  const before = await rig().row("grouped");
+  await rig().rig.restart();
+  const after = await until(async () => {
+    const rows = await rig().cli.rows();
+    if (
+      rows.some((row) => row.seat === "grouped" && row.pid === before.pid && row.exited === false) &&
+      rows.some((row) => row.seat === "declared") &&
+      rows.some((row) => row.seat === "nowhere")
+    ) {
+      return rows;
+    }
+  }, "the new daemon to take the grouped seat over");
+  expect(after.find((row) => row.seat === "grouped")).toMatchObject({
+    workDir: folderOf("grouped"),
+    group: GROUP,
   });
+  expect(after.find((row) => row.seat === "declared")?.workDir).toBe(folderOf("declared"));
+  expect(after.find((row) => row.seat === "nowhere")?.workDir).toBe(REPOSITORY);
 });
 
 describe("one list call answers for every seat", () => {
@@ -261,22 +250,33 @@ describe("one list call answers for every seat", () => {
     try {
       const json = await standIn.run(["list", "--json"]);
       expect(json.code).toBe(0);
-      expect(JSON.parse(json.out.trim()).result.seats).toHaveLength(FIFTY);
+      expect(JSON.parse(json.out.trim()).result.seats).toEqual(fiftySeats);
       const text = await standIn.run(["list"]);
       expect(text.code).toBe(0);
-      expect(text.out).toContain("seat-49");
+      expect(text.err).toBe("");
+      expect([...(text.out.match(NUMBERED_SEAT) ?? [])].sort()).toEqual(fiftySeats.map(({ seat }) => seat));
+      expect(text.out).toMatch(PLAIN_IDLE);
       expect(standIn.verbs()).toEqual([{ verb: "list" }, { verb: "list" }]);
     } finally {
       await standIn.close();
     }
   });
 
-  test("the client reads an activity it does not know as unknown, and every other field as sent", async () => {
+  test("a future activity reads as unknown to the client, but --json preserves the entire new reply", async () => {
     const rows: JsonObject[] = [
-      { seat: "pondering", pid: 4101, exited: false, workDir: "/srv/a", activity: "pondering" },
+      {
+        seat: "pondering",
+        pid: 4101,
+        exited: false,
+        workDir: "/srv/a",
+        activity: "pondering",
+        later: { kept: [1, 2] },
+      },
       { seat: "busy", pid: 4102, exited: false, workDir: "/srv/b", group: "pool", activity: "working" },
+      { seat: "gone", pid: 4103, exited: true, exitCode: 2, activity: "dead" },
     ];
-    const standIn = await standInDaemon({ capabilities: [], listResult: { seats: rows } });
+    const reply = { seats: rows, laterTop: "kept" };
+    const standIn = await standInDaemon({ capabilities: [], listResult: reply });
     const client = await standIn.client();
     try {
       expect(await clientRows(client)).toEqual([
@@ -287,7 +287,11 @@ describe("one list call answers for every seat", () => {
           activity: "unknown",
         }),
         expect.objectContaining({ seat: "busy", workDir: "/srv/b", group: "pool", activity: "working" }),
+        expect.objectContaining({ seat: "gone", exitCode: 2, activity: "dead" }),
       ]);
+      const run = await standIn.run(["list", "--json"]);
+      expect(run.code).toBe(0);
+      expect(run.out).toBe(`${JSON.stringify({ ok: true, command: "list", result: reply })}\n`);
     } finally {
       client.close();
       await standIn.close();

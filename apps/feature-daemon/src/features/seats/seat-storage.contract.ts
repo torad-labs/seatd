@@ -71,20 +71,8 @@ function thrownBy(stores: SeatStores, run: () => void): unknown {
   return undefined;
 }
 
-function commitAndRollbackTests(create: () => SeatStores): void {
-  test("a run's writes commit with it, and its answer reaches the caller", () => {
-    const stores = create();
-    const episode = stores.episodes.open(episodeLabeled("tb-1"));
-    const answer = stores.storage.transaction(() => {
-      endEpisode(stores, episode);
-      return "stamped";
-    });
-    expect(answer).toBe("stamped");
-    expect(stores.episodes.get(episode)?.terminal).toEqual(KILLED);
-    expect(journalKinds(stores)).toEqual(["episode_terminated"]);
-  });
-
-  test("a run that throws undoes every write it made, and the throw reaches the caller", () => {
+function transactionTests(create: () => SeatStores): void {
+  test("a failed stamp rolls back both stores; retry commits one journal entry and returns its answer", () => {
     const stores = create();
     const episode = stores.episodes.open(episodeLabeled("tb-1"));
     const failure = new Error("the disk is full");
@@ -98,18 +86,13 @@ function commitAndRollbackTests(create: () => SeatStores): void {
     expect(stores.episodes.listOpen().map((open) => open.id)).toEqual([episode]);
     expect(stores.episodes.hasLabel("tb-2")).toBe(false);
     expect(journalKinds(stores)).toEqual([]);
-  });
-}
+    expect(stores.episodes.hasLabel("tb-1")).toBe(true);
 
-function recoveryAndNestingTests(create: () => SeatStores): void {
-  test("an episode a failed run left open can be stamped by the next run", () => {
-    const stores = create();
-    const episode = stores.episodes.open(episodeLabeled("tb-1"));
-    thrownBy(stores, () => {
+    const answer = stores.storage.transaction(() => {
       endEpisode(stores, episode);
-      throw new Error("the disk is full");
+      return "stamped";
     });
-    stores.storage.transaction(() => endEpisode(stores, episode));
+    expect(answer).toBe("stamped");
     expect(stores.episodes.get(episode)?.terminal).toEqual(KILLED);
     expect(stores.episodes.hasLabel("tb-1")).toBe(false);
     expect(journalKinds(stores)).toEqual(["episode_terminated"]);
@@ -169,8 +152,7 @@ export interface SeatStores {
  */
 export function runSeatStorageContract(name: string, create: () => SeatStores): void {
   describe(`${name} satisfies the seat storage contract`, () => {
-    commitAndRollbackTests(create);
-    recoveryAndNestingTests(create);
+    transactionTests(create);
     openTransactionTests(create);
   });
 }

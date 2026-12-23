@@ -40,16 +40,14 @@ async function run(command: readonly string[]): Promise<void> {
   await Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
 }
 
-/** A folder laid out as /proc with its own `self`, written by `write`, handed to `body`, and removed after. */
-async function withProc<Answer>(
-  write: (root: string) => Promise<unknown>,
-  body: (root: string) => Answer,
-): Promise<Answer> {
+/** A private /proc and one reader, even when a thread's files change between reads. */
+async function withProc(
+  body: (root: string, facts: ReturnType<typeof createLinuxProcessFacts>) => Promise<void>,
+): Promise<void> {
   const root = `/tmp/seatd-proc-reads-${crypto.randomUUID()}`;
   try {
     await writeOwnSelf(root, SELF_STAT);
-    await write(root);
-    return body(root);
+    await body(root, createLinuxProcessFacts({ procRoot: root }));
   } finally {
     await run(["rm", "-rf", "--", root]);
   }
@@ -94,39 +92,25 @@ function threadStat(thread: number): string {
 }
 
 function childrenTests(): void {
-  test("children are every thread's own, together and sorted; a thread's list that cannot be read is unreadable", async () => {
-    const write = (root: string): Promise<unknown> =>
-      Promise.all([
-        Bun.write(`${root}/${PID}/task/${PID}/stat`, threadStat(PID)),
-        Bun.write(`${root}/${PID}/task/${PID}/children`, `${THIRD_CHILD} ${FIRST_CHILD}\n`),
-        Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/stat`, threadStat(OTHER_THREAD)),
-        Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/children`, `${SECOND_CHILD}\n`),
-      ]);
-    expect(
-      await withProc(write, (root) => createLinuxProcessFacts({ procRoot: root }).children(PID)),
-    ).toEqual({
-      kind: "known",
-      value: [FIRST_CHILD, SECOND_CHILD, THIRD_CHILD],
+  test("every thread contributes sorted children; losing a single thread's list invalidates the read", async () => {
+    await withProc(async (root, facts) => {
+      const task = `${root}/${PID}/task`;
+      const other = `${task}/${OTHER_THREAD}/children`;
+      await Bun.write(`${task}/${PID}/children`, `${THIRD_CHILD} ${FIRST_CHILD}\n`);
+      await Bun.write(`${task}/${PID}/stat`, threadStat(PID));
+      await Bun.write(`${task}/${OTHER_THREAD}/stat`, threadStat(OTHER_THREAD));
+      await Bun.write(other, `${SECOND_CHILD}\n`);
+      expect(facts.children(PID)).toEqual({ kind: "known", value: [FIRST_CHILD, SECOND_CHILD, THIRD_CHILD] });
+      await Bun.file(other).delete();
+      expect(facts.children(PID).kind).toBe("unreadable");
+      expect(facts.children(NOBODY).kind).toBe("absent");
     });
-    const torn = (root: string): Promise<unknown> =>
-      Promise.all([
-        Bun.write(`${root}/${PID}/task/${PID}/stat`, threadStat(PID)),
-        Bun.write(`${root}/${PID}/task/${PID}/children`, `${FIRST_CHILD}\n`),
-        Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/stat`, threadStat(OTHER_THREAD)),
-      ]);
-    const read = await withProc(torn, (root) => createLinuxProcessFacts({ procRoot: root }).children(PID));
-    expect(read.kind).toBe("unreadable");
-    const gone = await withProc(
-      () => Promise.resolve(),
-      (root) => createLinuxProcessFacts({ procRoot: root }).children(NOBODY),
-    );
-    expect(gone.kind).toBe("absent");
   });
 }
 
 function openFilesTests(): void {
   test("open files are every thread's table together, each regular file once, writable as fdinfo says", async () => {
-    const write = async (root: string): Promise<unknown> => {
+    await withProc(async (root, facts) => {
       await Bun.write(`${root}/files/log`, "");
       await Bun.write(`${root}/files/notes`, "");
       const tables = [
@@ -140,25 +124,19 @@ function openFilesTests(): void {
         await run(["mkdir", "-p", `${table}/fd`]);
         await run(["ln", "-s", entry.target, `${table}/fd/${entry.descriptor}`]);
       }
-      return undefined;
-    };
-    const read = await withProc(write, (root) =>
-      createLinuxProcessFacts({ procRoot: root }).openFiles(PID, ROOMY),
-    );
-    if (read.kind !== "known") {
-      throw new Error(`expected known open files, read ${read.kind}`);
-    }
-    expect(read.value.descriptors).toBe(TABLE_ENTRIES);
-    expect(
-      read.value.files.map((file) => [file.descriptor, file.isWritable, file.path.split("/").at(-1)]),
-    ).toEqual([
-      [LOG, true, "log"],
-      [NOTES, false, "notes"],
-    ]);
-    const tight = await withProc(write, (root) =>
-      createLinuxProcessFacts({ procRoot: root }).openFiles(PID, TOO_FEW),
-    );
-    expect(tight.kind).toBe("unreadable");
+      expect(facts.openFiles(PID, TOO_FEW).kind).toBe("unreadable");
+      const read = facts.openFiles(PID, ROOMY);
+      if (read.kind !== "known") {
+        throw new Error(`expected known open files, read ${read.kind}`);
+      }
+      expect(read.value.descriptors).toBe(TABLE_ENTRIES);
+      expect(
+        read.value.files.map((file) => [file.descriptor, file.isWritable, file.path.split("/").at(-1)]),
+      ).toEqual([
+        [LOG, true, "log"],
+        [NOTES, false, "notes"],
+      ]);
+    });
   });
 }
 
@@ -171,10 +149,10 @@ function unreadableDescriptorTests(): void {
       await run(["ln", "-s", `${root}/files/log`, `${table}/fd/${LOG}`]);
       return undefined;
     };
-    const read = await withProc(write, (root) =>
-      createLinuxProcessFacts({ procRoot: root }).openFiles(PID, ROOMY),
-    );
-    expect(read.kind).toBe("unreadable");
+    await withProc(async (root, facts) => {
+      await write(root);
+      expect(facts.openFiles(PID, ROOMY).kind).toBe("unreadable");
+    });
   });
 }
 
@@ -187,35 +165,29 @@ function openPathsTests(): void {
       await run(["ln", "-s", "socket:[4242]", `${root}/${PID}/fd/${NOTES}`]);
       return undefined;
     };
-    expect(await withProc(write, (root) => openPathsOf(root, { pid: PID, limit: ROOMY }))).toEqual([
-      "/nowhere/hung-mount/seatd.db",
-    ]);
-    expect(await withProc(write, (root) => openPathsOf(root, { pid: PID, limit: 1 }))).toBeUndefined();
+    await withProc(async (root) => {
+      await write(root);
+      expect(openPathsOf(root, { pid: PID, limit: ROOMY })).toEqual(["/nowhere/hung-mount/seatd.db"]);
+      expect(openPathsOf(root, { pid: PID, limit: 1 })).toBeUndefined();
+    });
   });
 }
 
 function environmentTests(): void {
   test("an environment past its bound is unreadable, and a name written twice answers its first value", async () => {
-    const long = (root: string): Promise<number> =>
-      Bun.write(`${root}/${PID}/environ`, `NAME=${"x".repeat(LONG_ENVIRONMENT_BYTES)}\0`);
-    const read = await withProc(long, (root) =>
-      createLinuxProcessFacts({ procRoot: root }).environment(PID, ["NAME"]),
-    );
-    expect(read.kind).toBe("unreadable");
-    const twice = (root: string): Promise<number> =>
-      Bun.write(
-        `${root}/${PID}/environ`,
-        ["NAME=first", "OTHER=x", "NAME=second", "=nameless", ""].join("\0"),
-      );
-    const values = await withProc(twice, (root) =>
-      createLinuxProcessFacts({ procRoot: root }).environment(PID, ["NAME", "MISSING"]),
-    );
-    expect(values).toEqual({
-      kind: "known",
-      value: new Map([
-        ["NAME", "first"],
-        ["MISSING", undefined],
-      ]),
+    await withProc(async (root, facts) => {
+      const path = `${root}/${PID}/environ`;
+      await Bun.write(path, `NAME=${"x".repeat(LONG_ENVIRONMENT_BYTES)}\0`);
+      expect(facts.environment(PID, ["NAME"]).kind).toBe("unreadable");
+      await Bun.write(path, ["NAME=first", "OTHER=x", "NAME=second", "=nameless", ""].join("\0"));
+      const values = facts.environment(PID, ["NAME", "MISSING"]);
+      expect(values).toEqual({
+        kind: "known",
+        value: new Map([
+          ["NAME", "first"],
+          ["MISSING", undefined],
+        ]),
+      });
     });
   });
 }

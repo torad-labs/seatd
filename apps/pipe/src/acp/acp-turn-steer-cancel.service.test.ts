@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import records from "../../../../fixtures/acp-steer-records/records.json" with { type: "json" };
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -22,7 +23,6 @@ import {
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 // The bridge keeps human mid-turn messages queued so Cancel and Send now always withdraw and interrupt cleanly.
@@ -85,41 +85,51 @@ async function cancelThenBarrier(world: SteerWorld): Promise<void> {
   await waitUntil(() => findControlReply(world.harness.emitted, barrier) !== undefined);
 }
 
-for (const hasOpenTool of [true, false]) {
-  let during = "thinking with no open tool";
-  if (hasOpenTool) {
-    during = "an open foreground tool";
-  }
-  test(`an inbox message arriving during ${during} steers immediately into agy and records absorbed_mid_turn on read`, async () => {
-    const firstPrompt = Promise.withResolvers<AcpAnswer>();
-    const secondPrompt = Promise.withResolvers<AcpAnswer>();
-    const agy = createSteerableAgy(firstPrompt, () => {
-      firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+test("two identical inbox messages read across a foreground tool boundary are each absorbed once", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const thirdPrompt = Promise.withResolvers<AcpAnswer>();
+  const third = 3;
+  const nextUuid = "5eed0000-0000-4000-8000-000000000002";
+  const end: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+  const agy = createSteerableAgy(firstPrompt, (index) => {
+    if (index === 2) {
+      firstPrompt.resolve(end);
       return secondPrompt.promise;
-    });
-    const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
-    if (hasOpenTool) {
-      await openTool(world);
     }
-    world.stdin.push(inboxLine());
-    await waitUntil(() => promptCalls(agy).length === 2);
-    agyReads(world, 2);
-    if (hasOpenTool) {
-      agy.emit(
-        updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed" }),
-      );
-    }
-    secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
-    world.stdin.end();
-    await world.running;
-
-    expect(promptCalls(agy)).toHaveLength(2);
-    expect(JSON.stringify(promptCalls(agy)[1]?.prompt)).toContain(records.words);
-    expect(queueRecords(world)).toEqual(records.steeredDuringTool);
-    expect(userLines(world, records.uuid)).toBe(1);
+    secondPrompt.resolve(end);
+    return thirdPrompt.promise;
   });
-}
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  await openTool(world);
+  world.stdin.push(inboxLine());
+  await waitUntil(() => promptCalls(agy).length === 2);
+  agyReads(world, 2);
+  agy.emit(updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed" }));
+  await waitUntil(() => userLines(world) === 1);
+  expect(queueRecords(world)).toEqual(records.steeredDuringTool);
+
+  world.stdin.push(inboxLine({ uuid: nextUuid }));
+  await waitUntil(() => promptCalls(agy).length === third);
+  agyReads(world, third);
+  await waitUntil(() => userLines(world, nextUuid) === 1);
+  thirdPrompt.resolve(end);
+  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
+  world.stdin.end();
+  await world.running;
+
+  expect(
+    promptCalls(agy)
+      .slice(1)
+      .map((call) => JSON.stringify(call.prompt)),
+  ).toEqual([expect.stringContaining(records.words), expect.stringContaining(records.words)]);
+  expect(queueRecords(world)).toEqual([
+    ...records.steeredDuringTool,
+    ...records.steeredDuringTool.map((record) => ({ ...record, commandUuid: nextUuid })),
+  ]);
+  expect(userLines(world)).toBe(1);
+  expect(userLines(world, nextUuid)).toBe(1);
+});
 
 test("an inbox message held behind an open permission withdraws immediately on cancel and Send now forces it through once", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
@@ -228,7 +238,7 @@ test("priority now queued while initialize is still opening jumps ahead of earli
   });
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
   const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
+  const running = runAgyDesktop(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => agy.calls.some((call) => call.method === "session/new"));
   stdin.push({

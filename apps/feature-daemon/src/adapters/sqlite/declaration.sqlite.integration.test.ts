@@ -61,13 +61,6 @@ function failureOf(read: DeclarationRead | undefined): CorruptDeclaration {
   return read.error;
 }
 
-function seatOf(read: DeclarationRead): SeatName {
-  if (read.ok) {
-    return read.value.seat;
-  }
-  return read.error.seat;
-}
-
 function extraArgsCell(database: Database, seat: string): string | undefined {
   const row = database
     .query<{ extraArgs: string }, [string]>(
@@ -77,13 +70,7 @@ function extraArgsCell(database: Database, seat: string): string | undefined {
   return row?.extraArgs;
 }
 
-const DAMAGED_CELLS: readonly { readonly name: string; readonly cell: string; readonly reason: string }[] = [
-  { name: "text that is not JSON", cell: "{not json", reason: "extra_args is not valid JSON" },
-  { name: "a JSON object", cell: '{"a":"b"}', reason: "extra_args is not an array of strings" },
-  { name: "an array holding a number", cell: '["--ok", 7]', reason: "extra_args is not an array of strings" },
-];
-
-describe("the SQLite declaration repository with a damaged extra_args cell", () => {
+describe("the SQLite declaration repository preserves damaged rows", () => {
   test("a malformed environment is a failed read without exposing its values", () => {
     const database = openDeclarationsDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
@@ -100,40 +87,29 @@ describe("the SQLite declaration repository with a damaged extra_args cell", () 
     });
   });
 
-  for (const damaged of DAMAGED_CELLS) {
-    test(`a cell of ${damaged.name} reads as a failed read for its seat and is left as stored`, () => {
-      const database = openDeclarationsDatabase();
-      const repository = createDeclarationRepositorySqlite({ database });
-      insertRow(database, "builder-a", damaged.cell);
-
-      const read = repository.get(seatNamed("builder-a"));
-      const listed = repository.list();
-
-      expect(read?.ok).toBe(false);
-      const failure = failureOf(read);
-      expect(failure.seat).toBe(seatNamed("builder-a"));
-      expect(failure.reason).toBe(damaged.reason);
-      expect(listed).toHaveLength(1);
-      expect(listed[0]?.ok).toBe(false);
-      expect(extraArgsCell(database, "builder-a")).toBe(damaged.cell);
-    });
-  }
-});
-
-describe("the SQLite declaration repository preserves damaged rows", () => {
-  test("a damaged row does not hide the healthy rows around it", () => {
+  test("a mixed scan reports each bad argument cell like a direct lookup and leaves its neighbors intact", () => {
     const database = openDeclarationsDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
     insertRow(database, "builder-a", '["--a"]');
-    insertRow(database, "builder-b", "{not json");
+    insertRow(database, "broken-json", "{not json");
+    insertRow(database, "object", '{"a":"b"}');
+    insertRow(database, "mixed-array", '["--ok", 7]');
     insertRow(database, "builder-c", '["--c"]');
 
-    expect(repository.list().map(seatOf)).toEqual([
-      seatNamed("builder-a"),
-      seatNamed("builder-b"),
-      seatNamed("builder-c"),
+    const invalidShape = "extra_args is not an array of strings";
+    const listed = repository.list();
+    expect(listed).toMatchObject([
+      { ok: true, value: { seat: "builder-a", extraArgs: ["--a"] } },
+      { ok: false, error: { seat: "broken-json", reason: "extra_args is not valid JSON" } },
+      { ok: false, error: { seat: "object", reason: invalidShape } },
+      { ok: false, error: { seat: "mixed-array", reason: invalidShape } },
+      { ok: true, value: { seat: "builder-c", extraArgs: ["--c"] } },
     ]);
-    expect(repository.list().map((read) => read.ok)).toEqual([true, false, true]);
+    const names = ["builder-a", "broken-json", "object", "mixed-array", "builder-c"];
+    expect(names.map((name) => repository.get(seatNamed(name)))).toEqual([...listed]);
+    expect(extraArgsCell(database, "broken-json")).toBe("{not json");
+    expect(extraArgsCell(database, "object")).toBe('{"a":"b"}');
+    expect(extraArgsCell(database, "mixed-array")).toBe('["--ok", 7]');
   });
 
   test("a damaged row is marked with its folder and last change, as the healthy rows around it are", () => {
@@ -147,8 +123,10 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
       { seat: seatNamed("builder-b"), workDir: "/work", updatedAt: 1 },
     ]);
   });
+});
 
-  test("a create-only insert treats a damaged row as occupied without replacing it", () => {
+describe("create-only declarations", () => {
+  test("a damaged row remains occupied until explicitly removed", () => {
     const database = openDeclarationsDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
     insertRow(database, "builder-a", "{not json");
@@ -169,12 +147,6 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
     expect(inserted).toBe(false);
     expect(extraArgsCell(database, "builder-a")).toBe("{not json");
     expect(failureOf(repository.get(seatNamed("builder-a"))).reason).toBe("extra_args is not valid JSON");
-  });
-
-  test("removing a damaged row deletes it", () => {
-    const database = openDeclarationsDatabase();
-    const repository = createDeclarationRepositorySqlite({ database });
-    insertRow(database, "builder-a", "{not json");
     expect(repository.remove(seatNamed("builder-a"))).toBe(true);
     expect(repository.get(seatNamed("builder-a"))).toBeUndefined();
   });

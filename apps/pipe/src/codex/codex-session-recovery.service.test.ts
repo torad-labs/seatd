@@ -117,59 +117,21 @@ function createRecoveryDeps(
   return deps;
 }
 
-test("recovers after codex app-server exits unexpectedly by respawning with MCP servers and calling thread/resume", async () => {
-  const firstCodex = createResumableFakeCodex("turn-1");
-  const secondCodex = createResumableFakeCodex("turn-2");
-  const starts: (readonly AcpMcpServer[])[] = [];
-  const emitted: JsonRecord[] = [];
-  const deps = createRecoveryDeps((start) => {
-    starts.push(start.mcpServers);
-    if (starts.length === 1) {
-      return firstCodex;
-    }
-    return secondCodex;
-  }, emitted);
-  const stdin = createLineStream();
-  const running = runCodexSession(deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_session"] }));
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "First turn" } });
-  await waitUntil(() => emitted.filter((line) => line.type === "result").length === 1);
-
-  firstCodex.closeIncoming();
-  await Promise.resolve();
-  await Promise.resolve();
-
-  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Second turn" } });
-  await waitUntil(() => emitted.filter((line) => line.type === "result").length === 2);
-  stdin.end();
-  await running;
-
-  expect(starts).toHaveLength(2);
-  expect(starts[1]?.map((server) => server.name)).toEqual(["ccd_session"]);
-  expect(secondCodex.calls.some((call) => call.method === "thread/start")).toBe(false);
-  expect(secondCodex.calls.find((call) => call.method === "thread/resume")?.params.threadId).toBe(
-    "thread-codex-1",
-  );
-  expect(secondCodex.calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
-  expect(emitted.filter((line) => line.type === "system" && line.subtype === "init")).toHaveLength(1);
-});
-
-test("Desktop MCP servers survive a failed initial open and are passed on retry", async () => {
+test("Desktop and external servers survive failed initialization, a successful retry and a thread resume after exit", async () => {
   const broken = createFakeCodex((method) => {
     if (method === "initialize") {
       return { kind: "refused", code: ERROR_CODE_BUSY, message: "booting" };
     }
     return { kind: "result", result: {} };
   });
-  const healthy = createResumableFakeCodex("turn-retry");
+  const firstCodex = createResumableFakeCodex("turn-1");
+  const secondCodex = createResumableFakeCodex("turn-2");
+  const children = [broken, firstCodex, secondCodex];
   const starts: (readonly AcpMcpServer[])[] = [];
   const emitted: JsonRecord[] = [];
   const deps = createRecoveryDeps((start) => {
     starts.push(start.mcpServers);
-    if (starts.length === 1) {
-      return broken;
-    }
-    return healthy;
+    return children.shift();
   }, emitted);
   const stdin = createLineStream();
   const running = runCodexSession(deps, stdin.iterable);
@@ -183,12 +145,30 @@ test("Desktop MCP servers survive a failed initial open and are passed on retry"
   await waitUntil(() => findControlReply(emitted, "init-1") !== undefined);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Retry turn" } });
   await waitUntil(() => emitted.filter((line) => line.type === "result").length === 1);
+  firstCodex.closeIncoming();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Second turn" } });
+  await waitUntil(() => emitted.filter((line) => line.type === "result").length === 2);
   stdin.end();
   await running;
 
-  expect(starts).toHaveLength(2);
-  expect(starts[1]?.map((server) => server.name).sort()).toEqual(["ccd_session", "ext"]);
-  expect(emitted.find((line) => line.type === "result")?.is_error).toBe(false);
+  expect(starts.map((servers) => servers.map((server) => server.name).sort())).toEqual([
+    ["ccd_session", "ext"],
+    ["ccd_session", "ext"],
+    ["ccd_session", "ext"],
+  ]);
+  expect(emitted.filter((line) => line.type === "result").map((line) => line.is_error)).toEqual([
+    false,
+    false,
+  ]);
+  expect(secondCodex.calls.some((call) => call.method === "thread/start")).toBe(false);
+  expect(secondCodex.calls.find((call) => call.method === "thread/resume")?.params.threadId).toBe(
+    "thread-codex-1",
+  );
+  expect(secondCodex.calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+  expect(emitted.filter((line) => line.type === "system" && line.subtype === "init")).toHaveLength(1);
 });
 
 test("currentModel set via set_model survives a crash and respawn without reverting to launch default", async () => {

@@ -43,15 +43,7 @@ describe("doctor", () => {
     ]);
   });
 
-  test("all green says so, in ASCII where the look asks", () => {
-    const passing: DoctorCheck[] = [{ name: "socket", status: "ok", detail: "/r/seatd.sock" }];
-    expect(doctorBlock(passing, ASCII).map(plainText)).toEqual([
-      "+ socket  /r/seatd.sock",
-      "+ all 1 checks passed",
-    ]);
-  });
-
-  test("a warning passes, says what to do under it, and the verdict counts it", () => {
+  test("a warning keeps a passing verdict but adds an action and warning count", () => {
     const warned: DoctorCheck[] = [
       { name: "socket", status: "ok", detail: "/r/seatd.sock" },
       {
@@ -61,6 +53,10 @@ describe("doctor", () => {
         remediation: "start seatd-holder",
       },
     ];
+    expect(doctorBlock(warned.slice(0, 1), ASCII).map(plainText)).toEqual([
+      "+ socket  /r/seatd.sock",
+      "+ all 1 checks passed",
+    ]);
     expect(doctorBlock(warned, WIDE).map(plainText)).toEqual([
       "✓ socket  /r/seatd.sock",
       "! holder  no holder at /r/holder.sock",

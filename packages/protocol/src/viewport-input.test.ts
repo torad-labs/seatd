@@ -15,86 +15,61 @@ const REPORTS = [
   {
     name: "SGR",
     mouseEncoding: "sgr",
-    first: encoder.encode("\u001b[<0;2;"),
-    rest: encoder.encode("3M"),
     full: encoder.encode("\u001b[<0;2;3M"),
     cropped: encoder.encode("\u001b[<0;52;33M"),
   },
   {
     name: "legacy",
     mouseEncoding: "legacy",
-    first: binaryBytes('\u001b[M "'),
-    rest: binaryBytes("#"),
     full: binaryBytes('\u001b[M "#'),
     cropped: binaryBytes("\u001b[M TA"),
   },
   {
     name: "UTF-8",
     mouseEncoding: "utf8",
-    first: encoder.encode('\u001b[M è"').subarray(0, SPLIT_COORDINATE_BYTE),
-    rest: encoder.encode('\u001b[M è"').subarray(SPLIT_COORDINATE_BYTE),
     full: encoder.encode('\u001b[M è"'),
     cropped: encoder.encode("\u001b[M Ě@"),
   },
 ] as const;
 
-for (const report of REPORTS) {
-  test(`local invalidation suppresses a split ${report.name} report through restoration and preserves keys`, () => {
-    const mapper = new ViewportMouseMapper();
-    mapper.update({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
-    mapper.invalidateGeometry();
-    expect(mapper.accept(report.first)).toHaveLength(0);
-    mapper.completePaint({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
-    mapper.restoreGeometry();
-    expect(mapper.accept(report.rest)).toHaveLength(0);
-    expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
-    expect(mapper.accept(report.full)).toEqual(report.cropped);
-  });
-
-  test(`${report.name} rejects coordinates outside the painted rectangle before adding the crop origin`, () => {
-    const mapper = new ViewportMouseMapper();
-    const viewport = { col: 50, row: 30, mouseEncoding: report.mouseEncoding };
-    mapper.update(viewport, { cols: 1, rows: 1 });
-    expect(mapper.accept(report.full)).toHaveLength(0);
-    mapper.update(viewport, { cols: 500, rows: 1 });
-    expect(mapper.accept(report.full)).toHaveLength(0);
-    mapper.update(viewport, { cols: 1, rows: 200 });
-    expect(mapper.accept(report.full)).toHaveLength(0);
-    expect(mapper.accept(report.first)).toHaveLength(0);
-    mapper.update(viewport, { cols: 500, rows: 200 });
-    expect(mapper.accept(report.rest)).toHaveLength(0);
-    expect(mapper.accept(report.full)).toEqual(report.cropped);
-    expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
-  });
-
-  test(`a split ${report.name} mouse report begun during paint stays suppressed after completion`, () => {
-    const mapper = new ViewportMouseMapper();
-    mapper.update({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
-    mapper.beginPaint();
-    expect(mapper.accept(report.first)).toHaveLength(0);
-    mapper.completePaint({ col: 0, row: 0, mouseEncoding: report.mouseEncoding });
-    expect(mapper.accept(report.rest)).toHaveLength(0);
-    expect(mapper.accept(report.full)).toEqual(report.full);
-    expect(decoder.decode(mapper.accept(encoder.encode("x")))).toBe("x");
-  });
-
-  for (const shouldCompletePaint of [false, true]) {
-    test(`a ${report.name} mouse report begun before paint keeps its target with paint complete=${shouldCompletePaint}`, () => {
-      const mapper = new ViewportMouseMapper();
-      mapper.update({ col: 50, row: 30, mouseEncoding: report.mouseEncoding });
-      expect(mapper.accept(report.first)).toHaveLength(0);
+test("encoding changes between paints never reinterpret an earlier report at any split", () => {
+  const mapper = new ViewportMouseMapper();
+  for (const report of REPORTS) {
+    const original = { col: 50, row: 30, mouseEncoding: report.mouseEncoding };
+    const next = { ...original, col: 0, row: 0 };
+    for (let cut = 1; cut < report.full.length; cut += 1) {
+      const first = report.full.subarray(0, cut);
+      const rest = report.full.subarray(cut);
+      mapper.update(original, { cols: 500, rows: 1 });
+      expect(mapper.accept(report.full)).toHaveLength(0);
+      mapper.update(original, { cols: 1, rows: 200 });
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.update(original, { cols: 500, rows: 200 });
+      expect(mapper.accept(rest), `clipped column, cut ${cut}`).toHaveLength(0);
+      expect(mapper.accept(report.full)).toEqual(report.cropped);
+      mapper.update(original);
+      expect(mapper.accept(first)).toHaveLength(0);
       mapper.beginPaint();
-      if (shouldCompletePaint) {
-        mapper.completePaint({ col: 0, row: 0, mouseEncoding: report.mouseEncoding });
-      }
-      expect(mapper.accept(report.rest)).toEqual(report.cropped);
-      if (!shouldCompletePaint) {
-        mapper.completePaint({ col: 0, row: 0, mouseEncoding: report.mouseEncoding });
-      }
+      expect(mapper.accept(rest), `before paint, cut ${cut}`).toEqual(report.cropped);
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.completePaint(next);
+      expect(mapper.accept(rest), `during paint, cut ${cut}`).toHaveLength(0);
       expect(mapper.accept(report.full)).toEqual(report.full);
-    });
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.beginPaint();
+      mapper.completePaint(original);
+      expect(mapper.accept(rest), `across paint, cut ${cut}`).toEqual(report.full);
+      mapper.invalidateGeometry();
+      expect(mapper.accept(first)).toHaveLength(0);
+      mapper.completePaint(original);
+      mapper.restoreGeometry();
+      expect(mapper.accept(rest), `invalid geometry, cut ${cut}`).toHaveLength(0);
+      expect(decoder.decode(mapper.accept(encoder.encode("live")))).toBe("live");
+      expect(mapper.accept(report.full), report.name).toEqual(report.cropped);
+      expect(mapper.hasPending).toBe(false);
+    }
   }
-}
+});
 
 test("a click reaches the same canonical cell through differently sized crops, including a split report", () => {
   const small = new ViewportMouseMapper();
@@ -109,21 +84,17 @@ test("a click reaches the same canonical cell through differently sized crops, i
   expect(decoder.decode(uncropped)).toBe("\u001b[<0;62;33M");
 });
 
-test("legacy and UTF-8 reports preserve buttons, releases and non-ASCII coordinate bytes", () => {
+test("legacy overflow drops one report without corrupting the next release or UTF-8 coordinate", () => {
   const mapper = new ViewportMouseMapper();
+  mapper.update({ col: 222, row: 0, mouseEncoding: "legacy" });
+  expect(mapper.accept(binaryBytes('\u001b[M "!'))).toHaveLength(0);
+  expect(decoder.decode(mapper.accept(encoder.encode("x")))).toBe("x");
   mapper.update({ col: 100, row: 30, mouseEncoding: "legacy" });
   expect(mapper.accept(binaryBytes(LEGACY_RELEASE))).toEqual(binaryBytes("\u001b[M#è@"));
   mapper.update({ col: 900, row: 70, mouseEncoding: "utf8" });
   const report = encoder.encode('\u001b[M è"');
   expect(mapper.accept(report.subarray(0, SPLIT_COORDINATE_BYTE))).toHaveLength(0);
   expect(decoder.decode(mapper.accept(report.subarray(SPLIT_COORDINATE_BYTE)))).toBe("\u001b[M Ѭh");
-});
-
-test("unrepresentable legacy targets are dropped without wrapping onto another application cell", () => {
-  const mapper = new ViewportMouseMapper();
-  mapper.update({ col: 222, row: 0, mouseEncoding: "legacy" });
-  expect(mapper.accept(binaryBytes('\u001b[M "!'))).toHaveLength(0);
-  expect(decoder.decode(mapper.accept(encoder.encode("x")))).toBe("x");
 });
 
 test("literal flushes preserve recognition of delayed opening and closing paste delimiters", () => {

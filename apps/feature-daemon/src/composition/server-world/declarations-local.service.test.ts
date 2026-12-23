@@ -31,19 +31,16 @@ function storedLocal(world: MemoryFeatures, seatRaw: string, endpoint: string | 
 }
 
 describe("start of a local seat", () => {
-  test("a configured local alias starts without a declared endpoint", async () => {
+  test("uses the same local harness with or without an endpoint, applying it only where declared", async () => {
     const world = createMemoryFeatures({ hasLocalHarness: true });
-    const result = await world.drive(
-      world.declarations.start({ seat: "builder-a", provider: "local", workDir: "/x" }),
+    const unconfigured = await world.drive(
+      world.declarations.start({ seat: "bare", provider: "local", workDir: "/x" }),
     );
-    expect(result.ok).toBe(true);
-    const spec = launchedAs(newestOf(world, "builder-a"));
-    expect(spec.executable).toBe(LOCAL_HARNESS);
-    expect(spec.env.OPENAI_BASE_URL).toBeUndefined();
-  });
+    expect(unconfigured.ok).toBe(true);
+    const withoutEndpoint = launchedAs(newestOf(world, "bare"));
+    expect(withoutEndpoint.executable).toBe(LOCAL_HARNESS);
+    expect(withoutEndpoint.env.OPENAI_BASE_URL).toBeUndefined();
 
-  test("a local seat starts from its declaration, with the declared endpoint and no session pin", async () => {
-    const world = createMemoryFeatures({ hasLocalHarness: true });
     world.declarations.declare({
       seat: "builder-a",
       provider: "local",
@@ -77,17 +74,6 @@ describe("declare accepts an absent endpoint and refuses a supplied endpoint tha
     );
     expect(storedBy(world, "a")?.endpoint).toBeUndefined();
   });
-
-  test("declare refuses an endpoint for any other provider", () => {
-    const world = createMemoryFeatures();
-    const result = world.declarations.declare({
-      seat: "a",
-      provider: "claude",
-      workDir: "/x",
-      endpoint: LOOPBACK_ENDPOINT,
-    });
-    expect(reasonOf(result)).toBe("malformed: an endpoint is declared only for provider local, not claude");
-  });
 });
 
 describe("a local seat's endpoint is kept by a re-declare and dropped by a change of provider", () => {
@@ -102,39 +88,39 @@ describe("a local seat's endpoint is kept by a re-declare and dropped by a chang
 
     world.declarations.declare({ seat: "a", provider: "local", workDir: "/y" });
     const kept = storedBy(world, "a")?.endpoint;
+    const result = world.declarations.declare({
+      seat: "a",
+      provider: "claude",
+      workDir: "/x",
+      endpoint: LOOPBACK_ENDPOINT,
+    });
+    expect(reasonOf(result)).toBe("malformed: an endpoint is declared only for provider local, not claude");
+    expect(storedBy(world, "a")?.endpoint).toBe("unix:/run/model.sock");
     world.declarations.declare({ seat: "a", provider: "claude", workDir: "/y" });
-
     expect(kept).toBe("unix:/run/model.sock");
     expect(storedBy(world, "a")?.endpoint).toBeUndefined();
   });
 
-  test("a start that switches a local seat to another provider drops its endpoint", async () => {
-    const world = createMemoryFeatures({ hasLocalHarness: true });
-    world.declarations.declare({ seat: "a", provider: "local", workDir: "/x", endpoint: LOOPBACK_ENDPOINT });
-
-    const started = await world.drive(world.declarations.start({ seat: "a", provider: "claude" }));
-
-    expect(started.ok).toBe(true);
-    const spec = launchedAs(newestOf(world, "a"));
-    expect(spec.executable).toBe(CLAUDE);
-    expect(spec.env.OPENAI_BASE_URL).toBeUndefined();
-    expect(storedBy(world, "a")?.endpoint).toBeUndefined();
-  });
-
-  test("switching between two endpoint-capable profiles also drops the old endpoint", async () => {
+  test("neither a plain nor an endpoint-aware replacement inherits the old provider's server", async () => {
     const world = createMemoryFeatures({
       hasLocalHarness: true,
       harnessProfiles: JSON.stringify([
         { provider: "quill", executable: "quill", endpointEnv: "QUILL_BASE_URL" },
       ]),
     });
-    world.declarations.declare({ seat: "a", provider: "local", workDir: "/x", endpoint: LOOPBACK_ENDPOINT });
-    const started = await world.drive(world.declarations.start({ seat: "a", provider: "quill" }));
-    expect(started.ok).toBe(true);
-    const spec = launchedAs(newestOf(world, "a"));
-    expect(spec.executable).toBe("/usr/bin/quill");
-    expect(spec.env.QUILL_BASE_URL).toBeUndefined();
-    expect(storedBy(world, "a")?.endpoint).toBeUndefined();
+    for (const [seat, provider, executable] of [
+      ["a", "claude", CLAUDE],
+      ["b", "quill", "/usr/bin/quill"],
+    ] as const) {
+      world.declarations.declare({ seat, provider: "local", workDir: "/x", endpoint: LOOPBACK_ENDPOINT });
+      const started = await world.drive(world.declarations.start({ seat, provider }));
+      expect(started.ok).toBe(true);
+      const spec = launchedAs(newestOf(world, seat));
+      expect(spec.executable).toBe(executable);
+      expect(spec.env.OPENAI_BASE_URL).toBeUndefined();
+      expect(spec.env.QUILL_BASE_URL).toBeUndefined();
+      expect(storedBy(world, seat)?.endpoint).toBeUndefined();
+    }
   });
 });
 

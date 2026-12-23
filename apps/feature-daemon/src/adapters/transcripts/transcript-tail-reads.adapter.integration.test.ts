@@ -29,7 +29,6 @@ import {
 } from "./_transcript-reads-fixtures.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 
-const PADDING_BEFORE_REPLY_BYTES = 50_000;
 /** A tool result longer than the first tail window (256 KiB) that follows the reply. */
 const TOOL_RESULT_PAST_FIRST_WINDOW_BYTES = 600_000;
 const LONG_REPLY_WORDS = 100_000;
@@ -59,21 +58,20 @@ function writeRollout(path: string): void {
 }
 
 describe("transcript adapter last reply on large transcripts", () => {
-  test("a reply followed by a tool result longer than the first tail window is still found", () => {
-    withClaudeSeat((harness) => {
-      writeFileSync(
-        harness.path,
-        `${filler(PADDING_BEFORE_REPLY_BYTES)}${assistantTurn("the real answer")}${toolResult(TOOL_RESULT_PAST_FIRST_WINDOW_BYTES)}`,
-      );
-      expect(harness.adapter.readLatestAssistantText(harness.path)).toBe("the real answer");
-    });
-  });
-
-  test("a reply longer than the first tail window comes back whole", () => {
+  test("a long reply is returned whole as tool output pushes it through and beyond the tail windows", () => {
     withClaudeSeat((harness) => {
       const long = `start ${"word ".repeat(LONG_REPLY_WORDS)}end`;
       writeFileSync(harness.path, `${filler(MIB)}${assistantTurn(long)}`);
       expect(harness.adapter.readLatestAssistantText(harness.path)).toBe(long);
+
+      appendFileSync(harness.path, toolResult(TOOL_RESULT_PAST_FIRST_WINDOW_BYTES));
+      expect(harness.adapter.readLatestAssistantText(harness.path)).toBe(long);
+
+      for (let block = 0; block < BURYING_BLOCKS; block += 1) {
+        appendFileSync(harness.path, toolResult(MIB - BLOCK_SHORT_OF_MIB_BYTES));
+      }
+      expect(readFileSync(harness.path).length).toBeGreaterThan(BURIED_MIN_MIB * MIB);
+      expect(harness.adapter.readLatestAssistantText(harness.path)).toBeUndefined();
     });
   });
 
@@ -88,19 +86,6 @@ describe("transcript adapter last reply on large transcripts", () => {
         '{"type":"assistant","message":{"role":"assistant","content":[{"type":"te',
       );
       expect(harness.adapter.readLatestAssistantText(harness.path)).toBe("newest");
-    });
-  });
-});
-
-describe("transcript adapter last reply buried in a large transcript", () => {
-  test("a reply buried under more output than the tail reads is none, so status falls back to the screen", () => {
-    withClaudeSeat((harness) => {
-      writeFileSync(harness.path, assistantTurn("buried"));
-      for (let block = 0; block < BURYING_BLOCKS; block += 1) {
-        appendFileSync(harness.path, toolResult(MIB - BLOCK_SHORT_OF_MIB_BYTES));
-      }
-      expect(readFileSync(harness.path).length).toBeGreaterThan(BURIED_MIN_MIB * MIB);
-      expect(harness.adapter.readLatestAssistantText(harness.path)).toBeUndefined();
     });
   });
 });

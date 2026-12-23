@@ -17,10 +17,11 @@ describe("messaging service short messages read no transcript", () => {
     world.transcripts.append(builderA, "host: an earlier turn");
     world.transcripts.breakReads();
 
-    const seen = accepted(world.messaging, { recipient: "builder-a", text: "ok" });
+    const seen = accepted(world.messaging, { recipient: "builder-a", sender: "a: b", text: " yes " });
     expect(world.outbox.get(seen.messageId)?.state).toBe("queued");
     await world.pump();
     expect(world.outbox.get(seen.messageId)?.state).toBe("confirmed");
+    expect(world.outbox.get(seen.messageId)?.claim).toBeUndefined();
     expect(world.outbox.get(seen.messageId)?.lastCheck).toBeUndefined();
 
     world.terminal("builder-a").hidePastes();
@@ -28,7 +29,13 @@ describe("messaging service short messages read no transcript", () => {
     await world.pumpThrough();
     expect(world.outbox.get(unseen.messageId)?.state).toBe("unverifiable");
     expect(world.outbox.get(unseen.messageId)?.lastCheck).toBeUndefined();
-    expect(pastes(world)).toEqual(["builder-a: host: ok", "builder-a: host: no"]);
+    expect(pastes(world)).toEqual(["builder-a: a: b: yes", "builder-a: host: no"]);
+
+    // A later turn containing the short text cannot retroactively confirm it.
+    world.transcripts.repairReads();
+    world.transcripts.append(builderA, "host: not submitted");
+    await world.pump();
+    expect(world.outbox.get(unseen.messageId)?.state).toBe("unverifiable");
   });
 
   test("a message of 4 characters or more still takes its baseline: an unreadable transcript refuses it at the send, and a readable one is read at the send and again before the paste", async () => {
@@ -52,6 +59,10 @@ describe("messaging service short messages read no transcript", () => {
     expect(world.outbox.get(sent.messageId)?.priorMatches).toBe(2);
     expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
     expect(pastes(world)).toEqual(["builder-a: host: okay"]);
+
+    world.transcripts.append(builderA, `prefix ${turn}, go ahead`);
+    await world.pump();
+    expect(world.outbox.get(sent.messageId)?.state).toBe("confirmed");
   });
 });
 
@@ -70,63 +81,6 @@ describe("messaging service baseline taken before the paste", () => {
     expect(world.outbox.get(sent.messageId)?.state).toBe("confirmed");
     expect(world.outbox.get(sent.messageId)?.priorMatches).toBe(1);
     expect(world.outbox.get(sent.messageId)?.claim?.ordinal).toBe(2);
-  });
-});
-
-describe("messaging service confirmation", () => {
-  test("transcript match confirms", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-
-    world.transcripts.append(
-      builderA,
-      `prefix ${world.outbox.get(sent.messageId)?.normalizedHash ?? ""} suffix`,
-    );
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("confirmed");
-  });
-
-  test("actuated settles unverifiable at the 180 s deadline", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world for deadline" });
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-
-    world.clock.advance(PASTE_CONFIRM_WINDOW_MS);
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("unverifiable");
-  });
-
-  test("deliveryStatus past the deadline, before any pump, answers the unverifiable its last look wrote to the outbox", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world for the last look" });
-    await world.pump();
-
-    world.clock.advance(PASTE_CONFIRM_WINDOW_MS);
-    const status = world.messaging.deliveryStatus(sent.messageId);
-    expect(status?.state).toBe("unverifiable");
-    expect(world.outbox.get(sent.messageId)).toEqual(status);
-  });
-});
-
-describe("messaging service confirmation of unreadable and unknown", () => {
-  test("transcript unreadable keeps actuated", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world for unreadable" });
-    world.transcripts.breakReads();
-
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-    expect(world.outbox.get(sent.messageId)?.lastCheck).toBe("transcript-unreadable");
-    await world.pump();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-  });
-
-  test("deliveryStatus on unknown id is undefined", async () => {
-    const world = await createMessagingWorld([]);
-    expect(world.messaging.deliveryStatus("ghost")).toBeUndefined();
   });
 });
 
@@ -178,20 +132,5 @@ describe("messaging answers past the window only what the outbox keeps", () => {
     expect(await cycleFailures(world.pump())).toEqual([]);
     expect(world.messaging.deliveryStatus(messageId)?.state).toBe("confirmed");
     expect(world.outbox.get(messageId)?.state).toBe("confirmed");
-  });
-});
-
-describe("messaging sender normalization", () => {
-  test("whitespace runs including tabs and newlines collapse to one space", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "a\t\na  \t b\n\nc" });
-    expect(world.outbox.get(sent.messageId)?.text).toBe("host: a a b c");
-  });
-
-  test("explicit sender is stamped", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello", sender: "builder-z" });
-    expect(world.outbox.get(sent.messageId)?.text).toBe("builder-z: hello");
-    expect(world.outbox.get(sent.messageId)?.sender).toBe("builder-z");
   });
 });

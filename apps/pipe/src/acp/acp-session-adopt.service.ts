@@ -9,7 +9,11 @@ import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import type { LiveSession, OpenedAcpResult } from "./acp-open.service.ts";
 import { showOwnedSchedules } from "./acp-owned-schedule-mcp.service.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
-import { abandonOpenedAcpSession, detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import {
+  abandonOpenedAcpSession,
+  closeRefusingAcpSession,
+  detachDeadAcpSession,
+} from "./acp-session-detach.service.ts";
 import { handleIncomingAcp } from "./acp-session-incoming.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -48,8 +52,10 @@ async function resyncMode(
     let reason = unusableReasonOf(answer, live.connection.lastWords());
     if (answer.kind === "refused") {
       reason = `agy did not take permission mode ${agyMode}: ${answer.message}`;
+      closeRefusingAcpSession(state, live.connection);
+    } else {
+      detachDeadAcpSession(state, live.connection);
     }
-    detachDeadAcpSession(state, live.connection);
     state.unusableReason = reason;
     return false;
   }

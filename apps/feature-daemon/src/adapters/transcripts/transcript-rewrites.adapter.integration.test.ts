@@ -83,6 +83,11 @@ describe("transcript adapter on what counts as the user's message", () => {
           filler(ESCAPED_MESSAGE_FILLER_BYTES),
           userTurn('builder-a:   say "hello"\n\tto the café   team'),
           userTurn('builder-a: say "hello" to the other team'),
+          jsonLine({ type: "summary", summary: quoted }),
+          jsonLine({
+            type: "user",
+            message: { role: "user", content: [{ type: "tool_result", content: quoted }] },
+          }),
           assistantTurn(quoted),
           userTurn(`context\n${quoted}\nmore context`),
         ].join(""),
@@ -94,25 +99,6 @@ describe("transcript adapter on what counts as the user's message", () => {
       appendFileSync(harness.path, userTurn("é  é\né é"));
       appendFileSync(harness.path, userTurn("é é é"));
       expect(countAll(harness, bare)).toBe(1);
-    });
-  });
-
-  test("a line holding the message only in a field that is not the user's text is not a match", () => {
-    withClaudeSeat((harness) => {
-      const stamped = "builder-a: deploy the worker";
-      writeFileSync(
-        harness.path,
-        [
-          jsonLine({ type: "summary", summary: stamped }),
-          jsonLine({
-            type: "user",
-            message: { role: "user", content: [{ type: "tool_result", content: stamped }] },
-          }),
-          assistantTurn(stamped),
-          userTurn(stamped),
-        ].join(""),
-      );
-      expect(countAll(harness, stamped)).toBe(1);
     });
   });
 });

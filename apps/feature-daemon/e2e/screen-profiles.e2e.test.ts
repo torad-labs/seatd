@@ -117,44 +117,25 @@ describe("submit reads the input box of the harness a seat runs", () => {
   /** The seat is up with its box empty, the paste shows in it, and Enter empties it again. */
   const BoxedSubmit = [boxedScreen("hello seat"), EMPTY_BOX];
 
-  test("a claude seat submits through its box: the dim placeholder reads empty, the banner and status are not input", async () => {
+  test("each generation submits only through its own profile's reading of the same dim placeholder", async () => {
     const home = await homeWithAgents();
     const { daemon, recording } = await bootPlaying(home, { screens: BoxedSubmit, start: EMPTY_BOX });
-
-    const submitted = await submitThrough(daemon, {
-      name: "claude-a",
-      provider: "claude",
-      text: "hello seat",
-    });
-
-    expect(submitted).toEqual({ isSubmitted: true, attempts: 1 });
-    expect(recording.typedInto("claude-a").join("")).toContain("hello seat");
-  });
-
-  test("a codex seat reads its whole frame, so the same screens never read empty and nothing is pasted", async () => {
-    const home = await homeWithAgents();
-    const { daemon, recording } = await bootPlaying(home, { screens: BoxedSubmit, start: EMPTY_BOX });
-
-    const submitted = await submitThrough(daemon, { name: "codex-a", provider: "codex", text: "hello seat" });
-
-    expect(submitted).toEqual({ isSubmitted: false, attempts: 0 });
-    expect(recording.typedInto("codex-a").join("")).not.toContain("hello seat");
-  });
-
-  test("each generation of a seat is read as the harness it runs, never as the one before it", async () => {
-    const home = await homeWithAgents();
-    const { daemon } = await bootPlaying(home, { screens: BoxedSubmit, start: EMPTY_BOX });
+    const name = "builder-a";
+    const text = "hello seat";
+    // Only the box profile ignores the surrounding banner and status. Measure the actual input
+    // added by each generation so a paste to the wrong program cannot pass on its receipt alone.
     const generations = ["claude", "codex", "claude"];
-
-    const outcomes: SubmitOutcome[] = [];
+    const results: (SubmitOutcome & { provider: string; copies: number })[] = [];
     for (const provider of generations) {
-      outcomes.push(await submitThrough(daemon, { name: "builder-a", provider, text: "hello seat" }));
+      const before = recording.typedInto(name).length;
+      const receipt = await submitThrough(daemon, { name, provider, text });
+      const input = recording.typedInto(name).slice(before).join("");
+      results.push({ provider, ...receipt, copies: input.split(text).length - 1 });
     }
-
-    expect(outcomes).toEqual([
-      { isSubmitted: true, attempts: 1 },
-      { isSubmitted: false, attempts: 0 },
-      { isSubmitted: true, attempts: 1 },
+    expect(results).toEqual([
+      { provider: "claude", isSubmitted: true, attempts: 1, copies: 1 },
+      { provider: "codex", isSubmitted: false, attempts: 0, copies: 0 },
+      { provider: "claude", isSubmitted: true, attempts: 1, copies: 1 },
     ]);
   });
 });

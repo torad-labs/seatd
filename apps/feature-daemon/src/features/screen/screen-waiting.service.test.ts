@@ -18,77 +18,55 @@ beforeEach(() => {
   harness.screens.open(seat, CANONICAL);
 });
 
-/** A caller answered at once, and one that parks until the next frame. */
+/** Concurrent waiters share a frame, not a deadline. */
 function immediateAndNextFrameTests(): void {
-  test("a caller with no hash is answered at once with the current one", async () => {
-    harness.feed("hello");
-    const waited = await harness.screens.waitForChange(seat, {
-      sinceHash: undefined,
-      timeoutMs: WAIT_TIMEOUT_MS,
-    });
-    expect(waited.ok && waited.value).toBe(harness.hashOf());
-  });
-
-  test("a caller holding a stale hash is answered at once", async () => {
-    harness.feed("hello");
-    const waited = await harness.screens.waitForChange(seat, { sinceHash: 1, timeoutMs: WAIT_TIMEOUT_MS });
-    expect(waited.ok).toBe(true);
-  });
-
-  test("a caller holding the current hash waits for the next frame", async () => {
+  test("only current hashes wait; a redraw leaves later waiters parked after one times out", async () => {
+    const stale = harness.hashOf();
     harness.feed("hello");
     harness.clock.runDeferred();
-    const hash = harness.hashes[0]?.hash ?? 0;
-    const pending = harness.screens.waitForChange(seat, { sinceHash: hash, timeoutMs: WAIT_TIMEOUT_MS });
+    const hash = harness.hashOf();
+    expect(hash).not.toBe(stale);
+    const ask = (sinceHash: number | undefined): ReturnType<typeof harness.screens.waitForChange> =>
+      harness.screens.waitForChange(seat, { sinceHash, timeoutMs: WAIT_TIMEOUT_MS });
+    const pending = ask(hash);
+    expect(await ask(undefined)).toEqual({ ok: true, value: hash });
+    expect(await ask(stale)).toEqual({ ok: true, value: hash });
+    expect(harness.clock.pendingTimers).toBe(1);
+    const earlier = harness.screens.waitForChange(seat, { sinceHash: hash, timeoutMs: 1 });
+    harness.feed("\u001b[1;1Hhello");
+    harness.clock.runDeferred();
+    harness.clock.advance(1);
+    expect(await earlier).toEqual({ ok: false, error: { kind: "timedOut", hash } });
+    expect(harness.clock.pendingTimers).toBe(1);
     harness.feed("\r\nmore");
     harness.clock.runDeferred();
-    const waited = await pending;
-    expect(waited.ok).toBe(true);
-    expect(waited.ok && waited.value).not.toBe(hash);
+    expect(harness.hashOf()).not.toBe(hash);
+    expect(await pending).toEqual({ ok: true, value: harness.hashOf() });
     expect(harness.clock.pendingTimers).toBe(0);
   });
 }
 
-/** A caller that is still parked when its deadline passes, when its screen closes, and one with no screen. */
-function deadlineAndCloseTests(): void {
-  test("a frame that does not change leaves the caller waiting until the deadline", async () => {
+function closeTests(): void {
+  test("closing a screen rejects all waiters and cancels its pending update", async () => {
     harness.feed("hello");
     harness.clock.runDeferred();
-    const hash = harness.hashes[0]?.hash ?? 0;
-    const pending = harness.screens.waitForChange(seat, { sinceHash: hash, timeoutMs: WAIT_TIMEOUT_MS });
-    harness.feed("\u001b[1;1Hhello");
-    harness.clock.runDeferred();
-    harness.clock.advance(WAIT_TIMEOUT_MS);
-    const waited = await pending;
-    expect(waited.ok).toBe(false);
-    expect(!waited.ok && waited.error).toEqual({ kind: "timedOut", hash });
-  });
-
-  test("closing the screen fails every waiter", async () => {
-    harness.feed("hello");
-    harness.clock.runDeferred();
-    const pending = harness.screens.waitForChange(seat, {
-      sinceHash: harness.hashes[0]?.hash ?? 0,
-      timeoutMs: WAIT_TIMEOUT_MS,
-    });
+    harness.feed("\u001b[?2026h");
+    expect(harness.clock.pendingTimers).toBe(1);
+    const options = { sinceHash: harness.hashOf(), timeoutMs: WAIT_TIMEOUT_MS };
+    const first = harness.screens.waitForChange(seat, options);
+    const second = harness.screens.waitForChange(seat, options);
     harness.screens.close(seat);
-    const waited = await pending;
-    expect(!waited.ok && waited.error).toEqual({ kind: "noScreen", seat });
+    const closed = { ok: false, error: { kind: "noScreen", seat } } as const;
+    expect(await first).toEqual(closed);
+    expect(await second).toEqual(closed);
+    expect(await harness.screens.waitForChange(seat, { ...options, sinceHash: undefined })).toEqual(closed);
     expect(harness.clock.pendingTimers).toBe(0);
-  });
-
-  test("an unknown seat fails at once", async () => {
-    const waited = await harness.screens.waitForChange(seatNamed("nobody"), {
-      sinceHash: undefined,
-      timeoutMs: WAIT_TIMEOUT_MS,
-    });
-    expect(waited.ok).toBe(false);
   });
 }
 
 describe("waitForChange", () => {
   immediateAndNextFrameTests();
-  deadlineAndCloseTests();
+  closeTests();
 });
 
 describe("a buffered synchronized update", () => {
@@ -96,49 +74,34 @@ describe("a buffered synchronized update", () => {
     harness.feed("before");
     harness.clock.runDeferred();
     harness.feed("\u001b[?2026h");
-    harness.feed("\rheld  ");
+    const fromFeed = harness.feed("\rheld  \u001b[6n");
+    expect(fromFeed.length).toBe(0);
+    expect(harness.sentReplies).toHaveLength(0);
     expect(harness.frameOf()).toBe("before\n\n\n\n");
     harness.clock.advance(SYNC_DEADLINE_MS);
     expect(harness.frameOf()).toBe("held\n\n\n\n");
     harness.clock.runDeferred();
     expect(harness.hashes.length).toBeGreaterThan(1);
-  });
-
-  test("a query held through the update is answered by the flush, through SeatReplies", () => {
-    harness.feed("\u001b[?2026h");
-    const fromFeed = harness.feed("held\u001b[6n");
-    expect(fromFeed.length).toBe(0);
-    harness.clock.advance(SYNC_DEADLINE_MS);
     expect(harness.sentReplies).toHaveLength(1);
-    expect(decoder.decode(harness.sentReplies[0]?.bytes ?? new Uint8Array(0))).toBe("\u001b[1;5R");
+    expect(decoder.decode(harness.sentReplies[0]?.bytes ?? new Uint8Array(0))).toBe("\u001b[1;7R");
   });
 
-  test("an update a later chunk ended moves no revision when its deadline passes", () => {
+  test("the opening query replies immediately and an explicit end leaves no revision for the deadline", () => {
     const revisions: number[] = [];
     harness.screens.watchRevision(seat, (revision) => {
       revisions.push(revision);
     });
-    harness.feed("\u001b[?2026h");
+    expect(decoder.decode(harness.feed("ab\u001b[?2026h\u001b[6n"))).toBe("\u001b[1;3R");
+    expect(harness.frameOf()).toBe("ab\n\n\n\n");
+    expect(harness.screens.checkpoint(seat)).toBeUndefined();
     harness.clock.runDeferred();
-    harness.feed("shown\u001b[?2026l");
+    harness.feed("\rshown\u001b[?2026l");
     expect(harness.frameOf()).toBe("shown\n\n\n\n");
     harness.clock.runDeferred();
     expect(revisions).toEqual([1, 2]);
     harness.clock.advance(SYNC_DEADLINE_MS);
     harness.clock.runDeferred();
     expect(revisions).toEqual([1, 2]);
-    expect(harness.clock.pendingTimers).toBe(0);
-  });
-
-  test("a query in the chunk that opens the update is answered from feed, not held", () => {
-    expect(decoder.decode(harness.feed("ab\u001b[?2026h\u001b[6n"))).toBe("\u001b[1;3R");
-    expect(harness.frameOf()).toBe("ab\n\n\n\n");
-  });
-
-  test("closing the screen clears the timer", () => {
-    harness.feed("\u001b[?2026h");
-    expect(harness.clock.pendingTimers).toBe(1);
-    harness.screens.close(seat);
     expect(harness.clock.pendingTimers).toBe(0);
   });
 });

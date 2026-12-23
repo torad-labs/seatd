@@ -47,9 +47,9 @@ function screenOf(rows: readonly string[]): JsonObject {
 
 /**
  * A raw attach to a seat that drew two warnings and went quiet, the terminal's bytes fed to `receiver`, which stands
- * for what the operator sees; it returns once the note is drawn.
+ * for what the operator sees; it returns when the warnings arrive.
  */
-async function notedSeat(attach: Attach, receiver: ScreenEngine): Promise<Attached> {
+async function warningSeat(attach: Attach, receiver: ScreenEngine): Promise<Attached> {
   const tty = createFakeTerminal({
     onOutput: (bytes: string): void => {
       receiver.feed(encoder.encode(bytes));
@@ -62,10 +62,9 @@ async function notedSeat(attach: Attach, receiver: ScreenEngine): Promise<Attach
     now: () => NOW,
     daemon: { answers: { readScreen: screenOf(WARNING_ROWS) } },
   });
+  attached.timers.advance(SEAT_NOTE_QUIET_MS - 1);
   attached.daemon.output(WARNINGS);
   await until(() => receiver.frame().includes("warning two"), "the seat's warnings");
-  attached.timers.advance(SEAT_NOTE_QUIET_MS);
-  await until(() => receiver.frame().includes("seatd · agent-1"), "the note");
   return attached;
 }
 
@@ -81,11 +80,17 @@ function inScreenSession(
 
 describe("a raw attach to a seat whose program draws nothing", () => {
   test(
-    "draws what the seat runs in its empty bottom and leaves the program's cursor where it was",
+    "a fresh quiet interval draws a note without moving the cursor, then new output erases it",
     inScreenSession(async (attach, receiver) => {
       // The cursor the warnings left, which is where the program writes next.
       const cursor = { col: 0, row: WARNING_ROWS.length };
-      await notedSeat(attach, receiver);
+      const { daemon, timers, client } = await warningSeat(attach, receiver);
+      timers.advance(SEAT_NOTE_QUIET_MS - 1);
+      expect((await client.readScreen("agent-1")).ok).toBe(true);
+      await Bun.sleep(0);
+      expect(receiver.frame()).not.toContain("seatd ·");
+      timers.advance(1);
+      await until(() => receiver.frame().includes("seatd · agent-1"), "the note");
       const rows = receiver.frame().split("\n");
       expect(rows.slice(WINDOW.rows - NOTE_ROWS, WINDOW.rows)).toEqual([
         "seatd · agent-1",
@@ -94,13 +99,7 @@ describe("a raw attach to a seat whose program draws nothing", () => {
       ]);
       expect(rows.slice(WARNING_ROWS.length, WINDOW.rows - NOTE_ROWS).every((row) => row === "")).toBe(true);
       expect(receiver.cursor()).toEqual(cursor);
-    }),
-  );
 
-  test(
-    "erases the note before the seat's next bytes, so the terminal shows the seat's own screen",
-    inScreenSession(async (attach, receiver) => {
-      const { daemon } = await notedSeat(attach, receiver);
       daemon.output("the review\r\n");
       await until(() => receiver.frame().includes("the review"), "the seat's result");
       expect(receiver.frame()).not.toContain("seatd ·");
@@ -113,6 +112,18 @@ describe("a raw attach to a seat whose program draws nothing", () => {
     }),
   );
 });
+
+test(
+  "detaching a quiet seat erases its visible note even if no further PTY bytes ever arrive",
+  inScreenSession(async (attach, receiver) => {
+    const { timers, tty, ending } = await warningSeat(attach, receiver);
+    timers.advance(SEAT_NOTE_QUIET_MS);
+    await until(() => receiver.frame().includes("seatd · agent-1"), "the note before detach");
+    tty.type("\u0001d");
+    expect(await ending).toEqual({ cause: "detached" });
+    expect(receiver.frame().trimEnd()).toBe(WARNING_ROWS.join("\n"));
+  }),
+);
 
 describe("a raw attach to a quiet seat whose program saved its cursor", () => {
   test(
@@ -155,28 +166,6 @@ describe("a raw attach to a quiet seat whose program saved its cursor", () => {
 });
 
 describe("a raw attach that leaves the seat's screen to the seat", () => {
-  test(
-    "waits until the seat has drawn nothing for a while, each chunk starting the wait again",
-    inSession(async (attach) => {
-      const tty = createFakeTerminal();
-      const { daemon, timers, client } = await attach({
-        tty,
-        isViewport: false,
-        launch: LAUNCH,
-        daemon: { answers: { readScreen: screenOf(["tick"]) } },
-      });
-      timers.advance(SEAT_NOTE_QUIET_MS - 1);
-      daemon.output("tick\r\n");
-      await until(() => tty.written.some((segment) => segment.includes("tick")), "the seat's output");
-      timers.advance(SEAT_NOTE_QUIET_MS - 1);
-      expect((await client.readScreen("agent-1")).ok).toBe(true);
-      await Bun.sleep(0);
-      expect(tty.written.join("")).not.toContain("seatd ·");
-      timers.advance(1);
-      await until(() => tty.written.join("").includes("seatd · agent-1"), "the note once the seat is quiet");
-    }),
-  );
-
   test(
     "draws nothing where the seat's bottom rows hold text",
     inSession(async (attach) => {

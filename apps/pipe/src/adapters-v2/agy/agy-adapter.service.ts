@@ -2,15 +2,16 @@ import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { InputFact, TurnEndedFact } from "../../acp/acp-interaction.types.ts";
 import type { SaidFact, SessionFact, TurnUsedFact } from "../../acp/acp-interaction-work.types.ts";
+import { INPUT_FLAGS, inputBlocksOf } from "../../acp/acp-record-actions.policy.ts";
 import { Conversation } from "../acp/rpc-turns.service.ts";
-import type { PipeAdapter } from "../pipe-adapter.port.ts";
-import { accepted, lineAdapter, type Protocol, refused } from "../pipe-adapter.service.ts";
+import { accepted, type LineAdapter, lineAdapter, type Protocol, refused } from "../pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "../pipe-adapter.types.ts";
 import type { Evidence } from "../pipe-evidence.service.ts";
 import { framed, recordOf } from "../pipe-lines.policy.ts";
 import { AgyCards } from "./agy-cards.service.ts";
-import { AGY_CATALOG } from "./agy-catalog.policy.ts";
+import { AGY_CATALOG, DESKTOP_CATALOG } from "./agy-catalog.policy.ts";
 import { answerIn, isSessionFact, type RecordAnswer } from "./agy-record.policy.ts";
+import { AgyRequests } from "./agy-requests.service.ts";
 import { endingOf, isUsageDue } from "./agy-turn-ending.policy.ts";
 import { AgyWork } from "./agy-work.service.ts";
 
@@ -39,9 +40,9 @@ class AgySession implements Protocol {
   readonly cards: AgyCards;
   readonly work: AgyWork;
   readonly owner: string;
-  readonly used = new Set<string>();
   /** The settings asked for that are not answered yet, by the action's id. */
   readonly settings = new Set<string>();
+  readonly requests: AgyRequests;
   /** What was last said of each input the program was given or is to be given. */
   readonly waiting = new Map<string, InputFact>();
   /** The turn that ended and whose usage is still to be told, which its end waits for. */
@@ -52,22 +53,18 @@ class AgySession implements Protocol {
     this.turns = new Conversation(source);
     this.cards = new AgyCards(this.turns, owner);
     this.work = new AgyWork(this.turns, owner);
+    this.requests = new AgyRequests(this.turns);
     this.owner = owner;
   }
 
   act(action: DriverAction): DriverResult {
     const { id, name, actor, payload } = action;
-    const key = JSON.stringify([action.deliveredBy ?? actor, id]);
-    if (actor !== this.owner || this.used.has(key)) {
+    if (actor !== this.owner || !this.requests.admit(action)) {
       return refused("unauthorized or duplicate action");
     }
-    this.used.add(key);
     const setting = SETTINGS.get(name);
     if (setting !== undefined) {
       return this.set(action, payload.value ?? payload[setting]);
-    }
-    if (name === "interrupt" && (this.ended !== undefined || payload.turn !== this.turns.active?.turn)) {
-      return refused("turn not open");
     }
     if (name === "stop_task") {
       const task = this.work.stop(id, payload.task);
@@ -83,7 +80,25 @@ class AgySession implements Protocol {
       }
       return accepted([framed({ action: id, name, payload: answer })]);
     }
-    return accepted([framed({ action: id, name, payload: { text: payload.text } })]);
+    return this.requests.act(action) ?? this.message(action);
+  }
+
+  message({ id, name, payload }: DriverAction): DriverResult {
+    if (name === "interrupt") {
+      if (this.ended !== undefined || payload.turn !== this.turns.active?.turn) {
+        return refused("turn not open");
+      }
+      return accepted([framed({ action: id, name, payload: {} })]);
+    }
+    if (name !== "input") {
+      return refused("unknown action");
+    }
+    const input = {
+      text: payload.text,
+      ...(Array.isArray(payload.blocks) && { blocks: inputBlocksOf(payload.blocks) }),
+      ...Object.fromEntries(INPUT_FLAGS.map((flag) => [flag, payload[flag]])),
+    };
+    return accepted([framed({ action: id, name, payload: input })]);
   }
 
   set({ id, name }: DriverAction, value: unknown): DriverResult {
@@ -109,14 +124,18 @@ class AgySession implements Protocol {
       this.answered(answer);
     } else if (isSessionFact(record)) {
       this.observe(record);
-    } else {
+    } else if (!(this.requests.receive(record) || this.work.display(record))) {
       throw new Error("the bridge told a fact this adapter does not know");
     }
     return this.turns.facts.splice(0);
   }
 
-  answered({ action, refusal }: RecordAnswer): void {
-    this.work.stopAnswered(action, refusal);
+  answered(answer: RecordAnswer): void {
+    if (this.requests.answered(answer)) {
+      return;
+    }
+    const { action, refusal } = answer;
+    this.work.stopAnswered(action, refusal, answer.code);
     if (!this.settings.delete(action)) {
       return;
     }
@@ -162,6 +181,14 @@ class AgySession implements Protocol {
         }
         this.work.tool(fact);
         break;
+      case "toolReport":
+        this.turns.emit("notice", {
+          status: "toolResult",
+          call: fact.call,
+          text: fact.text,
+          isError: fact.isError,
+        });
+        break;
       case "task":
         this.work.task(fact);
         break;
@@ -181,6 +208,7 @@ class AgySession implements Protocol {
       this.finish(undefined);
     }
     this.turns.observe(fact);
+    this.requests.releaseUnsent(this.owner, fact);
     if (SETTLED.has(fact.status)) {
       this.waiting.delete(fact.input);
     } else {
@@ -259,11 +287,15 @@ class AgySession implements Protocol {
   }
 }
 
-function agyAdapter(owner: string): PipeAdapter {
+function agyAdapter(owner: string, options?: { readonly isSessionOwner: boolean }): LineAdapter {
   if (!isName(owner)) {
     throw new Error("missing owner");
   }
-  return lineAdapter(AGY_CATALOG, (source) => new AgySession(source, owner));
+  let catalog = AGY_CATALOG;
+  if (options?.isSessionOwner === true) {
+    catalog = DESKTOP_CATALOG;
+  }
+  return lineAdapter(catalog, (source) => new AgySession(source, owner));
 }
 
 export { agyAdapter };

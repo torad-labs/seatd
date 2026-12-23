@@ -111,6 +111,33 @@ test("only the first answer that names the open card reaches agy, with the input
   expect((await agy.act("permission", right)).outcome).toBe("refused");
 });
 
+test("a successful seal needs its own opener to have entered, not an earlier turn's or a steer's read", async () => {
+  const agy = await session();
+  await agy.hears(
+    input("admitted", "u1"),
+    input("dispatched", "u1"),
+    opened("t1", "u1"),
+    input("entered", "u1", "t1"),
+    ended("t1", "u1"),
+    used("t1"),
+    input("admitted", "u2"),
+    input("dispatched", "u2"),
+    opened("t2", "u2"),
+    input("entered", "u1", "t1"),
+    input("admitted", "u3"),
+    input("dispatched", "u3", "t2"),
+    input("absorbed", "u3", "t2"),
+    told("input", "uncertain", { input: "u2", turn: "t2" }),
+    ended("t2", "u2"),
+    used("t2"),
+  );
+  expect(agy.facts.filter((fact) => fact.name === "turnEnded").map((fact) => fact.payload)).toMatchObject([
+    { opener: "u1", status: "succeeded", reply: "done" },
+    { opener: "u2", status: "incomplete", reply: null, contributors: ["u3"], unconfirmed: ["u2"] },
+  ]);
+  holdTogether(agy.adapter, agy.facts);
+});
+
 test("a setting is in force only once the bridge says so", async () => {
   const agy = await session();
   expect((await agy.act("set_model", { model: "gem" }, "m")).input).toEqual([

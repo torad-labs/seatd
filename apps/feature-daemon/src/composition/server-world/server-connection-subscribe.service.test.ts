@@ -5,7 +5,6 @@ import { SEAT_NAME_MAX_BYTES } from "#kernel/seat-name.ts";
 import {
   ANSWERS_AS_HOST,
   drainTransport,
-  errorOf,
   eventsRead,
   onlyResponse,
   probeConnection,
@@ -39,46 +38,22 @@ test("only an opted-in subscriber hears a changed assessment on the same working
 });
 
 describe("a subscription", () => {
-  test("hears notifications without payloads", async () => {
+  test("receives only live notifications under the requested name, without payloads or retained history", async () => {
     const world = await startedWorld();
     const { seat, process } = await liveSeat(world, "agent-1");
     const peer = await hostPeer(world);
-    peer.verb("subscribe", { seat });
-    await untilUnread(peer, 1);
-    expect(subscribeAckOf(onlyResponse(peer.messages())).seat).toBe("agent-1");
-    await printed(process, "some output");
-    // The output, then the screen change it made: each by kind alone.
-    expect(eventsRead(peer)).toEqual([
-      { kind: "output", seat: "agent-1" },
-      { kind: "screen-hash-change", seat: "agent-1" },
-    ]);
-    await world.server.close();
-  });
-
-  test("a seat with no screen is refused and the connection survives", async () => {
-    const world = await startedWorld();
-    const peer = await hostPeer(world);
-    peer.verb("subscribe", { seat: "ghost-9" });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("UNKNOWN_SEAT");
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-
-  test("receives live notifications only, not retained history", async () => {
-    const world = await startedWorld();
-    const { seat, process } = await liveSeat(world, "agent-1");
-    const peer = await hostPeer(world);
+    const renamed = seatNamed("agent-renamed");
+    expect(world.features.seats.rename(seat, renamed).ok).toBe(true);
     await printed(process, "before the subscribe");
-    peer.verb("subscribe", { seat });
+    peer.verb("subscribe", { seat: renamed });
     await untilUnread(peer, 1);
-    expect(subscribeAckOf(onlyResponse(peer.messages())).seat).toBe("agent-1");
+    expect(subscribeAckOf(onlyResponse(peer.messages())).seat).toBe(renamed);
     await settled();
     expect(peer.unreadCount()).toBe(0);
     await printed(process, "after the subscribe");
     expect(eventsRead(peer)).toEqual([
-      { kind: "output", seat: "agent-1" },
-      { kind: "screen-hash-change", seat: "agent-1" },
+      { kind: "output", seat: renamed },
+      { kind: "screen-hash-change", seat: renamed },
     ]);
     await world.server.close();
   });

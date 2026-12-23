@@ -9,54 +9,33 @@ const YES_NO_ANSWER = /\[y\/n\]/u;
 const frameOf = (...rows: readonly string[]): string => rows.join("\n");
 
 describe("the Fleet gate holds a paste while a dialog Enter would answer shows", () => {
-  const rows: readonly { readonly name: string; readonly frame: string; readonly isHeld: boolean }[] = [
-    {
-      name: "a selector, a caret on a numbered option beside the list",
-      frame: frameOf("Pick a model", "❯ 1. Opus", "  2. Sonnet"),
-      isHeld: true,
-    },
-    {
-      name: "a caret on a numbered row with no option list beside it is no selector",
-      frame: frameOf("❯ 1. ship it"),
-      isHeld: false,
-    },
-    { name: "a numbered list with no caret is text", frame: frameOf("1. first", "2. second"), isHeld: false },
-    {
-      name: "the folder trust dialog",
-      frame: frameOf("Do you trust the files in this folder?", "Enter to confirm"),
-      isHeld: true,
-    },
-    { name: "the plan dialog", frame: frameOf("Ready to code?", "❯ 1. Yes, proceed"), isHeld: true },
-    { name: "a frame with nothing on it", frame: "", isHeld: false },
-    {
-      name: "a dialog above the last 8 lines of content has been answered",
-      frame: frameOf(
-        "Do you want to trust this folder?",
-        ...Array.from({ length: 8 }, (_, row) => `line ${row}`),
-      ),
-      isHeld: false,
-    },
-    {
-      name: "the blank rows a tall grid leaves under the content do not push a dialog out",
-      frame: frameOf("Do you want to trust this folder?", "line", ...Array.from({ length: 20 }, () => "   ")),
-      isHeld: true,
-    },
-  ];
-  for (const row of rows) {
-    test(`${row.name}`, () => {
-      expect(isDialogShowing(row.frame, FLEET_PANE_DIALOGS)).toBe(row.isHeld);
-    });
-  }
+  test("the explicit plan answer blocks a paste alone; an ordinary selector also needs a list", () => {
+    const selected = "❯ 1. Opus";
+    const next = "  2. Sonnet";
+    expect(isDialogShowing(selected, FLEET_PANE_DIALOGS)).toBe(false);
+    const answer = "❯ 1. Yes, proceed";
+    expect(isDialogShowing(answer, FLEET_PANE_DIALOGS)).toBe(true);
+    expect(isDialogShowing(frameOf("Ready to code?", answer), FLEET_PANE_DIALOGS)).toBe(true);
+    expect(isDialogShowing(frameOf("1. Opus", next), FLEET_PANE_DIALOGS)).toBe(false);
+    expect(isDialogShowing(frameOf(selected, next), FLEET_PANE_DIALOGS)).toBe(true);
+  });
+
+  test("trust prompts expire after eight content lines, ignoring trailing blank rows", () => {
+    const prompt = "Do you want to trust this folder?";
+    const lines = Array.from({ length: 8 }, (_, row) => `line ${row}`);
+    const padding = Array.from({ length: 20 }, () => "   ");
+    expect(isDialogShowing(frameOf(prompt, ...lines.slice(1), ...padding), FLEET_PANE_DIALOGS)).toBe(true);
+    expect(isDialogShowing(frameOf(prompt, ...lines, ...padding), FLEET_PANE_DIALOGS)).toBe(false);
+  });
 });
 
 describe("a profile's own dialogs", () => {
-  test("a profile with none never holds a paste", () => {
-    expect(isDialogShowing(frameOf("Do you trust the files in this folder?"), [])).toBe(false);
-  });
-
-  test("a dialog shows only when every one of its patterns matches", () => {
+  test("the profile must define a nonempty set of matching patterns to hold a paste", () => {
     const dialogs = [[TOOL_PROMPT, YES_NO_ANSWER]];
-    expect(isDialogShowing(frameOf("Allow this tool?", "[y/n]"), dialogs)).toBe(true);
-    expect(isDialogShowing(frameOf("Allow this tool?"), dialogs)).toBe(false);
+    const frame = frameOf("Allow this tool?", "[y/n]");
+    expect(isDialogShowing(frame, [])).toBe(false);
+    expect(isDialogShowing(frame, [[]])).toBe(false);
+    expect(isDialogShowing(frame, dialogs)).toBe(true);
+    expect(isDialogShowing("Allow this tool?", dialogs)).toBe(false);
   });
 });

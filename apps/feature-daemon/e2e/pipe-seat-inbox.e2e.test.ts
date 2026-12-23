@@ -90,7 +90,8 @@ async function heldScene(): Promise<{ readonly scene: Scene; readonly id: string
   const scene = await bootScene();
   await startDesktopTurn(scene.daemon, scene.desktop);
   const id = sendOnce(scene, WORDS);
-  await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "held" });
+  // An unnamed enqueue proves a hold only if the real launcher has acknowledged the write.
+  await untilReceipt(scene.daemon, scene.inbox, { id, receipt: "held", clockSliceMs: 1 });
   return { scene, id };
 }
 

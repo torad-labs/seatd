@@ -36,6 +36,25 @@ interface Evidence extends ActionKey {
 function initialLedger(pipe: PipeIdentity, owner: string): Ledger {
   return { ...pipe, owner, seq: 0, rows: [], cancelled: [], isRetired: false };
 }
+/** A recovered receipt is usable only by the same launch, never by an older or conflicting child. */
+function recoveredLedger(
+  prior: Ledger | undefined,
+  pipe: PipeIdentity,
+  owner: string,
+  launchIdentity: string,
+): Ledger {
+  const ledger = prior ?? { ...initialLedger(pipe, owner), launchIdentity };
+  if (
+    ledger.owner !== owner ||
+    ledger.source !== pipe.source ||
+    ledger.launchIdentity !== launchIdentity ||
+    ledger.generation > pipe.generation ||
+    (ledger.generation === pipe.generation && ledger.child !== pipe.child)
+  ) {
+    throw new Error("managed owner or generation conflict");
+  }
+  return ledger;
+}
 function lookup(state: Ledger, key: ActionKey): Entry | undefined {
   return state.rows.find(({ action }) => action.sender === key.sender && action.id === key.id);
 }
@@ -215,4 +234,4 @@ function replaceGeneration(state: Ledger, pipe: PipeIdentity): Ledger {
 }
 
 export type { Entry, Evidence, Ledger };
-export { admit, fence, initialLedger, lookup, reconcile, replaceGeneration, retire };
+export { admit, fence, initialLedger, lookup, reconcile, recoveredLedger, replaceGeneration, retire };

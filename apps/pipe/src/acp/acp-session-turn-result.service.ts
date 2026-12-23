@@ -9,15 +9,20 @@ import {
 } from "./acp-control.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
-import { isPromptNotAdmitted, persistInboxDrop, readSettled } from "./acp-inbox-cancel.service.ts";
+import {
+  confirmInboxPrompt,
+  finishInboxPrompt,
+  isPromptNotAdmitted,
+  persistInboxDrop,
+  readSettled,
+  stillAdmitted,
+} from "./acp-inbox-cancel.service.ts";
 import type { TurnEnding } from "./acp-interaction.service.ts";
 import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
-import { isPersonsMessage } from "./acp-stop-unsent.service.ts";
-import { isNativeEndTurn } from "./acp-turn-end.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /* A Desktop turn's result: its usage, and the result line that ends the turn for Desktop. */
@@ -79,7 +84,7 @@ function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopRea
  * whose prompt `agy` failed waits to be given again: it is the turn's that runs it.
  */
 function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
-  if (!state.steer.isFinishedByAgy) {
+  if (state.steer.nativeFinish === undefined) {
     return;
   }
   const isGivenAgain = (uuid: string): boolean =>
@@ -94,24 +99,18 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
 }
 
 /**
- * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, records a cancelled planner step
- * and closes stdout, without reading the steer. Give the watch its usual read-settle window in this one
- * ambiguous case. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment.
+ * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, then records a cancelled planner step and
+ * closes stdout, all within half a second. The answer alone cannot be told from a finished turn's, whatever of the
+ * turn was read, so every bare finish gets the usual read-settle window. An ordinary finish carries usage and does
+ * not wait. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment.
  */
 async function settledAnswer(
   state: AcpSessionState,
-  input: { readonly live: LiveSession; readonly answer: AcpAnswer },
+  live: LiveSession,
+  answer: AcpAnswer,
 ): Promise<AcpAnswer> {
-  const { answer, live } = input;
   const { steer } = state;
-  if (
-    answer.kind !== "result" ||
-    !isNativeEndTurn(answer) ||
-    answer.result.usage !== undefined ||
-    !steer.isFinishedByAgy ||
-    !steer.isAgyWatched ||
-    !steer.unshown.some(isPersonsMessage)
-  ) {
+  if (steer.nativeFinish !== "bare") {
     return answer;
   }
   steer.nextOutput = Promise.withResolvers<void>();
@@ -120,22 +119,73 @@ async function settledAnswer(
   } finally {
     steer.nextOutput = undefined;
   }
-  if (state.pendingDeadConnection !== live.connection || !steer.isPlannerCancelled) {
+  // A matching read settles only the input. It cannot make a cancelled turn succeed.
+  // EOF may have detached the connection or left it here for the final transcript poll.
+  const lost = state.live?.connection !== live.connection || state.pendingDeadConnection === live.connection;
+  if (!(lost && steer.isPlannerCancelled)) {
     return answer;
   }
-  steer.isFinishedByAgy = false;
+  steer.nativeFinish = undefined;
   steer.readAtFinish = new Set();
+  if (answer.kind === "refused") {
+    return answer;
+  }
   return { kind: "ended" };
+}
+
+/** A handoff is not a read. Give the transcript its normal late-read window after a Stop or loss. */
+async function settleInboxHandoffs(
+  state: AcpSessionState,
+  live: LiveSession,
+  answer: AcpAnswer,
+  opener: string,
+): Promise<void> {
+  const { inboxAtEnd, inboxByRead, inboxPrompts, nativeFinish, readAtFinish } = state.steer;
+  const uncertain: InboxPrompt[] = [];
+  for (const pending of inboxAtEnd) {
+    if (stillAdmitted(state, pending)) {
+      if (nativeFinish !== undefined && readAtFinish.has(pending.uuid)) {
+        confirmInboxPrompt(state, pending.uuid);
+      } else {
+        uncertain.push(pending);
+      }
+    }
+  }
+  inboxAtEnd.clear();
+  // A failed steer owns its own read window even when a different prompt finished with usage.
+  // Join that window before the trace seals its contributors or the launcher flushes the transcript.
+  const isStopped = answer.kind === "result" && stopReasonOf(answer.result) === "cancelled";
+  const reads = [...inboxByRead]
+    .filter((uuid) => uuid !== opener || !isStopped)
+    .flatMap((uuid) => inboxPrompts.get(uuid)?.settling ?? []);
+  if (uncertain.length > 0) {
+    reads.push(readSettled(state, answer));
+  }
+  await Promise.all(reads);
+  for (const pending of uncertain) {
+    finishInboxPrompt(state, pending, { live, isRejected: false });
+  }
 }
 
 /** Ends the turn: its result, unless its message is the next turn again (`settleSteersAtTurnEnd`); false then. */
 async function endPromptTurn(
   state: AcpSessionState,
   live: LiveSession,
-  options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
+  options: {
+    readonly answer: AcpAnswer;
+    readonly uuid: string;
+    readonly durationMs: number;
+  },
 ): Promise<boolean> {
   const { durationMs } = options;
-  const answer = await settledAnswer(state, { live, answer: options.answer });
+  const answer = await settledAnswer(state, live, options.answer);
+  const opener = state.steer.inboxPrompts.get(options.uuid);
+  if (opener !== undefined && opener.settling === undefined) {
+    state.steer.inboxAtEnd.add(opener);
+  }
+  if (state.steer.inboxAtEnd.size > 0 || state.steer.inboxByRead.size > 0) {
+    await settleInboxHandoffs(state, live, answer, options.uuid);
+  }
   confirmReadAtFinish(state, live);
   // What was given in the turn is shown, or run next, before the result says the turn ended. A message given again
   // that `agy` let go of unread once more is not answered: it is the next turn, and its result comes with that.
@@ -172,15 +222,14 @@ async function endPromptTurn(
   }
   const error = unusableReasonOf(answer, detail);
   // Given back by an `agy` that was lost, with none opened in its place, it is in no turn that ends with this.
-  state.interaction.settleInput(options.uuid, { status: "dropped", reason: error });
+  const failedAttempt = { durationMs, model: state.currentModel, window };
+  state.interaction.settleInput(options.uuid, { status: "dropped", reason: error, failedAttempt });
   live.drawer.endTurn({
     userMessageUuid: options.uuid,
     stopReason: undefined,
     error,
-    durationMs,
     usage: EMPTY_USAGE,
-    model: state.currentModel,
-    window,
+    ...failedAttempt,
   });
   noteAnswered(state, options.uuid);
   return true;

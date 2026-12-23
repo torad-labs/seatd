@@ -69,6 +69,8 @@ test("watchDirectoryFile delivers events on target write and ignores unrelated f
     }),
   ).toBeUndefined();
 
+  expect(readFileIdentity(dir)).toBeUndefined();
+  expect(readFileIdentity(`${dir}/transcript.jsonl`)).toBeUndefined();
   let events = 0;
   const watcher = watchDirectoryFile({
     dirPath: dir,

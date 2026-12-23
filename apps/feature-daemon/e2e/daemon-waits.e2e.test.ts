@@ -172,11 +172,12 @@ function running<T>(answer: Promise<T>): { readonly answer: Promise<T>; isAnswer
   return { answer, isAnswered: () => isAnswered || failure !== undefined };
 }
 
-/** Resolves once `seen` holds `count` endings, turning nothing but real time. */
-async function seenAtLeast(seen: readonly string[], count: number): Promise<void> {
-  while (seen.length < count) {
+/** Wait for the extension's starts and endings without turning the daemon clock. */
+async function expectTrace(seen: readonly string[], expected: readonly string[]): Promise<void> {
+  while (seen.length < expected.length) {
     await Bun.sleep(1);
   }
+  expect(seen).toEqual(expected);
 }
 
 async function bootWaiting(): Promise<{ readonly daemon: BootedDaemon; readonly seen: string[] }> {
@@ -186,65 +187,48 @@ async function bootWaiting(): Promise<{ readonly daemon: BootedDaemon; readonly 
 }
 
 describe("a waiting verb's waits through the root", () => {
-  test("waits on a seat's screen while another connection's verbs are answered, and answers once the screen shows its text", async () => {
+  test("a short deadline, a screen match and a kill release only their own waiters", async () => {
     const { daemon, seen } = await bootWaiting();
     expect(daemon.host.hello.capabilities.at(-1)).toBe("probe-waits");
-    unwrap(await daemon.host.spawn({ seat: "waiter", provider: "claude" }));
-    const call = running(
+    const seat = "waiter";
+    unwrap(await daemon.host.spawn({ seat, provider: "claude" }));
+    const screen = running(
       hostWait(daemon, {
         verb: "probeWaitScreen",
-        args: { seat: "waiter", text: "sim seat ready" },
+        args: { seat, text: "sim seat ready" },
         timeoutMs: LONG_DEADLINE_MS,
       }),
     );
-    await seenAtLeast(seen, 1);
-    // The host's own connection is answered while the wait holds its connection.
-    expect(unwrap(await daemon.host.list()).seats.map((row) => row.seat)).toEqual(["waiter"]);
-    expect(call.isAnswered()).toBe(false);
-
-    // The sim seat greets on its first input.
-    unwrap(await daemon.host.write({ seat: "waiter", bytes: "\r" }));
-    expect(unwrap(await call.answer)).toEqual({ met: true });
-  });
-
-  test("waits on a seat's state, and answers when a kill ends the seat", async () => {
-    const { daemon, seen } = await bootWaiting();
-    unwrap(await daemon.host.spawn({ seat: "mortal", provider: "claude" }));
-    const call = running(
-      hostWait(daemon, { verb: "waitExit", args: { seat: "mortal" }, timeoutMs: MAX_WAIT_MS }),
+    const exit = running(hostWait(daemon, { verb: "waitExit", args: { seat }, timeoutMs: MAX_WAIT_MS }));
+    const short = running(
+      hostWait(daemon, {
+        verb: "probeWaitScreen",
+        args: { seat, text: "never" },
+        timeoutMs: SHORT_DEADLINE_MS,
+      }),
     );
-    await seenAtLeast(seen, 1);
-    expect(unwrap(await daemon.host.alive("mortal")).isAlive).toBe(true);
-    expect(call.isAnswered()).toBe(false);
+    await expectTrace(seen, ["start", "start", "start"]);
+    daemon.root.clock.advance(SHORT_DEADLINE_MS - 1);
+    unwrap(await daemon.host.alive(seat));
+    expect(short.isAnswered()).toBe(false);
 
-    expect(unwrap(await drive(daemon.root, daemon.host.kill("mortal"))).isKilled).toBe(true);
-    expect(unwrap(await call.answer)).toEqual({ met: true, state: "exited" });
-    expect(seen).toEqual(["start", "met"]);
+    daemon.root.clock.advance(1);
+    expect(await short.answer).toEqual({ ok: true, value: { met: false, ending: "deadline" } });
+    expect(unwrap(await daemon.host.list()).seats.map((row) => row.seat)).toEqual([seat]);
+    expect(screen.isAnswered()).toBe(false);
+    expect(exit.isAnswered()).toBe(false);
+    unwrap(await daemon.host.write({ seat, bytes: "\r" }));
+    expect(unwrap(await screen.answer)).toEqual({ met: true });
+    expect(unwrap(await daemon.host.alive(seat)).isAlive).toBe(true);
+    expect(exit.isAnswered()).toBe(false);
+    expect(unwrap(await drive(daemon.root, daemon.host.kill(seat))).isKilled).toBe(true);
+    expect(unwrap(await exit.answer)).toEqual({ met: true, state: "exited" });
+    expect(seen).toEqual(["start", "start", "start", "deadline", "met", "met"]);
   });
 });
 
 describe("what ends a waiting verb's wait through the root", () => {
-  test("its deadline ends the wait, on the daemon's clock, and the call answers what it saw", async () => {
-    const { daemon, seen } = await bootWaiting();
-    unwrap(await daemon.host.spawn({ seat: "quiet", provider: "claude" }));
-    const call = running(
-      hostWait(daemon, {
-        verb: "probeWaitScreen",
-        args: { seat: "quiet", text: "never" },
-        timeoutMs: SHORT_DEADLINE_MS,
-      }),
-    );
-    await seenAtLeast(seen, 1);
-    daemon.root.clock.advance(SHORT_DEADLINE_MS - 1);
-    unwrap(await daemon.host.alive("quiet"));
-    expect(call.isAnswered()).toBe(false);
-
-    daemon.root.clock.advance(1);
-    expect(await call.answer).toEqual({ ok: true, value: { met: false, ending: "deadline" } });
-    expect(seen).toEqual(["start", "deadline"]);
-  });
-
-  test("a closed connection ends the wait in the daemon, and the caller hears its abort", async () => {
+  test("dropping a caller cancels only its wait; quiesce then refuses the surviving wait without blocking", async () => {
     const { daemon, seen } = await bootWaiting();
     const caller = new AbortController();
     const call = hostWait(daemon, {
@@ -253,19 +237,17 @@ describe("what ends a waiting verb's wait through the root", () => {
       timeoutMs: MAX_WAIT_MS,
       signal: caller.signal,
     });
-    await seenAtLeast(seen, 1);
+    const other = running(
+      hostWait(daemon, { verb: "waitExit", args: { seat: "absent" }, timeoutMs: MAX_WAIT_MS }),
+    );
+    await expectTrace(seen, ["start", "start"]);
     caller.abort();
     expect(await call).toEqual({ ok: false, error: { kind: "closed", reason: "the client was closed" } });
-    await seenAtLeast(seen, 2);
-    expect(seen).toEqual(["start", "dropped"]);
-  });
+    await expectTrace(seen, ["start", "start", "dropped"]);
+    expect(other.isAnswered()).toBe(false);
 
-  test("the quiesce ends a wait with its refusal and is not held by it", async () => {
-    const { daemon, seen } = await bootWaiting();
-    const call = hostWait(daemon, { verb: "waitExit", args: { seat: "absent" }, timeoutMs: MAX_WAIT_MS });
-    await seenAtLeast(seen, 1);
     expect(unwrap(await drive(daemon.root, daemon.host.quiesce())).isQuiesced).toBe(true);
-    expect(await call).toEqual({
+    expect(await other.answer).toEqual({
       ok: false,
       error: {
         kind: "refused",
@@ -273,8 +255,7 @@ describe("what ends a waiting verb's wait through the root", () => {
         reason: "server is quiescing — waitExit stopped waiting",
       },
     });
-    await seenAtLeast(seen, 2);
-    expect(seen).toEqual(["start", "quiesced"]);
+    await expectTrace(seen, ["start", "start", "dropped", "quiesced"]);
   });
 });
 

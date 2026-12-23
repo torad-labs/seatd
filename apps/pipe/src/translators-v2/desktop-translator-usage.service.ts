@@ -92,6 +92,7 @@ function handleUsageFact(host: DesktopHost, fact: UsageFact): void {
   }
   const { use } = activeTurn;
   use.model = model ?? use.model;
+  use.window = payload.contextWindow ?? use.window;
   if (mode !== "cumulative" || payload.scope === activeTurn.turn) {
     use.counts = countsIn(payload) ?? use.counts;
   }

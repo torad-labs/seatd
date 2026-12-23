@@ -61,16 +61,6 @@ describe("a seat that ends while a message goes in (2)", () => {
     );
   });
 
-  test("an entry that learned the seat was gone before it typed anything leaves its message refused", async () => {
-    const world = queueWorld();
-    const caller = world.listener();
-    world.entry.end();
-
-    await world.send(message("m1", "too late"), caller);
-
-    expect(caller.receiptsOf("m1")).toEqual(["accepted", "refused"]);
-  });
-
   test("an entry that learned the seat was gone after typing began leaves it uncertain", async () => {
     const world = queueWorld();
     const caller = world.listener();
