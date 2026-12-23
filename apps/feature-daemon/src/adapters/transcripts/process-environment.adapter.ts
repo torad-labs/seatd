@@ -133,7 +133,11 @@ function snapshot(
   });
 }
 
-/** Reads only profile-referenced variables from the launch, or a uniquely evidenced direct harness child. */
+/**
+ * Reads only profile-referenced variables from the launch, or a uniquely evidenced direct harness child. One look: the
+ * process may have changed while it was read, so a caller asks `isCurrent`, which looks again, before it uses or records
+ * what the answer led to.
+ */
 export function resolveOwnedEnvironment(
   source: EnvironmentObservation,
   owner: ProcessOwner,
@@ -144,17 +148,13 @@ export function resolveOwnedEnvironment(
 ): OwnedEnvironment {
   try {
     const keys = environmentKeys(options.requested);
-    const before = snapshot(source, owner, keys, options.evidence);
-    const after = snapshot(source, owner, keys, options.evidence);
-    if (!sameSnapshot(before, after)) {
-      return { kind: "unavailable" };
-    }
+    const seen = snapshot(source, owner, keys, options.evidence);
     return {
       kind: "resolved",
-      values: before.values,
+      values: seen.values,
       isCurrent: (): boolean => {
         try {
-          return sameSnapshot(before, snapshot(source, owner, keys, options.evidence));
+          return sameSnapshot(seen, snapshot(source, owner, keys, options.evidence));
         } catch (error) {
           if (error instanceof ProcessReadUnavailableError || isExpectedFsError(error)) {
             return false;

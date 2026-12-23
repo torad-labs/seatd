@@ -76,14 +76,18 @@ function lookupOf(deps: TranscriptAdapterDeps, seat: SeatName): SeatLookup | und
 function locateByRecord(
   state: RolloutState,
   seat: SeatName,
-  options: { readonly layout: ProcessRecordsLayout; readonly lookup: TranscriptLookup },
+  options: {
+    readonly layout: ProcessRecordsLayout;
+    readonly lookup: TranscriptLookup;
+    isCurrent(): boolean;
+  },
 ): string | undefined {
-  const { layout, lookup } = options;
+  const { layout, lookup, isCurrent } = options;
   const seatProcess = processOf(state.deps, seat);
   if (seatProcess === undefined) {
     return transcriptAfterRecord(state, seat, lookup) ?? state.locator.findPinnedTranscript(layout, lookup);
   }
-  const recorded = recordedTranscriptOf(state, seat, { layout, lookup, process: seatProcess });
+  const recorded = recordedTranscriptOf(state, seat, { layout, lookup, process: seatProcess, isCurrent });
   if (recorded !== undefined) {
     return recorded;
   }
@@ -101,14 +105,15 @@ function locateSessionFilesTranscript(
     readonly layout: SessionFilesLayout;
     readonly lookup: TranscriptLookup;
     readonly seatProcess: SeatProcess | undefined;
+    isCurrent(): boolean;
   },
 ): string | undefined {
-  const { layout, lookup, seatProcess } = options;
+  const { layout, lookup, seatProcess, isCurrent } = options;
   if (seatProcess !== undefined) {
     const inspected = inspectSession(state, seat, { query: { layout, lookup }, isFresh: false });
     const { sessionId } = inspected.result;
     if (inspected.result.state === "known" && sessionId !== null) {
-      if (sessionId !== lookup.sessionId) {
+      if (sessionId !== lookup.sessionId && isCurrent()) {
         try {
           state.deps.recordRunningSession?.(seat, sessionId, seatProcess);
         } catch (error) {
@@ -182,9 +187,9 @@ function locateSource(
   if (nativeSessionId !== undefined) {
     return locateExplicitSession(state, seatLookup, nativeSessionId);
   }
-  const { layout, lookup } = seatLookup;
+  const { layout, lookup, isCurrent } = seatLookup;
   const binding = boundTranscript(state, seat, {
-    query: { layout, lookup, isCurrent: seatLookup.isCurrent },
+    query: { layout, lookup, isCurrent },
   });
   if (binding.kind === "bound") {
     return sourceIfCurrent(seatLookup, binding.path);
@@ -194,9 +199,9 @@ function locateSource(
   }
   switch (layout.format) {
     case "processRecords":
-      return sourceIfCurrent(seatLookup, locateByRecord(state, seat, { layout, lookup }));
+      return sourceIfCurrent(seatLookup, locateByRecord(state, seat, { layout, lookup, isCurrent }));
     case "dayFolders":
-      return sourceIfCurrent(seatLookup, locateRollout(state, seat, { layout, lookup })?.path);
+      return sourceIfCurrent(seatLookup, locateRollout(state, seat, { layout, lookup, isCurrent })?.path);
     case "sessionFiles":
       return sourceIfCurrent(
         seatLookup,
@@ -204,6 +209,7 @@ function locateSource(
           layout,
           lookup,
           seatProcess: processOf(state.deps, seat),
+          isCurrent,
         }),
       );
     default: {
@@ -250,7 +256,11 @@ function runningSessionOf(
   if (seatLookup?.layout?.format !== "dayFolders") {
     return undefined;
   }
-  const rollout = locateRollout(state, seat, { layout: seatLookup.layout, lookup: seatLookup.lookup });
+  const rollout = locateRollout(state, seat, {
+    layout: seatLookup.layout,
+    lookup: seatLookup.lookup,
+    isCurrent: seatLookup.isCurrent,
+  });
   if (rollout?.sessionId === undefined || !seatLookup.isCurrent()) {
     return undefined;
   }

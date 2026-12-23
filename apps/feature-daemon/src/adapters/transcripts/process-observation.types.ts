@@ -82,7 +82,10 @@ export type OwnedEnvironment =
       readonly kind: "resolved";
       /** Only profile path-template variables requested by the caller; never a process's whole environment. */
       readonly values: ReadonlyMap<string, string | undefined>;
-      /** Re-reads the selected process and requested variables before an irreversible use. */
+      /**
+       * Re-reads the selected process and requested variables. The answer was read once, so it is asked before the answer
+       * is used, or a session found through it is recorded.
+       */
       isCurrent(): boolean;
     }
   | { readonly kind: "unavailable" };

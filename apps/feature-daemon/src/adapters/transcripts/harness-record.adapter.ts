@@ -77,6 +77,8 @@ export function recordedTranscriptOf(
     readonly layout: ProcessRecordsLayout;
     readonly lookup: TranscriptLookup;
     readonly process: SeatProcess;
+    /** Whether the layout is still the one the process uses, asked before a session it did not store is recorded. */
+    isCurrent(): boolean;
   },
 ): string | undefined {
   const { layout, lookup, process } = query;
@@ -94,6 +96,10 @@ export function recordedTranscriptOf(
     state.recordedSessions.delete(seat);
     return undefined;
   }
+  const isNew = found.sessionId !== lookup.sessionId;
+  if (isNew && !query.isCurrent()) {
+    return undefined;
+  }
   const recorded: RecordedSession = {
     process: { pid: process.pid, startedAtMs: process.startedAtMs },
     sessionId: found.sessionId,
@@ -105,7 +111,7 @@ export function recordedTranscriptOf(
   // the declaration does not is handed over whenever it is read, so a re-declare that lands after the record first
   // spoke is overridden on the next look, as a re-declare before it is. Once recorded, the stored session is the
   // record's and the comparison stops; while recording is refused the doc lets the next look try again.
-  if (found.sessionId !== lookup.sessionId) {
+  if (isNew) {
     tellRecordedSession(state, seat, recorded);
   }
   return found.path;

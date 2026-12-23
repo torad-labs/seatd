@@ -95,6 +95,8 @@ interface RolloutQuery {
   readonly layout: DayFoldersLayout;
   readonly lookup: TranscriptLookup;
   readonly own: SeatProcess | undefined;
+  /** Whether the folders are still the ones the process uses, asked before a session found in them is recorded. */
+  isCurrent(): boolean;
 }
 
 /**
@@ -150,7 +152,7 @@ function rolloutOfStart(
   seat: SeatName,
   query: RolloutQuery & { readonly own: SeatProcess },
 ): FoundRollout | undefined {
-  const { layout, lookup, own: seatProcess } = query;
+  const { layout, lookup, own: seatProcess, isCurrent } = query;
   const neighbours = neighboursOf(state, seat, { layout, workDir: lookup.workDir, own: seatProcess });
   if (neighbours.kind === "unknown") {
     return undefined;
@@ -171,20 +173,32 @@ function rolloutOfStart(
     return undefined;
   }
   if (sessionId !== undefined) {
-    bindSession(state, seat, { sessionId, process: seatProcess, pinnedId: lookup.sessionId });
+    bindSession(state, seat, { sessionId, process: seatProcess, pinnedId: lookup.sessionId, isCurrent });
   }
   return { path: own, sessionId, process: seatProcess };
 }
 
-/** Binds the process to the session its start found, and tells the daemon when that is not the session already pinned. */
+/**
+ * Binds the process to the session its start found, and tells the daemon when that is not the session already pinned.
+ * One that is not pinned is neither bound nor told when the folders it was found in are no longer the process's.
+ */
 function bindSession(
   state: RolloutState,
   seat: SeatName,
-  bound: { readonly sessionId: string; readonly process: SeatProcess; readonly pinnedId: string | undefined },
+  bound: {
+    readonly sessionId: string;
+    readonly process: SeatProcess;
+    readonly pinnedId: string | undefined;
+    isCurrent(): boolean;
+  },
 ): void {
   const { sessionId, process } = bound;
+  const isNew = sessionId !== bound.pinnedId;
+  if (isNew && !bound.isCurrent()) {
+    return;
+  }
   rememberSessionOf(state, seat, { process, sessionId });
-  if (sessionId !== bound.pinnedId) {
+  if (isNew) {
     tellRunningSession(state.deps, { seat, sessionId, process });
   }
 }
@@ -193,9 +207,13 @@ function bindSession(
 export function locateRollout(
   state: RolloutState,
   seat: SeatName,
-  options: { readonly layout: DayFoldersLayout; readonly lookup: TranscriptLookup },
+  options: {
+    readonly layout: DayFoldersLayout;
+    readonly lookup: TranscriptLookup;
+    isCurrent(): boolean;
+  },
 ): FoundRollout | undefined {
-  const { layout, lookup } = options;
+  const { layout, lookup, isCurrent } = options;
   const own = processOf(state.deps, seat);
   if (own !== undefined) {
     const runtime = runtimeRolloutOf(state, { layout, homeDir: lookup.homeDir, process: own });
@@ -204,7 +222,7 @@ export function locateRollout(
     }
     if (runtime.kind === "known") {
       const found = pinnedRollout(state, seat, {
-        query: { layout, lookup, own },
+        query: { layout, lookup, own, isCurrent },
         pinned: runtime.file.path,
         sessionId: runtime.sessionId,
         evidence: { kind: "runtime", identity: runtime.file },
@@ -212,14 +230,19 @@ export function locateRollout(
       if (found === undefined) {
         return undefined;
       }
-      bindSession(state, seat, { sessionId: runtime.sessionId, process: own, pinnedId: lookup.sessionId });
+      bindSession(state, seat, {
+        sessionId: runtime.sessionId,
+        process: own,
+        pinnedId: lookup.sessionId,
+        isCurrent,
+      });
       return { ...found, process: own };
     }
   }
   const pinned = locatePinnedRollout(state, layout, lookup);
   if (pinned !== undefined && lookup.sessionId !== undefined) {
     return pinnedRollout(state, seat, {
-      query: { layout, lookup, own },
+      query: { layout, lookup, own, isCurrent },
       pinned,
       sessionId: lookup.sessionId,
       evidence: { kind: "pin" },
@@ -228,7 +251,7 @@ export function locateRollout(
   if (own === undefined) {
     return undefined;
   }
-  return rolloutOfStart(state, seat, { layout, lookup, own });
+  return rolloutOfStart(state, seat, { layout, lookup, own, isCurrent });
 }
 
 /** The seat's running process; undefined when it has none, or it cannot be read. */
