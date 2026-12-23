@@ -135,6 +135,22 @@ const OWED = [
   { type: "queue-operation", operation: "dequeue", commandUuid: "p-1" },
 ].map((line) => JSON.stringify(line));
 
+test("a peer message handed to a turn that goes on past a drop is answered by the reply it ends with", async () => {
+  const argv = ["--resume=claude-sess-99"];
+  const dropped = await startSession({ argv, existingTranscript: OWED.join("\n") });
+  await dropped.finish(DROP);
+  await goOn(dropped);
+  await dropped.finish("Cleared it.");
+  await dropped.close();
+  expect(promptTextOf(dropped.agy, 1)).toContain(UNANSWERED);
+
+  const existingTranscript = [...OWED, ...dropped.harness.transcriptLines].join("\n");
+  const next = await startSession({ argv, existingTranscript });
+  await next.finish("Yes?");
+  await next.close();
+  expect(promptTextOf(next.agy, 1)).not.toContain(UNANSWERED);
+});
+
 test("a peer message handed to a turn that fails on a drop is read, and still unanswered", async () => {
   const argv = ["--resume=claude-sess-99"];
   const failed = await startSession({ argv, existingTranscript: OWED.join("\n") });
