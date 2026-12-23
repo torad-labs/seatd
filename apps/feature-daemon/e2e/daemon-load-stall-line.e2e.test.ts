@@ -151,18 +151,7 @@ afterAll(async () => {
   await removePlace(daemon?.place);
 });
 
-test("a daemon answering ordinary requests, never late, writes no warning", async () => {
-  const from = (await daemon.logLines()).length;
-  const until = Date.now() + QUIET_MS;
-  let failed = 0;
-  while (Date.now() < until) {
-    const answers = [await daemon.host.whoami(), await daemon.host.list()];
-    failed += answers.filter((answer) => !answer.ok).length;
-  }
-  expect(failed).toBe(0);
-  expect(await warningsFrom(from)).toEqual([]);
-});
-
+// First, while no request has been made of this daemon: the warning counts every verb since the watch last looked.
 test(
   "stopped for 8 s while it answers a waitFor, it writes one warning once continued: how late, the verb, and the share of its watchdog",
   async () => {
@@ -209,6 +198,18 @@ test(
   },
   TEST_MS,
 );
+
+test("a daemon answering ordinary requests, never late, writes no warning", async () => {
+  const from = (await daemon.logLines()).length;
+  const until = Date.now() + QUIET_MS;
+  let failed = 0;
+  while (Date.now() < until) {
+    const answers = [await daemon.host.whoami(), await daemon.host.list()];
+    failed += answers.filter((answer) => !answer.ok).length;
+  }
+  expect(failed).toBe(0);
+  expect(await warningsFrom(from)).toEqual([]);
+});
 
 describe("a daemon whose main thread alone is held for 8 s", () => {
   let hold: MainThreadHold;
