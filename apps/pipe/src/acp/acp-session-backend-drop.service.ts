@@ -57,11 +57,18 @@ async function waitForRetry(
   }
 }
 
-function canContinue(state: AcpSessionState, live: LiveSession): boolean {
+/** The turn is still open on the `agy` that held it, which can be asked to go on. */
+function isStillOpen(state: AcpSessionState, live: LiveSession): boolean {
+  return state.live === live && state.pendingDeadConnection === undefined && state.isTurnRunning;
+}
+
+/**
+ * No card waits on the person and no call on its answer: `agy` is never asked to go on past one, as it may make the
+ * call again. Asked once the wait is over, not before: `agy`'s transcript can say that a command went to the
+ * background after the call made on it was dropped.
+ */
+function isSettled(state: AcpSessionState, live: LiveSession): boolean {
   return (
-    state.live === live &&
-    state.pendingDeadConnection === undefined &&
-    state.isTurnRunning &&
     state.pendingPermissions.size === 0 &&
     state.steer.openForegroundTools.size === 0 &&
     !live.drawer.hasUnansweredTools()
@@ -137,7 +144,7 @@ async function recoverBackendDrop(
   if (turn.isStopped) {
     return { answer: CANCELLED, opener };
   }
-  if (state.isClosed || delay > MAX_DELAY_MS || !canContinue(state, live)) {
+  if (state.isClosed || delay > MAX_DELAY_MS || !isStillOpen(state, live)) {
     return dropped;
   }
   const reason = answer.message;
@@ -148,7 +155,7 @@ async function recoverBackendDrop(
   if (turn.isStopped) {
     return { answer: CANCELLED, opener };
   }
-  if (state.isClosed || !canContinue(state, live)) {
+  if (state.isClosed || !(isStillOpen(state, live) && isSettled(state, live))) {
     return dropped;
   }
   return await recoverBackendDrop(state, live, await goOn(state, live, opener), delay * MULTIPLIER);

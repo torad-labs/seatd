@@ -239,10 +239,12 @@ test("a peer message handed to a turn that fails on a drop is read, and still un
   const failed = await startSession({ argv, existingTranscript: OWED.join("\n") });
   expect(handedTo(failed)).toContain(UNANSWERED);
   failed.wakeup.emit(readStepOf(failed.agy, 1));
-  // A call still open can not be repeated, so the turn ends here.
+  // A call still open after the wait can not be repeated, so the turn ends there.
   failed.agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "open", title: "run_command" }));
   await waitUntil(() => JSON.stringify(failed.harness.emitted).includes("tool_use"));
   await failed.finish(gaveUp());
+  failed.clock.advance(FIRST_DELAY);
+  await waitUntil(() => failed.results().length === 1);
   await failed.close();
   expect(failed.results()[0]?.is_error).toBe(true);
 

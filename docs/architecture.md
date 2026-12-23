@@ -157,9 +157,11 @@ one of the missing-entity 404, backend 500 and 503, deadline and stream-reset fo
 `acp-agy-recovery.json`. Validation, authentication, permission, quota and cancellation failures never
 trigger it, whatever `agy` says of them.
 
-With all tools and permission requests settled, the translator waits 2, 4, 8, 16, 32 and 64 seconds
-before successive attempts. Each attempt gives a short continuation to a new `agy` on the same
-conversation. The original input, tool results and Desktop turn stay in place. Text `agy` streamed before
+The translator waits 2, 4, 8, 16, 32 and 64 seconds before successive attempts. Each attempt gives a short
+continuation to a new `agy` on the same conversation, and is made only with every tool call and permission
+request settled: one still open once the wait is over ends the turn. The wait comes first because the
+transcript can say that a command went to the background after the call made on it has failed. The original
+input, tool results and Desktop turn stay in place. Text `agy` streamed before
 the failure stays a message of its own, and the turn's reply is what it says after going on. A message
 sent during a wait, or not yet read when `agy` gave up, joins the turn with the next attempt. Desktop sees
 one result and the session stays busy until success, Stop or final failure. A turn that cannot go on ends

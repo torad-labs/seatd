@@ -10,8 +10,10 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * now rightly `too_late` behind a message on its way to `agy` that Desktop asked to withdraw too late, answered
  * `cancelled: false`, which still runs before a change the pressed message may not pass. The checker took it for
  * withdrawn. The third: rightly `applied` on a message sent while `agy` was opened again for one given back unread, lost
- * once more with a steer it was never given, which joins the moved message's turn. In each, the message Send now moved goes ahead of those waiting before it, which an exception excuses;
- * nothing else may break an invariant. Run on every check.
+ * once more with a steer it was never given, which joins the moved message's turn. The last: a message `agy` let go of
+ * unread went to the front of the queue whenever another waited behind it, ahead of a mode change and of the message
+ * Send now had moved, and ran to its end first, unstopped. In each, the message Send now moved goes ahead of those
+ * waiting before it, which an exception excuses; nothing else may break an invariant. Run on every check.
  */
 
 const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
@@ -74,6 +76,23 @@ const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
     name: "Send now goes ahead of a message still waiting, in a turn stopped before agy was given it",
     // Seed 811029641.
     ops: [USER, LATER, USER, LATER, END_TURN, USER, SEND_NOW, EXIT, { kind: "finish", end: "cancelled" }],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now goes ahead of a message let go of unread as agy is opened again, a mode change and a later one waiting",
+    // Seed -389343919.
+    ops: [
+      USER,
+      SLOW_OPEN,
+      { kind: "read", isCut: false },
+      USER,
+      { kind: "finish", end: "cancelled" },
+      EXIT,
+      { kind: "mode", mode: "default" },
+      LATER,
+      USER,
+      SEND_NOW,
+    ],
     flags: { model: NEON_NAME, effort: undefined },
   },
 ];

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { DONE, DROP, FIRST_DELAY, gaveUp, startSession } from "./_acp-backend-drop-scene.ts";
+import { DONE, DROP, FIRST_DELAY, gaveUp, type Scene, startSession } from "./_acp-backend-drop-scene.ts";
 import { assistantTexts, replayUuids } from "./_acp-end-turn-helpers.ts";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
+import { askPermission } from "./_acp-interaction-scene.ts";
 import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
@@ -108,14 +109,60 @@ test("a spent quota ends the turn with agy's words at once, though agy says that
   expect(scene.results()[0]?.result).toContain(quota);
 });
 
-test("a call with no answer yet is never repeated: the turn ends on the drop", async () => {
+/** `agy` calls a command, and its backend drops the call that would have gone on from it. */
+async function droppedAfterCommand(): Promise<Scene> {
   const scene = await startSession();
-  scene.agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "tool", title: "run_command" }));
+  scene.agy.emit(
+    updateOf({
+      sessionUpdate: "tool_call",
+      toolCallId: "tool",
+      name: "run_command",
+      title: "make lint",
+      kind: "execute",
+    }),
+  );
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("tool_use"));
   await scene.finish(gaveUp());
-  expect(scene.clock.pending()).toBe(0);
+  return scene;
+}
+
+test("a call still unanswered when the wait is over ends the turn, and is never repeated", async () => {
+  const scene = await droppedAfterCommand();
+  expect(scene.results()).toEqual([]);
+  scene.clock.advance(FIRST_DELAY);
+  await waitUntil(() => scene.results().length === 1);
   await scene.close();
   expect(scene.results()[0]?.is_error).toBe(true);
+  expect(promptsOf(scene.agy)).toHaveLength(1);
+});
+
+test("a card still open when the wait is over ends the turn, and agy is not asked to go on past it", async () => {
+  const scene = await startSession();
+  askPermission(scene.agy, "edit");
+  await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("can_use_tool"));
+  await scene.finish(gaveUp());
+  scene.clock.advance(FIRST_DELAY);
+  await waitUntil(() => scene.results().length + promptsOf(scene.agy).length > 1);
+  await scene.close();
+  expect(promptsOf(scene.agy)).toHaveLength(1);
+  expect(scene.results()[0]?.is_error).toBe(true);
+});
+
+test("a command agy's transcript shows in the background only after the drop does not keep the turn from going on", async () => {
+  const scene = await droppedAfterCommand();
+  scene.wakeup.emit({
+    kind: "tool_result",
+    status: "RUNNING",
+    content: "Tool is running as a background task with task id: agy-sess-1/task-3",
+    backgroundTaskId: "agy-sess-1/task-3",
+    backgroundDescription: "make lint",
+  });
+  scene.clock.advance(FIRST_DELAY);
+  await waitUntil(() => scene.turns.length + scene.results().length > 1);
+  expect(scene.results()).toEqual([]);
+  await scene.reply("Lint runs in the background.");
+  await scene.close();
+  expect(scene.results().map((line) => line.is_error)).toEqual([false]);
 });
 
 test("Stop while agy goes on wins over a second drop", async () => {
