@@ -77,7 +77,7 @@ describe("a store that refuses a write", () => {
     expect(world.inbox.find(world.seat, "m1")).toBeUndefined();
   });
 
-  test("failed typing and Enter marks block their own effects; recovery enters the message exactly once", async () => {
+  test("a failed typing mark blocks entering until the stored message can be typed once", async () => {
     const world = queueWorld();
     const caller = world.listener();
     world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
@@ -86,10 +86,20 @@ describe("a store that refuses a write", () => {
     expect(world.entry.entered()).toEqual([]);
     expect(caller.receiptsOf("m1")).not.toContain("entering");
     expect(world.inbox.find(world.seat, "m1")?.stage).toBe("waiting");
+    expect(caller.heldOf("m1")).toMatchObject([{ reason: "store-failed" }]);
 
+    world.inbox.breaksUpdate = (): boolean => false;
+    await world.tick();
+    expect(world.entry.entered().map((entered) => entered.text)).toEqual(["Ship it"]);
+    expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entering")).toHaveLength(1);
+  });
+
+  test("a failed Enter mark reports its own hold and recovery enters the message once", async () => {
+    const world = queueWorld();
+    const caller = world.listener();
     world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean =>
       row.seam.kind === "terminal" && row.seam.enterAt !== undefined;
-    await world.tick();
+    await world.send(message("m1", "Ship it"), caller);
     expect(world.entry.entered()).toEqual([]);
     expect(caller.receiptsOf("m1").filter((receipt) => receipt === "entering")).toHaveLength(1);
     expect(caller.receiptsOf("m1")).not.toContain("entered");

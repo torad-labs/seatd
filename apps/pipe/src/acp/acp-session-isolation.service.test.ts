@@ -130,6 +130,8 @@ test("EOF drains a hook-held turn and still closes agy and runs SessionEnd when 
   const prompts = agy.calls.filter((call) => call.method === "session/prompt");
   expect(prompts).toHaveLength(1);
   expect(JSON.stringify(prompts[0])).toContain("Do not drop me");
+  const results = harness.emitted.filter((line) => line.type === "result");
+  expect(results.map((line) => [line.user_message_uuid, line.is_error])).toEqual([["u-eof", false]]);
   expect(isAgyClosed).toBe(true);
   expect(isSessionEndCalled).toBe(true);
 });

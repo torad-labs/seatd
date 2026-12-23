@@ -15,6 +15,15 @@ import {
 } from "./_access-world.ts";
 
 describe("access service: the host's token", () => {
+  test("without configured roles only the host receives a grant", () => {
+    const { access, clientTokens } = createFixture();
+    expectOk(access.publishClientTokens());
+    expect(clientTokens.writtenOrder()).toEqual(["host"]);
+    const token = clientTokens.stored(host) ?? "";
+    expect(access.identify(token)).toBeUndefined();
+    expect(expectOk(access.authenticate(token))).toEqual(host);
+  });
+
   test("a failed write leaves no host grant behind", () => {
     const { access, clientTokens, ids } = createFixture();
     const path = parseAbsolutePath("/home/user/.torad/host.token");
