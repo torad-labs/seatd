@@ -15,7 +15,8 @@ import type { RelaySink } from "./pipe-relay.service.ts";
 import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeLaunchDeps, StartMark } from "./pipe-run.types.ts";
 import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
-import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
+import { forwardSignals, guardStops } from "./pipe-signals.adapter.ts";
+import { signalExitOf, signalNumberOf } from "./pipe-signals.policy.ts";
 import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
 import { startMarkDirPrefixesOf } from "./pipe-start-mark.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
@@ -195,11 +196,8 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     callerInput: (): AsyncIterable<Uint8Array> => process.stdin,
     resolve: (command: string) => resolveCommand(command, cwd),
     nameFor: (input: UnnamedSeat) => freeSeatNameIn(cwd, input),
-    onSignal: (forward: (signal: string) => void): void => {
-      for (const signal of FORWARDED_SIGNALS) {
-        process.on(signal, () => forward(signal));
-      }
-    },
+    guardStops: (): void => guardStops((signal) => signalExitOf(host.signals, signal)),
+    onSignal: forwardSignals,
     membershipOf: (scope: string, pid: number) => host.membershipOf(scope, pid),
     signals: host.signals,
     processes: host.processes,

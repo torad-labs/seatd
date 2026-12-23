@@ -6,7 +6,7 @@ import { runPipe } from "../pipe/pipe-run.service.ts";
 /*
  * `seatd-pipe`, sent one real SIGTERM at a moment of its start that nobody outside it could hit on purpose. The first
  * argument names the moment: `listening`, as soon as it hears signals, or `started`, as soon as its program is there,
- * which is when it first asks the host about a process.
+ * which is when it first asks the host about it.
  */
 
 const ARGV_OFFSET = 2;
@@ -39,9 +39,10 @@ const { openProcessEvents: _events, ...deps } = createPipeProcessDeps(
 process.exit(
   await runPipe(args, {
     ...deps,
-    onSignal(forward: (signal: string) => void): void {
-      deps.onSignal(forward);
+    onSignal(forward: (signal: string) => void): () => void {
+      const release = deps.onSignal(forward);
       stopAt("listening");
+      return release;
     },
   }),
 );

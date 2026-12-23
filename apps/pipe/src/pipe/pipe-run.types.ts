@@ -148,8 +148,13 @@ export interface PipeRunDeps {
   resolve(command: string): string | undefined;
   /** The name a seat gets that was not given one, free among the seats seatd lists and the names it refused. */
   nameFor(input: UnnamedSeat): Promise<string>;
-  /** Hands each signal the launcher is sent, that would end it, to `forward`. */
-  onSignal(forward: (signal: string) => void): void;
+  /**
+   * Keeps a signal that would end the launcher from landing on it, from now on. It ends the launcher only when nobody
+   * has it by `onSignal` once the turn it came in is over.
+   */
+  guardStops(): void;
+  /** Hands each signal the launcher is sent, that would end it, to `forward`, until the call it answers with. */
+  onSignal(forward: (signal: string) => void): () => void;
   /**
    * Whether the process is in the containment the plan named, as the host's ContainmentMembership answers for it as
    * its own leader: `outside` once it has ended, and `unknown` when the host does not say.
