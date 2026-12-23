@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
 import { letSessionRun, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
-import { emitText } from "./_acp-end-turn-helpers.ts";
+import { assistantTexts, emitText } from "./_acp-end-turn-helpers.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -10,9 +11,9 @@ import {
   findControlReply,
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
+import { promptsOf } from "./_acp-steer-read-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps } from "./acp.types.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * A mode the person chose while `agy` was being opened, which that `agy` refuses once a message has begun on it. Desktop
@@ -20,16 +21,22 @@ import { runAcpSession } from "./acp-session.service.ts";
  * though it is well, and the message is given to one opened in the chosen mode.
  */
 
+const FINISHED: AcpAnswer = {
+  kind: "result",
+  result: { stopReason: "end_turn", usage: { inputTokens: 1 } },
+};
+
 /** An `agy` the test lets open and then refuse `plan`; it holds a prompt until the test, or its close, answers it. */
 function refusingPlanAgy(): {
   agy: ReturnType<typeof createFakeAgy>;
   opened: PromiseWithResolvers<void>;
-  refusal: PromiseWithResolvers<void>;
-  answered: PromiseWithResolvers<AcpAnswer>;
+  refuse(): void;
+  /** `agy` finishes the prompt it was given last. */
+  finish(): void;
 } {
   const opened = Promise.withResolvers<void>();
   const refusal = Promise.withResolvers<void>();
-  const answered = Promise.withResolvers<AcpAnswer>();
+  const prompts: PromiseWithResolvers<AcpAnswer>[] = [];
   const agy = createFakeAgy(async (method, params): Promise<AcpAnswer> => {
     if (method === "session/resume") {
       await opened.promise;
@@ -40,15 +47,23 @@ function refusingPlanAgy(): {
       return { kind: "refused", code: -32_602, message: "plan is disabled here" };
     }
     if (method === "session/prompt") {
-      return answered.promise;
+      const prompt = Promise.withResolvers<AcpAnswer>();
+      prompts.push(prompt);
+      return prompt.promise;
     }
     return { kind: "result", result: {} };
   });
+  const finish = (): void => prompts.at(-1)?.resolve(FINISHED);
   const close = (): void => {
-    answered.resolve({ kind: "ended" });
+    prompts.at(-1)?.resolve({ kind: "ended" });
     agy.connection.close();
   };
-  return { agy: { ...agy, connection: { ...agy.connection, close } }, opened, refusal, answered };
+  return {
+    agy: { ...agy, connection: { ...agy.connection, close } },
+    opened,
+    refuse: refusal.resolve,
+    finish,
+  };
 }
 
 interface Begun extends ReturnType<typeof refusingPlanAgy> {
@@ -68,7 +83,7 @@ async function begunBeforeRefusal(edges: Partial<AcpSessionDeps> = {}): Promise<
   const harness = createSessionHarness({ argv: ["--permission-mode=bypassPermissions"], agy: first });
   const stdin = createLineStream();
   const deps = { ...startingInTurn(harness, [first, agy, next]), ...edges };
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAgyDesktop(deps, stdin.iterable);
   const isAsked = (method: string, modeId?: string): boolean =>
     agy.calls.some((call) => call.method === method && call.params.modeId === modeId);
   stdin.push(controlLine("init", { subtype: "initialize" }));
@@ -86,17 +101,12 @@ async function begunBeforeRefusal(edges: Partial<AcpSessionDeps> = {}): Promise<
   return { ...refusing, harness, stdin, running, next };
 }
 
-const FINISHED: AcpAnswer = {
-  kind: "result",
-  result: { stopReason: "end_turn", usage: { inputTokens: 1 } },
-};
-
 test("a message begun on an agy that then refuses the mode chosen as it opened runs in that mode on the next one", async () => {
-  const { refusal, answered, harness, stdin, running, next } = await begunBeforeRefusal();
-  refusal.resolve();
+  const { refuse, finish, harness, stdin, running, next } = await begunBeforeRefusal();
+  refuse();
   await letSessionRun();
   // Left running, `agy` would finish the message now.
-  answered.resolve(FINISHED);
+  finish();
   await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
   stdin.end();
   await running;
@@ -114,19 +124,103 @@ test("a message begun on an agy that then refuses the mode chosen as it opened r
   expect(results).toEqual([["begun", false]]);
 });
 
+const DROP = "\n⚠ UNAVAILABLE (code 503): no backend\n";
+const NEWER_DROP = "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n";
+/** How long a turn waits after its first dropped call before `agy` is asked to go on. */
+const FIRST_WAIT_MS = 2000;
+
+/** How the turn ended, as Desktop is told it, and all `agy` was shown to say in it. */
+async function endOf({ harness, stdin, running }: Begun): Promise<readonly unknown[]> {
+  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
+  stdin.end();
+  await running;
+  const results = turnResults(harness.emitted).map((line) => [line.is_error, line.stop_reason, line.result]);
+  return [...results, assistantTexts(harness.emitted).join("")];
+}
+
 test("a turn waiting to go on past a backend drop ends when its agy refuses the mode, and never goes on in the old one", async () => {
   const clock = manualPipeTimer();
   const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
-  const { agy, refusal, answered, harness, stdin, running } = scene;
-  emitText(agy, "\n⚠ UNAVAILABLE (code 503): no backend\n");
-  answered.resolve(FINISHED);
+  const { agy, refuse, finish, harness, stdin, running } = scene;
+  emitText(agy, DROP);
+  finish();
   await waitUntil(() => clock.pending() > 0, "the wait");
-  refusal.resolve();
+  refuse();
   await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
   expect(clock.pending()).toBe(0);
-  expect(agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+  expect(promptsOf(agy)).toHaveLength(1);
   const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
   expect(results).toEqual([["begun", true]]);
+  expect(assistantTexts(harness.emitted)).toEqual([DROP]);
   stdin.end();
   await running;
+});
+
+test("the notice of a dropped call is shown though its agy is closed for refusing the mode before it answers", async () => {
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: manualPipeTimer() });
+  emitText(scene.agy, DROP);
+  await letSessionRun();
+  scene.refuse();
+  const why = "agy exited: agy did not take permission mode plan: plan is disabled here";
+  expect(await endOf(scene)).toEqual([[true, null, why], DROP]);
+});
+
+test("a turn cut off in its wait says the newer notice in its result, as it shows it", async () => {
+  const clock = manualPipeTimer();
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
+  const { agy, refuse, finish, harness, stdin, running } = scene;
+  emitText(agy, DROP);
+  finish();
+  await waitUntil(() => clock.pending() > 0, "the wait");
+  emitText(agy, NEWER_DROP);
+  await letSessionRun();
+  refuse();
+  await waitUntil(() => turnResults(harness.emitted).length > 0, "the message's result");
+  expect(assistantTexts(harness.emitted)).toEqual([NEWER_DROP]);
+  expect(turnResults(harness.emitted).map((line) => line.result)).toEqual([NEWER_DROP.trim()]);
+  stdin.end();
+  await running;
+});
+
+test.each([
+  ["finish", "refuse"],
+  ["refuse", "finish"],
+] as const)(
+  "a turn ended on a dropped call as agy refuses the mode is no success: %s, then %s",
+  async (first, second) => {
+    const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: manualPipeTimer() });
+    emitText(scene.agy, "Looking.");
+    emitText(scene.agy, DROP);
+    await letSessionRun();
+    scene[first]();
+    scene[second]();
+    expect(await endOf(scene)).toEqual([[true, null, DROP.trim()], `Looking.${DROP}`]);
+  },
+);
+
+test("a turn that went on past one dropped call and ends so on the next is no success either", async () => {
+  const clock = manualPipeTimer();
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
+  emitText(scene.agy, DROP);
+  scene.finish();
+  await waitUntil(() => clock.pending() > 0, "the wait");
+  clock.advance(FIRST_WAIT_MS);
+  await waitUntil(() => promptsOf(scene.agy).length === 2, "agy asked to go on");
+  emitText(scene.agy, "Looking.");
+  emitText(scene.agy, NEWER_DROP);
+  await letSessionRun();
+  scene.finish();
+  scene.refuse();
+  expect(await endOf(scene)).toEqual([[true, null, NEWER_DROP.trim()], `Looking.${NEWER_DROP}`]);
+});
+
+test("a stopped turn ended on a dropped call as agy refuses the mode is answered as stopped", async () => {
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: manualPipeTimer() });
+  emitText(scene.agy, "Looking.");
+  emitText(scene.agy, DROP);
+  scene.stdin.push(controlLine("stop", { subtype: "interrupt" }));
+  await waitUntil(() => findControlReply(scene.harness.emitted, "stop") !== undefined);
+  scene.finish();
+  scene.refuse();
+  expect(await endOf(scene)).toEqual([[true, "cancelled", ""], `Looking.${DROP}`]);
 });

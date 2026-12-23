@@ -9,8 +9,10 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * one, in the order sent, and the runner took the first before the one Send now had moved ahead of it. The second: Send
  * now rightly `too_late` behind a message on its way to `agy` that Desktop asked to withdraw too late, answered
  * `cancelled: false`, which still runs before a change the pressed message may not pass. The checker took it for
- * withdrawn. In each, the message Send now moved goes ahead of those waiting before it, which an exception excuses;
- * nothing else may break an invariant. Run on every check.
+ * withdrawn. The third: a message `agy` let go of unread went to the front of the queue whenever another waited behind
+ * it, ahead of a mode change and of the message Send now had moved, and ran to its end first, unstopped. In each, the
+ * message Send now moved goes ahead of those waiting before it, which an exception excuses; nothing else may break an
+ * invariant. Run on every check.
  */
 
 const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
@@ -55,6 +57,23 @@ const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
       SEND_NOW,
     ],
     flags: { model: NEON_NAME, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
+  },
+  {
+    name: "Send now goes ahead of a message let go of unread as agy is opened again, a mode change and a later one waiting",
+    // Seed -389343919.
+    ops: [
+      USER,
+      SLOW_OPEN,
+      { kind: "read", isCut: false },
+      USER,
+      { kind: "finish", end: "cancelled" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "mode", mode: "default" },
+      LATER,
+      USER,
+      SEND_NOW,
+    ],
+    flags: { model: NEON_NAME, effort: undefined, isLostCopyRead: false, agentVariant: "steer_done" },
   },
 ];
 

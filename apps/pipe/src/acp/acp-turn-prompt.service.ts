@@ -255,7 +255,7 @@ function isReadSteer(steer: TurnSteerState, entry: QueuedUserAction): boolean {
  */
 function showSteered(state: AcpSessionState, live: LiveSession | undefined = state.live): void {
   const { steer } = state;
-  const isDropKept = state.promptStop?.drop !== undefined;
+  const isDropKept = state.promptStop?.drop?.isShown === false;
   if (live === undefined || steer.openForegroundTools.size > 0 || isDropKept) {
     return;
   }
