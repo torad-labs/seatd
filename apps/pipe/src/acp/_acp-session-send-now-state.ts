@@ -117,6 +117,35 @@ function isStoppedIdle(walk: SendNowWalk, turn: OpenTurn): boolean {
   );
 }
 
+/**
+ * Whether `open` ended with no result, `agy` having let go of its message unread once more (`settleSteersAtTurnEnd`),
+ * and `event` gives that message again with the next turn: joined behind the one that opens it, as no turn gives its
+ * own, or opening it, once `open` was stopped, as a stopped turn gives its own no more. A turn whose `agy` was lost
+ * gives its message again itself, unstopped and first in the prompt (`reviveAndResendPrompt`): it goes on.
+ */
+function isTurnGivenBack(open: OpenTurn, event: Extract<TraceEvent, { readonly kind: "prompt" }>): boolean {
+  return event.joined?.includes(open.opener) === true || (open.isStopped && event.message === open.opener);
+}
+
+/** The turn `event` gives `message` in: the open one, or the one it opens. */
+function turnOf(
+  walk: SendNowWalk,
+  event: Extract<TraceEvent, { readonly kind: "prompt" }>,
+  message: string,
+): OpenTurn {
+  if (walk.open !== undefined && !isTurnGivenBack(walk.open, event)) {
+    return walk.open;
+  }
+  return {
+    opener: message,
+    isStopped: false,
+    refusedOpener: undefined,
+    prompts: new Set(),
+    refused: new Set(),
+    endedAtIdleStop: undefined,
+  };
+}
+
 /** Whether `message` will not run as sent, or may not, its withdrawal still to be answered. */
 function isSettled(walk: SendNowWalk, message: string): boolean {
   return walk.settled.has(message) || [...walk.withdrawing.values()].includes(message);
@@ -274,4 +303,5 @@ export {
   type Pressed,
   report,
   type SendNowWalk,
+  turnOf,
 };

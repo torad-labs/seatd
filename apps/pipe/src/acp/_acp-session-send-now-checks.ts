@@ -19,6 +19,7 @@ import {
   type Pressed,
   report,
   type SendNowWalk,
+  turnOf,
 } from "./_acp-session-send-now-state.ts";
 import { createAgyActivity } from "./_acp-session-stop-checks.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -42,6 +43,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   again itself; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
+ * A turn is open until its result, or, when it ends with none, until its message goes again with the next turn
+ * (`isTurnGivenBack`).
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
  * once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
@@ -126,18 +129,12 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   walk.promptLaunch.set(event.prompt, event.launch);
   walk.promptMessages.set(event.prompt, [message, ...(event.joined ?? [])]);
   walk.gives.set(message, [...(walk.gives.get(message) ?? []), event.prompt]);
-  const isOpening = walk.open === undefined;
-  walk.open ??= {
-    opener: message,
-    isStopped: false,
-    refusedOpener: undefined,
-    prompts: new Set(),
-    refused: new Set(),
-    endedAtIdleStop: undefined,
-  };
-  walk.open.prompts.add(event.prompt);
-  if (message === walk.open.opener) {
-    walk.open.refusedOpener = undefined;
+  const turn = turnOf(walk, event, message);
+  const isOpening = turn !== walk.open;
+  walk.open = turn;
+  turn.prompts.add(event.prompt);
+  if (message === turn.opener) {
+    turn.refusedOpener = undefined;
   }
   if (walk.given.has(message)) {
     return;
@@ -164,7 +161,7 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
     // A message on its way to `agy` as Send now was pressed may open its turn first, if that turn is stopped.
     pressed.canOneGoFirst = false;
     pressed.waiting.delete(message);
-    pressed.first = walk.open;
+    pressed.first = turn;
     return;
   }
   walk.pressed = undefined;

@@ -34,7 +34,10 @@ const SHOWN_STEER_LOST: Regression = {
  * for one given back unread, lost once more with a steer over it. The checker asked for that steer to be joined behind
  * the moved message too, though Desktop was shown it as it was given, so it is not given again (seed -696674460). And
  * Send now rightly `applied` in a turn whose prompts `agy` had finished, failed and turned away: the stop it sent found
- * nothing running, and the checker took that for no stop at all (seed 1762143472). Each holds every invariant.
+ * nothing running, and the checker took that for no stop at all (seed 1762143472). And Send now rightly `too_late` on
+ * the message that opened the running turn, whose prompt `agy` had failed: the turn before it had ended with no result,
+ * its message given again behind this one's, and the checker still followed that turn (seed -851064012). Each holds
+ * every invariant.
  */
 const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -78,6 +81,22 @@ const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 0 },
     ],
     flags: { model: NEON_NAME, effort: undefined, isLostCopyRead: false, agentVariant: "steer_done" },
+  },
+  {
+    name: "Send now on the message that opened the turn, agy having failed it, is too_late: the turn before gave its own back",
+    ops: [
+      USER,
+      { kind: "read", isCut: false },
+      USER,
+      LATER,
+      USER,
+      EXIT,
+      { kind: "send_now", pick: 1 },
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "failed" },
+      { kind: "send_now", pick: 1 },
+    ],
+    flags: { model: NEON_NAME, effort: undefined, isLostCopyRead: false, agentVariant: "queue" },
   },
 ];
 
