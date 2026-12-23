@@ -193,8 +193,8 @@ function showKeptCopies(state: AcpSessionState): void {
 /**
  * Puts the messages `agy` let go of unread back in the queue as the next turn, in the order sent, but behind the
  * answers a Stop owes the messages of the turn it ended (`stoppedMessages`): those belong to that turn and come first,
- * also before a message waiting to be given again already. Each is placed as if the queue began behind those answers,
- * so none goes ahead of a mode change or a message sent now that waits there.
+ * also before a message waiting to be given again already. Each is placed as if the queue began behind those answers:
+ * ahead of the first message typed after it, and behind a mode change or a message sent now that waits before that.
  */
 function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[]): void {
   const { queuedActions } = state;

@@ -112,7 +112,7 @@ function takeTurnUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, updat
       // In place of the last notice, if one was kept back: a message read since is shown before this one.
       turn.drop = undefined;
       showSteered(state);
-      turn.drop = drop;
+      turn.drop = { text: drop, isShown: false };
       state.hasTurnDrawnOutput = true;
       wakeup.onTurnAcpUpdate(update);
       return;
@@ -138,24 +138,23 @@ function startReply(state: AcpSessionState, live: LiveSession): void {
 
 /** More of the turn is about to be drawn: a notice kept back comes first, as `agy` went past it by itself. */
 function passDrop(state: AcpSessionState): void {
-  if (state.live !== undefined && state.promptStop?.drop !== undefined) {
+  if (state.live !== undefined && state.promptStop?.drop?.isShown === false) {
     drawDrop(state);
+    state.promptStop.drop = undefined;
     startReply(state, state.live);
   }
 }
 
 /** Draws the notice kept back, if there is one: the turn ends on it, or `agy` went past it. */
 function drawDrop(state: AcpSessionState): void {
-  const turn = state.promptStop;
-  if (turn?.drop === undefined || state.wakeup === undefined) {
+  const drop = state.promptStop?.drop;
+  if (drop?.isShown !== false || state.wakeup === undefined) {
     return;
   }
-  const text = turn.drop;
-  turn.drop = undefined;
-  turn.shownDrop = text;
+  drop.isShown = true;
   drawTurnUpdate(state, state.wakeup, {
     sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text },
+    content: { type: "text", text: drop.text },
   });
 }
 

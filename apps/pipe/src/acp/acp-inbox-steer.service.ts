@@ -30,10 +30,10 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-ste
 const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
 
 /**
- * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, never ahead of a queued
- * control, keeping send order among refused steers. One to run again stays behind a `priority: "now"` message; one a
- * Stop reached only needs its stopped answer, which belongs to the turn it was shown in, so it goes ahead of a `now`
- * message sent after that turn. It goes nowhere ahead of `from` in the queue.
+ * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, behind a control queued
+ * before them, keeping send order among refused steers. One to run again stays behind a `priority: "now"` message;
+ * one a Stop reached only needs its stopped answer, which belongs to the turn it was shown in, so it goes ahead of a
+ * `now` message sent after that turn. It goes nowhere ahead of `from` in the queue.
  */
 function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction, from = 0): void {
   state.interaction.requeue(entry.uuid, "given back");

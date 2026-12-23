@@ -159,10 +159,11 @@ interface AcpSessionState {
     | {
         readonly uuid: string;
         isStopped: boolean;
-        /** `agy`'s notice that its backend dropped a call, kept back while the turn may go on past it. */
-        drop?: string | undefined;
-        /** The last such notice shown, if any: a turn that ends on it says it in its result too. */
-        shownDrop: string;
+        /**
+         * `agy`'s notice that its backend dropped a call, kept back while the turn may go on past it. The turn ends on
+         * one shown (`isShown`), also when that was as its `agy` was let go of, before the turn heard its answer.
+         */
+        drop?: { readonly text: string; isShown: boolean } | undefined;
         /** Ends the wait before `agy` is asked to go on; none while nothing waits. */
         endBackoff?: (() => void) | undefined;
         readonly steersFrom: number;

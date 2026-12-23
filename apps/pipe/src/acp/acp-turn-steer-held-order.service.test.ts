@@ -14,9 +14,9 @@ import { waitUntil } from "./_acp-wait.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * Where `u-2`, which `agy` let go of unread, waits to be given again: behind a mode change the person made since and
- * behind the message they sent now, whatever else waits. In `reopening` that is a message typed for later, which stays
- * behind it; in the others it is one a Stop reached, whose answer comes before it.
+ * Where `u-2`, which `agy` let go of unread, waits to be given again: ahead of what was typed after it, behind the
+ * message the person sent now, and behind a mode change they made before typing that. In `reopening` a message is typed
+ * for later, which stays behind it; in the others one was reached by a Stop, and its answer comes before it.
  */
 
 const ASIDE = "An aside";
@@ -60,15 +60,20 @@ async function choosePlan(scene: ReadScene): Promise<void> {
   await scene.quiet();
 }
 
-/** `agy` was given `u-2` again and exited. As it is opened once more, the mode is changed and `u-3` typed for later. */
-async function reopening(): Promise<Reopening> {
+async function typeForLater(scene: ReadScene): Promise<void> {
+  scene.sendLine({ uuid: "u-3", priority: "later", message: { role: "user", content: "Then push" } });
+  await scene.quiet();
+}
+
+/** `agy` was given `u-2` again and exited. As it is opened once more, the person does `then`. */
+async function reopening(...then: readonly ((scene: ReadScene) => Promise<void>)[]): Promise<Reopening> {
   const { scene, first } = await holdingUnread(2);
   await scene.control("stop-1", { subtype: "interrupt" });
   await waitUntil(() => promptsOf(first.agy).length === THIRD_PROMPT, "u-2 given again");
   const opening = await exited(scene, first);
-  await choosePlan(scene);
-  scene.sendLine({ uuid: "u-3", priority: "later", message: { role: "user", content: "Then push" } });
-  await scene.quiet();
+  for (const act of then) {
+    await act(scene);
+  }
   return opening;
 }
 
@@ -83,6 +88,13 @@ async function pastStopped(): Promise<Reopening> {
   opening.hold.release();
   await waitUntil(() => promptsOf(opening.next.agy).length === 1, "u-2 given again");
   return opening;
+}
+
+/** The modes `agy` was set to, in order. */
+function modesOf({ agy }: SeenAgy): readonly (string | undefined)[] {
+  return agy.calls
+    .filter((call) => call.method === "session/set_mode")
+    .map((call) => stringField(call.params, "modeId"));
 }
 
 /** The mode `agy` was last set to before its `nth` prompt, and that prompt. */
@@ -125,7 +137,7 @@ async function finishBoth({ scene, next }: Reopening): Promise<void> {
 }
 
 test("Send now goes ahead of a message agy let go of unread while another waits", async () => {
-  const opening = await reopening();
+  const opening = await reopening(choosePlan, typeForLater);
   expect(await sendNow(opening.scene)).toBe("applied");
   opening.hold.release();
 
@@ -134,12 +146,25 @@ test("Send now goes ahead of a message agy let go of unread while another waits"
 });
 
 test("a mode change goes ahead of a message agy let go of unread while another waits", async () => {
-  const opening = await reopening();
+  const opening = await reopening(choosePlan, typeForLater);
   await opening.scene.control("stop-2", { subtype: "interrupt" });
   opening.hold.release();
 
   expect(await given(opening.scene, opening.next, 1)).toEqual(["plan", ASIDE]);
   await finishBoth(opening);
+});
+
+test("a mode change waits for a message typed before it, and so for the one agy let go of before that", async () => {
+  const opening = await reopening(typeForLater, choosePlan);
+  await opening.scene.control("stop-2", { subtype: "interrupt" });
+  opening.hold.release();
+
+  expect(await given(opening.scene, opening.next, 1)).toEqual(["default", ASIDE]);
+  opening.next.finish(1, END_TURN);
+  expect(await given(opening.scene, opening.next, 2)).toEqual(["default", "Then push"]);
+  opening.next.finish(2, END_TURN);
+  await opening.scene.end();
+  expect(modesOf(opening.next)).toEqual(["default", "plan"]);
 });
 
 test("Send now goes ahead of a message agy let go of unread while a stopped one is still to be answered", async () => {
