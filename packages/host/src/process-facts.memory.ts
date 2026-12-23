@@ -1,5 +1,6 @@
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -87,7 +88,8 @@ export type MemoryRead =
   | "openFiles"
   | "openPaths"
   | "environment"
-  | "use";
+  | "use"
+  | "cpu";
 
 /** What a scripted process holds beyond its fact. Its children are the processes whose parent it is. */
 export interface MemoryProcess {
@@ -145,6 +147,11 @@ export function createProcessFactsMemory(): ProcessFactsMemory {
       }),
     use: (pid: number): Read<ProcessUse> =>
       readOf(table, { pid, read: "use" }, (entry) => known(entry.holds.use ?? IDLE_USE)),
+    cpu: (pid: number): Read<ProcessCpu> =>
+      readOf(table, { pid, read: "cpu" }, ({ holds }) => {
+        const { cpuUserUsec, cpuSystemUsec } = holds.use ?? IDLE_USE;
+        return known({ cpuUserUsec, cpuSystemUsec });
+      }),
     onTerminal: (device: number): Read<readonly number[]> =>
       pidsWhere(table, (entry) => device !== 0 && entry.fact.terminal === device),
     ofUser: (): Read<readonly number[]> => pidsWhere(table, (entry) => entry.holds.isOtherUser !== true),

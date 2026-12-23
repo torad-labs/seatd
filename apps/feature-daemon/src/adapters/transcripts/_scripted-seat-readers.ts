@@ -5,6 +5,7 @@ import type {
   ReaderProcess,
   ReaderRequest,
   SeatOrder,
+  SeatTable,
 } from "./seat-reader.types.ts";
 
 /*
@@ -18,6 +19,8 @@ import type {
 interface ScriptedReader {
   /** Every order the daemon sent it, in order, answered or not. */
   readonly received: readonly SeatOrder[];
+  /** The seat table of each batch it was sent, undefined for a batch without one. */
+  readonly tables: readonly (SeatTable | undefined)[];
   /** The orders it has not answered, oldest first: the first is the one it is on. */
   unanswered(): readonly SeatOrder[];
   /** Whether the daemon ended it. */
@@ -53,6 +56,7 @@ function scriptedSeatReaders(clock: Clock): ScriptedSeatReaders {
   let isFailingStarts = false;
   const start = (handlers: ReaderHandlers): ReaderProcess => {
     const received: SeatOrder[] = [];
+    const tables: (SeatTable | undefined)[] = [];
     const unanswered: SeatOrder[] = [];
     let onSince = 0;
     let isKilled = false;
@@ -62,6 +66,7 @@ function scriptedSeatReaders(clock: Clock): ScriptedSeatReaders {
     });
     started.push({
       received,
+      tables,
       unanswered: () => unanswered,
       isKilled: () => isKilled,
       answerOldest: (): void => {
@@ -84,6 +89,7 @@ function scriptedSeatReaders(clock: Clock): ScriptedSeatReaders {
           onSince = clock.monotonicMs();
         }
         received.push(...request.orders);
+        tables.push(request.table);
         unanswered.push(...request.orders);
       } else if (isFailingStarts) {
         handlers.onExit();

@@ -64,13 +64,16 @@ export interface OpenFiles {
   readonly descriptors: number;
 }
 
-/** What one process uses now. */
-export interface ProcessUse {
-  /** Memory charged to this process alone, in bytes: its proportional share on Linux, its footprint on macOS. */
-  readonly memoryBytes: number;
-  /** CPU time it has used, in microseconds, in user mode and in the kernel. */
+/** CPU time one process has used, in microseconds, in user mode and in the kernel. */
+export interface ProcessCpu {
   readonly cpuUserUsec: number;
   readonly cpuSystemUsec: number;
+}
+
+/** What one process uses now. */
+export interface ProcessUse extends ProcessCpu {
+  /** Memory charged to this process alone, in bytes: its proportional share on Linux, its footprint on macOS. */
+  readonly memoryBytes: number;
 }
 
 export interface ProcessFacts {
@@ -123,8 +126,13 @@ export interface ProcessFacts {
    * for. An environment longer than 65,536 bytes is `unreadable`: it is never read whole.
    */
   environment(pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>>;
-  /** What it uses now. */
+  /**
+   * What it uses now. On Linux the kernel walks the process's whole page table to answer, a millisecond for a process of
+   * ordinary size and tens for a large one, so a caller that reads often reads `cpu` and this rarely.
+   */
   use(pid: number): Read<ProcessUse>;
+  /** The CPU time `use` answers, without its memory: as cheap as its fact. */
+  cpu(pid: number): Read<ProcessCpu>;
   /** Every live process whose controlling terminal is this device, sorted. Device 0 is no terminal and lists none. */
   onTerminal(device: number): Read<readonly number[]>;
   /** Every live process of the user this process runs as, sorted. */

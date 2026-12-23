@@ -8,7 +8,7 @@ import {
   scriptedSeatReaders,
 } from "./_scripted-seat-readers.ts";
 import { createSeatReader } from "./seat-reader.adapter.ts";
-import type { SeatReader, TranscriptAsk } from "./seat-reader.types.ts";
+import type { SeatReader, SeatTable, TranscriptAsk } from "./seat-reader.types.ts";
 
 /*
  * The daemon's seat reader as its tests drive it (seat-reader.adapter.test.ts): the daemon's own code over a clock the
@@ -114,6 +114,12 @@ function daemonClockOf(clock: ManualClock): { readonly clock: Clock; stall(ms: n
   };
 }
 
+/** A table with an empty row for each seat asked about, and nothing else. */
+function tableOf(asked: readonly SeatName[]): SeatTable {
+  const row = { declaration: undefined, launchEnv: undefined, process: undefined, binding: undefined };
+  return { seats: Object.fromEntries(asked.map((seat) => [seat, row])), seatProcesses: [], layouts: {} };
+}
+
 function sceneOf(): Scene {
   const clock = createManualClock();
   const logger = createMemoryLogger();
@@ -124,7 +130,7 @@ function sceneOf(): Scene {
     clock: daemon.clock,
     homeDir: "/home/seat",
     logger,
-    tableOf: () => ({ seats: {}, seatProcesses: [], layouts: {} }),
+    tableOf,
     recordRunningSession: (): void => undefined,
   });
   const alive = (): readonly ScriptedReader[] => readers.started.filter((each) => !each.isKilled());

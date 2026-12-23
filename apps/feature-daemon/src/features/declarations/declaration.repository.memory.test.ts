@@ -56,4 +56,12 @@ describe("the memory declaration repository with a damaged row", () => {
     expect(repository.get(first.seat)).toEqual({ ok: true, value: first });
     expect(repository.list()).toEqual([broken, last, first].map((value) => ({ ok: true, value })));
   });
+
+  test("a damaged row keeps the mark it had", () => {
+    const repository = createDeclarationRepositoryMemory();
+    repository.put(declarationFor("builder-a"));
+    const before = repository.marks();
+    repository.damage(seatNamed("builder-a"), "extra_args is not valid JSON");
+    expect(repository.marks()).toEqual(before);
+  });
 });

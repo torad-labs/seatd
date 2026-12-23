@@ -163,6 +163,24 @@ function useTests(makeWorld: () => ProcessWorld): void {
       const read = run.world.facts.use(child.pid);
       expect(read.kind === "known" && read.value.memoryBytes >= HELD_BYTES).toBe(true);
     }));
+
+  test("a busy child's CPU time read alone lies between the uses read before and after it, and a reaped child has none", () =>
+    inWorld(makeWorld, async (run: Run) => {
+      const busy = await run.start("busy");
+      await run.world.pass(BUSY_MS);
+      const { facts } = run.world;
+      const [before, alone, after] = [facts.use(busy.pid), facts.cpu(busy.pid), facts.use(busy.pid)];
+      if (before.kind !== "known" || alone.kind !== "known" || after.kind !== "known") {
+        throw new Error(`expected known reads, read ${before.kind}, ${alone.kind} and ${after.kind}`);
+      }
+      expect(alone.value.cpuUserUsec).toBeGreaterThan(0);
+      expect(alone.value.cpuUserUsec).toBeGreaterThanOrEqual(before.value.cpuUserUsec);
+      expect(alone.value.cpuUserUsec).toBeLessThanOrEqual(after.value.cpuUserUsec);
+      expect(alone.value.cpuSystemUsec).toBeGreaterThanOrEqual(before.value.cpuSystemUsec);
+      expect(alone.value.cpuSystemUsec).toBeLessThanOrEqual(after.value.cpuSystemUsec);
+      await busy.end();
+      expect(facts.cpu(busy.pid).kind).toBe("absent");
+    }));
 }
 
 /** Registers the contract's tests for one implementation; each test makes a fresh world with `makeWorld`. */

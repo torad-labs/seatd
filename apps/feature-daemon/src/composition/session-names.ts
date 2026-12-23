@@ -57,7 +57,7 @@ interface SeatSessionNamesParts {
   envOf(seat: SeatName): Readonly<Record<string, string>>;
   readonly homeDir: string;
   readonly lines: SessionNameLines;
-  readonly declarations: Pick<DeclarationRepository, "list" | "get">;
+  readonly declarations: Pick<DeclarationRepository, "list" | "get" | "marks">;
   now(): number;
 }
 
@@ -251,7 +251,7 @@ function namedSeats(state: NamesState): readonly SeatName[] {
     .map((row) => row.seat)
     .filter((seat) => harnessOf(seat)?.sessionNaming !== undefined);
   // The watch reads the seats once each period, so each reading begins one.
-  state.lookups.beginPeriod({ running, folders: folderMarksOf(rows, state.parts.declarations.list()) });
+  state.lookups.beginPeriod({ running, folders: folderMarksOf(rows, state.parts.declarations.marks()) });
   return running;
 }
 

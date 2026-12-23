@@ -296,8 +296,13 @@ export function createSeatProcessLog(deps: SeatProcessLogDeps): SeatProcessLog {
       return [...tables.logged.values()].map(describeProcess);
     },
     environmentOf: (seat: SeatName): Readonly<Record<string, string>> | undefined => {
-      const entries = [...tables.logged.values()].filter((entry) => entry.seat === seat && isRunning(entry));
-      return entries.at(-1)?.launched?.env;
+      let latest: LoggedProcess | undefined;
+      for (const entry of tables.logged.values()) {
+        if (entry.seat === seat && isRunning(entry)) {
+          latest = entry;
+        }
+      }
+      return latest?.launched?.env;
     },
     adopted: (seats: readonly AdoptedSeat[]): void => {
       for (const seat of seats) {

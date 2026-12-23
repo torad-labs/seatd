@@ -111,6 +111,18 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
     expect(extraArgsCell(database, "object")).toBe('{"a":"b"}');
     expect(extraArgsCell(database, "mixed-array")).toBe('["--ok", 7]');
   });
+
+  test("a damaged row is marked with its folder and last change, as the healthy rows around it are", () => {
+    const database = openDeclarationsDatabase();
+    const repository = createDeclarationRepositorySqlite({ database });
+    insertRow(database, "builder-a", '["--a"]');
+    insertRow(database, "builder-b", "{not json");
+
+    expect(repository.marks()).toEqual([
+      { seat: seatNamed("builder-a"), workDir: "/work", updatedAt: 1 },
+      { seat: seatNamed("builder-b"), workDir: "/work", updatedAt: 1 },
+    ]);
+  });
 });
 
 describe("create-only declarations", () => {

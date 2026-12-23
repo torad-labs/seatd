@@ -1,5 +1,5 @@
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
-import type { DeclarationRead } from "#features/declarations/declaration.types.ts";
+import type { DeclarationMark } from "#features/declarations/declaration.types.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import type { SeatService, SeatSummary } from "#features/seats/seat.service.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -90,15 +90,14 @@ function seatMarksOf(sources: MarkSources, seat: SeatName): SeatMarks {
  * the folder the seat's program was launched in, as its row says. That is where a neighbour that could have written
  * its transcript usually works, but contention is judged by where each process works, through symlinks. A program
  * started in another folder than its seat's (`-C`, a folder it chose itself, a resume from elsewhere), and one folder
- * spelled two ways (a trailing slash, a symlink), fall outside this mark and are seen by the minute look instead. A
- * declaration that cannot be read could be anywhere, so it counts in every folder.
+ * spelled two ways (a trailing slash, a symlink), fall outside this mark and are seen by the minute look instead. So
+ * is a hand edit of a stored declaration that leaves its update time as it was, damage to the row included.
  */
 function folderMarksOf(
   rows: readonly Pick<SeatSummary, "seat" | "pid" | "run" | "hasExited" | "workDir">[],
-  declarations: readonly DeclarationRead[],
+  declarations: readonly DeclarationMark[],
 ): ReadonlyMap<SeatName, string> {
   const byFolder = new Map<string, string[]>();
-  const everywhere: string[] = [];
   const add = (folder: string, mark: string): void => {
     const marks = byFolder.get(folder) ?? [];
     marks.push(mark);
@@ -108,15 +107,10 @@ function folderMarksOf(
   for (const row of rows) {
     add(String(row.workDir), `${row.seat}:${row.pid}:${row.run}:${row.hasExited}`);
   }
-  for (const read of declarations) {
-    if (read.ok) {
-      // A running seat's declaration counts under its row's folder string, which its declared folder may spell
-      // otherwise; a stopped seat's, under its declared folder.
-      const folder = running.get(read.value.seat) ?? read.value.workDir;
-      add(folder, `${read.value.seat}:${read.value.updatedAt}`);
-    } else {
-      everywhere.push(read.error.reason);
-    }
+  for (const { seat, workDir, updatedAt } of declarations) {
+    // A running seat's declaration counts under its row's folder string, which its declared folder may spell
+    // otherwise; a stopped seat's, under its declared folder.
+    add(running.get(seat) ?? workDir, `${seat}:${updatedAt}`);
   }
   // Each folder's mark is joined once and shared by its seats: a fleet in one folder would otherwise join every
   // seat's marks once for each of its seats, every period (#112).
@@ -124,7 +118,7 @@ function folderMarksOf(
   const markOf = (folder: string): string => {
     let mark = joined.get(folder);
     if (mark === undefined) {
-      mark = [...(byFolder.get(folder) ?? []), ...everywhere].join(" ");
+      mark = (byFolder.get(folder) ?? []).join(" ");
       joined.set(folder, mark);
     }
     return mark;
