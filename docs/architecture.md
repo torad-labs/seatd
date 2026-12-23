@@ -83,7 +83,9 @@ flowchart LR
   program ending before it answers, or a failed write to a program that stopped taking input
   before it answered, starts the program it replaced again, as when the replacement
   cannot start, so Desktop and the running program agree. If that program cannot start either, the
-  launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
+  launcher tells Desktop the session ended and exits 1. If a replacement accepts but the launcher
+  cannot publish its ownership, queued messages fail and the launcher exits nonzero even when
+  the child exits cleanly. No holder or screen parser is involved.
   The permission mode a replacement is started in follows what became of each mode Desktop asked
   for, not the asking (`pipe-mode-record.policy.ts`). An accepted mode, or the mode the program
   last said it is in, is carried. A mode the program refused, or left unanswered when it was

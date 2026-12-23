@@ -147,7 +147,9 @@ test("failed owner publication at acceptance ends the session and settles queued
   const success = '{"type":"control_response","response":{"subtype":"success","request_id":"r1"}}';
   await writeScript(
     `${fixture.folder}/bad.sh`,
-    `read -r init\nread -r switch\nprintf '%s\\n' '${success}'\nexec /bin/cat`,
+    // A clean EOF can win the race with SIGTERM. Force that outcome so the
+    // launcher's failed ownership handoff cannot hide behind a signal exit.
+    `trap '' TERM\nread -r init\nread -r switch\nprintf '%s\\n' '${success}'\nexec /bin/cat`,
   );
   const argv = [
     "--stream-v2",
