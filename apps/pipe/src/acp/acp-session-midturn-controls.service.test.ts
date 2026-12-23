@@ -132,6 +132,8 @@ test("two switches interrupted by agent loss get separate decisions; settings re
       return prompt.promise;
     }
     if (method === "session/set_config_option" && params.value === "first") {
+      // The channel's end answers every request it held, the prompt's too.
+      prompt.resolve({ kind: "ended" });
       return { kind: "ended" };
     }
     return { kind: "result", result: {} };

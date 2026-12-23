@@ -23,7 +23,6 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
-import { isPersonsMessage } from "./acp-stop-unsent.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /* A Desktop turn's result: its usage, and the result line that ends the turn for Desktop. */
@@ -100,29 +99,25 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
 }
 
 /**
- * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, records a cancelled planner step
- * and closes stdout, without reading the steer. Give the watch its usual read-settle window in this one
- * ambiguous case. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment.
+ * On SIGTERM agy 1.6.1 answers the newest prompt with a bare end_turn, then records a cancelled planner step and
+ * closes stdout, all within half a second. The answer alone cannot be told from a finished turn's, whatever of the
+ * turn was read, so every bare finish gets the usual read-settle window. An ordinary finish carries usage and does
+ * not wait. Neither missing usage, cancellation nor EOF alone overturns a native acknowledgment.
  */
 async function settledAnswer(
   state: AcpSessionState,
-  input: { readonly live: LiveSession; readonly answer: AcpAnswer; readonly uuid: string },
+  live: LiveSession,
+  answer: AcpAnswer,
 ): Promise<AcpAnswer> {
-  const { answer, live, uuid } = input;
   const { steer } = state;
-  // A positional read can consume a prompt without proving inbox entry. Use this turn's
-  // outstanding receipts, not the remaining read queue, to decide whether to reconcile.
-  const owesInbox = steer.inboxPrompts.has(uuid) || steer.inboxAtEnd.size > 0 || steer.inboxByRead.size > 0;
   if (steer.nativeFinish !== "bare") {
     return answer;
   }
-  if (owesInbox || (steer.isAgyWatched && steer.unshown.some(isPersonsMessage))) {
-    steer.nextOutput = Promise.withResolvers<void>();
-    try {
-      await readSettled(state, answer, steer.nextOutput.promise);
-    } finally {
-      steer.nextOutput = undefined;
-    }
+  steer.nextOutput = Promise.withResolvers<void>();
+  try {
+    await readSettled(state, answer, steer.nextOutput.promise);
+  } finally {
+    steer.nextOutput = undefined;
   }
   // A matching read settles only the input. It cannot make a cancelled turn succeed.
   // EOF may have detached the connection or left it here for the final transcript poll.
@@ -183,7 +178,7 @@ async function endPromptTurn(
   },
 ): Promise<boolean> {
   const { durationMs } = options;
-  const answer = await settledAnswer(state, { live, answer: options.answer, uuid: options.uuid });
+  const answer = await settledAnswer(state, live, options.answer);
   const opener = state.steer.inboxPrompts.get(options.uuid);
   if (opener !== undefined && opener.settling === undefined) {
     state.steer.inboxAtEnd.add(opener);

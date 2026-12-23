@@ -1,5 +1,6 @@
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { resultsOf, type TranscriptLines, transcriptLines } from "./_acp-background-turn-scene.ts";
+import { END_TURN } from "./_acp-model-answers.ts";
 import { MODEL_START_MS } from "./_acp-model-config.ts";
 import {
   createSteerableAgy,
@@ -37,7 +38,7 @@ interface Turn {
 /** A person's turn, `agy` given its prompt and seen to read it; `replySettleMs` is how long the reply settles. */
 async function openTurn(replySettleMs: number = SHORT_SETTLE_MS): Promise<Turn> {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer(MODEL_START_MS);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs, turnTimer });
   return { world, lines: transcriptLines() };
@@ -67,7 +68,7 @@ async function quiet(world: SteerWorld, milliseconds: number = QUIET_MS): Promis
 }
 
 async function closeTurn(world: SteerWorld): Promise<void> {
-  world.firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  world.firstPrompt.resolve(END_TURN);
   await Bun.sleep(SETTLE_MS);
   world.stdin.end();
   await world.running;

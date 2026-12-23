@@ -87,7 +87,7 @@ test("a card withdrawn as Desktop's input closes leaves the session in the state
     { kind: "user" },
     { kind: "read", isCut: false },
     { kind: "user" },
-    { kind: "finish", end: "end_turn" },
+    { kind: "finish", end: "bare_end_turn" },
     { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
     { kind: "close_input" },
   ]);

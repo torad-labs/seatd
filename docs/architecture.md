@@ -131,7 +131,9 @@ applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
 A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
-not proof of a read. If EOF comes first, the turn keeps its watcher through the final transcript
+not proof of a read. Those records follow the answer, so a turn that ends on a bare `end_turn`
+waits up to a second for them; EOF or new output ends the wait, and a finish with usage has none.
+If EOF comes first, the turn keeps its watcher through the final transcript
 poll. A matching read confirms that input, not the success of the cancelled turn. Read evidence
 for a joined retry is checked before any resend. A connection kept for this poll cannot serve
 an MCP refresh: reconnection waits for its replacement. An unread inbox opener or steer stays

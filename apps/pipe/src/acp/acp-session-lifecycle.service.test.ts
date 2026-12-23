@@ -136,8 +136,8 @@ test("an SDK MCP call agy was waiting on is answered when agy dies mid-turn", as
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Use a Desktop tool" } });
   await waitUntil(() => findMcpRequestId(harness.emitted) !== undefined);
   agy.closeIncoming();
-  await waitUntil(() => isCallSettled);
   prompt.resolve({ kind: "ended" });
+  await waitUntil(() => isCallSettled);
   await waitUntil(() => resultsOf(harness.emitted).length === 1);
   stdin.end();
   await running;
