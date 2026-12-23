@@ -30,7 +30,10 @@ import {
   replied,
   repliedAhead,
   repliedOnLaterMessage,
+  repliedOnSecondTry,
+  repliedWithLateBlank,
   stopped,
+  stoppedMidWords,
   waitedOnItsWork,
 } from "./_acp-peer-turn-ends.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
@@ -149,7 +152,25 @@ for (const { what, first, later, isWaiting } of [
     later: waitedOnItsWork,
     isWaiting: true,
   },
+  {
+    what: "a Stop in the middle of its words, then silence",
+    first: stoppedMidWords,
+    later: finished,
+    isWaiting: true,
+  },
   { what: "a turn out of quota, then a reply", first: outOfQuota, later: replied, isWaiting: false },
+  {
+    what: "a Stop, then a reply that ends on a late blank",
+    first: stopped,
+    later: repliedWithLateBlank,
+    isWaiting: false,
+  },
+  {
+    what: "a Stop, then a reply on a second try",
+    first: stopped,
+    later: repliedOnSecondTry,
+    isWaiting: false,
+  },
   {
     what: "a Stop, then a reply after a notice",
     first: stopped,

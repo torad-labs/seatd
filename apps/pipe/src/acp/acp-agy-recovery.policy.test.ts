@@ -28,11 +28,21 @@ test.each([
   expect(isBackendDrop(`\n⚠ ${words}\n`)).toBe(false);
 });
 
+test("agy's notice that it gave up trying again has a second line, and is no dropped call either", () => {
+  const words = "The model output could not be generated.\nOutput retries exhausted after 4 attempts";
+  expect(noticeIn(`\n⚠ ${words}\n`)).toBe(words);
+  expect(isBackendDrop(`\n⚠ ${NOT_FOUND}\nOutput retries exhausted after 4 attempts\n`)).toBe(false);
+});
+
 test.each([
   ["with no empty line before it", `⚠ ${NOT_FOUND}\n`],
   ["with no end to its line", `\n⚠ ${NOT_FOUND}`],
   ["with words before it", `It says:\n⚠ ${NOT_FOUND}\n`],
   ["with words after it", `\n⚠ ${NOT_FOUND}\nTry again.\n`],
+  [
+    "with words after its last line",
+    `\n⚠ ${NOT_FOUND}\nOutput retries exhausted after 4 attempts\nTry again.\n`,
+  ],
   ["an empty line alone", "\n"],
 ])("a model's words are no notice: %s", (_what, text) => {
   expect(noticeIn(text)).toBeUndefined();

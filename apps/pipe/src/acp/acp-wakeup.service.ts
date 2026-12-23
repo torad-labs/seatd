@@ -211,6 +211,7 @@ function endSelfTurnForUser(state: WakeupState): void {
   state.isMessageWaiting = false;
   state.userTurnText = "";
   state.hasUserTurnTextOutput = false;
+  state.hasSaidReply = false;
   clearRecentTurnDedup(state);
   state.turnStepText = "";
   closeSelfTurn(state, "end_turn", { shouldKick: false });
@@ -285,7 +286,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
       drainPostTurnEvents(state, options?.isAnswered !== false);
     },
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
-    hasSaidReply: (): boolean => !state.isNoticeLast && state.userTurnText.trim().length > 0,
+    hasSaidReply: (): boolean => state.hasSaidReply,
     onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),
     onHeldPromptAnswered: (): void => endHeldPromptWork(state),
     onHostMessageWaiting: (isWaiting: boolean): void => handleHostMessageWaiting(state, isWaiting),

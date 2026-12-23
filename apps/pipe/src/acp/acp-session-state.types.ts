@@ -61,7 +61,7 @@ interface WakeupHooks {
   onUserTurnEnded(options?: { readonly isAnswered?: boolean }): void;
   /** True while an unsolicited `agy` wakeup turn is actively running between user turns. */
   isSelfTurnActive(): boolean;
-  /** True when `agy` has said words of its own in the person's turn since its last call or notice: its reply. */
+  /** True when the last `agy` did in the person's turn was to say words of its own, no notice: its reply. */
   hasSaidReply(): boolean;
   /** Ends the running Desktop turn immediately if a reply step already arrived and background work now holds it. */
   onTurnReadyToEnd(): void;

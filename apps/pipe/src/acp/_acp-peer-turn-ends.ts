@@ -58,21 +58,42 @@ function replied(turn: HandedTurn): Promise<void> {
   return finished(turn, "Cleared it.");
 }
 
+/** The person stops the turn in the middle of `agy`'s words. */
+async function stoppedMidWords(turn: HandedTurn): Promise<void> {
+  say(turn.agy, "Let me");
+  await barrier(turn.agy);
+  await stopped(turn);
+}
+
 /** `agy` cannot go on in the middle of its words, and says so. */
 function outOfQuota(turn: HandedTurn): Promise<void> {
   return finished(turn, "Let me", NOTICE, "\n");
 }
 
-/** Only `agy`'s transcript shows the step that ends the turn, as its prompt is still open. */
-async function endedAhead(
-  turn: HandedTurn,
-  step: { readonly content: string; readonly isDiscarded?: true },
-): Promise<void> {
-  const before = turn.results();
+interface ShownStep {
+  readonly content: string;
+  readonly isDiscarded?: true;
+}
+
+/** `agy`'s transcript shows a step it took, once the bridge has taken in all it sent before. */
+async function showStep(turn: HandedTurn, step: ShownStep): Promise<void> {
   await barrier(turn.agy);
   turn.wakeup.emit({ kind: "planner", thinking: "Checking it", toolCalls: [], usage: undefined, ...step });
+}
+
+/** Only `agy`'s transcript shows the step that ends the turn, as its prompt is still open. */
+async function endedAhead(turn: HandedTurn, step: ShownStep): Promise<void> {
+  const before = turn.results();
+  await showStep(turn, step);
   await waitUntil(() => turn.results() > before, "the turn's end at the step");
   turn.answers.at(-1)?.resolve(END_TURN);
+}
+
+/** As recorded live, the last piece of a reply can come after `agy`'s transcript shows its step: a blank one here. */
+async function repliedWithLateBlank(turn: HandedTurn): Promise<void> {
+  say(turn.agy, "Cleared it.");
+  await showStep(turn, { content: "Cleared it.\n" });
+  await finished(turn, "\n");
 }
 
 /** As recorded live, `agy` ends a step on a thought alone while it waits for a command it left in the background. */
@@ -80,6 +101,14 @@ async function waitedOnItsWork(turn: HandedTurn): Promise<void> {
   say(turn.agy, "I will clear it.");
   callTool(turn.agy, "clear");
   await endedAhead(turn, { content: "" });
+}
+
+/** `agy` throws its first words away, and has said its reply by the time its transcript shows that. */
+async function repliedOnSecondTry(turn: HandedTurn): Promise<void> {
+  say(turn.agy, "Let me");
+  say(turn.agy, "Cleared it.");
+  await showStep(turn, { content: "Let me", isDiscarded: true });
+  await finished(turn);
 }
 
 /** `agy` throws the reply it gave away and never tries again. */
@@ -163,6 +192,9 @@ export {
   replied,
   repliedAhead,
   repliedOnLaterMessage,
+  repliedOnSecondTry,
+  repliedWithLateBlank,
   stopped,
+  stoppedMidWords,
   waitedOnItsWork,
 };

@@ -157,8 +157,9 @@ uncertain, not permission to switch again on a different connection.
 
 The default `agy` can end a failed prompt with a normal ACP result after streaming a notice. It sends the
 notice as one piece of text, an empty line, `⚠` and one line (agy 1.6.3), and its transcript records
-nothing of the failed call. A piece that is exactly that, in one of the missing-entity 404, backend 500 and
-503, deadline and stream-reset forms in `acp-agy-recovery.json`, is held back until the prompt answers.
+nothing of the failed call. A second line, `Output retries exhausted after 4 attempts`, says that `agy` gave
+up trying again by itself. A piece that is exactly the one line, in one of the missing-entity 404, backend 500
+and 503, deadline and stream-reset forms in `acp-agy-recovery.json`, is held back until the prompt answers.
 Validation, authentication, permission, quota and cancellation failures never trigger recovery. All
 other text is drawn as it comes, also a reply that opens with the same sign. Other ACP servers keep their
 own behavior.

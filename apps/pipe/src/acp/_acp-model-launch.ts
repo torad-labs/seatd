@@ -1,4 +1,4 @@
-import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
+import { AGY_HELLO, createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import {
   ENDED,
   START_FAILURE,
@@ -175,6 +175,9 @@ function respondTo(
       mode: stringField(request.params, "modeId") ?? "",
     });
     return slowly(world, self, { kind: "result", result: {} });
+  }
+  if (request.method === "initialize") {
+    return { kind: "result", result: AGY_HELLO };
   }
   if (request.method !== "session/prompt") {
     return { kind: "result", result: {} };

@@ -6,8 +6,8 @@ const PERMANENT = new RegExp(forms.permanent, "iu");
 
 /**
  * What `agy` says when it could not go on, as when its quota is spent: text of the turn, which it then ends like any
- * other. It sends the whole of it in one piece (agy 1.6.3): an empty line, the sign and one line. No reply of a model
- * is that one line, or has a piece that is.
+ * other. It sends the whole of it in one piece (agy 1.6.3): an empty line, the sign and one line, and a line saying so
+ * once it gave up trying again. No reply of a model is that, or has a piece that is.
  */
 function noticeIn(text: string): string | undefined {
   return NOTICE.exec(text)?.[1];

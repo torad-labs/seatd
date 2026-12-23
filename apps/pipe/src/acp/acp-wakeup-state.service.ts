@@ -29,11 +29,10 @@ interface WakeupState {
    */
   selfTurnSource: "none" | "wakeup" | "transcript" | "acp";
   selfTurnStartedAt: number;
-  /** What `agy` said in the person's turn since its last call: the turn's reply, once it ends. */
   userTurnText: string;
   hasUserTurnTextOutput: boolean;
-  /** `agy`'s notice that it could not go on is the last the person's turn said. `userTurnText` holds no notice. */
-  isNoticeLast: boolean;
+  /** `agy` has said words in the person's turn since its last call, its last notice and any attempt it threw away. */
+  hasSaidReply: boolean;
   acpStepText: string;
   /** Every text ACP drew in the turn `agy` began on its own, across its steps. */
   acpTurnText: string;
@@ -277,7 +276,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     selfTurnStartedAt: 0,
     userTurnText: "",
     hasUserTurnTextOutput: false,
-    isNoticeLast: false,
+    hasSaidReply: false,
     acpStepText: "",
     acpTurnText: "",
     hasAcpTextOutput: false,
