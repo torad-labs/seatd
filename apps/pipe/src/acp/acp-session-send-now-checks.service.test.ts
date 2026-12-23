@@ -68,7 +68,7 @@ test("an applied Send now whose turn ends unstopped is reported, unless the move
 });
 
 test("the stop is owed to the turn, even while agy is opened again to be given that turn's prompt", () => {
-  const reopened: Trace = [
+  const reopened = (turnAgain: readonly TraceEvent[]): Trace => [
     OPENED,
     USER_1,
     PROMPT_1,
@@ -77,19 +77,20 @@ test("the stop is owed to the turn, even while agy is opened again to be given t
     { kind: "prompt_end", prompt: 1, ending: "ended" },
     ...sendNow("applied"),
     { kind: "opened", launch: 1 },
-    { kind: "prompt", launch: 1, prompt: 2, message: "user-1" },
-    { kind: "prompt_end", prompt: 2, ending: "done" },
-    result("user-1"),
+    ...turnAgain,
     { kind: "prompt", launch: 1, prompt: 3, message: "user-2" },
     { kind: "prompt_end", prompt: 3, ending: "done" },
     result("user-2"),
     SETTLED,
   ];
-  const cancelled: Trace = reopened.toSpliced(10, 0, { kind: "cancel", launch: 1 });
-  expect([subjectsOf(reopened), subjectsOf(cancelled)]).toEqual([
-    ["the work it was pressed in was not stopped"],
-    [],
-  ]);
+  const given: TraceEvent = { kind: "prompt", launch: 1, prompt: 2, message: "user-1" };
+  const ended: TraceEvent = { kind: "prompt_end", prompt: 2, ending: "done" };
+  expect([
+    subjectsOf(reopened([given, ended, result("user-1")])),
+    subjectsOf(reopened([given, { kind: "cancel", launch: 1 }, ended, result("user-1")])),
+    // `agy` could not be opened for the turn, which ends with nothing of it run since the press.
+    subjectsOf(reopened([result("user-1", true)])),
+  ]).toEqual([["the work it was pressed in was not stopped"], [], []]);
 });
 
 test("too_late on the message next to run is reported, and on one waiting behind another message is not", () => {

@@ -24,6 +24,8 @@ interface Pressed {
   readonly waiting: Set<string>;
   /** The turn owed a stop, until it is stopped. */
   owedStop: OpenTurn | undefined;
+  /** How many prompts that turn had given an `agy` already lost at the press. With no more given, nothing ran on. */
+  readonly lostPrompts: number | undefined;
   /** Pressed with no turn open: one message already on its way to `agy` may open a turn first, if it is stopped. */
   canOneGoFirst: boolean;
   /** The turn of the message that went first, until it ends. */
@@ -79,10 +81,22 @@ function report(walk: SendNowWalk, subject: string, about: string): void {
 function onApplied(walk: SendNowWalk, uuid: string): void {
   const waiting = new Set(walk.sent.filter((message) => !walk.given.has(message)));
   let owedStop: OpenTurn | undefined;
+  let lostPrompts: number | undefined;
   if (walk.open !== undefined && !walk.open.isStopped) {
     owedStop = walk.open;
+    const last = Math.max(...owedStop.prompts);
+    if (walk.gone.has(walk.promptLaunch.get(last) ?? -1)) {
+      lostPrompts = owedStop.prompts.size;
+    }
   }
-  walk.pressed = { uuid, waiting, owedStop, canOneGoFirst: walk.open === undefined, first: undefined };
+  walk.pressed = {
+    uuid,
+    waiting,
+    owedStop,
+    lostPrompts,
+    canOneGoFirst: walk.open === undefined,
+    first: undefined,
+  };
 }
 
 /** Whether `message` will not run as sent, or may not, its withdrawal still to be answered. */

@@ -26,7 +26,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - the Desktop turn open as Desktop was answered, unless a Stop already reached it, is stopped: a stop
  *   reaches `agy` while it is open, or its result says it was stopped. Followed by the turn, not by the `agy` holding
  *   it, so a turn
- *   whose `agy` was lost and is being opened again to be given its prompt owes the stop too. One exception, the
+ *   whose `agy` was lost and is being opened again to be given its prompt owes the stop too, unless no `agy` opens
+ *   and it ends with nothing given since the press. One exception, the
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
@@ -81,7 +82,8 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
     return;
   }
   walk.pressed.owedStop = undefined;
-  if (!(isStopped || walk.deciding.has(walk.pressed.uuid))) {
+  const hasNothingRun = walk.pressed.lostPrompts === open.prompts.size;
+  if (!(isStopped || hasNothingRun || walk.deciding.has(walk.pressed.uuid))) {
     report(walk, "the work it was pressed in was not stopped", walk.pressed.uuid);
   }
 }

@@ -62,6 +62,22 @@ const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
     ],
   },
   {
+    name:
+      "Send now while agy is opened again for a lost turn has nothing to stop once no agy opens " +
+      "(seed 1434957108, shrunk)",
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      { kind: "read", isCut: false },
+      USER,
+      { kind: "finish", end: "cancelled" },
+      USER,
+      EXIT,
+      { kind: "send_now", pick: 0 },
+      EXIT,
+    ],
+  },
+  {
     name: "a message of a turn agy failed, given again once its card closes, opens the next turn, which Send now stops",
     ops: [
       USER,
