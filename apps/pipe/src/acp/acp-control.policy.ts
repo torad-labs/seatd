@@ -21,6 +21,23 @@ const EMPTY_USAGE: TurnUsage = {
   cacheReadInputTokens: 0,
 };
 
+/** What the agent says of itself as it starts. */
+interface AgentTraits {
+  readonly canTakeImages: boolean;
+  /** Its finish names what the turn used, so one that names nothing is no ordinary finish (`isOwnFinish`). */
+  readonly hasTurnUsage: boolean;
+}
+
+/** Reads the agent's `initialize` result. */
+function agentTraitsOf(helloResult: JsonRecord): AgentTraits {
+  const capabilities = recordField(helloResult, "agentCapabilities");
+  const antigravity = recordField(recordField(capabilities, "_meta"), "antigravity");
+  return {
+    canTakeImages: recordField(capabilities, "promptCapabilities")?.image === true,
+    hasTurnUsage: antigravity?.turnUsage === true,
+  };
+}
+
 /** Desktop decided this request only. A standing ACP decision would also govern future calls. */
 function pickPermissionOption(options: readonly JsonValue[], kind: "allow" | "reject"): string | undefined {
   const records = options.filter(isJsonRecord);
@@ -203,10 +220,11 @@ function toolResultTextOf(call: JsonRecord): string {
   return "";
 }
 
-export type { PromptUsage };
+export type { AgentTraits, PromptUsage };
 export {
   AGY_SIGN_IN_HINT,
   AUTH_REQUIRED_CODE,
+  agentTraitsOf,
   CLOSED_BEFORE_ANSWER,
   CLOSED_UNANSWERED,
   commandsOfUpdate,

@@ -4,6 +4,7 @@ import { assistantTexts, emitPlannerReply, emitText } from "./_acp-end-turn-help
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
 import { commandHook, fakeHooks, type HookRun, settingsOf } from "./_acp-hooks-scene.ts";
 import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
+import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 
@@ -121,6 +122,7 @@ test("a session that ends during the wait leaves in its transcript why its last 
   expect(scene.harness.transcriptLines.filter((line) => line.includes("NOT_FOUND"))).toHaveLength(1);
 });
 
+const INTERNAL_ERROR = -32_603;
 const UNANSWERED = "Unanswered messages";
 const PEER_WORDS = "the cache is stale";
 const OWED = [
@@ -134,6 +136,60 @@ const OWED = [
   },
   { type: "queue-operation", operation: "dequeue", commandUuid: "p-1" },
 ].map((line) => JSON.stringify(line));
+
+test("a peer message handed to a turn that goes on past a drop is answered by the reply it ends with", async () => {
+  const argv = ["--resume=claude-sess-99"];
+  const dropped = await startSession({ argv, existingTranscript: OWED.join("\n") });
+  await dropped.finish(DROP);
+  await goOn(dropped);
+  await dropped.finish("Cleared it.");
+  await dropped.close();
+  expect(promptTextOf(dropped.agy, 1)).toContain(UNANSWERED);
+
+  const existingTranscript = [...OWED, ...dropped.harness.transcriptLines].join("\n");
+  const next = await startSession({ argv, existingTranscript });
+  await next.finish("Yes?");
+  await next.close();
+  expect(promptTextOf(next.agy, 1)).not.toContain(UNANSWERED);
+});
+
+/** A message sent during the wait takes the turn over as it goes on, and `agy` reads it and fails it. */
+async function failedOnFollowUp(scene: Scene): Promise<void> {
+  scene.stdin.push({ type: "user", uuid: "second", message: { role: "user", content: "And lint" } });
+  await waitUntil(() => scene.harness.transcriptLines.join("").includes("And lint"));
+  await goOn(scene);
+  await waitUntil(() => scene.answers.length > 2);
+  scene.wakeup.emit(readStepOf(scene.agy, scene.answers.length));
+  emitText(scene.agy, "Let me go on.");
+  await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("Let me go on."));
+  // Every answer of `agy`'s is its own: this one is not the finish of the prompt its backend dropped.
+  scene.answers[1]?.resolve({ ...DONE });
+  scene.answers[2]?.resolve({ kind: "refused", code: INTERNAL_ERROR, message: "Internal error" });
+}
+
+async function silentAfterwards(scene: Scene): Promise<void> {
+  await goOn(scene);
+  scene.answers.at(-1)?.resolve(DONE);
+}
+
+test.each([
+  { what: "says no more", end: silentAfterwards },
+  { what: "goes on with a message agy fails", end: failedOnFollowUp },
+])("a peer message is still unanswered when its turn $what after a drop", async ({ end }) => {
+  const argv = ["--resume=claude-sess-99"];
+  const dropped = await startSession({ argv, existingTranscript: OWED.join("\n") });
+  emitText(dropped.agy, "I will look at it.");
+  await dropped.finish(DROP);
+  await end(dropped);
+  await waitUntil(() => dropped.results().length > 0);
+  await dropped.close();
+
+  const existingTranscript = [...OWED, ...dropped.harness.transcriptLines].join("\n");
+  const next = await startSession({ argv, existingTranscript });
+  await next.finish("Cleared it.");
+  await next.close();
+  expect(promptTextOf(next.agy, 1)).toContain(UNANSWERED);
+});
 
 test("a peer message handed to a turn that fails on a drop is read, and still unanswered", async () => {
   const argv = ["--resume=claude-sess-99"];

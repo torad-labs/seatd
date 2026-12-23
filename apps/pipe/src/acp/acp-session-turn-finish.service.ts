@@ -165,7 +165,13 @@ async function reviveAndResendPrompt(
     ): void;
   },
 ): Promise<
-  | { readonly live: LiveSession; readonly answered: Promise<AcpAnswer>; readonly answer: AcpAnswer }
+  | {
+      readonly live: LiveSession;
+      readonly answered: Promise<AcpAnswer>;
+      /** What the prompt carried this time: a conversation opened in place of the lost one is owed its own. */
+      readonly handoff: AcpSessionState["pendingHandoff"];
+      readonly answer: AcpAnswer;
+    }
   | undefined
 > {
   // The turn is still the person's while `agy` is reopened to be given its prompt again: Desktop is told so.
@@ -194,12 +200,13 @@ async function reviveAndResendPrompt(
   // that came while `agy` opened is seen here too; the open is not undone, and that `agy` stays, idle, for the next
   // message.
   if (isPromptStopped(state, options.entry.uuid)) {
-    return { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
+    return { live: revived, answered: options.answered, handoff: undefined, answer: CANCELLED_ANSWER };
   }
+  const { pendingHandoff: handoff } = state;
   const answered = sendUserPrompt(state, revived, options.entry, options.joined);
   options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
   const answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
-  return { live: revived, answered, answer };
+  return { live: revived, answered, handoff, answer };
 }
 
 async function cleanupAbortedTurn(

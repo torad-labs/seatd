@@ -31,6 +31,8 @@ interface WakeupState {
   selfTurnStartedAt: number;
   userTurnText: string;
   hasUserTurnTextOutput: boolean;
+  /** `agy` has said words in the person's turn since its last call, its last notice and any attempt it threw away. */
+  hasSaidReply: boolean;
   acpStepText: string;
   /** Every text ACP drew in the turn `agy` began on its own, across its steps. */
   acpTurnText: string;
@@ -274,6 +276,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     selfTurnStartedAt: 0,
     userTurnText: "",
     hasUserTurnTextOutput: false,
+    hasSaidReply: false,
     acpStepText: "",
     acpTurnText: "",
     hasAcpTextOutput: false,

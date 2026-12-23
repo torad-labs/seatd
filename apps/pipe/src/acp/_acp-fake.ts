@@ -65,6 +65,8 @@ interface SessionHarness {
   agyListsTools(serverName: string): void;
 }
 
+/** `agy` says as it starts that it names what each turn used (agy 1.6.2). */
+const AGY_HELLO: JsonRecord = { agentCapabilities: { _meta: { antigravity: { turnUsage: true } } } };
 const ROSTER_SESSION_ID = "agy-sess-1";
 const ROSTER_RESULT: JsonRecord = {
   sessionId: ROSTER_SESSION_ID,
@@ -276,6 +278,7 @@ function updateEnvelope(update: JsonRecord): JsonRecord {
 
 export type { AgentReply, FakeAgy, LineStream, SessionHarness };
 export {
+  AGY_HELLO,
   controlLine,
   createFakeAgy,
   createLineStream,

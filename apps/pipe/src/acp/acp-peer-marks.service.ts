@@ -7,7 +7,7 @@ import { PEER_READ_REASON } from "./acp-peer-owed.policy.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
-import { isNativeEndTurn } from "./acp-turn-end.service.ts";
+import { isNativeEndTurn, isOwnFinish, REPLIED } from "./acp-turn-end.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -67,7 +67,7 @@ function markPeerRead(state: AcpSessionState, uuid: string): void {
 
 /**
  * A read belongs to the native conversation that received the message, not to a future replacement. One marked
- * `answered` belongs to every conversation: the turn that was handed the message has ended with its reply.
+ * `answered` belongs to every conversation: a turn of the one that read the message has ended with its reply.
  */
 function persistPeerRead(
   state: AcpSessionState,
@@ -92,13 +92,12 @@ function persistPeerRead(
 }
 
 /**
- * True when the turn ended with `agy`'s reply: its own end, or the reply given while background work goes on. A turn
- * the backend dropped ends as `agy`'s own does, with no reply.
+ * True when the turn ended with `agy`'s reply: words it said last, and then finished on or left its background work
+ * running after. `agy` can end a turn on a step with no words, as when it only waits for that work: that is no reply.
  */
-function hasReplied(answer: AcpAnswer): boolean {
-  return (
-    answer.kind === "result" && answer.backendError === undefined && answer.result.stopReason === "end_turn"
-  );
+function hasReplied(state: AcpSessionState, live: LiveSession, answer: AcpAnswer): boolean {
+  const isFinish = answer === state.steer.nativeFinish && isOwnFinish(live, answer);
+  return (isFinish || answer === REPLIED) && state.wakeup?.hasSaidReply() === true;
 }
 
 /** The peer messages a turn's first prompt carried, and what showed that `agy` read that prompt as it answered. */
@@ -139,9 +138,9 @@ function carriedPeersOf(
 }
 
 /**
- * Confirms the carried messages by the answer the turn really ended with (`settledAnswer`), as a killed `agy` answers
- * at first like one that finished. A turn that ended with its reply has answered what it was handed, which is what
- * stops a later conversation from being handed the same messages as unanswered.
+ * Settles the carried messages by the answer the turn really ended with (`settledAnswer`), as a killed `agy` answers
+ * at first like one that finished. A turn that ended with its reply has answered every message its conversation had
+ * read by then, which is what stops a later conversation from being handed the same messages as unanswered.
  */
 async function settlePeerHandoff(
   state: AcpSessionState,
@@ -149,14 +148,21 @@ async function settlePeerHandoff(
   turn: { readonly carried: CarriedPeers; readonly answer: AcpAnswer },
 ): Promise<void> {
   const { peerUuids, uuid: opener, hasRead, hasFinished } = turn.carried;
-  const isAnswered = hasReplied(turn.answer);
-  // A killed `agy`'s finish proves no read. Its transcript does, and may show it only after that answer. A turn whose
-  // reply the backend dropped was read all the same.
-  const hasEnded = turn.answer.kind === "ended";
-  const isReadByFinish = hasFinished && !(hasEnded && isAwaitingRead(state.steer.reads, opener));
-  if (hasRead || isReadByFinish) {
-    await Promise.all(peerUuids.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
+  const isReadByFinish = hasFinished && isOwnFinish(live, turn.answer);
+  let settled: readonly string[] = [];
+  // `agy`'s transcript can show the read only after its answer.
+  if (hasRead || isReadByFinish || !isAwaitingRead(state.steer.reads, opener)) {
+    settled = peerUuids;
   }
+  for (const uuid of settled) {
+    live.unansweredPeers.add(uuid);
+  }
+  const isAnswered = hasReplied(state, live, turn.answer);
+  if (isAnswered) {
+    settled = [...live.unansweredPeers];
+    live.unansweredPeers.clear();
+  }
+  await Promise.all(settled.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered })));
 }
 
 export type { CarriedPeers };

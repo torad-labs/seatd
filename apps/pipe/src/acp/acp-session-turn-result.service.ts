@@ -1,5 +1,6 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import {
+  CLOSED_BEFORE_ANSWER,
   EMPTY_USAGE,
   hasNonZeroUsage,
   type PromptUsage,
@@ -24,6 +25,7 @@ import { type CarriedPeers, settlePeerHandoff } from "./acp-peer-marks.service.t
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
+import { namesUsage } from "./acp-turn-end.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /* A Desktop turn's result: its usage, and the result line that ends the turn for Desktop. */
@@ -111,7 +113,8 @@ function isStopped(answer: AcpAnswer): boolean {
  * closes stdout, all within half a second. The answer alone cannot be told from a finished turn's, whatever of the
  * turn was read, so every bare finish gets the usual read-settle window. An ordinary finish carries usage and does
  * not wait, and neither does a turn stopped after its finish, while it waited to go on past a backend drop. Neither
- * missing usage, cancellation nor EOF alone overturns a native acknowledgment.
+ * missing usage, cancellation nor EOF alone overturns a native acknowledgment. A session that closed by then no longer
+ * sees them, so the turn of an agent that says it names usage is lost, as its close already told the interaction trace.
  */
 async function settledAnswer(
   state: AcpSessionState,
@@ -119,7 +122,7 @@ async function settledAnswer(
   answer: AcpAnswer,
 ): Promise<AcpAnswer> {
   const { steer } = state;
-  if (steer.nativeFinish !== "bare" || isStopped(answer)) {
+  if (steer.nativeFinish === undefined || namesUsage(steer.nativeFinish) || isStopped(answer)) {
     return answer;
   }
   steer.nextOutput = Promise.withResolvers<void>();
@@ -131,7 +134,8 @@ async function settledAnswer(
   // A matching read settles only the input. It cannot make a cancelled turn succeed.
   // EOF may have detached the connection or left it here for the final transcript poll.
   const lost = state.live?.connection !== live.connection || state.pendingDeadConnection === live.connection;
-  if (!(lost && steer.isPlannerCancelled)) {
+  const isUnseen = state.isClosed && live.hasTurnUsage;
+  if (!(isUnseen || (lost && steer.isPlannerCancelled))) {
     return answer;
   }
   steer.nativeFinish = undefined;
@@ -173,6 +177,18 @@ async function settleInboxHandoffs(
   for (const pending of uncertain) {
     finishInboxPrompt(state, pending, { live, isRejected: false });
   }
+}
+
+/** Why the turn has no result: the session closed first, or what `agy` said as it refused the prompt or exited. */
+function failureOf(state: AcpSessionState, live: LiveSession, answer: AcpAnswer): string {
+  if (state.isClosed && answer.kind === "ended") {
+    return CLOSED_BEFORE_ANSWER;
+  }
+  let detail = live.connection.lastWords();
+  if (detail.length === 0) {
+    detail = state.unusableReason ?? "";
+  }
+  return unusableReasonOf(answer, detail);
 }
 
 /** Ends the turn: its result, unless its message is the next turn again (`settleSteersAtTurnEnd`); false then. */
@@ -226,11 +242,7 @@ async function endPromptTurn(
     noteAnswered(state, options.uuid);
     return true;
   }
-  let detail = live.connection.lastWords();
-  if (detail.length === 0) {
-    detail = state.unusableReason ?? "";
-  }
-  const error = unusableReasonOf(answer, detail);
+  const error = failureOf(state, live, answer);
   // Given back by an `agy` that was lost, with none opened in its place, it is in no turn that ends with this.
   const failedAttempt = { durationMs, model: state.currentModel, window };
   state.interaction.settleInput(options.uuid, { status: "dropped", reason: error, failedAttempt });

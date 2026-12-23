@@ -42,6 +42,7 @@ function discardUserTurnAttempt(state: WakeupState, drawn: string, step: Planner
     state.session.interaction.restartReply(state.session.live.connection, streamedSince);
   }
   state.userTurnText = streamedSince;
+  state.hasSaidReply &&= streamedSince.trim().length > 0;
   state.hasUserTurnTextOutput = streamedSince.length > 0;
   awaitRetry(state);
 }

@@ -133,6 +133,9 @@ A first inbox message stays accepted until its launcher asks for input. A write 
 A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
 not proof of a read. Those records follow the answer, so a turn that ends on a bare `end_turn`
 waits up to a second for them; EOF or new output ends the wait, and a finish with usage has none.
+A session that closes during that wait can no longer see them, so its turn is lost, not finished.
+That holds for an agent that announces `turnUsage`, as `agy` does. Any other agent's bare `end_turn`
+is its ordinary finish.
 If EOF comes first, the turn keeps its watcher through the final transcript
 poll. A matching read confirms that input, not the success of the cancelled turn. Read evidence
 for a joined retry is checked before any resend. A connection kept for this poll cannot serve
@@ -154,8 +157,9 @@ uncertain, not permission to switch again on a different connection.
 
 The default `agy` can end a failed prompt with a normal ACP result after streaming a notice. It sends the
 notice as one piece of text, an empty line, `⚠` and one line (agy 1.6.3), and its transcript records
-nothing of the failed call. A piece that is exactly that, in one of the missing-entity 404, backend 500 and
-503, deadline and stream-reset forms in `acp-agy-recovery.json`, is held back until the prompt answers.
+nothing of the failed call. A second line, `Output retries exhausted after 4 attempts`, says that `agy` gave
+up trying again by itself. A piece that is exactly the one line, in one of the missing-entity 404, backend 500
+and 503, deadline and stream-reset forms in `acp-agy-recovery.json`, is held back until the prompt answers.
 Validation, authentication, permission, quota and cancellation failures never trigger recovery. All
 other text is drawn as it comes, also a reply that opens with the same sign. Other ACP servers keep their
 own behavior.

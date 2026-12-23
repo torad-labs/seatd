@@ -1,12 +1,11 @@
 import type { AcpConnection, AcpSessionDeps, AcpSessionMapping } from "./acp.types.ts";
 import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
-import { unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
+import { agentTraitsOf, unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
 import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
-import { recordField } from "./acp-json.policy.ts";
 import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
-import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
+import { openHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
 import { openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.service.ts";
 import { drawerOf, emitSystemInit } from "./acp-open-init.service.ts";
 import { configureAndSettle, watchesAtOpen } from "./acp-open-settle.service.ts";
@@ -82,11 +81,9 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   drawer.setParentUuid(lastUuid);
   await identifyOpenedSession(deps, options, { sessionId, existingTranscript });
   const watched = watchesAtOpen(deps, options);
-  if (sessionOptions.shouldSkipSystemInit !== true) {
-    const watches = { watches: watched.mcpWatches, ownWatch: watched.ownMcpWatch };
-    const session = { sessionId, acpSessionId: options.acpSessionId, model: nextModel };
-    await emitSystemInit(deps, { ...session, sessionOptions, ...watches });
-  }
+  const session = { sessionId, acpSessionId: options.acpSessionId, model: nextModel };
+  await emitSystemInit(deps, { ...session, ...watched, sessionOptions });
+  const { pendingHandoff, unansweredPeers } = openHandoffOf(existingTranscript, options);
   return {
     live: {
       connection: options.connection,
@@ -96,14 +93,15 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
       hasNativeSystemPromptAppend: options.hasNativeSystemPromptAppend,
       transcript,
       drawer,
-      canTakeImages: options.canTakeImages,
+      ...options.traits,
       roster,
       ...watched,
       brief: { sent: settled.sentBrief },
       noticeChars: settled.noticeChars,
+      unansweredPeers: new Set(unansweredPeers),
     },
     currentModel: nextModel,
-    pendingHandoff: pendingHandoffOf(existingTranscript, options),
+    pendingHandoff,
     // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
     sessionMapEntry: {
       agySessionId: options.acpSessionId,
@@ -208,8 +206,6 @@ async function openLiveAcpSession(
       reason: unusableReasonOf(hello, connection.lastWords()),
     });
   }
-  const canTakeImages =
-    recordField(recordField(hello.result, "agentCapabilities"), "promptCapabilities")?.image === true;
   const hasNativeAppend = supportsNativeSystemPromptAppend(hello.result);
   const brief = nativeBriefOf(options, hasNativeAppend);
   const { resumeId, mapped, existing, resume, hasCleanStore } = await resumePlanOf(deps, options);
@@ -243,7 +239,7 @@ async function openLiveAcpSession(
     lastSyncedUuid: resume.lastSyncedUuid,
     existing,
     openResult: opened.answer.result,
-    canTakeImages,
+    traits: agentTraitsOf(hello.result),
     resumeId,
     hasCleanStore,
     sessionOptions: options,

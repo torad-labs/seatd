@@ -1,5 +1,5 @@
 {
-  "notice": "^\\n⚠ ([^\\n]+)\\n$",
+  "notice": "^\\n⚠ ([^\\n]+(?:\\nOutput retries exhausted after \\d+ attempts)?)\\n$",
   "continuation": "Continue the interrupted turn from the last completed step. Use the existing conversation and tool results. Do not repeat completed actions.",
   "transient": [
     "^NOT_FOUND \\(code 404\\): Requested entity was not found\\.$",

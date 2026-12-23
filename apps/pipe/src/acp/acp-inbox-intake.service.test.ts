@@ -24,7 +24,7 @@ import {
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer } from "./acp.types.ts";
-import { pendingHandoffOf } from "./acp-open-handoff.policy.ts";
+import { openHandoffOf } from "./acp-open-handoff.policy.ts";
 
 /*
  * When a message seatd sent to an `agy` seat counts as taken. The sender is told `entered` from the record the bridge
@@ -42,7 +42,7 @@ const LATE_READ_SETTLE_MS = 400;
 function laterHandoff(world: SteerWorld): string {
   const jsonl = world.harness.transcriptLines.join("\n");
   const fresh = { resumeId: "s-1", acpSessionId: "agy-sess-1", lastSyncedUuid: null, isResumed: false };
-  return pendingHandoffOf(jsonl, fresh)?.text ?? "";
+  return openHandoffOf(jsonl, fresh).pendingHandoff?.text ?? "";
 }
 
 test("the message 1 is not taken on a late read of another message, whose note holds a 1, nor called entered when agy then fails it", async () => {
