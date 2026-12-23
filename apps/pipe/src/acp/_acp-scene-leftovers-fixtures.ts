@@ -12,7 +12,7 @@
  * the thread back. So the scene holds the thread, from starting its shell until its loop has said its pid: however long
  * that takes, the loop runs before the test can be given up. No `spawnSync` is called meanwhile, as Bun kills one that
  * runs past the limit; the processes are read from the host (`hostProcesses`). A start that can no longer come, with
- * no process left that would make it, fails the scene at once.
+ * no process left that would make it, fails the scene at once, as does a process list that cannot be read.
  */
 
 /** The scene's limit, which it outlasts on purpose. It is as short as can be, since nothing has to fit inside it. */
@@ -100,6 +100,7 @@ function sceneThat(options: {
   return `
 import { afterAll, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import type { Read } from "@seatd/host/process-facts.port";
 import { hostProcesses } from "${here}/../composition/platform.ts";
 import { neverReapingShell, ownedStoppedGroup } from "${here}/_acp-earlier-arrival-scene.ts";
 import { inScene } from "${here}/_acp-launch-witness-scene.ts";
@@ -129,14 +130,26 @@ function holdUntil(said: string, isStillComing: () => boolean): void {
   }
 }
 
+function runningIn(read: Read<readonly number[]>): readonly number[] {
+  if (read.kind !== "known") {
+    throw new Error(\`the scene could not read its processes: \${JSON.stringify(read)}\`);
+  }
+  return read.value;
+}
+
+/**
+ * Whether the group has a running member. A listing is read one process after another: a leader that forks and ends
+ * meanwhile leaves neither in it, so only a second listing, begun after, says the group has none.
+ */
 function hasRunningMember(group: number): boolean {
-  const members = hostProcesses().inGroup(group);
-  return members.kind !== "known" || members.value.length > 0;
+  if (runningIn(hostProcesses().inGroup(group)).length > 0) {
+    return true;
+  }
+  return runningIn(hostProcesses().inGroup(group)).length > 0;
 }
 
 function hasRunningChild(): boolean {
-  const children = hostProcesses().children(process.pid);
-  return children.kind !== "known" || children.value.some((pid) => hostProcesses().fact(pid).kind === "known");
+  return runningIn(hostProcesses().children(process.pid)).some((pid) => hostProcesses().fact(pid).kind === "known");
 }
 
 test("the scene ${ending}", async () => {
