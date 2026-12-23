@@ -1,6 +1,7 @@
 import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { emitText } from "./_acp-end-turn-helpers.ts";
 import {
+  AGY_HELLO,
   controlLine,
   createFakeAgy,
   createLineStream,
@@ -83,6 +84,9 @@ function launcherEnds(): Pick<Scene, "ends"> & {
 async function startSession(options: SceneOptions = {}): Promise<Scene> {
   const answers: PromiseWithResolvers<AcpAnswer>[] = [];
   const agy = createFakeAgy((method) => {
+    if (method === "initialize") {
+      return { kind: "result", result: AGY_HELLO };
+    }
     if (method === "session/new" || (method === "session/resume" && options.takenBack !== undefined)) {
       return { kind: "result", result: ROSTER_RESULT };
     }

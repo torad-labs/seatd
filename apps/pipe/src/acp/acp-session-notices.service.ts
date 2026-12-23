@@ -1,5 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { isBackendDrop, noticeIn } from "./acp-agy-recovery.policy.ts";
+import { isBackendDrop } from "./acp-agy-recovery.policy.ts";
 import { commandsOfUpdate, usageOfSessionUpdate } from "./acp-control.policy.ts";
 import { commandListOf } from "./acp-control-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
@@ -164,10 +164,6 @@ function drawTurnUpdate(
   wakeup: Pick<WakeupCoordinator, "onTurnAcpUpdate">,
   update: JsonRecord,
 ): void {
-  if (update.sessionUpdate === "agent_message_chunk") {
-    state.steer.isNoticeLast =
-      noticeIn(stringField(recordField(update, "content"), "text") ?? "") !== undefined;
-  }
   if (state.live === undefined) {
     return;
   }

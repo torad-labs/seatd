@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { controlLine } from "./_acp-fake.ts";
-import { barrier, CANCELLED, END_TURN, say } from "./_acp-interaction-scene.ts";
+import { barrier, END_TURN, say } from "./_acp-interaction-scene.ts";
 import {
   createAgy,
   type HandedTurn,
@@ -15,11 +15,28 @@ import {
   UNANSWERED,
   unanswered,
 } from "./_acp-peer-recovery-scene.ts";
+import {
+  closedOn,
+  failedOnLaterMessage,
+  finished,
+  gaveUp,
+  killed,
+  killedAsBridgeCloses,
+  killedOnLaterMessage,
+  killedUnrecorded,
+  NOTICE,
+  outOfQuota,
+  refused,
+  replied,
+  repliedAhead,
+  repliedOnLaterMessage,
+  stopped,
+  waitedOnItsWork,
+} from "./_acp-peer-turn-ends.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
-import { LOST, startReopenScene } from "./_acp-stop-reopen-scene.ts";
+import { LOST, resultsOf, startReopenScene } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer } from "./acp.types.ts";
-import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * A peer message the bridge gave `agy` and never showed, because the bridge died first, is handed to the next
@@ -28,12 +45,6 @@ import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
  * `agy`'s reply answered nothing, so its message is handed over again, but not to a conversation that read it: that
  * one's next reply answers it.
  */
-
-const REFUSED: AcpAnswer = { kind: "refused", code: -32_602, message: "Invalid params" };
-/** What agy 1.6.1 records of the step a SIGTERM cut short. */
-const CUT_STEP = JSON.stringify({ type: "PLANNER_RESPONSE", status: "CANCELED", thinking: "Checking it" });
-/** What `agy` says, as recorded live, when it has no quota left to go on with. */
-const NOTICE = "\n⚠ Individual quota reached. Resets in 114h.\n";
 
 test("a peer message a conversation was handed and answered is history to the next one, never unanswered again", async () => {
   const first = await reopened(INTERRUPTED, { uuid: "u-2", words: "Continue please" });
@@ -50,87 +61,6 @@ test("a peer message a conversation was handed and answered is history to the ne
   expect(second.firstPrompt.indexOf(PEER_WORDS)).toBeLessThan(second.firstPrompt.indexOf("Continue please"));
 });
 
-/** `agy` has recorded that it read the prompt, and the bridge sees it only when it looks next. */
-function recordLateRead(turn: HandedTurn): void {
-  if (turn.read === "after the answer") {
-    turn.wakeup.write(readStepOf(turn.agy, 1));
-  }
-}
-
-/**
- * As recorded live, agy 1.6.1 answers a SIGTERM with a bare end_turn, records the step it was in as cancelled and
- * closes stdout.
- */
-async function killed(turn: HandedTurn): Promise<void> {
-  const before = turn.looks();
-  turn.answers.at(-1)?.resolve(END_TURN);
-  await waitUntil(() => turn.looks() > before, "the turn's last look");
-  recordLateRead(turn);
-  for (const step of parseWakeupStepsFromChunk(CUT_STEP)) {
-    turn.wakeup.write(step);
-  }
-  turn.agy.closeIncoming();
-}
-
-/** A killed `agy` whose transcript shows no step cut short: its answer can only be told by what it lacks, its usage. */
-function killedUnrecorded(turn: HandedTurn): void {
-  turn.answers.at(-1)?.resolve(END_TURN);
-  turn.agy.closeIncoming();
-}
-
-/** `agy` says it cannot go on, and finishes the turn as it does after a reply. */
-async function outOfQuota(turn: HandedTurn): Promise<void> {
-  say(turn.agy, NOTICE);
-  await barrier(turn.agy);
-  turn.answers.at(-1)?.resolve(REPLIED);
-}
-
-/** `agy` answers, and the bridge closes before it has looked at what `agy` recorded last. */
-async function closedOn(turn: HandedTurn, answer: AcpAnswer): Promise<void> {
-  const release = turn.wakeup.holdLooks();
-  const before = turn.looks();
-  turn.answers[0]?.resolve(answer);
-  await waitUntil(() => turn.looks() > before, "the turn's last look");
-  await turn.closeBridge();
-  release();
-}
-
-/** A message sent into the turn, which `agy` reads and goes on with. */
-async function joined(turn: HandedTurn): Promise<void> {
-  turn.stdin.push({ type: "user", uuid: "u-3", message: { role: "user", content: "And check lint" } });
-  await waitUntil(() => turn.answers.length === 2, "the message sent into the turn");
-  turn.wakeup.emit(readStepOf(turn.agy, 2));
-}
-
-/** The bridge sees the answer a killed `agy` gives, and closes before it can see that it was killed. */
-function killedAsBridgeCloses(turn: HandedTurn): Promise<void> {
-  return closedOn(turn, END_TURN);
-}
-
-async function killedOnLaterMessage(turn: HandedTurn): Promise<void> {
-  await joined(turn);
-  await killed(turn);
-}
-
-/** Only the later message is known to be answered: nothing shows `agy` read the prompt before it. */
-async function finishedOnLaterMessage(turn: HandedTurn): Promise<void> {
-  await joined(turn);
-  turn.answers.at(-1)?.resolve(REPLIED);
-}
-
-async function stopped(turn: HandedTurn): Promise<void> {
-  const cancels = (): number => turn.agy.calls.filter((call) => call.method === "session/cancel").length;
-  const before = cancels();
-  turn.stdin.push(controlLine(`stop-${before}`, { subtype: "interrupt" }));
-  await waitUntil(() => cancels() > before, "the Stop");
-  recordLateRead(turn);
-  turn.answers.at(-1)?.resolve(CANCELLED);
-}
-
-function refused(turn: HandedTurn): void {
-  turn.answers[0]?.resolve(REFUSED);
-}
-
 const UNANSWERED_TURNS: readonly {
   readonly what: string;
   readonly read: ReadShown;
@@ -142,10 +72,20 @@ const UNANSWERED_TURNS: readonly {
   { what: "agy was killed on a later message", read: "before the answer", end: killedOnLaterMessage },
   { what: "agy was killed on a later message", read: "after the answer", end: killedOnLaterMessage },
   { what: "agy was killed with no step cut short", read: "before the answer", end: killedUnrecorded },
+  { what: "agy was killed with no step cut short", read: "never", end: killedUnrecorded },
   { what: "agy was killed as the bridge closed", read: "before the answer", end: killedAsBridgeCloses },
   { what: "agy was killed as the bridge closed", read: "never", end: killedAsBridgeCloses },
-  { what: "agy finished on a later message", read: "never", end: finishedOnLaterMessage },
+  { what: "agy replied to a later message", read: "never", end: repliedOnLaterMessage },
+  { what: "agy failed a later message", read: "before the answer", end: failedOnLaterMessage },
   { what: "agy ran out of quota", read: "before the answer", end: outOfQuota },
+  { what: "agy finished without a word", read: "before the answer", end: finished },
+  {
+    what: "agy finished on a blank line",
+    read: "before the answer",
+    end: (turn: HandedTurn): Promise<void> => finished(turn, "\n"),
+  },
+  { what: "agy waited on its background work", read: "before the answer", end: waitedOnItsWork },
+  { what: "agy threw its reply away", read: "before the answer", end: gaveUp },
   { what: "the turn was stopped", read: "before the answer", end: stopped },
   { what: "the turn was stopped", read: "after the answer", end: stopped },
   { what: "the turn was stopped", read: "never", end: stopped },
@@ -173,7 +113,11 @@ for (const { what, read, end } of UNANSWERED_TURNS) {
 test("a peer message agy answered is not handed over again when the bridge closes on that answer", async () => {
   const first = await unanswered(INTERRUPTED, {
     read: "before the answer",
-    end: (turn: HandedTurn): Promise<void> => closedOn(turn, REPLIED),
+    end: async (turn: HandedTurn): Promise<void> => {
+      say(turn.agy, "Cleared it.");
+      await barrier(turn.agy);
+      await closedOn(turn, REPLIED);
+    },
   });
   const next = await reopened(first.transcript, { uuid: "u-4", words: "And the tests?" });
 
@@ -187,30 +131,8 @@ async function nextTurn(turn: HandedTurn, uuid: string, end: TurnEnd): Promise<v
   await waitUntil(() => turn.results() === given, "the result of the turn before");
   turn.stdin.push({ type: "user", uuid, message: { role: "user", content: `Message ${uuid}` } });
   await waitUntil(() => turn.answers.length > given, "the next message given");
-  await end(turn);
-}
-
-function replied(turn: HandedTurn): void {
-  turn.answers.at(-1)?.resolve(REPLIED);
-}
-
-async function repliedAfterNotice(turn: HandedTurn): Promise<void> {
-  say(turn.agy, NOTICE);
-  say(turn.agy, "Cleared it.");
-  await barrier(turn.agy);
-  replied(turn);
-}
-
-/** Work `agy` left in the background holds the prompt open: only its transcript shows that it replied. */
-async function repliedAheadOfItsAnswer(turn: HandedTurn, streamed = "Cleared it."): Promise<void> {
-  const before = turn.results();
-  say(turn.agy, streamed);
-  await barrier(turn.agy);
   turn.wakeup.emit(readStepOf(turn.agy, turn.answers.length));
-  const reply = { thinking: "", content: "Cleared it.", toolCalls: [], usage: undefined };
-  turn.wakeup.emit({ kind: "planner", ...reply });
-  await waitUntil(() => turn.results() > before, "the turn's end at the reply");
-  turn.answers.at(-1)?.resolve(END_TURN);
+  await end(turn);
 }
 
 for (const { what, first, later, isWaiting } of [
@@ -221,23 +143,29 @@ for (const { what, first, later, isWaiting } of [
     later: killedUnrecorded,
     isWaiting: true,
   },
+  {
+    what: "a Stop, then a wait for background work",
+    first: stopped,
+    later: waitedOnItsWork,
+    isWaiting: true,
+  },
   { what: "a turn out of quota, then a reply", first: outOfQuota, later: replied, isWaiting: false },
   {
     what: "a Stop, then a reply after a notice",
     first: stopped,
-    later: repliedAfterNotice,
+    later: (turn: HandedTurn): Promise<void> => finished(turn, NOTICE, "Cleared it."),
     isWaiting: false,
   },
   {
     what: "a Stop, then a reply ahead of agy's answer",
     first: stopped,
-    later: repliedAheadOfItsAnswer,
+    later: (turn: HandedTurn): Promise<void> => repliedAhead(turn, "Cleared it."),
     isWaiting: false,
   },
   {
     what: "a Stop, then a reply agy streamed nothing of after a notice",
     first: stopped,
-    later: (turn: HandedTurn): Promise<void> => repliedAheadOfItsAnswer(turn, NOTICE),
+    later: (turn: HandedTurn): Promise<void> => repliedAhead(turn, NOTICE),
     isWaiting: false,
   },
 ]) {
@@ -274,6 +202,30 @@ test("a peer message agy read is answered once, by its first reply in that conve
   expect(next.firstPrompt).not.toContain(UNANSWERED);
   const marks = first.transcript.split("\n").filter((line) => line.includes("absorbed_mid_turn"));
   expect(marks.map((line) => line.includes('"answered":true'))).toEqual([false, true]);
+});
+
+test("a peer message is answered by the reply of an agent that never says it names usage, and names none", async () => {
+  const other = createAgy(
+    async (agy): Promise<AcpAnswer> => {
+      await replies(agy);
+      return END_TURN;
+    },
+    { hello: {} },
+  );
+  const session = startReopenScene([other], {
+    first: controlLine("init-1", { subtype: "initialize" }),
+    argv: RESUME_ARGV,
+    existingTranscript: INTERRUPTED,
+  });
+  session.stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Continue please" } });
+  await waitUntil(() => resultsOf(session.harness.emitted).length > 0, "the turn's result");
+  session.stdin.end();
+  await session.running;
+  const transcript = [INTERRUPTED, ...session.harness.transcriptLines].join("\n");
+  const next = await reopened(transcript, { uuid: "u-3", words: "And the tests?" });
+
+  expect(JSON.stringify(promptCalls(other))).toContain(UNANSWERED);
+  expect(next.firstPrompt).not.toContain(UNANSWERED);
 });
 
 test("a peer message handed only to the agy opened in place of a lost one is answered by its reply", async () => {

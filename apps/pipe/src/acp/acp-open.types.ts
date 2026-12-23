@@ -8,6 +8,7 @@ import type {
   SessionRecord,
   TranscriptStore,
 } from "./acp.types.ts";
+import type { AgentTraits } from "./acp-control.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import type { McpEvidence } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
@@ -20,7 +21,7 @@ import type { TurnDrawer } from "./acp-turn.service.ts";
  * it makes, and what its handshake left for the steps that follow.
  */
 
-interface LiveSession {
+interface LiveSession extends AgentTraits {
   readonly connection: AcpConnection;
   readonly acpSessionId: string;
   readonly sessionId: string;
@@ -28,7 +29,6 @@ interface LiveSession {
   readonly hasNativeSystemPromptAppend: boolean;
   readonly transcript: TranscriptStore;
   readonly drawer: TurnDrawer;
-  readonly canTakeImages: boolean;
   readonly roster: AgyRoster;
   /** When each MCP server was handed to this `agy` process; `agy`'s own servers are watched from its start. */
   readonly mcpWatches: Map<string, McpWatch>;
@@ -111,7 +111,7 @@ interface Handshaken {
   readonly lastSyncedUuid: string | null | undefined;
   readonly existing: ExistingTranscript | undefined;
   readonly openResult: JsonRecord;
-  readonly canTakeImages: boolean;
+  readonly traits: AgentTraits;
   readonly resumeId: string | undefined;
   /** `agy`'s store was read holding none of a launcher's bridge servers just before this resume. */
   readonly hasCleanStore: boolean;

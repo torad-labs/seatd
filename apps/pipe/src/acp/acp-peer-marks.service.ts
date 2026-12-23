@@ -7,8 +7,8 @@ import { PEER_READ_REASON } from "./acp-peer-owed.policy.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
-import { isNativeEndTurn } from "./acp-turn-end.service.ts";
-import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
+import { isNativeEndTurn, isOwnFinish, REPLIED } from "./acp-turn-end.service.ts";
+import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
  * What the bridge writes to the Claude transcript about a peer message's passage through a running turn, which is
@@ -92,15 +92,12 @@ function persistPeerRead(
 }
 
 /**
- * True when the turn ended with `agy`'s reply: the one given while background work goes on, or its own finish. A finish
- * that names no usage is no sign of a reply, as a killed `agy` gives it too (`settledAnswer`), and neither is one on
- * `agy`'s notice that it could not go on, its quota spent or a call dropped by its backend.
+ * True when the turn ended with `agy`'s reply: words it said last, and then finished on or left its background work
+ * running after. `agy` can end a turn on a step with no words, as when it only waits for that work: that is no reply.
  */
-function hasReplied({ nativeFinish, isNoticeLast }: TurnSteerState, answer: AcpAnswer): boolean {
-  if (answer.kind !== "result" || answer.result.stopReason !== "end_turn" || isNoticeLast === true) {
-    return false;
-  }
-  return nativeFinish === "with-usage" || !isNativeEndTurn(answer);
+function hasReplied(state: AcpSessionState, live: LiveSession, answer: AcpAnswer): boolean {
+  const isFinish = answer === state.steer.nativeFinish && isOwnFinish(live, answer);
+  return (isFinish || answer === REPLIED) && state.wakeup?.hasSaidReply() === true;
 }
 
 /** The peer messages a turn's first prompt carried, and what showed that `agy` read that prompt as it answered. */
@@ -141,7 +138,7 @@ function carriedPeersOf(
 }
 
 /**
- * Confirms the carried messages by the answer the turn really ended with (`settledAnswer`), as a killed `agy` answers
+ * Settles the carried messages by the answer the turn really ended with (`settledAnswer`), as a killed `agy` answers
  * at first like one that finished. A turn that ended with its reply has answered every message its conversation had
  * read by then, which is what stops a later conversation from being handed the same messages as unanswered.
  */
@@ -151,17 +148,16 @@ async function settlePeerHandoff(
   turn: { readonly carried: CarriedPeers; readonly answer: AcpAnswer },
 ): Promise<void> {
   const { peerUuids, uuid: opener, hasRead, hasFinished } = turn.carried;
-  // `agy`'s transcript can show the read only after its answer. A finish shows one too, unless `agy` was killed on it.
-  const isRead =
-    hasRead || !isAwaitingRead(state.steer.reads, opener) || (hasFinished && turn.answer.kind !== "ended");
+  const isReadByFinish = hasFinished && isOwnFinish(live, turn.answer);
   let settled: readonly string[] = [];
-  if (isRead) {
+  // `agy`'s transcript can show the read only after its answer.
+  if (hasRead || isReadByFinish || !isAwaitingRead(state.steer.reads, opener)) {
     settled = peerUuids;
   }
   for (const uuid of settled) {
     live.unansweredPeers.add(uuid);
   }
-  const isAnswered = hasReplied(state.steer, turn.answer);
+  const isAnswered = hasReplied(state, live, turn.answer);
   if (isAnswered) {
     settled = [...live.unansweredPeers];
     live.unansweredPeers.clear();

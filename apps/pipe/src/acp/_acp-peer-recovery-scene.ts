@@ -1,4 +1,5 @@
 import {
+  AGY_HELLO,
   controlLine,
   createFakeAgy,
   createLineStream,
@@ -9,10 +10,9 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { countedWakeup } from "./_acp-interaction-edges.ts";
-import { END_TURN } from "./_acp-interaction-scene.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionMapping } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -28,7 +28,7 @@ const REPLIED: AcpAnswer = {
 };
 /** Longer than a test may run: a killed turn ends because its `agy` is gone, not because this ran out. */
 const UNREACHED_SETTLE_MS = 60_000;
-/** How long a reply waits for `agy` to answer the prompt before it ends the turn itself. */
+/** How long a reply waits for `agy` to answer the prompt before it ends the turn itself, or for another try at it. */
 const REPLY_SETTLE_MS = 5;
 const PEER_WORDS = "the cache is stale";
 const UNANSWERED = "Unanswered messages";
@@ -53,10 +53,13 @@ const INTERRUPTED = [
 /** An `agy` that refuses every resume, so each open is a conversation that holds nothing, unless it `canResume`. */
 function createAgy(
   answer: (agy: FakeAgy) => Promise<AcpAnswer>,
-  options?: { readonly canResume: boolean },
+  options: { readonly canResume?: boolean; readonly hello?: JsonRecord } = {},
 ): FakeAgy {
   return createFakeAgy(async (method, _params, self) => {
-    if (method === "session/resume" && options?.canResume !== true) {
+    if (method === "initialize") {
+      return { kind: "result", result: options.hello ?? AGY_HELLO };
+    }
+    if (method === "session/resume" && options.canResume !== true) {
       return { kind: "refused", code: NOT_FOUND_CODE, message: "session not found" };
     }
     if (method === "session/new" || method === "session/resume") {
@@ -137,8 +140,8 @@ async function unanswered(
 }> {
   const answers: PromiseWithResolvers<AcpAnswer>[] = [];
   const agy = createAgy(async () => {
-    // A message sent into the turn takes it over from the prompt before.
-    answers.at(-1)?.resolve(END_TURN);
+    // A message sent into the turn takes it over from the prompt before, whose answer names its usage (agy 1.6.2).
+    answers.at(-1)?.resolve(REPLIED);
     const answer = Promise.withResolvers<AcpAnswer>();
     answers.push(answer);
     return await answer.promise;
@@ -154,7 +157,7 @@ async function unanswered(
   const stdin = createLineStream();
   const shutdown = Promise.withResolvers<void>();
   const running = runAcpSession(
-    { ...harness.deps, canSteerTurns: true, replySettleMs: REPLY_SETTLE_MS },
+    { ...harness.deps, canSteerTurns: true, replySettleMs: REPLY_SETTLE_MS, retryWaitMs: REPLY_SETTLE_MS },
     stdin.iterable,
     { shutdown: shutdown.promise },
   );

@@ -52,9 +52,9 @@ function drawReplyTail(state: WakeupState, live: LiveSession, content: string, d
   passDrop(state.session);
   state.session.interaction.replyStep(live.connection, content);
   live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: tail } });
-  state.session.steer.isNoticeLast = false;
   state.userTurnText = drawn + tail;
   state.hasUserTurnTextOutput = true;
+  state.isNoticeLast = false;
   oweReplyTail(state, tail);
 }
 
@@ -203,7 +203,11 @@ function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
   if (kind === "agent_message_chunk") {
     const text = stringField(recordField(update, "content"), "text") ?? "";
     // `agy`'s own notice is in no step of its transcript, so it is no part of the text lined up with that.
-    if (text.length > 0 && noticeIn(text) === undefined) {
+    if (noticeIn(text) !== undefined) {
+      state.isNoticeLast = true;
+    } else if (text.length > 0) {
+      // A blank piece says nothing past the notice.
+      state.isNoticeLast &&= text.trim().length === 0;
       handlePendingTextChunk(state, text);
       if (!state.hasUserTurnTextOutput) {
         state.turnStepText = "";

@@ -1,18 +1,16 @@
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   createSessionHarness,
   type FakeAgy,
   findControlReply,
   type LineStream,
-  ROSTER_RESULT,
   ROSTER_SESSION_ID,
   type SessionHarness,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import type { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { countedWakeup, sceneWires } from "./_acp-interaction-edges.ts";
+import { countedWakeup, sceneWires, scriptedAgy } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import type { InteractionFact, TurnEndedFact } from "./acp-interaction.types.ts";
@@ -73,30 +71,14 @@ interface SceneOptions {
   readonly readAgyUsage?: AcpSessionDeps["readAgyUsage"];
   /** An adapter runs the session, so what is written to it are actions and what it writes is its record. */
   readonly isRecorded?: boolean;
-}
-
-/** An `agy` whose every prompt waits for the test's answer, except that a new prompt ends the one still running. */
-function scriptedAgy(prompts: PromiseWithResolvers<AcpAnswer>[]): FakeAgy {
-  const running: { prompt?: PromiseWithResolvers<AcpAnswer> } = {};
-  return createFakeAgy((method: string): Promise<AcpAnswer> | AcpAnswer => {
-    if (method === "session/new" || method === "session/resume" || method === "session/load") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method !== "session/prompt") {
-      return { kind: "result", result: {} };
-    }
-    const answer = Promise.withResolvers<AcpAnswer>();
-    running.prompt?.resolve(END_TURN);
-    running.prompt = answer;
-    prompts.push(answer);
-    return answer.promise;
-  });
+  /** What the agent says of itself as it starts; what `agy` does unless given. */
+  readonly hello?: JsonRecord;
 }
 
 async function interactionScene(options: SceneOptions = {}): Promise<InteractionScene> {
   const seen: Seen[] = [];
   const prompts: PromiseWithResolvers<AcpAnswer>[] = [];
-  const agys = Array.from({ length: options.agyCount ?? 1 }, () => scriptedAgy(prompts));
+  const agys = Array.from({ length: options.agyCount ?? 1 }, () => scriptedAgy(prompts, options.hello));
   const [first] = agys;
   if (first === undefined) {
     throw new Error("a scene needs an agy");

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  AGY_HELLO,
   createFakeAgy,
   createLineStream,
   createSessionHarness,
@@ -49,6 +50,9 @@ interface InboxTurn {
 function inboxAgent(opener: Promise<AcpAnswer>, steer: Promise<AcpAnswer>): InboxTurn["agy"] {
   let isFirst = true;
   return createFakeAgy((method) => {
+    if (method === "initialize") {
+      return { kind: "result", result: AGY_HELLO };
+    }
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
     }

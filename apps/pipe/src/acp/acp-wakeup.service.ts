@@ -285,6 +285,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
       drainPostTurnEvents(state, options?.isAnswered !== false);
     },
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
+    hasSaidReply: (): boolean => !state.isNoticeLast && state.userTurnText.trim().length > 0,
     onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),
     onHeldPromptAnswered: (): void => endHeldPromptWork(state),
     onHostMessageWaiting: (isWaiting: boolean): void => handleHostMessageWaiting(state, isWaiting),

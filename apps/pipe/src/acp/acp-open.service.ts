@@ -1,10 +1,9 @@
 import type { AcpConnection, AcpSessionDeps, AcpSessionMapping } from "./acp.types.ts";
 import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
-import { unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
+import { agentTraitsOf, unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
 import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
-import { recordField } from "./acp-json.policy.ts";
 import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
 import { openHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
 import { openOrResumeAcp, resolveInitialModel } from "./acp-open-handshake.service.ts";
@@ -94,7 +93,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
       hasNativeSystemPromptAppend: options.hasNativeSystemPromptAppend,
       transcript,
       drawer,
-      canTakeImages: options.canTakeImages,
+      ...options.traits,
       roster,
       ...watched,
       brief: { sent: settled.sentBrief },
@@ -207,8 +206,6 @@ async function openLiveAcpSession(
       reason: unusableReasonOf(hello, connection.lastWords()),
     });
   }
-  const canTakeImages =
-    recordField(recordField(hello.result, "agentCapabilities"), "promptCapabilities")?.image === true;
   const hasNativeAppend = supportsNativeSystemPromptAppend(hello.result);
   const brief = nativeBriefOf(options, hasNativeAppend);
   const { resumeId, mapped, existing, resume, hasCleanStore } = await resumePlanOf(deps, options);
@@ -242,7 +239,7 @@ async function openLiveAcpSession(
     lastSyncedUuid: resume.lastSyncedUuid,
     existing,
     openResult: opened.answer.result,
-    canTakeImages,
+    traits: agentTraitsOf(hello.result),
     resumeId,
     hasCleanStore,
     sessionOptions: options,

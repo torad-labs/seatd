@@ -70,7 +70,6 @@ function beginPromptTurn(
     live.drawer.showCompacting();
   }
   beginSteerableTurn(state, prompt.answered, prompt.uuid);
-  state.steer.isNoticeLast = false;
   if (!prompt.isResent && takeStopOwedAtStart(state, prompt.uuid)) {
     interruptAcpTurn(state);
   }

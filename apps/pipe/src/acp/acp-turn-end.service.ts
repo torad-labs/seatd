@@ -1,5 +1,6 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
+import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
@@ -153,10 +154,7 @@ function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: A
   }
   // Keep the native finish separate from the turn's result. A refused opener
   // can override that result without settling any of the steered prompts.
-  steer.nativeFinish = "bare";
-  if (answer.kind === "result" && answer.result.usage !== undefined) {
-    steer.nativeFinish = "with-usage";
-  }
+  steer.nativeFinish = answer;
   const held = steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);
   // Positional reads consume the read queue, not the receipt for a native handoff.
   for (const receipt of steer.inboxAtEnd) {
@@ -243,16 +241,31 @@ function isNativeEndTurn(answer: AcpAnswer): boolean {
   return answer !== REPLIED && answer.kind === "result" && answer.result.stopReason === "end_turn";
 }
 
+function namesUsage(answer: AcpAnswer): boolean {
+  return answer.kind === "result" && answer.result.usage !== undefined;
+}
+
+/**
+ * Whether this answer alone shows that the agent finished. An end_turn that names no usage does not when the agent says
+ * it names what each turn used: a killed `agy` answers so (agy 1.6.2).
+ */
+function isOwnFinish(live: LiveSession, answer: AcpAnswer): boolean {
+  return isNativeEndTurn(answer) && (namesUsage(answer) || !live.hasTurnUsage);
+}
+
 export {
   endTurnAtReply,
   endTurnAtSettledReply,
   isAcpCaughtUp,
   isNativeEndTurn,
+  isOwnFinish,
   isPromptHeld,
   isPromptOfTurn,
   isReplyReadyToEnd,
   isReplyTheTurnsEnd,
+  namesUsage,
   notePromptAnswer,
   omitPrompt,
+  REPLIED,
   turnAnswer,
 };

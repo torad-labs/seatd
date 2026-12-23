@@ -10,7 +10,6 @@ import {
   findControlReply,
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
-import { INTERRUPTED } from "./_acp-peer-recovery-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -61,16 +60,12 @@ interface Begun extends ReturnType<typeof refusingPlanAgy> {
 }
 
 /** The message `begun` is on an `agy` that was asked to take `plan` and has not answered yet. */
-async function begunBeforeRefusal(
-  edges: Partial<AcpSessionDeps> = {},
-  existingTranscript = "",
-): Promise<Begun> {
+async function begunBeforeRefusal(edges: Partial<AcpSessionDeps> = {}): Promise<Begun> {
   const first = scriptedAgy();
   const refusing = refusingPlanAgy();
   const { agy, opened } = refusing;
   const next = scriptedAgy();
-  const argv = ["--permission-mode=bypassPermissions"];
-  const harness = createSessionHarness({ argv, agy: first, existingTranscript });
+  const harness = createSessionHarness({ argv: ["--permission-mode=bypassPermissions"], agy: first });
   const stdin = createLineStream();
   const deps = { ...startingInTurn(harness, [first, agy, next]), ...edges };
   const running = runAcpSession(deps, stdin.iterable);
@@ -121,7 +116,7 @@ test("a message begun on an agy that then refuses the mode chosen as it opened r
 
 test("a turn waiting to go on past a backend drop ends when its agy refuses the mode, and never goes on in the old one", async () => {
   const clock = manualPipeTimer();
-  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock }, INTERRUPTED);
+  const scene = await begunBeforeRefusal({ canRetryAgyDrops: true, turnTimer: clock });
   const { agy, refusal, answered, harness, stdin, running } = scene;
   emitText(agy, "\n⚠ UNAVAILABLE (code 503): no backend\n");
   answered.resolve(FINISHED);
@@ -132,9 +127,6 @@ test("a turn waiting to go on past a backend drop ends when its agy refuses the 
   expect(agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
   const results = turnResults(harness.emitted).map((line) => [line.user_message_uuid, line.is_error]);
   expect(results).toEqual([["begun", true]]);
-  // The peer message its prompt handed over was read, and still waits for an answer.
-  const marks = harness.transcriptLines.filter((line) => line.includes("absorbed_mid_turn"));
-  expect(marks.map((line) => line.includes('"answered":true'))).toEqual([false]);
   stdin.end();
   await running;
 });

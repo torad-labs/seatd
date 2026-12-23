@@ -10,12 +10,13 @@ import {
   send,
 } from "./_acp-interaction-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, AcpSessionDeps } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * What becomes of a turn whose session closes on `agy`'s answer. An answer with no usage may be a killed `agy`'s, and a
- * closed session no longer sees what would tell, so the turn is lost, and Desktop is told why.
+ * closed session no longer sees what would tell, so the turn is lost, and Desktop is told why. The answer of an agent
+ * that never says it names usage stands.
  */
 
 const A = "5eed0000-0000-4000-8000-0000000000a1";
@@ -29,6 +30,7 @@ async function closedOnAnswer(answer: {
   readonly to: readonly string[];
   readonly is: AcpAnswer;
   readonly isWaited: boolean;
+  readonly hello?: JsonRecord;
 }): Promise<InteractionScene> {
   const shutdown = Promise.withResolvers<void>();
   const clock = manualPipeTimer();
@@ -38,6 +40,7 @@ async function closedOnAnswer(answer: {
     return clock.after(milliseconds, fire);
   };
   const scene = await interactionScene({
+    ...(answer.hello !== undefined && { hello: answer.hello }),
     protocol: (deps: AcpSessionDeps, lines: AsyncIterable<string>): Promise<void> =>
       runAcpSession({ ...deps, readSettleMs: UNREACHED_SETTLE_MS, turnTimer: { ...clock, after } }, lines, {
         shutdown: shutdown.promise,
@@ -80,6 +83,13 @@ for (const { when, isWaited } of [
     const scene = await closedOnAnswer({ to: [A, S], is: END_TURN, isWaited });
     expect(failures(scene)).toEqual(["session closed before agy answered"]);
     expect(frames(scene).filter((line) => line.type === "user" && line.uuid === S)).toEqual([]);
+  });
+}
+
+for (const isWaited of [false, true]) {
+  test(`a session that closes on a bare end_turn keeps the turn of an agent that never says it names usage (waited: ${isWaited})`, async () => {
+    const scene = await closedOnAnswer({ to: [A], is: END_TURN, isWaited, hello: {} });
+    expect(failures(scene)).toEqual([undefined]);
   });
 }
 
