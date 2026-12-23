@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { DeclarationRead } from "#features/declarations/declaration.types.ts";
+import type { DeclarationMark } from "#features/declarations/declaration.types.ts";
 import type { SeatSummary } from "#features/seats/seat.service.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { err, ok } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { folderMarksOf } from "./session-lookups.ts";
 
@@ -17,7 +16,7 @@ type Row = Pick<SeatSummary, "seat" | "pid" | "run" | "hasExited" | "workDir">;
 
 interface Fleet {
   readonly rows: readonly Row[];
-  readonly declarations: readonly DeclarationRead[];
+  readonly declarations: readonly DeclarationMark[];
 }
 
 interface Case {
@@ -59,23 +58,8 @@ function row(seat: SeatName, workDir: string, pid: number): Row {
   return { seat, pid, run: 1, hasExited: false, workDir: folderOf(workDir) };
 }
 
-function declared(seat: SeatName, workDir: string, updatedAt: number): DeclarationRead {
-  return ok({
-    seat,
-    provider: "codex",
-    workDir,
-    model: undefined,
-    effort: "",
-    extraArgs: [],
-    harnessSessionId: undefined,
-    endpoint: undefined,
-    declaredAt: 1,
-    updatedAt,
-  });
-}
-
-function damaged(reason: string): DeclarationRead {
-  return err({ seat: STOPPED, reason });
+function declared(seat: SeatName, workDir: string, updatedAt: number): DeclarationMark {
+  return { seat, workDir, updatedAt };
 }
 
 const CASES: readonly Case[] = [
@@ -120,12 +104,6 @@ const CASES: readonly Case[] = [
     },
     after: { rows: [row(WATCHED, WORK, WATCHED_PID)], declarations: [declared(STOPPED, OTHER, NEXT_UPDATE)] },
     isLookedUpAgain: false,
-  },
-  {
-    name: "a declaration that cannot be read, which could be in any folder, is damaged",
-    before: { rows: [row(WATCHED, WORK, WATCHED_PID)], declarations: [] },
-    after: { rows: [row(WATCHED, WORK, WATCHED_PID)], declarations: [damaged("extra_args is not a list")] },
-    isLookedUpAgain: true,
   },
   {
     name: "a seat in its folder, spelled with a trailing slash, starts another process: today another folder",

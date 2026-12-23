@@ -48,6 +48,14 @@ describe("the memory declaration repository with a damaged row", () => {
     expect(repository.list().map((each) => each.ok)).toEqual([true, false, true]);
   });
 
+  test("a damaged row keeps the mark it had", () => {
+    const repository = createDeclarationRepositoryMemory();
+    repository.put(declarationFor("builder-a"));
+    const before = repository.marks();
+    repository.damage(seatNamed("builder-a"), "extra_args is not valid JSON");
+    expect(repository.marks()).toEqual(before);
+  });
+
   test("remove deletes a damaged row, and putting the seat again stores a whole declaration", () => {
     const repository = createDeclarationRepositoryMemory();
     repository.damage(seatNamed("builder-a"), "extra_args is not valid JSON");
