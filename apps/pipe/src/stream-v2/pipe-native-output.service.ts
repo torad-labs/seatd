@@ -15,12 +15,11 @@ function nativeOutput(output: AsyncIterable<Uint8Array>, session: NativeOutput):
   let ending: Promise<Read> | undefined;
 
   async function finish(isComplete: boolean): Promise<Read> {
-    try {
-      if (!isComplete) {
-        await source.return?.();
-      }
-    } finally {
-      await session.finish(isComplete);
+    if (isComplete) {
+      await session.finish(true);
+    } else {
+      // Retirement must not wait for a pending read to release the source's return().
+      await Promise.all([session.finish(false), source.return?.()]);
     }
     return { done: true, value: undefined };
   }

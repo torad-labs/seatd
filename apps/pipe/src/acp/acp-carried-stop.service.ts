@@ -14,7 +14,7 @@ import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
  * Desktop's `stop_task` of a row whose command outlived the `agy` connection it was started on
  * (`acp-carried-launches.service.ts`). The row is found by its id alone, in the folders this translator holds; its
  * command is stopped through the folder it was launched from, by the launch that folder recorded for the row. Desktop
- * is answered success only for an exit that was seen, and every other answer says why, with nothing signalled.
+ * is answered success only for an exit that was seen after a known signal. A pending Stop leaves the row listed.
  */
 
 /** A `stop_task` of a carried row, and the connection the row's command was started on when the row was found. */
@@ -51,11 +51,7 @@ function answer(
   );
 }
 
-/**
- * The late end of a carried command that outlived its stop's wait: its row ends once it is seen gone. It ends as
- * stopped when this stop's signal is known to have been sent, and with no terminal status when nothing says a signal
- * was: an exit nobody is known to have caused is not called a stop.
- */
+/** The late end of a carried command that outlived its Stop's wait, unless another observer ended the row first. */
 async function endOnceSeen(
   state: AcpSessionState,
   port: CarriedLaunches,
@@ -63,7 +59,6 @@ async function endOnceSeen(
     readonly requestId: string;
     readonly row: CarriedRow;
     readonly ended: Promise<boolean>;
-    readonly how: "stopped" | "gone";
   },
 ): Promise<void> {
   const { row } = pending;
@@ -84,7 +79,7 @@ async function endOnceSeen(
   );
   if (hasEnded) {
     await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-    endRow(state, port, { row, how: pending.how });
+    endRow(state, port, row);
   }
 }
 
@@ -163,31 +158,24 @@ function answerStop(
   const { row, result } = made;
   const view = viewOf(state, row.rowId);
   const verdict: StopVerdict = { owner: "command", outcome: result.outcome };
+  // Delivery belongs to the row. A retry that finds it gone proves exit, not that the first signal was unsent.
+  if (result.outcome === "stopped" || result.outcome === "pending") {
+    view.isSignalled = true;
+  }
   if (result.outcome === "stopped" || result.outcome === "none") {
-    // The Stop saw the command gone, possibly before the row's own watch did: its answer is the row's end, and what
-    // the watch sees of the same end later adds nothing (`watchRow`).
     view.isSeenGone = true;
   }
-  if (result.outcome === "stopped") {
-    if (!endRow(state, port, { row, how: "stopped" })) {
-      // Its command was stopped and seen gone, and its record does not let the row be ended: Desktop is answered
-      // what was done, and is listed the row again, which is still held.
-      relist(state, port);
-    }
-  } else if (result.outcome === "pending" || result.outcome === "uncertain") {
-    // Only a signal known to have been sent makes the exit that follows a stop.
-    let how: "stopped" | "gone" = "gone";
-    if (result.outcome === "pending") {
-      view.isSignalled = true;
-      how = "stopped";
-    }
+  if (result.outcome === "pending" || result.outcome === "uncertain") {
     const { diagnosticId: requestId } = made;
-    endOnceSeen(state, port, { requestId, row, ended: result.ended, how }).catch((error: unknown): void => {
+    endOnceSeen(state, port, { requestId, row, ended: result.ended }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${describeError(error)})`);
     });
-  } else if (result.outcome === "none" || view.isSeenGone) {
-    // Verified gone with nobody left to report how it ended: the row says so, and is told no terminal status.
-    endRow(state, port, { row, how: "gone" });
+  } else if (view.isSeenGone) {
+    const ended = endRow(state, port, row);
+    if (!ended && result.outcome === "stopped") {
+      // An unverified record keeps the row listed even after success. Other replies already relist it in answer.
+      relist(state, port);
+    }
   }
   answer(state, port, { ...made, generation: row.generation, verdict });
 }

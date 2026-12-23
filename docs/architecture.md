@@ -129,7 +129,9 @@ applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
 A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
-not proof of a read. An unread inbox opener or steer stays unconfirmed and is not replayed.
+not proof of a read. This applies whether EOF comes before or during turn finalization.
+An unread inbox opener or steer stays unconfirmed and is not replayed. A refusal of the opener
+still rejects that message even if another prompt is outstanding when the launcher shuts down.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so

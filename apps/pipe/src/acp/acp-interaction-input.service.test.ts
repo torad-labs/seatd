@@ -81,6 +81,35 @@ for (const { unread, uuid, given } of [
   });
 }
 
+test("EOF just after a cancelled planner and a bare finish cannot confirm an unread steer", async () => {
+  const scene = await interactionScene();
+  const [agy] = scene.agys;
+  try {
+    send(scene, A);
+    await waitUntil(() => scene.prompts.length === 1, "the opener");
+    scene.wakeup.emit(readStep(scene, 1));
+    send(scene, S, { seatdInbox: true });
+    await waitUntil(() => scene.prompts.length === 2, "the inbox steer");
+    scene.wakeup.emit({
+      kind: "planner",
+      thinking: "Working",
+      isCancelled: true,
+      content: "",
+      toolCalls: [],
+      usage: undefined,
+    });
+    scene.prompts[1]?.resolve(END_TURN);
+    agy?.closeIncoming();
+    await waitUntil(() => results(scene).length > 0, "the turn ended");
+  } finally {
+    await closeScene(scene);
+  }
+  expect(endedTurns(scene)).toMatchObject([{ outcome: "lost", contributors: [] }]);
+  expect(scene.harness.transcriptLines.map((line) => parsedRecord(line))).toContainEqual(
+    expect.objectContaining({ commandUuid: S, reason: "inbox_unconfirmed" }),
+  );
+});
+
 test("a shutdown end_turn is not a read: only the unread steer runs on the replacement", async () => {
   const scene = await interactionScene({ agyCount: 2 });
   const [, second] = scene.agys;

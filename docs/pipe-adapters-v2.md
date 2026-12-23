@@ -9,6 +9,8 @@ For each Desktop generation the native translator reads caller actions on the pr
 relay. That means a held or withdrawn line is not a delivery. A proposed replacement may produce
 output, but it cannot take the action socket until the launcher commits that replacement. A rejected
 replacement cannot claim it later. Each program gets its own pending questions and decoder.
+If the relay cuts a blocked stdout read, it retires the old program's questions and turn without
+interpreting an unfinished line as a result.
 
 Native messages are admitted at the writer. The ledger records the action before the write, but
 entry needs both a successful write and the program's acknowledgement. An echo can arrive first.
@@ -109,7 +111,10 @@ The action `stop_task` with `{"task":"…"}` stops one open task and leaves the 
 when the program says that task was stopped, and `refused` when it says it cannot, or the task ends by itself first.
 
 A Desktop running inside the AGY session can also interrupt a message waiting for the agent or a prompt
-the agent still holds after its reply. On resume, Desktop can ask the session to look up a row from before
+the agent still holds after its reply. The embedded session keeps client message UUIDs separate from
+generated action IDs: a message cannot consume a Stop or settle its receipt. A retry that sees a carried
+command exit before its watcher does reports it stopped only if a signal was known to have reached it.
+On resume, Desktop can ask the session to look up a row from before
 the reconnect. The session verifies the original command's ownership before acting. A missing or uncertain
 record never lets it signal a different command. Neither operation is available to a separate adapter client.
 

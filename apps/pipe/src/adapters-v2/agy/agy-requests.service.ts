@@ -21,8 +21,14 @@ class AgyRequests {
     this.turns = turns;
   }
 
+  // Only the embedded Desktop accepts arbitrary message UUIDs alongside generated
+  // controls. An external action ledger still has one key per sender and id.
+  private key(sender: string, id: string, name: string): string {
+    return JSON.stringify([sender, id, this.turns.source.catalog === DESKTOP_CATALOG && name === "input"]);
+  }
+
   admit({ actor, deliveredBy, id, name }: DriverAction): boolean {
-    const key = JSON.stringify([deliveredBy ?? actor, id]);
+    const key = this.key(deliveredBy ?? actor, id, name);
     if (this.#used.has(key)) {
       return false;
     }
@@ -40,7 +46,7 @@ class AgyRequests {
     ) {
       return;
     }
-    const key = JSON.stringify([owner, fact.input]);
+    const key = this.key(owner, fact.input, "input");
     const blocked = fact.status === "dropped" && fact.hookReply !== undefined;
     if ((fact.status === "withdrawn" || blocked) && this.#used.get(key) === "input") {
       this.#used.delete(key);

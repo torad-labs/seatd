@@ -9,7 +9,7 @@ import { isAwaitingRead, withJoinedTurnedAway } from "./acp-prompt-reads.policy.
 import { reorderQueue, takeQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { isPersonsMessage, recordUnshownGone } from "./acp-stop-unsent.service.ts";
-import { isNativeEndTurn, notePromptAnswer } from "./acp-turn-end.service.ts";
+import { notePromptAnswer } from "./acp-turn-end.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 
@@ -53,12 +53,6 @@ function watchFinish(state: AcpSessionState, prompt: ActivePrompt): void {
   void prompt.answer.then(
     (answer: AcpAnswer): void => {
       notePromptAnswer(state.steer, prompt, answer);
-      if (state.steer.activePrompt === prompt && isNativeEndTurn(answer)) {
-        state.steer.isFinishedByAgy = true;
-        // It has read every prompt it held: those, and not one it turned away or was given after this finish.
-        const held = state.steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);
-        state.steer.readAtFinish = new Set(held.filter((uuid) => !state.steer.turnedAway.has(uuid)));
-      }
       // Only a prompt `agy` turned away at the door, saying it never took it, is none: a refusal with another error
       // is agy failing the prompt it took, which it may have held and acted on.
       if (answer.kind === "refused" && isPromptNotAdmitted(answer)) {
@@ -169,7 +163,9 @@ function isReadByEnd(state: AcpSessionState, entry: QueuedUserAction): boolean {
   const { steer } = state;
   return (
     steer.readSteers.has(entry.uuid) ||
-    (steer.isFinishedByAgy && steer.readAtFinish.has(entry.uuid) && isAwaitingRead(steer.reads, entry.uuid))
+    (steer.nativeFinish !== undefined &&
+      steer.readAtFinish.has(entry.uuid) &&
+      isAwaitingRead(steer.reads, entry.uuid))
   );
 }
 
@@ -242,7 +238,7 @@ function settleSteersAtTurnEnd(
 ): boolean {
   const { answer, uuid } = turn;
   const { steer } = state;
-  if (steer.isFinishedByAgy) {
+  if (steer.nativeFinish !== undefined) {
     showKeptCopies(state);
   }
   const unread = unreadAtEnd(state);
@@ -269,7 +265,7 @@ function settleSteersAtTurnEnd(
     // Given again and never shown, as `agy` did not read it: its turn's result answers it, and it leaves the queue.
     recordUnshownGone(state, own);
   }
-  if (steer.isFinishedByAgy) {
+  if (steer.nativeFinish !== undefined) {
     // `agy` has read all it held: no copy it kept, nor one a lost `agy` kept, is still to be read.
     steer.parked = [];
     steer.lostCopies = [];

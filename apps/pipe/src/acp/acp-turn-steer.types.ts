@@ -110,10 +110,10 @@ interface TurnSteerState {
   /** The messages of `unshown` `agy` has read: its transcript showed the read, or its finished turn says so. */
   readonly readSteers: Set<string>;
   /**
-   * True once `agy` answered the last outstanding prompt `end_turn`. While another request is still
-   * running, an `end_turn` is a handoff, not a finish, and says nothing of the reads.
+   * The last outstanding prompt's native end_turn, independent of a refused opener.
+   * An earlier end_turn is only a handoff and says nothing of the reads.
    */
-  isFinishedByAgy: boolean;
+  nativeFinish: "bare" | "with-usage" | undefined;
   /** Whether this turn's last planner step was cancelled, contradicting a bare end_turn on exit. */
   isPlannerCancelled: boolean;
   /** New agent output ends the wait for shutdown evidence so it can be drawn in its own turn. */

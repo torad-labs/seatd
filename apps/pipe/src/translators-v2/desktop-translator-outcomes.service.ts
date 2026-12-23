@@ -56,9 +56,11 @@ function settled(host: DesktopHost, { subtype, requestedValue }: PendingControl)
 function handleDesktopControlOutcome(
   host: DesktopHost,
   receipt: Pick<ActionReceipt, "id" | "outcome" | "reason" | "detail" | "failure">,
+  name?: string,
 ): string[] {
   const error = refusalOf(receipt);
-  if (receipt.outcome === "refused" && host.messages.get(receipt.id) !== undefined) {
+  const canBeInput = name === "input" || !host.hasAction("interrupt_session");
+  if (canBeInput && receipt.outcome === "refused" && host.messages.get(receipt.id) !== undefined) {
     return unrunMessage(host, receipt.id, error);
   }
   const pending = host.pendingControls.get(receipt.id);

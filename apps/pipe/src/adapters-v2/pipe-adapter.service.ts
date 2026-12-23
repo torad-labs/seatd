@@ -53,8 +53,7 @@ class LineDriver implements PipeDriver, PipeObserver {
     }
     const evidence = new Evidence(generation, this.catalog);
     const next = this.factory(evidence);
-    const retired = this.protocol?.retire?.() ?? [];
-    this.lines = new Lines();
+    const retired = this.retire();
     this.generation = generation;
     this.protocol = next;
     this.evidence = evidence;
@@ -83,12 +82,17 @@ class LineDriver implements PipeDriver, PipeObserver {
     const facts = this.decode(output);
     const unread = this.unread.say();
     const result = { ...accepted([], facts), ...(unread !== undefined && { unread }) };
-    if (output.isFinal === true && output.generation === this.generation && this.protocol !== undefined) {
-      const retired = this.protocol.retire?.() ?? [];
-      this.protocol = undefined;
-      return { ...result, facts: [...facts, ...retired] };
+    if (output.isFinal === true && output.generation === this.generation) {
+      return { ...result, facts: [...facts, ...this.retire()] };
     }
     return result;
+  }
+  /** Retire the protocol without interpreting a buffered line. Only EOF completes that line. */
+  retire(): readonly AdapterFact[] {
+    const { protocol } = this;
+    this.protocol = undefined;
+    this.lines = new Lines();
+    return protocol?.retire?.() ?? [];
   }
   observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
     return Promise.resolve(this.decode(output));

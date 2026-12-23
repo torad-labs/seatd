@@ -6,12 +6,7 @@ import { waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { arrivalStopOf } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
-import {
-  recordInboxOutcome,
-  stillAdmitted,
-  watchInboxPrompt,
-  watchInboxResult,
-} from "./acp-inbox-cancel.service.ts";
+import { recordInboxOutcome, stillAdmitted, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import {
   observeQueuedPeerDrop,
   waitForCancellingPrompt,
@@ -36,7 +31,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
-import { reportUnavailableTurn } from "./acp-session-turn-result.service.ts";
+import { reportUnavailableTurn, watchInboxOpener } from "./acp-session-turn-result.service.ts";
 import { isReadWatchable, joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
@@ -130,8 +125,7 @@ async function dispatchTurnPrompt(
   const answered = sendUserPrompt(state, live, entry, joined);
   let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   if (pending !== undefined) {
-    inboxAnswered = Promise.withResolvers<AcpAnswer>();
-    watchInboxResult(state, pending, { live, answered: inboxAnswered.promise });
+    inboxAnswered = watchInboxOpener(state, pending, { live, answered });
   }
   showAtRead(state, entry, joined);
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.

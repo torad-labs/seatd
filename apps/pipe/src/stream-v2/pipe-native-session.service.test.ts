@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import { factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { PipeChild } from "../pipe/pipe-run.types.ts";
+import { createDrainTrigger, readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
+import { createMemoryPipeJournal } from "./pipe-journal.memory.ts";
 import { type FactRecord, nativeSession } from "./pipe-native-session.service.ts";
 
 const SECOND = 2;
@@ -90,6 +93,55 @@ test("a replacement's copy of its predecessor's result ends nothing", async () =
   await textOf(launch.start());
   expect(launch.generation()).toBe(SECOND);
   expect(launch.told).toHaveLength(before);
+});
+
+test("cut stdout retires the open permission and turn without consuming the next child's result", async () => {
+  const journal = createMemoryPipeJournal({ source: "native" });
+  const late = Promise.withResolvers<Uint8Array>();
+  const permission =
+    '{"type":"control_request","request_id":"q","request":{"subtype":"can_use_tool","tool_name":"Read","input":{}}}';
+  const held = {
+    ...program(),
+    output: {
+      async *[Symbol.asyncIterator](): AsyncGenerator<Uint8Array> {
+        yield encoder.encode(`{"type":"assistant"}\n${permission}\n${RESULT}`);
+        yield await late.promise;
+      },
+    },
+  };
+  const launch = observed([held, program(RESULT)], {
+    publish: (...args: Parameters<FactRecord["publish"]>): boolean => journal.append(...args).ok,
+    publishAdapterFacts: (facts: readonly AdapterFact[], meta?: { readonly child?: number }): boolean =>
+      facts.every((fact) => journal.append(factBodyFromAdapterFact(fact), meta).ok),
+  });
+  const { output } = launch.start();
+  if (output === undefined) {
+    throw new Error("missing native stdout");
+  }
+  const drain = createDrainTrigger();
+  await readStreamWithDrain(output, {
+    drain,
+    onChunk: () => {
+      expect(journal.snapshotAt()).toMatchObject({
+        turns: [{ id: "1:turn:1" }],
+        prompts: [{ id: "1:prompt:1" }],
+      });
+      drain.trigger(0);
+      return Promise.resolve();
+    },
+  });
+  expect(journal.snapshotAt()).toMatchObject({ turns: [], prompts: [] });
+  await textOf(launch.start());
+  late.resolve(encoder.encode('\n{"type":"assistant"}\n'));
+  expect(await Array.fromAsync(output)).toEqual([]);
+  expect(launch.told).toMatchObject([
+    { generation: 1, name: "turnOpened" },
+    { generation: 1, name: "promptOpened" },
+    { generation: 1, name: "promptSettled", payload: { outcome: "lost" } },
+    { generation: 1, name: "turnEnded", payload: { status: "replaced", reply: null } },
+    { generation: SECOND, name: "turnOpened" },
+    { generation: SECOND, name: "turnEnded", payload: { status: "succeeded", reply: "done" } },
+  ]);
 });
 
 test("facts the journal does not take are said to be missing once, and are still counted", async () => {

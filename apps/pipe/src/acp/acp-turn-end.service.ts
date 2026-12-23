@@ -134,7 +134,16 @@ function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: A
     omitPrompt(steer, running);
     running.previous = prompt;
     steer.activePrompt = running;
+    return;
   }
+  // Keep the native finish separate from the turn's result. A refused opener
+  // can override that result without settling any of the steered prompts.
+  steer.nativeFinish = "bare";
+  if (answer.kind === "result" && answer.result.usage !== undefined) {
+    steer.nativeFinish = "with-usage";
+  }
+  const held = steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);
+  steer.readAtFinish = new Set(held.filter((uuid) => !steer.turnedAway.has(uuid)));
 }
 
 /** A prompt superseded by a steer resolves silently. Keep waiting for the request agy still holds. */

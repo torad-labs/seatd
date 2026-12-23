@@ -16,6 +16,7 @@ import {
   persistInboxDrop,
   readSettled,
   stillAdmitted,
+  watchInboxResult,
 } from "./acp-inbox-cancel.service.ts";
 import type { TurnEnding } from "./acp-interaction.service.ts";
 import type { TurnOutcome } from "./acp-interaction.types.ts";
@@ -86,7 +87,7 @@ function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopRea
  * whose prompt `agy` failed waits to be given again: it is the turn's that runs it.
  */
 function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
-  if (!state.steer.isFinishedByAgy) {
+  if (state.steer.nativeFinish === undefined) {
     return;
   }
   const isGivenAgain = (uuid: string): boolean =>
@@ -107,19 +108,16 @@ function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
  */
 async function settledAnswer(
   state: AcpSessionState,
-  input: { readonly live: LiveSession; readonly answer: AcpAnswer },
+  input: { readonly live: LiveSession; readonly answer: AcpAnswer; readonly uuid: string },
 ): Promise<AcpAnswer> {
-  const { answer, live } = input;
+  const { answer, live, uuid } = input;
   const { steer } = state;
+  // A positional read can consume a prompt without proving inbox entry. Use this turn's
+  // outstanding receipts, not the remaining read queue, to decide whether to reconcile.
+  const owesInbox = steer.inboxPrompts.has(uuid) || steer.inboxAtEnd.size > 0;
   if (
-    answer.kind !== "result" ||
-    !isNativeEndTurn(answer) ||
-    answer.result.usage !== undefined ||
-    !steer.isFinishedByAgy ||
-    !(
-      (steer.isAgyWatched && steer.unshown.some(isPersonsMessage)) ||
-      Array.from(steer.readAtFinish).some((uuid) => steer.inboxPrompts.has(uuid))
-    )
+    steer.nativeFinish !== "bare" ||
+    !(owesInbox || (steer.isAgyWatched && steer.unshown.some(isPersonsMessage)))
   ) {
     return answer;
   }
@@ -129,43 +127,50 @@ async function settledAnswer(
   } finally {
     steer.nextOutput = undefined;
   }
-  if (state.pendingDeadConnection !== live.connection || !steer.isPlannerCancelled) {
+  // EOF detaches directly before finalization, and defers detachment during it.
+  const lost = state.live?.connection !== live.connection || state.pendingDeadConnection === live.connection;
+  if (!(lost && steer.isPlannerCancelled)) {
     return answer;
   }
-  steer.isFinishedByAgy = false;
+  steer.nativeFinish = undefined;
   steer.readAtFinish = new Set();
+  if (answer.kind === "refused") {
+    return answer;
+  }
   return { kind: "ended" };
 }
 
-/** The opener's refusal stands. Its end_turn may only be a handoff, so use the turn's actual ending. */
-function forwardInboxSettlement(
+/** A refusal belongs to the opener immediately, even if a steer keeps the turn
+ * open until launcher shutdown. Only a native end_turn can be a handoff. */
+function watchInboxOpener(
   state: AcpSessionState,
-  target: PromiseWithResolvers<AcpAnswer>,
-  answered: Promise<AcpAnswer>,
-  ending: AcpAnswer,
-): void {
-  void answered.then(
-    (settled: AcpAnswer): void => {
-      if (isNativeEndTurn(settled)) {
-        target.resolve(ending);
-      } else {
-        target.resolve(settled);
+  pending: InboxPrompt,
+  request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
+): PromiseWithResolvers<AcpAnswer> {
+  const ending = Promise.withResolvers<AcpAnswer>();
+  const verdict = request.answered.then(
+    (own): AcpAnswer | Promise<AcpAnswer> => {
+      if (isNativeEndTurn(own)) {
+        return ending.promise;
       }
+      return own;
     },
-    (error: unknown): void => {
+    (error: unknown): { kind: "ended" } => {
       state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
-      target.resolve({ kind: "ended" });
+      return { kind: "ended" };
     },
   );
+  watchInboxResult(state, pending, { live: request.live, answered: verdict });
+  return ending;
 }
 
 /** A handoff is not a read. Give the transcript its normal late-read window after a Stop or loss. */
 function settleInboxHandoffs(state: AcpSessionState, live: LiveSession, answer: AcpAnswer): void {
-  const { inboxAtEnd, isFinishedByAgy, readAtFinish } = state.steer;
+  const { inboxAtEnd, nativeFinish, readAtFinish } = state.steer;
   const uncertain: InboxPrompt[] = [];
   for (const pending of inboxAtEnd) {
     if (stillAdmitted(state, pending)) {
-      if (isFinishedByAgy && readAtFinish.has(pending.uuid)) {
+      if (nativeFinish !== undefined && readAtFinish.has(pending.uuid)) {
         confirmInboxPrompt(state, pending.uuid);
       } else {
         uncertain.push(pending);
@@ -191,18 +196,14 @@ async function endPromptTurn(
   live: LiveSession,
   options: {
     readonly answer: AcpAnswer;
-    readonly original: Promise<AcpAnswer>;
     readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
     readonly uuid: string;
     readonly durationMs: number;
   },
 ): Promise<boolean> {
   const { durationMs } = options;
-  const answer = await settledAnswer(state, { live, answer: options.answer });
-  // The opener and every handoff must use the same verdict, after checking for shutdown.
-  if (options.inboxAnswered !== undefined) {
-    forwardInboxSettlement(state, options.inboxAnswered, options.original, answer);
-  }
+  const answer = await settledAnswer(state, { live, answer: options.answer, uuid: options.uuid });
+  options.inboxAnswered?.resolve(answer);
   confirmReadAtFinish(state, live);
   settleInboxHandoffs(state, live, answer);
   // What was given in the turn is shown, or run next, before the result says the turn ended. A message given again
@@ -282,4 +283,4 @@ async function reportUnavailableTurn(
   }
 }
 
-export { endPromptTurn, reportUnavailableTurn };
+export { endPromptTurn, reportUnavailableTurn, watchInboxOpener };

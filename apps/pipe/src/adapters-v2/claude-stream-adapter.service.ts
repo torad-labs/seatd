@@ -15,7 +15,7 @@ import { type Ending, endingOf } from "./claude-turn-ending.policy.ts";
 import { openedTurn } from "./claude-turn-opening.policy.ts";
 import { ClaudeUsage } from "./claude-usage.service.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
-import { accepted, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
+import { accepted, type LineAdapter, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
 import { framed, recordOf } from "./pipe-lines.policy.ts";
@@ -270,7 +270,7 @@ class ClaudeStream implements Protocol {
 }
 /** The adapter of a program that someone else drives, whose lines to it are read as they go by. */
 interface ClaudeWire {
-  readonly adapter: PipeAdapter;
+  readonly adapter: LineAdapter;
   said(frame: Fields): readonly AdapterFact[];
   reserve(response: unknown): ((isWritten: boolean) => AdapterFact[]) | undefined;
 }

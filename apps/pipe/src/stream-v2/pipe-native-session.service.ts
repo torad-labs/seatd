@@ -227,12 +227,17 @@ class NativeSession {
   }
 
   async finish(isComplete: boolean): Promise<void> {
+    const { driver } = this.wire.adapter;
     try {
-      if (isComplete) {
-        await this.strand.run(() => this.output());
-      }
+      await this.strand.run(async () => {
+        if (isComplete) {
+          await this.output();
+        } else {
+          this.tell(driver.retire());
+        }
+      });
     } finally {
-      await this.wire.adapter.driver.close();
+      await driver.close();
       await (await this.translation).close();
     }
   }

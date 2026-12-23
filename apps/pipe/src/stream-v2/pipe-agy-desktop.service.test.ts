@@ -26,6 +26,21 @@ import { runAgyDesktop } from "./pipe-agy-desktop.service.ts";
 const MESSAGE = "5eed0000-0000-4000-8000-0000000000a1";
 const ASK = 7;
 
+test("a message named like a Stop cannot consume the interrupt for its turn", async () => {
+  const scene = await interactionScene({ protocol: runAgyDesktop });
+  const [agy] = scene.agys;
+  try {
+    send(scene, "interrupt:1:2");
+    await waitUntil(() => scene.prompts.length === 1, "the named input reached the agent");
+    await control(scene, "stop-1", { subtype: "interrupt" });
+    await control(scene, "after", { subtype: "get_settings" });
+    expect(agy?.calls.some((call) => call.method === "session/cancel")).toBe(true);
+    expect(findControlReply(frames(scene), "stop-1")?.response).toMatchObject({ subtype: "success" });
+  } finally {
+    await closeScene(scene);
+  }
+});
+
 test("a launcher identity applies only to the next physical line and follows an anonymous message to its result", async () => {
   const scene = await interactionScene({ protocol: runAgyDesktop });
   try {

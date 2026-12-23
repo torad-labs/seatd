@@ -222,8 +222,9 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   }
 
   /** What Desktop sent that went no further is answered under its own id, and said in the transcript otherwise. */
-  onRefused({ id, reason }: ClientRefusal): TranslatorOutput {
-    const frames = handleDesktopControlOutcome(this, { id: id ?? "", outcome: "refused", detail: reason });
+  onRefused({ id, name, reason }: ClientRefusal): TranslatorOutput {
+    const receipt = { id: id ?? "", outcome: "refused", detail: reason } as const;
+    const frames = handleDesktopControlOutcome(this, receipt, name);
     if (frames.length === 0) {
       frames.push(noticeFrame(this.sessionId, `Not sent: ${reason}`, { uuid: this.nextUuid() }));
     }

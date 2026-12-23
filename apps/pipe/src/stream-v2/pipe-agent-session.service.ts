@@ -86,7 +86,15 @@ class AgentSession {
     }
     const result = adapter.driver.actNow(request);
     if (result.outcome === "refused") {
-      this.settle(action.id, result.reason ?? "the program refused the action");
+      const reason = result.reason ?? "the program refused the action";
+      if (request.name === "input") {
+        const refusal = session.onRefused({ id: action.id, name: request.name, reason });
+        if (refusal !== undefined) {
+          this.deliver(refusal);
+        }
+      } else {
+        this.settle(action.id, reason);
+      }
       return;
     }
     // Register before dispatch: the program can answer in this very call.
@@ -99,7 +107,9 @@ class AgentSession {
       this.stops.add(action.id);
     }
     this.report(result);
-    if (!(isSetting || isStop)) {
+    // Input facts settle messages. A synthetic applied receipt for a client-chosen
+    // UUID could instead settle an outstanding control with the same id.
+    if (!(isSetting || isStop || request.name === "input")) {
       this.settle(action.id);
     }
   }
