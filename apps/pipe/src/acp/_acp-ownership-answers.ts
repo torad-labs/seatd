@@ -1,6 +1,6 @@
 import { updateOf } from "./_acp-fake-connection.ts";
 import { drawnCall, SERVE } from "./_acp-ownership-agent.ts";
-import { adoptAwaited, agySaid, reachesAgy, speakingConnection } from "./_acp-ownership-agent-ops.ts";
+import { adoptAwaited, agySaid, reachesAgy } from "./_acp-ownership-agent-ops.ts";
 import type { Call, Step } from "./_acp-ownership-model-ops.ts";
 import {
   CALL_IDS,
@@ -77,11 +77,14 @@ async function answered(run: Run, use: Use, as: Outcome): Promise<void> {
   await agySaid(run, use.connection, answerOf(use.callId, as));
 }
 
-/** `agy` answers the call's newest use, which it has not answered yet. */
+/**
+ * `agy` answers the call's newest use, which it has not answered yet. The answer is a record in its transcript, which
+ * may be read after the Stop that ended the `agy` that wrote it.
+ */
 async function answerUse(run: Run, call: Call, as: Outcome): Promise<void> {
-  const connection = speakingConnection(run);
+  const connection = openConnection(run);
   if (connection === undefined) {
-    skipped(run, "no agy runs");
+    skipped(run, "no connection is open");
     return;
   }
   const use = newestUse(run, connection, CALL_IDS[call]);
@@ -97,11 +100,11 @@ async function answerUse(run: Run, call: Call, as: Outcome): Promise<void> {
  * while the id's next use is drawn. The answer is that earlier use's, and nothing in it says so.
  */
 async function answerPrior(run: Run, call: Call, as: Step | "done"): Promise<void> {
-  const connection = speakingConnection(run);
+  const connection = openConnection(run);
   const uses = run.uses.filter((use) => use.connection === connection && use.callId === CALL_IDS[call]);
   const prior = uses.findLast((use) => use !== uses.at(-1) && !use.isAnswered);
   if (connection === undefined || prior === undefined) {
-    skipped(run, "the call has no earlier use left unanswered by an agy that runs");
+    skipped(run, "the call has no earlier use left unanswered on an open connection");
     return;
   }
   await answered(run, prior, as);

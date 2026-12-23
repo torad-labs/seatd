@@ -5,9 +5,10 @@ import { awaited, turnsOver } from "./_acp-ownership-waits.ts";
 
 /*
  * The end of a turn in a run of the ownership model (`_acp-ownership-model.ts`), over whatever call `agy` still has
- * open. Desktop interrupts the turn, which ends the process `agy` runs in; or `agy` ends it by itself. Either way the
- * call is over for `agy` from then on, which may use the call's id again: what its hook is then asked about is the
- * next use, never the one the turn ended over.
+ * open. Desktop interrupts the turn, which ends the process `agy` runs in, as a Stop does while `agy` has left nothing
+ * running in the background (`AgyPipe.stop`); or `agy` ends it by itself. Either way the call is over for `agy` from
+ * then on, which may use the call's id again: what its hook is then asked about is the next use, never the one the
+ * turn ended over.
  */
 
 /** The open connection's turn ends as `by` says, and every use still open on it is over for `agy`. */

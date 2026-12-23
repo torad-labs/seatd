@@ -258,6 +258,19 @@ function isResendable(state: FlowState, message: string): boolean {
 }
 
 /**
+ * The turn of `prompt` ended before `agy` was given it. A message of it sent behind an open tool was not shown as it was
+ * sent: its read is waited for from its next give on.
+ */
+function noteUngiven(state: FlowState, prompt: number): void {
+  state.ungiven.add(prompt);
+  for (const given of state.turnOfPrompt.get(prompt)?.prompts ?? []) {
+    if (given.prompt === prompt && !state.presented.has(given.message)) {
+      state.unwatched.delete(given.message);
+    }
+  }
+}
+
+/**
  * A prompt ended. `agy` finishing a turn has read every prompt of it, so their messages are read. One whose turn ended
  * before `agy` was given it is owed to `agy`, though it was shown as it was sent.
  */
@@ -268,7 +281,7 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
     state.lostAfterWork.add(event.prompt);
   }
   if (event.isUngiven === true) {
-    state.ungiven.add(event.prompt);
+    noteUngiven(state, event.prompt);
   }
   const taken = turn?.prompts.filter((given) => state.endings.get(given.prompt) !== "refused") ?? [];
   if (event.ending !== "done" || taken.at(-1)?.prompt !== event.prompt) {

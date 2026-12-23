@@ -104,7 +104,7 @@ function isOverForAgent(use: Use): boolean {
   return use.isAnswered || use.isCutOff;
 }
 
-/** The open connection while an `agy` runs on it: one a Stop ended asks no hook and says nothing more. */
+/** The open connection while an `agy` runs on it: one a Stop ended draws no call and asks no hook. */
 function speakingConnection(run: Run): Connection | undefined {
   const connection = openConnection(run);
   if (connection?.hasAgy === true) {

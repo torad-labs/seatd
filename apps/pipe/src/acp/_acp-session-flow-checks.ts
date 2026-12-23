@@ -105,7 +105,7 @@ function onGiven(state: FlowState, given: { readonly message: string; readonly p
   state.found.push(...state.stops.promptViolations(message));
   const earlier = state.prompts.get(message) ?? [];
   const last = earlier.at(-1);
-  if (last === undefined) {
+  if (last === undefined || earlier.every((before) => state.ungiven.has(before))) {
     checkFirstDelivery(state, message);
   } else {
     checkResend(state, message, last);
