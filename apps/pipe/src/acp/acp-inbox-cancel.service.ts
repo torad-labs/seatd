@@ -195,8 +195,8 @@ function finishInboxPrompt(state: AcpSessionState, pending: InboxPrompt, live: L
 }
 
 /**
- * Native finishes are handoffs: notePromptAnswer and the final poll decide them together with steers. One `agy` gave
- * up before it was given it may be given yet (`recoverBackendDrop`), and is else settled at the turn's end.
+ * Native finishes are handoffs: notePromptAnswer and the final poll decide them together with steers. One `agy` was not
+ * given may be given yet, in the same turn, and is else settled as that ends (`finishPromptTurn`).
  */
 function watchInboxResult(
   state: AcpSessionState,
@@ -204,8 +204,7 @@ function watchInboxResult(
   request: { readonly live: LiveSession; readonly answered: Promise<AgentAnswer> },
 ): void {
   const settle = (answer: AgentAnswer): void => {
-    const mayBeGiven = answer.kind === "refused" && answer.isUngiven === true;
-    if (!stillAdmitted(state, pending) || isNativeEndTurn(answer) || mayBeGiven) {
+    if (!stillAdmitted(state, pending) || isNativeEndTurn(answer) || answer.isUngiven === true) {
       return;
     }
     const reading = readSettled(state, answer).then(() => {

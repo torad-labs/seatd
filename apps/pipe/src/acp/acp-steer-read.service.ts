@@ -39,7 +39,9 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from
  * a third give (`answerSpent`). The transcript is evidence of reads alone: a message steered for the first time to an
  * `agy` that has shown no read of its own prompts yet (`isAgyWatched`) is shown as it is given and not given again,
  * and while no `agy` of the session has shown a read of its own (`isReadWatchable`) every message is, as before reads
- * were read.
+ * were read. None of this holds for a message whose turn ended before `agy` was given it (`isUngiven`): it is always
+ * given again (`requeueUngiven`), but as the opening message of a turn that was stopped or failed, which that turn's
+ * result answers.
  */
 
 /**

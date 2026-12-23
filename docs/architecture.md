@@ -167,8 +167,9 @@ with `agy`'s error, not as a success, and the peer messages it was given stay un
 and the loss of `agy` cancel a pending wait. An `agy` that gives up beside background work takes that work
 with it, which is a loss: the turn ends with the error and is not tried again.
 
-An `agy` that is killed is lost, not giving up, though it writes an error as it goes. A lost process
-follows the separate crash recovery path only before any output.
+An `agy` that is killed is lost, not giving up, though it writes an error as it goes. The turn's message
+goes to the `agy` opened in its place when the lost one was never given it, or, for a person's message,
+when it had shown no output yet. Any other turn it was lost in ends with an error.
 
 ### What a Gemini session is given
 
@@ -262,21 +263,22 @@ reason, while work it started runs in the background; stop that work or let it f
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
-after it. Each Stop gets its own action ID even when Desktop reuses a request ID. A turn lasts
-from the moment `agy` is given its message until Desktop has its result, and covers a turn
-`agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
-is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
-was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
-for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A
-message sent into the turn that `agy` read ends with the turn. One it did not read, because the turn
-was stopped, failed, or ended before `agy` was given the message, is the next turn; an `agy` that let
-the same message go unread twice is not given it a third time, and the message gets a result that says
-so. Stop while no turn runs reaches every message the person sent that `agy` has not been given,
-wherever it waits: behind an open of `agy`, a `UserPromptSubmit` hook, a change of mode, or the steps
-before its prompt. Each gets one result in its place in the queue, saying it was stopped as a stopped
-turn's does (stop reason `cancelled`), and `agy` is never given it, even when the open fails after the
-Stop. A message sent after the Stop runs. A model, effort or mode change is not a message: one waiting
-for the open is made of the `agy` that opens.
+after it. Each Stop gets its own action ID even when Desktop reuses a request ID. A turn lasts from
+the moment `agy` is given its message until Desktop has its result, and covers a turn `agy` began
+itself and a prompt it still holds. When the `agy` holding a turn's prompt is lost before it
+answers, a Stop that came for the turn still ends it, with one result saying it was stopped, and the
+prompt is not given to the `agy` opened in its place, which stays open, idle, for the next message.
+Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A message sent into the
+turn that `agy` read ends with the turn. One it did not read, because the turn was stopped, failed,
+or ended before `agy` was given the message, is the next turn; an `agy` that let the same message go
+unread twice is not given it a third time, and the message gets a result of its own: stopped after a
+Stop, and after a failure an error that says so. Stop while no turn runs reaches every message the
+person sent that `agy` has not been given, wherever it waits: behind an open of `agy`, a
+`UserPromptSubmit` hook, a change of mode, or the steps before its prompt. Each gets one result in
+its place in the queue, saying it was stopped as a stopped turn's does (stop reason `cancelled`),
+and `agy` is never given it, even when the open fails after the Stop. A message sent after the Stop
+runs. A model, effort or mode change is not a message: one waiting for the open is made of the `agy`
+that opens.
 
 The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
 Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or

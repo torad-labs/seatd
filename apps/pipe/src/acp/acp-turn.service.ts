@@ -5,7 +5,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import { bindSubagentConversationId } from "./acp-subagent-bindings.service.ts";
 import { stopAwaitedSubagent } from "./acp-subagent-stop.service.ts";
 import { conversationIdFromUpdate } from "./acp-subagent-transcript.policy.ts";
-import { bindAtTurnEnd, bindLaunch, openInvocation } from "./acp-task-launch.service.ts";
+import { bindLaunch, openInvocation } from "./acp-task-launch.service.ts";
 import {
   callOfTask,
   faceOf,
@@ -26,16 +26,17 @@ import {
   showTaskOfResult,
 } from "./acp-task-release.service.ts";
 import { sharedTaskMethodsOf } from "./acp-task-shared.service.ts";
-import { endCallLate, endUnconfirmedCommand, settleUnfinishedCall } from "./acp-task-unconfirmed.service.ts";
+import { endCallLate, endUnconfirmedCommand } from "./acp-task-unconfirmed.service.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 import { type DrawerLeaveMethods, leaveMethodsOf } from "./acp-turn-leave.service.ts";
+import { breakOff, endOpenWork } from "./acp-turn-open-work.service.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
 import { tellResult } from "./acp-turn-result.service.ts";
 import { emitToolResultFrame, flushOpenMessage, keepLocalAgentAlive } from "./acp-turn-results.service.ts";
 import { type DrawerTaskMethods, subagentDiscoveryTimedOut, taskMethodsOf } from "./acp-turn-stop.service.ts";
-import { appendChunk, closeMessage, createDrawerState, emitToolUse } from "./acp-turn-stream.service.ts";
+import { appendChunk, createDrawerState, emitToolUse } from "./acp-turn-stream.service.ts";
 import {
   completeKilledSubagents,
   completeTrackedTask,
@@ -76,6 +77,8 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
   /** `agy` compacted its context: the transcript ends there too, between two steps. */
   compact(compaction: Compaction): void;
   endTurn(end: TurnEnd): void;
+  /** The turn's message is given again: what `agy` left open of the turn is closed for Desktop, with no result. */
+  breakOff(how: { readonly isLost: boolean }): void;
   flushTranscript(): Promise<void>;
   /** Whether the named work, or all of it when none is named, holds no turn; nothing is moved by asking. */
   backgroundingOf(request: BackgroundingRequest): BackgroundingAnswer;
@@ -94,7 +97,6 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
   endUnconfirmedTask(taskId: string): boolean;
 }
 
-const UNFINISHED_CALL_TEXT = "The turn ended while agy was still running this call.";
 /** What only a model call draws: `agy` is past compacting once one comes. A running call's update says nothing of it. */
 const MODEL_DRAWN_UPDATES: ReadonlySet<string> = new Set([
   "agent_message_chunk",
@@ -189,12 +191,6 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "dr
   }
 }
 
-/**
- * A turn that ends while `agy` still runs a call (a new message or an interrupt closes its own turn) answers the call
- * first, so an ended turn never leaves a call without its result; the real result, if it comes, is not drawn again.
- * A session closed with its turn still going leaves the call as it stands, as Claude Code does when it is ended.
- * What the turn's end leaves of the call's row is `settleUnfinishedCall`'s to say (`acp-task-unconfirmed.service.ts`).
- */
 function finishTurn(state: DrawerState, end: TurnEnd): void {
   const { isSilent } = state;
   const isToolCut = state.unansweredToolUses.size > 0;
@@ -204,20 +200,7 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
     state.unansweredToolUses.clear();
     return;
   }
-  for (const toolCallId of [...state.unansweredToolUses]) {
-    // The call's id may be used again once its turn is over: what was witnessed under it until now is this call's,
-    // and the id is asked for it no more while `agy` names it no task.
-    bindAtTurnEnd(state, state.lifecycle.byFace.get(toolCallId));
-    state.answeredAtTurnEnd.add(toolCallId);
-    emitToolResultFrame(state, toolCallId, { text: UNFINISHED_CALL_TEXT, isError: false });
-    settleUnfinishedCall(state, toolCallId, { end, summary: UNFINISHED_CALL_TEXT });
-  }
-  let reason = "end_turn";
-  if (typeof end.stopReason === "string" && end.stopReason.length > 0) {
-    reason = end.stopReason;
-  }
-  endCompactingShown(state, "over");
-  closeMessage(state, reason);
+  endOpenWork(state, end, end.stopReason ?? "end_turn");
   tellResult(state, { ...end, isToolCut });
 }
 
@@ -297,6 +280,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     flushOpenMessage: (stopReason: "pause_turn" | "tool_use"): void => flushOpenMessage(state, stopReason),
     compact: (compaction: Compaction): void => compactTranscript(state, compaction),
     endTurn: (end: TurnEnd): void => finishTurn(state, end),
+    breakOff: (how: { readonly isLost: boolean }): void => breakOff(state, how),
     flushTranscript: (): Promise<void> => state.transcriptChain,
   };
 }

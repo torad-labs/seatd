@@ -133,11 +133,14 @@ function watchUnfinishedCommand(state: DrawerState, toolCallId: string): void {
   });
 }
 
+/** What a turn's end says of how it ended. */
+type HowEnded = Pick<TurnEnd, "stopReason" | "error">;
+
 /**
  * How `agy` ended a turn over a call it still ran. Nothing for a turn that ended in an error: when `agy` is lost,
  * what becomes of its commands' rows is for whoever carries them to say (`acp-carried-launches.service.ts`).
  */
-function endingOf(end: TurnEnd): TurnEnding | undefined {
+function endingOf(end: HowEnded): TurnEnding | undefined {
   if (end.stopReason === "cancelled") {
     return "interrupted";
   }
@@ -157,7 +160,7 @@ function endingOf(end: TurnEnd): TurnEnding | undefined {
 function settleUnfinishedCall(
   state: DrawerState,
   toolCallId: string,
-  turn: { readonly end: TurnEnd; readonly summary: string },
+  turn: { readonly end: HowEnded; readonly summary: string },
 ): void {
   const how = endingOf(turn.end);
   if (isUngrantedCommand(state, toolCallId)) {
@@ -228,4 +231,5 @@ function endCallLate(
   }
 }
 
+export type { HowEnded };
 export { endCallLate, endUnconfirmedCommand, endUnreported, settleUnfinishedCall };

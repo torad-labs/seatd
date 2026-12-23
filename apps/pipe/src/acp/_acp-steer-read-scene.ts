@@ -30,6 +30,8 @@ const READ_NOTE =
 /** Turns of the event loop with nothing new that count as the translator having done all it will. */
 const QUIET_TURNS = 5;
 const MAX_TURNS = 5000;
+/** An open that finds no `agy` to take the conversation up starts another for a new one. */
+const STARTS_OF_AN_OPEN = 2;
 
 interface SeenAgy {
   readonly agy: FakeAgy;
@@ -135,6 +137,8 @@ interface ReadScene {
   control(id: string, request: JsonRecord): Promise<JsonRecord | undefined>;
   /** The next start of an `agy` after the first waits, once begun, until the hold is released. */
   holdNextStart(): StartHold;
+  /** The next open of the conversation throws, taken up and then begun anew: no `agy` starts. */
+  failNextOpen(): void;
   /** The event loop turns until the translator does nothing more. */
   quiet(): Promise<void>;
   /** When Desktop is next sent a line `isIt` names, `then` runs at that same instant, as `agy` writing a step does. */
@@ -175,7 +179,11 @@ interface AwaitedLine {
 function sceneDeps(
   harness: SessionHarness,
   agys: readonly SeenAgy[],
-  edges: { readonly awaiting: { line: AwaitedLine | undefined }; readonly gate: StartGate },
+  edges: {
+    readonly awaiting: { line: AwaitedLine | undefined };
+    readonly gate: StartGate;
+    readonly failing: { starts: number };
+  },
 ): AcpSessionDeps {
   let starts = 0;
   return {
@@ -189,6 +197,10 @@ function sceneDeps(
       }
     },
     startAgy: (...args: Parameters<AcpSessionDeps["startAgy"]>): ReturnType<AcpSessionDeps["startAgy"]> => {
+      if (edges.failing.starts > 0) {
+        edges.failing.starts -= 1;
+        throw new Error("agy could not be started");
+      }
       starts += 1;
       const next = agys[starts - 1];
       if (starts === 1 || next === undefined) {
@@ -223,7 +235,8 @@ async function startReadScene(
   });
   const awaiting: { line: AwaitedLine | undefined } = { line: undefined };
   const gate = createStartGate();
-  const deps = sceneDeps(harness, agys, { awaiting, gate });
+  const failing = { starts: 0 };
+  const deps = sceneDeps(harness, agys, { awaiting, gate, failing });
   const stdin = createLineStream();
   const running = runAgyDesktop(deps, stdin.iterable);
   const scene: ReadScene = {
@@ -247,6 +260,9 @@ async function startReadScene(
       return findControlReply(harness.emitted, id);
     },
     holdNextStart: (): StartHold => gate.hold(),
+    failNextOpen: (): void => {
+      failing.starts = STARTS_OF_AN_OPEN;
+    },
     quiet: (): Promise<void> => quietOf(harness, agys),
     atLine: (isIt: (line: JsonRecord) => boolean, then: () => void): void => {
       awaiting.line = { isIt, run: then };

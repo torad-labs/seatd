@@ -2,7 +2,7 @@ import type { AgentAnswer } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
-import { finishInboxPrompt, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
+import { finishInboxPrompt, recordInboxOutcome, watchInboxResult } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { carriedPeersOf } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
@@ -75,6 +75,11 @@ async function finishPromptTurn(
     const durationMs = Math.max(0, state.deps.now() - startedAt);
     if (await isOpenerUngiven(answer, finished.original)) {
       requeueUngiven(state, finished.joined);
+      const pending = state.steer.inboxPrompts.get(finished.uuid);
+      if (pending !== undefined) {
+        // It was not given, so no read of it can still show.
+        finishInboxPrompt(state, pending, live);
+      }
     }
     const isAnswered = await endPromptTurn(state, live, { ...finished, carried, durationMs });
     observeStop(state);
@@ -118,20 +123,14 @@ function restorePromptContext(state: AcpSessionState, saved: SavedPromptContext)
 }
 
 /**
- * Opens `agy` again for the turn's prompt. An open that fails after the person stopped the turn gives no `agy`, and the
- * turn ends as stopped (`stoppedAnswerOf`); without a Stop the failure is the turn's, as before.
+ * Opens `agy` again for the turn's prompt. With none opened, whatever the reason, the turn ends as the lost one left it,
+ * or as stopped (`stoppedAnswerOf`).
  */
-async function reopenUnlessStopped(
-  state: AcpSessionState,
-  entry: QueuedUserAction,
-): Promise<LiveSession | undefined> {
+async function reopenForTurn(state: AcpSessionState): Promise<LiveSession | undefined> {
   try {
     return await state.ensureLive(state.lastParsedMcp);
   } catch (error: unknown) {
-    if (!isPromptStopped(state, entry.uuid)) {
-      throw error;
-    }
-    state.deps.log(`seatd-pipe: agy could not be opened again for a stopped turn: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: agy could not be opened again for its turn: ${describeError(error)}`);
     return undefined;
   }
 }
@@ -175,9 +174,12 @@ async function reviveAndResendPrompt(
   endSteerableTurn(state);
   moveTurn(state, "lost");
   giveBackLostTurn(state, deadLive, options);
+  // What it had drawn, of work it began itself, is no part of the reply the message gets.
+  deadLive.drawer.breakOff({ isLost: true });
+  state.hookState.lastAssistantText = "";
   detachDeadAcpSession(state, deadLive.connection);
   flushPendingDeadAcpSession(state);
-  const revived = await reopenUnlessStopped(state, options.entry);
+  const revived = await reopenForTurn(state);
   restorePromptContext(state, options.saved);
   if (revived === undefined || state.isClosed) {
     return undefined;
@@ -193,6 +195,9 @@ async function reviveAndResendPrompt(
     return { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
   }
   const answered = sendUserPrompt(state, revived, options.entry, options.joined);
+  if (options.pending !== undefined) {
+    watchInboxResult(state, options.pending, { live: revived, answered });
+  }
   options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
   const answer = await turnAnswer(state);
   return { live: revived, answered, answer };
@@ -257,8 +262,8 @@ function stoppedAnswerOf(
 
 /**
  * Whether a turn whose `agy` ended may resend `entry` to a fresh `agy`: always when the lost one was never given it.
- * Else only before any output was drawn, and never when a steer is still in the turn's prompt chain, or when joined
- * messages were read or sent before `agy`'s reads were seen (#87).
+ * Else only a person's, before any output was drawn, and never when a steer is still in the turn's prompt chain, or
+ * when joined messages were read or sent before `agy`'s reads were seen (#87).
  */
 async function canReviveEndedPrompt(
   state: AcpSessionState,
@@ -276,11 +281,13 @@ async function canReviveEndedPrompt(
     joined.length === 0 ||
     (state.steer.isAgyWatched && isJoinedPromptAwaitingRead(state.steer.reads, entry.uuid, joined));
   const isUntouched =
-    state.steer.activePrompt?.previous === undefined && isJoinedUnread && !state.hasTurnDrawnOutput;
-  return (
-    answer.kind === "ended" &&
     pending === undefined &&
     entry.peerDelivery === undefined &&
+    state.steer.activePrompt?.previous === undefined &&
+    isJoinedUnread &&
+    !state.hasTurnDrawnOutput;
+  return (
+    answer.kind === "ended" &&
     (isUngiven || isUntouched) &&
     !(state.isClosed || isPromptStopped(state, entry.uuid))
   );

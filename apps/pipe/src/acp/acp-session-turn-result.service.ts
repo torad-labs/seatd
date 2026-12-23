@@ -159,6 +159,7 @@ async function endPromptTurn(
       outcome: "requeued",
       stopReason: turnOutcomeOf(answer).stopReason,
     });
+    live.drawer.breakOff({ isLost: answer.kind === "ended" });
     noteAnswered(state, options.uuid);
     return false;
   }

@@ -58,6 +58,7 @@ test("work a turn shows while an earlier utterance streams is its own, so its re
   ];
   expect(brokenBy(attributed)).toEqual([
     "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
+    "every message Desktop is shown ends before the next begins, and before its turn's result",
   ]);
 });
 /** A steered message lost with `agy`, given again to the next one, which then fails the turn. */

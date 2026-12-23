@@ -21,7 +21,7 @@ import {
 import type { Violation } from "./_acp-session-invariants.ts";
 import { outcomeViolations, type Turn, turnAtDesktop } from "./_acp-session-outcome-checks.ts";
 import { createStopLedger } from "./_acp-session-stop-checks.ts";
-import { textViolations, utteranceOf } from "./_acp-session-text-checks.ts";
+import { openMessageViolations, textViolations, utteranceOf } from "./_acp-session-text-checks.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
 /*
@@ -314,7 +314,13 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
   for (const event of trace) {
     onEvent(state, event);
   }
-  const found = [...state.found, ...state.stops.found, ...textViolations(trace), ...endTurnViolations(trace)];
+  const found = [
+    ...state.found,
+    ...state.stops.found,
+    ...textViolations(trace),
+    ...openMessageViolations(trace),
+    ...endTurnViolations(trace),
+  ];
   if (options.isEnd) {
     found.push(...endViolations(state));
   }
