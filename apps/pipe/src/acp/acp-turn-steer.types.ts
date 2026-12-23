@@ -73,6 +73,8 @@ interface InboxPrompt {
   readonly uuid: string;
   readonly cancels: string[];
   onTaken: (() => void) | undefined;
+  /** An ambiguous answer leaves this input's read window open. */
+  settling?: Promise<void>;
 }
 
 /** An open `agy` tool call: its name, its title (which for a command is the command), and its ACP kind. */
@@ -134,7 +136,7 @@ interface TurnSteerState {
    */
   readonly turnedAwayGive: Set<string>;
   readonly inboxPrompts: Map<string, InboxPrompt>;
-  /** An end_turn on a steer may be a handoff. The turn's final evidence settles these receipts. */
+  /** An end_turn on an opener or steer may be a handoff. Final evidence settles both. */
   readonly inboxAtEnd: Set<InboxPrompt>;
   /** These inbox requests did not end natively. Another request's finish cannot prove they were read. */
   readonly inboxByRead: Set<string>;

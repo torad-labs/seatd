@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { parsedRecord } from "./_acp-fake.ts";
 import {
   barrier,
+  CANCELLED,
   closeScene,
   control,
   END_TURN,
@@ -133,6 +134,51 @@ test("a shutdown end_turn is not a read: only the unread steer runs on the repla
   });
   expect(results(scene)[1]).toBe(`${S} false ""`);
   expect(factLines(scene).filter((line) => line.includes(S) && line.includes("absorbed"))).toEqual([]);
+});
+
+test("stdin EOF waits for an inbox opener's verdict after a failed typed steer", async () => {
+  const scene = await interactionScene();
+  send(scene, A, { seatdInbox: true });
+  await waitUntil(() => scene.prompts.length === 1, "inbox opener");
+  send(scene, B);
+  await waitUntil(() => scene.prompts.length === 2, "typed steer");
+  scene.prompts[1]?.resolve({ kind: "refused", code: -32_603, message: "Internal error" });
+  await waitUntil(() => scene.prompts.length === RESENT, "the failed steer given again");
+  await closeScene(scene);
+  expect(scene.harness.transcriptLines.map((line) => parsedRecord(line))).toContainEqual(
+    expect.objectContaining({ commandUuid: A, reason: "inbox_unconfirmed" }),
+  );
+  expect(factLines(scene)).toContain(`input ${A} uncertain turn-1 g1`);
+});
+
+test("a joined retry read in the dying agent's transcript is not sent to its replacement", async () => {
+  const scene = await interactionScene({ agyCount: 2 });
+  const [first, second] = scene.agys;
+  const joined = 4;
+  try {
+    send(scene, A);
+    await waitUntil(() => scene.prompts.length === 1, "first turn");
+    scene.wakeup.emit(readStep(scene, 1));
+    send(scene, B);
+    send(scene, S);
+    await waitUntil(() => scene.prompts.length === RESENT, "both steers given");
+    await control(scene, "stop", { subtype: "interrupt" });
+    scene.prompts.at(-1)?.resolve(CANCELLED);
+    await waitUntil(() => scene.prompts.length === joined, "combined retry");
+    scene.wakeup.write(readStep(scene, joined));
+    first?.closeIncoming();
+    scene.prompts.at(-1)?.resolve({ kind: "ended" });
+    await waitUntil(() => results(scene).length === 2 || scene.prompts.length > joined, "retry decided");
+  } finally {
+    await closeScene(scene);
+  }
+  expect(second?.calls.filter((call) => call.method === "session/prompt")).toEqual([]);
+  expect(endedTurns(scene).at(-1)).toMatchObject({
+    opener: B,
+    openerEvidence: "read",
+    outcome: "lost",
+    contributors: [{ input: S, evidence: "read" }],
+  });
 });
 
 test("a message sent later waits with no turn while the first runs, then opens a turn of its own", async () => {

@@ -249,42 +249,33 @@ function finishInboxPrompt(
 }
 
 /**
- * Settles a message that began a turn of its own when no read has done so by the time `agy` answers its request. The
- * turn's own end says it was taken, and `agy`'s word that it never took the prompt says it was not. Any other answer,
- * a stopped turn's too, says neither: the message is taken if its read then shows, and is left unsettled if not.
+ * A refusal settles the opener immediately, even if another prompt keeps the turn open.
+ * Native finishes are handoffs: notePromptAnswer and the final poll decide them together with steers.
  */
-async function settleOwnTurnPrompt(
-  state: AcpSessionState,
-  pending: InboxPrompt,
-  request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
-): Promise<void> {
-  const answer = await request.answered;
-  if (!stillAdmitted(state, pending)) {
-    return;
-  }
-  // The opener's handoff can resurface as the result after a later steer failed.
-  // Only the final native acknowledgment can confirm it, just as for a steer.
-  if (isNativeEndTurn(answer) && state.steer.readAtFinish.has(pending.uuid)) {
-    confirmInboxPrompt(state, pending.uuid);
-    return;
-  }
-  const isTurnedAway = isPromptNotAdmitted(answer);
-  if (!isTurnedAway) {
-    await readSettled(state, answer);
-  }
-  finishInboxPrompt(state, pending, { live: request.live, isRejected: isTurnedAway });
-}
-
 function watchInboxResult(
   state: AcpSessionState,
   pending: InboxPrompt,
   request: { readonly live: LiveSession; readonly answered: Promise<AcpAnswer> },
 ): void {
-  settleOwnTurnPrompt(state, pending, request).catch((error: unknown): void =>
-    state.deps.log(
-      `seatd-pipe: could not settle a message that began a turn of its own: ${describeError(error)}`,
-    ),
-  );
+  const settle = (answer: AcpAnswer): void => {
+    if (!stillAdmitted(state, pending) || isNativeEndTurn(answer)) {
+      return;
+    }
+    if (isPromptNotAdmitted(answer)) {
+      finishInboxPrompt(state, pending, { live: request.live, isRejected: true });
+      return;
+    }
+    const reading = readSettled(state, answer).then(() => {
+      finishInboxPrompt(state, pending, { live: request.live, isRejected: false });
+    });
+    // A stopped opener may still be read after Desktop gets its result.
+    pending.settling = reading;
+    trackImmediate(state, reading);
+  };
+  void request.answered.then(settle, (error: unknown): void => {
+    state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
+    settle({ kind: "ended" });
+  });
 }
 
 export {

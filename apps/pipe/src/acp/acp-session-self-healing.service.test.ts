@@ -10,6 +10,7 @@ import {
   ROSTER_RESULT,
   updateEnvelope,
 } from "./_acp-fake.ts";
+import { countedWakeup } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonValue, SdkMessageForwarder } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -159,6 +160,59 @@ test("revival retries the unanswered prompt with its guidance, then restores mod
     params: { sessionId: "agy-sess-1", configId: "model", value: "gemini-4-argon" },
   });
 });
+
+for (const subtype of ["mcp_reconnect", "mcp_set_servers"]) {
+  test(`a closed agent cannot acknowledge ${subtype} while its final transcript is held`, async () => {
+    const prompt = Promise.withResolvers<AcpAnswer>();
+    const resume = Promise.withResolvers<AcpAnswer>();
+    const agy = createFakeAgy((method) => {
+      if (method === "session/new") {
+        return { kind: "result", result: ROSTER_RESULT };
+      }
+      if (method === "session/prompt") {
+        return prompt.promise;
+      }
+      if (method === "session/resume") {
+        return resume.promise;
+      }
+      return { kind: "result", result: {} };
+    });
+    const { wakeup, looks } = countedWakeup();
+    const harness = createSessionHarness({ argv: [], agy, wakeupWatch: wakeup.port });
+    let isFirst = true;
+    const stdin = createLineStream();
+    const running = runAcpSession(
+      {
+        ...harness.deps,
+        startAgy: () => {
+          if (isFirst) {
+            isFirst = false;
+            return Promise.resolve({ connection: agy.connection, reason: "" });
+          }
+          return Promise.resolve({ connection: undefined, reason: "replacement unavailable" });
+        },
+      },
+      stdin.iterable,
+    );
+    stdin.push({ type: "user", uuid: "open", seatdInbox: true, message: { role: "user", content: "start" } });
+    await waitUntil(() => agy.calls.some((call) => call.method === "session/prompt"));
+    stdin.push(controlLine("refresh", { subtype, sdkMcpServers: ["qnew"], serverName: "qnew" }));
+    await waitUntil(() => agy.calls.some((call) => call.method === "session/resume"));
+    const release = wakeup.holdLooks();
+    const before = looks();
+    agy.closeIncoming();
+    prompt.resolve({ kind: "ended" });
+    resume.resolve({ kind: "ended" });
+    await waitUntil(() => looks() > before, "the dying agent's final poll");
+    release();
+    await waitUntil(() => findControlReply(harness.emitted, "refresh") !== undefined);
+    stdin.end();
+    await running;
+    expect(findControlReply(harness.emitted, "refresh")).toMatchObject({
+      response: { subtype: "error", error: expect.stringContaining("replacement unavailable") },
+    });
+  });
+}
 
 test("rolls back manifests on refused mcp_set_servers and returns error when revival fails on ended reconnect", async () => {
   let resumeBehavior: AcpAnswer = { kind: "refused", code: JSON_RPC_INTERNAL_ERROR, message: "nope" };

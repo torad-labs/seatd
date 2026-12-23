@@ -2,7 +2,7 @@ import type { AcpAnswer } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
-import { recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
+import { finishInboxPrompt, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
@@ -53,7 +53,6 @@ async function finishPromptTurn(
   finished: {
     readonly answer: AcpAnswer;
     readonly original: Promise<AcpAnswer>;
-    readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
     readonly uuid: string;
     readonly handoff: AcpSessionState["pendingHandoff"];
     readonly startedAt: number;
@@ -208,9 +207,12 @@ async function reviveAndResendPrompt(
 async function cleanupAbortedTurn(
   state: AcpSessionState,
   live: LiveSession,
-  options: { readonly hasStartedTurn: boolean },
+  options: { readonly hasStartedTurn: boolean; readonly pending: InboxPrompt | undefined },
 ): Promise<void> {
   if (options.hasStartedTurn) {
+    if (options.pending !== undefined) {
+      finishInboxPrompt(state, options.pending, { live, isRejected: false });
+    }
     moveTurn(state, "ended");
     flushPendingDeadAcpSession(state);
     endSteerableTurn(state);

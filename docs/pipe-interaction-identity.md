@@ -41,8 +41,10 @@ that joined the turn) only on evidence, which the fact names:
   request sent can be answered first. While another request in the turn is still running, that answer is a
   handoff, not proof of a read. Stop gives unread typed messages back together, in send order. An inbox
   message with no matching read or confirmed finish remains unconfirmed, not delivered twice. After an
-  ambiguous error on its own request, only a matching read can confirm it, not another prompt's finish. A cancelled
-  planner step and a closing connection can also contradict a bare `end_turn`. An unread typed steer then
+  ambiguous error on its own request, only a matching read can confirm it, not another prompt's finish.
+  The trace waits for a failed steer's read window before closing the turn. A positional read alone
+  neither proves delivery nor cancels a later native acknowledgment. A cancelled planner step and a
+  closing connection can contradict a bare `end_turn` even if the opener was read. An unread typed steer then
   runs on the replacement; an unread inbox message stays unconfirmed whether it opened or joined the turn;
 - `transcript`: for a reply, `agy`'s transcript recorded the same text as its final step.
 

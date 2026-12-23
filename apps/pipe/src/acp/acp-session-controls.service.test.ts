@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { runAgyDesktop } from "../stream-v2/pipe-agy-desktop.service.ts";
+import { scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -6,6 +8,7 @@ import {
   createSessionHarness,
   type FakeAgy,
   findControlReply,
+  type LineStream,
   parsedRecord,
   ROSTER_RESULT,
   type SessionHarness,
@@ -95,6 +98,103 @@ test("interrupts running turn on priority now and cancels queued messages via ca
     .map((line) => parsedRecord(line))
     .filter((entry) => stringField(entry, "type") === "queue-operation");
   expect(queueOps.map((entry) => stringField(entry, "operation"))).toEqual(["enqueue", "remove"]);
+});
+
+const LOW = { subtype: "apply_flag_settings", settings: { effortLevel: "low" } };
+const CHANGE = controlLine("effort", LOW);
+const REOPEN = controlLine("reopen", { subtype: "initialize" });
+const APPLIED = { outcome: "applied", order: ["b", "a"] };
+const TOO_LATE = { outcome: "too_late", order: ["a", "b"] };
+
+/** While the replacement open is held, Desktop sends A, repeats the effort, sends B and presses Send now on B. */
+async function sendBehindChange(
+  first: FakeAgy,
+  run: typeof runAcpSession,
+  prepare: (stdin: LineStream, harness: SessionHarness, second: FakeAgy) => Promise<void>,
+): Promise<{ outcome: string | undefined; order: (string | undefined)[]; replies: (string | undefined)[] }> {
+  const opened = Promise.withResolvers<void>();
+  const second = scriptedAgy({ openHeld: opened.promise });
+  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy: first });
+  const stdin = createLineStream();
+  const running = run(startingInTurn(harness, [first, second]), stdin.iterable);
+  stdin.push(controlLine("init", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
+  await prepare(stdin, harness, second);
+  stdin.push(userLine("a"));
+  stdin.push(CHANGE);
+  stdin.push(userLine("b"));
+  const now = { subtype: "update_queued_message", priority: "now", ...wireObject([["message_uuid", "b"]]) };
+  stdin.push(controlLine("now", now));
+  await waitUntil(() => findControlReply(harness.emitted, "now") !== undefined, "Send now answered");
+  opened.resolve();
+  stdin.end();
+  await running;
+
+  const response = recordField(findControlReply(harness.emitted, "now"), "response");
+  const outcome = stringField(recordField(response, "response"), "outcome");
+  const order = turnResults(harness.emitted).map((result) => stringField(result, "user_message_uuid"));
+  const replies = harness.emitted
+    .filter((line) => findControlReply([line], "effort") !== undefined)
+    .map((line) => stringField(recordField(line, "response"), "subtype"));
+  return { outcome, order, replies };
+}
+
+const HIGH = controlLine("effort", { ...LOW, settings: { effortLevel: "high" } });
+const FLAGS = controlLine("effort", { ...LOW, settings: { ...LOW.settings, ultracode: false } });
+
+test.each([
+  ["the change reopening agy", [CHANGE], APPLIED],
+  ["the change queued behind the open", [REOPEN, CHANGE], APPLIED],
+  ["a different effort under its id", [HIGH], TOO_LATE],
+  ["a different write translated to the same effort", [FLAGS], TOO_LATE],
+  ["the same effort under a different id", [controlLine("other", LOW)], TOO_LATE],
+  ["only an already answered change", [REOPEN], TOO_LATE],
+] as const)("Send now when Desktop repeats an effort with %s", async (_name, opening, expected) => {
+  const first = scriptedAgy();
+  const seen = await sendBehindChange(first, runAgyDesktop, async (stdin, harness, second) => {
+    stdin.push(CHANGE);
+    await waitUntil(() => findControlReply(harness.emitted, "effort") !== undefined);
+    first.closeIncoming();
+    await waitUntil(() =>
+      harness.emitted.some((line) => stringField(line, "content")?.includes("closed unexpectedly") === true),
+    );
+    for (const line of opening) {
+      stdin.push(line);
+    }
+    await waitUntil(() => second.calls.some((call) => call.method === "session/resume"));
+  });
+  const requests = [CHANGE, ...opening, CHANGE].filter((line) => line.request_id === "effort");
+  expect(seen).toEqual({ ...expected, replies: requests.map(() => "success") });
+});
+
+test.each([
+  ["alone", runAcpSession, [CHANGE, CHANGE]],
+  ["sharing its id with a different write", runAgyDesktop, [CHANGE, CHANGE, HIGH]],
+] as const)("one reply leaves a still-pending repeat %s", async (_name, run, changes) => {
+  const held = Promise.withResolvers<AcpAnswer>();
+  let answer: AcpAnswer | Promise<AcpAnswer> = held.promise;
+  const first = createFakeAgy((method, params) => {
+    if (method === "session/new") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/set_config_option" && params.configId === "thought_level") {
+      return answer;
+    }
+    return { kind: "result", result: {} };
+  });
+  const seen = await sendBehindChange(first, run, async (stdin, harness, second) => {
+    for (const change of changes) {
+      stdin.push(change);
+    }
+    stdin.push(controlLine("fence", { subtype: "get_binary_version" }));
+    await waitUntil(() => findControlReply(harness.emitted, "fence") !== undefined);
+    answer = { kind: "ended" };
+    held.resolve({ kind: "refused", code: -32_602, message: "first effort refused" });
+    await waitUntil(() => second.calls.some((call) => call.method === "session/resume"));
+    // The second effort is still being served. Keep A waiting behind the same open.
+    stdin.push(REOPEN);
+  });
+  expect(seen).toEqual({ ...APPLIED, replies: ["error", ...changes.map(() => "success")] });
 });
 
 function createTaskAndThinkingAgy(promptGate: PromiseWithResolvers<AcpAnswer>): FakeAgy {

@@ -4,17 +4,24 @@ import { controlOk } from "./acp-control-frames.policy.ts";
 import type { InteractionTrace } from "./acp-interaction.service.ts";
 import type { InputOrigin } from "./acp-interaction.types.ts";
 import { readJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
+import { isSettingsChange } from "./acp-request-decisions.policy.ts";
 import { queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /** The user lines this translator gave an id of its own, as they named none. */
 const mintedInputs = new WeakSet<JsonRecord>();
 
-// Replies follow the unique internal action. Diagnostics name Desktop's original
-// request, even if another Stop with that same id is already in flight.
-const desktopRequests = new WeakMap<JsonRecord, string>();
+// Replies follow the unique internal action. Stop diagnostics and settings repeats
+// refer to the original Desktop request, before the translator assigned that action.
+const desktopRequests = new WeakMap<JsonRecord, JsonRecord>();
 
 function diagnosticIdOf(request: JsonRecord, action: string): string {
-  return desktopRequests.get(request) ?? action;
+  return stringField(desktopRequests.get(request), "request_id") ?? action;
+}
+
+/** Match the whole write, including fields the translator does not pass on to agy. */
+function controlKeyOf(requestId: string, request: JsonRecord): string {
+  const sent = recordField(desktopRequests.get(request), "request") ?? request;
+  return JSON.stringify([diagnosticIdOf(request, requestId), sent]);
 }
 
 interface StdinOwner {
@@ -55,9 +62,8 @@ function fromClient(state: StdinOwner, raw: string, original?: JsonRecord): Json
   }
   if (line?.type === "control_request" && original?.type === "control_request") {
     const request = recordField(line, "request");
-    const id = stringField(original, "request_id");
-    if (request?.subtype === "stop_task" && id !== undefined) {
-      desktopRequests.set(request, id);
+    if (request !== undefined && (request.subtype === "stop_task" || isSettingsChange(request))) {
+      desktopRequests.set(request, original);
     }
   }
   return line;
@@ -103,4 +109,4 @@ async function readAcpInput(
   }
 }
 
-export { admitToTrace, diagnosticIdOf, fromClient, readAcpInput, translatorInput };
+export { admitToTrace, controlKeyOf, diagnosticIdOf, fromClient, readAcpInput, translatorInput };

@@ -17,6 +17,7 @@ import type { AcpContextState } from "./acp-context.types.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
+import { controlKeyOf } from "./acp-input-admission.service.ts";
 import type { InteractionTrace } from "./acp-interaction.service.ts";
 import type { LaunchRules } from "./acp-launch-rules.policy.ts";
 import type { ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
@@ -48,6 +49,8 @@ interface QueuedControlAction {
   readonly kind: "control";
   readonly requestId: string;
   readonly request: JsonRecord;
+  /** Identity for matching a queued resend, never for routing its reply. */
+  readonly repeatKey?: string;
   /** Sent again under the id of the same request while that one was served: it holds no message past its answer. */
   readonly isRepeat?: boolean;
   /** Set while it is served from its place, until `agy` was sent it; settles as it leaves the queue (`acp-served-change.service.ts`). */
@@ -135,8 +138,8 @@ interface AcpSessionState {
   pendingMode?: Promise<void> | undefined;
   /** Each mode change not answered yet, by request id: one Desktop sends again under that id is answered with it. */
   unansweredModes?: Map<string, { readonly mode: string; readonly answered: Promise<void> }>;
-  /** Each request served from the queue's route that is not answered yet, by request id, with the request it asked. */
-  servingRequests?: Map<string, string>;
+  /** Outstanding attempts for each pair of Desktop request id and request body. */
+  servingRequests?: Map<string, number>;
   pendingConfig?: Promise<void> | undefined;
   /**
    * The message the action runner has taken, until it is done with it: `taken` until `agy` is given it, `given` until
@@ -220,13 +223,16 @@ function noteServing(
   if (requestId === undefined || request === undefined) {
     return (): void => undefined;
   }
-  const serving: Map<string, string> = state.servingRequests ?? new Map();
+  const serving: Map<string, number> = state.servingRequests ?? new Map();
   state.servingRequests = serving;
-  const asked = JSON.stringify(request);
-  serving.set(requestId, asked);
+  const key = controlKeyOf(requestId, request);
+  serving.set(key, (serving.get(key) ?? 0) + 1);
   return (): void => {
-    if (serving.get(requestId) === asked) {
-      serving.delete(requestId);
+    const count = serving.get(key) ?? 0;
+    if (count > 1) {
+      serving.set(key, count - 1);
+    } else {
+      serving.delete(key);
     }
   };
 }
@@ -241,8 +247,9 @@ function queuedControlOf(
   requestId: string,
   request: JsonRecord,
 ): QueuedControlAction {
-  const isRepeat = state.servingRequests?.get(requestId) === JSON.stringify(request);
-  return { kind: "control", requestId, request, isRepeat };
+  const repeatKey = controlKeyOf(requestId, request);
+  const isRepeat = state.servingRequests?.has(repeatKey) === true;
+  return { kind: "control", requestId, request, repeatKey, isRepeat };
 }
 
 /**

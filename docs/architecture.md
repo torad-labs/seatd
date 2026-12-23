@@ -132,9 +132,11 @@ applied values, not host configuration files.
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
 A bare `end_turn` accompanied by a cancelled planner step and the same agent's EOF is shutdown,
 not proof of a read. If EOF comes first, the turn keeps its watcher through the final transcript
-poll, so a buffered cancellation and any matching reads still count. An unread inbox opener or
-steer stays unconfirmed and is not replayed. A definitive refusal drops the opener in both the
-transcript and the interaction trace even if another prompt is outstanding at launcher shutdown.
+poll. A matching read confirms that input, not the success of the cancelled turn. Read evidence
+for a joined retry is checked before any resend. A connection kept for this poll cannot serve
+an MCP refresh: reconnection waits for its replacement. An unread inbox opener or steer stays
+unconfirmed and is not replayed. A definitive refusal drops the opener in both the transcript
+and the interaction trace even if another prompt is outstanding at launcher shutdown.
 A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
 handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
 read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so

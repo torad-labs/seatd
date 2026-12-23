@@ -148,8 +148,12 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   // EOF can win the race with the prompt answer. Keep this turn's watcher through
   // beforeTurnEnd so a buffered read or cancelled planner is seen before retirement.
   const { steer } = state;
-  const owesRead = steer.inboxPrompts.size > 0 || steer.inboxByRead.size > 0 || steer.unshown.length > 0;
-  if (state.isFinalizingTurn || (state.isTurnRunning && owesRead)) {
+  const needsFinalPoll =
+    steer.isAgyWatched ||
+    steer.inboxPrompts.size > 0 ||
+    steer.inboxByRead.size > 0 ||
+    steer.unshown.length > 0;
+  if (state.isFinalizingTurn || (state.isTurnRunning && needsFinalPoll)) {
     state.pendingDeadConnection = connection;
     steer.replied = undefined;
     steer.nextOutput?.resolve();

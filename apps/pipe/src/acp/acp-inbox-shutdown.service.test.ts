@@ -6,7 +6,7 @@ import {
   parsedRecord,
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
-import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { countedWakeup } from "./_acp-interaction-edges.ts";
 import { END_TURN } from "./_acp-interaction-scene.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -17,6 +17,11 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const OPENER = "5eed0000-0000-4000-8000-0000000000a1";
 const STEER = "5eed0000-0000-4000-8000-0000000000b2";
+const WITH_USAGE: AcpAnswer = {
+  kind: "result",
+  result: { stopReason: "end_turn", usage: { inputTokens: 1 } },
+};
+const READ_WINDOW_MS = 100;
 const REJECTED: AcpAnswer = { kind: "refused", code: -32_602, message: "Invalid params" };
 const CANCELLED_STEP: WakeupTranscriptStep = {
   kind: "planner",
@@ -29,7 +34,9 @@ const CANCELLED_STEP: WakeupTranscriptStep = {
 
 interface InboxTurn {
   readonly agy: ReturnType<typeof createFakeAgy>;
-  readonly wakeup: ReturnType<typeof createFakeWakeupWatch>;
+  readonly wakeup: ReturnType<typeof countedWakeup>["wakeup"];
+  readonly outcomes: readonly string[];
+  looks(): number;
   readonly opener: PromiseWithResolvers<AcpAnswer>;
   readonly steer: PromiseWithResolvers<AcpAnswer>;
   readonly shutdown: PromiseWithResolvers<void>;
@@ -39,12 +46,9 @@ interface InboxTurn {
   close(): Promise<void>;
 }
 
-async function inboxTurn(): Promise<InboxTurn> {
-  const opener = Promise.withResolvers<AcpAnswer>();
-  const steer = Promise.withResolvers<AcpAnswer>();
-  const shutdown = Promise.withResolvers<void>();
+function inboxAgent(opener: Promise<AcpAnswer>, steer: Promise<AcpAnswer>): InboxTurn["agy"] {
   let isFirst = true;
-  const agy = createFakeAgy((method) => {
+  return createFakeAgy((method) => {
     if (method === "session/new") {
       return { kind: "result", result: ROSTER_RESULT };
     }
@@ -53,11 +57,19 @@ async function inboxTurn(): Promise<InboxTurn> {
     }
     if (isFirst) {
       isFirst = false;
-      return opener.promise;
+      return opener;
     }
-    return steer.promise;
+    return steer;
   });
-  const wakeup = createFakeWakeupWatch();
+}
+
+async function inboxTurn(readSettleMs?: number): Promise<InboxTurn> {
+  const opener = Promise.withResolvers<AcpAnswer>();
+  const steer = Promise.withResolvers<AcpAnswer>();
+  const shutdown = Promise.withResolvers<void>();
+  const agy = inboxAgent(opener.promise, steer.promise);
+  const { wakeup, looks } = countedWakeup();
+  const outcomes: string[] = [];
   const harness = createSessionHarness({ argv: [], agy, wakeupWatch: wakeup.port });
   const stdin = createLineStream();
   const inputs: InputFact[] = [];
@@ -65,9 +77,12 @@ async function inboxTurn(): Promise<InboxTurn> {
     {
       ...harness.deps,
       canSteerTurns: true,
+      ...(readSettleMs !== undefined && { readSettleMs }),
       observeInteraction: (fact: SessionFact): void => {
         if (fact.kind === "input") {
           inputs.push(fact);
+        } else if (fact.kind === "turn" && fact.status === "ended") {
+          outcomes.push(fact.outcome);
         }
       },
     },
@@ -81,6 +96,8 @@ async function inboxTurn(): Promise<InboxTurn> {
   return {
     agy,
     wakeup,
+    looks,
+    outcomes,
     opener,
     steer,
     shutdown,
@@ -103,6 +120,46 @@ async function inboxTurn(): Promise<InboxTurn> {
     },
   };
 }
+
+test("a positional read does not erase the opener from a genuine final acknowledgment", async () => {
+  const scene = await inboxTurn();
+  scene.wakeup.emit({ kind: "user_input", content: "another prompt" });
+  scene.opener.resolve(WITH_USAGE);
+  await scene.close();
+  expect(scene.removals(OPENER)).toEqual(["inbox_entered"]);
+  expect(scene.statuses(OPENER)).toEqual(["admitted", "dispatched", "entered"]);
+  expect(scene.outcomes).toEqual(["succeeded"]);
+});
+
+test.each(["emit", "write"] as const)(
+  "a read at shutdown (%s) confirms the opener but cannot make the lost turn succeed",
+  async (delivery) => {
+    const scene = await inboxTurn();
+    scene.wakeup[delivery](readStepOf(scene.agy, 1));
+    scene.wakeup.write(CANCELLED_STEP);
+    scene.opener.resolve(END_TURN);
+    scene.agy.closeIncoming();
+    await scene.close();
+    expect(scene.removals(OPENER)).toEqual(["inbox_entered"]);
+    expect(scene.statuses(OPENER)).toEqual(["admitted", "dispatched", "entered"]);
+    expect(scene.outcomes).toEqual(["lost"]);
+  },
+);
+
+test("the interaction includes a failed steer's matching read after the first poll of a finish with usage", async () => {
+  const scene = await inboxTurn(READ_WINDOW_MS);
+  scene.wakeup.emit(readStepOf(scene.agy, 1));
+  await scene.join();
+  const before = scene.looks();
+  scene.steer.resolve({ kind: "refused", code: -32_603, message: "Internal error" });
+  await scene.steer.promise;
+  scene.opener.resolve(WITH_USAGE);
+  await waitUntil(() => scene.looks() > before, "the end-of-turn poll");
+  scene.wakeup.emit(readStepOf(scene.agy, 2));
+  await scene.close();
+  expect(scene.removals(STEER)).toEqual(["absorbed_mid_turn"]);
+  expect(scene.statuses(STEER)).toEqual(["admitted", "dispatched", "absorbed"]);
+});
 
 test("an unmatched transcript input cannot turn a shutdown end_turn into an inbox receipt", async () => {
   const scene = await inboxTurn();

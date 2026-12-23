@@ -6,7 +6,12 @@ import { waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { arrivalStopOf } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
-import { recordInboxOutcome, stillAdmitted, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
+import {
+  recordInboxOutcome,
+  stillAdmitted,
+  watchInboxPrompt,
+  watchInboxResult,
+} from "./acp-inbox-cancel.service.ts";
 import {
   observeQueuedPeerDrop,
   waitForCancellingPrompt,
@@ -31,7 +36,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
-import { reportUnavailableTurn, watchInboxOpener } from "./acp-session-turn-result.service.ts";
+import { reportUnavailableTurn } from "./acp-session-turn-result.service.ts";
 import { isReadWatchable, joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
@@ -83,7 +88,6 @@ type TurnPrompt = Parameters<typeof beginPromptTurn>[2];
 
 interface SentTurnPrompt {
   readonly answered: Promise<AcpAnswer>;
-  readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   /** The messages given in the prompt after the turn's own (`takeHeldBehind`). */
   readonly joined: readonly QueuedUserAction[];
 }
@@ -103,7 +107,7 @@ async function dispatchTurnPrompt(
       return undefined;
     }
     beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid, isResent: false });
-    return { answered: sent.answer, inboxAnswered: undefined, joined: [] };
+    return { answered: sent.answer, joined: [] };
   }
   // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
   if (pending === undefined && (entry.isHeldByAgy !== true || !isReadWatchable(state))) {
@@ -123,9 +127,8 @@ async function dispatchTurnPrompt(
   // `agy` reads the copies it kept of messages it let go of with this prompt and does not act on them (agy 1.5.32).
   const joined = takeHeldBehind(state, pending);
   const answered = sendUserPrompt(state, live, entry, joined);
-  let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   if (pending !== undefined) {
-    inboxAnswered = watchInboxOpener(state, pending, { live, answered });
+    watchInboxResult(state, pending, { live, answered });
   }
   showAtRead(state, entry, joined);
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
@@ -134,7 +137,7 @@ async function dispatchTurnPrompt(
     // It goes on the turn `agy` let go of: a message that turn's `agy` refused is given again in it, not after it.
     steerQueuedUser(state);
   }
-  return { answered, inboxAnswered, joined };
+  return { answered, joined };
 }
 
 async function executePromptTurn(
@@ -152,7 +155,6 @@ async function executePromptTurn(
   let currentLive = live;
   let hasStartedTurn = false;
   let hasFinishedTurn = false;
-  let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   try {
     const readyLive = await resolveLiveAfterCancel(state, { entry, pending });
     if (readyLive === undefined) {
@@ -166,9 +168,12 @@ async function executePromptTurn(
       return;
     }
     let { answered } = sent;
-    ({ inboxAnswered } = sent);
     hasStartedTurn = true;
     let answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
+    // A joined retry can be given again only if the dying agent's final records still leave it unread.
+    if (answer.kind === "ended" && sent.joined.length > 0 && state.live === currentLive) {
+      await state.wakeup?.reconcileNow();
+    }
     if (canReviveEndedPrompt(state, answer, { entry, pending, joined: sent.joined })) {
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
@@ -189,17 +194,17 @@ async function executePromptTurn(
       await finishPromptTurn(state, currentLive, {
         answer,
         original: answered,
-        inboxAnswered,
         uuid: entry.uuid,
         handoff: saved.handoff,
         startedAt,
       });
-      inboxAnswered = undefined;
     }
   } finally {
-    inboxAnswered?.resolve({ kind: "ended" });
     if (!hasFinishedTurn) {
-      await cleanupAbortedTurn(state, currentLive, { hasStartedTurn });
+      await cleanupAbortedTurn(state, currentLive, { hasStartedTurn, pending });
+    }
+    if (pending?.settling !== undefined) {
+      await pending.settling;
     }
   }
 }

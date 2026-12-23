@@ -255,7 +255,6 @@ function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: Ac
     return;
   }
   if (isNativeEndTurn(settled) && isPromptOfTurn(state.steer, steer.prompt)) {
-    state.steer.inboxAtEnd.add(steer.pending);
     return;
   }
   if (settled.kind === "refused" && isPromptNotAdmitted(settled)) {
@@ -269,14 +268,9 @@ function settleInboxSteer(state: AcpSessionState, steer: InboxSteer, settled: Ac
     retireRefusedSteer(state, { entry: steer.entry, reason: settled.message, shouldRetry: canRetry });
     return;
   }
-  trackImmediate(
-    state,
-    settleByRead(state, steer, settled).catch((error: unknown): void =>
-      state.deps.log(
-        `seatd-pipe: could not settle a steered message agy did not take to the turn's end: ${describeError(error)}`,
-      ),
-    ),
-  );
+  const settling = settleByRead(state, steer, settled);
+  steer.pending.settling = settling;
+  trackImmediate(state, settling);
 }
 
 /** Re-queues a typed or peer steer `agy` refused unless `agy`'s transcript already recorded reading it. */

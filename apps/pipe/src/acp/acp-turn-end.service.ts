@@ -134,6 +134,10 @@ function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: A
   }
   // A steer turned away at the door may have been admitted again within this turn.
   steer.inboxByRead.delete(prompt.uuid);
+  const pending = steer.inboxPrompts.get(prompt.uuid);
+  if (pending !== undefined) {
+    steer.inboxAtEnd.add(pending);
+  }
   if (steer.activePrompt !== prompt) {
     return;
   }
@@ -154,6 +158,10 @@ function notePromptAnswer(steer: TurnSteerState, prompt: ActivePrompt, answer: A
     steer.nativeFinish = "with-usage";
   }
   const held = steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);
+  // Positional reads consume the read queue, not the receipt for a native handoff.
+  for (const receipt of steer.inboxAtEnd) {
+    held.push(receipt.uuid);
+  }
   steer.readAtFinish = new Set(
     held.filter((uuid) => !(steer.turnedAway.has(uuid) || steer.inboxByRead.has(uuid))),
   );
