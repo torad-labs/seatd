@@ -53,7 +53,9 @@ function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
   const last = new Map<string, number>();
   for (const event of trace) {
     if (event.kind === "prompt" && event.message !== undefined) {
-      last.set(event.message, event.prompt);
+      for (const message of [event.message, ...(event.joined ?? [])]) {
+        last.set(message, event.prompt);
+      }
     }
   }
   return last;
@@ -112,15 +114,28 @@ function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
   }
 }
 
+/** What a prompt carries is given with it: the message it opens with, and those joined to it. */
+function notePrompt(
+  walk: SendNowWalk,
+  event: Extract<TraceEvent, { readonly kind: "prompt" }>,
+  message: string,
+): void {
+  const joined = event.joined ?? [];
+  walk.carried.set(event.prompt, message);
+  walk.promptLaunch.set(event.prompt, event.launch);
+  walk.promptMessages.set(event.prompt, [message, ...joined]);
+  walk.gives.set(message, [...(walk.gives.get(message) ?? []), event.prompt]);
+  for (const other of joined) {
+    walk.given.add(other);
+  }
+}
+
 function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
   const { message } = event;
   if (message === undefined) {
     return;
   }
-  walk.carried.set(event.prompt, message);
-  walk.promptLaunch.set(event.prompt, event.launch);
-  walk.promptMessages.set(event.prompt, [message, ...(event.joined ?? [])]);
-  walk.gives.set(message, [...(walk.gives.get(message) ?? []), event.prompt]);
+  notePrompt(walk, event, message);
   const isOpening = walk.open === undefined;
   walk.open ??= {
     opener: message,
@@ -169,7 +184,10 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
 }
 
 function onRefused(walk: SendNowWalk, prompt: number): void {
-  const message = walk.carried.get(prompt);
+  const [message, ...joined] = walk.promptMessages.get(prompt) ?? [];
+  for (const other of joined) {
+    returnRefused(walk, other, prompt);
+  }
   if (walk.open !== undefined && message === walk.open.opener) {
     walk.open.refusedOpener = prompt;
     return;

@@ -192,6 +192,33 @@ test("an opening message lost with agy is taken while its turn gives it again; a
   ]);
 });
 
+test("a message joined to the running turn's prompt is given, and waits again once agy failed that turn", () => {
+  const joinedAfterLoss = (whileJoined: readonly TraceEvent[], onceFailed: readonly TraceEvent[]): Trace => [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    LATER_2,
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "exited", launch: 0 },
+    { kind: "prompt_end", prompt: 1, ending: "ended" },
+    { kind: "prompt_end", prompt: 2, ending: "ended" },
+    { kind: "opened", launch: 1 },
+    { kind: "prompt", launch: 1, prompt: 3, message: "user-1", joined: ["user-2"] },
+    ...whileJoined,
+    { kind: "prompt_end", prompt: 3, ending: "refused" },
+    result("user-1", true),
+    ...onceFailed,
+    { kind: "prompt", launch: 1, prompt: 4, message: "user-2" },
+    { kind: "prompt_end", prompt: 4, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  expect([
+    subjectsOf(joinedAfterLoss(sendNow("too_late"), [])),
+    subjectsOf(joinedAfterLoss([], sendNow("too_late"))),
+  ]).toEqual([[], ["it was answered too late while it was the next message to run"]]);
+});
+
 test("a joined opener does not stand for a stop, unless the lost launch is reopened for an unread give-back", () => {
   const live: Trace = [
     OPENED,
