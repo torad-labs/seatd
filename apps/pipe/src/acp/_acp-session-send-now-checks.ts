@@ -10,6 +10,7 @@ import type { Violation } from "./_acp-session-invariants.ts";
 import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isHalted,
+  isOverAtPress,
   isStopPaid,
   type OpenTurn,
   onApplied,
@@ -28,10 +29,10 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * A Send now answered `applied` takes effect in the turn it was pressed in, stated from the person's side, as the
  * Send now table promises it (`acp-send-now.policy.ts`):
  * - the Desktop turn open as Desktop was answered, unless a Stop already reached it, is stopped: a `session/cancel`
- *   reaches `agy` while it is open, or its result says it was stopped, or `agy` took no prompt in it at all (it
- *   refused each at the door), so no work ran to stop, or the cancel reached an `agy` running nothing, each prompt of
- *   the turn over by then or refused at the door. Followed by the turn, not by the `agy` holding it, so a turn
- *   whose `agy` was lost and is being opened again to be given its prompt owes the stop too. One exception, the
+ *   reaches `agy` while it is open, or its result says it was stopped, or `agy` refused or failed each prompt of it, so
+ *   no work was left to stop, or the cancel reached an `agy` running nothing, each prompt of the turn over by then or
+ *   refused at the door. Followed by the turn, not by the `agy` holding it, so a turn whose `agy` was lost and is being
+ *   opened again to be given its prompt owes the stop too (`isReopening`). One exception, the
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given, and none `agy`
@@ -45,10 +46,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
  * A turn is open until its result. One that ends with none is over once its message goes again with the next turn
- * (`isTurnGivenBack`), or once a press finds the next message taken (`atPress.taken`): the runner takes one only when
- * the turn before is over. A press can come before either, while the runner serves a request: a turn that may be over by
- * then owes the stop only if it goes on (`isMaybeOver`). One `agy` cancelled on its own, whose message then opens the
- * next, is followed as one turn.
+ * (`isTurnGivenBack`), or once the queue a press finds shows it (`isOverAtPress`). One `agy` cancelled on its own,
+ * whose message then opens the next, is followed as one turn.
  * An `applied` no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered
  * `applied`), or once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
@@ -156,7 +155,7 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   const isOpening = noteGiven(walk, event, message);
   const { pressed } = walk;
   if (pressed !== undefined && walk.open === pressed.owedStop) {
-    pressed.isOwedMaybeOver = false;
+    pressed.isStopUnseen = false;
   }
   // A message given before and let go of unread waits again too: it went ahead if it opens a turn first.
   if (pressed === undefined || !(isOpening || pressed.waiting.has(message))) {
@@ -170,12 +169,12 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
     return;
   }
   walk.pressed = undefined;
-  const { first, owedStop, isOwedMaybeOver } = pressed;
+  const { first, owedStop, isStopUnseen } = pressed;
   if (message !== pressed.uuid || (first !== undefined && !isHalted(first))) {
     report(walk, "a waiting message went ahead of it", pressed.uuid);
     return;
   }
-  if (owedStop !== undefined && !(isOwedMaybeOver || isStopPaid(walk, owedStop))) {
+  if (owedStop !== undefined && !(isStopUnseen || isStopPaid(walk, owedStop))) {
     report(walk, "the work it was pressed in was not stopped", message);
   }
 }
@@ -217,8 +216,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
   const uuid = stringField(event.request, "message_uuid");
   if (subtype === "update_queued_message" && uuid !== undefined) {
     walk.atPress = event.atPress;
-    if (event.atPress?.taken !== undefined) {
-      // The turn before is over, with no result if it is still open here.
+    if (walk.open !== undefined && isOverAtPress(walk.open, event.atPress)) {
       walk.open = undefined;
     }
     walk.asked.set(event.id, uuid);

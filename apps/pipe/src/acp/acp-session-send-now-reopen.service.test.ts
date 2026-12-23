@@ -7,9 +7,9 @@ import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
- * The Send now checker on a turn whose `agy` is lost as Send now is pressed. A turn whose message was given before in
- * another turn may be over then, with no result and nothing to show it, so it owes the stop only if it goes on. Any other
- * ends with a result, which says whether it was stopped.
+ * The Send now checker on a turn whose `agy` is lost as Send now is pressed, and is being opened again. A turn whose
+ * message was given before in another turn ends with no result when it is stopped then, so nothing shows the stop but
+ * that the turn goes no further. Any other ends with a result, which says whether it was stopped.
  */
 
 const NOT_STOPPED = "the work it was pressed in was not stopped";
@@ -95,7 +95,7 @@ function pressedInTurn(
   ];
 }
 
-/** The turn was over: its message goes again behind the one Send now moved. */
+/** The turn went no further: its message goes again behind the one Send now moved. */
 const JOINED_NEXT: readonly TraceEvent[] = [
   { kind: "opened", launch: 1 },
   { kind: "prompt", launch: 1, prompt: 4, message: "user-3", joined: ["user-2"] },
@@ -157,9 +157,8 @@ test("a lost turn owes the stop though it goes no further, when its message was 
     { kind: "exited", launch: 1 },
     { kind: "prompt_end", prompt: 2, ending: "ended" },
     ...sentNow("user-2"),
-    result("user-1", true),
     { kind: "opened", launch: 2 },
-    { kind: "prompt", launch: 2, prompt: 3, message: "user-2" },
+    { kind: "prompt", launch: 2, prompt: 3, message: "user-2", joined: ["user-1"] },
     { kind: "prompt_end", prompt: 3, ending: "done" },
     result("user-2"),
     { kind: "settled", failure: undefined },

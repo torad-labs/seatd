@@ -12,9 +12,9 @@ type PressEntry = PressQueue["queue"][number];
 interface OpenTurn {
   readonly opener: string;
   isStopped: boolean;
-  /** The prompt of the opening message `agy` refused at the door, until the turn gives it again. */
+  /** The prompt of the opening message `agy` refused or failed, until the turn gives it again. */
   refusedOpener: number | undefined;
-  /** The prompts `agy` was given in the turn, and those it refused at the door. */
+  /** The prompts `agy` was given in the turn, and those it refused or failed. */
   readonly prompts: Set<number>;
   readonly refused: Set<number>;
   /** The turn's prompts that had ended as a stop reached an `agy` running none; undefined while no such stop came. */
@@ -27,8 +27,8 @@ interface Pressed {
   readonly waiting: Set<string>;
   /** The turn owed a stop, until it is stopped. */
   owedStop: OpenTurn | undefined;
-  /** Whether that turn may have been over already (`isMaybeOver`): it owes no stop then, unless it goes on. */
-  isOwedMaybeOver: boolean;
+  /** Whether a stop of that turn leaves no sign but that the turn goes no further (`isReopening`). */
+  isStopUnseen: boolean;
   /** Pressed with no turn open: one message already on its way to `agy` may open a turn first, if it is stopped. */
   canOneGoFirst: boolean;
   /** The turn of the message that went first, until it ends. */
@@ -94,19 +94,26 @@ function onApplied(walk: SendNowWalk, uuid: string): void {
     uuid,
     waiting,
     owedStop,
-    isOwedMaybeOver: owedStop !== undefined && isMaybeOver(walk, owedStop),
+    isStopUnseen: owedStop !== undefined && isReopening(walk, owedStop),
     canOneGoFirst: walk.open === undefined,
     first: undefined,
   };
 }
 
 /**
- * Whether `turn` may be over as Send now is pressed, with nothing to show it: its `agy` is lost, and its message was
- * given before in another turn. Either `agy` is being opened again to be given that message, and the turn owes the
- * stop, or the turn ended with no result and the runner serves a request ahead of the next message. Only the first can
- * go on, with a prompt or a result of the turn before the moved message runs.
+ * Whether the queue a press finds shows `open` over, with no result: its message waits there again, or the runner has
+ * taken the next one, which it does only when the turn before is over.
  */
-function isMaybeOver(walk: SendNowWalk, turn: OpenTurn): boolean {
+function isOverAtPress(open: OpenTurn, atPress: PressQueue | undefined): boolean {
+  return atPress !== undefined && (atPress.taken !== undefined || atPress.queue.includes(open.opener));
+}
+
+/**
+ * Whether `agy` was lost in `turn` and is being opened again to be given its message, which it was given before in
+ * another turn. A stop is only marked then (`promptStop`): the turn ends with no result, and its message goes again
+ * behind the one Send now moved. Unstopped, the turn goes on, with a prompt or a result of its own.
+ */
+function isReopening(walk: SendNowWalk, turn: OpenTurn): boolean {
   const isLost = [...turn.prompts].every((prompt) => walk.gone.has(walk.promptLaunch.get(prompt) ?? -1));
   const isGivenBefore = (walk.gives.get(turn.opener) ?? []).some(
     (prompt) => !(turn.prompts.has(prompt) || walk.atDoor.has(prompt)),
@@ -280,6 +287,7 @@ function isBarrierBetween(walk: SendNowWalk, ahead: string, moved: string): bool
 export {
   INVARIANT,
   isHalted,
+  isOverAtPress,
   isStopPaid,
   type OpenTurn,
   onApplied,
