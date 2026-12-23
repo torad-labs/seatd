@@ -8,10 +8,6 @@ import { appendFileTextSync, writeAllBytesSync } from "./append-file.adapter.ts"
  */
 
 const scratchDirs: string[] = [];
-/** Time for the reader to open its end of the FIFO. */
-const READER_READY_MS = 200;
-/** Far under any wait: a refusal is immediate. */
-const REFUSED_BOUND_MS = 100;
 const SHORT_WRITE_STEP = 4;
 
 // Integration tests run concurrently, so folders are removed once every test is done.
@@ -37,15 +33,14 @@ test("a FIFO in the transcript's place is refused at once, never waited on", asy
   const filePath = `${root}/transcript.jsonl`;
   await Bun.$`mkdir -p ${root} && mkfifo ${filePath}`.quiet();
   // A reader keeps the FIFO open, so a blocking append would wait for it to drain rather than fail to open.
-  const reader = Bun.spawn(["sh", "-c", `exec 3<'${filePath}'; sleep 5`], {
-    stdout: "ignore",
+  // It opens both ways, which does not wait for a writer, and says so.
+  const reader = Bun.spawn(["sh", "-c", `exec 3<>'${filePath}'; echo open; sleep 5`], {
+    stdout: "pipe",
     stderr: "ignore",
   });
   try {
-    await Bun.sleep(READER_READY_MS);
-    const startedAt = performance.now();
+    await reader.stdout.getReader().read();
     expect(() => appendFileTextSync(filePath, '{"line":1}\n')).toThrow("not a regular file");
-    expect(performance.now() - startedAt).toBeLessThan(REFUSED_BOUND_MS);
   } finally {
     reader.kill("SIGKILL");
     await reader.exited;

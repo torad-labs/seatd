@@ -197,10 +197,8 @@ function capTests(makeWorld: () => ScopeWorld): void {
         kind: "holds",
         mebibytes: world.underMebibytes,
       });
-      expect([await world.isRunning(over.leader), await world.isRunning(under.leader)]).toEqual([
-        false,
-        true,
-      ]);
+      // The host ends the one past the cap in its own time; the one under it is still running after that.
+      expect([await world.isGone(over.leader), await world.isRunning(under.leader)]).toEqual([true, true]);
       expect(world.overMebibytes * MEBIBYTE).toBeGreaterThan(Number(world.limits.memoryMax));
     }));
 

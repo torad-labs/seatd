@@ -71,7 +71,10 @@ function memoryWorld(): UsageWorld {
         };
         usage.lay(running.scope, running.use);
       }
-      return Promise.resolve();
+      // A turn of the event loop, as time passing takes: the suite's waits stay ones a test timeout can end.
+      return new Promise((resolve) => {
+        setImmediate(resolve);
+      });
     },
     end: (): Promise<void> => Promise.resolve(),
   };

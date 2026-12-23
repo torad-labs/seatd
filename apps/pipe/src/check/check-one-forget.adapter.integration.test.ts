@@ -36,8 +36,6 @@ const LONG_DELETE_MS = 30_000;
 const HANG_FORGET_MS = 2000;
 /** How soon a run must end once its end is due; far short of a hung delete, or a hold on its pipes. */
 const ENDS_WITHIN_MS = 10_000;
-/** Between two signals, so the system delivers them as two. */
-const SIGNAL_GAP_MS = 200;
 const WAIT_MS = 60_000;
 
 const QUICK: DeleteWay = { deleteMs: QUICK_DELETE_MS, isHanging: false };
@@ -115,11 +113,16 @@ test(
       const check = startCheck(folder, scene);
       const isAsked = await until(() => linesOf(scene.asked).length > 0, Date.now() + WAIT_MS);
       check.kill("SIGTERM");
-      await Bun.sleep(SIGNAL_GAP_MS);
+      // Sent once the run says it took the first: two signals the system still holds reach it as one.
+      const isHeard = await until(
+        () => (readTextSync(scene.stderr) ?? "").includes("a second stop signal ends it at once"),
+        Date.now() + WAIT_MS,
+      );
       check.kill("SIGTERM");
 
-      expect({ isAsked, code: await exitWithin(check, ENDS_WITHIN_MS) }).toEqual({
+      expect({ isAsked, isHeard, code: await exitWithin(check, ENDS_WITHIN_MS) }).toEqual({
         isAsked: true,
+        isHeard: true,
         code: INTERRUPTED_EXIT,
       });
       expect(lockOf(scene)).toBeUndefined();

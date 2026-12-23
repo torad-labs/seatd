@@ -1,4 +1,4 @@
-import { callWaiting } from "@seatd/client/seatd-client";
+import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterAll, beforeAll, describe, expect, test } from "@seatd/host/_linux-tests";
 import { holdMainThread, type MainThreadHold } from "@seatd/host/linux/_main-thread-hold";
 import { notificationSocket } from "@seatd/host/linux/_notify-socket";
@@ -18,7 +18,6 @@ const WATCHDOG_USEC = 40_000_000;
 const WATCHDOG_LIMIT_MS = 40_000;
 const STOP_MS = 8000;
 const SHORT_STOP_MS = 6000;
-const BETWEEN_MS = 3000;
 const QUIET_MS = 3000;
 const WAIT_MS = 15_000;
 const SETTLE_MS = 1500;
@@ -29,8 +28,6 @@ const TEST_MS = 60_000;
 const BEATING_WATCHDOG_USEC = 3_000_000;
 const BEATING_LIMIT_MS = 3000;
 const HOLD_MS = 8000;
-const BEFORE_HOLD_MS = 4000;
-const AFTER_HOLD_MS = 6000;
 const RECEIVE_MS = 50;
 /** A beat this close to the hold's start may have been sent before it, and one this close to its end, after it. */
 const HOLD_EDGES = { start: 300, end: 100 };
@@ -56,13 +53,21 @@ type HeldRunOutcome =
   | { readonly ok: false; readonly error: unknown };
 
 /**
- * The held daemon's run, started with the file: it waits 18 s in real time on a daemon of its own, so it runs while
+ * The held daemon's run, started with the file: it waits a long hold in real time on a daemon of its own, so it runs while
  * the stopped daemon's tests wait theirs instead of after them (a check machine at 2 CPUs took 51 s over this file).
  */
 let heldRun: Promise<HeldRunOutcome>;
 
 async function warningsFrom(from: number, of: PlainDaemon = daemon): Promise<LogLine[]> {
   return (await of.logLines()).slice(from).filter((line) => line.level === "warn");
+}
+
+/** Waits until a beat received at `atMs` or later is in, or WAIT_MS passes and the run's tests say what is missing. */
+async function beatSince(beats: readonly number[], atMs: number): Promise<void> {
+  const deadline = Date.now() + WAIT_MS;
+  while (!beats.some((at) => at >= atMs) && Date.now() < deadline) {
+    await Bun.sleep(POLL_MS);
+  }
 }
 
 /** Waits until at least `count` warnings follow `from`, and a moment more, and answers every one of them. */
@@ -84,6 +89,18 @@ async function stopFor(ms: number): Promise<void> {
   }
 }
 
+async function connectToDaemon(replyTimeoutMs: number): Promise<SeatdClient> {
+  const connected = await createSeatdClient({
+    socketPath: daemon.socketPath,
+    token: daemon.token,
+    replyTimeoutMs,
+  });
+  if (!connected.ok) {
+    throw new Error(connected.error.reason);
+  }
+  return connected.value;
+}
+
 async function runHeldDaemon(): Promise<HeldRun> {
   using beating = notificationSocket();
   const watchdog = Object.fromEntries([
@@ -98,10 +115,10 @@ async function runHeldDaemon(): Promise<HeldRun> {
     beats.push(...beatsNow.map(() => at));
   }, RECEIVE_MS);
   try {
-    await Bun.sleep(BEFORE_HOLD_MS);
+    await beatSince(beats, 0);
     const from = (await held.logLines()).length;
     const hold = await holdMainThread(held.pid, HOLD_MS);
-    await Bun.sleep(AFTER_HOLD_MS);
+    await beatSince(beats, hold.releasedAt - HOLD_EDGES.end);
     return { hold, warnings: await warningsAfter(from, 1, held), beats };
   } finally {
     clearInterval(receiving);
@@ -126,6 +143,10 @@ beforeAll(async () => {
     ["WATCHDOG_USEC", String(WATCHDOG_USEC)],
   ]);
   daemon = await bootPlainDaemon(await plainPlace("private"), watchdog);
+  // The daemon starts its loop watch in the step that says it is ready: a stop before then would go unseen.
+  while (!receiver.readAll().some((message) => message.includes("READY=1"))) {
+    await Bun.sleep(POLL_MS);
+  }
 });
 
 afterAll(async () => {
@@ -133,6 +154,54 @@ afterAll(async () => {
   receiver?.[Symbol.dispose]();
   await removePlace(daemon?.place);
 });
+
+// First, while no request has been made of this daemon: the warning counts every verb since the watch last looked.
+test(
+  "stopped for 8 s while it answers a waitFor, it writes one warning once continued: how late, the verb, and the share of its watchdog",
+  async () => {
+    const waiter = await connectToDaemon(WAITING_MS);
+    const waited = waiter.call("waitFor", {
+      args: { channel: "nobody-signals", timeoutMs: WAITING_MS },
+      read: readWaitForResult,
+    });
+    try {
+      // The daemon reads its sockets in the order bytes reached them: once it has answered a later connection's
+      // hello, it holds the wait. A hello is no verb, so the warning counts the wait alone.
+      (await connectToDaemon(WAITING_MS)).close();
+      const from = (await daemon.logLines()).length;
+      await stopFor(STOP_MS);
+      const warnings = await warningsAfter(from, 1);
+      expect(warnings).toHaveLength(1);
+      const [line] = warnings;
+      expect(line?.lateMs).toBeWithin(LATE_RANGE.low, LATE_RANGE.high);
+      expect(line?.verbs).toEqual({ waitFor: 1 });
+      expect(line?.watchdogLimitMs).toBe(WATCHDOG_LIMIT_MS);
+      expect(line?.watchdogShare).toBeWithin(SHARE_RANGE.low, SHARE_RANGE.high);
+      expect(line?.message).toContain("waitFor");
+    } finally {
+      waiter.close();
+      await waited;
+    }
+  },
+  TEST_MS,
+);
+
+test(
+  "stopped twice, it writes two warnings",
+  async () => {
+    const from = (await daemon.logLines()).length;
+    await stopFor(SHORT_STOP_MS);
+    // The first warning is written before the daemon is stopped again, or the two stops could read as one.
+    await warningsAfter(from, 1);
+    await stopFor(SHORT_STOP_MS);
+    const warnings = await warningsAfter(from, 2);
+    expect(warnings).toHaveLength(2);
+    for (const line of warnings) {
+      expect(line.lateMs).toBeWithin(SHORT_LATE_RANGE.low, SHORT_LATE_RANGE.high);
+    }
+  },
+  TEST_MS,
+);
 
 test("a daemon answering ordinary requests, never late, writes no warning", async () => {
   const from = (await daemon.logLines()).length;
@@ -145,56 +214,6 @@ test("a daemon answering ordinary requests, never late, writes no warning", asyn
   expect(failed).toBe(0);
   expect(await warningsFrom(from)).toEqual([]);
 });
-
-test(
-  "stopped for 8 s while it answers a waitFor, it writes one warning once continued: how late, the verb, and the share of its watchdog",
-  async () => {
-    const waiting = new AbortController();
-    const waited = callWaiting(
-      { socketPath: daemon.socketPath, token: daemon.token },
-      {
-        verb: "waitFor",
-        args: { channel: "nobody-signals" },
-        timeoutMs: WAITING_MS,
-        read: readWaitForResult,
-        signal: waiting.signal,
-      },
-    );
-    try {
-      await Bun.sleep(SETTLE_MS);
-      const from = (await daemon.logLines()).length;
-      await stopFor(STOP_MS);
-      const warnings = await warningsAfter(from, 1);
-      expect(warnings).toHaveLength(1);
-      const [line] = warnings;
-      expect(line?.lateMs).toBeWithin(LATE_RANGE.low, LATE_RANGE.high);
-      expect(line?.verbs).toEqual({ waitFor: 1 });
-      expect(line?.watchdogLimitMs).toBe(WATCHDOG_LIMIT_MS);
-      expect(line?.watchdogShare).toBeWithin(SHARE_RANGE.low, SHARE_RANGE.high);
-      expect(line?.message).toContain("waitFor");
-    } finally {
-      waiting.abort();
-      await waited;
-    }
-  },
-  TEST_MS,
-);
-
-test(
-  "stopped twice, it writes two warnings",
-  async () => {
-    const from = (await daemon.logLines()).length;
-    await stopFor(SHORT_STOP_MS);
-    await Bun.sleep(BETWEEN_MS);
-    await stopFor(SHORT_STOP_MS);
-    const warnings = await warningsAfter(from, 2);
-    expect(warnings).toHaveLength(2);
-    for (const line of warnings) {
-      expect(line.lateMs).toBeWithin(SHORT_LATE_RANGE.low, SHORT_LATE_RANGE.high);
-    }
-  },
-  TEST_MS,
-);
 
 describe("a daemon whose main thread alone is held for 8 s", () => {
   let hold: MainThreadHold;

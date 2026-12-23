@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { envOf, hasEscape, hasSgr, linesOf, type RichWorld, richWorld, stripEscapes } from "./_rich-cli.ts";
+import { untilScreenShows } from "./_rich-screen.ts";
 
 /*
  * `seatd` styles what a person reads on a terminal and stays plain in a pipe: color by the terminal, NO_COLOR,
@@ -19,14 +20,13 @@ const CLIPBOARD_WRITE = `${ESC}]52;c;${btoa("evil")}${BEL}`;
 const GRID = { narrow: 20, wide: 200 } as const;
 /** The fewest commands the `help --json` index can hold while covering the spec table. */
 const FEWEST_INDEX_COMMANDS = 40;
-const SETTLE_MS = 500;
 
 let world: RichWorld;
 
 beforeAll(async () => {
   world = await richWorld();
   await world.spawnSh("alpha", "printf 'plain \\033[1;31mred\\033[0m\\n'; exec cat");
-  await Bun.sleep(SETTLE_MS);
+  await untilScreenShows(world, { seat: "alpha", text: "red" });
 });
 
 afterAll(async () => {
