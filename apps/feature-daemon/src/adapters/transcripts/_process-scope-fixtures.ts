@@ -9,6 +9,7 @@ import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adap
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -104,6 +105,7 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
       return facts.environment(pid, names);
     },
     use: (pid: number): Read<ProcessUse> => facts.use(pid),
+    cpu: (pid: number): Read<ProcessCpu> => facts.cpu(pid),
     onTerminal: (device: number): Read<readonly number[]> => facts.onTerminal(device),
     ofUser: (): Read<readonly number[]> => facts.ofUser(),
     inGroup: (pgid: number): Read<readonly number[]> => facts.inGroup(pgid),

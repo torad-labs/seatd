@@ -26,6 +26,7 @@ export function foreignTableOf(root: string): ProcessFacts | undefined {
     openPaths: notOurs,
     environment: notOurs,
     use: notOurs,
+    cpu: notOurs,
     onTerminal: notOurs,
     ofUser: notOurs,
     inGroup: notOurs,

@@ -2,6 +2,7 @@ import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.por
 import type { ProcessFacts, ProcessUse } from "@seatd/host/process-facts.port";
 import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
 import { type PipeTimer, within } from "../pipe/pipe-timer.service.ts";
+import { MeasuredUse } from "./measured-use.service.ts";
 
 /*
  * What the host says runs below the program, as journal frames: one when a process starts, one when it ends, and one
@@ -10,7 +11,7 @@ import { type PipeTimer, within } from "../pipe/pipe-timer.service.ts";
 
 /** A new process is its parent's program until it becomes its own, which takes a moment. It is told of after that. */
 const BECOMES_MS = 100;
-/** What a process uses is read this often, since it can no longer be read when it has ended. */
+/** What each process uses is looked at this often (measured-use.service.ts). */
 const MEASURED_MS = 1000;
 const FIRST_MEASURED_MS = 250;
 /** How long the program's own end may take to be told. Past it, the launcher ends without the last of the news. */
@@ -28,7 +29,7 @@ interface Below {
   /** Empty when nobody can say. */
   command: string;
   workDir: string | undefined;
-  use: ProcessUse | undefined;
+  readonly use: MeasuredUse | undefined;
   /** When it last became what it is. */
   at: number;
   /** The program it was last told of as. */
@@ -43,29 +44,27 @@ class ProcessRecorder {
   readonly #ended = Promise.withResolvers<void>();
   readonly #events: ProcessEvents;
   readonly #stop: () => void;
-  #use: ProcessUse | undefined;
+  readonly #use: MeasuredUse | undefined;
   #cancelMeasure: () => void;
 
   constructor(events: ProcessEvents, root: number, run: Recording) {
     this.#run = run;
     this.#root = root;
     this.#events = events;
+    this.#use = this.#measured();
     this.#stop = events.follow(root, (event) => this.#hear(event)).stop;
     this.#cancelMeasure = run.timer.after(FIRST_MEASURED_MS, () => this.#measure());
   }
 
-  #usedBy(pid: number): ProcessUse | undefined {
-    const read = this.#run.processes?.use(pid);
-    if (read?.kind === "known") {
-      return read.value;
-    }
-    return undefined;
+  #measured(): MeasuredUse | undefined {
+    const { processes } = this.#run;
+    return processes && new MeasuredUse(processes);
   }
 
   #measure(): void {
-    this.#use = this.#usedBy(this.#root) ?? this.#use;
-    for (const [pid, below] of this.#below) {
-      below.use = this.#usedBy(pid) ?? below.use;
+    this.#use?.look(this.#root);
+    for (const [pid, { use }] of this.#below) {
+      use?.look(pid);
     }
     this.#cancelMeasure = this.#run.timer.after(MEASURED_MS, () => this.#measure());
   }
@@ -100,7 +99,7 @@ class ProcessRecorder {
       parent,
       command: event.command ?? this.#below.get(parent)?.command ?? "",
       workDir: event.workDir ?? undefined,
-      use: undefined,
+      use: this.#measured(),
       at,
       told: undefined,
       cancel: this.#run.timer.after(BECOMES_MS, () => this.#tell(pid, below)),
@@ -120,6 +119,7 @@ class ProcessRecorder {
     }
     this.#below.delete(pid);
     this.#tell(pid, below);
+    const use = below.use?.last;
     this.#run.record(
       {
         kind: "process",
@@ -129,7 +129,7 @@ class ProcessRecorder {
         command: below.command,
         coverage: "events",
         ...(below.workDir !== undefined && { cwd: below.workDir }),
-        ...(below.use !== undefined && { use: below.use }),
+        ...(use !== undefined && { use }),
         code,
         signal: this.#signalNamed(signal),
       },
@@ -149,6 +149,7 @@ class ProcessRecorder {
         below.command = event.command ?? "";
         below.workDir = event.workDir ?? below.workDir;
         below.at = event.at ?? this.#run.timer.now();
+        below.use?.becameAnother();
         this.#tell(event.pid, below);
       }
     }
@@ -163,7 +164,7 @@ class ProcessRecorder {
     for (const [pid, below] of this.#below) {
       this.#tell(pid, below);
     }
-    return this.#use;
+    return this.#use?.last;
   }
 }
 

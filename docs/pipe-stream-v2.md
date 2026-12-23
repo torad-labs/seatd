@@ -86,7 +86,9 @@ launcher stops reading that output, and the program's next write there fails, wh
 
 The direct child's start and exit come from the actual spawn and wait, and carry the coverage
 **partial**. Every process below it is reported when it starts and when it ends, with its command,
-working directory, parent, how it ended and what it had used when that could be read. A process that
+working directory, parent, how it ended and what it had used when that could be read. The CPU time is at
+most about a second old. Memory costs far more to read, so it is read less often as a process runs on: it is at
+most about half as old as the process, and never much over 30 seconds. A process that
 becomes another program after it was reported gets one more `started` with the new command where the host
 says so (`events`); of several changes in quick succession, macOS may tell only the last. An empty
 command means the process ended before anyone could read what it was. The frame says how it was seen:

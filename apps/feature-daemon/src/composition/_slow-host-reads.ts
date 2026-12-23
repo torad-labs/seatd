@@ -1,6 +1,7 @@
 import { setSystemTime } from "bun:test";
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -36,6 +37,7 @@ function takingAnHourEach(facts: ProcessFacts): ProcessFacts {
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       later(() => facts.environment(pid, names)),
     use: (pid: number): Read<ProcessUse> => later(() => facts.use(pid)),
+    cpu: (pid: number): Read<ProcessCpu> => later(() => facts.cpu(pid)),
     onTerminal: (device: number): Read<readonly number[]> => later(() => facts.onTerminal(device)),
     ofUser: (): Read<readonly number[]> => later(() => facts.ofUser()),
     inGroup: (pgid: number): Read<readonly number[]> => later(() => facts.inGroup(pgid)),

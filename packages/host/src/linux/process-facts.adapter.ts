@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -97,36 +98,48 @@ function environmentAt(
   }
 }
 
-/** What `pid` uses: its CPU time from its stat line, its proportional share of memory from smaps_rollup. */
-function useOf(proc: ProcRoot, pid: number): Read<ProcessUse> {
-  const statPath = `${proc.root}/${pid}/stat`;
-  const rollupPath = `${proc.root}/${pid}/smaps_rollup`;
+/** The CPU time `pid` has used, from its stat line. */
+function cpuOf(proc: ProcRoot, pid: number): Read<ProcessCpu> {
+  const path = `${proc.root}/${pid}/stat`;
   let line: string;
-  let rollup: string;
   try {
-    line = boundedRead(statPath);
-    rollup = readFileSync(rollupPath, "utf8");
+    line = boundedRead(path);
   } catch (error) {
-    return failedRead(error, { proc, path: rollupPath });
+    return failedRead(error, { proc, path });
   }
   const fact = factOf(pid, line);
   if (fact.kind !== "known") {
     return fact;
   }
   const ticks = ticksOf(line);
-  const pss = PSS_ROW.exec(rollup)?.groups?.kib;
-  if (ticks === undefined || pss === undefined) {
-    // A kernel thread or a process past its exit has an empty rollup.
-    return unreadable(`${rollupPath} names no proportional share`);
+  if (ticks === undefined) {
+    return unreadable(`${path} names no CPU time`);
   }
   return {
     kind: "known",
-    value: {
-      memoryBytes: Number(pss) * BYTES_PER_KIB,
-      cpuUserUsec: ticks.user * USEC_PER_TICK,
-      cpuSystemUsec: ticks.system * USEC_PER_TICK,
-    },
+    value: { cpuUserUsec: ticks.user * USEC_PER_TICK, cpuSystemUsec: ticks.system * USEC_PER_TICK },
   };
+}
+
+/** What `pid` uses: its CPU time from its stat line, its proportional share of memory from smaps_rollup. */
+function useOf(proc: ProcRoot, pid: number): Read<ProcessUse> {
+  const cpu = cpuOf(proc, pid);
+  if (cpu.kind !== "known") {
+    return cpu;
+  }
+  const path = `${proc.root}/${pid}/smaps_rollup`;
+  let rollup: string;
+  try {
+    rollup = readFileSync(path, "utf8");
+  } catch (error) {
+    return failedRead(error, { proc, path });
+  }
+  const pss = PSS_ROW.exec(rollup)?.groups?.kib;
+  if (pss === undefined) {
+    // A kernel thread or a process past its exit has an empty rollup.
+    return unreadable(`${path} names no proportional share`);
+  }
+  return { kind: "known", value: { memoryBytes: Number(pss) * BYTES_PER_KIB, ...cpu.value } };
 }
 
 /** `pid`'s identity, from the same stat line: Linux shows every user's, so it reads as the fact does. */
@@ -183,6 +196,7 @@ export function createLinuxProcessFacts(options: { readonly procRoot?: string } 
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       environmentAt(proc, { pid, names }),
     use: (pid: number): Read<ProcessUse> => useOf(proc, pid),
+    cpu: (pid: number): Read<ProcessCpu> => cpuOf(proc, pid),
     onTerminal: (device: number): Read<readonly number[]> => {
       if (device === 0) {
         return { kind: "known", value: [] };

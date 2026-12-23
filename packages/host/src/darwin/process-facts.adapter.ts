@@ -1,5 +1,6 @@
 import type {
   OpenFiles,
+  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
@@ -307,6 +308,8 @@ export function createDarwinProcessFacts(): ProcessFacts {
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
       environmentOf({ pid, names }, buffers),
     use: (pid: number): Read<ProcessUse> => processUseAt(pid, buffers, timebase),
+    // One call answers both, so its CPU time costs what its use does.
+    cpu: (pid: number): Read<ProcessCpu> => processUseAt(pid, buffers, timebase),
     onTerminal: (device: number): Read<readonly number[]> => {
       if (device === 0) {
         return { kind: "known", value: [] };
