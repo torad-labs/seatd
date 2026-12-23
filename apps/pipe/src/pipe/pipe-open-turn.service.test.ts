@@ -11,7 +11,6 @@ import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
  */
 
 const SHORT_GRACE_MS = 25;
-const GRACE_WAIT_MS = 75;
 const ASSISTANT_LINE = '{"type":"assistant","message":{"role":"assistant","content":[]},"session_id":"s-1"}';
 const RESULT_LINE = '{"type":"result","subtype":"success","is_error":false,"session_id":"s-1"}';
 const INIT_LINE = '{"type":"system","subtype":"init","session_id":"s-1"}';
@@ -81,7 +80,9 @@ test("bounds draining an outgoing child whose stdout is held open by a lingering
   // Do NOT close `first` stdout (simulating a lingering grandchild holding the FD open).
   watch.attach(second.child);
   second.say(RESULT_LINE);
-  await Bun.sleep(GRACE_WAIT_MS);
+  second.stop();
+  // Returns once the new program's output is read, which starts only after the grace gives up on the old one.
+  await watch.untilOutputRead();
 
   const lines = written
     .join("")
