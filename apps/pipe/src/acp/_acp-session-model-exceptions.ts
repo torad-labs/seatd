@@ -71,6 +71,7 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "read", isCut: false },
       { kind: "user" },
       { kind: "user" },
+      { kind: "user" },
       { kind: "finish", end: "cancelled" },
       { kind: "finish", end: "failed" },
     ],

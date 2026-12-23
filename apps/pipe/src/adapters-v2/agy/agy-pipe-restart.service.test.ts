@@ -80,12 +80,18 @@ test("a call made as its turn is stopped is refused, and nobody is asked about i
 test("a turn that ends as it is stopped does not end the one sent after it", async () => {
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
+  const [program] = agy.programs;
+  if (program !== undefined) {
+    program.isSlowToEnd = true;
+  }
   agy.give("list the files");
   await settled();
   const ended = agy.say(DONE);
   const stopping = agy.pipe.stop();
   const next = agy.pipe.send({ text: "and now this" });
-  await Promise.all([ended, stopping]);
+  await ended;
+  program?.close();
+  await stopping;
   await settled();
   await agy.say(DONE);
   expect((await next).kind).toBe("done");

@@ -160,11 +160,10 @@ test("a message Desktop did not send under its own uuid is never told of", async
   expect(lifecycleOf(session.emitted)).toEqual([]);
 });
 
-test("a message folded into the running turn, as agy sessions run, is told queued and shown, and never started", async () => {
+test("a message folded into the running turn is told queued and shown, and never started", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const end: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
   const agy = createSteerableAgy(firstPrompt, () => end);
-  // Steering on, as `acp-process.adapter.ts` runs every session: a message sent while agy works joins its turn.
   const world = await startTurn(agy, { firstPrompt });
   const { emitted } = world.harness;
   sendSuiteToBackground(world);

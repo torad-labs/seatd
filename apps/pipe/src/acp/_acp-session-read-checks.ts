@@ -35,7 +35,10 @@ interface ReadWalk {
   /** The order the prompts ended in, and the `agy`s that exited. */
   readonly endOrder: Map<number, number>;
   readonly exited: Set<number>;
-  /** The `agy`s that exited or were closed, and the prompts given to one of them after it was gone, which no `agy` took. */
+  /**
+   * The `agy`s that exited or were closed, and the prompts no `agy` took: given to one of them after it was gone, or
+   * not given by the time their turn ended.
+   */
   readonly gone: Set<number>;
   readonly lost: Set<number>;
   /** Messages `agy` has read. */
@@ -178,6 +181,9 @@ function onEvent(walk: ReadWalk, event: TraceEvent): void {
   } else if (event.kind === "prompt_end") {
     walk.endings.set(event.prompt, event.ending);
     walk.endOrder.set(event.prompt, walk.endOrder.size);
+    if (event.isUngiven === true) {
+      walk.lost.add(event.prompt);
+    }
     if (event.ending === "done") {
       onDone(walk, event.prompt);
     }

@@ -197,9 +197,9 @@ function unreadAtEnd(state: AcpSessionState): QueuedUserAction[] {
 function settleSteersAtTurnEnd(
   state: AcpSessionState,
   live: LiveSession,
-  turn: { readonly answer: AgentAnswer; readonly uuid: string },
+  turn: { readonly answer: AgentAnswer; readonly uuid: string; readonly isUngiven: boolean },
 ): boolean {
-  const { answer, uuid } = turn;
+  const { answer, uuid, isUngiven } = turn;
   const { steer } = state;
   const unread = unreadAtEnd(state);
   for (const entry of steer.unshown) {
@@ -216,9 +216,12 @@ function settleSteersAtTurnEnd(
   const isGivenBack =
     isLetGo(state, answer) &&
     unread.some((entry) => entry.uuid === uuid && !isGivenBackHere(state, { live, answer }, entry));
+  // What was joined to a message `agy` was never given was not given either: the turn says nothing of it.
+  const held = unread.filter((entry) => !isUngiven || entry.uuid === uuid);
   const again = unread.filter(
     (entry) =>
-      (entry.isGivenAgain !== true || isGivenBack) && !isGivenBackHere(state, { live, answer }, entry),
+      !held.includes(entry) ||
+      ((entry.isGivenAgain !== true || isGivenBack) && !isGivenBackHere(state, { live, answer }, entry)),
   );
   const own = unread.find((entry) => entry.uuid === uuid);
   if (own !== undefined && !isGivenBack) {
@@ -228,7 +231,7 @@ function settleSteersAtTurnEnd(
   const spent = unread.filter((entry) => entry.uuid !== uuid && !again.includes(entry));
   answerSpent(state, spent, answer);
   requeueHeld(state, again);
-  noteGivenBack(state, live, { unread, again });
+  noteGivenBack(state, live, { unread: held, again });
   if (again.length > 0) {
     state.deps.log(`seatd-pipe: ${again.length} message(s) agy had not read when its turn ended run next`);
   }

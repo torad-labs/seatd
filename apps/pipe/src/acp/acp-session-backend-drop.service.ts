@@ -1,6 +1,7 @@
 import type { AgentAnswer } from "./acp.types.ts";
 import forms from "./acp-agy-recovery.json" with { type: "json" };
 import { isBackendDrop } from "./acp-agy-recovery.policy.ts";
+import { watchInboxResult } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { withPromptSent } from "./acp-prompt-reads.policy.ts";
 import { noteOwnPrompt } from "./acp-read-table.service.ts";
@@ -35,7 +36,7 @@ interface Opener {
   readonly answered: Promise<AgentAnswer>;
 }
 
-interface DroppedTurn {
+interface TurnEnd {
   readonly answer: AgentAnswer;
   readonly opener: Opener;
 }
@@ -91,7 +92,7 @@ function sendContinuation(
 }
 
 /** The Desktop turn, drawer, input receipts, tool results and Stop owner stay as they are. */
-async function goOn(state: AcpSessionState, live: LiveSession, opener: Opener): Promise<DroppedTurn> {
+async function goOn(state: AcpSessionState, live: LiveSession, opener: Opener): Promise<TurnEnd> {
   const isUngiven = (await opener.answered).isUngiven === true;
   state.wakeup?.beforeUserTurn();
   startReply(state, live);
@@ -103,6 +104,10 @@ async function goOn(state: AcpSessionState, live: LiveSession, opener: Opener): 
       answer: sendUserPrompt(state, live, opener.entry, opener.joined),
     };
     next = { ...opener, answered: sent.answer };
+    const pending = state.steer.inboxPrompts.get(sent.uuid);
+    if (pending !== undefined) {
+      watchInboxResult(state, pending, { live, answered: sent.answer });
+    }
   } else {
     sent = sendContinuation(state, live);
   }
@@ -117,23 +122,23 @@ async function goOn(state: AcpSessionState, live: LiveSession, opener: Opener): 
   return { answer: await turnAnswer(state), opener: next };
 }
 
-/** The answer the turn ends with: `answer`, or that of the call `agy` was asked to make again. */
+/** How the turn ends: as `dropped` did, or as the call `agy` was asked to make again does. */
 async function recoverBackendDrop(
   state: AcpSessionState,
   live: LiveSession,
-  dropped: DroppedTurn,
+  dropped: TurnEnd,
   delay: number = FIRST_DELAY_MS,
-): Promise<AgentAnswer> {
+): Promise<TurnEnd> {
   const { answer, opener } = dropped;
   const turn = state.promptStop;
   if (turn === undefined || answer.kind !== "refused" || !isBackendDrop(answer)) {
-    return answer;
+    return dropped;
   }
   if (turn.isStopped) {
-    return CANCELLED;
+    return { answer: CANCELLED, opener };
   }
   if (state.isClosed || delay > MAX_DELAY_MS || !canContinue(state, live)) {
-    return answer;
+    return dropped;
   }
   const reason = answer.message;
   state.deps.log(
@@ -141,10 +146,10 @@ async function recoverBackendDrop(
   );
   await waitForRetry(state, turn, { delay, reason });
   if (turn.isStopped) {
-    return CANCELLED;
+    return { answer: CANCELLED, opener };
   }
   if (state.isClosed || !canContinue(state, live)) {
-    return answer;
+    return dropped;
   }
   return await recoverBackendDrop(state, live, await goOn(state, live, opener), delay * MULTIPLIER);
 }

@@ -268,15 +268,15 @@ from the moment `agy` is given its message until Desktop has its result, and cov
 is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
 was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
 for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A
-message the person steered into the turn and `agy` refused was shown inside that turn, so it stops
-with it: whether the refusal came before the Stop or after, it gets one result of its own saying it
-was stopped, after the turn's, and `agy` is never given it. A steered message `agy` took ends with the
-turn; a peer's is given again. Stop while no turn runs reaches every message the person sent that
-`agy` has not been given, wherever it waits: behind an open of `agy`, a `UserPromptSubmit` hook, a
-change of mode, or the steps before its prompt. Each gets one result in its place in the queue,
-saying it was stopped as a stopped turn's does (stop reason `cancelled`), and `agy` is never given
-it, even when the open fails after the Stop. A message sent after the Stop runs. A model, effort or
-mode change is not a message: one waiting for the open is made of the `agy` that opens.
+message sent into the turn that `agy` read ends with the turn. One it did not read, because the turn
+was stopped, failed, or ended before `agy` was given the message, is the next turn; an `agy` that let
+the same message go unread twice is not given it a third time, and the message gets a result that says
+so. Stop while no turn runs reaches every message the person sent that `agy` has not been given,
+wherever it waits: behind an open of `agy`, a `UserPromptSubmit` hook, a change of mode, or the steps
+before its prompt. Each gets one result in its place in the queue, saying it was stopped as a stopped
+turn's does (stop reason `cancelled`), and `agy` is never given it, even when the open fails after the
+Stop. A message sent after the Stop runs. A model, effort or mode change is not a message: one waiting
+for the open is made of the `agy` that opens.
 
 The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
 Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or

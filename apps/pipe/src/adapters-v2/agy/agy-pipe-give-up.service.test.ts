@@ -64,7 +64,7 @@ test("a message agy had not read when it gave the turn up is left to whoever gav
   expect(agy.programs[1]?.said).toEqual(["go on"]);
 });
 
-test("a turn agy began itself and gave up says why, and a message that waited for it was never given", async () => {
+test("a turn agy began itself and gave up says why", async () => {
   const { agy, held } = await leftRunning();
   await agy.say(over(2));
   expect(held.reply).toEqual({ decision: "" });

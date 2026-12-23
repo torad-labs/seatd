@@ -36,8 +36,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   in the order sent, so a `too_late` behind it was right only if a change still waiting its turn at the press (of
  *   mode, model or effort, not yet sent to `agy`: `_acp-session-send-now-barriers.ts`) waits between them, which the
  *   moved message may not pass: else it went ahead of the steer. The message that opened the open turn stays taken
- *   while that turn is open, refused or not: the turn gives it again itself; only once the turn ends without that
- *   does it wait. Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that
+ *   while that turn is open, refused or not, and so do those joined to it: the turn gives them again itself; only once
+ *   the turn ends without that do they wait. Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that
  *   turn is stopped: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
  * once the message is answered without reaching `agy`, as one that could not run.
@@ -72,7 +72,7 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
     return;
   }
   walk.open = undefined;
-  returnRefused(walk, open.opener, open.refusedOpener);
+  returnRefused(walk, open.refusedOpener);
   const isStopped = result.isStopped || open.isStopped;
   if (walk.pressed?.first === open) {
     onFirstEnded(walk, walk.pressed, isStopped);
@@ -186,24 +186,22 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
 }
 
 function onRefused(walk: SendNowWalk, prompt: number): void {
-  const [message, ...joined] = walk.promptMessages.get(prompt) ?? [];
-  for (const other of joined) {
-    returnRefused(walk, other, prompt);
-  }
-  if (walk.open !== undefined && message === walk.open.opener) {
+  if (walk.open !== undefined && walk.carried.get(prompt) === walk.open.opener) {
     walk.open.refusedOpener = prompt;
     return;
   }
-  returnRefused(walk, message, prompt);
+  returnRefused(walk, prompt);
 }
 
-function returnRefused(walk: SendNowWalk, message: string | undefined, refused: number | undefined): void {
-  if (
-    message !== undefined &&
-    refused !== undefined &&
-    (walk.lastPromptOf.get(message) ?? refused) > refused
-  ) {
-    walk.given.delete(message);
+/** What `refused` carried waits again, but for what is never given once more. */
+function returnRefused(walk: SendNowWalk, refused: number | undefined): void {
+  if (refused === undefined) {
+    return;
+  }
+  for (const message of walk.promptMessages.get(refused) ?? []) {
+    if ((walk.lastPromptOf.get(message) ?? refused) > refused) {
+      walk.given.delete(message);
+    }
   }
 }
 

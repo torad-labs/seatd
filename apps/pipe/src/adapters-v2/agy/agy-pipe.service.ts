@@ -48,7 +48,7 @@ class AgyPipe {
     this.runner = new AgyRunner(
       {
         ...deps,
-        onLine: (line: AgyLine): void => this.take(() => this.line(line)),
+        onLine: (line: AgyLine): void => this.said(line),
         onExit: (program: AgyProgram): void => this.take(() => this.exited(program)),
       },
       settings,
@@ -159,6 +159,16 @@ class AgyPipe {
   take(next: () => Promise<void> | void): void {
     this.chain = this.chain.then(next).catch((error: unknown): void => {
       this.deps.log(`seatd-pipe: could not follow agy: ${describeError(error)}`);
+    });
+  }
+
+  /** A line of a process that ended before its turn came says nothing of the next one. */
+  said(line: AgyLine): void {
+    const { program } = this.runner;
+    this.take(async () => {
+      if (program === this.runner.program) {
+        await this.line(line);
+      }
     });
   }
 

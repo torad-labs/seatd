@@ -40,8 +40,8 @@ import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * Regression tests for reply-end settlement boundaries, mid-turn wakeup separation with steering enabled,
- * compacted-tool + steer ordering, and default-mode lost-copy protection against false plan-prefix receipts.
+ * Regression tests for reply-end settlement boundaries, mid-turn wakeup separation, compacted-tool + steer ordering,
+ * and default-mode lost-copy protection against false plan-prefix receipts.
  */
 
 const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
@@ -136,7 +136,7 @@ test("holding the final transcript poll never emits end_turn before result on se
   expect(assistantTexts(outcome.emitted)).toEqual(["Suite started.", "Post-turn update."]);
 });
 
-test("two planner replies separated by a wakeup with steering enabled stay separate and persist to JSONL", async () => {
+test("two planner replies separated by a wakeup stay separate and persist to JSONL", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer();

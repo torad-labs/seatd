@@ -61,6 +61,8 @@ interface SceneOptions {
   readonly existingTranscript?: string;
   readonly takenBack?: ReadonlyMap<string, AcpSessionMapping>;
   readonly hooks?: SettingsHooks;
+  /** Fields of the first message's own line. */
+  readonly first?: JsonRecord;
 }
 
 /** The two ways the launcher ends a session before its input does, and what the session is given to hear them. */
@@ -137,7 +139,12 @@ async function startSession(options: SceneOptions = {}): Promise<Scene> {
   const running = runAcpSession(deps, stdin.iterable, hears);
   stdin.push(controlLine("init", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
-  stdin.push({ type: "user", uuid: "first", message: { role: "user", content: "Do this exactly once" } });
+  stdin.push({
+    type: "user",
+    uuid: "first",
+    message: { role: "user", content: "Do this exactly once" },
+    ...options.first,
+  });
   await waitUntil(() => turns.length === 1);
   const results = (): JsonRecord[] => harness.emitted.filter((line) => line.type === "result");
   const finish = async (answer: AgentAnswer): Promise<void> => {

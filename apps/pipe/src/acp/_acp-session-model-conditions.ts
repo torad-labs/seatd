@@ -45,15 +45,21 @@ function isGivenBackSpent(trace: Trace, uuid: string | undefined): boolean {
     if (event.kind !== "prompt" || uuid === undefined) {
       return [];
     }
-    if (event.message !== uuid && event.joined?.includes(uuid) !== true) {
+    const isJoined = event.joined?.includes(uuid) === true;
+    if (event.message !== uuid && !isJoined) {
       return [];
     }
-    return [{ at, launch: event.launch, prompt: event.prompt }];
+    return [{ at, launch: event.launch, prompt: event.prompt, isJoined }];
   });
   return gives.some((later, index) => {
     const isSecondGive = gives.slice(0, index).some((earlier) => earlier.launch === later.launch);
     const endedAt = trace.findIndex(
-      (event) => event.kind === "prompt_end" && event.prompt === later.prompt && event.ending !== "ended",
+      (event) =>
+        event.kind === "prompt_end" &&
+        event.prompt === later.prompt &&
+        event.ending !== "ended" &&
+        // Joined to a message `agy` was never given, it was not given either.
+        !(later.isJoined && event.isUngiven === true),
     );
     const givenBackAt = trace.slice(0, later.at).findLastIndex((event) => event.kind === "prompt_end");
     return (

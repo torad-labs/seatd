@@ -43,9 +43,8 @@ that joined the turn) only on evidence, which the fact names:
   message with no matching read or confirmed finish remains unconfirmed, not delivered twice. After an
   ambiguous error on its own request, only a matching read can confirm it, not another prompt's finish.
   The trace waits for a failed steer's read window before closing the turn. A positional read alone
-  neither proves delivery nor cancels a later native acknowledgment. A cancelled planner step and a
-  closing connection can contradict a bare `end_turn` even if the opener was read. An unread typed steer then
-  runs on the replacement; an unread inbox message stays unconfirmed whether it opened or joined the turn;
+  neither proves delivery nor cancels a later native acknowledgment. When `agy` is lost, an unread typed steer
+  runs on the one opened in its place; an unread inbox message stays unconfirmed whether it opened or joined the turn;
 - `transcript`: for a reply, `agy`'s transcript recorded the same text as its final step.
 
 The adapter reports a turn with a named opener as `incomplete` if the agent reports success but never

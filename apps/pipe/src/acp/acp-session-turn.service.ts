@@ -39,7 +39,7 @@ import {
 import { reportUnavailableTurn } from "./acp-session-turn-result.service.ts";
 import { isReadWatchable, joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
-import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
+import { isOpenerUngiven, isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import {
   presentUserEntry,
@@ -174,7 +174,8 @@ async function executePromptTurn(
     if (answer.kind === "ended" && joined.length > 0 && state.live === currentLive) {
       await state.wakeup?.reconcileNow();
     }
-    if (canReviveEndedPrompt(state, answer, { entry, pending, joined })) {
+    const isUngiven = await isOpenerUngiven(answer, answered);
+    if (canReviveEndedPrompt(state, answer, { entry, pending, joined, isUngiven })) {
       joined = joinUnreadSteers(state, { entry, joined });
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
@@ -189,10 +190,10 @@ async function executePromptTurn(
         ({ live: currentLive, answered, answer } = retried);
       }
     }
-    answer = await recoverBackendDrop(state, currentLive, {
+    ({
       answer,
-      opener: { entry, joined, answered },
-    });
+      opener: { answered },
+    } = await recoverBackendDrop(state, currentLive, { answer, opener: { entry, joined, answered } }));
     answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
     if (!state.isClosed) {
       hasFinishedTurn = true;

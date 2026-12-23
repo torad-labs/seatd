@@ -18,12 +18,10 @@ const UNGIVEN_EVERY = 4;
 
 /** `agy`'s turn is over: every prompt of it gets `answer`. */
 function endTurn(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AgentAnswer): void {
-  const [opener] = launch.running;
   const unread = world.reads.unread.map(({ prompt }) => prompt);
   let ungivenFrom = Number.POSITIVE_INFINITY;
   if (endingOf(answer) !== "done") {
-    ungivenFrom =
-      unread.find((prompt) => prompt !== opener?.prompt && prompt % UNGIVEN_EVERY === 0) ?? ungivenFrom;
+    ungivenFrom = unread.find((prompt) => prompt % UNGIVEN_EVERY === 0) ?? ungivenFrom;
   }
   forgetUnread(world.reads, launch.index);
   for (const open of launch.running.splice(0)) {

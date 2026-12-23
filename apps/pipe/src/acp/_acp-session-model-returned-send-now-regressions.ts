@@ -63,6 +63,21 @@ const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   },
   {
     name:
+      "Send now is too late for a message joined to one agy exited holding, both given again as agy is opened again " +
+      "(seed 261945732, shrunk)",
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      { kind: "read", isCut: false },
+      USER,
+      USER,
+      { kind: "finish", end: "cancelled" },
+      EXIT,
+      { kind: "send_now", pick: 0 },
+    ],
+  },
+  {
+    name:
       "Send now while agy is opened again for a lost turn has nothing to stop once no agy opens " +
       "(seed 1434957108, shrunk)",
     ops: [

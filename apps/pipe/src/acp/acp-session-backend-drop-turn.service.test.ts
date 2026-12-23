@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { DONE, DROP, FIRST_DELAY, gaveUp, type Scene, startSession } from "./_acp-backend-drop-scene.ts";
 import { assistantTexts, emitPlannerReply, emitText } from "./_acp-end-turn-helpers.ts";
-import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { controlLine, findControlReply, parsedRecord } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { commandHook, fakeHooks, type HookRun, settingsOf } from "./_acp-hooks-scene.ts";
-import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
+import { CANCELLED, promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
 import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
@@ -33,6 +33,13 @@ function shown(scene: Scene): readonly string[] {
 
 function sendSecond(scene: Scene): void {
   scene.stdin.push({ type: "user", uuid: "second", message: { role: "user", content: SECOND } });
+}
+
+/** The person presses Stop, and `agy` ends the turn it works on. */
+async function stop(scene: Scene, id: string): Promise<void> {
+  scene.stdin.push(controlLine(id, { subtype: "interrupt" }));
+  await waitUntil(() => findControlReply(scene.harness.emitted, id) !== undefined);
+  await scene.finish(CANCELLED);
 }
 
 function prompted(scene: Scene, count: number): Promise<void> {
@@ -75,6 +82,40 @@ test("a message agy gave up before it was given is given then, and only once it 
   ]);
   expect(shown(scene)).toEqual(["<first>", "Done."]);
   expect(scene.results().map((line) => [line.user_message_uuid, line.is_error])).toEqual([["first", false]]);
+});
+
+test("an inbox message agy gave up before it was given is not told of as unconfirmed, and enters as it is given", async () => {
+  const scene = await startSession({ first: { seatdInbox: true } });
+  await scene.finish({ ...gaveUp(), isUngiven: true });
+  await scene.goOn();
+  await scene.reply("Done.");
+  await scene.close();
+  const removals = scene.harness.transcriptLines
+    .map((line) => parsedRecord(line))
+    .filter((line) => line?.operation === "remove");
+  expect(removals.map((line) => line?.reason)).toEqual(["inbox_entered"]);
+});
+
+test("a message given twice, the second time after agy gave up before it had it, is not given a third time", async () => {
+  const scene = await startSession();
+  scene.wakeup.emit(readStepOf(scene.agy, 1));
+  sendSecond(scene);
+  scene.stdin.push({ type: "user", uuid: "third", message: { role: "user", content: "Then commit" } });
+  await prompted(scene, AFTER);
+  await stop(scene, "stop-1");
+  await prompted(scene, LAST);
+  await scene.finish({ ...gaveUp(), isUngiven: true });
+  await scene.goOn();
+  await prompted(scene, LAST + 1);
+  await stop(scene, "stop-2");
+  await waitUntil(() => scene.results().length === AFTER);
+  await scene.close();
+  expect(scene.results().map((line) => [line.user_message_uuid, line.stop_reason])).toEqual([
+    ["first", "cancelled"],
+    ["second", "cancelled"],
+    ["third", "cancelled"],
+  ]);
+  expect(promptsOf(scene.agy)).toHaveLength(LAST + 1);
 });
 
 test("a message sent during the wait joins the turn as soon as it goes on", async () => {

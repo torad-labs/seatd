@@ -236,11 +236,21 @@ function isNativeEndTurn(answer: AgentAnswer): boolean {
   return answer !== REPLIED && answer.kind === "result" && answer.result.stopReason === "end_turn";
 }
 
+/**
+ * Whether the turn, ended with `answer`, ended before `agy` was given the message that opened it, whose own answer is
+ * `answered`. Every prompt of a turn is answered with it, but for one that ended at `agy`'s reply.
+ */
+async function isOpenerUngiven(answer: AgentAnswer, answered: Promise<AgentAnswer>): Promise<boolean> {
+  const hasReply = answer.kind === "result" && answer.result.stopReason === "end_turn";
+  return !hasReply && (await answered).isUngiven === true;
+}
+
 export {
   endTurnAtReply,
   endTurnAtSettledReply,
   isDriverCaughtUp,
   isNativeEndTurn,
+  isOpenerUngiven,
   isPromptHeld,
   isPromptOfTurn,
   isReplyReadyToEnd,

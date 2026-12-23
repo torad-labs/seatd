@@ -16,7 +16,7 @@ import {
 } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { endPromptTurn } from "./acp-session-turn-result.service.ts";
-import { turnAnswer } from "./acp-turn-end.service.ts";
+import { isOpenerUngiven, turnAnswer } from "./acp-turn-end.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
 import { sendUserPrompt } from "./acp-turn-prompt.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
@@ -71,7 +71,8 @@ async function finishPromptTurn(
     moveTurn(state, "answered");
     await state.wakeup?.beforeTurnEnd();
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    const isAnswered = await endPromptTurn(state, live, { ...finished, carried, durationMs });
+    const isUngiven = await isOpenerUngiven(answer, finished.original);
+    const isAnswered = await endPromptTurn(state, live, { ...finished, isUngiven, carried, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
@@ -251,8 +252,9 @@ function stoppedAnswerOf(
 }
 
 /**
- * Whether a turn whose `agy` ended before drawing any output may resend `entry` to a fresh `agy`: never when a steer
- * is still in the turn's prompt chain, or when joined messages were read or sent before `agy`'s reads were seen (#87).
+ * Whether a turn whose `agy` ended may resend `entry` to a fresh `agy`: always when the lost one was never given it
+ * (`isUngiven`). Else only before any output was drawn, and never when a steer is still in the turn's prompt chain, or
+ * when joined messages were read or sent before `agy`'s reads were seen (#87).
  */
 function canReviveEndedPrompt(
   state: AcpSessionState,
@@ -261,19 +263,21 @@ function canReviveEndedPrompt(
     readonly entry: QueuedUserAction;
     readonly pending: InboxPrompt | undefined;
     readonly joined: readonly QueuedUserAction[];
+    readonly isUngiven: boolean;
   },
 ): boolean {
-  const { entry, pending, joined } = options;
+  const { entry, pending, joined, isUngiven } = options;
   const isJoinedUnread =
     joined.length === 0 ||
     (state.steer.isAgyWatched && isJoinedPromptAwaitingRead(state.steer.reads, entry.uuid, joined));
+  const isUntouched =
+    state.steer.activePrompt?.previous === undefined && isJoinedUnread && !state.hasTurnDrawnOutput;
   return (
     answer.kind === "ended" &&
     pending === undefined &&
     entry.peerDelivery === undefined &&
-    state.steer.activePrompt?.previous === undefined &&
-    isJoinedUnread &&
-    !(state.hasTurnDrawnOutput || state.isClosed || isPromptStopped(state, entry.uuid))
+    (isUngiven || isUntouched) &&
+    !(state.isClosed || isPromptStopped(state, entry.uuid))
   );
 }
 

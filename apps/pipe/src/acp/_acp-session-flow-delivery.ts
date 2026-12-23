@@ -257,7 +257,7 @@ function isResendable(state: FlowState, message: string): boolean {
 function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   state.endings.set(event.prompt, event.ending);
   const turn = state.turnOfPrompt.get(event.prompt);
-  if (event.ending === "ended" && turn?.hasShownWork === true) {
+  if (event.ending === "ended" && turn?.hasShownWork === true && event.isUngiven !== true) {
     state.lostAfterWork.add(event.prompt);
   }
   if (event.isUngiven === true) {
