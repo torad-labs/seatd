@@ -91,11 +91,8 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
 function onGiven(state: FlowState, given: { readonly message: string; readonly prompt: number }): void {
   const { message, prompt } = given;
   state.letGo.delete(message);
-  const isGivenBefore = (state.prompts.get(message) ?? []).some((before) => !state.ungiven.has(before));
   const isWatched = state.watched.has(state.launchOf.get(prompt) ?? -1);
-  // Shown as it was sent, in a turn that ended before `agy` was given it: its read is not waited for either.
-  const isShownAtOnce = !isGivenBefore && (!isWatched || state.presented.has(message));
-  if (state.watched.size === 0 || isShownAtOnce) {
+  if (state.watched.size === 0 || !(isWatched || state.prompts.has(message))) {
     state.unwatched.add(message);
   }
   if (state.withdrawn.has(message)) {

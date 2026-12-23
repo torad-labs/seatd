@@ -59,9 +59,15 @@ interface FlowState {
   readonly found: Violation[];
 }
 
+/** `agy` was given `message`, or the turn it opened ended with its result: one never given waits its turn still. */
+function isDelivered(state: FlowState, message: string): boolean {
+  const isGiven = (state.prompts.get(message) ?? []).some((prompt) => !state.ungiven.has(prompt));
+  return isGiven || state.turns.some((turn) => turn.opener === message && turn.closed !== undefined);
+}
+
 function isAccounted(state: FlowState, message: string): boolean {
   return (
-    state.prompts.has(message) ||
+    isDelivered(state, message) ||
     state.withdrawn.has(message) ||
     state.reported.has(message) ||
     state.stops.stopped.has(message)
@@ -119,7 +125,8 @@ function noteLetGo(state: FlowState): void {
     // One whose prompt `agy` refused goes back as a refused steer does (`retireRefusedSteer`), by rules of its own.
     const isTaken = state.endings.get(last) !== "refused";
     const isSteer = state.turnOfPrompt.get(last)?.opener !== message;
-    const isHeldForRead = !state.unwatched.has(message);
+    // One `agy` was never given is owed to it, shown as it was sent or not.
+    const isHeldForRead = !state.unwatched.has(message) || state.ungiven.has(last);
     if (isTaken && isSteer && isHeldForRead && !state.read.has(message) && isDropped(state, last)) {
       state.letGo.add(message);
     }
@@ -262,9 +269,6 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
   }
   if (event.isUngiven === true) {
     state.ungiven.add(event.prompt);
-    for (const { message } of turn?.prompts.filter((given) => given.prompt === event.prompt) ?? []) {
-      state.unwatched.delete(message);
-    }
   }
   const taken = turn?.prompts.filter((given) => state.endings.get(given.prompt) !== "refused") ?? [];
   if (event.ending !== "done" || taken.at(-1)?.prompt !== event.prompt) {

@@ -9,7 +9,8 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * one, in the order sent, and the runner took the first before the one Send now had moved ahead of it. The second: Send
  * now rightly `too_late` behind a message on its way to `agy` that Desktop asked to withdraw too late, answered
  * `cancelled: false`, which still runs before a change the pressed message may not pass. The checker took it for
- * withdrawn. In each, the message Send now moved goes ahead of those waiting before it, which an exception excuses;
+ * withdrawn. The third: rightly `applied` on a message sent while `agy` was opened again for one given back unread, lost
+ * once more with a steer it was never given, which joins the moved message's turn. In each, the message Send now moved goes ahead of those waiting before it, which an exception excuses;
  * nothing else may break an invariant. Run on every check.
  */
 
@@ -18,6 +19,7 @@ const USER: ModelOp = { kind: "user" };
 const LATER: ModelOp = { kind: "user", priority: "later" };
 const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
 const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
+const EXIT: ModelOp = { kind: "exit" };
 const SEND_NOW: ModelOp = { kind: "send_now", pick: 0 };
 
 const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
@@ -55,6 +57,12 @@ const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
       SEND_NOW,
     ],
     flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now goes ahead of a message given back twice, and of a steer the agy lost with it was never given",
+    // Seed -696674460.
+    ops: [USER, { kind: "read", isCut: true }, USER, EXIT, SLOW_OPEN, USER, EXIT, LATER, SEND_NOW],
+    flags: { model: NEON_NAME, effort: undefined },
   },
 ];
 

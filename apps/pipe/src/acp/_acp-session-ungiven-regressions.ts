@@ -86,6 +86,19 @@ const UNGIVEN_REGRESSIONS: readonly Regression[] = [
     ],
   },
   {
+    name: "a message typed once the next agy is open goes behind the steer the lost agy was never given",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "exit" },
+      { kind: "user" },
+    ],
+  },
+  {
     name: "a message agy was never given waits behind a change of mode, and is no message agy took in the turn before it",
     ops: [
       { kind: "user" },
@@ -97,6 +110,20 @@ const UNGIVEN_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "finish", end: "end_turn" },
       { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    name:
+      "a message shown as it was first sent, refused, then lost before it was given, is the next agy's as it is given " +
+      "(seeds -48330607, -156967750 and -412348687, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "failed" },
+      { kind: "exit" },
+      { kind: "exit" },
     ],
   },
   {
