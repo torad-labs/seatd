@@ -23,6 +23,8 @@ const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const PID_DIGITS = 6;
 const MARKER_SLEEP = `sleep 313.${String(process.pid).padStart(PID_DIGITS, "0")}`;
 const ORPHAN_SLEEP = `sleep 317.${String(process.pid).padStart(PID_DIGITS, "0")}`;
+/** What the agent lists as its models, which it answers at once: only the session it is started for gets no answer. */
+const LISTED_MODEL: string = String.raw`gemini-3.5-flash-high\tGemini 3.5 Flash (High)`;
 const NOT_RUN_EXIT = 3;
 const TEST_MS = 90_000;
 const SHORT_TIMES = {
@@ -61,7 +63,7 @@ function silentAgent(folder: string): string {
   makeFolderSync(bin);
   writeExecutableSync(
     `${bin}/agy`,
-    `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.6.3; exit; fi\necho started >> "${folder}/agent-started"\n${MARKER_SLEEP} &\nsh -c '${ORPHAN_SLEEP} > /dev/null 2>&1 &'\nexec cat > /dev/null\n`,
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo 1.6.3; exit; fi\nif [ "$1" = models ]; then printf '${LISTED_MODEL}\\n'; exit; fi\necho started >> "${folder}/agent-started"\n${MARKER_SLEEP} &\nsh -c '${ORPHAN_SLEEP} > /dev/null 2>&1 &'\nexec cat > /dev/null\n`,
   );
   return bin;
 }

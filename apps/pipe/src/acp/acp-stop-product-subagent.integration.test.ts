@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
-import { toldOf } from "./_acp-stop-claims.ts";
+import { toldByReply, toldOf } from "./_acp-stop-claims.ts";
 import { isSuccess, replyTo } from "./_acp-stop-frames.ts";
 import {
   answer,
@@ -9,7 +9,6 @@ import {
   inSession,
   requestStop,
   rowEnded,
-  stop,
   stopReply,
   turn,
 } from "./_acp-stop-scene.ts";
@@ -33,15 +32,26 @@ import {
 const TEST_TIMEOUT_MS = 60_000;
 /** How often a subagent that works on tells its end. */
 const TWICE = 2;
+/**
+ * The two true answers to a Stop, each with the ends told by then. Which one a subagent that works on gets is a matter
+ * of how fast this machine runs its hooks, so either will do (`acp-session-stop-subagent.service.test.ts` has the wait).
+ */
+const TRUE_ANSWERS = [
+  { kind: "stopped", told: ["stopped"] },
+  { kind: "requested", told: [] },
+];
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
 
-test("Stop of a subagent that works on succeeds once it has ended, and its end is told once though agy has it twice", async () => {
+test("Stop of a subagent that works on ends it, says so only once it has ended, and its end is told once though agy has it twice", async () => {
   await inSession(async (session) => {
     const crew = await startCrew(session, true);
+    const requestId = requestStop(session, crew.target.row);
 
-    expect((await stop(session, crew.target.row)).kind).toBe("stopped");
+    const { kind } = await stopReply(session, requestId);
+    const told = toldByReply(session, { requestId, row: crew.target.row });
+    expect(TRUE_ANSWERS).toContainEqual({ kind, told: [...told] });
     await rowEnded(session, crew.target.row);
     await session.world.until({
       what: "the reviewer's end told twice",
