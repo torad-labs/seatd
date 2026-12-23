@@ -15,6 +15,7 @@ import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import { logRefusal, refusalKindOf } from "./seat-refusal-log.service.ts";
 import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
+import { shownArgvOf } from "./seat-shown-argv.policy.ts";
 import {
   closeAttemptScreen,
   errorReasonOf,
@@ -83,7 +84,7 @@ async function launchProcess(
   }
   if (launched.ok) {
     generation.runtime.launched = {
-      argv: request.isolation?.argv ?? [record.executable, ...spec.args],
+      shownArgv: shownArgvOf(request.isolation?.argv ?? [record.executable, ...spec.args], request.session),
       startedAt: deps.clock.now(),
     };
     return launched;
