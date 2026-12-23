@@ -8,13 +8,16 @@ import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.
 import { JournalRetention } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.adapter.ts";
 import { openPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-v2-socket.adapter.ts";
+import type { PipeReader } from "../adapters-v2/pipe-adapter.port.ts";
 import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
+import { AdapterReader } from "./pipe-adapter-reader.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
 import { type StreamRun, startStreamChild } from "./pipe-stream-child.adapter.ts";
 import { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
+import { followUsage } from "./pipe-usage.service.ts";
 
 /*
  * Orchestrates one Pipe Stream v2 session: durable file journal + live Unix socket + managed action ledger +
@@ -50,6 +53,8 @@ interface PipeStreamV2Options extends ChildOptions {
   readonly launchKey?: string;
   readonly session?: string;
   readonly catalog?: PipeCatalogFrameBody;
+  /** The adapter that reads the program, where that is all it does. */
+  readonly reader?: PipeReader | undefined;
   /** The bytes all journals beside this one may hold, as the user set it. */
   readonly journalBytes?: string | undefined;
   readonly meter?: { recordTurnEntry(fact: AdapterFact): unknown };
@@ -190,9 +195,14 @@ async function closeResources(
 
 type StreamChildren = Pick<PipeStreamV2Session, "start" | "drain">;
 
-function streamChildren(options: ChildOptions, actions?: StreamV2ManagedActions): StreamChildren {
+function streamChildren(
+  options: ChildOptions,
+  actions?: StreamV2ManagedActions,
+  reader?: AdapterReader,
+): StreamChildren {
   const run: StreamRun = {
     events: options.events,
+    reader,
     signals: options.signals,
     processes: options.processes,
     processEvents: options.processEvents,
@@ -236,7 +246,13 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   const { opened, socketServer, managedActions } = resources;
   // After the program is up: it does not wait for old journals to go.
   const stopSweep = options.timer.after(SWEEP_DELAY_MS, () => sweepNow(retention, options));
-  const { start, drain } = streamChildren(options, managedActions);
+  const published = publishers(opened.journal, options);
+  let reader: AdapterReader | undefined;
+  if (options.reader !== undefined) {
+    reader = new AdapterReader(options.reader, { ...options, ...published, journal: opened.journal });
+    followUsage(reader, options.directory, options.err);
+  }
+  const { start, drain } = streamChildren(options, managedActions, reader);
   let isClosed = false;
 
   return {
@@ -244,7 +260,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     socketPath: socketServer.socketPath,
     actions: managedActions,
     canAdmitInput: (): boolean => opened.journal.canAdmitInput(),
-    ...publishers(opened.journal, options),
+    ...published,
     start,
     drain,
     async close(exitCode: number | undefined): Promise<void> {

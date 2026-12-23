@@ -288,6 +288,15 @@ value per line otherwise. Profiles and their regular expressions are operator-co
 Descriptors support JSON Schema object type, required names and property types, with optional descriptions.
 Unsupported validation keywords are rejected.
 
+A declarative or JSONL adapter whose `actions` is empty only reads the program. An `interrupt` on the action socket
+then sends SIGINT, as it does to a program without an adapter. With `--translator passthrough` the launch is an
+ordinary one with a reader beside it: the program has its seat, its caller's stdin and its own stdout and stderr,
+and the facts are in its journal.
+
+Many test runners report on stderr, as `bun test` does. A declarative adapter that only reads can have that output
+too, with `"shouldReadStderr": true` beside `rules`. Each output keeps its own lines, and the facts come in the order
+the journal records the two.
+
 ## Writing an adapter in TypeScript
 
 `@seatd/pipe-adapter` has the types and a runner for an executable adapter. The runner gives you whole

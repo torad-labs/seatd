@@ -14,10 +14,20 @@ interface PipeDriver {
 interface PipeObserver {
   observe(output: ProgramOutput): Promise<readonly AdapterFact[]>;
 }
+/** The driver of an adapter that takes no action. It never writes to the program, and answers at once. */
+interface PipeReader {
+  readonly catalog: AdapterCatalog;
+  /** Whether it is given stderr too. That output then ends first: the end of stdout ends the program. */
+  readonly shouldReadStderr: boolean;
+  bindNow(generation: number): DriverResult;
+  receiveNow(output: ProgramOutput): DriverResult;
+}
 interface PipeAdapter {
   readonly catalog: AdapterCatalog;
+  /** There when it only reads the program, which then needs nobody between it and its caller. */
+  readonly reader?: PipeReader;
   readonly driver: PipeDriver;
   readonly observers: readonly PipeObserver[];
 }
 
-export type { PipeAdapter, PipeDriver, PipeObserver };
+export type { PipeAdapter, PipeDriver, PipeObserver, PipeReader };

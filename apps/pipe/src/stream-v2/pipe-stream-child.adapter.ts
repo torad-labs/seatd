@@ -13,11 +13,14 @@ import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.serv
 import { ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
+import type { AdapterReader } from "./pipe-adapter-reader.service.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
 import { recordStreamChild, type StreamV2CaptureRun } from "./pipe-stream-v2-capture.adapter.ts";
 
 interface StreamRun extends Omit<StreamV2CaptureRun, "journal"> {
   readonly events?: PipeObservation | undefined;
+  /** The adapter that reads each program, where that is all it does. */
+  readonly reader?: AdapterReader | undefined;
   readonly pending: Set<ChildCapture>;
   generation: number;
 }
@@ -132,6 +135,9 @@ function subscribersOf(
     subscribers.push(
       recordStreamChild({ ...run, journal: actions.options.journal }, run.generation, program),
     );
+  }
+  if (run.reader !== undefined) {
+    subscribers.push(run.reader.observe(run.generation));
   }
   return subscribers;
 }

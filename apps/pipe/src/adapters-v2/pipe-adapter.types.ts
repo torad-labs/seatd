@@ -12,6 +12,8 @@ interface DriverAction {
 interface ProgramOutput {
   readonly generation: number;
   readonly chunk: string;
+  /** Which output it is of: stdout when not said. */
+  readonly stream?: "stdout" | "stderr";
   readonly isFinal?: boolean;
 }
 interface DriverResult {

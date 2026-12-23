@@ -60,4 +60,6 @@ test("JSON fields select records and whole placeholders preserve types without s
   expect(profile.render("run", { suite: "{other}" })).toBe(`${JSON.stringify({ args: ["{other}"] })}\n`);
   expect(() => profile.render("run", {})).toThrow("missing");
   expect(() => compileProfile({ ...runner, templates: {} })).toThrow("mismatch");
+  expect(() => compileProfile({ ...runner, shouldReadStderr: "yes" })).toThrow("true or false");
+  expect(() => compileProfile({ ...runner, shouldReadStderr: true })).toThrow("takes no action");
 });

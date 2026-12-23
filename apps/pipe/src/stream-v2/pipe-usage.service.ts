@@ -1,4 +1,5 @@
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
+import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
@@ -6,7 +7,15 @@ import { isMetered } from "../metering-v2/fleet-meter.policy.ts";
 import { createFleetMeterConsumer } from "../metering-v2/fleet-meter.service.ts";
 import type { SeatOwnerBinding } from "../metering-v2/fleet-meter.types.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import type { LiveDriver } from "./pipe-live-driver.service.ts";
+import type { PipeJournal } from "./pipe-journal.port.ts";
+
+/** Whose facts are counted, and the inputs it has handed to its program. */
+interface Metered {
+  readonly catalog: AdapterCatalog;
+  readonly journal: PipeJournal;
+  readonly generation: number;
+  readonly dispatched: ReadonlyMap<string, PipeAction>;
+}
 
 function binding(action: PipeAction | undefined): SeatOwnerBinding | undefined {
   if (action === undefined) {
@@ -18,8 +27,8 @@ function binding(action: PipeAction | undefined): SeatOwnerBinding | undefined {
 
 // Committed facts are delivered synchronously before the driver settles the
 // dispatched input. Neither admission nor a same-ID control establishes ownership.
-function followUsage(driver: LiveDriver, directory: string, err: (line: string) => void): void {
-  const meter = createFleetMeterConsumer({ catalog: driver.adapter.catalog });
+function followUsage(driver: Metered, directory: string, err: (line: string) => void): void {
+  const meter = createFleetMeterConsumer({ catalog: driver.catalog });
   let isBehind = false;
   /** Each count replaces the one before, so one the disk does not take is made up for by the next. */
   function save(at: number): void {
@@ -33,7 +42,7 @@ function followUsage(driver: LiveDriver, directory: string, err: (line: string) 
       isBehind = true;
     }
   }
-  driver.stream.journal.subscribe(
+  driver.journal.subscribe(
     { kind: "after", cursorSeq: 0 },
     {
       onFrame(frame: PipeStreamV2Frame): true {

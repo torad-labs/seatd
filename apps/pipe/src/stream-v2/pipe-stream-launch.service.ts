@@ -14,6 +14,7 @@ import { nativeSession } from "./pipe-native-session.service.ts";
 import {
   openPipeStreamV2,
   openUnrecordedStream,
+  type PipeStreamV2Options,
   type PipeStreamV2Session,
 } from "./pipe-stream-v2.service.ts";
 import { withManagedActions } from "./pipe-stream-v2-actions.service.ts";
@@ -73,6 +74,33 @@ async function relay(request: Request, stream?: PipeStreamV2Session): Promise<nu
   }
 }
 
+/** Whether a program needs nobody between it and its caller: its adapter only reads, and its translator changes nothing. */
+function isLeftAlone({ launch, isDesktop }: Request, profile: Unopened | undefined): boolean {
+  return (
+    launch !== undefined &&
+    !isDesktop &&
+    profile?.isManaged === false &&
+    profile.adapter?.reader !== undefined &&
+    profile.opened?.session.name === "passthrough"
+  );
+}
+
+/** Who reads the program, and whether anybody drives it or speaks for it. */
+function partsOf(
+  request: Request,
+  profile: Unopened | undefined,
+): Pick<PipeStreamV2Options, "reader" | "isDriven" | "hasTranslator"> {
+  if (profile === undefined) {
+    return {};
+  }
+  const { adapter, opened } = profile;
+  return {
+    reader: adapter?.reader,
+    isDriven: adapter !== undefined && adapter.reader === undefined,
+    hasTranslator: opened !== undefined && !isLeftAlone(request, profile),
+  };
+}
+
 function journalFolder(asked: PipeOptions): "sources" | "asked" {
   if (asked.streamV2 !== undefined) {
     return "asked";
@@ -121,8 +149,7 @@ function open(
     timer: deps.timer,
     parentPid: deps.launcher?.pid ?? null,
     journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
-    isDriven: profile?.adapter !== undefined,
-    hasTranslator: profile?.opened !== undefined,
+    ...partsOf(request, profile),
     isManaged,
     ...(isManaged && { onUnhealthy: lost }),
     ...(!isManaged && { callerInput: deps.callerInput }),
@@ -167,7 +194,7 @@ async function run(request: Request, requested: string, profile?: Unopened): Pro
     deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${describeError(error)}`);
     return await relay(request);
   }
-  if (profile === undefined) {
+  if (profile === undefined || isLeftAlone(request, profile)) {
     return await relay(request, stream);
   }
   return await drive({ ...deps, start: stream.start }, stream, {
