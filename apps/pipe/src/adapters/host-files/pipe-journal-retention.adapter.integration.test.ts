@@ -170,7 +170,7 @@ function manyEnded(root: string): string[] {
   );
 }
 
-test("two launchers that sweep at once remove no more than one would", async () => {
+test("a journal another sweep removed meanwhile counts as gone", async () => {
   await inFolder(async (root) => {
     const [alone, together] = [`${root}/alone`, `${root}/together`];
     mkdirSync(alone, { mode: PRIVATE });
@@ -184,5 +184,39 @@ test("two launchers that sweep at once remove no more than one would", async () 
     expect(kept).toBeGreaterThan(1);
     expect(kept).toBeLessThan(MANY);
     expect(second.filter((directory) => existsSync(directory))).toHaveLength(kept);
+  });
+});
+
+test("everything else gets a turn between journals, also while nothing is to go", async () => {
+  await inFolder(async (root) => {
+    const own = manyEnded(root).at(-1) ?? "";
+    let turns = 0;
+    const swept = new AbortController();
+    const takeTurn = (): void => {
+      turns += 1;
+      if (!swept.signal.aborted) {
+        setImmediate(takeTurn);
+      }
+    };
+    setImmediate(takeTurn);
+    await sweep(own, "sources", FREE, Number.MAX_SAFE_INTEGER);
+    swept.abort();
+    expect(turns).toBeGreaterThanOrEqual(MANY);
+  });
+});
+
+test("a journal that ended after it was counted does not go in place of an older one", async () => {
+  await inFolder(async (root) => {
+    const [quiet = "", older = "", ...rest] = manyEnded(root);
+    const own = rest.at(-1) ?? "";
+    // It is the first to go, and is written to once the count is over, just before its turn.
+    const take: PathLease["take"] = (path: string): ReturnType<PathLease["take"]> => {
+      if (path.startsWith(`${quiet}/`)) {
+        writeFileSync(`${quiet}/watermarks.json`, "{}");
+      }
+      return FREE.take(path);
+    };
+    await sweep(own, "sources", { take, begin: take }, MANY_BUDGET);
+    expect([existsSync(quiet), existsSync(older)]).toEqual([true, false]);
   });
 });

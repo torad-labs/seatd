@@ -137,8 +137,11 @@ class JournalRetention {
     );
   }
 
-  /** Removes a journal that is over, while its lease keeps everybody else from taking it up again. */
-  #remove(directory: string): boolean {
+  /**
+   * Removes a journal that is over, while its lease keeps everybody else from taking it up again. One that was written
+   * to since it was counted stays: its place among the oldest is no longer the one it was given.
+   */
+  #remove({ directory, changedAt }: StoredJournal): boolean {
     const held = this.#options.lease.take(`${directory}/capture`);
     if (!held.ok) {
       return false;
@@ -146,7 +149,7 @@ class JournalRetention {
     let isRemoved = false;
     try {
       const journal = this.#storedAt(directory);
-      if (journal !== undefined && this.#isOver(journal)) {
+      if (journal?.changedAt === changedAt && this.#isOver(journal)) {
         rmSync(directory, { recursive: true, force: true });
         isRemoved = true;
       }
@@ -199,7 +202,7 @@ class JournalRetention {
       // Another launcher may have removed it since it was counted.
       const isGone =
         !existsSync(journal.directory) ||
-        (journal.directory !== directory && this.#isOver(journal) && this.#remove(journal.directory));
+        (journal.directory !== directory && this.#isOver(journal) && this.#remove(journal));
       if (isGone) {
         held -= journal.bytes;
       } else {
