@@ -14,13 +14,15 @@ concurrency:
 
 jobs:
   # Classifies the whole pull-request diff against its merge base before starting the 13 platform VMs. Pure unconsumed
-  # prose PRs run `git diff --check` here and skip `parts`; pushes and every other PR run the full matrix.
+  # prose PRs run `git diff --check` here and skip `parts`; pushes and every other PR run the full matrix. A PR that
+  # reaches none of the command-ownership tests leaves those files out of it (scripts/ci-ownership-tests.ts).
   scope:
     name: Scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       ci: ${{ steps.scope.outputs.ci }}
+      left-out: ${{ steps.ownership.outputs.left-out }}
     defaults:
       run:
         shell: bash
@@ -62,6 +64,18 @@ jobs:
           git cat-file -e "${PULL_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_BASE_SHA"
           git cat-file -e "${PULL_HEAD_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_HEAD_SHA"
           bun scripts/ci-workflow-scope-check.ts
+
+      # The imports between workspaces are followed through node_modules.
+      - name: Install dependencies
+        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.ci != 'prose' }}
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      # The checkout is the pull request merged into its base, the merge's first parent.
+      - name: Leave out the ownership tests nothing here reaches
+        if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.ci != 'prose' }}
+        id: ownership
+        run: |
+          git diff --name-only -z --no-renames HEAD^1 HEAD | bun scripts/ci-ownership-tests.ts | tee -a "$GITHUB_OUTPUT"
 
   # Each OS runs the check as the static checks and parity (`static`) plus its own test shards, all at once. Bun cuts
   # the shards itself, by the durations in scripts/test-timings.json. A shard is a contiguous range in path order and
@@ -303,11 +317,13 @@ jobs:
         # registry. A test that fails or is skipped fails the job.
         env:
           SHARD: ${{ matrix.part }}
+          LEFT_OUT: ${{ needs.scope.outputs.left-out }}
         run: |
           report="$RUNNER_TEMP/seatd-tests.xml"
           test_status=0
           started=$SECONDS
           bun test --shard="$SHARD" --timings=scripts/test-timings.json --parallel=2 --no-isolate --max-concurrency=4 --timeout=30000 \
+            ${LEFT_OUT:+--path-ignore-patterns="$LEFT_OUT"} \
             --reporter=junit --reporter-outfile="$report" || test_status=$?
           report_status=0
           bun -e '

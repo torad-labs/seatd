@@ -260,6 +260,13 @@ or packed into archives (`README.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
 `docs/harness-profiles.md`) and any ambiguous diff keep the full matrix.
 Both platform checks must pass before merging.
 
+The command-ownership tests (`acp-ownership-*` and `acp-carried-matrix` in
+`apps/pipe/src/acp`) take about a third of CI's test time. A pull request
+runs them only when it changes something they load, something the launch hook
+they start loads, or the settings every test runs under
+(`scripts/ci-ownership-tests.ts`). Every push to `main` runs them, and so do
+`bun run check` and `bun run test`.
+
 The macOS packaged check (`.github/workflows/macos-packaged.yml`) runs on
 pull requests that can affect shipped macOS archives or the Desktop Stop
 product check, and by hand (`workflow_dispatch`). Pull requests confined to
@@ -343,10 +350,10 @@ early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
 
 The hints are CI's own measurements. Each shard prints every file's time, and
-this rewrites the file from a run whose every shard passed on both platforms,
-keeping each file's longest time on either. Several runs' logs may be joined.
-Every file is listed, because Bun weighs a file without a time as a middling
-one among those that have one:
+this rewrites the file from a push to `main`, which leaves no file out, whose
+every shard passed on both platforms, keeping each file's longest time on
+either. Several runs' logs may be joined. Every file is listed, because Bun
+weighs a file without a time as a middling one among those that have one:
 
 ```sh
 gh run view <run id> --log | bun run test-timings

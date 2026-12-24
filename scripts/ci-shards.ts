@@ -3,6 +3,8 @@
 // a platform runs are the whole of 1/n … n/n. The aggregators read `needs.<job>.result` over the matrix, which proves
 // every leg it names ran and passed, and nothing proves the matrix names them all: a matrix shortened to 1/4, 2/4, 3/4
 // leaves a quarter of the files unrun with both aggregators still green. This reads the workflow and refuses that.
+// The one exception is by design: a pull request that reaches none of the command-ownership tests leaves them out
+// (ci-ownership-tests.ts), and the push to main that follows runs them.
 //
 // Each platform is held on its own, because they do not share a count: the same files take about 1.9× as long on a
 // hosted macOS runner, so macOS is cut into more shards than ubuntu. What has to hold is that every platform's own
