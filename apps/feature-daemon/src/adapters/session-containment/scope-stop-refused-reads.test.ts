@@ -22,6 +22,8 @@ const TERMINAL = 34_816;
 const PROGRAM = 4000;
 const HELPER = 4001;
 const ROOTS = 5000;
+/** How long a killed process takes to be gone: longer than every round of a stop that waits for none. */
+const ENDING_MS = 200;
 
 /** The scope the seat's processes carry. */
 function seatScope(): ScopeName {
@@ -187,4 +189,21 @@ test("the stop of a scope says it failed as soon as only root's process is left,
   const waiting = { stopTimeoutMs: 60_000, pids: signalsUntilRoots(table, "SIGHUP") };
   expect(await scopesOver({ ...deps, ...waiting }).stop(scope, PROGRAM)).toBe("failed");
   expect(startOf(table, PROGRAM)).toBeUndefined();
+});
+
+test("the stop of a scope waits for a process that takes its kill, though it refused the hangup", async () => {
+  const scope = seatScope();
+  const table = createSessionTable();
+  table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
+  const { deps } = stopOver(table, "SIGHUP");
+  const signal = (_: PidIdentity, sending: SeatSignal): Promise<void> => {
+    if (sending === "SIGHUP") {
+      return Promise.reject(new Error("the system refused it"));
+    }
+    if (sending === "SIGKILL") {
+      setTimeout(() => table.facts.remove(PROGRAM), ENDING_MS);
+    }
+    return Promise.resolve();
+  };
+  expect(await scopesOver({ ...deps, pids: { signal } }).stop(scope, PROGRAM)).toBe("stopped");
 });
