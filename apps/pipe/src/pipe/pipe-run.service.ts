@@ -123,6 +123,7 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
   if (relay !== undefined) {
     startRelay(deps, relay);
   }
+  registration.onKilled = (): void => program.signal("SIGTERM");
   const reported = reportStart(client, registration.plan, program.pid());
   const seat = holdOnceTaken(deps, registration, { reported, relay, program, pipeControl, childSeats });
   program.allowSwaps();

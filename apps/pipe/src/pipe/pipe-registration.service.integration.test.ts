@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
+import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { argvFor, inScene, SCOPE, SEAT, until } from "./_pipe-scene.ts";
+import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { asDesktop } from "./_pipe-desktop.ts";
+import { argvFor, inScene, PROGRAM, SCOPE, SEAT, until } from "./_pipe-scene.ts";
 import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
+import { cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
+import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 import { createPipeControl } from "./pipe-control.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import { runPipe } from "./pipe-run.service.ts";
@@ -13,13 +18,25 @@ import { carryTurns } from "./pipe-turns.service.ts";
  * A pipe seat registering its running program again with a restarted seatd whose fleet is full (32-pipe-seats.md
  * section 4): a full fleet stays full, so the launcher takes the refusal as final, says so once, and leaves seatd
  * alone, instead of asking again each second and having seatd scan its scopes each time. The refusal that does clear,
- * a survivor scan that has not answered yet, is retried in pipe-run.service.integration.test.ts.
+ * a survivor scan that has not answered yet, is retried in pipe-run.service.integration.test.ts. A refusal since the
+ * seat was killed ends the launcher and what it runs, as the kill of a program does.
  */
 
 /** Long enough for several of the launcher's reconnects, which the host fake shortens. */
 const SEVERAL_RECONNECTS_MS = 60;
 const FULL_FLEET_REASON = "SEAT_CAPACITY_EXHAUSTED: 4/4 seats occupied (4 live, 0 exited-with-pending-scope)";
 const FULL_FLEET: JsonValue = { ok: false, error: "BACKEND_DENIED", reason: FULL_FLEET_REASON };
+const STOPPING: JsonValue = {
+  ok: false,
+  error: "BACKEND_DENIED",
+  reason: REFUSAL_REASON.spawnAdmissionClosed,
+};
+const KILLED: JsonValue = {
+  ok: false,
+  error: "BACKEND_DENIED",
+  reason: `pipeSpawn adopt refused: ${REFUSAL_REASON.seatKilled}, so a program started for it since is ended`,
+};
+const SIGTERM_EXIT = 143;
 /** The poll that took a control command, the one after, and one more once seatd answers that. */
 const POLLS_PAST_THE_CONTROL = 3;
 
@@ -56,6 +73,41 @@ test("takes a full fleet's capacity refusal as final, and asks seatd no more", a
 
     host.started[0]?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
+  });
+});
+
+test("ends, with whatever it runs, once seatd says the seat was killed while it switched with no connection", async () => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
+    const running = new Set<number>();
+    host.onStart((process) => {
+      process.moveTo(SCOPE);
+      running.add(process.pid);
+    });
+    host.onSignal((process, signal) => {
+      running.delete(process.pid);
+      process.end({ code: undefined, signal });
+    });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    host.send(`${INITIALIZE}\n`);
+    const launcher = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
+    await until(() => daemon.reports().length === 1, "the start report");
+
+    daemon.restart({
+      identify: UNKNOWN_TOKEN,
+      pipeSpawn: () => {
+        const [, next] = host.started;
+        if (next === undefined) {
+          return STOPPING;
+        }
+        // seatd ends the program it is asked to register, so the launcher would start the one before again.
+        running.delete(next.pid);
+        next.end({ code: undefined, signal: "SIGKILL" });
+        return KILLED;
+      },
+    });
+    host.send(`${SET_TRANSLATOR}\n`);
+    expect(await launcher).toBe(SIGTERM_EXIT);
+    expect([...running]).toEqual([]);
   });
 });
 

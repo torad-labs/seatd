@@ -102,7 +102,7 @@ function run(
       if (pipes.running.get(leader.seat)?.key === key) {
         pipes.running.delete(leader.seat);
       }
-      pipes.deps.killed.released(leader.seat, token);
+      pipes.deps.killed.released(leader.seat, { token, scope: leader.scope });
       pipes.onEnded?.(leader.seat, token);
     },
   });

@@ -25,14 +25,16 @@ export function isErrorCode(value: unknown): value is ErrorCode {
 }
 
 /**
- * Three refusal reasons a client acts on, since their codes are shared with refusals that mean something else.
+ * The refusal reasons a client acts on, since their codes are shared with refusals that mean something else.
  * `quiesced` is every verb a quiesced daemon refuses (`server/Dispatch.kt:60`), and `invalidToken` a token no
  * running daemon has issued (`server/SocketServer.kt:1518`), which a stale host token is while the next daemon
  * starts. Both pass once the next daemon serves, so a stop waits them out (15-fleet-commands.md section 7).
- * `spawnAdmissionClosed` is a launch a stopping daemon refuses, which passes the same way.
+ * `spawnAdmissionClosed` is a launch a stopping daemon refuses, which passes the same way. `seatKilled` is in the
+ * reason a pipe seat's program is refused by once the seat was killed: its launcher ends rather than start another.
  */
 export const REFUSAL_REASON = {
   quiesced: "server is quiesced — not accepting new frames",
   invalidToken: "invalid or missing token",
   spawnAdmissionClosed: "spawn admission is closed",
+  seatKilled: "the seat was killed",
 } as const;
