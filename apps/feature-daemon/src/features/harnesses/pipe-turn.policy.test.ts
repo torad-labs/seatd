@@ -24,7 +24,11 @@ test("a pipe turn must be an object with exactly one text slot", () => {
   }
 });
 
-test("a launcher only meters native results with a declared usage contract", () => {
+test("a launcher only meters native results with a declared usage contract, as Claude's shipped profile has", () => {
+  expect(builtInProfileOf("claude").pipeUsage).toBe("turn");
+  expect(builtInProfileOf("codex").pipeUsage).toBeUndefined();
+  const inherited = parseConfiguredProfiles(JSON.stringify([{ provider: "claude", wakeText: null }]));
+  expect(inherited).toMatchObject({ ok: true, value: [{ pipeUsage: "turn" }] });
   const profile = { provider: "quill", executable: "quill", pipeUsage: "turn" };
   const parsed = parseConfiguredProfiles(JSON.stringify([profile]));
   expect(parsed).toMatchObject({ ok: true, value: [{ pipeUsage: "turn" }] });

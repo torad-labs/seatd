@@ -40,8 +40,9 @@ async function unwritten(wait: Promise<WaitEnd>): Promise<void> {
 }
 
 describe("named channels, as tmux wait-for keeps them", () => {
-  test("one signal is kept for a later wait or wakes all current waits on its own channel", async () => {
+  test("signals sent early are kept as one for the next wait; a later one wakes all current waits on its own channel", async () => {
     const { channels } = world();
+    expect(channels.signal("selection-ready")).toBe(0);
     expect(channels.signal("selection-ready")).toBe(0);
     expect(await written(channels.wait("selection-ready", OPEN_WAIT))).toBe(true);
     const later = channels.wait("selection-ready", OPEN_WAIT);

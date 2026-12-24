@@ -9,9 +9,9 @@ import { scopeOf } from "./_seats-fixtures.ts";
  * A seat whose terminal holder stops answering, so its process's exit can no longer be reported as it happens, over
  * the real seat service wired as the daemon root wires it (`_seat-world.ts`), on a memory host where each process the
  * launcher starts is a life of its pid. A kill is settled without that report only on proof that this very process is
- * dead: its leader's recorded life has ended. Where the leader is
- * placed is never such proof. Which exit such an end publishes, and so whether its resources are released, is the
- * lifecycle table's (`_seat-lifecycle-kill-rows.ts`).
+ * dead: its leader's recorded life has ended. Where the leader is placed is never such proof, and a seat nobody is
+ * stopping waits for its holder even then. Which exit such an end publishes, and so whether its resources are
+ * released, is the lifecycle table's (`_seat-lifecycle-kill-rows.ts`).
  */
 
 /** A seat started on a memory host, and that host. */
@@ -68,21 +68,29 @@ describe("a kill of a seat whose holder stopped answering, settled on its leader
     }
   });
 
-  test("a program that ended with its holder ends at once, with the holder's end as its cause", async () => {
-    const held = await heldSeat();
-    const { world, lives, seat } = held;
-    world.processOf(seat).loseReports();
-    lives.end(seat.pid);
-    // systemd collected the scope its ended program emptied, so the stop finds no unit.
-    await world.scopes.stop(scopeOf(world, seat));
+  test("a program that ended with its holder is left to its exit until a kill, which ends it at once with the holder's end as its cause", async () => {
+    for (const order of ["holder first", "program first"]) {
+      const held = await heldSeat();
+      const { world, lives, seat } = held;
+      const ends = [(): void => world.processOf(seat).loseReports(), (): void => lives.end(seat.pid)];
+      if (order === "program first") {
+        ends.reverse();
+      }
+      for (const end of ends) {
+        end();
+      }
+      expect(isLeftToItsExit(held), order).toBe(true);
+      // systemd collected the scope its ended program emptied, so the stop finds no unit.
+      await world.scopes.stop(scopeOf(world, seat));
 
-    await world.seats.kill(seat.seat);
+      await world.seats.kill(seat.seat);
 
-    expect(isListed(held)).toBe(false);
-    expect(world.stampOf(seat.episode)).toMatchObject({
-      reason: "faultTruncated",
-      cause: HOLDER_ENDED_CAUSE,
-    });
+      expect(isListed(held), order).toBe(false);
+      expect(world.stampOf(seat.episode), order).toMatchObject({
+        reason: "faultTruncated",
+        cause: HOLDER_ENDED_CAUSE,
+      });
+    }
   });
 });
 

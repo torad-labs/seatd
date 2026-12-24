@@ -111,6 +111,19 @@ describe("a renamed pipe seat its caller registers again while this daemon holds
 });
 
 describe("a renamed pipe seat's name through renames and restarts", () => {
+  test("renamed again, or back to its launch name, keeps the last name across a restart, and the one between is free", async () => {
+    for (const last of [seatNamed("desk-later"), SEAT]) {
+      const first = createSeatWorld({ isCapping: true, holding: HOLDING });
+      const seat = await renamedPipe(first);
+      renamed(first, RENAMED, last);
+      const stored = first.seatNames.list().map((name) => [name.seat, name.name, name.isPipe] as const);
+      expect(stored, last).toEqual([[SEAT, last, true] as const].filter(([, name]) => name !== SEAT));
+      const again = await registerAgain(first, seat, RESTART);
+      expect(rows(again.next), last).toEqual([[SEAT, last]]);
+      expect(again.next.seats.isNameTaken(RENAMED), last).toBe(false);
+    }
+  });
+
   test("after a switch of its program, is called by its new name again once its caller registers the new pid", async () => {
     const first = createSeatWorld({ isCapping: true, holding: HOLDING });
     const seat = await renamedPipe(first);

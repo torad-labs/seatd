@@ -67,6 +67,16 @@ describe("a press on the draft the caller saw, in a drawn box with no dialog, is
     }
   });
 
+  test("each call with a matching id is one more Enter, which is why a caller looks again after notCleared", async () => {
+    const { world, reply } = await pressed({ box: DRAFT, onEnter: { kind: "ignores" } });
+    world.clock.advance(WAIT_MS * 2);
+    expect(world.received()).toEqual([ENTER]);
+    const again = await pressOn(world, idOf(DRAFT));
+    expect(again).toMatchObject({ kind: "reply", result: { outcome: "notCleared", enterPresses: 1 } });
+    expect(again).toEqual(reply);
+    expect(world.received()).toEqual([ENTER, ENTER]);
+  });
+
   test("a program that ends on the Enter, as /exit ends it, is seatEnded with the Enter counted, not an unknown seat", async () => {
     const world = draftWorld({ box: "/exit", onEnter: { kind: "exits" } });
     const before = hashNow(world);
@@ -79,7 +89,7 @@ describe("a press on the draft the caller saw, in a drawn box with no dialog, is
 });
 
 describe("refusals, each with nothing sent", () => {
-  test("look and press both name a missing screen and never type", async () => {
+  test("look and press both name a missing screen, and no press is made on what is no seat name", async () => {
     const world = draftWorld({ box: DRAFT });
     const missing = seatNamed("ghost");
     const failure = {
@@ -88,8 +98,15 @@ describe("refusals, each with nothing sent", () => {
     } as const;
     expect(await lookAt(world, missing)).toEqual(failure);
     expect(await pressOn(world, idOf(DRAFT), missing)).toEqual(failure);
+    const nameless = world.verbs.submitDraft.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: { seat: "Not A Seat", draft: idOf(DRAFT) },
+    });
+    expect(await settle(world.clock, nameless)).toMatchObject({ kind: "refused" });
     expect(world.received()).toEqual([]);
   });
+
   test("look and press refuse the same unsupported input surfaces without typing", async () => {
     for (const [options, reason] of [
       [{ box: "rm -rf build", shellSeats: [seat] }, "login shell"],

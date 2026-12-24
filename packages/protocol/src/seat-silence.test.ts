@@ -50,13 +50,10 @@ test("a silent event carries how long, the last output and the process evidence,
 
   // A seat that never printed, on a host that gave no sample of its processes.
   const unseen = { seat: "w", silentForMs: MIN_SILENT_FOR_MS, lastOutputAt: null };
-  expect(buildSilenceEventFrame({ kind: "silent", ...unseen })).toEqual({
-    type: "event",
-    event: "silent",
-    ...unseen,
-    processCount: null,
-    cpuDeltaTicks: null,
-  });
+  const unsampled = { ...unseen, processCount: null, cpuDeltaTicks: null };
+  const bare = buildSilenceEventFrame({ kind: "silent", ...unseen });
+  expect(bare).toEqual({ type: "event", event: "silent", ...unsampled });
+  expect(readEventFrame(bare)).toEqual({ ok: true, value: { kind: "silent", ...unsampled } });
 });
 
 test("a silence field of the wrong type is a malformed frame, never a dropped one", () => {

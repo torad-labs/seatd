@@ -120,6 +120,14 @@ test("the configured Escape prefix handles chords while complete paste and termi
   expect(run.actions).toEqual(["o", "O"]);
   run.input.accept(new TextEncoder().encode("\u001bd"));
   expect(run.actions).toEqual(["o", "O", "d"]);
+
+  // A chord acts on the pane it began in, whichever has the focus at its second key.
+  const split = fixture("\u001b");
+  split.input.accept(new TextEncoder().encode("\u001b"));
+  split.focus(target("right", RIGHT_COL));
+  split.input.accept(new TextEncoder().encode("H"));
+  expect(split.actions).toEqual(["H"]);
+  expect(split.owners).toEqual(["left"]);
 });
 
 test("SS3 keys and plain or Escape-prefixed UTF-8 keep their owner through every split and timeout", () => {

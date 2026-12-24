@@ -105,6 +105,21 @@ test("command pages describe the accepted syntax and limits of the operation", (
     ["wait", ["assessed activity", "not its output"]],
     ["capture", ["still works after the program has exited"]],
     [
+      "fleet",
+      [
+        "without sending it",
+        "dispatch ID ATTEMPT TEXT",
+        "watch [CURSOR] --follow",
+        "approve-budget ID ATTEMPT TOKENS",
+        "review ID ATTEMPT --repo PATH [--check PROGRAM]",
+        "changes --repo PATH [--repo PATH ...] [--diff]",
+        "recent decision history",
+        "seat inspection and recovery",
+        "manual verification",
+        "without arguments or shell code",
+      ],
+    ],
+    [
       "signal",
       [
         "signal <seat> <signal>",

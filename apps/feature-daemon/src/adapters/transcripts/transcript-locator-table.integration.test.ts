@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { SECOND_MS } from "./_transcript-moments.ts";
 import { TABLE_R_BEGUN_MS, type TableAnswer, type TableRow } from "./_transcript-table-rows.ts";
 import { locateTableRow, type TableNeighbourRun } from "./_transcript-table-world.ts";
 
@@ -66,7 +65,12 @@ describe("session pins and lifetime of a competing writer", () => {
   });
 
   test("a pin wins outside the window even if another declaration names it without resuming it", () => {
-    expect(ownership({ ...SHARED, pin: "the seat" })).toBe("its pinned rollout");
+    for (const isNeighbourPlaced of [true, false]) {
+      expect(
+        ownership({ ...SHARED, pin: "the seat", isNeighbourPlaced }),
+        `neighbour placed: ${isNeighbourPlaced}`,
+      ).toBe("its pinned rollout");
+    }
     expect(ownership({ ...REDECLARED, pin: "both seats, the neighbour launched fresh" })).toBe(
       "its pinned rollout",
     );
@@ -89,7 +93,7 @@ describe("session pins and lifetime of a competing writer", () => {
   test("only an observed exit strictly before R rules out a possible writer", () => {
     for (const row of [SHARED, { ...SHARED, isNeighbourPlaced: false }]) {
       expect(
-        ownership(row, { isRunning: false, exitedAtMs: TABLE_R_BEGUN_MS - SECOND_MS }),
+        ownership(row, { isRunning: false, exitedAtMs: TABLE_R_BEGUN_MS - 1 }),
         JSON.stringify(row),
       ).toBe("rollout R");
       expect(ownership(row, { isRunning: false, exitedAtMs: TABLE_R_BEGUN_MS }), JSON.stringify(row)).toBe(

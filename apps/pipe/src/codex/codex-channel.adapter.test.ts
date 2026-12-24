@@ -95,9 +95,10 @@ test("a slow write and flush keep concurrent notifications in separate ordered f
 });
 
 test("a broken reader or writer ends both RPCs and incoming reads, and names the broken pipe", async () => {
-  for (const [edge, method, error] of [
-    ["stdout", "turn/start", "stdout read failed"],
-    ["stdin", "initialize", "broken transport"],
+  const error = "broken transport";
+  for (const [edge, method, words] of [
+    ["stdout", "turn/start", `stdout read failed: ${error}`],
+    ["stdin", "initialize", `stdin write failed: ${error}`],
   ] as const) {
     const fixture = openChannel({
       stdin: {
@@ -117,8 +118,8 @@ test("a broken reader or writer ends both RPCs and incoming reads, and names the
     }
     expect(await pending, edge).toEqual({ kind: "ended" });
     expect((await incoming).done, edge).toBe(true);
-    expect(fixture.errors, edge).toContainEqual(expect.stringContaining(error));
-    expect(fixture.connection.lastWords(), edge).toContain(error);
+    expect(fixture.errors, edge).toContainEqual(expect.stringContaining(words));
+    expect(fixture.connection.lastWords(), edge).toContain(words);
     expect(await fixture.connection.request(method, {}), edge).toEqual({ kind: "ended" });
   }
 });

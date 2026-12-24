@@ -82,7 +82,7 @@ test("attention puts actual questions first and ranks decisions before progress 
   expect(text).toContain("boot:9");
 });
 
-test("waiting without a question prompts no action, even as the observation goes stale", () => {
+test("waiting without a question needs no attention; an old observation is a hint to inspect, not evidence the seat stopped", () => {
   const reply = snapshot([{ ...TASK, budgetTokens: 100 }]);
   expect(render(reply, true)).toContain("No items need attention");
   const list = render(reply);
@@ -192,6 +192,7 @@ test("budget exhaustion and lost ownership each add only their own recovery acti
   const text = render(snapshot([task]), true);
   expect(text).toContain("budget exhausted");
   expect(text).toContain("seatd fleet approve-budget build 2 TOKENS");
+  expect(text).not.toContain("retry");
   const lost = render(snapshot([{ ...task, seatId: "previous" }]), true);
   expect(lost).toContain("owner lost");
   expect(lost).toContain("approve-budget build 2 TOKENS\n  seatd fleet retry build 2 SEAT");
