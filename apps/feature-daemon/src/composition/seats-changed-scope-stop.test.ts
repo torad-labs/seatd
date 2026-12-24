@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import type { SpawnedSeat } from "#features/seats/seat.service.ts";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -129,21 +130,40 @@ test("a kill of a moved program ends what it started but another seat's program,
   expect(world.seats.isAlive(OTHER_SEAT)).toBe(true);
 });
 
-test("a stuck terminal seat's program is killed where it runs, which frees the seat", async () => {
+/** A terminal seat neither its scope's stop nor its terminal's kill ended, so it is stuck with its program running. */
+async function stuckTerminal(): Promise<{
+  readonly world: SeatWorld;
+  readonly lives: ProcessSignalsMemory;
+  readonly seat: SpawnedSeat;
+}> {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives });
   const seat = await world.spawned(spawnRequest("eli-1"));
   const watched = world.watch(seat.seat);
-  // Neither its scope's stop nor its terminal's kill lands, so it is stuck with its program running.
   world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
   world.processOf(seat).stopExact = (): Promise<boolean> => Promise.resolve(false);
   await world.seats.kill(seat.seat);
   await runStopRetries(world, STOP_ATTEMPT_LIMIT);
   await until(() => exitsHeard(watched).length === 1);
-  await move(world, scopeOf(world, seat), "nothing");
-  expect(lives.lifeOf(seat.pid).kind).toBe("known");
+  return { world, lives, seat };
+}
 
-  await healOnce(world);
-  expect(lives.lifeOf(seat.pid).kind).toBe("absent");
-  expect(world.seats.liveCount()).toBe(0);
+describe("the later tries of a stuck terminal seat", () => {
+  test("kill its program where it moved to, which frees the seat", async () => {
+    const { world, lives, seat } = await stuckTerminal();
+    await move(world, scopeOf(world, seat), "nothing");
+    expect(lives.lifeOf(seat.pid).kind).toBe("known");
+    await healOnce(world);
+    expect(lives.lifeOf(seat.pid).kind).toBe("absent");
+    expect(world.seats.liveCount()).toBe(0);
+  });
+
+  test("leave alone another process that has its program's pid by then", async () => {
+    const { world, lives, seat } = await stuckTerminal();
+    lives.end(seat.pid);
+    const stranger = lives.run(seat.pid);
+    await healOnce(world);
+    expect(lives.presenceOf(stranger)).toBe("alive");
+    expect(world.seats.liveCount()).toBe(0);
+  });
 });

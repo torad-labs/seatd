@@ -10,6 +10,7 @@ import {
   type PipeLeader,
   signalLeader,
   stopLeader,
+  watchAgain,
   watchOf,
 } from "./seat-pipe-leader.service.ts";
 import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
@@ -185,15 +186,14 @@ function pauseForReplace(
   latch: ExitLatch,
   onExpired: (() => void) | undefined,
 ): void {
-  const oldLeader = slot.watch.leader;
   slot.stopWatching();
   clearReplaceTimer(deps.clock, slot);
-  const paused = watchOf(deps, oldLeader);
+  const paused = watchAgain(slot.watch);
   slot.watch = paused;
   slot.replaceTimer = deps.clock.setTimer(PIPE_REPLACE_GRACE_MS, () => {
     slot.replaceTimer = undefined;
     if (!latch.isDone() && slot.watch === paused) {
-      watchSlot(deps, slot, latch, watchOf(deps, oldLeader));
+      watchSlot(deps, slot, latch, watchAgain(paused));
       onExpired?.();
     }
   });
@@ -205,7 +205,7 @@ function cancelReplace(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch):
   }
   clearReplaceTimer(deps.clock, slot);
   if (!latch.isDone()) {
-    watchSlot(deps, slot, latch, watchOf(deps, slot.watch.leader));
+    watchSlot(deps, slot, latch, watchAgain(slot.watch));
   }
 }
 

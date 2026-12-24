@@ -15,6 +15,8 @@ interface PipeLeader {
   readonly seat: SeatName;
   readonly pid: number;
   readonly scope: ScopeName | undefined;
+  /** The start an earlier daemon stored for it, which names it where the host names no process of another user. */
+  readonly leaderStart?: string | undefined;
 }
 
 interface LeaderObservationDeps {
@@ -51,11 +53,14 @@ const NAMES_LEADER: Readonly<Record<Membership, boolean | "byStart">> = {
   outside: "byStart",
 };
 
-function identityOf(pids: PidControl | undefined, pid: number): Promise<PidIdentity | undefined> | undefined {
+function identityOf(
+  pids: PidControl | undefined,
+  { pid, leaderStart }: PipeLeader,
+): Promise<PidIdentity | undefined> | undefined {
   if (pids === undefined) {
     return undefined;
   }
-  return pids.startOf(pid).then((start) => {
+  return pids.startOf(pid).then((start = leaderStart) => {
     if (start === undefined) {
       return;
     }
@@ -147,9 +152,15 @@ async function stopLeader(
   return await deps.pids.stopTree(identity, spared);
 }
 
+/** A watch of the process the leader's pid names now. */
 function watchOf(deps: Pick<LeaderObservationDeps, "pids">, leader: PipeLeader): LeaderWatch {
-  return { leader, identity: identityOf(deps.pids, leader.pid), isFound: false, isUnknownLogged: false };
+  return { leader, identity: identityOf(deps.pids, leader), isFound: false, isUnknownLogged: false };
+}
+
+/** A new watch of the very process `watch` is of, whose pid may be another process's by now. */
+function watchAgain(watch: LeaderWatch): LeaderWatch {
+  return { ...watch, isFound: false, isUnknownLogged: false };
 }
 
 export type { LeaderObservationDeps, LeaderWatch, NamedLeader, PipeLeader };
-export { isLeaderRunning, isLeaderThere, signalLeader, stopLeader, watchOf };
+export { isLeaderRunning, isLeaderThere, signalLeader, stopLeader, watchAgain, watchOf };

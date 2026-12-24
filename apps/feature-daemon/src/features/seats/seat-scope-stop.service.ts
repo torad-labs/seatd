@@ -66,9 +66,13 @@ async function endLeaderLeft(
   return after;
 }
 
-/** One try to end what a stuck seat left: its scope, and its leader where that stop leaves it. `failed` until both have. */
+/**
+ * One try to end what a stuck seat left: its scope, and its leader where that stop leaves it. `failed` until both have.
+ * The scope's stop names no leader: the seat let its process go, so nothing told it of the leader's end, and the pid may
+ * be another process's by now. The leader is ended by its own life.
+ */
 async function endedStuck(generation: SeatGeneration, scope: ScopeName): Promise<ScopeStopOutcome> {
-  const outcome = await invokeScopeStop(generation, scope, runningLeaderOf(generation));
+  const outcome = await invokeScopeStop(generation, scope, undefined);
   if (leaderLeftBy(generation, { scope, outcome }) === undefined) {
     return outcome;
   }

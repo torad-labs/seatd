@@ -189,6 +189,7 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
         ok(
           run(pipes, {
             ...leader,
+            leaderStart: pipes.deps.storedStartOf(adoption),
             seat: spec.owner.seat,
             reportConnection: adoption.connectionLost,
             replacement: adoption.replacement,

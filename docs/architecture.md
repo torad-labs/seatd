@@ -586,9 +586,9 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
   and its slot, and tries again every 30 seconds, until the program ends.
 - **After a daemon restart** the launcher registers its program again. An episode stores the start of its process beside
   the pid (`episodes.leader_start`), so the next daemon takes a program it finds outside the scope when it is that very
-  process, and refuses any other. It also refuses one its launcher switched to while no daemon ran, whose pid no episode
-  has. A program that left nothing in its seat's scope holds no slot until it is registered, so at a full fleet another
-  spawn may take the slot first.
+  process, and refuses any other. It also refuses one its launcher switched to while it had no connection to a daemon,
+  since no episode has that pid. A program that left nothing in its seat's scope holds no slot until it is registered,
+  so at a full fleet another spawn may take the slot first.
 
 ## Disposable resource generations
 
