@@ -11,6 +11,7 @@ import {
   liveScoped,
   type Row,
   SCOPE,
+  SEAT,
   STOPPED,
 } from "./_seat-lifecycle-states.ts";
 import type { SeatEffect, SeatLifecycleEvent } from "./seat.types.ts";
@@ -82,13 +83,13 @@ export const replacedRows: readonly Row[] = [
     effects: [STARTED_OVER],
   },
   {
-    name: "killing, scopeStopFailed after its program was replaced: the retry is asked of the next program",
-    from: killing({ scope: SCOPE, attempts: 2, isConfirmed: false, isOutdated: true }),
+    name: "killing, scopeStopFailed at the limit after its program was replaced: the next program has every attempt of its own",
+    from: killing({ scope: SCOPE, attempts: 5, isConfirmed: false, isOutdated: true }),
     event: FAILED,
-    to: killing({ scope: SCOPE, attempts: 3, isConfirmed: false }),
+    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: false }),
     effects: [
       { kind: "killProcess" },
-      { kind: "scheduleScopeStop", scope: SCOPE, attempt: 3, delayMs: 2000 },
+      { kind: "scheduleScopeStop", scope: SCOPE, attempt: 1, delayMs: 2000 },
     ],
   },
   {
@@ -112,11 +113,17 @@ export const replacedRows: readonly Row[] = [
     effects: [MOVED, { kind: "killProcess" }],
   },
   {
-    name: "exitedAwaitingScope, leaderReplaced: the end stands, and the next program is killed",
+    name: "exitedAwaitingScope, leaderReplaced: the end stands, and the stop yet to answer will say nothing of the next program",
     from: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 2 }),
     event: REPLACED,
-    to: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 2, isOutdated: true }),
-    effects: [{ kind: "killProcess" }],
+    to: awaiting({
+      exit: HUNG_UP_EXIT,
+      deferredStamp: undefined,
+      attempts: 2,
+      isOutdated: true,
+      pid: NEXT_PID,
+    }),
+    effects: [],
   },
   {
     name: "exitedAwaitingScope after a kill, scopeStopped after its program was replaced: the kill landed, so stamp killed now, and the stop starts over",
@@ -126,9 +133,10 @@ export const replacedRows: readonly Row[] = [
       attempts: 2,
       isKillUnconfirmed: true,
       isOutdated: true,
+      pid: NEXT_PID,
     }),
     event: STOPPED,
-    to: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 1 }),
+    to: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 1, pid: NEXT_PID }),
     effects: [KILLED_STAMP, STARTED_OVER],
   },
   {
@@ -150,10 +158,27 @@ export const replacedRows: readonly Row[] = [
     effects: [STARTED_OVER],
   },
   {
-    name: "exitedAwaitingScope, scopeStopFailed after its program was replaced: the retry finds what the next one started too",
-    from: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 2, isOutdated: true }),
+    name: "exitedAwaitingScope, scopeStopFailed at the limit after its program was replaced: the next program has every attempt of its own",
+    from: awaiting({
+      exit: HUNG_UP_EXIT,
+      deferredStamp: undefined,
+      attempts: 5,
+      isOutdated: true,
+      pid: NEXT_PID,
+    }),
     event: FAILED,
-    to: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 3 }),
-    effects: [{ kind: "scheduleScopeStop", scope: SCOPE, attempt: 3, delayMs: 2000 }],
+    to: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 1, pid: NEXT_PID }),
+    effects: [{ kind: "scheduleScopeStop", scope: SCOPE, attempt: 1, delayMs: 2000 }],
+  },
+  {
+    name: "exitedAwaitingScope, scopeStopFailed at the limit for the next program: stuck with that one",
+    from: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 5, pid: NEXT_PID }),
+    event: FAILED,
+    to: { kind: "stuck", seat: SEAT, pid: NEXT_PID, scope: SCOPE, exit: HUNG_UP_EXIT },
+    effects: [
+      { kind: "stampEpisode", reason: "faultTruncated", cause: undefined },
+      { kind: "publishExit", exit: HUNG_UP_EXIT },
+      { kind: "closeScreen" },
+    ],
   },
 ];

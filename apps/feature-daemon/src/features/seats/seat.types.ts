@@ -109,10 +109,12 @@ export type SeatState =
    * The process is gone and its scope is being stopped. `deferredStamp` is the stamp that waits for the scope to be
    * proven empty, or undefined when the episode was already stamped. `isKillUnconfirmed` marks a kill whose delivery no
    * stop has yet confirmed: a stop that ended the scope proves it landed, and the deferred stamp gives way to `killed`.
+   * `pid` is the program a pipe seat's caller has started since, which the stop ends too; undefined for none.
    */
   | (ScopeStopProgress & {
       readonly kind: "exitedAwaitingScope";
       readonly seat: SeatName;
+      readonly pid: number | undefined;
       readonly scope: ScopeName;
       readonly exit: SeatExit;
       readonly deferredStamp: DeferredStamp | undefined;

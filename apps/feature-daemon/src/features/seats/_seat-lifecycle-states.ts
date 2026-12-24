@@ -92,6 +92,8 @@ export function awaiting(options: {
   isKillUnconfirmed?: boolean;
   /** The seat's program was replaced since the stop yet to answer was asked. */
   isOutdated?: boolean;
+  /** The program the seat's caller started since its own ended. */
+  pid?: number;
 }): SeatState {
   const { deferredStamp: requested } = options;
   let deferredStamp: DeferredStamp | undefined;
@@ -103,6 +105,7 @@ export function awaiting(options: {
   return {
     kind: "exitedAwaitingScope",
     seat: SEAT,
+    pid: options.pid,
     scope: SCOPE,
     exit: options.exit,
     deferredStamp,

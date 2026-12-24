@@ -17,7 +17,7 @@ import {
   spawnRequest,
   until,
 } from "./_seat-world.ts";
-import { KILL_EXIT } from "./_seats-fixtures.ts";
+import { KILL_EXIT, NATURAL_EXIT, runStopRetries } from "./_seats-fixtures.ts";
 
 /*
  * Killing a seat, over the real seat service wired as the daemon root wires it (`_seat-world.ts`): the
@@ -94,6 +94,22 @@ describe("kill", () => {
     expect(exitsHeard(watched)).toEqual([{ code: undefined, signal: "SIGHUP" }]);
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
     expect(world.seats.list()).toEqual([]);
+  });
+});
+
+describe("kill of a scoped seat whose program has ended and whose scope is still being stopped", () => {
+  test("leaves no row behind once the scope is stopped, even of a seat kept on exit, and its end stands", async () => {
+    for (const shouldRemainOnExit of [false, true]) {
+      const world = createSeatWorld({ isCapping: true });
+      const seat = await world.spawned(spawnRequest("eli-1", { shouldRemainOnExit }));
+      world.scopes.failNextStops(1);
+      world.processOf(seat).exit(NATURAL_EXIT);
+      await until(() => !world.seats.isAlive(seat.seat));
+      expect(await world.seats.kill(seat.seat)).toEqual({ ok: true, value: undefined });
+      await runStopRetries(world, 2);
+      expect(world.seats.list(), String(shouldRemainOnExit)).toEqual([]);
+      expect(world.stampOf(seat.episode)?.reason).toBe("natural");
+    }
   });
 });
 

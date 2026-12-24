@@ -11,7 +11,7 @@ import {
   UNOBSERVED_EXIT,
 } from "./seat.types.ts";
 import { classifySeatExit } from "./seat-exit.policy.ts";
-import type { ScopeStopLimits } from "./seat-scope-stop.types.ts";
+import type { ScopeStopProgress } from "./seat-scope-stop.types.ts";
 
 /** What a stop that did not fail says of a seat's scope. */
 type ScopeStopAnswer = Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>["outcome"];
@@ -34,8 +34,19 @@ function toStuck(
   };
 }
 
-function hasAttemptsLeft(attempts: number, limits: ScopeStopLimits): boolean {
-  return attempts < limits.attemptLimit;
+/**
+ * The next try of a stop of the seat's scope that failed; undefined once every try has. Where the seat's program was
+ * replaced since the failed one was asked, the next is the first for the program it has now.
+ */
+function nextAttempt(stop: ScopeStopProgress): number | undefined {
+  let failed = stop.scopeStopAttempts;
+  if (stop.isScopeStopOutdated) {
+    failed = 0;
+  }
+  if (failed >= stop.scopeStops.attemptLimit) {
+    return undefined;
+  }
+  return failed + 1;
 }
 
 /** Whether an exit is the SIGKILL a kill sends, by its name or by the number a bare signal is spelled with. */
@@ -104,6 +115,7 @@ function exitFromKilling(
     state: {
       kind: "exitedAwaitingScope",
       seat: state.seat,
+      pid: undefined,
       scope: state.scope,
       exit,
       deferredStamp: end,
@@ -239,12 +251,11 @@ export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent
   if (event.kind !== "scopeStopFailed") {
     return rejected(state, event);
   }
-  if (!hasAttemptsLeft(state.scopeStopAttempts, state.scopeStops)) {
+  const attempt = nextAttempt(state);
+  if (attempt === undefined) {
     return toStuck(state, { pid: state.pid, scope: state.scope, exit: UNOBSERVED_EXIT });
   }
-  const attempt = state.scopeStopAttempts + 1;
   return {
-    // The retry is asked of the program the seat has by then.
     state: { ...state, scopeStopAttempts: attempt, isScopeStopOutdated: false },
     // The leader is signaled as damage control while the stop is retried (`pty/Lifecycle.kt:1207-1217`).
     effects: [
@@ -262,10 +273,10 @@ export function fromExitedAwaitingScope(
     case "scopeStopped":
       return stopAnsweredForEnded(state, event);
     case "scopeStopFailed": {
-      if (!hasAttemptsLeft(state.scopeStopAttempts, state.scopeStops)) {
-        return toStuck(state, { pid: undefined, scope: state.scope, exit: state.exit });
+      const attempt = nextAttempt(state);
+      if (attempt === undefined) {
+        return toStuck(state, { pid: state.pid, scope: state.scope, exit: state.exit });
       }
-      const attempt = state.scopeStopAttempts + 1;
       return {
         state: { ...state, scopeStopAttempts: attempt, isScopeStopOutdated: false },
         effects: [
@@ -274,9 +285,11 @@ export function fromExitedAwaitingScope(
       };
     }
     case "leaderReplaced":
-      // The end stands. The program started since is killed wherever it is, as it may still be entering the scope, and
-      // the stop starts over once it has answered, for what that program started there.
-      return { state: { ...state, isScopeStopOutdated: true }, effects: [{ kind: "killProcess" }] };
+      // The end stands. The stop starts over once it has answered, for the program started since.
+      return { state: { ...state, pid: event.pid, isScopeStopOutdated: true }, effects: [] };
+    case "killRequested":
+      // The end stands, and the stop under way is what a kill asks for.
+      return { state, effects: [] };
     default:
       return rejected(state, event);
   }

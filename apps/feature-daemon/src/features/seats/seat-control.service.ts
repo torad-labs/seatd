@@ -218,7 +218,13 @@ export async function killSeat(
   if (episodeLabel !== undefined && record.episodeLabel !== episodeLabel) {
     return seatGone(seat);
   }
-  if (record.state.kind === "killing" || record.state.kind === "exitedAwaitingScope") {
+  if (record.state.kind === "killing") {
+    return ok();
+  }
+  // Its program has ended and its scope is being stopped already. The kill is noted, so that the seat leaves no row
+  // behind, and whatever its caller starts under it since is ended.
+  if (record.state.kind === "exitedAwaitingScope") {
+    dispatch({ core, seat, runtime }, { kind: "killRequested" });
     return ok();
   }
   // A seat that remained on exit is still there to kill, as tmux's kill-session ends a dead pane: it is reaped,

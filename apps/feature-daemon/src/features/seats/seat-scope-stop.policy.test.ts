@@ -5,7 +5,7 @@ import { type SeatState, UNOBSERVED_EXIT } from "./seat.types.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 import type { ScopeStopLimits } from "./seat-scope-stop.types.ts";
 
-/** Which leader a scope's stop names: the seat's pid until its process has exited, a stuck seat's included. */
+/** Which leader a scope's stop names: the seat's pid until its process has exited, and then the one started since. */
 
 const PID = 4242;
 const LIMITS: ScopeStopLimits = { attemptLimit: 3, retryDelayMs: 100 };
@@ -19,7 +19,7 @@ function named(): { readonly seat: SeatName; readonly scope: ScopeName } {
   return { seat: seat.value, scope: scope.value };
 }
 
-test("a stop names the leader through a kill and once stuck, but never after its process exited", () => {
+test("a stop names the leader through a kill and once stuck, and after its process exited only one started since", () => {
   const { seat, scope } = named();
   const live: SeatState = { kind: "live", seat, pid: PID, scope, spawnedAt: 0, scopeStops: LIMITS };
   const killing: SeatState = {
@@ -36,6 +36,7 @@ test("a stop names the leader through a kill and once stuck, but never after its
   const exited: SeatState = {
     kind: "exitedAwaitingScope",
     seat,
+    pid: undefined,
     scope,
     exit: UNOBSERVED_EXIT,
     deferredStamp: undefined,
@@ -46,6 +47,7 @@ test("a stop names the leader through a kill and once stuck, but never after its
   };
   const stuck = { kind: "stuck", seat, scope, exit: UNOBSERVED_EXIT } as const;
   const stuckAfterExit = { ...stuck, pid: undefined };
-  const states = [undefined, live, killing, { ...stuck, pid: PID }, exited, stuckAfterExit];
-  expect(states.map(liveLeaderOf)).toEqual([undefined, PID, PID, PID, undefined, undefined]);
+  const running: readonly SeatState[] = [live, killing, { ...exited, pid: PID }, { ...stuck, pid: PID }];
+  expect(running.map(liveLeaderOf)).toEqual([PID, PID, PID, PID]);
+  expect([undefined, exited, stuckAfterExit].map(liveLeaderOf)).toEqual([undefined, undefined, undefined]);
 });

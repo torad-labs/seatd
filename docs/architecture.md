@@ -95,9 +95,10 @@ flowchart LR
   cannot publish its ownership, queued messages fail and the launcher exits nonzero even when
   the child exits cleanly. No holder or screen parser is involved.
   Between the two programs the seat keeps its name and its slot, for up to 30 seconds after the
-  launcher said it is switching. A kill in that time ends the next program too. No kill reaches the
-  launcher, which runs outside the seat and starts that program anyway. While the daemon holds the
-  killed seat, the program the launcher reports becomes the one the kill has to end
+  launcher said it is switching. A kill in that time ends the next program too, and so does one that
+  lands while the daemon stops the scope of a program it found ended. No kill reaches the launcher,
+  which runs outside the seat and starts that program anyway. While the daemon holds the killed seat,
+  the program the launcher reports becomes the one the kill has to end
   (`seat-lifecycle-scope.machine.ts`). Once the seat is gone, a program reported or registered under
   its launch's token is refused and ended (`seat-pipe-killed.service.ts`), and a launcher whose
   registration is refused for that reason ends itself and what it runs. A daemon that starts in between
