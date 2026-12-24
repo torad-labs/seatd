@@ -1,3 +1,4 @@
+import { signalOwnGroup } from "@seatd/host/_own-group";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
@@ -68,18 +69,6 @@ async function removeAbandonedFolders(): Promise<void> {
   }
 }
 
-/** Ends one of this process's own service groups, which may already have ended. */
-function endGroup(pid: number): void {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-      return;
-    }
-    throw error;
-  }
-}
-
 /**
  * Meant to end the services of worlds the test process never stopped, and remove their folders, when it exits. It
  * never runs: Bun runs no `exit` handler in a test process, a `--parallel` worker's or a serial run's, whether the
@@ -92,7 +81,7 @@ function removeAtExit(): void {
     // Only services still running: a stopped one's PID may since lead another process's group.
     for (const service of services()) {
       if (service.exitCode === null) {
-        endGroup(service.pid);
+        signalOwnGroup(process, service.pid, "SIGKILL");
       }
     }
     Bun.spawnSync(["/bin/rm", "-rf", "--", folder]);

@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { errorCode } from "./acp-error.policy.ts";
@@ -27,20 +28,6 @@ function isHeld(pid: number): boolean {
   }
 }
 
-/** The state `ps` gives for a pid: empty when no process has it, `Z…` for one exited and not yet reaped. */
-function stateOf(pid: number): string {
-  const listed = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], {
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  return listed.stdout.toString().trim();
-}
-
-function isRunning(pid: number): boolean {
-  const state = stateOf(pid);
-  return state.length > 0 && !state.startsWith("Z");
-}
-
 test("the session's end just after the hook's shell exited and was reaped kills the child it left in its group", async () => {
   const folder = `/tmp/seatd-acp-hook-drain-${crypto.randomUUID()}`;
   const endFolder = ownFolder(folder);
@@ -62,8 +49,8 @@ test("the session's end just after the hook's shell exited and was reaped kills 
     await waitUntil(() => !isHeld(shell), `the hook's shell ${shell} reaped`);
     ending.abort();
     await running;
-    await waitUntil(() => !isRunning(left), `the child ${left} the hook left in its group ended`);
-    expect(isRunning(left)).toBe(false);
+    await waitUntil(() => !isProcessRunning(left), `the child ${left} the hook left in its group ended`);
+    expect(isProcessRunning(left)).toBe(false);
   } finally {
     endFolder();
   }

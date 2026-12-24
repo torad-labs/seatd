@@ -1,9 +1,8 @@
+import { hasNoneRunning, signalOwnGroup } from "@seatd/host/_own-group";
 import type { ProcessGroup } from "@seatd/host/process-signals.port";
 import type { ProcessStart } from "@seatd/host/process-start";
 import { hostSignals } from "../composition/platform.ts";
 import { type End, endEach, type Killer, own, ownChild } from "./_acp-owned-processes.ts";
-import { hasNoneRunning } from "./_acp-unreaped-processes.ts";
-import { errorCode } from "./acp-error.policy.ts";
 
 /*
  * How a test ends a process group it started: by KILL, since what a scene leaves in a group (a loop that says each stop
@@ -30,30 +29,6 @@ function hasEnded(leader: Pick<Leader, "exitCode" | "signalCode">): boolean {
   return leader.exitCode !== null || leader.signalCode !== null;
 }
 
-/**
- * Whether a signal a group would not take leaves nothing of the group to end. No such group (`ESRCH`) is a job that
- * already ended whole. A group the system will not let be signalled (`EPERM`) is one only when the process table
- * shows no process of it that still runs: macOS refuses a signal to a group whose processes have all exited and are
- * not yet reaped, as a leader killed a moment ago is before the runtime has seen it end, where Linux takes the
- * signal. Any other failure, and that refusal with a process of the group still running, is a group not ended: it is
- * thrown as it came, since a process a test could not end is a leak.
- */
-function isNothingLeftToEnd(error: unknown, pgid: number): boolean {
-  const code = errorCode(error);
-  return code === "ESRCH" || (code === "EPERM" && hasNoneRunning(pgid));
-}
-
-/** Signals the group a running leader of the test's own leads. */
-function endLedGroup(host: Killer, leader: Leader): void {
-  try {
-    host.kill(-leader.pid, "SIGKILL");
-  } catch (error: unknown) {
-    if (!isNothingLeftToEnd(error, leader.pid)) {
-      throw error;
-    }
-  }
-}
-
 /** What is known of a group's leader: the life it was read as, or the child the test started. */
 function groupOf(leader: Leader): ProcessGroup {
   if (leader.start === undefined) {
@@ -76,7 +51,7 @@ function endLeftGroup(leader: Leader): void {
 /** Ends the whole group `leader` leads, whoever of it still runs, with nothing signalled once none does. */
 function endGroup(host: Killer, leader: Leader): void {
   if (leader.start === undefined && !hasEnded(leader)) {
-    endLedGroup(host, leader);
+    signalOwnGroup(host, leader.pid, "SIGKILL");
     return;
   }
   endLeftGroup(leader);
