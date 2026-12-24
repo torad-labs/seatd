@@ -14,8 +14,8 @@ const EXIT = 3;
 const TIMEOUT_MS = 60_000;
 const PROGRAM = `echo ready; read x; echo relayed; exit ${EXIT}`;
 
-/** Ended journals of other sources, oldest first. */
-function endedJournals(root: string): string[] {
+/** Ended journals of other sources, oldest first, each as its launcher left it: leased once, and let go. */
+function endedJournals(root: string, pathLease: PathLease): string[] {
   return Array.from({ length: JOURNALS }, () => {
     const source = crypto.randomUUID();
     const directory = `${root}/${source}`;
@@ -23,6 +23,11 @@ function endedJournals(root: string): string[] {
     opened.journal.append({ kind: "output", descriptor: "stdout", text: TEXT }, { child: 1 });
     opened.journal.seal(0);
     opened.close();
+    const lease = pathLease.begin(`${directory}/capture`);
+    if (!lease.ok) {
+      throw new Error(lease.error.detail);
+    }
+    lease.value.release();
     return directory;
   });
 }
@@ -31,7 +36,11 @@ test(
   "a program's output and exit are relayed while old journals are being removed",
   async () => {
     await inFolder(async (root) => {
-      const old = endedJournals(root);
+      const pathLease = ofThisPlatform({
+        darwin: createFlockPathLease,
+        linux: (): PathLease => createAbstractPathLease({ prefix: "sweep-test-" }),
+      })();
+      const old = endedJournals(root, pathLease);
       const newest = old.at(-1) ?? "";
       const sweeps: (() => void)[] = [];
       const timer: PipeTimer = {
@@ -46,10 +55,6 @@ test(
         },
       };
       const source = crypto.randomUUID();
-      const pathLease = ofThisPlatform({
-        darwin: createFlockPathLease,
-        linux: (): PathLease => createAbstractPathLease({ prefix: "sweep-test-" }),
-      })();
       const session = openPipeStreamV2({
         directory: `${root}/${source}`,
         folder: "sources",
