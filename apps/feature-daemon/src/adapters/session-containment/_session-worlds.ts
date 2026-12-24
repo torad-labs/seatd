@@ -5,12 +5,11 @@ import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapt
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
-import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
 import { parseProcessStart } from "@seatd/host/process-start";
 import { SCOPE_VARIABLES } from "@seatd/host/scope-variables";
 import { createSessionMembership, sweep } from "@seatd/host/session-membership";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { PidControl, PidIdentity, PidPresence } from "#features/seats/seat-pipe.port.ts";
+import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { Program, ScopeWorld, StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { ScopeLaunch, SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
@@ -75,32 +74,14 @@ function errorCodeOf(error: unknown): string | undefined {
   return undefined;
 }
 
-/** One life of a pid as the host's signals name it, or its pid alone where the start is not one the host gives. */
-function lifeNamed(target: PidIdentity | PidOnly): ExactProcess | PidOnly {
-  const start = parseProcessStart(target.start ?? "");
-  if (start === undefined) {
-    return { pid: target.pid };
-  }
-  return { pid: target.pid, start };
-}
-
-/** Signals by pid, bound to the start read when the seat began, over the host's own process signals. */
-function pidsOver(facts: ProcessFacts): PidControl {
+/** Signals by pid, bound to the start the stop found it with, over the host's own process signals. */
+function pidsOver(facts: ProcessFacts): Pick<PidControl, "signal"> {
   const signals = createProcessSignals({ facts });
   return {
-    startOf: (pid: number): Promise<string | undefined> => {
-      const life = signals.lifeOf(pid);
-      if (life.kind !== "known") {
-        return Promise.resolve(undefined);
-      }
-      return Promise.resolve(life.value.start);
-    },
-    presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> =>
-      Promise.resolve(signals.presenceOf(lifeNamed(target))),
     signal: (target: PidIdentity, signal: SeatSignal): Promise<void> => {
-      const life = lifeNamed(target);
-      if (life.start !== undefined) {
-        signals.signal(life, signal);
+      const start = parseProcessStart(target.start);
+      if (start !== undefined) {
+        signals.signal({ pid: target.pid, start }, signal);
       }
       return Promise.resolve();
     },

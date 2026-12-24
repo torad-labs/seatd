@@ -1,3 +1,4 @@
+import { changedScopeFields } from "@seatd/protocol/changed-scope";
 import { withExtensionFields } from "@seatd/protocol/extension-fields";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
@@ -76,10 +77,10 @@ async function runSeatInfo(context: Context, args: SeatArguments): Promise<VerbR
     result = { ...result, inbox };
   }
   if (seatFacts.hostSession !== undefined) {
-    // The Claude Desktop session that started a pipe seat (32-pipe-seats.md), the last field added.
+    // The Claude Desktop session that started a pipe seat (32-pipe-seats.md).
     result = { ...result, hostSession: seatFacts.hostSession };
   }
-  result = { ...result, ...writeSeatClassificationFields(seatFacts) };
+  result = { ...result, ...writeSeatClassificationFields(seatFacts), ...changedScopeFields(seatFacts) };
   return { kind: "reply", result };
 }
 

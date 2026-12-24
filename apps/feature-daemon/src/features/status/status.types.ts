@@ -175,6 +175,8 @@ export interface StatusResult {
   readonly launch?: StatusLaunchSnapshot | undefined;
   /** The pressure on the seat's run; undefined for a seat with no generation of its own. */
   readonly pressure?: StatusPressureSnapshot | undefined;
+  /** Whether the seat's program runs in another scope than the seat's own. */
+  readonly hasChangedScope: boolean;
   /** Optional classification (`"interactive"` default or `"worker"`). */
   readonly kind?: SeatKind | undefined;
   /** Whether the seat is marked ephemeral (`false` default). */

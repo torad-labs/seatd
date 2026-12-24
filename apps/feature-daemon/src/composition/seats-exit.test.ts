@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -139,10 +140,11 @@ describe("a seat's end, then a respawn", () => {
     expect(outputHeard(replayed)).toBe("new work");
     expect(frameOf(world, second.seat)?.split("\n")[0]).toBe("new work");
 
-    const capped = createSeatWorld({ isCapping: true });
+    const lives = createProcessSignalsMemory();
+    const capped = createSeatWorld({ isCapping: true, lives });
     const vanished = await capped.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
     const watched = capped.watch(vanished.seat);
-    capped.scopes.loseLeader(scopeOf(capped, vanished));
+    lives.end(vanished.pid);
     const again = await capped.spawned(spawnRequest("eli-1"));
     expect(capped.stampOf(vanished.episode)?.reason).toBe("faultTruncated");
     expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);

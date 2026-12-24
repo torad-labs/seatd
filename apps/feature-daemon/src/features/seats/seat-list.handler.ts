@@ -1,3 +1,4 @@
+import { changedScopeFields } from "@seatd/protocol/changed-scope";
 import { buildOkFrame } from "@seatd/protocol/frame-builders";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
@@ -93,11 +94,12 @@ interface ListedActivityOfRow {
 }
 
 /**
- * What `list` reads: the seats the service holds, the activity `status` reports for each of them, and where
- * each one's turn-inbox socket is. A daemon with no inbox sockets gives no `inboxOf`, and no row has the field.
+ * What `list` reads: the seats the service holds and whether each one's program changed scope, the activity `status`
+ * reports for each of them, and where each one's turn-inbox socket is. A daemon with no inbox sockets gives no
+ * `inboxOf`, and no row has the field.
  */
 export interface SeatListPorts {
-  readonly seats: Pick<SeatService, "list">;
+  readonly seats: Pick<SeatService, "list" | "hasChangedScope">;
   readonly status: {
     listedActivitiesOf(seats: readonly SeatName[]): Promise<readonly ListedActivityOfRow[]>;
   };
@@ -125,12 +127,15 @@ export async function runList(context: VerbContext<SeatListPorts>): Promise<Verb
       inboxOf?.(row.name),
     ),
   );
+  const scopeFields = summaries.map((row) =>
+    changedScopeFields({ hasChangedScope: seats.hasChangedScope(row.seat) }),
+  );
   const fullRows = baseRows.map((base, index) => {
     const row = summaries[index];
     if (row === undefined) {
       return base;
     }
-    return { ...base, ...writeSeatClassificationFields(row) };
+    return { ...base, ...writeSeatClassificationFields(row), ...scopeFields[index] };
   });
   const { byteLength } = UTF8_ENCODER.encode(JSON.stringify(buildOkFrame({ seats: fullRows })));
   if (byteLength <= MAX_FRAME_BYTES) {
@@ -142,7 +147,7 @@ export async function runList(context: VerbContext<SeatListPorts>): Promise<Verb
     if (row === undefined) {
       return base;
     }
-    return { ...base, ...nonDefaultClassificationFields(row) };
+    return { ...base, ...nonDefaultClassificationFields(row), ...scopeFields[index] };
   });
   return { kind: "reply", result: { seats: compactRows } };
 }

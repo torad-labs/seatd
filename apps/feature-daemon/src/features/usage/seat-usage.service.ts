@@ -12,6 +12,7 @@ import type { ScopeUsage, ScopeUse } from "./scope-usage.port.ts";
 
 const EXITED = "the seat has exited, and its scope ended with it";
 const UNSCOPED = "the seat runs in no scope of its own";
+const CHANGED_SCOPE = "the seat's program moved to another scope, whose use is not the seat's alone";
 
 /** A seat as usage reads it from the daemon's list: its leader, and the scope it was started in. */
 interface UsageSeat {
@@ -31,6 +32,8 @@ type SeatUsageFailure = NamedSeatsFailure;
 interface UsageSeats {
   /** Every seat the daemon lists when none is named, else each named seat once, in the order first named. */
   named(names: readonly string[] | undefined): Result<readonly UsageSeat[], NamedSeatsFailure>;
+  /** Whether the seat's program runs in another scope than the seat's own. */
+  hasChangedScope(seat: SeatName): boolean;
 }
 
 interface SeatUsageDeps {
@@ -47,7 +50,7 @@ interface SeatUsageService {
   ): Promise<Result<readonly SeatUsageReading[], SeatUsageFailure>>;
 }
 
-async function readingOf(scopes: ScopeUsage, row: UsageSeat): Promise<SeatUsageReading> {
+async function readingOf(deps: SeatUsageDeps, row: UsageSeat): Promise<SeatUsageReading> {
   const { seat, pid, scope } = row;
   if (row.hasExited) {
     return { seat, reason: EXITED };
@@ -55,7 +58,10 @@ async function readingOf(scopes: ScopeUsage, row: UsageSeat): Promise<SeatUsageR
   if (pid === undefined || scope === undefined) {
     return { seat, reason: UNSCOPED };
   }
-  const use = await scopes.read({ pid, scope });
+  if (deps.seats.hasChangedScope(seat)) {
+    return { seat, reason: CHANGED_SCOPE };
+  }
+  const use = await deps.scopes.read({ pid, scope });
   if (!use.ok) {
     return { seat, reason: `the seat's scope cannot be read: ${use.error}` };
   }
@@ -72,7 +78,7 @@ function createSeatUsageService(deps: SeatUsageDeps): SeatUsageService {
       if (!chosen.ok) {
         return chosen;
       }
-      return ok(await Promise.all(chosen.value.map((row) => readingOf(deps.scopes, row))));
+      return ok(await Promise.all(chosen.value.map((row) => readingOf(deps, row))));
     },
   };
 }

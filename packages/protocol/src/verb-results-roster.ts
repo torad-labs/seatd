@@ -1,3 +1,4 @@
+import { readChangedScope, type ScopedSeat } from "./changed-scope.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
@@ -62,6 +63,7 @@ function readSeatRow(row: JsonValue): ParseResult<SeatRow> {
     requester: stringOrUndefined(shape.value, "requester"),
     id: stringOrUndefined(shape.value, "id"),
     ...classification.value,
+    ...readChangedScope(shape.value),
   });
 }
 
@@ -73,7 +75,7 @@ export interface AliveResult {
  * One row of `list` (`server/Dispatch.kt:1276-1290`), and the fields the port appended after the legacy's
  * (09-wire-protocol.md): where the seat works, its resource group, what it is doing, and the work it is part of.
  */
-export interface SeatRow extends SeatClassificationResult {
+export interface SeatRow extends SeatClassificationResult, ScopedSeat {
   readonly launch?: SeatLaunchSection | undefined;
   readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;

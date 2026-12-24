@@ -3,8 +3,8 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { StatusLaunchSnapshot, StatusPressureSnapshot } from "./status.types.ts";
 
 /**
- * The seat's row as the seats service holds it: its process, the work its caller labelled it with, its launch, and the
- * pressure on its run.
+ * The seat's row as the seats service holds it: its process, the work its caller labelled it with, its launch, the
+ * pressure on its run, and whether its program changed scope.
  */
 export interface StatusProcessPort {
   describe(seat: SeatName):
@@ -26,4 +26,6 @@ export interface StatusProcessPort {
    * its own. Read only by `status`, never by `list`.
    */
   pressure(seat: SeatName): StatusPressureSnapshot | undefined;
+  /** Whether the seat's program runs in another scope than the seat's own. */
+  hasChangedScope(seat: SeatName): boolean;
 }

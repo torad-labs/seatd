@@ -9,7 +9,7 @@ import { isLeaderThere } from "./seat-pipe-leader.service.ts";
  * terminal holder hands a pipe seat to the next daemon: its caller keeps the process and registers it again under the
  * name it was launched under, and the next daemon opens a new episode that continues the process's. The rename
  * stored for the process waits for that registration, and the seat is called by its new name again from it. Once the
- * process no longer runs where it ran, no registration can take it up, and the rename goes.
+ * process has ended, no registration can take it up, and the rename goes.
  */
 
 /** Whether the episode a seat opens, continuing the process of `pipeOrigin`, continues the stored episode's process. */
@@ -53,8 +53,8 @@ export function resumePipeSeatName(
 
 /**
  * At the daemon's start, before any caller can register a process again: the pipe seats' renames stored for a process
- * that no longer runs in the scope, or under the pid, its episode last had. A registration again must find the process
- * there (`isLeaderThere`), so such a rename could never be taken up.
+ * that no longer runs as the seat's. A registration again must find the process there by the same reading
+ * (`isLeaderThere`), so such a rename could never be taken up.
  */
 export async function forgetEndedPipeSeatNames(core: SeatCore): Promise<void> {
   const names = core.deps.seatNames;
@@ -69,7 +69,7 @@ export async function forgetEndedPipeSeatNames(core: SeatCore): Promise<void> {
       if (episode === undefined) {
         return false;
       }
-      return await isLeaderThere({ membership, pids }, { pid: episode.pid, scope: episode.scope });
+      return await isLeaderThere({ membership, pids }, { ...episode, beganAt: episode.startedAt });
     }),
   );
   for (const [index, entry] of stored.entries()) {

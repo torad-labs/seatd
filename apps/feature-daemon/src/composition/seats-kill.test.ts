@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { StoredEpisode } from "#features/seats/episode.repository.ts";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
@@ -16,7 +17,7 @@ import {
   spawnRequest,
   until,
 } from "./_seat-world.ts";
-import { KILL_EXIT, scopeOf } from "./_seats-fixtures.ts";
+import { KILL_EXIT } from "./_seats-fixtures.ts";
 
 /*
  * Killing a seat, over the real seat service wired as the daemon root wires it (`_seat-world.ts`): the
@@ -96,7 +97,7 @@ describe("kill", () => {
   });
 });
 
-describe("kill of a scoped seat that lost its disk or its leader", () => {
+describe("kill of a scoped seat whose disk went away or whose leader's exit is never heard", () => {
   test("of a scoped seat reports the killed stamp in its exit when the episodes can no longer be read by the time its scope empties", async () => {
     const disk = { isUnreadable: false };
     const world = createSeatWorld({
@@ -115,12 +116,11 @@ describe("kill of a scoped seat that lost its disk or its leader", () => {
     ]);
   });
 
-  test("of a scoped seat whose leader left its scope is settled when its name is spawned again", async () => {
-    const world = createSeatWorld({ isCapping: true });
+  test("of a scoped seat whose leader's exit is never heard is settled when its name is spawned again", async () => {
+    const world = createSeatWorld({ isCapping: true, lives: createProcessSignalsMemory() });
     const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
     const watched = world.watch(seat.seat);
-    world.scopes.loseLeader(scopeOf(world, seat));
-    // The scope stop answers, and no exit ever comes for the leader.
+    // The scope's stop ends the leader and answers, and no exit ever comes for it.
     await world.seats.kill(seat.seat);
     expect(exitsHeard(watched)).toEqual([]);
     const again = await world.spawned(spawnRequest("eli-1"));
@@ -130,12 +130,11 @@ describe("kill of a scoped seat that lost its disk or its leader", () => {
     expect(world.seats.list().map((summary) => summary.pid)).toEqual([again.pid]);
   });
 
-  test("of a scoped seat whose leader left its scope frees its slot for a spawn at the ceiling", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
+  test("of a scoped seat whose leader's exit is never heard frees its slot for a spawn at the ceiling", async () => {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 2, lives: createProcessSignalsMemory() });
     const ghost = await world.spawned(spawnRequest("eli-1"));
     const watched = world.watch(ghost.seat);
     const other = await world.spawned(spawnRequest("eli-2"));
-    world.scopes.loseLeader(scopeOf(world, ghost));
     await world.seats.kill(ghost.seat);
     const third = await world.spawned(spawnRequest("eli-3"));
     expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);

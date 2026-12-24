@@ -57,6 +57,11 @@ export interface SeatProcess extends Disposable {
   /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
   stopExact?(clock: Clock): Promise<boolean>;
   /**
+   * Ends the process, by its own start, and everything it started: how a seat ends a process no terminal holds where
+   * its scope's stop does not reach it, as once it moved to another scope. False where nothing shows this stop ended it.
+   */
+  stopTree?(): Promise<boolean>;
+  /**
    * Whether this process's exit would be reported as it happens: false while the holder that holds it does not
    * answer. Absent for a process whose exit is always reported, as one this daemon runs itself.
    */

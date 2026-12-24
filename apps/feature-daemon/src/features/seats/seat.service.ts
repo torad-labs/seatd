@@ -29,7 +29,7 @@ import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.servic
 import { seatWrites } from "./seat-input.service.ts";
 import type { SeatPressure, SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
-import { recordLeader } from "./seat-leader-life.service.ts";
+import { hasChangedScope, recordLeader } from "./seat-leader-life.service.ts";
 import {
   isNameTaken,
   namesOfSeat,
@@ -40,7 +40,7 @@ import {
   seatNameOf,
 } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
-import type { PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
+import type { PipeAdoption, PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
 import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
 import { seatPressure } from "./seat-pressure.service.ts";
 import { checkSeatProcess, type SeatProcessCheck } from "./seat-process-check.service.ts";
@@ -92,6 +92,7 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
       }
       return sessionOfEpisode(core, episode);
     },
+    beganAt: ({ seat, pid, scope }: PipeAdoption) => deps.episodes.processStartOf(seat, { pid, scope }),
     isDraining: () => core.isDraining,
     clock: deps.clock,
     logger: deps.logger,
@@ -198,6 +199,8 @@ export interface SeatService {
   list(): readonly SeatSummary[];
   /** The one seat's row of `list`, or undefined for a seat the daemon does not hold. */
   summary(seat: SeatName): SeatSummary | undefined;
+  /** Whether the seat's program moved out of the seat's scope into another, so the seat's caps no longer hold it. */
+  hasChangedScope(seat: SeatName): boolean;
   /**
    * The pressure on the seat's current generation and what it cost since it began, or undefined for a seat the
    * daemon holds no generation of (`seat-pressure.service.ts`).
@@ -335,6 +338,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     forgetExited: (seat: SeatName) => forgetExitedSeat(core, seat),
     list: () => listSeats(core),
     summary: (seat: SeatName) => seatSummary(core, seat),
+    hasChangedScope: (seat: SeatName) => hasChangedScope(core, seat),
     pressure: (seat: SeatName) => seatPressure(core, seat),
     isAlive: (seat: SeatName) => isSeatAlive(core, seat),
     isAttachable: (seat: SeatName) => isSeatAttachable(core, seat),

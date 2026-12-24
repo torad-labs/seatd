@@ -12,6 +12,7 @@ import { toned } from "../style/paint.policy.ts";
 import type { Block, Line, Piece } from "../style/rich-line.types.ts";
 import { stateWord } from "../style/state-tone.policy.ts";
 import { launchFields } from "./launch-view.policy.ts";
+import { scopeText } from "./scope-text.policy.ts";
 
 /** How far the last assistant text sits in from the rows' labels. */
 const LAST_TEXT_INDENT = "    ";
@@ -75,7 +76,7 @@ function pressureText(pressure: StatusPressure): string {
   return parts.join("; ");
 }
 
-/** The process: its pid, or that there is none, and whether it runs or how it ended. */
+/** The process: its pid, or that there is none, and whether it runs, in the seat's scope or another, or how it ended. */
 function processValue(result: StatusResult): Piece[] {
   const section = result.process;
   let pid = "no pid, ";
@@ -83,7 +84,7 @@ function processValue(result: StatusResult): Piece[] {
     pid = `pid ${section.pid}, `;
   }
   if (!section.hasExited) {
-    return [pid, stateWord("running")];
+    return [pid, stateWord("running"), scopeText(result)];
   }
   if (section.exitCode !== undefined) {
     return [pid, stateWord("exited"), ` ${section.exitCode}`];

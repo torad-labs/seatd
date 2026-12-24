@@ -1,5 +1,5 @@
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { PidControl, PidIdentity, PidOnly, PidPresence } from "#features/seats/seat-pipe.port.ts";
+import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { TokenBytes } from "#kernel/id-source.port.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
@@ -11,8 +11,8 @@ import { createSessionScopes } from "./seat-scopes.adapter.ts";
  * A daemon that exits while its stop has a seat frozen (scope-stop-exit.integration.test.ts): it starts a seat whose
  * leader ignores the hangup, writes the leader's and its child's pids, and stops the seat. The first SIGSTOP the stop
  * sends ends the program on the loop's next turn, as a shutdown's deadline or an exit from other work would end the
- * daemon between the freeze and the kill. Signals go through the session world's PidControl, bound to each start as
- * the daemon's is.
+ * daemon between the freeze and the kill. Signals go through the session world's `pidsOver`, bound to each start as
+ * the daemon's are.
  */
 
 /** The exit that says the stop froze something before the program left; a stop that froze nothing exits 0. */
@@ -22,11 +22,9 @@ const HEX_DIGITS_PER_BYTE = 2;
 const ROOT_TAG_HEX = 8;
 const STOP_TIMEOUT_MS = 1000;
 
-/** A PidControl that ends the program on the turn after the first SIGSTOP it sends. */
-function exitingAfterFreeze(pids: PidControl): PidControl {
+/** The signals, ending the program on the turn after the first SIGSTOP they send. */
+function exitingAfterFreeze(pids: Pick<PidControl, "signal">): Pick<PidControl, "signal"> {
   return {
-    startOf: (pid: number): Promise<string | undefined> => pids.startOf(pid),
-    presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> => pids.presenceOf(target),
     signal: (target: PidIdentity, signal: SeatSignal): Promise<void> => {
       const sent = pids.signal(target, signal);
       if (signal === "SIGSTOP") {

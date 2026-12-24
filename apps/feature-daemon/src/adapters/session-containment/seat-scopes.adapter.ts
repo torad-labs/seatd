@@ -57,7 +57,7 @@ const SESSION_CAPABILITIES: ContainmentCapabilities = {
 interface SessionScopesDeps {
   readonly facts: ProcessFacts;
   /** Signals to a pid whose start was read just before, so a pid the host gave another process is never signalled. */
-  readonly pids: PidControl;
+  readonly pids: Pick<PidControl, "signal">;
   readonly ids: IdSource;
   readonly logger: Logger;
   /** The root this daemon's scopes name, and the only one whose scopes it counts (19-contracts.md, section 10.2). */

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createSessionTable, type SessionTable } from "@seatd/host/_session-table";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { PidControl, PidIdentity, PidPresence } from "#features/seats/seat-pipe.port.ts";
+import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
@@ -52,7 +52,10 @@ function startOf(table: SessionTable, pid: number): string {
 }
 
 /** The host's signals over the table: a hangup or a kill ends a process, unless it ignores the hangup. */
-function signalsOver(table: SessionTable): { readonly pids: PidControl; readonly signalled: Set<number> } {
+function signalsOver(table: SessionTable): {
+  readonly pids: Pick<PidControl, "signal">;
+  readonly signalled: Set<number>;
+} {
   const signalled = new Set<number>();
   const isThere = (target: PidIdentity): boolean => {
     const fact = table.facts.fact(target.pid);
@@ -61,8 +64,6 @@ function signalsOver(table: SessionTable): { readonly pids: PidControl; readonly
   return {
     signalled,
     pids: {
-      startOf: (pid: number): Promise<string | undefined> => Promise.resolve(startOf(table, pid)),
-      presenceOf: (): Promise<PidPresence> => Promise.resolve("unknown"),
       signal: (target: PidIdentity, signal: SeatSignal): Promise<void> => {
         if (isThere(target)) {
           signalled.add(target.pid);

@@ -134,6 +134,8 @@ export interface SeatWorldOptions extends WorldScopeOptions {
    * service knows each seat's leader by its pid alone.
    */
   readonly lives?: ProcessSignalsMemory;
+  /** The host's processes by pid, which outlive a daemon: the world before's. Absent, this world's own. */
+  readonly pids?: PidControlMemory;
   /** The daemon's own pid, for a world where a seat's leader is the daemon itself. */
   readonly daemonPid?: number;
   /** Where the host places processes, read in place of the scopes' own table, as over a written /proc. */
@@ -158,6 +160,7 @@ export interface SeatWorld extends SeatServices, WorldProbes {
   readonly logger: MemoryLogger;
   readonly launcher: SeatLauncherMemory;
   readonly scopes: SeatScopesMemory;
+  readonly lives: ProcessSignalsMemory | undefined;
   readonly pids: PidControlMemory;
   readonly engines: FaultyEngines;
   readonly episodes: EpisodeRepository;
@@ -237,8 +240,9 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
   const stores = (options.stores ?? memoryStores)(clock);
   const journal = createRefusingJournal(stores.journal);
   const launcher = createSeatLauncherMemory({ firstPid: FIRST_SEAT_PID });
-  const scopes = worldScopes(options);
-  const pids = createPidControlMemory();
+  const { lives } = options;
+  const pids = options.pids ?? createPidControlMemory({ lives, now: () => clock.now() });
+  const scopes = worldScopes(options, (pid: number): void => pids.end(pid));
   const engines = createFaultyEngines();
   const seatNames = options.seatNames ?? createSeatNameRepositoryMemory();
   const folds: SeatNameFold[] = [];
@@ -249,7 +253,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
     journal,
     episodes: stores.episodes,
     storage: stores.storage,
-    launcher: launcherOn(launcher, options.lives),
+    launcher: launcherOn(launcher, lives),
     holding: options.holding,
     scopes: servedScopes(scopes, { heldScan: options.survivorScan, membership: options.membership }),
     engines,
@@ -262,7 +266,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
         options.onNameFolded?.(fold);
       },
       pids,
-      lives: options.lives,
+      lives,
       daemonPid: options.daemonPid,
       pipeModelSwitchesOf: options.pipeModelSwitchesOf,
       pipeModelSwitchOf: options.pipeModelSwitchOf,
@@ -271,6 +275,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
   return {
     ...services,
     clock,
+    lives,
     seatNames,
     folds,
     logger,

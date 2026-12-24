@@ -69,7 +69,8 @@ function inboxSeatsOf(deps: InboxWiringDeps): InboxSeats {
   } = deps;
   const nameMaxBytes = config.seatLimits.nameMaxBytes ?? SEAT_NAME_MAX_BYTES;
   const bootId = deps.bootId ?? base.host.machine.bootId();
-  const pids = createPidControl({ signals: createProcessSignals({ facts: base.processFacts }) });
+  const facts = base.processFacts;
+  const pids = createPidControl({ signals: createProcessSignals({ facts }), facts });
   return {
     runOf: (seat: SeatName): number | undefined => {
       const summary = seats.summary(seat);
@@ -102,7 +103,10 @@ function inboxSeatsOf(deps: InboxWiringDeps): InboxSeats {
       if (bootId !== undefined && episode.bootId !== undefined && episode.bootId !== bootId) {
         return Promise.resolve(false);
       }
-      return isLeaderThere({ pids, membership: base.host.membership }, episode);
+      return isLeaderThere(
+        { pids, membership: base.host.membership },
+        { ...episode, beganAt: episode.startedAt },
+      );
     },
     list: (): readonly InboxSeat[] =>
       seats.list().flatMap((summary): InboxSeat[] => {

@@ -10,6 +10,12 @@ import type {
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
+/** What the scopes' host is: whether it caps seats, and how a stop ends the leader its scope held. */
+interface MemoryScopesHost {
+  readonly isCapping: boolean;
+  endLeader(pid: number): void;
+}
+
 /** The containment: the memory scopes, with a survivor scan the test can hold as a slow host's scan holds it. */
 export interface MemoryScopes extends SeatScopes {
   /** Who is in the scopes. */
@@ -28,12 +34,12 @@ export interface MemoryScopes extends SeatScopes {
    * keeps its name until a stop succeeds, and past its last attempt for good.
    */
   failNextStops(count: number): void;
-  /** The scope's leader left it, as when its process ended. */
+  /** The scope's leader moved out of it and runs on, as `systemd-run --user --scope` moves the program it becomes. */
   loseLeader(scope: ScopeName): void;
 }
 
-export function createMemoryScopes(isCapping: boolean): MemoryScopes {
-  const inner = createSeatScopesMemory({ isCapping });
+export function createMemoryScopes(host: MemoryScopesHost): MemoryScopes {
+  const inner = createSeatScopesMemory(host);
   let held: Promise<void> = Promise.resolve();
   const seatOfScope = new Map<ScopeName, SeatName>();
   const refusingSeats = new Set<SeatName>();
@@ -49,12 +55,12 @@ export function createMemoryScopes(isCapping: boolean): MemoryScopes {
       }
       return launch;
     },
-    stop: (scope: ScopeName): Promise<ScopeStopOutcome> => {
+    stop: (scope: ScopeName, leader?: number): Promise<ScopeStopOutcome> => {
       const seat = seatOfScope.get(scope);
       if (seat !== undefined && refusingSeats.has(seat)) {
         return Promise.resolve("failed");
       }
-      return inner.stop(scope);
+      return inner.stop(scope, leader);
     },
     refuseStopsOf: (seat: SeatName): void => {
       refusingSeats.add(seat);

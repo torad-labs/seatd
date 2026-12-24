@@ -2,7 +2,12 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatLifecycleEvent } from "./seat.types.ts";
 import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
-import { isLeaderLifeEnded, killLeaderLife, placeOfLeader } from "./seat-leader-life.service.ts";
+import {
+  isLeaderLifeEnded,
+  killLeaderLife,
+  type LeaderPlace,
+  placeOfLeader,
+} from "./seat-leader-life.service.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { endUnreportedKill } from "./seat-unreported-kill.service.ts";
@@ -84,10 +89,14 @@ function leaderEnded(generation: SeatGeneration, process: SeatProcess): Promise<
 }
 
 /**
- * Sends SIGKILL through the process's own handle: true where delivery is confirmed. A handle whose holder stopped
- * answering delivers nothing, so the kill goes to the leader's recorded life itself, and to nothing else.
+ * Ends the process through its own handle: true where that is confirmed. A process no terminal holds is ended with
+ * everything it started, which nothing hangs up on when it dies; one on a terminal is sent SIGKILL. A handle whose
+ * holder stopped answering delivers nothing, so the kill goes to the leader's recorded life itself, and to nothing else.
  */
 async function killedByHandle(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
+  if (process.stopTree !== undefined) {
+    return await process.stopTree();
+  }
   let isDelivered = false;
   if (process.stopExact === undefined) {
     process.signal("SIGKILL");
@@ -142,24 +151,24 @@ async function endedThroughHandle(generation: SeatGeneration, scope: ScopeName):
 /**
  * What a "gone" from the scope's stop comes to while the seat's leader may still run. systemd having no unit says
  * only that none was there when it looked: `systemd-run` asks for the scope after it starts, and makes it even after
- * such a stop. So the "gone" counts only once the leader is proven dead, and each step follows the answer before it,
- * the leader's life read after the stop answered. A leader whose recorded life has ended leaves the "gone" as it is.
- * Where a live leader is placed proves nothing of its death: one the holder's end reparented reads outside its scope
- * and may still enter it. A leader now inside its scope had it made since, so the scope's stop is asked again. Any
- * other, still entering, outside, or one the host cannot place, or one a second stop still finds no unit for, is
- * ended through its own handle, and the stop is answered at its end, asked again, which also stops a scope it entered.
+ * such a stop, and a program that moved to another scope runs on there. So the "gone" counts only once the leader is
+ * proven dead, and each step follows the answer before it, the leader's life read after the stop answered. A leader
+ * whose recorded life has ended leaves the "gone" as it is. Where a live leader is placed proves nothing of its death:
+ * one the holder's end reparented reads outside its scope and may still enter it. A leader now inside its scope had it
+ * made since, so the scope's stop is asked again. Any other, still entering, outside, or one the host cannot place, or
+ * one a second stop still finds no unit for, is ended through its own handle, and the stop is answered at its end,
+ * asked again, which also stops a scope it entered.
  */
 async function answerOfGone(
   generation: SeatGeneration,
   scope: ScopeName,
-  leader: number,
+  leader: { readonly pid: number; readonly placed: LeaderPlace },
 ): Promise<ScopeStopOutcome> {
-  const placed = placeOfLeader(generation, { scope, pid: leader });
-  if (placed === "ended") {
+  if (leader.placed === "ended") {
     return "gone";
   }
-  if (placed === "inside") {
-    const again = await invokeScopeStop(generation, scope, leader);
+  if (leader.placed === "inside") {
+    const again = await invokeScopeStop(generation, scope, leader.pid);
     if (again !== "gone") {
       return again;
     }
@@ -190,15 +199,20 @@ export function runScopeStop(
     });
     return "failed";
   };
-  // Every answer is given in the step the stop settles in, but a "gone" while the leader may still run: that one
-  // counts only once the leader is proven ended (`answerOfGone`).
+  // Every answer is given in the step the stop settles in, but two, given only once the leader is proven ended: a
+  // "gone" while it may still run (`answerOfGone`), and a "stopped" that ended only what the leader left in the scope
+  // it moved out of, which is ended through its own handle.
   const settle = async (outcome: ScopeStopOutcome): Promise<ScopeStopOutcome> => {
-    const running = runningLeaderOf(generation);
-    if (outcome !== "gone" || running === undefined) {
+    const pid = runningLeaderOf(generation);
+    if (outcome === "failed" || pid === undefined) {
+      return answer(outcome);
+    }
+    const placed = placeOfLeader(generation, { scope: stop.scope, pid });
+    if (outcome === "stopped" && placed !== "outside") {
       return answer(outcome);
     }
     try {
-      return answer(await answerOfGone(generation, stop.scope, running));
+      return answer(await answerOfGone(generation, stop.scope, { pid, placed }));
     } catch (error) {
       return threw(error);
     }

@@ -88,7 +88,6 @@ function reportStart(
           pid: event.pid,
           scope: plan.scope,
           plan,
-          isSeenInScope: false,
           reportConnection: sent.connectionLost,
         }),
       ),
@@ -155,7 +154,7 @@ function reportReplaced(
   if (sent.connectionLost !== undefined) {
     running.reportConnection = sent.connectionLost;
   }
-  running.started.replace({ seat, pid: event.pid, scope: running.scope, isSeenInScope: false });
+  running.started.replace({ seat, pid: event.pid, scope: running.scope });
   return ok();
 }
 

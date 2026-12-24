@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
-import type { ExactProcess, PidOnly, Presence } from "@seatd/host/process-signals.port";
+import type { ExactProcess } from "@seatd/host/process-signals.port";
 import { specFor } from "#features/seats/_held-terminals-world.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
 import {
@@ -71,25 +71,6 @@ function endedEpisode(world: SeatWorld, run: { readonly pid: number; readonly sc
   });
 }
 
-/**
- * The host as the daemon reads it, where a process inside a scope ends once its scope has stopped, as a stop's kill
- * ends it. A leader outside its scope does not.
- */
-function hostEndingWithScope(
-  lives: ProcessSignalsMemory,
-  inScope: { readonly pids: ReadonlySet<number>; isStopped(): boolean },
-): ProcessSignalsMemory {
-  return {
-    ...lives,
-    presenceOf: (target: ExactProcess | PidOnly): Presence => {
-      if (inScope.pids.has(target.pid) && inScope.isStopped()) {
-        return "gone";
-      }
-      return lives.presenceOf(target);
-    },
-  };
-}
-
 /** What the next daemon's take-over left: the holder, the host's processes, and the daemon's world. */
 interface TakenOver {
   readonly holder: TerminalHolderMemory;
@@ -105,7 +86,7 @@ interface TakenOver {
  */
 async function takenOverAfter(
   recorded: (world: SeatWorld, pid: number) => void,
-  leader: { readonly isInScope: boolean; readonly hasExited?: boolean } = { isInScope: true },
+  leader: { readonly hasExited: boolean } = { hasExited: false },
 ): Promise<TakenOver> {
   const clock = createManualClock();
   const lives = createProcessSignalsMemory();
@@ -125,17 +106,12 @@ async function takenOverAfter(
   const { pid } = started.value;
   const life = lives.run(pid);
   first.detach();
-  if (leader.hasExited === true) {
+  if (leader.hasExited) {
     // It exited while no daemon was connected: the holder keeps its exit, and reaped it.
     holder.terminals[0]?.end({ code: 0, signal: undefined });
     lives.end(pid);
   }
-  const pids = new Set<number>();
-  if (leader.isInScope) {
-    pids.add(pid);
-  }
-  const host = hostEndingWithScope(lives, { pids, isStopped: () => !world.scopes.running.includes(SCOPE) });
-  const world = createSeatWorld({ holding: holdingOn(holder, { clock, lives }), lives: host });
+  const world = createSeatWorld({ holding: holdingOn(holder, { clock, lives }), lives });
   recorded(world, pid);
   await world.seats.takeOver();
   await until(() => world.logger.lines().some((line) => line.message.includes("no seat owns was hung up")));
@@ -160,11 +136,11 @@ describe("a held terminal whose seat's episode has ended, at the next daemon's t
   });
 
   test("a process still running once its scope's stop answered is not reported ended", async () => {
-    const outsideItsScope = { isInScope: false };
     const { lives, world, life } = await takenOverAfter((seen: SeatWorld, run: number): void => {
       seen.scopes.seedSurvivor(SCOPE);
+      seen.scopes.loseLeader(SCOPE);
       endedEpisode(seen, { pid: run, scope: SCOPE });
-    }, outsideItsScope);
+    });
     // Nothing but the scope's stop ends it: no signal goes to its life by another way.
     expect(lives.presenceOf(life)).toBe("alive");
     expect(lives.sent).toEqual([]);
@@ -176,7 +152,7 @@ describe("a held terminal whose seat's episode has ended, at the next daemon's t
   });
 
   test("a failed scope stop is not reported as the run's end, though its leader had exited", async () => {
-    const exitedUnheard = { isInScope: true, hasExited: true };
+    const exitedUnheard = { hasExited: true };
     const { world } = await takenOverAfter((seen: SeatWorld, pid: number): void => {
       seen.scopes.seedSurvivor(SCOPE);
       seen.scopes.failNextStops(1);

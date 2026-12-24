@@ -107,12 +107,16 @@ export function declaredHarnessesOf(harnesses: HarnessCatalog): HarnessRules {
   };
 }
 
-/** Status's process section: the seats service's own row for the seat, tombstones included, and its run's pressure. */
+/**
+ * Status's process section: the seats service's own row for the seat, tombstones included, its run's pressure, and
+ * whether its program changed scope.
+ */
 export function createStatusProcessBridge(
-  seats: Pick<SeatService, "summary" | "pressure">,
+  seats: Pick<SeatService, "summary" | "pressure" | "hasChangedScope">,
 ): StatusProcessPort {
   return {
     pressure: (seat: SeatName): ReturnType<StatusProcessPort["pressure"]> => seats.pressure(seat),
+    hasChangedScope: (seat: SeatName): boolean => seats.hasChangedScope(seat),
     describe: (seat: SeatName): ReturnType<StatusProcessPort["describe"]> => {
       const row = seats.summary(seat);
       if (row === undefined) {

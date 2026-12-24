@@ -57,3 +57,15 @@ export function startAsItself(start: ProcessStart, form: StartForm): string | un
   }
   return undefined;
 }
+
+/** A start the host wrote in UTC ctime (`startAs`'s `utc-ctime-seconds`), in ms; undefined for none or no date. */
+export function wallClockMsOf(written: string | undefined): number | undefined {
+  if (written === undefined) {
+    return undefined;
+  }
+  const startedAtMs = Date.parse(`${written} UTC`);
+  if (!Number.isFinite(startedAtMs)) {
+    return undefined;
+  }
+  return startedAtMs;
+}

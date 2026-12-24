@@ -5,17 +5,15 @@ import type {
   Membership,
 } from "@seatd/host/containment-membership.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
-import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
 import { createUserManagerLaunchd } from "#adapters/launchd/user-manager.adapter.ts";
-import { createPidControl } from "#adapters/process-signals/pid-control.adapter.ts";
 import { createSessionGroups } from "#adapters/session-containment/group-containment.adapter.ts";
-import type { OwnProcess } from "#adapters/session-containment/own-processes.ts";
 import { createSessionScopeUsage } from "#adapters/session-containment/scope-usage.adapter.ts";
 import { createSessionScopes } from "#adapters/session-containment/seat-scopes.adapter.ts";
+import { createTreeStop } from "#adapters/session-containment/tree-stop.adapter.ts";
 import { createSystemdGroupSlices } from "#adapters/systemd/group-slices.adapter.ts";
 import { createCgroupScopeUsage } from "#adapters/systemd/scope-usage.adapter.ts";
 import { rootTagOf } from "#adapters/systemd/seat-scope-units.ts";
@@ -25,11 +23,13 @@ import { createUserManagerSystemd } from "#adapters/systemd/user-manager.adapter
 import type { UserManager } from "#features/daemon/user-manager.port.ts";
 import type { GroupContainment } from "#features/groups/group-containment.port.ts";
 import type { HeldTerminals } from "#features/seats/held-terminals.service.ts";
+import type { TreeStop } from "#features/seats/seat-pipe.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { ScopeUsage } from "#features/usage/scope-usage.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeRoot } from "#kernel/scope-name.ts";
+import { stopPartsOf, stopTimeoutMsOf } from "./containment-stops.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 
 /*
@@ -38,8 +38,6 @@ import type { DaemonConfig } from "./daemon-config.ts";
  * compiles into it, whichever one a host runs.
  */
 
-const DEFAULT_SCOPE_STOP_SECONDS = 8;
-const MILLIS_PER_SECOND = 1000;
 /** How much longer than a scope's own stop timeout its stop command may run, so the host's fallback lands first. */
 const SCOPE_CONTROL_MARGIN_MS = 2000;
 
@@ -47,6 +45,8 @@ const SCOPE_CONTROL_MARGIN_MS = 2000;
 interface Containment {
   readonly scopes: SeatScopes;
   readonly membership: ContainmentMembership;
+  /** The stop of a seat's program that its scope no longer holds. */
+  readonly trees: TreeStop;
   readonly usage: ScopeUsage;
   readonly groups: GroupContainment;
   /** The service manager the daemon asks at its stop whether the stop is the manager's. */
@@ -128,7 +128,6 @@ function membershipOf(deps: ContainmentDeps): ContainmentMembership {
 /** Linux's containment: systemd user scopes and slices, read through their cgroup files. */
 function systemdContainment(config: DaemonConfig, deps: ContainmentDeps): Containment {
   const { parts } = deps;
-  const stopSeconds = config.seatLimits.scopeLimits.stopTimeoutSeconds ?? DEFAULT_SCOPE_STOP_SECONDS;
   return {
     scopes:
       parts.scopes ??
@@ -142,9 +141,10 @@ function systemdContainment(config: DaemonConfig, deps: ContainmentDeps): Contai
         }),
         userBus: config.userBus,
         controlEnv: config.systemdCommandEnv,
-        stopTimeoutMs: stopSeconds * MILLIS_PER_SECOND + SCOPE_CONTROL_MARGIN_MS,
+        stopTimeoutMs: stopTimeoutMsOf(config) + SCOPE_CONTROL_MARGIN_MS,
       }),
     membership: membershipOf(deps),
+    trees: createTreeStop(stopPartsOf(config, deps)),
     usage: parts.scopeUsage ?? createCgroupScopeUsage(),
     groups: parts.groupContainment ?? createSystemdGroupSlices({ controlEnv: config.systemdCommandEnv }),
     userManager:
@@ -181,19 +181,6 @@ function sessionMembershipOf(deps: ContainmentDeps): ContainmentMembership {
   return deps.host.membership;
 }
 
-/** The daemon, and the holder that answered it last: what session containment leaves out of every seat. */
-function ownProcessesOf(config: DaemonConfig, deps: ContainmentDeps): readonly OwnProcess[] {
-  const daemon: OwnProcess = { pid: config.pid };
-  const holder = deps.holding?.holderProcess;
-  if (holder === undefined || holder.kind === "brokenWelcome") {
-    return [daemon];
-  }
-  if (holder.kind === "life") {
-    return [daemon, holder.life];
-  }
-  return [daemon, { pid: holder.pid }];
-}
-
 /**
  * Session containment: places a seat's processes by a variable only the daemon sets and finds them by it, by the
  * seat's terminal and by descent (milestone 10). Used on macOS, and on Linux when `SEATD_ALLOW_UNCAPPED=1` is set on
@@ -202,24 +189,14 @@ function ownProcessesOf(config: DaemonConfig, deps: ContainmentDeps): readonly O
  */
 function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Containment {
   const { parts, host } = deps;
-  const stopSeconds = config.seatLimits.scopeLimits.stopTimeoutSeconds ?? DEFAULT_SCOPE_STOP_SECONDS;
   const membership = sessionMembershipOf(deps);
-  const ownProcesses = (): readonly OwnProcess[] => ownProcessesOf(config, deps);
+  const stops = stopPartsOf(config, deps);
   return {
-    scopes:
-      parts.scopes ??
-      createSessionScopes({
-        facts: host.facts,
-        pids: createPidControl({ signals: createProcessSignals({ facts: host.facts }) }),
-        ids: deps.ids,
-        logger: deps.logger,
-        root: scopeRootOf(config),
-        stopTimeoutMs: stopSeconds * MILLIS_PER_SECOND,
-        ownProcesses,
-      }),
+    scopes: parts.scopes ?? createSessionScopes({ ...stops, ids: deps.ids, root: scopeRootOf(config) }),
     membership,
+    trees: createTreeStop(stops),
     usage: parts.scopeUsage ?? createSessionScopeUsage({ facts: host.facts, membership }),
-    groups: parts.groupContainment ?? createSessionGroups({ facts: host.facts, ownProcesses }),
+    groups: parts.groupContainment ?? createSessionGroups(stops),
     userManager: sessionUserManagerOf(config, deps),
   };
 }

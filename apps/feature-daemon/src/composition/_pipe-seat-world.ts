@@ -113,13 +113,15 @@ async function restartedOver(
   return next;
 }
 
-/** The world a next daemon runs in over `world`'s disk and stored renames, before it takes anything over. */
+/** The world a next daemon runs in over `world`'s disk, stored renames and host, before it takes anything over. */
 function nextWorldOver(world: SeatWorld): SeatWorld {
   return createSeatWorld({
     isCapping: true,
     holding: HOLDING,
     stores: () => world.stores,
     seatNames: world.seatNames,
+    pids: world.pids,
+    ...(world.lives !== undefined && { lives: world.lives }),
   });
 }
 

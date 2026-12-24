@@ -136,7 +136,7 @@ async function runTerminalInspection(
   }
 }
 
-/** A seatInfo reply with every field, what the seat runs and who started it last. */
+/** A seatInfo reply of a seat whose program changed scope, with what the seat runs and who started it. */
 const SEAT_INFO_REPLY = {
   seat: "builder-a",
   state: "live",
@@ -154,6 +154,7 @@ const SEAT_INFO_REPLY = {
     requester: "seat:lead-a",
     startedAt: 1_795_000_000_000,
   },
+  changedScope: true,
 };
 
 describe("terminal inspection commands", () => {

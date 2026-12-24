@@ -1,3 +1,4 @@
+import type { MemberBudget } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { type SweepDeps, sweep, treeOf } from "@seatd/host/session-membership";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
@@ -19,6 +20,8 @@ import { type OwnProcesses, sparedOf } from "./own-processes.ts";
  * (frozen-hold.ts) until it is gone, so a daemon that exits between the freeze and the kill kills it as it leaves.
  * The daemon and its terminal holder are never a stop's targets, nor is what they started, even where they carry the
  * scope's id (own-processes.ts).
+ *
+ * A process no scope holds, as a program that moved out of its seat's, is stopped the same way, from its own tree alone.
  */
 
 /** How many freeze-and-kill rounds a stop makes before it says it failed. */
@@ -36,7 +39,7 @@ const HANGUP: readonly SeatSignal[] = ["SIGHUP", "SIGCONT"];
 /** What a stop reads, signals and waits through. */
 interface StopDeps {
   readonly facts: ProcessFacts;
-  readonly pids: PidControl;
+  readonly pids: Pick<PidControl, "signal">;
   readonly logger: Logger;
   readonly stopTimeoutMs: number;
   /** The daemon and its terminal holder, which no stop signals. */
@@ -48,9 +51,15 @@ interface StopDeps {
 /** One stop: its scope, the leader the daemon named, and every process found so far, by its start. */
 interface Stop {
   readonly deps: StopDeps;
-  readonly scope: ScopeName;
+  /** Undefined for the stop of one process's tree, which begins with that process found. */
+  readonly scope: ScopeName | undefined;
   readonly leader: number | undefined;
   readonly found: Map<number, string>;
+}
+
+/** What a log line names the stop by. */
+function namesOf(stop: Stop): Pick<Stop, "scope" | "leader"> {
+  return { scope: stop.scope, leader: stop.leader };
 }
 
 /** Lets the event loop turn before a stop's next look or signal, so the daemon serves every other seat between them. */
@@ -105,6 +114,14 @@ function isStillFound(stop: Stop, pid: number, facts: ProcessFacts = stop.deps.f
   return fact.kind === "known" && fact.value.start === stop.found.get(pid);
 }
 
+/** Every process the stop's scope holds; none for the stop of one process's tree, which has no scope to sweep. */
+function sweptOf(stop: Stop, session: SweepDeps, budget: MemberBudget): Read<readonly number[]> {
+  if (stop.scope === undefined) {
+    return { kind: "known", value: [] };
+  }
+  return sweep(session, { id: stop.scope, leader: stop.leader, budget });
+}
+
 /**
  * Everything of the scope now, read as one look: the sweep, and the tree of every process found before that still
  * lives, each kept with its start. Unreadable when the sweep was.
@@ -113,7 +130,7 @@ function targetsOf(stop: Stop): Read<readonly number[]> {
   const spared = sparedOf(stop.deps);
   const session: SweepDeps = { facts: lookFacts(stop.deps.facts), spared };
   const budget = { processes: SWEEP_PROCESSES };
-  const swept = sweep(session, { id: stop.scope, leader: stop.leader, budget });
+  const swept = sweptOf(stop, session, budget);
   if (swept.kind !== "known") {
     return swept;
   }
@@ -237,12 +254,12 @@ async function killRounds(stop: Stop, left: number): Promise<ScopeStopOutcome> {
     if (await emptiedBy(stop, performance.now())) {
       return "stopped";
     }
-    stop.deps.logger.warn("scope stop failed: processes outlived every round", { scope: stop.scope });
+    stop.deps.logger.warn("a stop failed: processes outlived every round", namesOf(stop));
     return "failed";
   }
   const killed = await killRound(stop);
   if (killed.kind !== "known") {
-    stop.deps.logger.warn("scope stop failed: its processes could not be listed", { scope: stop.scope });
+    stop.deps.logger.warn("a stop failed: its processes could not be listed", namesOf(stop));
     return "failed";
   }
   if (!killed.value) {
@@ -256,7 +273,7 @@ async function endAllOf(stop: Stop): Promise<ScopeStopOutcome> {
   const { deps } = stop;
   const first = await look(stop);
   if (first.kind !== "known") {
-    deps.logger.warn("scope stop failed: its processes could not be listed", { scope: stop.scope, first });
+    deps.logger.warn("a stop failed: its processes could not be listed", { ...namesOf(stop), first });
     return "failed";
   }
   if (first.value.length === 0) {
@@ -269,19 +286,25 @@ async function endAllOf(stop: Stop): Promise<ScopeStopOutcome> {
   return await killRounds(stop, STOP_ROUNDS);
 }
 
-/**
- * Ends every process of `scope`: `gone` when none was found, `failed` when a look failed or something outlived it. At
- * its end the hold lets go of whatever it froze that is gone, a round cut short by a failed look included.
- */
-async function stopScope(
-  deps: StopDeps,
-  request: { readonly scope: ScopeName; readonly leader: number | undefined },
-): Promise<ScopeStopOutcome> {
-  const stop: Stop = { deps, ...request, found: new Map() };
+/** Runs the stop. At its end the hold lets go of whatever it froze that is gone, a round cut short included. */
+async function run(stop: Stop): Promise<ScopeStopOutcome> {
   const outcome = await endAllOf(stop);
   releaseFoundGone(stop);
   return outcome;
 }
 
+/** Ends every process of `scope`: `gone` when none was found, `failed` when a look failed or something outlived it. */
+function stopScope(
+  deps: StopDeps,
+  request: { readonly scope: ScopeName; readonly leader: number | undefined },
+): Promise<ScopeStopOutcome> {
+  return run({ deps, ...request, found: new Map() });
+}
+
+/** Ends `root` and everything it started, wherever they run: `gone` when that life had ended already. */
+function stopTree(deps: StopDeps, root: PidIdentity): Promise<ScopeStopOutcome> {
+  return run({ deps, scope: undefined, leader: root.pid, found: new Map([[root.pid, root.start]]) });
+}
+
 export type { StopDeps };
-export { stopScope };
+export { stopScope, stopTree };

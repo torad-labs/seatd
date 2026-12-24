@@ -50,7 +50,7 @@ test("a mixed list uses displayed names for sockets and keeps each launched seat
   const renamed: SeatSummary = { ...summaryOf("builder-a"), name: seatNamed("review-a") };
   const seats = [renamed, summaryOf("pipe-b", { isPipe: true })];
   const features: SeatListPorts = {
-    seats: { list: () => seats },
+    seats: { list: () => seats, hasChangedScope: () => false },
     status: {
       listedActivitiesOf: (names: readonly SeatName[]) =>
         Promise.resolve(

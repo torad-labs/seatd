@@ -1,16 +1,18 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
-import { provesLeaderGone } from "./seat-membership.service.ts";
 
 /*
  * A seat's leader is one life of its pid, never the number alone. Its life is read as it becomes the seat's, while
  * its pid is still its own, and every question of whether it is gone asks that life first: a process the host gave
- * the number once the leader ended, unheard, is never taken for it, whatever it is or wherever it runs.
+ * the number once the leader ended, unheard, is never taken for it, whatever it is or wherever it runs. Only that end
+ * makes a leader gone: a program that moved to another scope, as `systemd-run --user --scope` moves the program it
+ * becomes, is still the seat's leader.
  */
 
-/** Where a seat's leader is: `ended` once its life has, or else where the host places it now. */
+/** Where a seat's leader is: `ended` once its life has, or else where the host places that life now. */
 type LeaderPlace = Membership | "ended";
 
 /** One generation of a seat, as a question of its leader needs it. */
@@ -49,26 +51,45 @@ function leaderLifeOf(runtime: SeatRuntime | undefined, pid: number | undefined)
 /**
  * Where the seat's leader is. A recorded life that has ended is `ended`, whatever holds its pid now. One still
  * running is placed by the host. One whose presence the host will not say proves nothing, and is `unknown`. A leader
- * whose life was never read is placed by its pid, as the host alone can.
+ * whose life was never read is `ended` once no process has its pid, and is placed by that pid until then, but for one
+ * outside the scope, which may be another process and is `unknown`.
  */
 function placeOfLeader(owner: LeaderOwner, leader: AskedLeader): LeaderPlace {
   const { deps } = owner.core;
   const life = leaderLifeOf(owner.runtime, leader.pid);
-  if (life !== undefined && deps.lives !== undefined) {
-    const presence = deps.lives.presenceOf(life);
-    if (presence === "gone") {
-      return "ended";
-    }
-    if (presence === "unknown") {
-      return "unknown";
-    }
+  const presence = deps.lives?.presenceOf(life ?? { pid: leader.pid });
+  if (presence === "gone") {
+    return "ended";
   }
-  return deps.membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid);
+  if (life !== undefined && presence === "unknown") {
+    return "unknown";
+  }
+  const place = deps.membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid);
+  if (life === undefined && place === "outside") {
+    return "unknown";
+  }
+  return place;
 }
 
-/** Whether the seat's leader is proven gone from its scope: its life ended, or it is proven to have left. */
-function isLeaderGone(place: LeaderPlace): boolean {
-  return place === "ended" || provesLeaderGone(place);
+/** Where the leader of a seat in a scope is, while it may still run; undefined for a seat with none such. */
+function placeOfScopedLeader(core: SeatCore, seat: SeatName): LeaderPlace | undefined {
+  const state = core.deps.registry.get(seat)?.state;
+  const runtime = core.runtimes.get(seat);
+  if ((state?.kind !== "live" && state?.kind !== "killing") || runtime === undefined) {
+    return undefined;
+  }
+  if (state.scope === undefined) {
+    return undefined;
+  }
+  return placeOfLeader({ core, runtime }, { scope: state.scope, pid: state.pid });
+}
+
+/**
+ * Whether the seat's program runs in another scope than the seat's own. A seat's `systemd-run` whose parent ended
+ * before systemd moved it in reads so too, until it is moved.
+ */
+function hasChangedScope(core: SeatCore, seat: SeatName): boolean {
+  return placeOfScopedLeader(core, seat) === "outside";
 }
 
 /**
@@ -104,11 +125,12 @@ function killLeaderLife(owner: LeaderOwner, pid: number): boolean {
 
 export type { LeaderPlace };
 export {
-  isLeaderGone,
+  hasChangedScope,
   isLeaderLifeEnded,
   killLeaderLife,
   leaderLifeOf,
   placeOfLeader,
+  placeOfScopedLeader,
   recordLeader,
   signalLeaderLife,
 };

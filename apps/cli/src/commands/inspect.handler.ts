@@ -1,3 +1,4 @@
+import { changedScopeFields } from "@seatd/protocol/changed-scope";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { classificationWireOf } from "@seatd/protocol/seat-classification";
@@ -102,7 +103,7 @@ export async function seatInfoCommand(
         // The Claude Desktop session that started a pipe seat, as the daemon appends it (32-pipe-seats.md).
         wire = { ...wire, hostSession: result.hostSession };
       }
-      wire = { ...wire, ...classificationWireOf(result) };
+      wire = { ...wire, ...classificationWireOf(result), ...changedScopeFields(result) };
       return viewOf({ wire, out: seatInfoBlock(result, Date.now()) });
     },
   });

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { createContainmentMembershipMemory } from "@seatd/host/containment-membership.memory";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
@@ -47,9 +46,7 @@ function running(): Running {
   const deps: PipeProcessDeps = {
     clock,
     logger: createMemoryLogger(),
-    membership: createContainmentMembershipMemory(),
     pids,
-    scopeGraceMs: POLL_MS,
     livenessPollMs: POLL_MS,
     isLauncherPresent: (): boolean => false,
     reportConnectionOf: () => undefined,
@@ -58,7 +55,7 @@ function running(): Running {
   const disposals: number[] = [];
   const pipe = startPipeProcess(
     deps,
-    { seat: seat.value, pid: LEADER_PID, scope: undefined, isSeenInScope: false },
+    { seat: seat.value, pid: LEADER_PID, scope: undefined },
     {
       onDisposed: (): void => {
         disposals.push(clock.now());

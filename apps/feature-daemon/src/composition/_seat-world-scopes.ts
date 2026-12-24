@@ -18,13 +18,17 @@ interface WorldScopeOptions {
   readonly capabilities?: ContainmentCapabilities;
 }
 
-/** The seat world's scopes: memory ones, capping when asked, whose launches set `SCOPE_VARIABLE`. */
-function worldScopes(options: WorldScopeOptions): SeatScopesMemory {
+/**
+ * The seat world's scopes: memory ones, capping when asked, whose launches set `SCOPE_VARIABLE` and whose stop ends the
+ * leader it holds, by `endLeader`.
+ */
+function worldScopes(options: WorldScopeOptions, endLeader: (pid: number) => void): SeatScopesMemory {
   return createSeatScopesMemory({
     isCapping: options.isCapping ?? false,
     capabilities: options.capabilities ?? EVERY_CAP_HELD,
     envOf: (scope: ScopeName) => Object.fromEntries([[SCOPE_VARIABLE, scope]]),
     variables: [SCOPE_VARIABLE],
+    endLeader,
   });
 }
 

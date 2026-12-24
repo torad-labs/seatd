@@ -1,3 +1,4 @@
+import { readChangedScope, type ScopedSeat } from "./changed-scope.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import { readIsolation } from "./isolation-summary.ts";
@@ -125,7 +126,11 @@ export interface SeatForeground {
   readonly command: string;
 }
 
-export interface SeatInfoResult extends SeatInfoProcess, SeatInfoKeeping, SeatClassificationResult {
+export interface SeatInfoResult
+  extends SeatInfoProcess,
+    SeatInfoKeeping,
+    SeatClassificationResult,
+    ScopedSeat {
   readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;
   /**
@@ -176,6 +181,7 @@ export function readSeatInfoResult(result: JsonValue): ParseResult<SeatInfoResul
     inbox: stringOrUndefined(shape.value, "inbox"),
     hostSession: stringOrUndefined(shape.value, "hostSession"),
     ...classification.value,
+    ...readChangedScope(shape.value),
   });
 }
 

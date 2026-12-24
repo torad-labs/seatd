@@ -115,6 +115,7 @@ function createMemorySeats(
     pipeGeneration: "memory",
     launcher: launcherOn(doubles.launcher, options?.lives),
     lives: options?.lives,
+    pids: doubles.pids,
     daemonPid: options?.daemonPid,
     outputLogs: options?.outputLogs,
     holding: undefined,

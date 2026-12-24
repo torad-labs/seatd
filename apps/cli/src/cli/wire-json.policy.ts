@@ -1,3 +1,4 @@
+import { changedScopeFields } from "@seatd/protocol/changed-scope";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { classificationWireOf } from "@seatd/protocol/seat-classification";
@@ -191,26 +192,19 @@ export function statusWire(result: StatusResult): JsonObject {
     declarationSource: result.declarationSource,
     lastAssistant: { text: result.lastAssistant.text, source: result.lastAssistant.source },
   };
-  // The run's pressure follows `launch`, as the daemon sent it, and is left out where the daemon left it out.
-  const pressure = statusPressureFields(result.pressure);
-  const classification = classificationWireOf(result);
-  if (result.activity === undefined) {
-    return {
-      ...wire,
-      work: orNull(result.work),
-      launch: launchWire(result.launch),
-      ...classification,
-      ...pressure,
-    };
-  }
-  return {
-    ...wire,
-    activity: statusActivityWire(result.activity),
+  // The run's pressure follows `launch`, then the change of scope, as the daemon sent them, and each is left out where
+  // the daemon left it out.
+  const tail: JsonObject = {
     work: orNull(result.work),
     launch: launchWire(result.launch),
-    ...classification,
-    ...pressure,
+    ...classificationWireOf(result),
+    ...statusPressureFields(result.pressure),
+    ...changedScopeFields(result),
   };
+  if (result.activity === undefined) {
+    return { ...wire, ...tail };
+  }
+  return { ...wire, activity: statusActivityWire(result.activity), ...tail };
 }
 
 /**

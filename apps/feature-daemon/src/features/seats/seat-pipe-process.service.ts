@@ -9,14 +9,15 @@ import {
   type LeaderWatch,
   type PipeLeader,
   signalLeader,
+  stopLeader,
   watchOf,
 } from "./seat-pipe-leader.service.ts";
 
 /*
  * A pipe seat's process (32-pipe-seats.md): its caller started it and keeps its standard streams, so the daemon
  * holds only its pid, bound to the process's start. Its exit is what the caller reports, or, when no report comes,
- * its leader's absence from its scope once it was seen there, or its pid's end, looked for on a timer. A leader found
- * gone ends the seat only once its launcher is gone too, or has had its time to report how it ended. A look
+ * that process's end, looked for on a timer. A program that moves to another scope runs on as the seat's. A leader
+ * found gone ends the seat only once its launcher is gone too, or has had its time to report how it ended. A look
  * once the leader was found asks the host nothing while the seat's launcher is there, asking for its input: that
  * launcher reports its program's exit and then closes its connection, which ends its presence at once, so a leader gone
  * unreported is looked for again at the next look after the launcher's connection is lost or it stops asking. A
@@ -30,6 +31,7 @@ const PIPE_REPLACE_GRACE_MS = 30_000;
 const PIPE_EXIT_REPORT_GRACE_MS = 30_000;
 
 interface PipeProcessDeps extends LeaderObservationDeps {
+  readonly clock: Clock;
   readonly livenessPollMs: number;
   /** Whether the seat's launcher is there for the seat's process, asking for its input (`PipeInputs`). */
   isLauncherPresent(seat: SeatName): boolean;
@@ -117,11 +119,7 @@ function watchLeader(
       lookAgain();
       return;
     }
-    let what = "a pipe seat's leader left its scope with no exit reported";
-    if (leader.scope !== undefined && !watch.isSeenInScope) {
-      what = "a pipe seat's leader ended, or never reached its scope, with no exit reported";
-    }
-    logger.info(what, { seat: leader.seat, pid: leader.pid });
+    logger.info("a pipe seat's leader ended with no exit reported", { seat: leader.seat, pid: leader.pid });
     latch.finish(VANISHED);
   };
   function look(): void {
@@ -246,6 +244,7 @@ function startPipeProcess(
       },
       resize: (): void => undefined,
       signal: (signal: SeatSignal): void => signalLeader(deps, slot.watch, signal),
+      stopTree: (): Promise<boolean> => stopLeader(deps, slot.watch),
       onData: (): void => undefined,
       exited: latch.exited,
       [Symbol.dispose]: (): void => {

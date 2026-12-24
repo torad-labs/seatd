@@ -9,6 +9,7 @@ import { toned } from "../style/paint.policy.ts";
 import type { Block, Line, Piece } from "../style/rich-line.types.ts";
 import { stateWord } from "../style/state-tone.policy.ts";
 import { launchFields } from "./launch-view.policy.ts";
+import { scopeText } from "./scope-text.policy.ts";
 
 /** How far a seat's rows sit in under its name. */
 const ROW_INDENT = "  ";
@@ -79,7 +80,7 @@ export function seatInfoBlock(result: SeatInfoResult, now?: number): Block {
     retained = "yes";
   }
   const fields: Field[] = [
-    { label: "state", value: [stateWord(result.state)] },
+    { label: "state", value: [stateWord(result.state), scopeText(result)] },
     { label: "pid", value: [orNone(result.pid)] },
     ...endFields(result),
     { label: "foreground", value: [foregroundText(result)] },

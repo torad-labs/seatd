@@ -1,6 +1,6 @@
 import type { SeatSignal } from "./seat.types.ts";
 import type { SeatLauncher } from "./seat-launcher.port.ts";
-import type { ScopeLaunch } from "./seat-scopes.port.ts";
+import type { ScopeLaunch, ScopeStopOutcome } from "./seat-scopes.port.ts";
 
 /**
  * A pipe seat's launch (32-pipe-seats.md): its caller starts the process with its own standard input, output and
@@ -50,6 +50,8 @@ export interface PidControl {
    * does, which is never a seat's.
    */
   startOf(pid: number): Promise<string | undefined>;
+  /** That process's start on the wall clock, in ms and to its second, or undefined where the host cannot date it. */
+  startedAtMs(pid: number): Promise<number | undefined>;
   /**
    * Whether that life is still there: `gone` once it has ended, `unknown` when the host will not say. A process known
    * by its pid alone, whose start was never read, is `gone` only when no process has the pid, and never `alive`.
@@ -57,4 +59,13 @@ export interface PidControl {
   presenceOf(process: PidIdentity | PidOnly): Promise<PidPresence>;
   /** Sends the signal to the process, while its pid is still the one that started then. A process gone is not an error. */
   signal(process: PidIdentity, signal: SeatSignal): Promise<void>;
+}
+
+/** The stop of a process and everything it started, for a seat's program its scope no longer holds. */
+export interface TreeStop {
+  /**
+   * Hangs up on the process and all it started, and kills what is left once a scope's stop would have. `gone` when that
+   * life had ended before the stop, whose number may be another process's: nothing is signalled then.
+   */
+  stopTree(root: PidIdentity): Promise<ScopeStopOutcome>;
 }
