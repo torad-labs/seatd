@@ -12,6 +12,8 @@ const DAY_MS = 86_400_000;
 const THREE_DAYS_MS = 259_200_000;
 const PRIVATE = 0o700;
 const BUDGET = 3000;
+const MANY = 20;
+const MANY_BUDGET = 20_000;
 const REPEATS = 5;
 const NOW = Date.now();
 
@@ -60,12 +62,17 @@ function endedJournal(directory: string, agoMs: number, isDaemonKept = true): st
   return directory;
 }
 
-function sweep(directory: string, folder: RetentionOptions["folder"], lease: PathLease): number {
+function sweep(
+  directory: string,
+  folder: RetentionOptions["folder"],
+  lease: PathLease,
+  budget = BUDGET,
+): Promise<number> {
   const retention = new JournalRetention({
     directory,
     folder,
     lease,
-    budget: String(BUDGET),
+    budget: String(budget),
     now: (): number => NOW,
   });
   return retention.sweep();
@@ -74,11 +81,11 @@ function sweep(directory: string, folder: RetentionOptions["folder"], lease: Pat
 const FREE = leasesHeldFor(new Set());
 
 test("old journals go once all of them hold too much: the oldest ended first, never one in use", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const [oldest = "", second = "", , , own = ""] = Array.from({ length: REPEATS }, (_, index) =>
       endedJournal(`${root}/${crypto.randomUUID()}`, (REPEATS - index) * SECOND_MS),
     );
-    expect(sweep(own, "sources", leasesHeldFor(new Set([oldest])))).toBeLessThanOrEqual(BUDGET);
+    expect(await sweep(own, "sources", leasesHeldFor(new Set([oldest])))).toBeLessThanOrEqual(BUDGET);
     expect(existsSync(oldest)).toBe(true);
     expect(existsSync(own)).toBe(true);
     expect(existsSync(second)).toBe(false);
@@ -86,7 +93,7 @@ test("old journals go once all of them hold too much: the oldest ended first, ne
 });
 
 test("only what this folder's keeper made can go, whatever else is in there", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const old = 2 * DAY_MS;
     // Named like a journal of the folder without being one, or a journal nobody made for this folder.
     const [backup, foreign] = [`${root}/m-backup`, `${root}/${crypto.randomUUID()}`];
@@ -107,22 +114,22 @@ test("only what this folder's keeper made can go, whatever else is in there", as
     const asked = endedJournal(`${root}/m-asked`, old, false);
     const recent = endedJournal(`${root}/m-recent`, SECOND_MS);
     const own = endedJournal(`${root}/m-own`, 0);
-    sweep(own, "managed", FREE);
+    await sweep(own, "managed", FREE);
     const left = readdirSync(root).map((name) => `${root}/${name}`);
     expect(left.toSorted()).toEqual([asked, backup, copy, foreign, kept, own, recent].toSorted());
   });
 });
 
 test("a folder somebody asked for is theirs, and nothing beside the journal in it is touched", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const old = endedJournal(`${root}/${crypto.randomUUID()}`, 2 * DAY_MS);
-    expect(sweep(endedJournal(`${root}/${crypto.randomUUID()}`, 0), "asked", FREE)).toBe(BUDGET);
+    expect(await sweep(endedJournal(`${root}/${crypto.randomUUID()}`, 0), "asked", FREE)).toBe(BUDGET);
     expect(existsSync(old)).toBe(true);
   });
 });
 
 test("a journal that somebody took up again in the meantime stays", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const old = endedJournal(`${root}/m-old`, 2 * DAY_MS);
     const own = endedJournal(`${root}/m-own`, 0);
     // By the time its lease is free, whoever had it has written to it.
@@ -130,13 +137,13 @@ test("a journal that somebody took up again in the meantime stays", async () => 
       writeFileSync(`${old}/watermarks.json`, "{}");
       return FREE.take(path);
     };
-    sweep(own, "managed", { take, begin: take });
+    await sweep(own, "managed", { take, begin: take });
     expect(existsSync(old)).toBe(true);
   });
 });
 
 test("a damaged journal is passed over and free for others, and the ones after it still go", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const own = endedJournal(`${root}/m-own`, 0);
     const damaged = endedJournal(`${root}/m-damaged`, THREE_DAYS_MS);
     const old = endedJournal(`${root}/m-old`, 2 * DAY_MS);
@@ -150,8 +157,32 @@ test("a damaged journal is passed over and free for others, and the ones after i
       writeFileSync(`${damaged}/launch-1`, "{");
       return ok(held);
     };
-    sweep(own, "managed", { take, begin: take });
+    await sweep(own, "managed", { take, begin: take });
     expect(ended).toEqual(["released", "retired"]);
     expect([existsSync(damaged), existsSync(old)]).toEqual([true, false]);
+  });
+});
+
+/** Ended journals in one folder, oldest first. */
+function manyEnded(root: string): string[] {
+  return Array.from({ length: MANY }, (_, index) =>
+    endedJournal(`${root}/${crypto.randomUUID()}`, (MANY - index) * SECOND_MS),
+  );
+}
+
+test("two launchers that sweep at once remove no more than one would", async () => {
+  await inFolder(async (root) => {
+    const [alone, together] = [`${root}/alone`, `${root}/together`];
+    mkdirSync(alone, { mode: PRIVATE });
+    mkdirSync(together, { mode: PRIVATE });
+    const sweepOwn = async (journals: readonly string[]): Promise<number> =>
+      await sweep(journals.at(-1) ?? "", "sources", FREE, MANY_BUDGET);
+    const [first, second] = [manyEnded(alone), manyEnded(together)];
+    await sweepOwn(first);
+    await Promise.all([sweepOwn(second), sweepOwn(second)]);
+    const kept = first.filter((directory) => existsSync(directory)).length;
+    expect(kept).toBeGreaterThan(1);
+    expect(kept).toBeLessThan(MANY);
+    expect(second.filter((directory) => existsSync(directory))).toHaveLength(kept);
   });
 });

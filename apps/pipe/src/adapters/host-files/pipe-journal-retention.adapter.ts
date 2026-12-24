@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, rmSync, statfsSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmSync, statfsSync } from "node:fs";
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import { readIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
@@ -6,6 +6,9 @@ import { readIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
 /*
  * How much disk the journals of one folder may hold together. The oldest ended ones go first. A journal that is still
  * written keeps running and gives up its own oldest files only when the ended ones were not enough.
+ *
+ * A folder may hold many thousands of journals, and the launcher that looks through them is relaying a program: it
+ * takes them one at a time and lets everything else it waits on have a turn in between.
  */
 
 /** Journals may hold a tenth of the disk they could have: what is free, and what they hold already. */
@@ -65,10 +68,18 @@ function heldAt(directory: string): StoredJournal {
   return { directory, bytes, changedAt };
 }
 
+/** Each of these in order, with a turn for everything else the process waits on before it. */
+function* inTurns<Entry>(entries: readonly Entry[]): Generator<Promise<Entry>> {
+  for (const entry of entries) {
+    yield new Promise((resolve) => setImmediate(resolve, entry));
+  }
+}
+
 class JournalRetention {
   readonly #options: RetentionOptions;
   readonly #root: string;
   readonly #names: RegExp | undefined;
+  #sweeping: Promise<number> | undefined;
 
   constructor(options: RetentionOptions) {
     this.#options = options;
@@ -154,26 +165,42 @@ class JournalRetention {
     return isRemoved;
   }
 
-  /** Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. */
-  sweep(): number {
+  /**
+   * Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. Asked again
+   * before it has answered, it gives both the one answer.
+   */
+  sweep(): Promise<number> {
+    this.#sweeping ??= this.#sweepFolder().finally(() => {
+      this.#sweeping = undefined;
+    });
+    return this.#sweeping;
+  }
+
+  async #sweepFolder(): Promise<number> {
     const { directory } = this.#options;
-    const own = this.#storedAt(directory);
-    if (this.#names === undefined) {
-      return this.#budget(own?.bytes ?? 0);
-    }
     const names = this.#names;
-    const stored = readdirSync(this.#root)
-      .filter((name) => names.test(name))
-      .map((name) => this.#storedAt(`${this.#root}/${name}`))
-      .filter((journal) => journal !== undefined);
+    if (names === undefined) {
+      return this.#budget(this.#storedAt(directory)?.bytes ?? 0);
+    }
+    const stored: StoredJournal[] = [];
+    for await (const name of inTurns(readdirSync(this.#root).filter((entry) => names.test(entry)))) {
+      const journal = this.#storedAt(`${this.#root}/${name}`);
+      if (journal !== undefined) {
+        stored.push(journal);
+      }
+    }
     let held = stored.reduce((sum, journal) => sum + journal.bytes, 0);
     const budget = this.#budget(held);
     const live: StoredJournal[] = [];
-    for (const journal of stored.toSorted((left, right) => left.changedAt - right.changedAt)) {
+    for await (const journal of inTurns(stored.toSorted((left, right) => left.changedAt - right.changedAt))) {
       if (held <= budget) {
         return budget;
       }
-      if (journal.directory !== directory && this.#isOver(journal) && this.#remove(journal.directory)) {
+      // Another launcher may have removed it since it was counted.
+      const isGone =
+        !existsSync(journal.directory) ||
+        (journal.directory !== directory && this.#isOver(journal) && this.#remove(journal.directory));
+      if (isGone) {
         held -= journal.bytes;
       } else {
         live.push(journal);
