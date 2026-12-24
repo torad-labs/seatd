@@ -116,7 +116,9 @@ test("only what this folder's keeper made can go, whatever else is in there", as
     const own = endedJournal(`${root}/m-own`, 0);
     await sweep(own, "managed", FREE);
     const left = readdirSync(root).map((name) => `${root}/${name}`);
-    expect(left.toSorted()).toEqual([asked, backup, copy, foreign, kept, own, recent].toSorted());
+    expect(left.toSorted()).toEqual(
+      [asked, backup, copy, foreign, kept, own, recent, `${root}/sweep.json`].toSorted(),
+    );
   });
 });
 
@@ -134,7 +136,9 @@ test("a journal that somebody took up again in the meantime stays", async () => 
     const own = endedJournal(`${root}/m-own`, 0);
     // By the time its lease is free, whoever had it has written to it.
     const take: PathLease["take"] = (path: string): ReturnType<PathLease["take"]> => {
-      writeFileSync(`${old}/watermarks.json`, "{}");
+      if (path.endsWith("/capture")) {
+        writeFileSync(`${old}/watermarks.json`, "{}");
+      }
       return FREE.take(path);
     };
     await sweep(own, "managed", { take, begin: take });
@@ -153,7 +157,10 @@ test("a damaged journal is passed over and free for others, and the ones after i
       retire: () => ended.push("retired"),
     };
     // It is damaged only once its lease is taken.
-    const take: PathLease["take"] = (): ReturnType<PathLease["take"]> => {
+    const take: PathLease["take"] = (path: string): ReturnType<PathLease["take"]> => {
+      if (!path.endsWith("/capture")) {
+        return FREE.take(path);
+      }
       writeFileSync(`${damaged}/launch-1`, "{");
       return ok(held);
     };

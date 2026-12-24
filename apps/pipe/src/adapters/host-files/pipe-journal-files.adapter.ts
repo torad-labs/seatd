@@ -91,9 +91,9 @@ function writeFrameBytes(
 }
 
 /** Drops this journal's oldest files once it is known how many it may keep. It is written to meanwhile. */
-function trimToBudget(store: LiveJournalStore): void {
+function trimToBudget(store: LiveJournalStore, isAfterLoss: boolean): void {
   store.options
-    .keptBytes?.()
+    .keptBytes?.(isAfterLoss)
     .then((keptBytes) => {
       // A closed journal is an ended one, which goes as a whole.
       if (!store.isClosed) {
@@ -119,7 +119,7 @@ function rollWhenFull(store: LiveJournalStore): boolean {
     return false;
   }
   closeSync(fd);
-  trimToBudget(store);
+  trimToBudget(store, false);
   return true;
 }
 

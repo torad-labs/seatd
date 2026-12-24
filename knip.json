@@ -52,7 +52,7 @@
       ]
     },
     "apps/pipe": {
-      "entry": ["src/**/*.test.ts", "src/check/_check-lock-writer.adapter.ts"],
+      "entry": ["src/**/*.test.ts", "src/check/_check-lock-writer.adapter.ts", "src/adapters/host-files/_sweeper.ts"],
       "project": ["src/**/*.ts!"]
     },
     "apps/web": {
