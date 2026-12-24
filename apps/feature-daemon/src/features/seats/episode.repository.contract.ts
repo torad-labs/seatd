@@ -3,7 +3,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeRepository, NewEpisode, TerminalStamp } from "./episode.repository.ts";
-import { foundAgainTests, processStartTests } from "./episode-process-start.contract.ts";
+import { foundAgainTests, leaderStartTests, processStartTests } from "./episode-process-start.contract.ts";
 import { renameTests } from "./episode-rename.contract.ts";
 
 function seatNamed(raw: string): SeatName {
@@ -257,6 +257,7 @@ export function runEpisodeRepositoryContract(name: string, create: () => Episode
     supersededTests(create);
     renameTests(create);
     processStartTests(create);
+    leaderStartTests(create);
     foundAgainTests(create);
   });
 }

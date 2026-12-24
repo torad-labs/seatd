@@ -16,6 +16,7 @@ import { inStateTone, stateWord } from "../style/state-tone.policy.ts";
 import { type TreeNode, treeLines } from "../style/tree.policy.ts";
 import { activityStrip, type StripRecord, type StripWindow } from "./activity-strip.policy.ts";
 import { countText } from "./count-text.policy.ts";
+import { scopeText } from "./scope-text.policy.ts";
 
 /**
  * What a person reads of the seat list: a tree of the seats under their groups, each heading counting its
@@ -31,6 +32,8 @@ const DESKTOP_HEAD = "DESKTOP";
 /** The flat table's last column, where the seats carry a strip. */
 const RECENT_HEAD = "RECENT";
 const NO_VALUE = "-";
+/** What ends the first word of a seat's state. */
+const WORD_END = /[ ,]/u;
 
 /** Each seat's record of activity over the minutes its strip covers, ending now. */
 interface RecentActivity extends StripWindow {
@@ -43,14 +46,14 @@ interface SeatLook {
   readonly recent?: RecentActivity | undefined;
 }
 
-/** How the seat's process stands: running, exited with its code, or ended by a signal. */
+/** How the seat's process stands: running, and whether in another scope than the seat's, exited or ended by a signal. */
 function stateOf(row: SeatRow): string {
   if (!row.hasExited) {
     // A pipe seat's input and output are its caller's: it runs, and has no screen to show (32-pipe-seats.md).
     if (row.isPipe) {
-      return "running pipe";
+      return `running pipe${scopeText(row)}`;
     }
-    return "running";
+    return `running${scopeText(row)}`;
   }
   if (row.exitCode !== undefined) {
     return `exited ${row.exitCode}`;
@@ -72,7 +75,7 @@ function pidOf(row: SeatRow): string {
 /** The state in the tone of its first word: running, exited or signal. */
 function stateCell(row: SeatRow): Piece {
   const text = stateOf(row);
-  const [word = text] = text.split(" ");
+  const [word = text] = text.split(WORD_END);
   return inStateTone(word, text);
 }
 

@@ -12,11 +12,16 @@ import { createNamedSeatsBridge } from "./reading-bridges.ts";
  * and the server's test world both build it here.
  */
 export function buildUsage(deps: {
-  readonly seats: { list(): readonly UsageSeat[]; seatOf?(name: SeatName): SeatName };
+  readonly seats: {
+    list(): readonly UsageSeat[];
+    seatOf?(name: SeatName): SeatName;
+    hasChangedScope(seat: SeatName): boolean;
+  };
   readonly scopes: ScopeUsage;
 }): SeatUsageService {
+  const { named } = createNamedSeatsBridge(deps.seats);
   return createSeatUsageService({
-    seats: createNamedSeatsBridge(deps.seats),
+    seats: { named, hasChangedScope: (seat: SeatName) => deps.seats.hasChangedScope(seat) },
     scopes: deps.scopes,
   });
 }

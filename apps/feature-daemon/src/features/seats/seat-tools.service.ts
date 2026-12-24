@@ -10,6 +10,7 @@ import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.s
 import { dispatch } from "./seat-dispatch.service.ts";
 import { closeOutputLog } from "./seat-effects.service.ts";
 import type { SeatForegroundProcess } from "./seat-foreground.port.ts";
+import { hasChangedScope } from "./seat-leader-life.service.ts";
 import { seatKeyOf, seatNameOf } from "./seat-names.service.ts";
 import { launchFactsOf } from "./seat-queries.service.ts";
 import type { SeatLaunchFacts, SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
@@ -149,6 +150,8 @@ export interface SeatInfo {
   readonly isEphemeral?: boolean | undefined;
   /** Bounded key/value metadata tags (`{}` default). */
   readonly tags?: Readonly<Record<string, string>> | undefined;
+  /** Whether the seat's program runs in another scope than the seat's own. */
+  readonly hasChangedScope: boolean;
 }
 
 /** What a respawn changes from the seat's last spawn. Each field left undefined keeps the last spawn's. */
@@ -209,6 +212,7 @@ export async function seatInfoOf(core: SeatCore, seat: SeatName): Promise<SeatIn
     kind: runtime.classification.kind,
     isEphemeral: runtime.classification.isEphemeral,
     tags: runtime.classification.tags,
+    hasChangedScope: hasChangedScope(core, seat),
   };
 }
 

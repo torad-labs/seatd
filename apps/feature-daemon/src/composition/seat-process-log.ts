@@ -220,12 +220,12 @@ function createLoggingEpisodes(deps: {
     renameSeat: (id: EpisodeId, seat: SeatName): void => {
       stored.renameSeat(id, seat);
     },
-    replacePid: (id: EpisodeId, pid: number): void => {
-      stored.replacePid(id, pid);
+    replaceProcess: (id: EpisodeId, process: Parameters<EpisodeRepository["replaceProcess"]>[1]): void => {
+      stored.replaceProcess(id, process);
       // The log's own row dates the process's lookups, so it moves with the store's.
       const entry = tables.logged.get(id);
       if (entry !== undefined) {
-        tables.logged.set(id, { ...entry, pid });
+        tables.logged.set(id, { ...entry, pid: process.pid });
       }
     },
   };

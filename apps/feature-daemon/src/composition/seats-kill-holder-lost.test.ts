@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { HOLDER_ENDED_CAUSE, UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
+import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
 import type { SpawnedSeat } from "#features/seats/seat-service-deps.port.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { scopeOf } from "./_seats-fixtures.ts";
@@ -117,6 +118,10 @@ describe("a kill of a seat whose holder stopped answering, left to its exit whil
       const lives = createProcessSignalsMemory();
       const world = createSeatWorld({ isCapping: true, ...(state !== "unrecorded" && { lives }) });
       const seat = await world.spawned(spawnRequest("eli-1"));
+      if (state === "live") {
+        // The stop answers for the scope, and its leader outlives it.
+        world.scopes.stop = (): Promise<ScopeStopOutcome> => Promise.resolve("stopped");
+      }
       await world.seats.kill(seat.seat);
       if (state === "unreadable") {
         lives.obscure(seat.pid);

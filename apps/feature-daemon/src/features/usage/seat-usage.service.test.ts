@@ -43,7 +43,7 @@ function scopeOf(seat: string): ScopeName {
   return scope.value;
 }
 
-/** The daemon's seats: one read, one whose scope holds nothing, one that exited, and one with no scope. */
+/** The daemon's seats: one read, one whose scope holds nothing, one that exited, one with no scope, and one moved. */
 function world(accounting?: "summed"): ReturnType<typeof usageVerbs> {
   const memory = createScopeUsageMemory();
   const scopes = { ...memory, ...(accounting && { accounting }) };
@@ -53,9 +53,10 @@ function world(accounting?: "summed"): ReturnType<typeof usageVerbs> {
     { seat: seatNamed("empty"), pid: 11, scope: scopeOf("empty"), hasExited: false },
     { seat: seatNamed("gone"), pid: 12, scope: undefined, hasExited: true },
     { seat: seatNamed("bare"), pid: 13, scope: undefined, hasExited: false },
+    { seat: seatNamed("moved"), pid: 14, scope: scopeOf("moved"), hasExited: false },
   ];
   const service = createSeatUsageService({
-    seats: { named: () => ok(seats) },
+    seats: { named: () => ok(seats), hasChangedScope: (seat: SeatName) => seat === seatNamed("moved") },
     scopes,
     ...(accounting && { accounting }),
   });
@@ -81,6 +82,10 @@ test("the accounting marker distinguishes summed use without changing any seat, 
     },
     { seat: "gone", reason: "the seat has exited, and its scope ended with it" },
     { seat: "bare", reason: "the seat runs in no scope of its own" },
+    {
+      seat: "moved",
+      reason: "the seat's program moved to another scope, whose use is not the seat's alone",
+    },
   ];
   const request = { connectionLost: KEPT_CONNECTION, principal: HOST, args: {} };
   expect<unknown>(await world().seatUsage.run(request)).toStrictEqual({ kind: "reply", result: { seats } });

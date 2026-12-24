@@ -13,7 +13,7 @@ import type { SeatCore } from "./seat-core.service.ts";
  * A caller held until a spawn would be admitted (`waitCapacity`). Seats' transitions and survivor scans release it
  * (`seat-capacity.service.ts`); this holds it, lets it go at its deadline, when its connection closes or at the
  * quiesce, and asks the host what a refused spawn would ask: when a change frees a slot the last scan may still count,
- * and on a period while any caller waits, since a survivor scope that ends or a leader that leaves its scope announces
+ * and on a period while any caller waits, since a survivor scope that ends or a leader that ends unheard announces
  * itself to no one. One question is out at a time, and a caller arriving within a period of the last answer reuses
  * it, so the host is asked as often with two hundred callers as with one.
  */

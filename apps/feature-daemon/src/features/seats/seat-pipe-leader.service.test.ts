@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createContainmentMembershipMemory } from "@seatd/host/containment-membership.memory";
 import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
 import type { SeatSignal } from "./seat.types.ts";
@@ -20,7 +18,6 @@ import {
  */
 
 const LEADER_PID = 4000;
-const SCOPE_GRACE_MS = 1000;
 
 interface Leading {
   readonly deps: LeaderObservationDeps;
@@ -50,14 +47,8 @@ function leading(): Leading {
     },
   };
   const logger = createMemoryLogger();
-  const deps: LeaderObservationDeps = {
-    clock: createManualClock(),
-    logger,
-    membership: createContainmentMembershipMemory(),
-    pids,
-    scopeGraceMs: SCOPE_GRACE_MS,
-  };
-  const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined, isSeenInScope: false };
+  const deps: LeaderObservationDeps = { logger, pids };
+  const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined };
   return { deps, pids, logger, signalAsked, watch: (): LeaderWatch => watchOf(deps, leader) };
 }
 
@@ -122,7 +113,7 @@ describe("signaling without a process observer", () => {
     const world = leading();
     world.pids.run(LEADER_PID);
     const unasked: LeaderObservationDeps = { ...world.deps, pids: undefined };
-    const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined, isSeenInScope: false };
+    const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined };
     const watch = watchOf(unasked, leader);
 
     signalLeader(unasked, watch, "SIGTERM");

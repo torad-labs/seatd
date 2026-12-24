@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { createContainmentMembershipMemory } from "@seatd/host/containment-membership.memory";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
@@ -47,9 +46,7 @@ function running(): Running {
   const deps: PipeProcessDeps = {
     clock,
     logger: createMemoryLogger(),
-    membership: createContainmentMembershipMemory(),
     pids,
-    scopeGraceMs: POLL_MS,
     livenessPollMs: POLL_MS,
     isLauncherPresent: (): boolean => false,
     reportConnectionOf: () => undefined,
@@ -58,7 +55,7 @@ function running(): Running {
   const disposals: number[] = [];
   const pipe = startPipeProcess(
     deps,
-    { seat: seat.value, pid: LEADER_PID, scope: undefined, isSeenInScope: false },
+    { seat: seat.value, pid: LEADER_PID, scope: undefined },
     {
       onDisposed: (): void => {
         disposals.push(clock.now());
@@ -98,17 +95,23 @@ function settled(): Promise<void> {
 }
 
 describe("a pipe seat's process", () => {
-  test("a vanished leader ends the process even if replacement grace was pending", async () => {
+  test("a vanished leader ends the process, even one whose replacement never finished or whose pid is taken again", async () => {
     for (const phase of ["running", "replacing"]) {
-      const world = running();
-      await world.pass(POLL_MS * 2);
-      expect(world.exit(), phase).toBeUndefined();
-      if (phase === "replacing") {
-        world.pipe.beginReplace();
+      for (const pidThen of ["free", "taken"]) {
+        const label = `${phase}, its pid ${pidThen}`;
+        const world = running();
+        await world.pass(POLL_MS * 2);
+        expect(world.exit(), label).toBeUndefined();
+        if (phase === "replacing") {
+          world.pipe.beginReplace();
+        }
+        world.pids.end(LEADER_PID);
+        if (pidThen === "taken") {
+          world.pids.run(LEADER_PID);
+        }
+        await world.pass(NOTICE_MS);
+        expect(world.exit(), label).toEqual({ code: undefined, signal: undefined });
       }
-      world.pids.end(LEADER_PID);
-      await world.pass(NOTICE_MS);
-      expect(world.exit(), phase).toEqual({ code: undefined, signal: undefined });
     }
   });
 

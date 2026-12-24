@@ -4,12 +4,20 @@ import type { PipePlan } from "#features/seats/seat-pipe-launch.port.ts";
 import { PIPE_EXIT_REPORT_GRACE_MS } from "#features/seats/seat-pipe-process.service.ts";
 import { PIPE_LIVENESS_POLL_MS } from "#features/seats/seat-pipes.service.ts";
 import { CLOSED_AS_IDLE } from "#kernel/verb-handler.ts";
-import { HANDOVER_DEADLINE_MS, HOLDING, lookOnce, looks, SEAT, started } from "./_pipe-seat-world.ts";
+import {
+  CALLER_PID,
+  HANDOVER_DEADLINE_MS,
+  HOLDING,
+  lookOnce,
+  looks,
+  SEAT,
+  started,
+} from "./_pipe-seat-world.ts";
 import { createSeatWorld, exitsHeard, type SeatWorld, seatNamed, until } from "./_seat-world.ts";
 
 /*
  * A pipe seat whose leader is gone before its launcher has said how it ended (32-pipe-seats.md section 3), over the
- * real seat service and the host's scopes in memory: how it ended is the launcher's to say for as long as the launcher
+ * real seat service and the host's processes in memory: how it ended is the launcher's to say for as long as the launcher
  * may be there to say it, and a seat whose launcher is gone ends at the next look, with no exit.
  */
 
@@ -56,7 +64,7 @@ interface Running {
 async function running(holding?: SeatHolding): Promise<Running> {
   const world = createSeatWorld({ isCapping: true, ...(holding !== undefined && { holding }) });
   const launcher = new AbortController();
-  const { plan, scope } = await started(world, { connectionLost: launcher.signal });
+  const { plan } = await started(world, { connectionLost: launcher.signal });
   const watched = world.watch(seatNamed(SEAT));
   await lookOnce(world);
   return {
@@ -64,7 +72,7 @@ async function running(holding?: SeatHolding): Promise<Running> {
     plan,
     launcher,
     exits: () => exitsHeard(watched),
-    endProgram: () => world.scopes.loseLeader(scope),
+    endProgram: () => world.pids.end(CALLER_PID),
   };
 }
 

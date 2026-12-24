@@ -1,5 +1,6 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatCore } from "./seat-core.service.ts";
+import { programScopeOf } from "./seat-leader-life.service.ts";
 import type { SeatProcessInspector } from "./seat-process-inspection.port.ts";
 
 type SeatProcessCheckState = "owned" | "not-owned" | "unknown";
@@ -44,7 +45,7 @@ async function checkSeatProcess(
   }
   try {
     const inspection = await inspector.check(
-      { pid: state.pid, scope: state.scope },
+      { pid: state.pid, scope: programScopeOf(core, input.seat) },
       { pid: input.pid, procStart: input.procStart },
     );
     return { ...input, ...inspection };

@@ -3,6 +3,7 @@ import { createDeclarationRepositoryMemory } from "#features/declarations/declar
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
 import {
   CALLER_PID,
+  HANDOVER_DEADLINE_MS,
   HOLDING,
   nextWorldOver,
   RESTART,
@@ -107,7 +108,10 @@ describe("a renamed pipe seat's name after a restart, before its caller register
   test("goes at the start of a daemon that finds its process gone, its name free", async () => {
     const first = createSeatWorld({ isCapping: true, holding: HOLDING });
     await renamedPipe(first);
-    const next = await restartedOver(first, RESTART);
+    await first.seats.drain({ deadlineMs: HANDOVER_DEADLINE_MS });
+    first.pids.end(CALLER_PID);
+    const next = nextWorldOver(first);
+    await next.seats.takeOver();
     expect(next.seatNames.list()).toEqual([]);
     expect(next.seats.isNameTaken(RENAMED)).toBe(false);
     expect(rows(next)).toEqual([]);

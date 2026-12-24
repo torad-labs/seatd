@@ -4,6 +4,7 @@ import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Result } from "#kernel/result.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatRunsDaemon, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import type { AdoptedSeat } from "./seat-adoption.service.ts";
@@ -29,7 +30,7 @@ import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.servic
 import { seatWrites } from "./seat-input.service.ts";
 import type { SeatPressure, SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
-import { recordLeader } from "./seat-leader-life.service.ts";
+import { programPlaces, recordLeader } from "./seat-leader-life.service.ts";
 import {
   isNameTaken,
   namesOfSeat,
@@ -40,7 +41,7 @@ import {
   seatNameOf,
 } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
-import type { PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
+import type { PipeAdoption, PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
 import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
 import { seatPressure } from "./seat-pressure.service.ts";
 import { checkSeatProcess, type SeatProcessCheck } from "./seat-process-check.service.ts";
@@ -92,6 +93,13 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
       }
       return sessionOfEpisode(core, episode);
     },
+    storedStartOf: ({ seat, pid, scope }: PipeAdoption): string | undefined => {
+      const latest = deps.episodes.latestOf(seat);
+      if (latest?.pid !== pid || latest.scope !== scope) {
+        return undefined;
+      }
+      return latest.leaderStart;
+    },
     isDraining: () => core.isDraining,
     clock: deps.clock,
     logger: deps.logger,
@@ -107,10 +115,11 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
     onProcessReplaced: (seat: SeatName, pid: number): void => {
       const runtime = core.runtimes.get(seat);
       if (runtime !== undefined) {
-        recordLeader({ core, runtime }, pid);
+        const generation = { core, seat, runtime };
+        recordLeader(generation, pid);
         // The replacement is confirmed only now; events stamps pipe output with the live pid, as for a spawn.
         core.deps.notices.replaced?.(seat, { pid });
-        dispatch({ core, seat, runtime }, { kind: "leaderReplaced", pid });
+        dispatch(generation, { kind: "leaderReplaced", pid });
       }
     },
   });
@@ -198,6 +207,10 @@ export interface SeatService {
   list(): readonly SeatSummary[];
   /** The one seat's row of `list`, or undefined for a seat the daemon does not hold. */
   summary(seat: SeatName): SeatSummary | undefined;
+  /** Whether the seat's program moved out of the seat's scope into another, so the seat's caps no longer hold it. */
+  hasChangedScope(seat: SeatName): boolean;
+  /** The scope the seat's program is found in: undefined for a seat in none, and once its program changed scope. */
+  programScopeOf(seat: SeatName): ScopeName | undefined;
   /**
    * The pressure on the seat's current generation and what it cost since it began, or undefined for a seat the
    * daemon holds no generation of (`seat-pressure.service.ts`).
@@ -335,6 +348,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     forgetExited: (seat: SeatName) => forgetExitedSeat(core, seat),
     list: () => listSeats(core),
     summary: (seat: SeatName) => seatSummary(core, seat),
+    ...programPlaces(core),
     pressure: (seat: SeatName) => seatPressure(core, seat),
     isAlive: (seat: SeatName) => isSeatAlive(core, seat),
     isAttachable: (seat: SeatName) => isSeatAttachable(core, seat),

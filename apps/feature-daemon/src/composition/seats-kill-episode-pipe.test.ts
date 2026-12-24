@@ -6,9 +6,9 @@ import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_sea
 
 /*
  * A Stop of a pipe seat's child by its episode (32-pipe-seats.md). A child in a scope is stopped through its scope,
- * which is bound to it: the Stop is true only when the scope reports `stopped`, and a scope that finds no unit while
- * the child still runs in it is answered at the child's end. A child in no scope is held only by
- * its pid, to which no signal can be bound when it is sent, so its Stop is refused before anything is dispatched.
+ * which is bound to it, and one its scope finds no unit for while it still runs is ended by its own life: the Stop is
+ * true only when one of the two ended it, and is answered at the child's end. The Stop of a child in no scope is
+ * refused before anything is dispatched.
  * The host here is in memory, its scopes and pids made to answer as a failing host does; no real process is signalled.
  */
 
@@ -81,20 +81,34 @@ describe("a Stop of a pipe seat's child that runs in a scope", () => {
     expect((await world.seats.killEpisode(episodeOf(spawned))).isStopped).toBe(false);
   });
 
-  test("whose scope reports no unit while its child still runs there sends the child SIGKILL and is false at its exit", async () => {
+  test("whose scope reports no unit while its child still runs hangs up on the child itself and is true at its exit", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const { spawned, scope } = await started(world);
+    const { spawned } = await started(world);
     world.scopes.stop = (): Promise<ScopeStopOutcome> => Promise.resolve("gone");
 
     const stopping = world.seats.killEpisode(episodeOf(spawned));
     await lookOnce(world);
-    expect(world.pids.signals).toEqual([{ pid: CALLER_PID, signal: "SIGKILL" }]);
-    // The child ends, and with it its place in the scope.
-    world.pids.end(CALLER_PID);
-    world.scopes.loseLeader(scope);
+
+    expect(world.pids.signals).toEqual([{ pid: CALLER_PID, signal: "SIGHUP" }]);
+    await lookOnce(world);
+
+    expect((await stopping).isStopped).toBe(true);
+    expect(world.seats.isAlive(SEAT)).toBe(false);
+  });
+
+  test("whose scope reports no unit is false when its child ended on its own before it could be hung up on", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const { spawned } = await started(world);
+    world.scopes.stop = (): Promise<ScopeStopOutcome> => {
+      world.pids.end(CALLER_PID);
+      return Promise.resolve("gone");
+    };
+
+    const stopping = world.seats.killEpisode(episodeOf(spawned));
     await lookOnce(world);
 
     expect((await stopping).isStopped).toBe(false);
+    expect(world.pids.signals).toEqual([]);
     expect(world.seats.isAlive(SEAT)).toBe(false);
   });
 });

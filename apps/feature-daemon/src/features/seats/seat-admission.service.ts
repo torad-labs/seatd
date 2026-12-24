@@ -17,7 +17,7 @@ import {
   type SeatRuntime,
 } from "./seat-core.service.ts";
 import { dispatch, runAdmissionEffects } from "./seat-dispatch.service.ts";
-import { isLeaderGone, placeOfLeader } from "./seat-leader-life.service.ts";
+import { placeOfScopedLeader } from "./seat-leader-life.service.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { endedSeatCalled, isCalledByAnotherSeat } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
@@ -35,23 +35,14 @@ interface Approval {
 }
 
 /**
- * A scoped seat whose leader left its scope gets no exit, so it would hold its name and its slot
- * forever. A killed one too: its kill waits for an exit that never comes. Checked only where a
- * spawn would be refused (`server/Dispatch.kt:539-547,825-833`; `pty/Lifecycle.kt:1508-1531`).
+ * A scoped seat whose leader ended with no exit heard would hold its name and its slot forever. A killed one too: its
+ * kill waits for an exit that never comes. Checked only where a spawn would be refused
+ * (`server/Dispatch.kt:539-547,825-833`; `pty/Lifecycle.kt:1508-1531`). Only a proof that the leader's life ended ends
+ * the seat: not a leader that moved to another scope, nor an answer the host cannot give.
  */
 function reconcileVanished(core: SeatCore, seat: SeatName): void {
-  const state = core.deps.registry.get(seat)?.state;
   const runtime = core.runtimes.get(seat);
-  if (
-    (state?.kind !== "live" && state?.kind !== "killing") ||
-    state.scope === undefined ||
-    runtime === undefined
-  ) {
-    return;
-  }
-  // Only a proof that the leader's life ended, or that it left its scope, ends the seat; an answer the host cannot
-  // give never does.
-  if (isLeaderGone(placeOfLeader({ core, runtime }, { scope: state.scope, pid: state.pid }))) {
+  if (runtime !== undefined && placeOfScopedLeader(core, seat) === "ended") {
     dispatch({ core, seat, runtime }, { kind: "leaderVanished" });
   }
 }
@@ -235,7 +226,7 @@ function hasStuckSeatNamed(core: SeatCore, seat: SeatName): boolean {
 
 /**
  * At the ceiling, asks again what may have freed a slot without telling: a survivor or stuck scope that ended, and a
- * seat whose leader left its scope. Once a scan has answered, rescan only when survivors or stuck scopes hold slots,
+ * seat whose leader ended unheard. Once a scan has answered, rescan only when survivors or stuck scopes hold slots,
  * so a flood of refusals at a ceiling this daemon's live seats hold asks the containment nothing
  * (`server/Dispatch.kt:866-884`).
  */

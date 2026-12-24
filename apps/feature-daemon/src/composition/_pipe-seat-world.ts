@@ -66,14 +66,22 @@ async function planned(world: SeatWorld, ask: PipeAsk = {}): Promise<Planned> {
   return { plan, scope: plan.scope, spawning };
 }
 
+/** What a pipe seat is started with beyond its launch. */
+interface StartAsk extends PipeAsk {
+  readonly pid?: number;
+  /** The process that started the caller's, where that matters. */
+  readonly parent?: number;
+  readonly connectionLost?: AbortSignal;
+}
+
 /** A pipe seat whose caller started its process, which the host runs, and said so on a connection, if one is given. */
 async function started(
   world: SeatWorld,
-  ask: PipeAsk & { readonly pid?: number; readonly connectionLost?: AbortSignal } = {},
+  ask: StartAsk = {},
 ): Promise<Planned & { readonly spawned: SpawnedSeat }> {
-  const { pid = CALLER_PID, connectionLost } = ask;
+  const { pid = CALLER_PID, parent, connectionLost } = ask;
   const pipe = await planned(world, ask);
-  world.pids.run(pid);
+  world.pids.run(pid, parent);
   const report = world.seats.pipes.report(pipe.plan.seat, {
     token: pipe.plan.token,
     event: { kind: "started", pid },
@@ -113,13 +121,19 @@ async function restartedOver(
   return next;
 }
 
-/** The world a next daemon runs in over `world`'s disk and stored renames, before it takes anything over. */
+/**
+ * The world a next daemon runs in over `world`'s disk, stored renames, host and seat ceiling, before it takes anything
+ * over.
+ */
 function nextWorldOver(world: SeatWorld): SeatWorld {
   return createSeatWorld({
     isCapping: true,
     holding: HOLDING,
     stores: () => world.stores,
     seatNames: world.seatNames,
+    pids: world.pids,
+    ...(world.lives !== undefined && { lives: world.lives }),
+    ...(world.maxSeats !== undefined && { maxSeats: world.maxSeats }),
   });
 }
 
@@ -132,7 +146,6 @@ async function registeredWith(
   seat: Planned & { readonly pid: number },
   replacement?: number,
 ): Promise<RegisteredAgain> {
-  next.scopes.seedSurvivor(seat.scope);
   const adopted = await next.seats.pipes.adopt({
     requester: { kind: "host" },
     seat: seat.plan.seat,

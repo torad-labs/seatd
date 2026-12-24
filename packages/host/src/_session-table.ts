@@ -29,6 +29,8 @@ interface Scripted {
   readonly group?: string;
   /** Its environment cannot be read, as a restricted binary's on macOS. */
   readonly isHidden?: boolean;
+  /** Only its identity can be read, and it is not listed as the user's, as a setuid program or root's on macOS. */
+  readonly isForeign?: boolean;
   readonly use?: MemoryProcess["use"];
 }
 
@@ -77,10 +79,12 @@ function createSessionTable(): SessionTable {
       environment[SCOPE_GROUP_VARIABLE] = scripted.group;
     }
     let unreadable: MemoryProcess["unreadable"] = [];
-    if (scripted.isHidden === true) {
+    if (scripted.isForeign === true) {
+      unreadable = ["fact", "children", "environment"];
+    } else if (scripted.isHidden === true) {
       unreadable = ["environment"];
     }
-    const holds: MemoryProcess = { environment, unreadable };
+    const holds: MemoryProcess = { environment, unreadable, isOtherUser: scripted.isForeign === true };
     if (scripted.use !== undefined) {
       facts.put(factOf(scripted), { ...holds, use: scripted.use });
       return;

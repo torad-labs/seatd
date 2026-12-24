@@ -1,3 +1,4 @@
+import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { CapName } from "#kernel/seat-caps.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
@@ -57,6 +58,9 @@ export interface ScopeLaunch {
 
 /** `stopped`: it was running and is now ended. `gone`: there was nothing of that id. `failed`: neither is known. */
 export type ScopeStopOutcome = "stopped" | "gone" | "failed";
+
+/** The processes a stop leaves alone with all they started, asked at each look, since they come and go meanwhile. */
+export type SparedProcesses = () => readonly (ExactProcess | PidOnly)[];
 
 /**
  * One survivor scan. `known` is a scan that answered, and its list is every live seat scope, so an

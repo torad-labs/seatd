@@ -5,7 +5,7 @@ import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
 import type { WriteOutcome } from "./seat-input.types.ts";
-import type { ScopeLaunch } from "./seat-scopes.port.ts";
+import type { ScopeLaunch, ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
 import type { SeatOwner } from "./seat-tag.policy.ts";
 
 /** Everything a launcher needs to start one seat process. The environment is already sanitized. */
@@ -56,6 +56,11 @@ export interface SeatProcess extends Disposable {
   signal(signal: SeatSignal): void;
   /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
   stopExact?(clock: Clock): Promise<boolean>;
+  /**
+   * Ends the process, by its own start, and what it started (`TreeStop`): how a seat ends a process no terminal holds
+   * where its scope's stop does not reach it, as once it moved to another scope. `failed` when it may still run.
+   */
+  stopTree?(spared: SparedProcesses): Promise<ScopeStopOutcome>;
   /**
    * Whether this process's exit would be reported as it happens: false while the holder that holds it does not
    * answer. Absent for a process whose exit is always reported, as one this daemon runs itself.

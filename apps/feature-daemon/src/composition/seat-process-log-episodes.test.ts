@@ -23,7 +23,7 @@ describe("seat process log, the episodes the seat service writes through it", ()
     at(FIRST_START_MS);
     const { id } = await start(alpha, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS });
 
-    log.episodes.replacePid(id, REPLACEMENT_PID);
+    log.episodes.replaceProcess(id, { pid: REPLACEMENT_PID });
 
     expect(stored.get(id)?.pid).toBe(REPLACEMENT_PID);
     expect(log.list().map((entry) => [entry.seat, entry.process.pid])).toEqual([[alpha, REPLACEMENT_PID]]);

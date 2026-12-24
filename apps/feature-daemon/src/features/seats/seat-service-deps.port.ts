@@ -30,7 +30,7 @@ import type { SeatLauncher } from "./seat-launcher.port.ts";
 import type { SeatNameRepository } from "./seat-name.repository.ts";
 import type { SeatNotices } from "./seat-notices.port.ts";
 import type { SeatOutputLogs } from "./seat-output-log.port.ts";
-import type { PidControl } from "./seat-pipe.port.ts";
+import type { PidControl, TreeStop } from "./seat-pipe.port.ts";
 import type { SeatProcessInspector } from "./seat-process-inspection.port.ts";
 import type { ScopeLimits, SeatScopes } from "./seat-scopes.port.ts";
 import type { SeatScreens } from "./seat-screens.port.ts";
@@ -114,8 +114,8 @@ export interface SeatServiceDeps {
   readonly outputLogs?: SeatOutputLogs | undefined;
   /** Which program holds a seat's terminal, for `seatInfo`. Absent, it reports none. */
   readonly foreground?: SeatForeground | undefined;
-  /** Signals and liveness for pipe seats' processes, which no terminal holds (32-pipe-seats.md). */
-  readonly pids?: PidControl | undefined;
+  /** Signals, stops and liveness for pipe seats' processes, which no terminal holds (32-pipe-seats.md). */
+  readonly pids?: (PidControl & TreeStop) | undefined;
   /**
    * The model switch a program's profile names, handed in its pipe seat's plan so the launcher can swap the program
    * under the seat (32-pipe-seats.md section 2.1). Absent, every line reaches the program the launcher started.

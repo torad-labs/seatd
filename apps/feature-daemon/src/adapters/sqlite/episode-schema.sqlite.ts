@@ -61,3 +61,12 @@ export const EPISODE_CLASSIFICATION_MIGRATION_SQL = `
 export const OPEN_EPISODES_BY_SEAT_MIGRATION_SQL = `
   CREATE INDEX episodes_open_seat ON episodes(seat, id) WHERE end_reason IS NULL;
 `;
+
+/**
+ * Migration 33: the start the host gave the episode's process, beside its pid. A program that moved out of its seat's
+ * scope is told by it from a later process of the same pid, when its caller registers it with the next daemon. A row
+ * written before it has none.
+ */
+export const EPISODE_LEADER_START_MIGRATION_SQL = `
+  ALTER TABLE episodes ADD COLUMN leader_start TEXT;
+`;

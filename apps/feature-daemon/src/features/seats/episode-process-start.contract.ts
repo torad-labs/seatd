@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { type ProcessStart, parseProcessStart } from "@seatd/host/process-start";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
@@ -33,6 +34,14 @@ function scopeNamed(raw: string): ScopeName {
   return parsed.value;
 }
 
+function startNamed(raw: string): ProcessStart {
+  const parsed = parseProcessStart(raw);
+  if (parsed === undefined) {
+    throw new Error(`bad process start in contract: ${raw}`);
+  }
+  return parsed;
+}
+
 const SEAT = seatNamed("desk-1");
 const SCOPE = scopeNamed("seatd-spawn-desk-1-0abc.scope");
 const OTHER_SCOPE = scopeNamed("seatd-spawn-desk-1-0def.scope");
@@ -42,6 +51,7 @@ function ran(
   repository: EpisodeRepository,
   episode: {
     readonly pid: number;
+    readonly leaderStart?: ProcessStart;
     readonly scope: ScopeName | undefined;
     readonly startedAt: number;
     readonly pipeOrigin?: EpisodeId;
@@ -97,6 +107,21 @@ export function processStartTests(create: () => EpisodeRepository): void {
   });
 }
 
+/** Which life of its pid an episode's process is, as every episode repository keeps it, which the same contract runs. */
+export function leaderStartTests(create: () => EpisodeRepository): void {
+  test("an episode keeps the start of its process, and the next program's once that takes its place", () => {
+    const repository = create();
+    const first = startNamed("81234");
+    const next = startNamed("90210");
+    const id = ran(repository, { pid: PID, leaderStart: first, scope: SCOPE, startedAt: LAUNCHED_AT });
+    expect(repository.latestOf(SEAT)).toMatchObject({ id, pid: PID, leaderStart: first });
+    repository.replaceProcess(id, { pid: OTHER_PID, leaderStart: next });
+    expect(repository.latestOf(SEAT)).toMatchObject({ id, pid: OTHER_PID, leaderStart: next });
+    repository.replaceProcess(id, { pid: PID });
+    expect(repository.latestOf(SEAT)?.leaderStart).toBeUndefined();
+  });
+}
+
 /** How an episode is found again once its seat has another program or another name, which the same contract runs. */
 export function foundAgainTests(create: () => EpisodeRepository): void {
   test("the latest adoption follows a pipe through a model switch, not a subsequent namesake", () => {
@@ -104,7 +129,7 @@ export function foundAgainTests(create: () => EpisodeRepository): void {
     const launch = { pid: PID, scope: undefined, startedAt: LAUNCHED_AT };
     const pipeOrigin = ran(repository, launch);
     const adoption = ran(repository, { ...launch, pipeOrigin }, { isOpen: true });
-    repository.replacePid(adoption, OTHER_PID);
+    repository.replaceProcess(adoption, { pid: OTHER_PID });
     repository.stampTerminal(adoption, {
       at: TAKEN_AGAIN_AT,
       reason: "natural",

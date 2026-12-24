@@ -17,7 +17,10 @@ interface FrozenHold {
   onExit(): void;
 }
 
-function createFrozenHold(deps: { readonly pids: PidControl; readonly logger: Logger }): FrozenHold {
+function createFrozenHold(deps: {
+  readonly pids: Pick<PidControl, "signal">;
+  readonly logger: Logger;
+}): FrozenHold {
   const frozen = new Map<number, string>();
   const onExit = (): void => {
     for (const [pid, start] of frozen) {

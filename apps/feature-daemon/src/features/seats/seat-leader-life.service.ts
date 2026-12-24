@@ -1,16 +1,19 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
-import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
-import { provesLeaderGone } from "./seat-membership.service.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.ts";
+import { scopeOf } from "./seat-state-view.policy.ts";
 
 /*
  * A seat's leader is one life of its pid, never the number alone. Its life is read as it becomes the seat's, while
  * its pid is still its own, and every question of whether it is gone asks that life first: a process the host gave
- * the number once the leader ended, unheard, is never taken for it, whatever it is or wherever it runs.
+ * the number once the leader ended, unheard, is never taken for it, whatever it is or wherever it runs. Only that end
+ * makes a leader gone: a program that moved to another scope, as `systemd-run --user --scope` moves the program it
+ * becomes, is still the seat's leader.
  */
 
-/** Where a seat's leader is: `ended` once its life has, or else where the host places it now. */
+/** Where a seat's leader is: `ended` once its life has, or else where the host places that life now. */
 type LeaderPlace = Membership | "ended";
 
 /** One generation of a seat, as a question of its leader needs it. */
@@ -25,15 +28,32 @@ interface AskedLeader {
   readonly pid: number;
 }
 
+/** The life of `pid` the seat's latest episode was stored with, while it still runs. */
+function storedLifeOf({ core, seat }: SeatGeneration, pid: number): ExactProcess | undefined {
+  const { episodes, lives } = core.deps;
+  const latest = episodes.latestOf(seat);
+  if (latest?.pid !== pid || latest.leaderStart === undefined) {
+    return undefined;
+  }
+  const life = { pid, start: latest.leaderStart };
+  if (lives?.presenceOf(life) !== "alive") {
+    return undefined;
+  }
+  return life;
+}
+
 /**
- * Records the life `pid` names now as the generation's leader, which has just become the seat's: nothing ended
- * it yet, so the number is still its own. Where the host cannot read it, none is recorded.
+ * Records the life `pid` names now as the generation's leader, which has just become the seat's: nothing ended it yet,
+ * so the number is still its own. The host names no life of another user, as a program `pkexec` starts is, so that one
+ * is known by what an earlier daemon stored of it. A leader neither names is recorded as none.
  */
-function recordLeader(owner: LeaderOwner, pid: number): void {
-  const life = owner.core.deps.lives?.lifeOf(pid);
-  owner.runtime.leader = undefined;
+function recordLeader(generation: SeatGeneration, pid: number): void {
+  const { core, runtime } = generation;
+  const life = core.deps.lives?.lifeOf(pid);
   if (life?.kind === "known") {
-    owner.runtime.leader = life.value;
+    runtime.leader = life.value;
+  } else {
+    runtime.leader = storedLifeOf(generation, pid);
   }
 }
 
@@ -49,26 +69,68 @@ function leaderLifeOf(runtime: SeatRuntime | undefined, pid: number | undefined)
 /**
  * Where the seat's leader is. A recorded life that has ended is `ended`, whatever holds its pid now. One still
  * running is placed by the host. One whose presence the host will not say proves nothing, and is `unknown`. A leader
- * whose life was never read is placed by its pid, as the host alone can.
+ * whose life was never read is `ended` once no process has its pid, and is placed by that pid until then, but for one
+ * outside the scope, which may be another process and is `unknown`.
  */
 function placeOfLeader(owner: LeaderOwner, leader: AskedLeader): LeaderPlace {
   const { deps } = owner.core;
   const life = leaderLifeOf(owner.runtime, leader.pid);
-  if (life !== undefined && deps.lives !== undefined) {
-    const presence = deps.lives.presenceOf(life);
-    if (presence === "gone") {
-      return "ended";
-    }
-    if (presence === "unknown") {
-      return "unknown";
-    }
+  const presence = deps.lives?.presenceOf(life ?? { pid: leader.pid });
+  if (presence === "gone") {
+    return "ended";
   }
-  return deps.membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid);
+  if (life !== undefined && presence === "unknown") {
+    return "unknown";
+  }
+  const place = deps.membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid);
+  if (life === undefined && place === "outside") {
+    return "unknown";
+  }
+  return place;
 }
 
-/** Whether the seat's leader is proven gone from its scope: its life ended, or it is proven to have left. */
-function isLeaderGone(place: LeaderPlace): boolean {
-  return place === "ended" || provesLeaderGone(place);
+/** Where the leader of a seat in a scope is, while it may still run; undefined for a seat with none such. */
+function placeOfScopedLeader(core: SeatCore, seat: SeatName): LeaderPlace | undefined {
+  const state = core.deps.registry.get(seat)?.state;
+  const runtime = core.runtimes.get(seat);
+  if ((state?.kind !== "live" && state?.kind !== "killing") || runtime === undefined) {
+    return undefined;
+  }
+  if (state.scope === undefined) {
+    return undefined;
+  }
+  return placeOfLeader({ core, runtime }, { scope: state.scope, pid: state.pid });
+}
+
+/**
+ * Whether the seat's program runs in another scope than the seat's own. A seat's `systemd-run` whose parent ended
+ * before systemd moved it in reads so too, until it is moved.
+ */
+function hasChangedScope(core: SeatCore, seat: SeatName): boolean {
+  return placeOfScopedLeader(core, seat) === "outside";
+}
+
+/**
+ * The scope the seat's program is found in: its own, or undefined for a seat in none, and for one whose program changed
+ * scope. That program is read as its own tree, since the scope it moved to may hold other programs too.
+ */
+function programScopeOf(core: SeatCore, seat: SeatName): ScopeName | undefined {
+  const state = core.deps.registry.get(seat)?.state;
+  if (state === undefined || hasChangedScope(core, seat)) {
+    return undefined;
+  }
+  return scopeOf(state);
+}
+
+/** Where the program of a seat of `core` runs, as the seat service answers it. */
+function programPlaces(core: SeatCore): {
+  hasChangedScope(seat: SeatName): boolean;
+  programScopeOf(seat: SeatName): ScopeName | undefined;
+} {
+  return {
+    hasChangedScope: (seat: SeatName) => hasChangedScope(core, seat),
+    programScopeOf: (seat: SeatName) => programScopeOf(core, seat),
+  };
 }
 
 /**
@@ -102,13 +164,15 @@ function killLeaderLife(owner: LeaderOwner, pid: number): boolean {
   return signalLeaderLife(owner, { pid, signal: "SIGKILL" }) === "sent";
 }
 
-export type { LeaderPlace };
 export {
-  isLeaderGone,
+  hasChangedScope,
   isLeaderLifeEnded,
   killLeaderLife,
   leaderLifeOf,
   placeOfLeader,
+  placeOfScopedLeader,
+  programPlaces,
+  programScopeOf,
   recordLeader,
   signalLeaderLife,
 };

@@ -1,3 +1,4 @@
+import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import {
   type ClientTokenRepositoryMemory,
   createClientTokenRepositoryMemory,
@@ -22,6 +23,7 @@ import {
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
 import type { ExecutableLookup } from "#features/seats/executable-lookup.port.ts";
+import { createPidControlMemory, type PidControlMemory } from "#features/seats/pid-control.memory.ts";
 import type { ProviderTrustSettings } from "#features/seats/provider-trust.policy.ts";
 import { createSeatLauncherMemory } from "#features/seats/seat-launcher.memory.ts";
 import { createSeatStorageMemory, type MemoryCheckpoints } from "#features/seats/seat-storage.memory.ts";
@@ -59,6 +61,8 @@ interface MemoryDoublesOptions {
   readonly outbox?: DeliveryRepository;
   readonly messageTranscripts?: TranscriptEdgeMemory;
   readonly isCapping?: boolean;
+  /** The host's processes by their lives, where a world has them; absent, the machine's own table. */
+  readonly lives?: ProcessSignalsMemory;
   readonly harnessProfiles?: string;
   readonly hasLocalHarness?: boolean;
 }
@@ -89,6 +93,8 @@ interface MemoryMachine {
   readonly engines: MemoryEngines;
   readonly launcher: MemoryLauncher;
   readonly scopes: MemoryScopes;
+  /** The host's processes by pid, where a pipe seat's program runs. */
+  readonly pids: PidControlMemory;
   readonly harnesses: HarnessCatalog;
   readonly machineFiles: ReadonlySet<string>;
   /** The machine's files as trust and a declared start look them up. */
@@ -150,7 +156,11 @@ function createMemoryStores(options: MemoryDoublesOptions | undefined): MemorySt
 function createMemoryMachine(options: MemoryDoublesOptions | undefined): MemoryMachine {
   const engines = createMemoryEngines();
   const launcher = createMemoryLauncher(createSeatLauncherMemory({ firstPid: 4000 }));
-  const scopes = createMemoryScopes(options?.isCapping ?? false);
+  const pids = createPidControlMemory(options?.lives);
+  const scopes = createMemoryScopes({
+    isCapping: options?.isCapping ?? false,
+    endLeader: (pid: number): void => pids.end(pid),
+  });
   const harnesses = harnessesOf(options?.harnessProfiles);
   // Every harness a profile names is installed in /usr/bin, the local one only when the test says so.
   const machineFiles = machineFilesOf(harnesses, options?.hasLocalHarness === true);
@@ -158,6 +168,7 @@ function createMemoryMachine(options: MemoryDoublesOptions | undefined): MemoryM
     engines,
     launcher,
     scopes,
+    pids,
     harnesses,
     machineFiles,
     executables: machineLookupOf(machineFiles),

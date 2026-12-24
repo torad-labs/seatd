@@ -139,6 +139,7 @@ async function readSeatStatus(
     declarationSource: declarationResult.source,
     lastAssistant: lastAssistantOf(transcriptText, deps.screen, seat),
     pressure: deps.process.pressure(seat),
+    hasChangedScope: deps.process.hasChangedScope(seat),
   });
 }
 

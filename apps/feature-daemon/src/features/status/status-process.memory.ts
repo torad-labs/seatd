@@ -15,6 +15,7 @@ interface ProcessRecord {
   readonly launch?: StatusLaunchSnapshot | undefined;
 }
 
+/** The seats' processes in memory, none of which leaves its seat's scope. */
 export interface StatusProcessMemory extends StatusProcessPort {
   set(seat: SeatName, record: ProcessRecord): void;
   /** The pressure the seat's run reads as, until it is set again or the seat is removed. */
@@ -34,6 +35,7 @@ export function createStatusProcessMemory(): StatusProcessMemory {
       return { ...record, work: record.work, launch: record.launch };
     },
     pressure: (seat: SeatName): StatusPressureSnapshot | undefined => pressures.get(seat),
+    hasChangedScope: (): boolean => false,
     set: (seat: SeatName, record: ProcessRecord): void => {
       entries.set(seat, record);
     },

@@ -107,12 +107,16 @@ export function declaredHarnessesOf(harnesses: HarnessCatalog): HarnessRules {
   };
 }
 
-/** Status's process section: the seats service's own row for the seat, tombstones included, and its run's pressure. */
+/**
+ * Status's process section: the seats service's own row for the seat, tombstones included, its run's pressure, and
+ * whether its program changed scope.
+ */
 export function createStatusProcessBridge(
-  seats: Pick<SeatService, "summary" | "pressure">,
+  seats: Pick<SeatService, "summary" | "pressure" | "hasChangedScope">,
 ): StatusProcessPort {
   return {
     pressure: (seat: SeatName): ReturnType<StatusProcessPort["pressure"]> => seats.pressure(seat),
+    hasChangedScope: (seat: SeatName): boolean => seats.hasChangedScope(seat),
     describe: (seat: SeatName): ReturnType<StatusProcessPort["describe"]> => {
       const row = seats.summary(seat);
       if (row === undefined) {
@@ -273,7 +277,7 @@ export function createStatusTranscriptBridge(transcripts: TranscriptReads): Stat
  * exited seat has none, so no transcript is ever found from a process that is gone (15-fleet-commands.md §8).
  */
 export function createSeatProcessReader(deps: {
-  readonly seats: Pick<SeatService, "summary">;
+  readonly seats: Pick<SeatService, "summary" | "programScopeOf">;
   readonly episodes: Pick<EpisodeRepository, "openOf">;
   /** How the kernel dates a seat's leader; without it a process is dated by its episode. */
   readonly leaderStart?: LeaderStart | undefined;
@@ -299,7 +303,7 @@ export function createSeatProcessReader(deps: {
       pid,
       startedAtMs: opened.startedAt,
       leaderStart: row.leaderStart,
-      scope: opened.scope,
+      scope: seats.programScopeOf(seat),
       episode: String(opened.id),
     });
   };

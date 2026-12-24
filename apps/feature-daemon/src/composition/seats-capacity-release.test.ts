@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { CapacityWaitOutcome } from "#features/seats/seat-capacity-wait.types.ts";
 import {
   createSeatWorld,
@@ -16,7 +17,7 @@ import {
   runStopRetries,
   STOP_ATTEMPT_LIMIT,
   STOP_RETRY_DELAY_MS,
-  scopeOf,
+  STUCK_SCOPE_HEAL_MS,
 } from "./_seats-fixtures.ts";
 
 /*
@@ -28,8 +29,6 @@ import {
  * the caller answered and the next spawn let in.
  */
 
-/** How long a stuck seat waits between background attempts to heal its wedged scope. */
-const STUCK_SCOPE_HEAL_MS = 30_000;
 /** How long after a seat sticks its caller is held: off every period of asking the host, as the heal is. */
 const HOLD_AFTER_STUCK_MS = 1000;
 
@@ -156,8 +155,9 @@ describe("the openings only the host knows of, found by asking again while a cal
     expect(await answerThenSpawn(world, held)).toEqual(released());
   });
 
-  test("each period releases a vanished scope's slot, whether inherited or lost by this daemon's seat", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+  test("each period releases a vanished scope's slot, and that of a seat whose program ended unheard", async () => {
+    const lives = createProcessSignalsMemory();
+    const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives });
     world.scopes.seedSurvivor(OLD_SCOPE);
     await world.seats.scanForeignScopes();
     const inherited = await holdOne(world);
@@ -167,7 +167,7 @@ describe("the openings only the host knows of, found by asking again while a cal
     expect(await inherited.done).toEqual(released());
     const seat = await world.spawned(spawnRequest("eli-1"));
     const held = await holdOne(world);
-    world.scopes.loseLeader(scopeOf(world, seat));
+    lives.end(seat.pid);
     expect(held.answer()).toBeUndefined();
     world.clock.advance(CAPACITY_RECHECK_MS);
     expect(await answerThenSpawn(world, held)).toEqual(released());

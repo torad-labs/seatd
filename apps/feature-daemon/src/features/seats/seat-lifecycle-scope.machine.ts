@@ -18,10 +18,10 @@ const KILLED_STAMP: SeatEffect = Object.freeze({ kind: "stampEpisode", reason: "
 
 function toStuck(
   state: StateOf<"killing" | "exitedAwaitingScope">,
-  options: { scope: ScopeName; exit: SeatExit },
+  options: { pid: number | undefined; scope: ScopeName; exit: SeatExit },
 ): SeatTransition {
   return {
-    state: { kind: "stuck", seat: state.seat, scope: options.scope, exit: options.exit },
+    state: { kind: "stuck", seat: state.seat, ...options },
     effects: [
       // A stop that never confirms is no proof the scope is empty, so never a natural ending (`pty/Lifecycle.kt:1190`).
       { kind: "stampEpisode", reason: "faultTruncated", cause: undefined },
@@ -178,7 +178,7 @@ export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent
     return rejected(state, event);
   }
   if (!hasAttemptsLeft(state.scopeStopAttempts, state.scopeStops)) {
-    return toStuck(state, { scope: state.scope, exit: UNOBSERVED_EXIT });
+    return toStuck(state, { pid: state.pid, scope: state.scope, exit: UNOBSERVED_EXIT });
   }
   const attempt = state.scopeStopAttempts + 1;
   return {
@@ -205,7 +205,7 @@ export function fromExitedAwaitingScope(
     }
     case "scopeStopFailed": {
       if (!hasAttemptsLeft(state.scopeStopAttempts, state.scopeStops)) {
-        return toStuck(state, { scope: state.scope, exit: state.exit });
+        return toStuck(state, { pid: undefined, scope: state.scope, exit: state.exit });
       }
       const attempt = state.scopeStopAttempts + 1;
       return {

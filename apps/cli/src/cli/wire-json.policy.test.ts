@@ -185,7 +185,7 @@ const launch = {
   startedAt: 1_795_000_000_000,
 };
 
-test("work and launch follow legacy fields, with pressure appended only when reported", () => {
+test("work and launch follow legacy fields, with pressure and then a change of scope appended only when reported", () => {
   const running = { ...status, work: "feature/staged-checks", launch };
   const waiting = { state: "waiting", source: "profile", observedAt: 3000, lastOutputAt: undefined } as const;
   for (const result of [running, { ...running, activity: waiting }]) {
@@ -208,7 +208,12 @@ test("work and launch follow legacy fields, with pressure appended only when rep
     outputGaps: 1,
   });
   expect(Object.keys(pressed).at(-1)).toBe("pressure");
-  expect(statusWire(status)).not.toHaveProperty("pressure");
+  const moved = statusWire({ ...running, pressure: { outputGaps: 1 }, hasChangedScope: true });
+  expect(Object.entries(moved).slice(-2)).toEqual([
+    ["pressure", { outputGaps: 1 }],
+    ["changedScope", true],
+  ]);
+  expect(Object.keys(statusWire(status)).at(-1)).toBe("launch");
 });
 
 test("status keeps what the activity was judged from, with null for a figure the host did not give", () => {

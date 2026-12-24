@@ -118,15 +118,14 @@ function rootOf(deps: SweepDeps, containment: ContainmentKey): Read<ProcessFact>
   return fact;
 }
 
-/** One process of the leader's tree, kept unless it is spared or carries another scope's id: its tree goes with it. */
-function visitOf(deps: SweepDeps, id: string): (pid: number) => Read<Visited<number>> {
+/**
+ * One process of the leader's tree, kept unless it is spared or carries the id of a scope other than `id`: its tree
+ * goes with it. With no `id`, what it carries is not asked.
+ */
+function visitOf(deps: SweepDeps, id: string | undefined): (pid: number) => Read<Visited<number>> {
   const { facts, spared } = deps;
   return (pid: number): Read<Visited<number>> => {
-    if (spared?.has(pid) === true) {
-      return { kind: "absent" };
-    }
-    const placement = placementOf(facts, pid);
-    if (placement.kind === "known" && placement.value.scope !== undefined && placement.value.scope !== id) {
+    if (spared?.has(pid) === true || (id !== undefined && !isOurs(facts, { id, pid }))) {
       return { kind: "absent" };
     }
     const children = facts.children(pid);
@@ -137,15 +136,18 @@ function visitOf(deps: SweepDeps, id: string): (pid: number) => Read<Visited<num
   };
 }
 
-/** The tree under `root`, less any subtree whose top is spared or carries another scope's id: what is in scope `id`. */
+/**
+ * The tree under `root`, less any subtree whose top is spared or carries another scope's id: what is in scope `id`.
+ * With no `id`, all of the tree but what is spared.
+ */
 function treeOf(
   deps: SweepDeps,
-  request: { readonly id: string; readonly root: number; readonly budget: MemberBudget },
+  request: { readonly id: string | undefined; readonly root: number; readonly budget: MemberBudget },
 ): Read<readonly number[]> {
   return walkTree(request.root, { visit: visitOf(deps, request.id), budget: request.budget });
 }
 
-/** Whether a process on the seat's terminal is not another scope's. */
+/** Whether a process carries no other scope's id. */
 function isOurs(facts: ProcessFacts, request: { readonly id: string; readonly pid: number }): boolean {
   const placement = placementOf(facts, request.pid);
   return !(

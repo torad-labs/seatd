@@ -80,7 +80,7 @@ interface SeatScopesMemory extends SeatScopes {
   seedSurvivor(scope: ScopeName): void;
   /** Places processes in a running scope beside its leader, as a program started in it places its children. */
   enter(scope: ScopeName, pids: readonly number[]): void;
-  /** The scope's leader left it, so it is outside until `takeLeader`. */
+  /** The scope's leader moved out of it, so it is outside until `takeLeader`. */
   loseLeader(scope: ScopeName): void;
   /** The scope's leader is still where it was started, not moved into the scope yet: entering until `takeLeader`. */
   holdLeaderEntering(scope: ScopeName): void;
@@ -241,6 +241,8 @@ function createSeatScopesMemory(options: {
   envOf?(scope: ScopeName): Readonly<Record<string, string>>;
   /** The variables the scopes may set; none unless given. */
   readonly variables?: readonly string[];
+  /** Ends the leader a stop named, where the scope it stopped held that leader; absent, a stop ends no process. */
+  endLeader?(pid: number): void;
 }): SeatScopesMemory {
   const capabilities = options.capabilities ?? EVERY_CAP_HELD;
   const table: Table = {
@@ -289,6 +291,9 @@ function createSeatScopesMemory(options: {
       if (failures.stops > 0) {
         failures.stops -= 1;
         return Promise.resolve<ScopeStopOutcome>("failed");
+      }
+      if (leader !== undefined && holdsLeader(table, scope)) {
+        options.endLeader?.(leader);
       }
       return Promise.resolve(stopOutcome(table, scope));
     },

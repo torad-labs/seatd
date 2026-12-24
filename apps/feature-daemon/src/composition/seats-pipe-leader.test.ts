@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { PIPE_LEFT_RUNNING_CAUSE } from "#features/seats/seat.types.ts";
-import { PIPE_LIVENESS_POLL_MS, PIPE_SCOPE_GRACE_MS } from "#features/seats/seat-pipes.service.ts";
 import {
   CALLER_PID,
   HANDOVER_DEADLINE_MS,
   HOLDING,
   lookOnce,
+  looks,
   SEAT,
   scopeNamed,
   settle,
@@ -22,14 +22,15 @@ import {
 
 /*
  * How the daemon follows a pipe seat's leader (32-pipe-seats.md section 3), over the real seat service
- * (`_seat-world.ts`) and the host's processes and scopes in memory: a leader is gone once it left the scope it was
- * seen in, or its pid is, and a pid is bound to the process that had it, so a later process given the same pid is
- * never taken for the seat's or signalled. Registration also refuses another principal's token, and a planned stop
- * that hands the seats on ends a pipe seat's episode with a cause of its own.
+ * (`_seat-world.ts`) and the host's processes and scopes in memory: a leader is gone once its process is, and never
+ * for where it runs. A pid is bound to the process that had it, so a later process given the same pid is never taken
+ * for the seat's or signalled. Registration also refuses another principal's token, and a planned stop that hands the
+ * seats on ends a pipe seat's episode with a cause of its own.
  */
 
-/** How many looks find the leader outside its scope, its pid running, before it arrives. */
-const LOOKS_BEFORE_ARRIVAL = 3;
+/** Looks enough to have ended a leader never seen in its scope, were there a limit on how long it may take. */
+const MANY_LOOKS = 20;
+const UNREPORTED = { code: undefined, signal: undefined };
 const KEPT_TOKEN = "token-it-carries";
 
 type Watched = ReturnType<SeatWorld["watch"]>;
@@ -46,35 +47,20 @@ async function exitOf(watched: Watched): Promise<ReturnType<typeof exitsHeard>[n
 }
 
 describe("a pipe seat's leader", () => {
-  test("grace protects only a running leader awaiting its first scope entry, never a dead or departed leader", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const delayed = await started(world);
-    const absent = await started(world, { seat: seatNamed("absent"), pid: CALLER_PID + 1 });
-    const dead = await started(world, { seat: seatNamed("dead"), pid: CALLER_PID + 2 });
-    const lateExit = watch(world);
-    const missedExit = world.watch(absent.spawned.seat);
-    const deadExit = world.watch(dead.spawned.seat);
-    for (const pipe of [delayed, absent, dead]) {
-      world.scopes.loseLeader(pipe.scope);
-    }
-    world.pids.end(CALLER_PID + 2);
-    await lookOnce(world);
-    expect(await exitOf(deadExit)).toEqual({ code: undefined, signal: undefined });
-    for (let look = 1; look < LOOKS_BEFORE_ARRIVAL; look += 1) {
+  test("not seen in its scope yet runs on, and ends the seat at the next look once its process is gone", async () => {
+    for (const looksBefore of [0, MANY_LOOKS]) {
+      const world = createSeatWorld({ isCapping: true });
+      const { scope } = await started(world);
+      const watched = watch(world);
+      world.scopes.holdLeaderEntering(scope);
+      await looks(world, looksBefore);
+      expect(world.seats.isAlive(SEAT), String(looksBefore)).toBe(true);
+      world.pids.end(CALLER_PID);
       await lookOnce(world);
+      expect(await exitOf(watched), String(looksBefore)).toEqual(UNREPORTED);
     }
-    expect(world.seats.isAlive(SEAT)).toBe(true);
-    world.scopes.takeLeader(delayed.scope);
-    await lookOnce(world);
-    world.scopes.loseLeader(delayed.scope);
-    await lookOnce(world);
-    expect(await exitOf(lateExit)).toEqual({ code: undefined, signal: undefined });
-    for (let look = LOOKS_BEFORE_ARRIVAL + 2; look < PIPE_SCOPE_GRACE_MS / PIPE_LIVENESS_POLL_MS; look += 1) {
-      expect(exitsHeard(missedExit), String(look)).toEqual([]);
-      await lookOnce(world);
-    }
-    expect(await exitOf(missedExit)).toEqual({ code: undefined, signal: undefined });
   });
+
   test("is signalled while its leader runs, and never through its pid once another process has it", async () => {
     const world = createSeatWorld({ isCapping: true });
     await started(world);

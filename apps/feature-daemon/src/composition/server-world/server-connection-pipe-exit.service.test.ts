@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { PIPE_LIVENESS_POLL_MS } from "#features/seats/seat-pipes.service.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { okResult, onlyResponse, type Peer, settled, untilUnread } from "./_connection-peer.ts";
 import { endedEpisodes, hostPeer, IDLE_LEASE_MS, seatNamed, startedWorld } from "./_connection-world.ts";
 
@@ -23,7 +22,7 @@ async function replyTo(peer: Peer): Promise<ReturnType<typeof okResult>> {
 }
 
 /** A launch on a connection of its launcher's, whose program the launcher has said it started. */
-async function launched(world: World): Promise<{ launcher: Peer; token: string; scope: ScopeName }> {
+async function launched(world: World): Promise<{ launcher: Peer; token: string }> {
   const launcher = await hostPeer(world);
   launcher.verb("pipeSpawn", {
     seat,
@@ -36,13 +35,10 @@ async function launched(world: World): Promise<{ launcher: Peer; token: string; 
     throw new Error("the plan could not be read");
   }
   const { token } = plan.value;
-  const scope = parseScopeName(plan.value.scope ?? "");
-  if (!scope.ok) {
-    throw new Error("the plan named no scope");
-  }
+  world.features.pids.run(LAUNCHED_PID);
   launcher.verb("pipeReport", { seat, token, event: "started", pid: LAUNCHED_PID });
   await replyTo(launcher);
-  return { launcher, token, scope: scope.value };
+  return { launcher, token };
 }
 
 async function looks(world: World): Promise<void> {
@@ -55,15 +51,15 @@ async function looks(world: World): Promise<void> {
 test("an exit its launcher reports after the server closed its idle connection is the seat's exit", async () => {
   for (const hasEndedFirst of [false, true]) {
     const world = await startedWorld({ isCapping: true });
-    const { launcher, token, scope } = await launched(world);
+    const { launcher, token } = await launched(world);
     world.clock.advance(IDLE_LEASE_MS - LOOKS * PIPE_LIVENESS_POLL_MS);
     if (hasEndedFirst) {
-      world.features.scopes.loseLeader(scope);
+      world.features.pids.end(LAUNCHED_PID);
     }
     await looks(world);
     expect(launcher.connection.transport.isDestroyed).toBe(true);
     launcher.connection.hooks.closed();
-    world.features.scopes.loseLeader(scope);
+    world.features.pids.end(LAUNCHED_PID);
     await looks(world);
 
     const again = await hostPeer(world);

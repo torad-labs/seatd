@@ -28,6 +28,7 @@ import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
 import type { EpisodeExtensions } from "#features/seats/episode-extensions.port.ts";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
+import type { PidControlMemory } from "#features/seats/pid-control.memory.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { StatusService } from "#features/status/status.service.ts";
 import type { StatusTranscriptMemory } from "#features/status/status-transcript.memory.ts";
@@ -214,6 +215,8 @@ export interface MemoryFeatures extends MemoryDriving {
   // ── the edges ──
   readonly launcher: MemoryLauncher;
   readonly scopes: MemoryScopes;
+  /** The host's processes by pid, where a pipe seat's program runs. */
+  readonly pids: PidControlMemory;
   readonly engines: MemoryEngines;
   readonly journal: MemoryJournal;
   readonly episodes: EpisodeRepository;
@@ -260,9 +263,8 @@ export function createMemoryFeatures(options?: MemoryFeaturesOptions): MemoryFea
     builds: (): DaemonBuilds => options?.builds ?? SOURCE_BUILDS,
   });
   return {
+    ...doubles,
     ports,
-    clock: doubles.clock,
-    logger: doubles.logger,
     access: core.access,
     seats: core.seats,
     screens: core.screens,
@@ -272,17 +274,6 @@ export function createMemoryFeatures(options?: MemoryFeaturesOptions): MemoryFea
     messaging: fleet.messaging,
     status: fleet.status,
     daemon: world.daemon,
-    launcher: doubles.launcher,
-    scopes: doubles.scopes,
-    engines: doubles.engines,
-    journal: doubles.journal,
-    episodes: doubles.episodes,
-    declarationRows: doubles.declarationRows,
-    deliveries: doubles.deliveries,
-    messageTranscripts: doubles.messageTranscripts,
-    transcripts: doubles.transcripts,
-    runningSessions: doubles.runningSessions,
-    clientTokens: doubles.clientTokens,
     ...createMemoryDriving({ doubles, core, daemon: world.daemon, run: world.run }),
   };
 }

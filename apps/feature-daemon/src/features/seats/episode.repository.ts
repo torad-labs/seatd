@@ -1,3 +1,4 @@
+import type { ProcessStart } from "@seatd/host/process-start";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -15,6 +16,8 @@ export interface NewEpisode {
   /** The resolved executable. */
   readonly provider: string;
   readonly pid: number;
+  /** The start the host gave that process, which no later one given its pid shares; absent where it was never read. */
+  readonly leaderStart?: ProcessStart | undefined;
   readonly scope: ScopeName | undefined;
   /** Wall time in ms. */
   readonly startedAt: number;
@@ -108,9 +111,8 @@ export interface EpisodeRepository {
    */
   renameSeat(id: EpisodeId, seat: SeatName): void;
   /**
-   * The live pid the episode is recorded under becomes the pid of the program now running under its seat: the caller
-   * of a pipe seat replaced it (32-pipe-seats.md section 2.1). The episode's start stays the process's, so the
-   * session it dates does not move.
+   * The process the episode is recorded under becomes the program now running under its seat: the caller of a pipe seat
+   * replaced it (32-pipe-seats.md section 2.1). When the episode started stays, so the session it dates does not move.
    */
-  replacePid(id: EpisodeId, pid: number): void;
+  replaceProcess(id: EpisodeId, process: Pick<NewEpisode, "pid" | "leaderStart">): void;
 }

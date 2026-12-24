@@ -20,6 +20,7 @@ import {
   type SeatServiceDeps,
 } from "#features/seats/seat.service.ts";
 import type { SeatCredentials } from "#features/seats/seat-credentials.port.ts";
+import type { TreeStop } from "#features/seats/seat-pipe.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
@@ -60,6 +61,7 @@ interface SeatServiceParts {
   readonly seatInput: SeatInputGate;
   readonly scopes: SeatScopes;
   readonly membership: ContainmentMembership;
+  readonly trees: TreeStop;
   readonly episodes: EpisodeExtensions;
   readonly seatChanges: SeatChangeFeed;
   /** A pipe seat's model switches, its profile's with the Splice map it names laid over them. */
@@ -107,12 +109,12 @@ function seatNamingOf(
 }
 
 /**
- * The host's process signals as the seat service asks them: a pipe seat's process signalled by its life, and which
- * life each seat's leader is.
+ * The host's process signals as the seat service asks them: a pipe seat's process signalled and stopped by its life,
+ * and which life each seat's leader is.
  */
-function processControlsOf(base: RootBase): Pick<SeatServiceDeps, "pids" | "lives"> {
+function processControlsOf(base: RootBase, trees: TreeStop): Pick<SeatServiceDeps, "pids" | "lives"> {
   const signals = createProcessSignals({ facts: base.processFacts });
-  return { pids: createPidControl({ signals }), lives: signals };
+  return { pids: { ...createPidControl({ signals }), ...trees }, lives: signals };
 }
 
 function createSeats(parts: SeatServiceParts): SeatService {
@@ -127,7 +129,7 @@ function createSeats(parts: SeatServiceParts): SeatService {
       observer: base.processObserver,
       facts: base.processFacts,
     }),
-    ...processControlsOf(base),
+    ...processControlsOf(base, parts.trees),
     daemonPid: config.pid,
     pipeUsageOf: (executable: AbsolutePath): "turn" | undefined =>
       config.harnesses.profileOfLaunch({ executable, isShell: false })?.pipeUsage,
@@ -176,7 +178,7 @@ export interface SeatsDeps {
   readonly config: DaemonConfig;
   readonly base: RootBase;
   /** The containment seats run in, as composition/containment.ts chose it. */
-  readonly containment: Pick<Containment, "scopes" | "membership">;
+  readonly containment: Pick<Containment, "scopes" | "membership" | "trees">;
   /** The home folder the harnesses' transcripts are under, as the fleet reads them, absent the daemon's own. */
   readonly edges: {
     readonly transcriptHomeDir?: string | undefined;
@@ -230,7 +232,7 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
   const credentials = createSeatCredentials(base.access, base.revocation);
   const seatInput = createSeatInputGate();
   const seatChanges = createSeatChangeFeed(base.logger);
-  const { scopes, membership } = deps.containment;
+  const { scopes, membership, trees } = deps.containment;
   const cleanupRecoveryScopes = (): Promise<boolean> =>
     cleanCancelledRecoveryScopes({ recovery: base.storage.recovery, scopes, logger: base.logger });
   const seats = createSeats({
@@ -243,6 +245,7 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
     seatInput,
     scopes,
     membership,
+    trees,
     episodes: deps.episodes,
     seatChanges,
     modelSwitches: deps.modelSwitches,

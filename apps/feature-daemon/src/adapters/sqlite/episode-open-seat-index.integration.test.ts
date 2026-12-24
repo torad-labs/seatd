@@ -11,7 +11,7 @@ import { SEATD_MIGRATIONS } from "./migrations.ts";
  * a schema-31 daemon wrote reads the same episodes after the upgrade as before it.
  */
 
-const SCHEMA_BEFORE_INDEX = SEATD_MIGRATIONS.indexOf(OPEN_EPISODES_BY_SEAT_MIGRATION_SQL);
+const SCHEMA_BEFORE_INDEX = 31;
 const OPEN_OF_SEAT_SQL = "SELECT id FROM episodes WHERE end_reason IS NULL AND seat = ? ORDER BY id ASC";
 
 function seatNamed(raw: string): SeatName {
@@ -65,7 +65,7 @@ function planOf(database: Database): string {
 }
 
 test("the open-seat index preserves the upgraded rows and drops episodes as they end", () => {
-  expect(SCHEMA_BEFORE_INDEX).toBe(SEATD_MIGRATIONS.length - 1);
+  expect(SEATD_MIGRATIONS.indexOf(OPEN_EPISODES_BY_SEAT_MIGRATION_SQL)).toBe(SCHEMA_BEFORE_INDEX);
   using database = schema31Database();
   const before = { alpha: openIdsOf(database, "alpha"), beta: openIdsOf(database, "beta") };
   expect(planOf(database)).not.toContain("episodes_open_seat");

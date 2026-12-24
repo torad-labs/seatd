@@ -1,3 +1,4 @@
+import { readChangedScope, type ScopedSeat } from "./changed-scope.ts";
 import { isJsonObjectValue, strictOptionalBooleanField } from "./field-readers.ts";
 import type { IsolationSummary } from "./isolation.types.ts";
 import { readIsolation } from "./isolation-summary.ts";
@@ -137,7 +138,8 @@ function appendedFieldsOf(
   Pick<
     StatusResult,
     "activity" | "work" | "launch" | "isolation" | "pressure" | "kind" | "isEphemeral" | "tags"
-  >
+  > &
+    ScopedSeat
 > {
   const activity = readStatusActivity(result, STATUS_ACTIVITY_MEMBERS);
   if (!activity.ok) {
@@ -158,6 +160,7 @@ function appendedFieldsOf(
     launch: readSeatLaunchSection(result),
     ...classification.value,
     ...pressure.value,
+    ...readChangedScope(result),
   });
 }
 
@@ -266,7 +269,7 @@ export interface StatusAssistant {
  * describes owned processes, terminal output, profile hints and uncertainty. Every source is one this
  * build knows or `"unknown"`, which a newer daemon's source reads as.
  */
-export interface StatusResult extends SeatClassificationResult {
+export interface StatusResult extends SeatClassificationResult, ScopedSeat {
   readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;
   readonly process: StatusProcess;

@@ -1,3 +1,4 @@
+import { changedScopeFields } from "@seatd/protocol/changed-scope";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
@@ -77,8 +78,8 @@ function pressureOf(pressure: StatusPressureSnapshot | undefined): StatusPressur
  * it and held to a budget: every process of this user reads it in `/proc/<pid>/cmdline` already, and a seat
  * whose program draws nothing can be told apart by nothing else. The assistant text comes from a transcript
  * tail of up to 4 MiB, so it is held to `MAX_LAST_ASSISTANT_BYTES`: its newest end is kept, led by
- * `LAST_ASSISTANT_CUT_MARKER` when anything was cut. The run's pressure follows `launch`, last, and only when
- * something in it is set, so a quiet seat's reply is what it was before the section existed.
+ * `LAST_ASSISTANT_CUT_MARKER` when anything was cut. The run's pressure follows `launch`, only when something in it is
+ * set, and then that its program changed scope, only when it did, so any other seat's reply is what it was before each.
  */
 function activitySectionOf(activity: NonNullable<StatusResult["activity"]>): JsonObject {
   return {
@@ -131,6 +132,7 @@ function statusObjectOf(status: StatusResult): JsonObject {
     launch: writeSeatLaunchSection(status.launch),
     ...writeSeatClassificationFields(status),
     ...statusPressureFields(pressureOf(status.pressure)),
+    ...changedScopeFields(status),
   };
   if (status.activity === undefined) {
     return { ...result, ...tail };

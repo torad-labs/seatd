@@ -10,6 +10,7 @@ import {
   killLeader,
   openEpisode,
   publishExit,
+  replaceEpisodeProcess,
 } from "./seat-effects.service.ts";
 import { exitOnThisHost } from "./seat-exit.policy.ts";
 import { retirementEvidence } from "./seat-isolation.policy.ts";
@@ -147,10 +148,7 @@ function runEffect(generation: SeatGeneration, record: SeatRecord, effect: SeatE
     return openEpisode(generation, record);
   }
   if (effect.kind === "replaceProcessPid") {
-    if (record.episode !== undefined) {
-      generation.core.deps.episodes.replacePid(record.episode, effect.pid);
-    }
-    return { ...record, pid: effect.pid };
+    return replaceEpisodeProcess(generation, record, effect);
   }
   runRecordKeepingEffect(generation, record, effect);
   return record;

@@ -35,7 +35,9 @@ interface TranscriptSources {
     readonly storage: Pick<RootBase["storage"], "declarations" | "sessionBindings">;
     readonly host: { readonly membership: Pick<RootBase["host"]["membership"], "canLeave"> };
   };
-  readonly seatsGraph: { readonly seats: Pick<SeatsGraph["seats"], "summary" | "executableOf"> };
+  readonly seatsGraph: {
+    readonly seats: Pick<SeatsGraph["seats"], "summary" | "executableOf" | "programScopeOf">;
+  };
   readonly transcriptHomeDir: string | undefined;
   readonly stack: AsyncDisposableStack;
 }
