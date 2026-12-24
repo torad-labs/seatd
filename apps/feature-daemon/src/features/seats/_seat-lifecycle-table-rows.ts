@@ -171,6 +171,13 @@ export const tableRows: readonly Row[] = [
     ],
   },
   {
+    name: "exitedAwaitingScope, killRequested: the end stands, and the stop under way goes on",
+    from: awaiting({ exit: CLEAN_EXIT, deferredStamp: "natural", attempts: 2 }),
+    event: { kind: "killRequested" },
+    to: awaiting({ exit: CLEAN_EXIT, deferredStamp: "natural", attempts: 2 }),
+    effects: [],
+  },
+  {
     name: "settled, reaped: removed, free the name",
     from: settled,
     event: { kind: "reaped" },

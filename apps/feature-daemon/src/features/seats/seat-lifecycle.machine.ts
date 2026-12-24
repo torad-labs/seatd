@@ -123,6 +123,7 @@ function awaitScope(
   return {
     kind: "exitedAwaitingScope",
     seat: state.seat,
+    pid: undefined,
     ...options,
     isKillUnconfirmed: false,
     scopeStopAttempts: 1,

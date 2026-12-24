@@ -19,6 +19,7 @@ import { createSeatWorld, exitsHeard, type SeatWorld } from "./_seat-world.ts";
 const NEXT_PID = 7300;
 const BACK_PID = 7400;
 const HOST: Principal = { kind: "host" };
+const CONNECTED = { isConnected: true };
 
 interface Switching {
   readonly world: SeatWorld;
@@ -39,12 +40,14 @@ interface Switching {
 
 /**
  * The pipe seat in the middle of a switch, its launcher connected and the ceiling its own: the program it began with has
- * ended, and the next is still to start.
+ * ended, and the next is still to start. A launcher that is not connected lost its connection first, so the daemon was
+ * told nothing of the switch.
  */
-async function betweenPrograms(): Promise<Switching> {
+async function betweenPrograms({ isConnected }: { isConnected: boolean } = CONNECTED): Promise<Switching> {
   const lives = createProcessSignalsMemory();
   const world = createSeatWorld({ isCapping: true, lives, maxSeats: 1 });
-  const connectionLost = new AbortController().signal;
+  const connection = new AbortController();
+  const connectionLost = connection.signal;
   const pipe = await started(world, { connectionLost });
   const watched = world.watch(SEAT);
   const report = (event: PipeEvent): Result<void, string> =>
@@ -58,7 +61,12 @@ async function betweenPrograms(): Promise<Switching> {
     lives.end(pid);
     return answer;
   };
-  leaves(CALLER_PID);
+  if (isConnected) {
+    leaves(CALLER_PID);
+  } else {
+    connection.abort();
+    lives.end(CALLER_PID);
+  }
   return {
     world,
     lives,

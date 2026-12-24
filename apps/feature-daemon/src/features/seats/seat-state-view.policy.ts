@@ -47,8 +47,11 @@ export function isEndPending(state: SeatState): boolean {
   return state.kind === "exitedAwaitingScope" && state.deferredStamp !== undefined;
 }
 
-/** Whether the event has a seat in this state killed. */
+/** Whether the event has a seat in this state killed: a live one, or by a request one whose scope is being stopped. */
 export function isKillEvent(state: SeatState, event: SeatLifecycleEvent): boolean {
+  if (state.kind === "exitedAwaitingScope") {
+    return event.kind === "killRequested";
+  }
   return state.kind === "live" && (event.kind === "killRequested" || event.kind === "backlogHardCap");
 }
 
