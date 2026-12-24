@@ -22,7 +22,7 @@ import {
  * acts on the record, what it may act on (facts, actions, outcomes, gaps, the end) is also synced first, and that sync
  * covers all output before it. Output waits for the next one, as do the facts that can come with every line (`said`,
  * `progress`), so a program that prints is not slowed to the speed of the disk's syncs. Any other program matters more
- * than its record and is not made to wait for the disk at all.
+ * than its record and waits for the disk only when a file of it is full.
  */
 
 function frameOf(

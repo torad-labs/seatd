@@ -57,6 +57,8 @@ function read<T>(path: string): T {
 
 // New revisions use an exclusive link, so two recovering writers cannot both
 // win the same revision. A torn private temporary is never a committed record.
+// Nor is an empty file at the end: a power cut leaves one where the disk had the
+// name and not yet what was in it, as it can for a program whose record is not synced.
 function journal<T>(
   place: RecordPlace,
   prefix: string,
@@ -73,11 +75,15 @@ function journal<T>(
       throw new Error("private action directory unavailable");
     }
     const names = listing.names.filter((name) => name.startsWith(prefix) && !name.endsWith(".tmp"));
-    for (let revision = (latest?.revision ?? 0) + 1; revision <= names.length; revision += 1) {
+    let last = names.length;
+    while (last > (latest?.revision ?? 0) && lstatSync(`${directory}/${prefix}${last}`).size === 0) {
+      last -= 1;
+    }
+    for (let revision = (latest?.revision ?? 0) + 1; revision <= last; revision += 1) {
       const delta = read<T>(`${directory}/${prefix}${revision}`);
       latest = { revision, value: codec.restore(latest?.value, delta) };
     }
-    if (names.length !== (latest?.revision ?? 0)) {
+    if (last !== (latest?.revision ?? 0)) {
       throw new Error("action history lost");
     }
     return structuredClone(latest);

@@ -15,7 +15,7 @@ import { err, ok, type Result } from "../result.ts";
  * The one way seatd writes a file whole, for every app's host-files adapters (a token, a peer key, a hand-off
  * record, a witness file, a config another program reads at every turn): a reader sees the old content or the new,
  * or for a new file nothing or the whole of it, never an empty or half-written file, and nothing is written through a
- * link someone placed at the temporary name, after a crash or a power cut too.
+ * link someone placed at the temporary name, after a crash too, and after a power cut for a file that is synced.
  *
  * The content goes to a temporary file beside the target, created exclusively and without following a link, set to
  * the mode asked for whatever the umask, written to its last byte and synced. Only then does it take the target's

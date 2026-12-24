@@ -42,6 +42,20 @@ test("recover a reserved launch by observation, retain its receipt across exit",
     "conflict",
   );
 });
+test("files a power cut left empty at the end count as never written, and one before a whole file as damage", () => {
+  using place = fixture();
+  const journal = launchJournal(place.directory);
+  journal.commit(0, launch);
+  journal.commit(1, { ...launch, status: "ready" });
+  journal.commit(2, { ...launch, status: "exited" });
+  const load = (): string | undefined => launchJournal(place.directory).load()?.value.status;
+  writeFileSync(`${place.directory}/launch-3`, "");
+  expect(load()).toBe("ready");
+  writeFileSync(`${place.directory}/launch-1`, "");
+  expect(load).toThrow("damaged");
+  writeFileSync(`${place.directory}/launch-2`, "");
+  expect(load()).toBeUndefined();
+});
 test("a missing scope never registers or falls back to a standalone launch", async () => {
   using place = fixture();
   const journal = launchJournal(place.directory);

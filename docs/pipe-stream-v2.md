@@ -119,9 +119,17 @@ those and nothing else, and a managed program ends with the reason when the disk
 
 Any other program matters more than its record. A sync can take many seconds while other programs keep the
 disk busy, so none is made for it, except of a full file before the next one begins. The system writes the
-rest out within about half a minute. A power cut can lose what came after that, and `--sources-v2` may pass
-over a launch that began or ended in that time. A full disk does not stop such a program: live readers and its
-translator still get every frame, and the journal says what it lacks.
+rest out within about half a minute. A power cut can lose what came after that:
+
+- The journal then ends early, even where `identity.json` already tells of more. What `--read-v2` reads is what
+  there is.
+- A launch that began in that time may have no readable registration. `--sources-v2` passes over it, and its files
+  stay until you remove them.
+- A workflow that [observes](workflow-sdk.md) such a program fails that step, or waits for what was lost until its
+  deadline.
+
+A full disk does not stop such a program: live readers and its translator still get every frame, and the journal
+says what it lacks.
 
 Child exit is distinct from `closed`. The reader reports an unsealed or torn stream as incomplete (exit 2); a
 range alone cannot certify a whole launch. Check health, gaps and the seal before relying on any

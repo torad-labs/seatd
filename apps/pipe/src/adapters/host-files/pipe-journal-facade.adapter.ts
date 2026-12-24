@@ -37,7 +37,7 @@ interface FileJournalOptions {
   now?(): number;
   /**
    * False when the program matters more than its record: frames that cannot be written still go to live readers, and
-   * it never waits for the disk to have one. The files have it at once, and the system puts them on the disk.
+   * no frame waits for the disk to have it. The files do at once, and the system puts them on the disk.
    */
   readonly isRequired?: boolean;
   /** How large one file grows before the next is started. */
