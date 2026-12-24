@@ -1,5 +1,5 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import type { ProgramEnd } from "./launched-program.service.ts";
+import type { Ending, ProgramEnd } from "./launched-program.service.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 
 /** The caller serializes events and delivers input to the named generation before advancing.
@@ -20,7 +20,7 @@ interface ReadProgram {
   started(process: string, at: number): readonly AdapterFact[];
   receiveNow(output: ProgramOutput): DriverResult;
   /** Told once both outputs have ended. */
-  ended(end: ProgramEnd): readonly AdapterFact[];
+  ended(end: ProgramEnd): Ending;
 }
 /** Reads programs for an adapter that takes no action. It never writes to one. */
 interface PipeReader {

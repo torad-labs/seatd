@@ -45,12 +45,7 @@ class AdapterReader {
         const isFinal = bytes === undefined;
         const { facts, unread } = program.receiveNow({ generation, stream, chunk, isFinal });
         this.#record(facts, generation);
-        if (unread !== undefined) {
-          this.#stream.publish(
-            { kind: "gap", reason: "unreadable", stream, detail: unread },
-            { child: generation },
-          );
-        }
+        this.#lack(unread, generation, stream);
       }
     };
     return {
@@ -67,9 +62,21 @@ class AdapterReader {
       },
       exited: (at: number, code: number): void => {
         const isComplete = [...ends.values()].every((cut) => cut === undefined);
-        this.#record(program.ended({ at, code, isComplete }), generation);
+        const { facts, unread } = program.ended({ at, code, isComplete });
+        this.#lack(unread, generation);
+        this.#record(facts, generation);
       },
     };
+  }
+
+  /** Records what the adapter could not make sense of. */
+  #lack(detail: string | undefined, child: number, stream?: PipeStreamV2Descriptor): void {
+    if (detail !== undefined) {
+      this.#stream.publish(
+        { kind: "gap", reason: "unreadable", ...(stream !== undefined && { stream }), detail },
+        { child },
+      );
+    }
   }
 
   #record(facts: readonly AdapterFact[], child: number): void {

@@ -35,7 +35,7 @@ const LIFE: Fields = {
       evidence: "process",
     },
     { name: "progress", payload: { metric: "code", value: "{code}" }, evidence: "process" },
-    { name: "drain", payload: { barrier: "handover" }, evidence: "process" },
+    { name: "drain", payload: { barrier: "transport" }, evidence: "process" },
   ],
 };
 
@@ -72,10 +72,37 @@ test.each([
         ["outputClosed", { process: child, isComplete: true }],
         ["usage", expect.objectContaining({ scope: child, quantity: Number(ended?.at) - Number(begun?.at) })],
         ["progress", { metric: "code", value: code }],
-        ["drain", { barrier: "handover" }],
+        ["drain", { barrier: "transport" }],
         ["launcherClosed", { isComplete: true }],
       ]);
       expect(await replayed(root, LIFE, "--conformance")).toEqual({ code: 0, said: "" });
+    });
+  },
+);
+
+test.each(["passthrough", "filter"])(
+  "a fact of the end that the profile has wrong costs that fact alone under %s",
+  async (translator) => {
+    await inFolder(async (root) => {
+      const wrong = { name: "progress", payload: { metric: "finished" }, evidence: "process" };
+      const right = { name: "drain", payload: { barrier: "transport" }, evidence: "process" };
+      const adapter = { ...LIFE, atEnd: [wrong, right] };
+      const program = start(root, "exit 0", { translator, adapter });
+      program.stdin.end();
+      expect(await program.exited).toBe(0);
+      expect(measured(root).slice(1)).toEqual([
+        { process: expect.any(String), code: 0 },
+        { process: expect.any(String), isComplete: true },
+        { barrier: "transport" },
+        { isComplete: true },
+      ]);
+      expect(framesOf(`${root}/run`)).toContainEqual(
+        expect.objectContaining({
+          kind: "gap",
+          reason: "unreadable",
+          detail: expect.stringContaining("progress"),
+        }),
+      );
     });
   },
 );

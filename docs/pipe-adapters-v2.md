@@ -300,14 +300,15 @@ so a progress bar that redraws one line is read as it goes. The unfinished last 
 read.
 
 What a program prints doesn't say for certain that it ended, or how. Its launcher knows, and records it for an adapter
-that only reads when the catalog has all four facts of `process@1`: `processStarted`, `processExited`, `outputClosed`
-and `launcherClosed`. They are about the program itself, not about what it starts. A program that a signal ended has the
-exit code a shell gives it, 128 and the signal's number. `launcherClosed` is the last fact and comes once, so a workflow
-can wait for it.
+that only reads when the catalog has all four facts of `process@1`, `processStarted`, `processExited`, `outputClosed`
+and `launcherClosed`, and `process` among its `evidenceKinds`. They are about the program itself, not about what it starts. A program that a signal ended has the
+exit code a shell gives it, 128 and the signal's number. `launcherClosed` is the last fact of a program and comes once,
+so a workflow can wait for it. That wait fails if an output was cut, as the cut leaves a gap in the journal before it.
 
 A declarative adapter can add facts of its own there, with `atEnd` beside `rules`: a list of `name`, `evidence` and
-`payload`, filled in from `{process}`, `{code}` and `{elapsedMs}`, the time from the start to the exit. They come right
-before `launcherClosed`, and only when both outputs were read to their end.
+`payload`, filled in from `{process}`, `{code}` and `{elapsedMs}`, the time from the start until the journal has the
+exit, with the last of the output read. They come right before `launcherClosed`, and only when both outputs were read to
+their end. One that its interface does not allow is left out, and an `unreadable` gap says why.
 
 ```json
 "atEnd": [

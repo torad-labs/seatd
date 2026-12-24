@@ -40,7 +40,7 @@ type Action = Extract<Frame, { kind: "action" }>;
 class Replay {
   readonly adapter: PipeAdapter;
   readonly owner: string;
-  /** The number of each signal, by its name, on the host the program ran on. */
+  /** The number of each signal, by its name, on this host. */
   readonly signals: ReadonlyMap<string, number>;
   /** The program, where the adapter only reads it. */
   readonly program: ReadProgram | undefined;
@@ -112,7 +112,7 @@ class Replay {
       }
       await this.receive("stdout");
       // Only a whole recording is replayed.
-      this.facts.push(...(program?.ended({ at: frame.at, code, isComplete: true }) ?? []));
+      this.facts.push(...(program?.ended({ at: frame.at, code, isComplete: true }).facts ?? []));
     }
     if (!("process" in adapter && typeof adapter.process === "function")) {
       return;

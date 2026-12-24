@@ -3,7 +3,7 @@ import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interface
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { DrawnLines } from "./drawn-lines.policy.ts";
-import { type AtEnd, LaunchedProgram, type ProgramEnd } from "./launched-program.service.ts";
+import { type AtEnd, type Ending, LaunchedProgram, type ProgramEnd } from "./launched-program.service.ts";
 import type { PipeAdapter, PipeDriver, PipeObserver, ReadProgram } from "./pipe-adapter.port.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
@@ -186,7 +186,7 @@ function lineAdapter(
       return {
         started: (process: string, at: number): readonly AdapterFact[] => program.started(process, at),
         receiveNow: (output: ProgramOutput): DriverResult => one.receiveNow(output),
-        ended: (end: ProgramEnd): readonly AdapterFact[] => program.ended(end),
+        ended: (end: ProgramEnd): Ending => program.ended(end),
       };
     },
   };
