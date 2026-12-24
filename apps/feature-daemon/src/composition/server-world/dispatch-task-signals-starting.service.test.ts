@@ -3,7 +3,16 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { TASK_KEYS } from "@seatd/protocol/task-signals";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createTaskSignals } from "../../extensions/task-signals/task-signals.service.ts";
-import { type Harness, harness, host, refusalOf, replyOf, settle, stringAt } from "./_dispatch-world.ts";
+import {
+  type Harness,
+  harness,
+  host,
+  refusalOf,
+  replyOf,
+  seatNamed,
+  settle,
+  stringAt,
+} from "./_dispatch-world.ts";
 import { running } from "./_waits-world.ts";
 
 /*
@@ -68,23 +77,22 @@ describe("task signals enabled while a seat is starting", () => {
     expect(replyOf(await world.run("taskSignals", ENABLE))).toMatchObject({ kind: "seat_live" });
   });
 
-  test("are not left on for a caller that went away before the run was live", async () => {
+  test("are not left on for a caller that goes away just as the run comes up", async () => {
     const world = signalWorld();
     const token = await starting(world);
     const connection = new AbortController();
-    const enabling = running(
-      world.dispatcher.execute({
-        principal: host,
-        verb: "taskSignals",
-        args: ENABLE,
-        connectionLost: connection.signal,
-      }),
-    );
+    // Hears that the seat is live before the call does, as an observer on the caller's own connection would.
+    world.features.ports.seatChanges.watch(seatNamed(SEAT), () => connection.abort());
+    const enabling = world.dispatcher.execute({
+      principal: host,
+      verb: "taskSignals",
+      args: ENABLE,
+      connectionLost: connection.signal,
+    });
     await settle();
-    connection.abort();
-    expect(refusalOf(await enabling.answer).reason).toContain("its connection dropped");
 
     await report(world, token, { event: "started", pid: PID });
+    expect(refusalOf(await enabling).reason).toContain("its connection dropped");
     expect(replyOf(await world.run("taskSignals", ENABLE))).toMatchObject({ kind: "seat_live" });
   });
 });

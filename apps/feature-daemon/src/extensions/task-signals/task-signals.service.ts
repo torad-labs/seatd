@@ -36,6 +36,8 @@ import {
 type Enable = Extract<TaskSignalRequest, { action: "enable" }>;
 type Reply = ParseResult<JsonObject>;
 
+const NOT_RUNNING = err({ code: "UNKNOWN_SEAT", reason: "task signals require a running seat" } as const);
+
 type Seats = Pick<FeatureServices["seats"], "seatOf" | "liveRun" | "isAlive" | "exitedFacts">;
 
 interface Runs {
@@ -92,7 +94,7 @@ function enable(state: State, seat: SeatName, request: Enable): Reply {
   const { runs, tasks } = state;
   const generation = runs.liveRun(seat);
   if (generation === undefined) {
-    return err({ code: "UNKNOWN_SEAT", reason: "task signals require a running seat" });
+    return NOT_RUNNING;
   }
   if (tasks.has(seat)) {
     return err({ code: "BACKEND_DENIED", reason: "disable this run before enabling another task" });
@@ -188,7 +190,10 @@ function extensionOf(state: State): VerbExtension {
         wait: async (_caller: Principal, waits: ExtensionWaits): Promise<Reply> => {
           const seat = runs.seatOf(name);
           // A starting seat is already listed and alive, so its caller is answered once its launch is.
-          await waits.seat(seat, (view) => view.state !== "starting");
+          const launch = await waits.seat(seat, (view) => view.state !== "starting");
+          if (launch.kind === "ended") {
+            return NOT_RUNNING;
+          }
           return enable(state, seat, request);
         },
       });
