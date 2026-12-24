@@ -33,7 +33,7 @@ interface Running {
   readonly key: object;
   /** The watcher a replacement moves from the old leader to the new one. */
   readonly started: RunningPipe;
-  /** The authenticated socket that last reported this leader live, closed when the launcher exits or disconnects. */
+  /** The authenticated socket that last reported this leader live: lost with its launcher, or closed as idle. */
   reportConnection: AbortSignal | undefined;
   /** The replacement generation the launcher last reported. */
   replacement: number;

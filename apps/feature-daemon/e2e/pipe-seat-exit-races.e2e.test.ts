@@ -18,8 +18,8 @@ import { makeReconnectingPipe } from "./_reconnecting-pipe.ts";
 
 /*
  * Real daemon + real `seatd-pipe` regression tests for exit-report races:
- * 1. After an idle-timeout disconnect and reconnect, the authenticated held-seat refresh restores the daemon's
- *    one-poll exit-report grace so a poll between child death and exit delivery does not stamp VANISHED.
+ * 1. After an idle-timeout disconnect and reconnect, the authenticated held-seat refresh gives the daemon the
+ *    connection to go by, so polls between child death and a held-up launcher's exit report do not stamp VANISHED.
  * 2. A late turn sent while a Desktop `seatd-pipe` worker is blocked draining final output after child exit is
  *    refused cleanly (`failed`, retryable), never `unverifiable` (`takenUnconfirmed`).
  */
@@ -45,6 +45,8 @@ const HOST_SESSION_VAR = "CLAUDE_CODE_HOST_SESSION_ID";
 const HOST_SESSION_ID = "local_2c9c7404-6835-4311-8fff-b11ab2550f99";
 const HOLD_DRAIN_SENTINEL = "hold-drain";
 const POLL_SETTLE_MS = 100;
+/** How many polls find the child gone while its launcher is held up. */
+const POLLS_HELD_UP = 4;
 const ENDED_STATES: readonly string[] = ["actuated", "confirmed", "unverifiable", "failed"];
 
 const cleanups = createCleanups();
@@ -199,7 +201,7 @@ function spawnDrainingDesktop(
 }
 
 test(
-  "a plain seatd-pipe worker keeps its one-poll exit-report grace after an idle reconnect",
+  "a plain seatd-pipe worker held up past several polls after an idle reconnect has its exit recorded",
   async () => {
     const home = await rig.freshHome();
     const logger = createMemoryLogger();
@@ -219,8 +221,10 @@ test(
       process.kill(before.pid, "SIGKILL");
       await awaitPidGone(before.pid);
 
-      daemon.root.clock.advance(PIPE_LIVENESS_POLL_MS);
-      await Bun.sleep(POLL_SETTLE_MS);
+      for (let poll = 0; poll < POLLS_HELD_UP; poll += 1) {
+        daemon.root.clock.advance(PIPE_LIVENESS_POLL_MS);
+        await Bun.sleep(POLL_SETTLE_MS);
+      }
 
       const stillListed = unwrap(await host.list()).seats.find((entry) => entry.seat === SEAT);
       expect(stillListed?.hasExited).toBe(false);
@@ -231,7 +235,7 @@ test(
 
     expect(await worker.exited).toBe(SIGKILL_EXIT);
     await awaitSeatGone({ root: daemon.root, host }, SEAT, {
-      what: "SIGKILL worker leaving list after grace poll",
+      what: "SIGKILL worker leaving list once reported",
     });
     expect(await latestStamp(home, SEAT)).toMatchObject({
       reason: "faultTruncated",

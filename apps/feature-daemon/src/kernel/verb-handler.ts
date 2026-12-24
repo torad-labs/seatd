@@ -6,11 +6,17 @@ import type { Principal } from "./principal.ts";
  */
 const CONNECTION_LIFETIME: unique symbol = Symbol("connection lifetime");
 
+/** Why `connectionLost` aborts when the daemon closed the connection as idle: its caller may still be there. */
+export const CLOSED_AS_IDLE: unique symbol = Symbol("connection closed as idle");
+
 /** One call a verb's handler answers: who called, and the arguments the protocol's parser produced. */
 export interface VerbCall<Arguments> {
   readonly principal: Principal;
   readonly args: Arguments;
-  /** Aborts when the caller's connection closes. A call made off the wire, as a test makes one, gives its own. */
+  /**
+   * Aborts when the caller's connection closes, with `CLOSED_AS_IDLE` as the reason when the daemon closed it for
+   * being idle. A call made off the wire, as a test makes one, gives its own.
+   */
   readonly connectionLost: AbortSignal;
 }
 

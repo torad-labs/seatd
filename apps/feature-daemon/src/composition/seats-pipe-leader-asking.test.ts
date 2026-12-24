@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PIPE_GONE_AFTER_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { PIPE_LIVENESS_POLL_MS, PIPE_SCOPE_GRACE_MS } from "#features/seats/seat-pipes.service.ts";
-import { lookOnce, type Planned, SEAT, started } from "./_pipe-seat-world.ts";
+import { lookOnce, looks, type Planned, SEAT, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, exitsHeard, type SeatWorld, seatNamed, until } from "./_seat-world.ts";
 
 /*
@@ -56,12 +56,6 @@ function askingLauncher(world: SeatWorld, seat: Planned): AskingLauncher {
     },
     loseConnection: (): void => connection.abort(),
   };
-}
-
-async function looks(world: SeatWorld, count: number): Promise<void> {
-  for (let look = 0; look < count; look += 1) {
-    await lookOnce(world);
-  }
 }
 
 describe("a pipe seat whose launcher holds an ask open", () => {

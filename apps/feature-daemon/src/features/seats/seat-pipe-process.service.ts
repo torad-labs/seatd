@@ -1,5 +1,6 @@
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { CLOSED_AS_IDLE } from "#kernel/verb-handler.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import {
@@ -14,9 +15,10 @@ import {
 /*
  * A pipe seat's process (32-pipe-seats.md): its caller started it and keeps its standard streams, so the daemon
  * holds only its pid, bound to the process's start. Its exit is what the caller reports, or, when no report comes,
- * its leader's absence from its scope once it was seen there, or its pid's end, looked for on a timer. A look once the
- * leader was found asks the host nothing while the seat's launcher is there, asking for its input: that launcher
- * reports its program's exit and then closes its connection, which ends its presence at once, so a leader gone
+ * its leader's absence from its scope once it was seen there, or its pid's end, looked for on a timer. A leader found
+ * gone ends the seat only once its launcher is gone too, or has had its time to report how it ended. A look
+ * once the leader was found asks the host nothing while the seat's launcher is there, asking for its input: that
+ * launcher reports its program's exit and then closes its connection, which ends its presence at once, so a leader gone
  * unreported is looked for again at the next look after the launcher's connection is lost or it stops asking. A
  * write is refused, since its input is its caller's; a signal goes to the process the pid named, never to a later one.
  */
@@ -24,13 +26,17 @@ import {
 const VANISHED: SeatExit = { code: undefined, signal: undefined };
 /** Grace before an unfinished replacement resumes watching the old leader. */
 const PIPE_REPLACE_GRACE_MS = 30_000;
+/** How long a launcher that may still be there has to report an exit. One held up on a loaded machine took 19 s. */
+const PIPE_EXIT_REPORT_GRACE_MS = 30_000;
 
 interface PipeProcessDeps extends LeaderObservationDeps {
   readonly livenessPollMs: number;
   /** Whether the seat's launcher is there for the seat's process, asking for its input (`PipeInputs`). */
   isLauncherPresent(seat: SeatName): boolean;
-  /** Whether the authenticated connection that reported this leader is still open for its exit report. */
-  hasReportConnection?(seat: SeatName): boolean;
+  /** The connection the seat's launcher last reported its leader on; undefined for a report made off the wire. */
+  reportConnectionOf(seat: SeatName): AbortSignal | undefined;
+  /** Whether the daemon is stopping, which waits for the seats it ends. */
+  isDraining(): boolean;
 }
 
 /** A started pipe process, and the latch that ends it with the exit its caller reports. */
@@ -68,6 +74,22 @@ function exitLatch(onFinish: () => void): ExitLatch {
   };
 }
 
+/**
+ * How long after its leader is found gone the seat's launcher may still report the exit. The host closes a dead
+ * launcher's connection, so a launcher whose connection was lost counts as gone. One whose connection is open, or was
+ * closed as idle by this daemon, may only be held up; while the daemon is stopping, that buys it one look more.
+ */
+function reportGraceMs(deps: PipeProcessDeps, seat: SeatName): number {
+  const connection = deps.reportConnectionOf(seat);
+  if (connection === undefined || (connection.aborted && connection.reason !== CLOSED_AS_IDLE)) {
+    return 0;
+  }
+  if (deps.isDraining()) {
+    return deps.livenessPollMs;
+  }
+  return PIPE_EXIT_REPORT_GRACE_MS;
+}
+
 /** Looks for the leader on a timer until the latch settles, and settles it when the leader is gone. */
 function watchLeader(
   deps: PipeProcessDeps,
@@ -78,7 +100,7 @@ function watchLeader(
   const { clock, logger } = deps;
   const { leader } = watch;
   let timer: TimerId | undefined;
-  let isExitGraceUsed = false;
+  let goneSince: number | undefined;
   const lookAgain = (): void => {
     if (isActive() && !latch.isDone()) {
       timer = clock.setTimer(deps.livenessPollMs, look);
@@ -86,13 +108,12 @@ function watchLeader(
   };
   const answered = (isThere: boolean): void => {
     if (isThere) {
-      isExitGraceUsed = false;
+      goneSince = undefined;
       lookAgain();
       return;
     }
-    // Give an open report connection one poll to deliver `pipeReport:exited` before stamping the leader vanished.
-    if (!isExitGraceUsed && deps.hasReportConnection?.(leader.seat) === true) {
-      isExitGraceUsed = true;
+    goneSince ??= clock.monotonicMs();
+    if (clock.monotonicMs() - goneSince < reportGraceMs(deps, leader.seat)) {
       lookAgain();
       return;
     }
@@ -236,4 +257,4 @@ function startPipeProcess(
 }
 
 export type { PipeProcessDeps, RunningPipe };
-export { PIPE_REPLACE_GRACE_MS, pipeInputRefusal, startPipeProcess };
+export { PIPE_EXIT_REPORT_GRACE_MS, PIPE_REPLACE_GRACE_MS, pipeInputRefusal, startPipeProcess };

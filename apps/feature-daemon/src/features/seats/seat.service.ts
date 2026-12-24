@@ -92,6 +92,7 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
       }
       return sessionOfEpisode(core, episode);
     },
+    isDraining: () => core.isDraining,
     clock: deps.clock,
     logger: deps.logger,
     membership: deps.membership,
