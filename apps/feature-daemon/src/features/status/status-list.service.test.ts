@@ -6,7 +6,7 @@ import type { StatusActivityState } from "./status.types.ts";
 import { createStatusActivityMemory, type StatusActivityMemory } from "./status-activity.memory.ts";
 import { createStatusDeclarationsMemory } from "./status-declarations.memory.ts";
 import { createStatusEpisodesMemory } from "./status-episodes.memory.ts";
-import { createStatusProcessMemory } from "./status-process.memory.ts";
+import { createStatusProcessMemory, type StatusProcessMemory } from "./status-process.memory.ts";
 import { createStatusScreenMemory } from "./status-screen.memory.ts";
 import { createStatusTranscriptMemory } from "./status-transcript.memory.ts";
 
@@ -14,6 +14,7 @@ import { createStatusTranscriptMemory } from "./status-transcript.memory.ts";
  * What list shows beside a seat whose files turn slow to read, or stop answering (10-hot-path-and-performance.md,
  * Readings): a list never waits on a seat it has a reading of, so it never waits on one seat's reading for another
  * seat's row; each row carries its own seat's newest reading, and only the slow seat's row is held back or unknown.
+ * Nor does a list ask the host anything of a seat whose reading is fresh, however often it is asked.
  */
 
 const printer = seatNamed("printer");
@@ -36,11 +37,14 @@ const STARTS_AT_MS = 4000;
 const WORKING_WITHIN_MS = 2000;
 /** When the printer starts working while a list waits for the slow seat's first reading. */
 const MIDWAY_MS = 500;
+/** The age at which a reading is taken again. */
+const FRESH_MS = 1000;
 /** Enough turns of the microtask queue for a call that waits on nothing to answer. */
 const SETTLE_TURNS = 20;
 
 interface World {
   readonly service: StatusService;
+  readonly process: StatusProcessMemory;
   readonly activity: StatusActivityMemory;
   readonly clock: ManualClock;
 }
@@ -61,7 +65,7 @@ function world(): World {
     activity,
     clock,
   });
-  return { service, activity, clock };
+  return { service, process, activity, clock };
 }
 
 async function settled(): Promise<void> {
@@ -146,9 +150,24 @@ test("a list row carries what the daemon assessed beside the word protocol 1 rep
   activity.set(slow, "unobserved");
   const seats = [printer, seatNamed("nobody"), slow];
   expect(await service.listedActivitiesOf(seats)).toEqual([
-    { reported: "working", assessed: "working" },
-    { reported: "unknown", assessed: undefined },
-    { reported: "working", assessed: "unknown" },
+    { reported: "working", assessed: "working", hasChangedScope: false },
+    { reported: "unknown", assessed: undefined, hasChangedScope: false },
+    { reported: "working", assessed: "unknown", hasChangedScope: false },
   ]);
   expect(await service.activityStatesOf(seats)).toEqual(["working", "unknown", "working"]);
+});
+
+test("a list says a program changed scope from the seat's reading, which it takes again only once it is not fresh", async () => {
+  const { service, process, clock } = world();
+  const said = async (): Promise<readonly boolean[]> =>
+    (await service.listedActivitiesOf([printer, slow])).map((listed) => listed.hasChangedScope);
+  expect(await said()).toEqual([false, false]);
+  process.changeScope(printer);
+  clock.advance(FRESH_MS - 1);
+  expect(await said()).toEqual([false, false]);
+  clock.advance(1);
+  // The list that finds a reading not fresh answers it, and has a new one taken.
+  await said();
+  await settled();
+  expect(await said()).toEqual([true, false]);
 });

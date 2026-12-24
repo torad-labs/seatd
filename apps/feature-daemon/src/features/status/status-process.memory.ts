@@ -15,9 +15,11 @@ interface ProcessRecord {
   readonly launch?: StatusLaunchSnapshot | undefined;
 }
 
-/** The seats' processes in memory, none of which leaves its seat's scope. */
+/** The seats' processes in memory, each in its seat's scope until a test moves it. */
 export interface StatusProcessMemory extends StatusProcessPort {
   set(seat: SeatName, record: ProcessRecord): void;
+  /** The seat's program moves to another scope, as `systemd-run --user --scope` moves the program it becomes. */
+  changeScope(seat: SeatName): void;
   /** The pressure the seat's run reads as, until it is set again or the seat is removed. */
   setPressure(seat: SeatName, pressure: StatusPressureSnapshot): void;
   remove(seat: SeatName): void;
@@ -26,6 +28,7 @@ export interface StatusProcessMemory extends StatusProcessPort {
 export function createStatusProcessMemory(): StatusProcessMemory {
   const entries = new Map<SeatName, ProcessRecord>();
   const pressures = new Map<SeatName, StatusPressureSnapshot>();
+  const moved = new Set<SeatName>();
   return {
     describe: (seat: SeatName): ReturnType<StatusProcessPort["describe"]> => {
       const record = entries.get(seat);
@@ -35,7 +38,10 @@ export function createStatusProcessMemory(): StatusProcessMemory {
       return { ...record, work: record.work, launch: record.launch };
     },
     pressure: (seat: SeatName): StatusPressureSnapshot | undefined => pressures.get(seat),
-    hasChangedScope: (): boolean => false,
+    hasChangedScope: (seat: SeatName): boolean => moved.has(seat),
+    changeScope: (seat: SeatName): void => {
+      moved.add(seat);
+    },
     set: (seat: SeatName, record: ProcessRecord): void => {
       entries.set(seat, record);
     },

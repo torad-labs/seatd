@@ -568,7 +568,8 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
   give the start as the seat began, the leader is known by its pid alone, and lasts until no process has that pid.
 - **The seat says so.** A `list` row, `seatInfo` and `status` carry `changedScope: true` as their last field while the
   program runs outside the seat's scope, and no field at all otherwise. The CLI adds "changed scope" to the seat's
-  state. The host is asked at each read, so nothing is stored. The seat's session, its transcript and
+  state. The host is asked where the program runs, and nothing is stored: `seatInfo` and `status` ask at each call, and
+  `list` answers from the reading it keeps of each seat for about a second. The seat's session, its transcript and
   `seatProcessCheck` are then read from the program and the processes below it. `seatUsage` gives no figures for such a
   seat, since the other scope may hold other programs, and the seat's caps no longer hold the program.
 - **A stop ends the program where it is.** The seat's scope is stopped first, for whatever stayed in it. The leader

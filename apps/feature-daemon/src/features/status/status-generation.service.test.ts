@@ -189,9 +189,11 @@ test("a late roster must not substitute a successor's activity into the prior pr
   const pending = service.listedActivitiesOf([builder, slow]);
   process.set(builder, { ...LIVE_PROCESS, id: "seat_2" });
   activity.set(builder, "idle");
-  expect(await service.listedActivitiesOf([builder])).toEqual([{ reported: "idle", assessed: "idle" }]);
+  expect(await service.listedActivitiesOf([builder])).toEqual([
+    { reported: "idle", assessed: "idle", hasChangedScope: false },
+  ]);
   expect(await service.activityStatesOf([builder])).toEqual(["idle"]);
   clock.advance(ACTIVITY_READ_MS);
   const [row] = await pending;
-  expect(row).toEqual({ reported: "unknown", assessed: undefined });
+  expect(row).toEqual({ reported: "unknown", assessed: undefined, hasChangedScope: false });
 });

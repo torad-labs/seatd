@@ -134,8 +134,6 @@ export interface ServerSeats {
    */
   awaitSpawns(seat: SeatName): Promise<boolean>;
   list(): readonly SeatSummary[];
-  /** Whether the seat's program runs in another scope than the seat's own, which `list` says beside its row. */
-  hasChangedScope(seat: SeatName): boolean;
   isAlive(seat: SeatName): boolean;
   /** True while the seat is starting or running, and not being killed: when an attach token may be minted. */
   isAttachable(seat: SeatName): boolean;
