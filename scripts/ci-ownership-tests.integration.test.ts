@@ -49,6 +49,7 @@ test("in this tree they are reached from the program their scenes start as the h
   const [hook = ""] = ownSurvivingSelfCommand().leadingArgs;
   for (const path of [
     Bun.resolveSync(hook, root).slice(root.length),
+    "apps/pipe/src/pipe-entry.ts",
     "packages/host/src/path-lease.port.ts",
   ]) {
     expect(await reachesOwnershipTests(root, [path]), path).toBe(true);
