@@ -16,7 +16,7 @@ import {
  * A pipe seat's process (32-pipe-seats.md): its caller started it and keeps its standard streams, so the daemon
  * holds only its pid, bound to the process's start. Its exit is what the caller reports, or, when no report comes,
  * its leader's absence from its scope once it was seen there, or its pid's end, looked for on a timer. A leader found
- * gone does not end the seat while its launcher can still report how it ended, as that may come seconds later. A look
+ * gone ends the seat only once its launcher is gone too, or has had its time to report how it ended. A look
  * once the leader was found asks the host nothing while the seat's launcher is there, asking for its input: that
  * launcher reports its program's exit and then closes its connection, which ends its presence at once, so a leader gone
  * unreported is looked for again at the next look after the launcher's connection is lost or it stops asking. A
@@ -26,7 +26,7 @@ import {
 const VANISHED: SeatExit = { code: undefined, signal: undefined };
 /** Grace before an unfinished replacement resumes watching the old leader. */
 const PIPE_REPLACE_GRACE_MS = 30_000;
-/** How long a connected launcher may take to report an exit. One held up on a loaded machine took 19 s. */
+/** How long a launcher that may still be there has to report an exit. One held up on a loaded machine took 19 s. */
 const PIPE_EXIT_REPORT_GRACE_MS = 30_000;
 
 interface PipeProcessDeps extends LeaderObservationDeps {

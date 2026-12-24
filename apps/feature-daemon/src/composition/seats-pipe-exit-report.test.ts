@@ -26,10 +26,22 @@ const CONNECTIONS = [
   { connection: "closed as idle while the report is awaited", closedAt: 3 },
 ];
 
-/** The stops that wait for a pipe seat's end: a holder takes a running one over at once, so there it is being killed. */
-const STOPS: readonly { readonly stop: string; readonly holding: SeatHolding | undefined }[] = [
-  { stop: "ending every seat", holding: undefined },
-  { stop: "handing the seats on", holding: HOLDING },
+/** A stop of the daemon that waits for the seat's end. */
+interface Stop {
+  readonly stop: string;
+  readonly holding: SeatHolding | undefined;
+  /** The looks the seat's report was awaited for as the stop began. */
+  readonly awaited: number;
+  /** The looks the stop then takes. */
+  readonly takes: number;
+}
+
+/** A stop that hands the seats on waits for no running pipe seat, so there the seat is being killed. */
+const STOPS: readonly Stop[] = [
+  { stop: "ending a running seat", holding: undefined, awaited: 0, takes: 2 },
+  { stop: "ending a seat whose report is awaited", holding: undefined, awaited: 3, takes: 1 },
+  { stop: "handing on, with a seat being killed", holding: HOLDING, awaited: 0, takes: 2 },
+  { stop: "handing on, with a killed seat's report awaited", holding: HOLDING, awaited: 3, takes: 1 },
 ];
 
 /** A seat the daemon has seen its leader in, and the connection its launcher is on. */
@@ -104,16 +116,22 @@ describe("a pipe seat whose leader is gone with no exit reported yet", () => {
   });
 
   test("is waited for by a stopping daemon for one look more, not for the whole grace", async () => {
-    for (const { stop, holding } of STOPS) {
-      const { world } = await running(holding);
+    for (const { stop, holding, awaited, takes } of STOPS) {
+      const { world, endProgram } = await running(holding);
       if (holding !== undefined) {
         await world.seats.kill(SEAT);
       }
+      if (awaited > 0) {
+        endProgram();
+        await looks(world, awaited);
+      }
       const stopping = world.seats.drain({ deadlineMs: HANDOVER_DEADLINE_MS });
-      await lookOnce(world);
-      expect(await Promise.race([stopping, "waiting"]), stop).toBe("waiting");
-      await lookOnce(world);
-      expect(await Promise.race([stopping, "waiting"]), stop).toEqual({ unsettled: 0 });
+      let taken = 0;
+      while ((await Promise.race([stopping, "waiting"])) === "waiting") {
+        await lookOnce(world);
+        taken += 1;
+      }
+      expect({ taken, ...(await stopping) }, stop).toEqual({ taken: takes, unsettled: 0 });
     }
   });
 });
