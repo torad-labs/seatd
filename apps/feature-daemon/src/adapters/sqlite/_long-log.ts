@@ -17,11 +17,16 @@ function writeEntry(journal: JournalRepository, characters = ENTRY_CHARACTERS): 
   });
 }
 
+/** A write of the daemon's that takes its log a long way at once. */
+function writeLongEntry(journal: JournalRepository): void {
+  writeEntry(journal, LONG_ENTRY_CHARACTERS);
+}
+
 /** Writes to the journal until the log of the database at `path` is `lengths` times as long as one worth copying. */
 function lengthenLog(path: string, journal: JournalRepository, lengths = 1): void {
   for (let entry = 0; entry < MOST_ENTRIES && logBytes(path) < LONG_LOG_BYTES * lengths; entry += 1) {
-    writeEntry(journal, LONG_ENTRY_CHARACTERS);
+    writeLongEntry(journal);
   }
 }
 
-export { lengthenLog, writeEntry };
+export { lengthenLog, writeEntry, writeLongEntry };

@@ -9,7 +9,10 @@ import { Database } from "bun:sqlite";
  *
  * One sync is left to the daemon: its first write after the whole log is copied starts the log again from the top, and
  * syncs the new header. SQLite does not start it again under a read that began before the copy, so this process keeps
- * one open until the disk is quick, and then ends. While the disk is slow the daemon only adds to the log.
+ * one open until the disk is quick, and then ends. While the disk is slow the daemon only adds to the log. How the disk
+ * will be is not known: where the daemon's next write comes much later, that one sync can still meet a busy disk.
+ *
+ * A log that gets very long all the same is copied by the daemon's own write, as SQLite does by itself.
  */
 
 /** The flag the daemon's own executable is started with, before the database's path, to run a checkpoint. */
@@ -19,14 +22,22 @@ const LONG_LOG_BYTES = 4_194_304;
 /** The disk is quick once this many copies in a row were. On a busy one, a single copy can be quick by chance. */
 const QUICK_COPIES = 3;
 const QUICK_MS = 100;
-/** A log this long is let go however slow the disk is, so that it does not grow without end on one that always is. */
-const LONGEST_LOG_BYTES = 67_108_864;
+/**
+ * From this many pages on, 64 MiB, the daemon's own writes copy the log (seatd-database.ts), so that it does not grow
+ * without end on a disk that is always slow. They cannot under this process's read, so by then it is let go.
+ */
+const LONGEST_LOG_PAGES = 16_384;
+/** A page as the log holds it, with its header. */
+const LOGGED_PAGE_BYTES = 4120;
+const LONGEST_LOG_BYTES: number = LONGEST_LOG_PAGES * LOGGED_PAGE_BYTES;
 const PAUSE_MS = 1000;
 /** A slow copy is followed by a pause this many times as long, since other writes to the disk wait for its syncs. */
 const PAUSES_PER_COPY = 10;
 
 interface CheckpointRow {
-  /** The pages in the log, and how many of them are copied. */
+  /** 1 when nothing was copied, as another process was copying the log: one a killed daemon left. */
+  readonly busy: number;
+  /** The pages in the log as the copy began, and how many of them are copied. */
   readonly log: number;
   readonly checkpointed: number;
 }
@@ -39,8 +50,13 @@ interface VersionRow {
 type Copied = { readonly kind: "letGo" } | { readonly kind: "held"; readonly pauseMs: number };
 
 interface DatabaseCheckpoint {
-  /** Copies what the log gained since the last copy, and lets it go once all of it is copied and the disk is quick. */
+  /**
+   * Copies what the log gained since the last copy, and lets it go once all of it is copied and the disk is quick, or
+   * once it is very long. Letting go closes the database, after which there is no other copy.
+   */
   copy(): Copied;
+  /** Gives up where it is, once the daemon has ended: the process may exit, and the next daemon finds the log as it is. */
+  leave(): void;
 }
 
 /** How long the log beside the database at `path` is, 0 when there is none. */
@@ -77,7 +93,8 @@ function createDatabaseCheckpoint(path: string, monotonicMs: () => number): Data
     copy(): Copied {
       // A read begun with nothing left to copy would not keep the log, so the last one stays until there is more. A
       // copy of nothing would be quick on any disk, too.
-      if (version() === copiedVersion) {
+      const before = version();
+      if (before === copiedVersion) {
         return { kind: "held", pauseMs: pauseAfter(0) };
       }
       if (reader.inTransaction) {
@@ -90,29 +107,43 @@ function createDatabaseCheckpoint(path: string, monotonicMs: () => number): Data
       const copied = copier.query<CheckpointRow, []>("PRAGMA wal_checkpoint").get();
       const tookMs = monotonicMs() - startedAt;
       copiedVersion = version();
-      if (tookMs < QUICK_MS) {
+      if (copied?.busy === 0 && tookMs < QUICK_MS) {
         quickCopies += 1;
       } else {
         quickCopies = 0;
       }
-      const mayStartAgain = quickCopies >= QUICK_COPIES || logBytes(path) >= LONGEST_LOG_BYTES;
-      if (mayStartAgain && copied?.checkpointed === copied?.log) {
-        reader.run("COMMIT");
+      // What the daemon committed during the copy is in no count of it.
+      const isAllCopied = copied?.checkpointed === copied?.log && copiedVersion === before;
+      if ((isAllCopied && quickCopies >= QUICK_COPIES) || logBytes(path) >= LONGEST_LOG_BYTES) {
+        reader.close(true);
+        copier.close(true);
         return { kind: "letGo" };
       }
       return { kind: "held", pauseMs: pauseAfter(tookMs) };
     },
+    leave(): void {
+      // The reader stays open and in its read, under which its log is not copied as the process exits.
+      copier.close(true);
+    },
   };
 }
 
-/** Runs the checkpoint for the daemon that started this process, and ends with it. */
+/**
+ * Runs the checkpoint for the daemon that started this process, and ends with it. As a process exits, Bun copies the
+ * log of every database still open in it, and the last one to close does the same, both under the lock a daemon's
+ * write takes. On a slow disk that write would fail, so this process exits only from where neither happens.
+ */
 function runDatabaseCheckpoint(path: string): void {
-  process.on("disconnect", () => process.exit(0));
   const checkpoint = createDatabaseCheckpoint(path, () => performance.now());
+  process.on("disconnect", () => {
+    checkpoint.leave();
+    process.exit(0);
+  });
+  // A stop of the daemon's service signals this process too, and it is the daemon that ends it.
+  process.on("SIGTERM", () => undefined);
   function step(): void {
     const copied = checkpoint.copy();
     if (copied.kind === "letGo") {
-      // Without closing the database: the last connection to close copies the log under a lock a new daemon waits on.
       process.exit(0);
     }
     setTimeout(step, copied.pauseMs);
@@ -124,6 +155,7 @@ export {
   createDatabaseCheckpoint,
   DATABASE_CHECKPOINT_FLAG,
   LONG_LOG_BYTES,
+  LONGEST_LOG_PAGES,
   logBytes,
   runDatabaseCheckpoint,
 };

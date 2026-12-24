@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
-import { lengthenLog, writeEntry } from "./_long-log.ts";
+import { lengthenLog, writeEntry, writeLongEntry } from "./_long-log.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDatabaseCheckpoint, LONG_LOG_BYTES, logBytes } from "./database-checkpoint-child.adapter.ts";
 import { createJournalRepositorySqlite } from "./journal.sqlite.ts";
@@ -15,7 +15,7 @@ import { openSeatdDatabase } from "./seatd-database.ts";
 
 const QUICK_COPY_MS = 1;
 const SLOW_COPY_MS = 5000;
-/** Far longer than a log gets while its copies are quick, in lengths of one worth copying. */
+/** Far longer than a log gets on any disk, in lengths of one worth copying. */
 const VERY_LONG = 40;
 const MORE_THAN_THREE = 5;
 const BEFORE_THE_FIRST_ENTRY = mintJournalSeq(0);
@@ -25,10 +25,15 @@ interface Disk {
   copyMs: number;
 }
 
-/** The time as a checkpoint reads it, before a copy and after it. */
-function clockOf(disk: Disk): () => number {
+/** The time as a checkpoint reads it, before a copy and after it, by when `during` has happened. */
+function clockOf(disk: Disk, during: () => void = (): void => undefined): () => number {
   let now = 0;
+  let isCopying = false;
   return (): number => {
+    if (isCopying) {
+      during();
+    }
+    isCopying = !isCopying;
     now += disk.copyMs;
     return now;
   };
@@ -97,16 +102,29 @@ test("while the daemon has committed nothing new, however often it is asked, the
     expect(checkpoint.copy().kind).toBe("held");
     const copied = logBytes(path);
 
-    // A write the disk holds up part way: some of its pages are in the log, and it is not committed.
+    // A write the disk holds up part way: ever more of its pages are in the log, and it is not committed.
     database.run("PRAGMA cache_size = 1");
     database.run("BEGIN");
-    lengthenLog(path, journal, 2);
-    expect(logBytes(path)).toBeGreaterThan(copied);
-    for (let asked = 0; asked < MORE_THAN_THREE; asked += 1) {
+    for (let asked = 1; asked <= MORE_THAN_THREE; asked += 1) {
+      lengthenLog(path, journal, 1 + asked);
+      expect(logBytes(path)).toBeGreaterThan(copied);
       expect(checkpoint.copy().kind).toBe("held");
     }
     database.run("COMMIT");
     expect(bytesAddedBy(daemon)).toBeGreaterThan(0);
+  });
+});
+
+test("a log the daemon added to during the copy is not let go, however quick the copies are", () => {
+  withDaemonDatabase((daemon) => {
+    const { path, journal } = daemon;
+    lengthenLog(path, journal);
+    const clock = clockOf({ copyMs: QUICK_COPY_MS }, () => writeEntry(journal));
+    const checkpoint = createDatabaseCheckpoint(path, clock);
+    for (let asked = 0; asked < MORE_THAN_THREE; asked += 1) {
+      expect(checkpoint.copy().kind).toBe("held");
+      expect(bytesAddedBy(daemon)).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -119,10 +137,11 @@ test("others who write to a slow disk get most of its time: the pause after a co
   });
 });
 
-test("a disk that is never quick lets the log start again once it is very long, so it does not grow without end", () => {
+test("a disk that is never quick lets the log start again once it is very long, though the daemon writes all the time", () => {
   withDaemonDatabase((daemon) => {
     const { path, journal } = daemon;
-    const checkpoint = createDatabaseCheckpoint(path, clockOf({ copyMs: SLOW_COPY_MS }));
+    const clock = clockOf({ copyMs: SLOW_COPY_MS }, () => writeEntry(journal));
+    const checkpoint = createDatabaseCheckpoint(path, clock);
     let lengths = 1;
     lengthenLog(path, journal);
     while (lengths < VERY_LONG && checkpoint.copy().kind === "held") {
@@ -130,6 +149,21 @@ test("a disk that is never quick lets the log start again once it is very long, 
       lengthenLog(path, journal, lengths);
     }
     expect(lengths).toBeLessThan(VERY_LONG);
-    expect(bytesAddedBy(daemon)).toBeLessThan(0);
+    // The first of these copies what came during the last copy, and the second starts the log again.
+    writeEntry(journal);
+    writeEntry(journal);
+    expect(logBytes(path)).toBeLessThan(LONG_LOG_BYTES);
+  });
+});
+
+test("a log that no process copies is copied by the daemon's own write once it is very long, and starts again", () => {
+  withDaemonDatabase(({ path, journal }) => {
+    let longest = 0;
+    while (longest < LONG_LOG_BYTES * VERY_LONG && logBytes(path) >= longest) {
+      longest = logBytes(path);
+      writeLongEntry(journal);
+    }
+    expect(longest).toBeLessThan(LONG_LOG_BYTES * VERY_LONG);
+    expect(logBytes(path)).toBeLessThan(LONG_LOG_BYTES);
   });
 });

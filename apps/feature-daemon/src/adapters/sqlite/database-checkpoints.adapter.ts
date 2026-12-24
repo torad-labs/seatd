@@ -21,11 +21,11 @@ interface DatabaseCheckpointsDeps {
 function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
   const { path, launch, clock, logger } = deps;
   let running: Bun.Subprocess | undefined;
-  /** How long the log was when the last checkpoint started: a log still that long has nothing more to copy. */
+  /** How long the log was when the last checkpoint ended: a log still that long has nothing more to copy. */
   let copiedBytes = 0;
   let timer: TimerId = clock.setTimer(LOOK_MS, look);
 
-  function start(bytes: number): void {
+  function start(): void {
     running = Bun.spawn([...launch.command], {
       cwd: "/",
       env: { ...launch.env },
@@ -40,7 +40,7 @@ function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
         }
         running = undefined;
         if (exitCode === 0) {
-          copiedBytes = bytes;
+          copiedBytes = logBytes(path);
         } else {
           logger.error("a database checkpoint failed; the next one starts within a minute", {
             exitCode,
@@ -58,7 +58,7 @@ function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
       return;
     }
     try {
-      start(bytes);
+      start();
     } catch (error) {
       logger.error("a database checkpoint could not be started; trying again in a minute", { error });
     }
@@ -69,7 +69,7 @@ function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
       clock.clearTimer(timer);
       const ended = running;
       running = undefined;
-      ended?.kill();
+      ended?.kill("SIGKILL");
     },
   };
 }

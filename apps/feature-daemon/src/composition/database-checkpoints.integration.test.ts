@@ -1,3 +1,4 @@
+import { Database, SQLiteError } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import { lengthenLog, writeEntry } from "#adapters/sqlite/_long-log.ts";
 import { ownDatabasePath, removeOwnDatabase } from "#adapters/sqlite/_own-database-file.ts";
@@ -17,6 +18,7 @@ const TEST_MS = 60_000;
 const POLL_MS = 10;
 /** Between the daemon's writes: long enough that few fall within a copy, after which the log is not started again. */
 const WRITE_EVERY_MS = 200;
+const LOOKS_PER_WRITE: number = WRITE_EVERY_MS / POLL_MS;
 /** Past the next look at the log. */
 const A_MINUTE_MS = 60_000;
 
@@ -113,18 +115,109 @@ for (const [how, command] of FAILING) {
   });
 }
 
-test(
-  "a checkpoint with nothing left to copy ends when its daemon does",
-  async () => {
-    const path = newDatabasePath();
-    openSeatdDatabase({ path })[Symbol.dispose]();
-    const launch = databaseCheckpointLaunch(path, []);
-    const checkpoint = Bun.spawn([...launch.command], {
-      env: { ...launch.env },
-      ipc: (): void => undefined,
+/** A checkpoint process of a daemon's database whose log is long, and that daemon's side of it. */
+interface Checkpointed {
+  readonly path: AbsolutePath;
+  readonly checkpoint: Bun.Subprocess;
+  /** One write of the daemon's. */
+  write(): void;
+  /** Whether another process holds the lock a write takes. */
+  isLocked(): boolean;
+}
+
+/** Whether SQLite refuses a write on `database`, a connection that waits for no lock. */
+function isWriteRefused(database: Database): boolean {
+  try {
+    database.run("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY") {
+      return true;
+    }
+    throw error;
+  }
+  database.run("ROLLBACK");
+  return false;
+}
+
+async function withCheckpoint(play: (scene: Checkpointed) => Promise<void>): Promise<void> {
+  const path = newDatabasePath();
+  using seatd = openSeatdDatabase({ path });
+  using other = new Database(path);
+  const journal = createJournalRepositorySqlite({ database: seatd.database, now: () => 0 });
+  lengthenLog(path, journal);
+  const launch = databaseCheckpointLaunch(path, []);
+  const checkpoint = Bun.spawn([...launch.command], { env: { ...launch.env }, ipc: (): void => undefined });
+  try {
+    await play({
+      path,
+      checkpoint,
+      write: (): void => writeEntry(journal),
+      isLocked: (): boolean => isWriteRefused(other),
     });
-    checkpoint.disconnect();
-    expect(await checkpoint.exited).toBe(0);
+  } finally {
+    checkpoint.kill("SIGKILL");
+    await checkpoint.exited;
+  }
+}
+
+/** Waits for the checkpoint to end, `meanwhile` done every so often. Whether it ever held the lock a write takes. */
+async function endOf({ checkpoint, isLocked }: Checkpointed, meanwhile: () => void): Promise<boolean> {
+  let looks = 0;
+  let wasLocked = false;
+  await until(() => {
+    if (checkpoint.exitCode !== null) {
+      return true;
+    }
+    wasLocked ||= isLocked();
+    if (looks % LOOKS_PER_WRITE === 0) {
+      meanwhile();
+    }
+    looks += 1;
+    return false;
+  });
+  return wasLocked;
+}
+
+test(
+  "a checkpoint that is done never holds up a write, and the daemon's next one starts the log again",
+  async () => {
+    await withCheckpoint(async (scene) => {
+      const { path, checkpoint, write } = scene;
+      let length = 0;
+      const wasLocked = await endOf(scene, () => {
+        write();
+        length = logBytes(path);
+      });
+      expect({ wasLocked, exit: checkpoint.exitCode, length: logBytes(path) }).toEqual({
+        wasLocked: false,
+        exit: 0,
+        length,
+      });
+      write();
+      expect(logBytes(path)).toBeLessThan(LONG_LOG_BYTES);
+    });
+  },
+  TEST_MS,
+);
+
+test(
+  "a checkpoint outlives a stop signal and ends with its daemon, leaving the next one its log and no lock on it",
+  async () => {
+    await withCheckpoint(async (scene) => {
+      const { path, checkpoint } = scene;
+      const length = logBytes(path);
+      await until(() => Bun.file(path).size >= length / 2);
+      checkpoint.kill("SIGTERM");
+      await Bun.sleep(WRITE_EVERY_MS);
+      expect(checkpoint.exitCode ?? checkpoint.signalCode).toBeNull();
+      checkpoint.disconnect();
+      const wasLocked = await endOf(scene, () => undefined);
+      expect({ wasLocked, exit: checkpoint.exitCode, length: logBytes(path) }).toEqual({
+        wasLocked: false,
+        exit: 0,
+        length,
+      });
+    });
   },
   TEST_MS,
 );
