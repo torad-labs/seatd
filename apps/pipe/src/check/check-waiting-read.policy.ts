@@ -1,9 +1,10 @@
-import { numberField, stringField } from "../acp/acp-json.policy.ts";
+import { numberField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { echoAt, firstSeen, givenAt, isRuleRecord } from "./check-events.policy.ts";
 import { givenMeasure, neverSent } from "./check-later.policy.ts";
 import { information, type Judging, measured, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure } from "./check-result.types.ts";
+import { type TranscriptStep, transcriptSteps } from "./check-steps.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 import { seconds } from "./check-waiting.policy.ts";
 
@@ -31,32 +32,6 @@ const READ_NEXT = "read at the agent's next step";
 const READ_AFTER_STEP = "read after the agent's step ended";
 const SHOWN = "shown to Desktop at the read";
 const UNREAD = "the agent had not read the message when the check stopped watching";
-
-interface TranscriptStep {
-  readonly index: number;
-  readonly type: string;
-  /** When the agent says the step started, from its `created_at`. */
-  readonly startedAt: number;
-  /** When its record was seen, at its end. */
-  readonly writtenAt: number;
-}
-
-function stepOf(seen: Observation): TranscriptStep | undefined {
-  const index = numberField(seen.record, "step_index");
-  const startedAt = Date.parse(stringField(seen.record, "created_at") ?? "");
-  if (seen.source !== "transcript" || index === undefined || Number.isNaN(startedAt)) {
-    return undefined;
-  }
-  return { index, type: stringField(seen.record, "type") ?? "unnamed", startedAt, writtenAt: seen.at };
-}
-
-/** The steps the agent took, by its transcript: what it was only told is none of them. */
-function transcriptSteps({ timeline, check: { notice } }: Judging): readonly TranscriptStep[] {
-  return timeline
-    .filter((seen) => notice === undefined || !isRuleRecord(seen.record, notice))
-    .map(stepOf)
-    .filter((step): step is TranscriptStep => step !== undefined);
-}
 
 function readSeen(judging: Judging, later: SentMessage): Observation | undefined {
   return firstSeen(judging.timeline, {
@@ -90,7 +65,7 @@ function readNext(
     ms = read.at - input.given;
   }
   const allowMs = judging.check.times.sameMomentMs;
-  const wentOn = transcriptSteps(judging).find(
+  const wentOn = transcriptSteps(judging.timeline, judging.check).find(
     (step) => step.startedAt > input.given + allowMs && (readIndex === undefined || step.index < readIndex),
   );
   if (wentOn !== undefined && (read === undefined || readIndex !== undefined)) {
@@ -117,7 +92,7 @@ function readNext(
 /** The last step the agent wrote before its read of the message, or the last it wrote when it never read it. */
 function lastStepBefore(judging: Judging, read: Observation | undefined): TranscriptStep | undefined {
   const readIndex = numberField(read?.record, "step_index") ?? Number.POSITIVE_INFINITY;
-  return transcriptSteps(judging)
+  return transcriptSteps(judging.timeline, judging.check)
     .filter((step) => step.index < readIndex)
     .toSorted((one, other) => one.index - other.index)
     .at(-1);

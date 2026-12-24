@@ -4,6 +4,9 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /* What a run sees of agy, as agy 1.6.3 and the translator write it, for the check's judging tests. */
 
+/** Past every other step of a test's run. */
+const READ_INDEX = 90;
+
 /** A step of agy's: the place of its own record in the transcript, and the command it runs. */
 interface Step {
   readonly index: number;
@@ -33,6 +36,30 @@ function stepEnded(at: number, step: Step): Observation {
   return { at, source: "transcript", record };
 }
 
+/** A model step that chose no call, such as a long thought: dated when it started, written when it ended. */
+function thought(index: number, time: { readonly startAt: number; readonly endAt: number }): Observation {
+  const record = wireObject([
+    ["step_index", index],
+    ["type", "PLANNER_RESPONSE"],
+    ["created_at", new Date(time.startAt).toISOString()],
+  ]);
+  return { at: time.endAt, source: "transcript", record };
+}
+
+/** agy's read of the message, dated `datedAt`: agy has dated one both when it was read and when it was given. */
+function readStep(
+  at: number,
+  input: { readonly message: SentMessage; readonly datedAt: number },
+): Observation {
+  const record = wireObject([
+    ["step_index", READ_INDEX],
+    ["type", "USER_INPUT"],
+    ["created_at", new Date(input.datedAt).toISOString()],
+    ["content", `<USER_REQUEST>\nSeatd check ${input.message.marker}.\n</USER_REQUEST>`],
+  ]);
+  return { at, source: "transcript", record };
+}
+
 /** The translator gave agy the message. */
 function given(at: number, message: SentMessage): readonly Observation[] {
   return witnessed(at, ({ trace, connection }) => {
@@ -51,4 +78,4 @@ function pipeOpened(at: number): Observation {
 }
 
 export type { Step };
-export { given, pipeOpened, stepEnded, stepStarted };
+export { given, pipeOpened, readStep, stepEnded, stepStarted, thought };

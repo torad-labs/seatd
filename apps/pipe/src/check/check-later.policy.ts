@@ -10,9 +10,9 @@ import { wentOnWithout } from "./check-went-on.policy.ts";
  * The later message: was it given to the agent, and read. seatd's part is giving it, measured from Desktop sending
  * it. Reading it is the agent's: an idle agent reads at once, so after a turn the read is measured from the send;
  * an agent mid-turn reads when the step it was in ends, so a mid-turn read is measured from that step's end, and its
- * time from the send is shown for information only. A long command of the agent's own never fails the check; a read
- * that does not follow the step's end within its bound does, and so does one that comes only after the agent went
- * on without it, to its next step, its reply or the turn's end (`check-went-on.policy.ts`).
+ * time from the send is shown for information only. A long command or thought of the agent's own never fails the
+ * check; a read that does not follow the step's end within its bound does, and so does one that comes only after the
+ * agent went on without it, to its next step, its reply or the turn's end (`check-went-on.policy.ts`).
  */
 
 const GIVEN = "given to the agent";
@@ -90,7 +90,7 @@ function readAfterStep(
   judging: Judging,
   input: { readonly given: number; readonly read: number | undefined; readonly later: SentMessage },
 ): Measure {
-  const step = stepAt(judging.timeline, input.given);
+  const step = stepAt(judging.timeline, { given: input.given, check: judging.check });
   const measure = readTime(judging, { ...input, step });
   const wentOn = wentOnWithout(judging, { ...input, step });
   if (wentOn === undefined) {

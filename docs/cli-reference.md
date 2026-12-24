@@ -1959,10 +1959,13 @@ measured from the end of the step the agent was in when the message was given (`
 ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it started a step
 after that one ended, before the turn's reply, and before the turn's end. A read that comes only after one of these
 fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
-never judged, so a long command of the agent's own never fails a question. A background command can end while the agent is still
+never judged, so a long command or thought of the agent's own never fails a question. A background command can end while the agent is still
 choosing a status call. The agent's steps are read from its own transcript, never from its output: `agy` holds its output back while a
-background command runs. A message given while the agent was in
-no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
+background command runs. A model step that chooses no call is a step too, however long the agent thinks in it: the
+transcript dates its record when it started and writes it when it ended, so a read is measured from there (`read after
+the agent's "PLANNER_RESPONSE" ended`). A message given while the agent was in
+no step is measured from when it was given, and so is one given in a thought that had not ended when the check stopped
+watching, as the transcript shows no such step. The agent writes its transcript in batches at a step's boundary, so a
 read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment. No such allowance
 holds against the reply and the turn's end: an idle agent reads a message handed to it at the turn's end a fraction
 of a second later, so there the transcript cannot tell the two apart. There what Desktop shows decides: a read that

@@ -13,7 +13,8 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * protects that a long command of the agent's own never fails the check: the read is judged from the end of that
  * step, the time from the send is shown for information and never judged, and a read that does not follow the
  * step's end within its bound still fails, as does one that comes only after the agent went on without it: to its
- * next step, its reply, or the turn's end (issue 174's symptom).
+ * next step, its reply, or the turn's end (issue 174's symptom). A step in which the agent only thinks has tests of
+ * its own (`check-later-thought.policy.test.ts`).
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
