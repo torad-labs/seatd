@@ -43,7 +43,7 @@ test("a stopped turn keeps what was said and ends as Claude Code ends one, namin
   ]);
   expect(frames.find((frame) => frame.type === "result")).toMatchObject({
     subtype: "error_during_execution",
-    errors: ["interrupted"],
+    errors: ["[ede_diagnostic] interrupted"],
     ...Object.fromEntries([["terminal_reason", "aborted_tools"]]),
   });
 });

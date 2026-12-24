@@ -158,7 +158,7 @@ test("a turn the person stops after Codex's error notice ends interrupted, not f
   const [result] = resultsOf(world);
   expect(result?.subtype).toBe("error_during_execution");
   expect(result?.is_error).toBe(true);
-  expect(result?.errors).toEqual(["interrupted"]);
+  expect(result?.errors).toEqual(["[ede_diagnostic] interrupted"]);
   expect(result?.terminal_reason).toBe("aborted_streaming");
   expect(result?.stop_reason).toBe("cancelled");
 });

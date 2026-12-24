@@ -4,19 +4,24 @@
  * `codex-stop.service.ts`), and a message the launcher holds while a model switch waits for its answer
  * (`pipe-held-stop.policy.ts`).
  *
- * Claude Code ends a turn the person stopped with an error result: subtype `error_during_execution`, `is_error` true
- * and `errors: ["interrupted"]` (the recorded Desktop session's second turn), with `terminal_reason` `aborted_tools`
- * when a tool call was cut and `aborted_streaming` otherwise (Claude Code 2.1.353's own description of its Stop).
- * Claude Desktop 19.39161 reads a stop by that `terminal_reason`: a side session's ending is "stopped" rather than
- * "finished", and the messages queued behind a stopped turn are not held back as they are behind a failed one. A
- * success result told Desktop the stopped turn had finished (#90). `stop_reason` keeps `agy`'s own `cancelled`, which
- * Desktop does not read and which says, in the result itself, why the turn ended.
+ * Claude Code ends a turn the person stopped with an error result: subtype `error_during_execution`, `is_error` true,
+ * `errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"]`, and `terminal_reason`
+ * `aborted_tools` when a tool call was cut and `aborted_streaming` otherwise (recorded from Claude Code 2.1.355).
+ * Claude Desktop reads both. By `terminal_reason`, a side session's ending is "stopped" rather than "finished", and the
+ * messages queued behind a stopped turn are not held back as they are behind a failed one. By `errors`, the session is
+ * not marked as failed: an error that starts with `[ede_diagnostic]` stands for the stop, and a program's own error
+ * beside it still counts as a failure, but for a few texts Desktop knows to be harmless. A success result told Desktop
+ * the stopped turn had finished (#90). `stop_reason` keeps `agy`'s own `cancelled`, which Desktop does not read and
+ * which says, in the result itself, why the turn ended.
  */
 
 /** `agy`'s stop reason for a turn it stopped, and the one a stopped turn's result carries. */
 const STOPPED_REASON = "cancelled";
 
-/** What Claude Code names an interrupted turn's error. */
+/** The error of a stopped turn's result, with the mark by which Desktop tells a stop from a failure. */
+const STOPPED_ERROR = "[ede_diagnostic] interrupted";
+
+/** What an earlier Claude Code named an interrupted turn's error (the recorded Desktop session's second turn). */
 const INTERRUPTED_ERROR = "interrupted";
 
 const STOPPED_TERMINAL_REASONS = ["aborted_tools", "aborted_streaming"] as const;
@@ -42,7 +47,7 @@ function stoppedResultFieldsOf(options: {
   readonly error: string | undefined;
   readonly isToolCut: boolean;
 }): StoppedResultFields {
-  const errors = [INTERRUPTED_ERROR];
+  const errors = [STOPPED_ERROR];
   if (options.error !== undefined && options.error.length > 0) {
     errors.push(options.error);
   }
@@ -68,7 +73,7 @@ function isStoppedResult(line: Readonly<Record<string, unknown>>): boolean {
     line.stop_reason === STOPPED_REASON &&
     STOPPED_TERMINAL_REASON_SET.has(line.terminal_reason) &&
     Array.isArray(errors) &&
-    errors[0] === INTERRUPTED_ERROR
+    errors[0] === STOPPED_ERROR
   );
 }
 

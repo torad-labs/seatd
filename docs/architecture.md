@@ -373,7 +373,7 @@ prepared is stopped as soon as Codex names its own turn. A message that would
 still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
 decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
 Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
-`errors` starting `interrupted`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
+`errors` starting `[ede_diagnostic]`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
 reason `cancelled`. A message being prepared (Codex starting, the moment before its
 turn) is answered cancelled at once and is never given to Codex as a turn. Codex receives history and new input in one visible, interruptible turn.
 After the history, the next turn carries any stopped message, marked `[Request interrupted by

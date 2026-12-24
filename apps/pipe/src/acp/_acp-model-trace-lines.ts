@@ -52,7 +52,7 @@ function stoppedResult(uuid: string): TraceEvent {
       ["subtype", "error_during_execution"],
       ["user_message_uuid", uuid],
       ["is_error", true],
-      ["errors", ["interrupted"]],
+      ["errors", ["[ede_diagnostic] interrupted"]],
       ["stop_reason", "cancelled"],
       ["terminal_reason", "aborted_streaming"],
     ]),

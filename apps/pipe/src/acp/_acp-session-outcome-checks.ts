@@ -4,8 +4,7 @@ import type { Violation } from "./_acp-session-invariants.ts";
 /*
  * What a Desktop turn's `result` must say, from Desktop's side: whether the person's messages were done. Claude Code,
  * which Desktop was built against, ends a turn the person stopped with an error result (`is_error: true`,
- * `error_during_execution`, `errors: ["interrupted"]`, fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl,
- * the second turn), and a finished one with a success. Beyond that the contract says nothing about failures, so the
+ * `error_during_execution`, `acp-stop-reason.policy.ts`), and a finished one with a success. Beyond that the contract says nothing about failures, so the
  * rule kept is the least a person must see: a message of theirs `agy` never took is either given to `agy` again or
  * its turn says it failed. `agy`'s own word on each prompt decides what happened to it:
  * - `done` (`stopReason` other than `cancelled`): `agy` did it;
