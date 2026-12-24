@@ -35,6 +35,15 @@ test("an invocation identifies a process only when exactly one whole arrival was
   );
 });
 
+test("the blanks `ps` pads a start with are not part of it", () => {
+  expect(launchIdentityOf("v1 7 ctime Sat Nov 21 16:22:33 2026 \n")).toEqual({
+    kind: "one",
+    pid: 7,
+    start: "Sat Nov 21 16:22:33 2026",
+    form: "ctime",
+  });
+});
+
 test("only the host's high-resolution start form can identify a process", () => {
   expect(ownFormOf("linux")).toBe("ticks");
   expect(ownFormOf("darwin")).toBe("micros");

@@ -7,6 +7,7 @@ import {
   lose,
   lostWithCommand,
   reopened,
+  rowsShownFor,
   saidOf,
   TASK,
 } from "./_acp-carried-rows-scene.ts";
@@ -194,6 +195,8 @@ test(
         expect(isProcessRunning(lost.shell.pid)).toBe(false);
 
         const witness = await reopened(scene);
+        // The next `agy` is shown nothing of a row that is over.
+        expect(rowsShownFor(scene, TASK)).toEqual([lost.row]);
         const next = await leftRunning(scene, { witness, started, rows: 2 });
         await waitUntil(() => listedNow(scene).includes(next.row), "the new task be listed");
 

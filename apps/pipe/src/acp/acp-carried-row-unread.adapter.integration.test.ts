@@ -99,6 +99,25 @@ test("a changed or unreadable row survives an update, its own end and the connec
   }
 });
 
+test("a changed or unreadable row that ends with no update refused before it is kept, and so is its folder", async () => {
+  for (const { label, damage } of DAMAGES) {
+    await inCarriedWorld(async (world) => {
+      const { first, witness } = await recordedIn(world);
+      damage(witness.dir);
+      const damaged = rowAs(witness.dir, ROW);
+      witness.noteRowEnded?.(ROW);
+      expect(rowAs(witness.dir, ROW), label).toBe(damaged);
+      expect(
+        first.lines.filter((line) => line.includes(LEFT)),
+        label,
+      ).toHaveLength(1);
+      witness.close();
+      expect(rowAs(witness.dir, ROW), label).toBe(damaged);
+      expect(await Bun.file(`${witness.dir}/owner.json`).exists(), label).toBe(true);
+    });
+  }
+});
+
 /** How a later translator stands to the session whose translator left the row: what it runs, and what it was started with. */
 const LATER: readonly {
   readonly label: string;

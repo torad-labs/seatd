@@ -157,6 +157,7 @@ test("a call its session neither allows nor denies is refused, and so is one it 
 
 test("the disposable hook points outside the witness folder to an executable that survives it", async () => {
   let path = "";
+  let program = "";
   await inScene(PLAIN, async ({ witness }) => {
     path = `${witness.dir}/.agents/hooks.json`;
     expect(await Bun.file(path).exists()).toBe(true);
@@ -165,11 +166,12 @@ test("the disposable hook points outside the witness folder to an executable tha
     if (typeof command !== "string") {
       throw new Error("missing hook command in hooks.json");
     }
-    const program = HOOK_PROGRAM.exec(command)?.groups?.exe;
-    expect(program).toBeDefined();
-    expect(program?.startsWith(`${witness.dir}/`)).toBe(false);
+    program = HOOK_PROGRAM.exec(command)?.groups?.exe ?? "";
+    expect(program).not.toBe("");
+    expect(program.startsWith(`${witness.dir}/`)).toBe(false);
     expect(program).not.toMatch(PROC_EXE_PATH);
     expect(await Bun.file(`${witness.dir}/.agents/self`).exists()).toBe(false);
   });
   expect(await Bun.file(path).exists()).toBe(false);
+  expect(await Bun.file(program).exists()).toBe(true);
 });

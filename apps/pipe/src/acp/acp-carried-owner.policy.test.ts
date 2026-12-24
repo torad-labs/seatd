@@ -11,6 +11,15 @@ import { type FolderOwner, ownerOf, ownerTextOf } from "./acp-carried-records.po
 
 const WRITTEN: FolderOwner = owner();
 
+/** The written record as text, with one of its fields put another way. */
+function textWith(find: string, put: string): string {
+  const text = ownerTextOf(WRITTEN);
+  if (!text.includes(find)) {
+    throw new Error(`the owner record has no ${find}`);
+  }
+  return text.replace(find, put);
+}
+
 test("the exact owner record matches until any one identifying field changes", () => {
   const read = ownerOf(ownerTextOf(WRITTEN));
   expect(read).toEqual(WRITTEN);
@@ -29,5 +38,21 @@ test("the exact owner record matches until any one identifying field changes", (
     owner({ session: { ...WRITTEN.session, launcher: undefined } }),
   ]) {
     expect(isOwnerAsWritten({ kind: "owner", owner: changed }, WRITTEN), ownerTextOf(changed)).toBe(false);
+  }
+});
+
+test("an owner record with a field left out or of another kind names no owner: it is not one that left the field unset", () => {
+  for (const [damage, text] of [
+    ["no boot field", textWith(',"bootId":"boot-1"', "")],
+    ["no pid space field", textWith('"pidDomain":"pid:[1]",', "")],
+    ["no session id field", textWith('"id":"session-a",', "")],
+    ["no launcher field", textWith(',"launcher":{"pid":3131,"start":"48200000"}', "")],
+    ["a boot that is a number", textWith('"bootId":"boot-1"', '"bootId":1')],
+    ["a session id that is a list", textWith('"id":"session-a"', '"id":["session-a"]')],
+    ["a launcher with no start", textWith(',"start":"48200000"', "")],
+    ["a launcher that is a word", textWith('{"pid":3131,"start":"48200000"}', '"3131.48200000"')],
+    ["a launcher whose pid is no process's", textWith('"pid":3131', '"pid":1')],
+  ] as const) {
+    expect(ownerOf(text), damage).toBeUndefined();
   }
 });
