@@ -197,10 +197,11 @@ test("budget exhaustion and lost ownership each add only their own recovery acti
   expect(lost).toContain("owner lost");
   expect(lost).toContain("approve-budget build 2 TOKENS\n  seatd fleet retry build 2 SEAT");
   expect(render(snapshot([{ ...task, budgetTokens: 501 }]), true)).toContain("No items need attention");
-  const blocked = render(snapshot([{ ...TASK, state: "blocked", seatId: "previous" }]), true);
+  const blocked = render(snapshot([{ ...task, tokens: 499, state: "blocked", seatId: "previous" }]), true);
   expect(blocked).toContain("blocked / owner lost");
   expect(blocked).toContain("seatd fleet retry build 2 SEAT");
   expect(blocked).not.toContain("seatd status worker");
+  expect(blocked).not.toContain("approve-budget");
 });
 
 test("a report offers review without substituting its artifact as a command or a repository", () => {
