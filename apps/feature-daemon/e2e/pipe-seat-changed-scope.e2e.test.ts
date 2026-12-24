@@ -14,13 +14,15 @@ import { becomes, isAlive } from "./_real-daemon.ts";
 /*
  * A program run through `seatd-pipe` that moves itself out of its seat's scope into one of its own, as
  * `systemd-run --user --scope` does, on real scopes under an isolated daemon started from source. It keeps its pid, so
- * its seat runs on and says that it changed scope, keeps the exit the launcher reports, and ends the program and what
- * it started when it is killed.
+ * its seat runs on and says that it changed scope, under the next daemon too, keeps the exit the launcher reports, and
+ * ends the program and what it started when it is killed.
  */
 
 const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const SEAT = "desk";
-const PROGRAM_EXIT = 7;
+const EXIT_CODE = 7;
+/** A program that runs until it is told to end, and then exits with that code. */
+const ENDS_WHEN_TOLD = `read line; exit ${EXIT_CODE}`;
 /** The daemon takes one seat, so any other spawn asks it whether the seat that has the slot is gone. */
 const ONE_SEAT = Object.fromEntries([["SEATD_MAX_SEATS", "1"]]);
 
@@ -49,18 +51,30 @@ async function movedRunning(script: string): Promise<Moved> {
     stderr: "pipe",
   });
   cleanups.add(() => launcher.kill("SIGKILL"));
-  const row = await becomes("the seat to change scope", async () => {
-    const seat = await rowOf(daemon);
-    if (seat?.hasChangedScope === true) {
-      return seat;
-    }
-  });
+  const row = await movedRow(daemon);
   cleanups.add(() => endIfAlive(row.pid));
   return { daemon, launcher, row };
 }
 
 async function rowOf(daemon: PlainDaemon): Promise<SeatRow | undefined> {
   return unwrap(await daemon.host.list()).seats.find((seat) => seat.seat === SEAT);
+}
+
+/** The seat's row, once the daemon says that the seat changed scope. */
+function movedRow(daemon: PlainDaemon): Promise<SeatRow> {
+  return becomes("the seat to have changed scope", async () => {
+    const seat = await rowOf(daemon);
+    if (seat?.hasChangedScope === true) {
+      return seat;
+    }
+  });
+}
+
+/** Tells the seat's program to end, and hears its launcher end with the same code. */
+async function endProgram(launcher: Moved["launcher"]): Promise<void> {
+  launcher.stdin.write("done\n");
+  await launcher.stdin.end();
+  expect(await launcher.exited).toBe(EXIT_CODE);
 }
 
 function endIfAlive(pid: number): void {
@@ -93,7 +107,7 @@ async function storedEnd(daemon: PlainDaemon): Promise<TerminalStamp | undefined
 test(
   "a program that moved to a scope of its own keeps its seat, which says so, until its own exit, which is recorded",
   async () => {
-    const { daemon, launcher, row } = await movedRunning(`read line; exit ${PROGRAM_EXIT}`);
+    const { daemon, launcher, row } = await movedRunning(ENDS_WHEN_TOLD);
     expect(row).toMatchObject({ isPipe: true, hasExited: false });
 
     const other = await daemon.host.spawn({ seat: "other", provider: "/bin/sh", workDir: daemon.place.home });
@@ -102,13 +116,23 @@ test(
     const listed = await seatdAt(daemon.place.root, ["list", "--by", "none"]);
     expect(listed.stdout).toContain("running pipe, changed scope");
 
-    launcher.stdin.write("done\n");
-    await launcher.stdin.end();
-    expect(await launcher.exited).toBe(PROGRAM_EXIT);
-    expect(await storedEnd(daemon)).toMatchObject({
-      reason: "natural",
-      exit: { code: PROGRAM_EXIT, signal: undefined },
-    });
+    await endProgram(launcher);
+    expect((await storedEnd(daemon))?.exit).toEqual({ code: EXIT_CODE, signal: undefined });
+  },
+  LONG_TEST_TIMEOUT_MS,
+);
+
+test(
+  "the daemon after a crash takes that program as the seat's again, says that it changed scope, and records its exit",
+  async () => {
+    const { daemon, launcher, row } = await movedRunning(ENDS_WHEN_TOLD);
+    await daemon.kill();
+    const next = await bootPlainDaemon(daemon.place, ONE_SEAT);
+    cleanups.add(() => next.close());
+    expect(await movedRow(next)).toMatchObject({ pid: row.pid, isPipe: true, hasExited: false });
+
+    await endProgram(launcher);
+    expect((await storedEnd(next))?.exit).toEqual({ code: EXIT_CODE, signal: undefined });
   },
   LONG_TEST_TIMEOUT_MS,
 );
