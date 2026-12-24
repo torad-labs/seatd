@@ -125,6 +125,25 @@ test("a message read soon after the agent's long command ended passes, its time 
   ]);
 });
 
+test("a message read as the long command ended passes, though a short one started with it has the later record", () => {
+  const short: Step = { index: 3, command: "sleep 2" };
+  const at = { start: 2000, shortEnd: 4000, laterSent: 12_000, longEnd: 47_000, read: 47_200, end: 70_000 };
+  const timeline = [
+    sent(0, FIRST),
+    stepStarted(at.start, SLEEP, short),
+    stepEnded(at.shortEnd, short),
+    sent(at.laterSent, LATER),
+    ...given(at.laterSent, LATER),
+    stepEnded(at.longEnd, SLEEP),
+    read(at.read, LATER),
+  ];
+
+  const answer = answerOf(timeline, at.end);
+
+  expect(answer.verdict).toBe("passed");
+  expect(answer.measures[1]).toMatchObject({ ms: at.read - at.longEnd });
+});
+
 test("a message not read within the bound after the agent's step ended fails", () => {
   const late = { afterStepMs: CHECK.bounds.afterStepMs + OVER.ms };
   const at = { stepStart: 2000, laterSent: 12_000, given: 12_010, stepEnd: 20_000, end: 120_000 };

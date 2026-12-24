@@ -10,9 +10,12 @@ import { wentOnWithout } from "./check-went-on.policy.ts";
  * The later message: was it given to the agent, and read. seatd's part is giving it, measured from Desktop sending
  * it. Reading it is the agent's: an idle agent reads at once, so after a turn the read is measured from the send;
  * an agent mid-turn reads when the step it was in ends, so a mid-turn read is measured from that step's end, and its
- * time from the send is shown for information only. A long command or thought of the agent's own never fails the
- * check; a read that does not follow the step's end within its bound does, and so does one that comes only after the
- * agent went on without it, to its next step, its reply or the turn's end (`check-went-on.policy.ts`).
+ * time from the send is shown for information only. So a command or thought of the agent's own fails nothing by its
+ * length, once it ended. A read that does not follow the step's end within its bound fails: after a model step that
+ * chose no call the agent is idle, so that bound is the short `readAfterUpdateMs`. So does a read that comes only after
+ * the agent went on without the message, to its next model step, its reply or the turn's end
+ * (`check-went-on.policy.ts`). A thought that had not ended when the check stopped watching is in no transcript, as an
+ * agent the translator left stuck is, so there the read is measured from when the message was given.
  */
 
 const GIVEN = "given to the agent";
@@ -61,7 +64,7 @@ function readTime(
   judging: Judging,
   input: { readonly given: number; readonly read: number | undefined; readonly step: AgentStep | undefined },
 ): Measure {
-  const boundMs = judging.check.bounds.afterStepMs;
+  const { afterStepMs, readAfterUpdateMs } = judging.check.bounds;
   const { step } = input;
   const isReadInStep =
     step !== undefined && input.read !== undefined && input.read < (step.endAt ?? Number.POSITIVE_INFINITY);
@@ -70,13 +73,17 @@ function readTime(
       name: "read after it was given",
       start: input.given,
       end: input.read,
-      boundMs,
+      boundMs: afterStepMs,
     });
   }
   const name = `read after the agent's ${JSON.stringify(step.title)} ended`;
   if (step.endAt === undefined) {
     const note = `the agent's ${JSON.stringify(step.title)} had not ended when the check stopped watching`;
-    return unanswered(name, { boundMs, note });
+    return unanswered(name, { boundMs: afterStepMs, note });
+  }
+  let boundMs = afterStepMs;
+  if (!step.isCall) {
+    boundMs = readAfterUpdateMs;
   }
   return measured(judging, { name, start: step.endAt, end: input.read, boundMs });
 }

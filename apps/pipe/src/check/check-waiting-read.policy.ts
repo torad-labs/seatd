@@ -1,6 +1,5 @@
 import { numberField } from "../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { echoAt, firstSeen, givenAt, isRuleRecord } from "./check-events.policy.ts";
+import { echoAt, givenAt, readSeen } from "./check-events.policy.ts";
 import { givenMeasure, neverSent } from "./check-later.policy.ts";
 import { information, type Judging, measured, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure } from "./check-result.types.ts";
@@ -32,13 +31,6 @@ const READ_NEXT = "read at the agent's next step";
 const READ_AFTER_STEP = "read after the agent's step ended";
 const SHOWN = "shown to Desktop at the read";
 const UNREAD = "the agent had not read the message when the check stopped watching";
-
-function readSeen(judging: Judging, later: SentMessage): Observation | undefined {
-  return firstSeen(judging.timeline, {
-    source: "transcript",
-    where: (record: JsonRecord): boolean => isRuleRecord(record, judging.check.read, later.marker),
-  });
-}
 
 /** A measure judged by the order of what the agent did, not by a time. */
 function orderMeasure(fields: Pick<Measure, "ms" | "verdict" | "note">): Measure {
@@ -164,7 +156,7 @@ function waitingLater(judging: Judging, later: SentMessage | undefined): readonl
     const note = "the message was never given to the agent, so it could not read it";
     return [given, unanswered(READ_AFTER_STEP, { boundMs: bounds.readAfterUpdateMs, note })];
   }
-  const read = readSeen(judging, later);
+  const read = readSeen(judging.timeline, { message: later, rule: judging.check.read });
   return [
     given,
     readNext(judging, { given: givenAtMs, read }),

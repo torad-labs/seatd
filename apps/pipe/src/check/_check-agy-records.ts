@@ -1,4 +1,5 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { witnessed } from "./_check-interaction-witness.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
@@ -13,15 +14,18 @@ interface Step {
   readonly command: string;
 }
 
-/** The planner's record that chose `step`, written as the step starts. */
-function stepStarted(at: number, step: Step): Observation {
-  const call = { name: "run_command", args: wireObject([["CommandLine", JSON.stringify(step.command)]]) };
+function callOf({ command }: Step): JsonRecord {
+  return { name: "run_command", args: wireObject([["CommandLine", JSON.stringify(command)]]) };
+}
+
+/** The planner's record that chose `step`, and those it started `together` with it, written as they start. */
+function stepStarted(at: number, step: Step, ...together: readonly Step[]): Observation {
   const record = wireObject([
     ["step_index", step.index - 1],
     ["type", "PLANNER_RESPONSE"],
     ["status", "DONE"],
     ["created_at", new Date(at).toISOString()],
-    ["tool_calls", [call]],
+    ["tool_calls", [step, ...together].map(callOf)],
   ]);
   return { at, source: "transcript", record };
 }
@@ -44,6 +48,16 @@ function thought(index: number, time: { readonly startAt: number; readonly endAt
     ["created_at", new Date(time.startAt).toISOString()],
   ]);
   return { at: time.endAt, source: "transcript", record };
+}
+
+/** Word from outside the agent, such as that a background command ended, recorded with the step it waited for. */
+function notice(index: number, at: number): Observation {
+  const record = wireObject([
+    ["step_index", index],
+    ["type", "SYSTEM_MESSAGE"],
+    ["created_at", new Date(at).toISOString()],
+  ]);
+  return { at, source: "transcript", record };
 }
 
 /** agy's read of the message, dated `datedAt`: agy has dated one both when it was read and when it was given. */
@@ -78,4 +92,4 @@ function pipeOpened(at: number): Observation {
 }
 
 export type { Step };
-export { given, pipeOpened, readStep, stepEnded, stepStarted, thought };
+export { given, notice, pipeOpened, readStep, stepEnded, stepStarted, thought };
