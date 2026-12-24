@@ -89,10 +89,8 @@ function run(
     livenessPollMs: PIPE_LIVENESS_POLL_MS,
     scopeGraceMs: PIPE_SCOPE_GRACE_MS,
     isLauncherPresent: (seat: SeatName): boolean => pipes.isLauncherPresent?.(seat) === true,
-    hasReportConnection: (seat: SeatName): boolean => {
-      const active = pipes.running.get(seat)?.reportConnection;
-      return active !== undefined && !active.aborted;
-    },
+    reportConnectionOf: (seat: SeatName): AbortSignal | undefined =>
+      pipes.running.get(seat)?.reportConnection,
   };
   const started = startPipeProcess({ ...pipes.deps, ...timing }, leader, {
     onDisposed: (): void => {

@@ -66,17 +66,18 @@ async function planned(world: SeatWorld, ask: PipeAsk = {}): Promise<Planned> {
   return { plan, scope: plan.scope, spawning };
 }
 
-/** A pipe seat whose caller started its process, which the host runs, and said so. */
+/** A pipe seat whose caller started its process, which the host runs, and said so on a connection, if one is given. */
 async function started(
   world: SeatWorld,
-  ask: PipeAsk & { readonly pid?: number } = {},
+  ask: PipeAsk & { readonly pid?: number; readonly connectionLost?: AbortSignal } = {},
 ): Promise<Planned & { readonly spawned: SpawnedSeat }> {
-  const { pid = CALLER_PID } = ask;
+  const { pid = CALLER_PID, connectionLost } = ask;
   const pipe = await planned(world, ask);
   world.pids.run(pid);
   const report = world.seats.pipes.report(pipe.plan.seat, {
     token: pipe.plan.token,
     event: { kind: "started", pid },
+    connectionLost,
   });
   const answer = await pipe.spawning;
   if (!(report.ok && answer.ok)) {
@@ -191,6 +192,12 @@ async function lookOnce(world: SeatWorld): Promise<void> {
   await settle();
 }
 
+async function looks(world: SeatWorld, count: number): Promise<void> {
+  for (let look = 0; look < count; look += 1) {
+    await lookOnce(world);
+  }
+}
+
 function scopeNamed(raw: string): ScopeName {
   const parsed = parseScopeName(raw);
   if (!parsed.ok) {
@@ -207,6 +214,7 @@ export {
   HANDOVER_DEADLINE_MS,
   HOLDING,
   lookOnce,
+  looks,
   nextWorldOver,
   planned,
   RESTART,

@@ -201,8 +201,8 @@ export interface ConnectionContext extends ServerConnectionDeps {
   readonly outbound: OutboundEntry[];
   readonly streams: ActiveStream[];
   /**
-   * Aborted when the connection is released, which ends the waiting extension call it runs
-   * (09-wire-protocol.md, Waiting verbs). Its signal goes with each verb to the dispatch.
+   * Aborted when the connection is released or closed as idle, which ends the waiting extension call it
+   * runs (09-wire-protocol.md, Waiting verbs). Its signal goes with each verb to the dispatch.
    */
   readonly lifetime: AbortController;
   state: ConnectionState;

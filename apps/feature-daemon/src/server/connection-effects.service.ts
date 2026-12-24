@@ -1,4 +1,5 @@
 import { buildErrorFrame, buildHelloFrame } from "@seatd/protocol/frame-builders";
+import { CLOSED_AS_IDLE } from "#kernel/verb-handler.ts";
 import type { ConnectionEffect } from "./connection.types.ts";
 import type { ConnectionContext } from "./connection-context.types.ts";
 import { releaseEverything } from "./connection-release.service.ts";
@@ -74,6 +75,8 @@ function runReplyEffect(ctx: ConnectionContext, effect: ReplyEffect): void {
       return;
     case "sendIdleTimeout":
       enqueueFrame(ctx, buildErrorFrame(idleTimeoutFailure()));
+      // The release that follows hears only that the socket closed, so why it did is said here.
+      ctx.lifetime.abort(CLOSED_AS_IDLE);
       return;
     case "refuseVerb": {
       const refusal = ctx.activeEntry?.failure;

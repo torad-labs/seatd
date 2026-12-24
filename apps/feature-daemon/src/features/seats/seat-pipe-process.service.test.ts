@@ -36,7 +36,7 @@ interface Running {
   pass(ms: number): Promise<void>;
 }
 
-function running(options: { hasReportConnection?(): boolean } = {}): Running {
+function running(): Running {
   const seat = parseSeatName("leader");
   if (!seat.ok) {
     throw new Error("test seat name is not canonical");
@@ -52,9 +52,7 @@ function running(options: { hasReportConnection?(): boolean } = {}): Running {
     scopeGraceMs: POLL_MS,
     livenessPollMs: POLL_MS,
     isLauncherPresent: (): boolean => false,
-    ...(options.hasReportConnection !== undefined && {
-      hasReportConnection: options.hasReportConnection,
-    }),
+    reportConnectionOf: () => undefined,
   };
   const disposals: number[] = [];
   const pipe = startPipeProcess(
@@ -126,23 +124,4 @@ describe("a pipe seat's process", () => {
       expect(world.exit(), phase).toBeUndefined();
     }
   });
-});
-
-test("an open connection buys exactly one poll for a report, which wins over a vanished leader", async () => {
-  const reported = running({ hasReportConnection: (): boolean => true });
-  const open = running({ hasReportConnection: (): boolean => true });
-  const closed = running({ hasReportConnection: (): boolean => false });
-  const vanished = { code: undefined, signal: undefined };
-  for (const world of [reported, open, closed]) {
-    world.pids.end(LEADER_PID);
-    await world.pass(POLL_MS);
-  }
-  expect(closed.exit()).toEqual(vanished);
-  expect(open.exit()).toBeUndefined();
-  expect(reported.exit()).toBeUndefined();
-  reported.pipe.finish({ code: 2, signal: undefined });
-  await open.pass(POLL_MS);
-  expect(open.exit()).toEqual(vanished);
-  await reported.pass(POLL_MS * 2);
-  expect(reported.exit()).toEqual({ code: 2, signal: undefined });
 });

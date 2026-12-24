@@ -28,6 +28,8 @@ export interface MemoryScopes extends SeatScopes {
    * keeps its name until a stop succeeds, and past its last attempt for good.
    */
   failNextStops(count: number): void;
+  /** The scope's leader left it, as when its process ended. */
+  loseLeader(scope: ScopeName): void;
 }
 
 export function createMemoryScopes(isCapping: boolean): MemoryScopes {
@@ -67,5 +69,6 @@ export function createMemoryScopes(isCapping: boolean): MemoryScopes {
       return () => gate.resolve();
     },
     failNextStops: (count: number) => inner.failNextStops(count),
+    loseLeader: (scope: ScopeName) => inner.loseLeader(scope),
   };
 }
