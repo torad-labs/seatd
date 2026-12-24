@@ -22,8 +22,6 @@ const WRITE_EVERY_MS = 200;
 const LOOKS_PER_WRITE: number = WRITE_EVERY_MS / POLL_MS;
 /** Past the next look at the log. */
 const A_MINUTE_MS = 60_000;
-/** How long a checkpoint waits for a lock that somebody holds. */
-const LOCK_WAIT_MS = 5000;
 
 // Each starts processes and syncs files, which takes long on a busy machine.
 const TEST_TIMEOUT_MS = 60_000;
@@ -96,7 +94,8 @@ test("a long log is copied by a process of the daemon's own build", async () => 
 
 test("a checkpoint still running as the daemon stops ends at once, whatever it is waiting for", async () => {
   const pidFile = newDatabasePath();
-  const waiting = ["sh", "-c", 'echo $$ > "$0"; exec sleep 60', pidFile];
+  // A stop signal does not end it, as it does not end the real one.
+  const waiting = ["sh", "-c", 'trap "" TERM; echo $$ > "$0"; exec sleep 60', pidFile];
   let pid = 0;
   await withLongLog(
     () => ({ command: waiting, env: {} }),
@@ -189,16 +188,19 @@ test("a checkpoint never holds up a write, not as it ends either, and the daemon
   });
 });
 
-test("a checkpoint that fails ends at once, though the daemon is in the middle of a write", async () => {
-  await withDaemonSide(async ({ launch, seatd }) => {
-    seatd.database.run("BEGIN IMMEDIATE");
-    // It may make no file as long as this database gets.
-    const limited = ["sh", "-c", 'trap "" XFSZ; ulimit -f 64; exec "$@"', "sh", ...launch.command];
-    const checkpoint = Bun.spawn(limited, { env: { ...launch.env }, stderr: "pipe" });
-    await checkpoint.stderr.getReader().read();
-    const failedAt = performance.now();
+test("a checkpoint that fails ends without copying the log, which would keep the daemon out", async () => {
+  await withDaemonSide(async ({ path, launch }) => {
+    // What it times its first copy with fails, and nothing else does.
+    const noClock = `${path}.no-clock.ts`;
+    await Bun.write(noClock, 'performance.now = () => { throw new Error("no clock"); };\n');
+    const length = logBytes(path);
+    const checkpoint = Bun.spawn(launch.command.toSpliced(1, 0, "--preload", noClock), {
+      env: { ...launch.env },
+      stderr: "pipe",
+    });
+    expect(await new Response(checkpoint.stderr).text()).toContain("no clock");
     expect(await checkpoint.exited).toBe(1);
-    expect(performance.now() - failedAt).toBeLessThan(LOCK_WAIT_MS);
+    expect(logBytes(path)).toBe(length);
   });
 });
 
@@ -231,8 +233,8 @@ test("a checkpoint that has not heard of its daemon's end when it is done leaves
     daemon.kill("SIGKILL");
     await daemon.exited;
     lengthen();
-    const length = logBytes(path);
     seatd[Symbol.dispose]();
+    const length = logBytes(path);
     // The checkpoint has the pipe too, which closes as it ends.
     await new Response(daemon.stdout).text();
     expect(logBytes(path)).toBe(length);
