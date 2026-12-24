@@ -1,9 +1,14 @@
 import type { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
 import { lengthenLog, writeEntry, writeLongEntry } from "./_long-log.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
-import { createDatabaseCheckpoint, LONG_LOG_BYTES, logBytes } from "./database-checkpoint-child.adapter.ts";
+import {
+  createDatabaseCheckpoint,
+  type DatabaseCheckpoint,
+  LONG_LOG_BYTES,
+  logBytes,
+} from "./database-checkpoint-child.adapter.ts";
 import { createJournalRepositorySqlite } from "./journal.sqlite.ts";
 import { mintJournalSeq } from "./row-values.policy.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
@@ -12,6 +17,10 @@ import { openSeatdDatabase } from "./seatd-database.ts";
  * What keeps a slow disk off the daemon's main loop: a write syncs the log only when it starts it again from the top,
  * which the length of the log's file shows. The files and SQLite are real; how long a copy takes is the test's.
  */
+
+// Some of these write logs of up to 64 MiB, which takes long on a busy machine.
+const TEST_TIMEOUT_MS = 60_000;
+setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const QUICK_COPY_MS = 1;
 const SLOW_COPY_MS = 5000;
@@ -43,15 +52,29 @@ interface DaemonDatabase {
   readonly path: string;
   readonly database: Database;
   readonly journal: JournalRepository;
+  /** A checkpoint of it, whose copies take as long as this clock says. */
+  checkpointBy(monotonicMs: () => number): DatabaseCheckpoint;
 }
 
 function withDaemonDatabase(run: (daemon: DaemonDatabase) => void): void {
   const path = ownDatabasePath("checkpoint");
+  const checkpoints: DatabaseCheckpoint[] = [];
   try {
     using seatd = openSeatdDatabase({ path });
-    const journal = createJournalRepositorySqlite({ database: seatd.database, now: () => 0 });
-    run({ path, database: seatd.database, journal });
+    run({
+      path,
+      database: seatd.database,
+      journal: createJournalRepositorySqlite({ database: seatd.database, now: () => 0 }),
+      checkpointBy: (monotonicMs: () => number): DatabaseCheckpoint => {
+        const checkpoint = createDatabaseCheckpoint(path, monotonicMs);
+        checkpoints.push(checkpoint);
+        return checkpoint;
+      },
+    });
   } finally {
+    for (const checkpoint of checkpoints) {
+      checkpoint.close();
+    }
     removeOwnDatabase(path);
   }
 }
@@ -63,7 +86,7 @@ function bytesAddedBy({ path, journal }: DaemonDatabase): number {
   return logBytes(path) - before;
 }
 
-test("the daemon's own writes only add to the log, however long it gets, and copy none of it into the database", () => {
+test("the daemon's own writes only add to a long log, and copy none of it into the database", () => {
   withDaemonDatabase(({ path, journal }) => {
     const before = Bun.file(path).size;
     lengthenLog(path, journal, 2);
@@ -73,10 +96,10 @@ test("the daemon's own writes only add to the log, however long it gets, and cop
 
 test("the daemon's writes only add to the log until three copies in a row were quick, and then start it again", () => {
   withDaemonDatabase((daemon) => {
-    const { path, journal } = daemon;
+    const { path, journal, checkpointBy } = daemon;
     lengthenLog(path, journal);
     const disk = { copyMs: SLOW_COPY_MS };
-    const checkpoint = createDatabaseCheckpoint(path, clockOf(disk));
+    const checkpoint = checkpointBy(clockOf(disk));
     const written = journal.since(BEFORE_THE_FIRST_ENTRY, MORE_THAN_WRITTEN).length;
     const copies = [SLOW_COPY_MS, QUICK_COPY_MS, QUICK_COPY_MS, SLOW_COPY_MS, QUICK_COPY_MS, QUICK_COPY_MS];
     for (const copyMs of copies) {
@@ -96,9 +119,9 @@ test("the daemon's writes only add to the log until three copies in a row were q
 
 test("while the daemon has committed nothing new, however often it is asked, the log is not let go", () => {
   withDaemonDatabase((daemon) => {
-    const { path, database, journal } = daemon;
+    const { path, database, journal, checkpointBy } = daemon;
     lengthenLog(path, journal);
-    const checkpoint = createDatabaseCheckpoint(path, clockOf({ copyMs: QUICK_COPY_MS }));
+    const checkpoint = checkpointBy(clockOf({ copyMs: QUICK_COPY_MS }));
     expect(checkpoint.copy().kind).toBe("held");
     const copied = logBytes(path);
 
@@ -117,10 +140,10 @@ test("while the daemon has committed nothing new, however often it is asked, the
 
 test("a log the daemon added to during the copy is not let go, however quick the copies are", () => {
   withDaemonDatabase((daemon) => {
-    const { path, journal } = daemon;
+    const { path, journal, checkpointBy } = daemon;
     lengthenLog(path, journal);
     const clock = clockOf({ copyMs: QUICK_COPY_MS }, () => writeEntry(journal));
-    const checkpoint = createDatabaseCheckpoint(path, clock);
+    const checkpoint = checkpointBy(clock);
     for (let asked = 0; asked < MORE_THAN_THREE; asked += 1) {
       expect(checkpoint.copy().kind).toBe("held");
       expect(bytesAddedBy(daemon)).toBeGreaterThan(0);
@@ -129,9 +152,9 @@ test("a log the daemon added to during the copy is not let go, however quick the
 });
 
 test("others who write to a slow disk get most of its time: the pause after a copy is far longer than the copy", () => {
-  withDaemonDatabase(({ path, journal }) => {
+  withDaemonDatabase(({ path, journal, checkpointBy }) => {
     lengthenLog(path, journal);
-    const checkpoint = createDatabaseCheckpoint(path, clockOf({ copyMs: SLOW_COPY_MS }));
+    const checkpoint = checkpointBy(clockOf({ copyMs: SLOW_COPY_MS }));
     const copied = checkpoint.copy();
     expect(copied.kind === "held" && copied.pauseMs).toBeGreaterThan(SLOW_COPY_MS * 2);
   });
@@ -139,9 +162,9 @@ test("others who write to a slow disk get most of its time: the pause after a co
 
 test("a disk that is never quick lets the log start again once it is very long, though the daemon writes all the time", () => {
   withDaemonDatabase((daemon) => {
-    const { path, journal } = daemon;
+    const { path, journal, checkpointBy } = daemon;
     const clock = clockOf({ copyMs: SLOW_COPY_MS }, () => writeEntry(journal));
-    const checkpoint = createDatabaseCheckpoint(path, clock);
+    const checkpoint = checkpointBy(clock);
     let lengths = 1;
     lengthenLog(path, journal);
     while (lengths < VERY_LONG && checkpoint.copy().kind === "held") {

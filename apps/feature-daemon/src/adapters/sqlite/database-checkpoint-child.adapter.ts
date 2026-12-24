@@ -53,9 +53,11 @@ type Copied = { readonly kind: "letGo" } | { readonly kind: "held"; readonly pau
 interface DatabaseCheckpoint {
   /**
    * Copies what the log gained since the last copy, and lets it go once all of it is copied and the disk is quick, or
-   * once it is very long. Letting go closes the database, after which there is no other copy.
+   * once it is very long.
    */
   copy(): Copied;
+  /** Closes the database, which lets the log go too. */
+  close(): void;
 }
 
 /** How long the log beside the database at `path` is, 0 when there is none. */
@@ -114,11 +116,14 @@ function createDatabaseCheckpoint(path: string, monotonicMs: () => number): Data
       // What the daemon committed during the copy is in no count of it.
       const isAllCopied = copied?.checkpointed === copied?.log && copiedVersion === before;
       if ((isAllCopied && quickCopies >= QUICK_COPIES) || logBytes(path) >= LONGEST_LOG_BYTES) {
-        reader.close(true);
-        copier.close(true);
+        reader.run("COMMIT");
         return { kind: "letGo" };
       }
       return { kind: "held", pauseMs: pauseAfter(tookMs) };
+    },
+    close(): void {
+      reader.close(true);
+      copier.close(true);
     },
   };
 }
@@ -126,19 +131,28 @@ function createDatabaseCheckpoint(path: string, monotonicMs: () => number): Data
 /**
  * Runs the checkpoint for the daemon that started this process, and ends with it.
  *
- * As a process exits, Bun copies the log of every database still open in it, and closes them, which copies it too where
- * nobody else has the database open. Both keep a daemon out until the disk has it all. So this process exits only once
- * it has closed the database under its daemon, and when that daemon has ended, it is killed.
+ * As a process exits, Bun copies the log of every database still open in it, and as the last connection to a database
+ * closes, SQLite does. Both keep a daemon out until the disk has it all. So however this process comes to exit, done or
+ * failed, it closes the database first, which its daemon has open too. Once that daemon has ended, it is killed instead.
  */
 function runDatabaseCheckpoint(path: string, signals: Pick<ProcessSignals, "lifeOf" | "signal">): void {
   const self = signals.lifeOf(process.pid);
   if (self.kind !== "known") {
     throw new Error("the host does not say which process this is");
   }
-  process.on("disconnect", () => signals.signal(self.value, "SIGKILL"));
+  const { value } = self;
+  const daemon = process.ppid;
+  process.on("disconnect", () => signals.signal(value, "SIGKILL"));
   // A stop of the daemon's service signals this process too, and it is the daemon that ends it.
   process.on("SIGTERM", () => undefined);
   const checkpoint = createDatabaseCheckpoint(path, () => performance.now());
+  process.on("exit", () => {
+    // A daemon that ended during the last copy has not been heard of yet.
+    if (process.ppid !== daemon) {
+      signals.signal(value, "SIGKILL");
+    }
+    checkpoint.close();
+  });
   function step(): void {
     const copied = checkpoint.copy();
     if (copied.kind === "letGo") {
@@ -152,7 +166,9 @@ function runDatabaseCheckpoint(path: string, signals: Pick<ProcessSignals, "life
 export {
   createDatabaseCheckpoint,
   DATABASE_CHECKPOINT_FLAG,
+  type DatabaseCheckpoint,
   LONG_LOG_BYTES,
+  LONGEST_LOG_BYTES,
   LONGEST_LOG_PAGES,
   logBytes,
   runDatabaseCheckpoint,

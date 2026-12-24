@@ -42,7 +42,7 @@ export function openSeatdDatabase(options: { readonly path: string }): SeatdData
     database.run("PRAGMA journal_mode = WAL");
     database.run("PRAGMA synchronous = NORMAL");
     // A process of its own copies this connection's log into the database (database-checkpoints.adapter.ts). A write here
-    // does it only once the log is far longer than that process lets it get.
+    // does it only once the log is so long that that process lets it go on any disk.
     database.run(`PRAGMA wal_autocheckpoint = ${LONGEST_LOG_PAGES}`);
     // A log started again is cut to what it holds, so the file's length says when the next copy is due.
     database.run("PRAGMA journal_size_limit = 0");

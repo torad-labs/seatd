@@ -69,7 +69,8 @@ function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
       clock.clearTimer(timer);
       const ended = running;
       running = undefined;
-      ended?.disconnect();
+      // It hears of nothing during a copy, which a slow disk makes long.
+      ended?.kill("SIGKILL");
     },
   };
 }

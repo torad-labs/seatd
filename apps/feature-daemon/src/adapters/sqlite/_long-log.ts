@@ -1,5 +1,5 @@
 import type { JournalRepository } from "#kernel/journal.repository.ts";
-import { LONG_LOG_BYTES, logBytes } from "./database-checkpoint-child.adapter.ts";
+import { LONG_LOG_BYTES, LONGEST_LOG_BYTES, logBytes } from "./database-checkpoint-child.adapter.ts";
 
 /** Longer than a page of the database, so each entry adds a few pages to its log. */
 const ENTRY_CHARACTERS = 6000;
@@ -29,4 +29,9 @@ function lengthenLog(path: string, journal: JournalRepository, lengths = 1): voi
   }
 }
 
-export { lengthenLog, writeEntry, writeLongEntry };
+/** Writes on until a checkpoint that holds the log lets it go at its next copy, however slow the disk is. */
+function lengthenToLongest(path: string, journal: JournalRepository): void {
+  lengthenLog(path, journal, LONGEST_LOG_BYTES / LONG_LOG_BYTES);
+}
+
+export { lengthenLog, lengthenToLongest, writeEntry, writeLongEntry };
