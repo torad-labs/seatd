@@ -855,7 +855,7 @@ your shell.
 | `host.token` | `0600` | The host token: 64 lowercase hex characters, no newline. Rewritten at every daemon start. |
 | `<role>.token` | `0600` | One per role named in `SEATD_ROLES`. |
 | `holder.sock`, `holder.token` | `0600` token | The holder's socket and the token the daemon uses on it. |
-| `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, queued messages, history. The schema is not a public interface. The `-wal` file is normally a few MiB and grows for as long as the disk is slow; the newest data is in it, so never copy or move `seatd.db` without it. |
+| `seatd.db`, `seatd.db-wal`, `seatd.db-shm` | | SQLite (WAL): declarations, queued messages, history. The schema is not a public interface. The `-wal` file is normally a few MiB and grows to about 64 MiB while the disk is slow; the newest data is in it, so never copy or move `seatd.db` without it. |
 | `attempt-leases.sqlite` | `0600` | Lazy [attempt authority](agent-integration.md#attempt-leases), opened only on first use. No core migration. Restart quarantines outstanding leases even for adopted terminals. Never discard or restore an old fence database: stop admitting work if lost and reconcile against the environment's independent high-water marks. |
 | `seatd.db.fleet` | `0600` | Optional [fleet](cli-reference.md#fleet) task ledger: assignments, outcomes, archived attempts and measured usage. Move or restore it together with the matching seat database, not over another installation. |
 | `workflows.sock` | `0600` | The optional coordinator's client socket. |

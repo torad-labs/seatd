@@ -33,7 +33,8 @@ flowchart LR
   don't block the daemon. A write to `seatd.db` only adds to its write-ahead log, without a disk sync. Once
   the log is about 4 MiB long, a `--database-checkpoint` child process copies it into the database, which
   does sync. SQLite would start the log again, with a sync, at the daemon's next write, so the child keeps
-  a read open that prevents this until a copy was quick: while the disk is slow the log grows instead.
+  a read open that prevents this until three copies in a row were quick. While the disk is slow the log
+  grows instead, up to about 64 MiB.
 - **`seatd-holder`** owns the PTYs and terminal children. It forwards bytes and keeps bounded
   replay so a new daemon can take over. It does not emulate a terminal or implement client
   verbs. Restarting the daemon does not end held terminals; restarting the holder does.

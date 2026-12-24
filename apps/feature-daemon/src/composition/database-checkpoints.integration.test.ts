@@ -13,8 +13,10 @@ import { databaseCheckpointLaunch } from "./own-build.ts";
 
 /* The processes that copy the database's log, started as the daemon starts them, from its own build. */
 
-const TEST_MS = 30_000;
+const TEST_MS = 60_000;
 const POLL_MS = 10;
+/** Between the daemon's writes: long enough that few fall within a copy, after which the log is not started again. */
+const WRITE_EVERY_MS = 200;
 /** Past the next look at the log. */
 const A_MINUTE_MS = 60_000;
 
@@ -36,10 +38,10 @@ function newDatabasePath(): AbsolutePath {
   return parsed.value;
 }
 
-async function until(isSo: () => boolean): Promise<void> {
+async function until(isSo: () => boolean, everyMs = POLL_MS): Promise<void> {
   if (!isSo()) {
-    await Bun.sleep(POLL_MS);
-    await until(isSo);
+    await Bun.sleep(everyMs);
+    await until(isSo, everyMs);
   }
 }
 
@@ -78,11 +80,11 @@ test(
     await withLongLog(
       (path) => databaseCheckpointLaunch(path, []),
       async (scene) => {
-        scene.look();
         await until(() => {
+          scene.look();
           scene.write();
           return logBytes(scene.path) < LONG_LOG_BYTES;
-        });
+        }, WRITE_EVERY_MS);
         expect(scene.logger.errors()).toEqual([]);
       },
     );

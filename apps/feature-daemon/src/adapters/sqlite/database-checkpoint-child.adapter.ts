@@ -9,19 +9,21 @@ import { Database } from "bun:sqlite";
  *
  * One sync is left to the daemon: its first write after the whole log is copied starts the log again from the top, and
  * syncs the new header. SQLite does not start it again under a read that began before the copy, so this process keeps
- * one open until a copy was quick, and then ends. While the disk is slow the daemon only adds to the log.
+ * one open until the disk is quick, and then ends. While the disk is slow the daemon only adds to the log.
  */
 
 /** The flag the daemon's own executable is started with, before the database's path, to run a checkpoint. */
 const DATABASE_CHECKPOINT_FLAG = "--database-checkpoint";
 /** A log this long is copied: about the 1000 pages after which SQLite would have the daemon copy it. */
 const LONG_LOG_BYTES = 4_194_304;
-/**
- * A copy quicker than this for each LONG_LOG_BYTES of log lets the daemon start the log again. A longer log lets a
- * slower disk do, so a disk that is always slow does not make it grow without end.
- */
+/** The disk is quick once this many copies in a row were. On a busy one, a single copy can be quick by chance. */
+const QUICK_COPIES = 3;
 const QUICK_MS = 100;
+/** A log this long is let go however slow the disk is, so that it does not grow without end on one that always is. */
+const LONGEST_LOG_BYTES = 67_108_864;
 const PAUSE_MS = 1000;
+/** A slow copy is followed by a pause this many times as long, since other writes to the disk wait for its syncs. */
+const PAUSES_PER_COPY = 10;
 
 interface CheckpointRow {
   /** The pages in the log, and how many of them are copied. */
@@ -29,17 +31,26 @@ interface CheckpointRow {
   readonly checkpointed: number;
 }
 
+interface VersionRow {
+  readonly version: number;
+}
+
+/** Whether the daemon's next write may start the log again, or, while it is held, how long until the next copy. */
+type Copied = { readonly kind: "letGo" } | { readonly kind: "held"; readonly pauseMs: number };
+
 interface DatabaseCheckpoint {
-  /**
-   * Copies what the log gained since the last copy. True once all of it is copied and the disk was quick: the log is
-   * then let go, and the daemon's next write starts it again.
-   */
-  copy(): boolean;
+  /** Copies what the log gained since the last copy, and lets it go once all of it is copied and the disk is quick. */
+  copy(): Copied;
 }
 
 /** How long the log beside the database at `path` is, 0 when there is none. */
 function logBytes(path: string): number {
   return Bun.file(`${path}-wal`).size;
+}
+
+/** How long to leave the disk alone after a copy that took this long. */
+function pauseAfter(tookMs: number): number {
+  return Math.max(PAUSE_MS, tookMs * PAUSES_PER_COPY);
 }
 
 function connect(path: string): Database {
@@ -53,28 +64,43 @@ function connect(path: string): Database {
 function createDatabaseCheckpoint(path: string, monotonicMs: () => number): DatabaseCheckpoint {
   const reader = connect(path);
   const copier = connect(path);
-  let heldBytes = 0;
+  let copiedVersion: number | undefined;
+  let quickCopies = 0;
+
+  /** Another one each time a write of the daemon's was committed. */
+  function version(): number | undefined {
+    return copier.query<VersionRow, []>("SELECT data_version AS version FROM pragma_data_version").get()
+      ?.version;
+  }
+
   return {
-    copy(): boolean {
-      // A read begun with nothing left to copy would not keep the log, so the last one stays until there is more.
-      if (logBytes(path) === heldBytes) {
-        return false;
+    copy(): Copied {
+      // A read begun with nothing left to copy would not keep the log, so the last one stays until there is more. A
+      // copy of nothing would be quick on any disk, too.
+      if (version() === copiedVersion) {
+        return { kind: "held", pauseMs: pauseAfter(0) };
       }
       if (reader.inTransaction) {
         reader.run("COMMIT");
       }
       reader.run("BEGIN");
       reader.query("SELECT 1 FROM sqlite_schema").get();
-      heldBytes = logBytes(path);
       const startedAt = monotonicMs();
       // The passive one, which waits for no reader or writer and makes none wait.
       const copied = copier.query<CheckpointRow, []>("PRAGMA wal_checkpoint").get();
-      const isQuick = monotonicMs() - startedAt < QUICK_MS * (heldBytes / LONG_LOG_BYTES);
-      const isDone = isQuick && copied?.checkpointed === copied?.log;
-      if (isDone) {
-        reader.run("COMMIT");
+      const tookMs = monotonicMs() - startedAt;
+      copiedVersion = version();
+      if (tookMs < QUICK_MS) {
+        quickCopies += 1;
+      } else {
+        quickCopies = 0;
       }
-      return isDone;
+      const mayStartAgain = quickCopies >= QUICK_COPIES || logBytes(path) >= LONGEST_LOG_BYTES;
+      if (mayStartAgain && copied?.checkpointed === copied?.log) {
+        reader.run("COMMIT");
+        return { kind: "letGo" };
+      }
+      return { kind: "held", pauseMs: pauseAfter(tookMs) };
     },
   };
 }
@@ -84,11 +110,12 @@ function runDatabaseCheckpoint(path: string): void {
   process.on("disconnect", () => process.exit(0));
   const checkpoint = createDatabaseCheckpoint(path, () => performance.now());
   function step(): void {
-    if (checkpoint.copy()) {
+    const copied = checkpoint.copy();
+    if (copied.kind === "letGo") {
       // Without closing the database: the last connection to close copies the log under a lock a new daemon waits on.
       process.exit(0);
     }
-    setTimeout(step, PAUSE_MS);
+    setTimeout(step, copied.pauseMs);
   }
   step();
 }

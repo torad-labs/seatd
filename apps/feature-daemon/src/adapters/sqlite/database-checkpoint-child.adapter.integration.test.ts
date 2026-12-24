@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { JournalRepository } from "#kernel/journal.repository.ts";
 import { lengthenLog, writeEntry } from "./_long-log.ts";
@@ -14,14 +15,11 @@ import { openSeatdDatabase } from "./seatd-database.ts";
 
 const QUICK_COPY_MS = 1;
 const SLOW_COPY_MS = 5000;
-/** Too slow for a log just long enough to copy, and quick enough for one twice as long. */
-const MIDDLING_COPY_MS = 150;
+/** Far longer than a log gets while its copies are quick, in lengths of one worth copying. */
+const VERY_LONG = 40;
+const MORE_THAN_THREE = 5;
 const BEFORE_THE_FIRST_ENTRY = mintJournalSeq(0);
 const MORE_THAN_WRITTEN = 10_000;
-
-function entriesIn(journal: JournalRepository): number {
-  return journal.since(BEFORE_THE_FIRST_ENTRY, MORE_THAN_WRITTEN).length;
-}
 
 interface Disk {
   copyMs: number;
@@ -36,52 +34,102 @@ function clockOf(disk: Disk): () => number {
   };
 }
 
-function withDaemonDatabase(run: (path: string, journal: JournalRepository) => void): void {
+interface DaemonDatabase {
+  readonly path: string;
+  readonly database: Database;
+  readonly journal: JournalRepository;
+}
+
+function withDaemonDatabase(run: (daemon: DaemonDatabase) => void): void {
   const path = ownDatabasePath("checkpoint");
   try {
     using seatd = openSeatdDatabase({ path });
-    run(path, createJournalRepositorySqlite({ database: seatd.database, now: () => 0 }));
+    const journal = createJournalRepositorySqlite({ database: seatd.database, now: () => 0 });
+    run({ path, database: seatd.database, journal });
   } finally {
     removeOwnDatabase(path);
   }
 }
 
+/** What one more write of the daemon's adds to the log. Less than nothing when it starts the log again. */
+function bytesAddedBy({ path, journal }: DaemonDatabase): number {
+  const before = logBytes(path);
+  writeEntry(journal);
+  return logBytes(path) - before;
+}
+
 test("the daemon's own writes only add to the log, however long it gets, and copy none of it into the database", () => {
-  withDaemonDatabase((path, journal) => {
+  withDaemonDatabase(({ path, journal }) => {
     const before = Bun.file(path).size;
     lengthenLog(path, journal, 2);
     expect(Bun.file(path).size).toBe(before);
   });
 });
 
-test("while copies are slow the daemon's writes only add to the log, and after a quick one they start it again", () => {
-  withDaemonDatabase((path, journal) => {
+test("the daemon's writes only add to the log until three copies in a row were quick, and then start it again", () => {
+  withDaemonDatabase((daemon) => {
+    const { path, journal } = daemon;
     lengthenLog(path, journal);
-    const written = entriesIn(journal);
     const disk = { copyMs: SLOW_COPY_MS };
     const checkpoint = createDatabaseCheckpoint(path, clockOf(disk));
+    const written = journal.since(BEFORE_THE_FIRST_ENTRY, MORE_THAN_WRITTEN).length;
+    const copies = [SLOW_COPY_MS, QUICK_COPY_MS, QUICK_COPY_MS, SLOW_COPY_MS, QUICK_COPY_MS, QUICK_COPY_MS];
+    for (const copyMs of copies) {
+      disk.copyMs = copyMs;
+      expect(checkpoint.copy().kind).toBe("held");
+      expect(bytesAddedBy(daemon)).toBeGreaterThan(0);
+    }
 
-    expect(checkpoint.copy()).toBe(false);
-    // Asked again with nothing written since, as it is when the daemon is quiet for a while.
-    expect(checkpoint.copy()).toBe(false);
-    const copied = logBytes(path);
-    writeEntry(journal);
-    expect(logBytes(path)).toBeGreaterThan(copied);
-
-    disk.copyMs = QUICK_COPY_MS;
-    expect(checkpoint.copy()).toBe(true);
-    writeEntry(journal);
+    expect(checkpoint.copy().kind).toBe("letGo");
+    expect(bytesAddedBy(daemon)).toBeLessThan(0);
     expect(logBytes(path)).toBeLessThan(LONG_LOG_BYTES);
-    expect(entriesIn(journal)).toBe(written + 2);
+    expect(journal.since(BEFORE_THE_FIRST_ENTRY, MORE_THAN_WRITTEN)).toHaveLength(
+      written + copies.length + 1,
+    );
   });
 });
 
-test("a disk that is never quick lets the log start again once it has grown longer, so it does not grow without end", () => {
-  withDaemonDatabase((path, journal) => {
-    const checkpoint = createDatabaseCheckpoint(path, clockOf({ copyMs: MIDDLING_COPY_MS }));
+test("while the daemon has committed nothing new, however often it is asked, the log is not let go", () => {
+  withDaemonDatabase((daemon) => {
+    const { path, database, journal } = daemon;
     lengthenLog(path, journal);
-    expect(checkpoint.copy()).toBe(false);
+    const checkpoint = createDatabaseCheckpoint(path, clockOf({ copyMs: QUICK_COPY_MS }));
+    expect(checkpoint.copy().kind).toBe("held");
+    const copied = logBytes(path);
+
+    // A write the disk holds up part way: some of its pages are in the log, and it is not committed.
+    database.run("PRAGMA cache_size = 1");
+    database.run("BEGIN");
     lengthenLog(path, journal, 2);
-    expect(checkpoint.copy()).toBe(true);
+    expect(logBytes(path)).toBeGreaterThan(copied);
+    for (let asked = 0; asked < MORE_THAN_THREE; asked += 1) {
+      expect(checkpoint.copy().kind).toBe("held");
+    }
+    database.run("COMMIT");
+    expect(bytesAddedBy(daemon)).toBeGreaterThan(0);
+  });
+});
+
+test("others who write to a slow disk get most of its time: the pause after a copy is far longer than the copy", () => {
+  withDaemonDatabase(({ path, journal }) => {
+    lengthenLog(path, journal);
+    const checkpoint = createDatabaseCheckpoint(path, clockOf({ copyMs: SLOW_COPY_MS }));
+    const copied = checkpoint.copy();
+    expect(copied.kind === "held" && copied.pauseMs).toBeGreaterThan(SLOW_COPY_MS * 2);
+  });
+});
+
+test("a disk that is never quick lets the log start again once it is very long, so it does not grow without end", () => {
+  withDaemonDatabase((daemon) => {
+    const { path, journal } = daemon;
+    const checkpoint = createDatabaseCheckpoint(path, clockOf({ copyMs: SLOW_COPY_MS }));
+    let lengths = 1;
+    lengthenLog(path, journal);
+    while (lengths < VERY_LONG && checkpoint.copy().kind === "held") {
+      lengths += 1;
+      lengthenLog(path, journal, lengths);
+    }
+    expect(lengths).toBeLessThan(VERY_LONG);
+    expect(bytesAddedBy(daemon)).toBeLessThan(0);
   });
 });
