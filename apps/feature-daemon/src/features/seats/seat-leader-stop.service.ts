@@ -35,6 +35,18 @@ function runningLeaderOf(generation: SeatGeneration): number | undefined {
 }
 
 /**
+ * The leader a stop of the seat's scope is given: the running one, unless its recorded life has ended, heard or not, as
+ * the host may have given its pid to another process by now.
+ */
+function leaderToStop(generation: SeatGeneration): number | undefined {
+  const leader = runningLeaderOf(generation);
+  if (leader !== undefined && isLeaderLifeEnded(generation, leader)) {
+    return undefined;
+  }
+  return leader;
+}
+
+/**
  * Where the seat's leader is, when a stop of its scope answered and left it running, or may have: undefined when that
  * answer settles the leader too. systemd having no unit says only that none was there when it looked: `systemd-run`
  * asks for the scope after it starts, and makes it even after such a stop, and a program that moved to another scope
@@ -173,4 +185,4 @@ async function killStuckLeader(generation: SeatGeneration): Promise<void> {
   }
 }
 
-export { endedByHandle, killStuckLeader, leaderLeftBy, leadersBeside, runningLeaderOf };
+export { endedByHandle, killStuckLeader, leaderLeftBy, leadersBeside, leaderToStop };
