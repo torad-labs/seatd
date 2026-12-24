@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database, Statement } from "bun:sqlite";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
 import type {
   DeclarationMark,
@@ -206,36 +206,17 @@ function cleanStoredEnvs(database: Database): void {
   })();
 }
 
-/** Migration 3, seat declarations (§2.1). Appended to `SEATD_MIGRATIONS` by the lead. */
-export const DECLARATIONS_MIGRATION_SQL = `
-CREATE TABLE seat_declarations (
-  seat               TEXT PRIMARY KEY,
-  provider           TEXT NOT NULL,
-  work_dir           TEXT NOT NULL,
-  model              TEXT,
-  effort             TEXT NOT NULL DEFAULT 'high',
-  extra_args         TEXT NOT NULL DEFAULT '[]',
-  harness_session_id TEXT,
-  endpoint           TEXT,
-  declared_at        INTEGER NOT NULL,
-  updated_at         INTEGER NOT NULL
-);
-`;
-
-/** Existing declarations retain their previous ambient environment until a caller supplies overrides. */
-export const DECLARATION_ENV_MIGRATION_SQL = "ALTER TABLE seat_declarations ADD COLUMN env TEXT";
-
 /**
- * The group a declared seat starts in (28-seat-groups.md). Existing declarations have none, so they start where they
- * always did. `group` alone is an SQL keyword, so the column is `seat_group`.
+ * Every declaration's mark, from the index that holds them, so that none of the rows is read. The index is named, since
+ * SQLite takes the other one by seat, and with it every row, where an old `ANALYZE` counted few declarations.
  */
-export const DECLARATION_GROUP_MIGRATION_SQL = "ALTER TABLE seat_declarations ADD COLUMN seat_group TEXT";
-
-/**
- * The work a declared seat is part of, which its list row and status show. Existing declarations have none, and a
- * build from before this migration refuses a store at its schema.
- */
-export const DECLARATION_WORK_MIGRATION_SQL = "ALTER TABLE seat_declarations ADD COLUMN work_label TEXT";
+export function selectMarks(
+  database: Database,
+): Statement<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []> {
+  return database.query(
+    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations INDEXED BY seat_declarations_marks ORDER BY seat ASC",
+  );
+}
 
 /**
  * Declarations in `seatd.db`, table `seat_declarations` (§2.1). Every row is written without seatd's authority, and
@@ -253,9 +234,7 @@ export function createDeclarationRepositorySqlite(options: {
   const selectAll = database.query<DeclarationRow, []>(
     "SELECT seat, provider, work_dir AS workDir, model, effort, extra_args AS extraArgs, env, seat_group AS seatGroup, work_label AS workLabel, harness_session_id AS harnessSessionId, endpoint, declared_at AS declaredAt, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
   );
-  const selectMarks = database.query<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []>(
-    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
-  );
+  const marks = selectMarks(database);
   const selectExists = database.query<{ present: number }, [string]>(
     "SELECT 1 AS present FROM seat_declarations WHERE seat = ? LIMIT 1",
   );
@@ -285,7 +264,7 @@ export function createDeclarationRepositorySqlite(options: {
     },
     list: (): readonly DeclarationRead[] => selectAll.all().map(rowToDeclaration),
     marks: (): readonly DeclarationMark[] =>
-      selectMarks.all().map((row) => ({ ...row, seat: readSeatName(row.seat) })),
+      marks.all().map((row) => ({ ...row, seat: readSeatName(row.seat) })),
     put: (declaration: StoredDeclaration): void => {
       upsert.run(...declarationParams(declaration));
     },

@@ -57,7 +57,7 @@ interface SeatSessionNamesParts {
   envOf(seat: SeatName): Readonly<Record<string, string>>;
   readonly homeDir: string;
   readonly lines: SessionNameLines;
-  readonly declarations: Pick<DeclarationRepository, "list" | "get" | "marks">;
+  readonly declarations: Pick<DeclarationRepository, "get" | "marks">;
   now(): number;
 }
 
@@ -217,10 +217,8 @@ function takenBesides(state: NamesState, seat: SeatName): ReadonlySet<string> {
       taken.add(name);
     }
   }
-  for (const declared of declarations.list()) {
-    if (declared.ok) {
-      taken.add(declared.value.seat);
-    }
+  for (const declared of declarations.marks()) {
+    taken.add(declared.seat);
   }
   return new Set([...taken].filter((name) => !own.has(name)));
 }

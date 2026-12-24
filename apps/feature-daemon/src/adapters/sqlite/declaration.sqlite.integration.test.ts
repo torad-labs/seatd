@@ -3,7 +3,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { runDeclarationRepositoryContract } from "#features/declarations/declaration.repository.contract.ts";
 import type { CorruptDeclaration, DeclarationRead } from "#features/declarations/declaration.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { createDeclarationRepositorySqlite, DECLARATIONS_MIGRATION_SQL } from "./declaration.sqlite.ts";
+import { createDeclarationRepositorySqlite, selectMarks } from "./declaration.sqlite.ts";
+import { DECLARATIONS_MIGRATION_SQL } from "./declaration-schema.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
@@ -123,6 +124,25 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
       { seat: seatNamed("builder-b"), workDir: "/work", updatedAt: 1 },
     ]);
   });
+});
+
+/* The name watch asks for them every two seconds, and the rows, with their environments, are thousands of pages. */
+test("the marks are read from the index that holds them and from none of the rows, whatever an old ANALYZE counted", () => {
+  using seatd = openSeatdDatabase({ path: ":memory:" });
+  const steps = (): readonly string[] =>
+    seatd.database
+      .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${String(selectMarks(seatd.database))}`)
+      .all()
+      .map((step) => step.detail);
+  const fromTheirIndex = ["SCAN seat_declarations USING COVERING INDEX seat_declarations_marks"];
+  expect(steps()).toEqual(fromTheirIndex);
+
+  // Run by hand while there were few declarations, and before there was an index of their marks.
+  seatd.database.run("ANALYZE");
+  const counted = "'seat_declarations', 'sqlite_autoindex_seat_declarations_1', '300 1'";
+  seatd.database.run(`INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (${counted})`);
+  seatd.database.run("ANALYZE sqlite_schema");
+  expect(steps()).toEqual(fromTheirIndex);
 });
 
 describe("create-only declarations", () => {

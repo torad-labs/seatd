@@ -3,7 +3,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { WORK_LABEL_CAPABILITY } from "@seatd/protocol/work-label";
 import { probeSchema } from "#adapters/sqlite/_schema-probe.ts";
-import { DECLARATION_WORK_MIGRATION_SQL } from "#adapters/sqlite/declaration.sqlite.ts";
+import { DECLARATION_WORK_MIGRATION_SQL } from "#adapters/sqlite/declaration-schema.sqlite.ts";
 import { SEATD_MIGRATIONS } from "#adapters/sqlite/migrations.ts";
 import { until } from "./_holder-activity-rig.ts";
 import { cliOn } from "./_rich-cli.ts";

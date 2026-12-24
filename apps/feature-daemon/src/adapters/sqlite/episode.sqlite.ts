@@ -74,15 +74,17 @@ const STAMP_SQL =
 const PROCESS_START_SQL =
   "SELECT MIN(started_at) AS startedAt FROM episodes WHERE seat = ?1 AND id > COALESCE((SELECT MAX(id) FROM episodes WHERE seat = ?1 AND (pid IS NOT ?2 OR scope IS NOT ?3)), 0)";
 
-function prepareStatements(database: Database): EpisodeStatements {
+/** What the repository asks of `episodes`, by name. */
+function episodeStatements(database: Database): EpisodeStatements {
   return {
     insertEpisode: database.query<Record<string, never>, InsertEpisodeParams>(INSERT_SQL),
     stampEpisode: database.query(STAMP_SQL),
     selectOpen: database.query(
       `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE end_reason IS NULL ORDER BY id ASC`,
     ),
+    // By name, as SQLite would take the index of every episode, and a seat can have many that ended.
     selectOpenOf: database.query(
-      `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE end_reason IS NULL AND seat = ? ORDER BY id ASC`,
+      `SELECT ${EPISODE_COLUMNS} FROM episodes INDEXED BY episodes_open_seat WHERE end_reason IS NULL AND seat = ? ORDER BY id ASC`,
     ),
     selectLabel: database.query("SELECT id FROM episodes WHERE label = ? AND end_reason IS NULL LIMIT 1"),
     selectEpisode: database.query(`SELECT ${EPISODE_COLUMNS} FROM episodes WHERE id = ?`),
@@ -135,11 +137,11 @@ function stampIn(sql: EpisodeStatements, id: EpisodeId, stamp: TerminalStamp): b
 }
 
 /** Episodes and their terminal stamps in `seatd.db`, table `episodes` (08-repositories-and-storage.md). */
-export function createEpisodeRepositorySqlite(options: {
+function createEpisodeRepositorySqlite(options: {
   readonly database: Database;
   daemonRun(): DaemonRunId;
 }): EpisodeRepository {
-  const sql = prepareStatements(options.database);
+  const sql = episodeStatements(options.database);
   return {
     open: (episode: NewEpisode): EpisodeId => openIn(sql, options.daemonRun(), episode),
     stampTerminal: (id: EpisodeId, stamp: TerminalStamp): boolean => stampIn(sql, id, stamp),
@@ -175,3 +177,5 @@ export function createEpisodeRepositorySqlite(options: {
     },
   };
 }
+
+export { createEpisodeRepositorySqlite, episodeStatements };

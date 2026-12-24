@@ -13,3 +13,12 @@ describe("the schema a build names", () => {
     expect(SEATD_MIGRATIONS).toHaveLength(DATABASE_SCHEMA);
   });
 });
+
+/** How many migrations databases in use may have been made with, and the checksum of those. */
+const SHIPPED = 35;
+const SHIPPED_CRC32 = 1_993_118_609;
+
+/* A database counts the migrations it had. With one of those edited or moved, it lacks what the daemon asks of it. */
+test("the shipped migrations are as they were, each in its place", () => {
+  expect(Bun.hash.crc32(SEATD_MIGRATIONS.slice(0, SHIPPED).join(";"))).toBe(SHIPPED_CRC32);
+});
