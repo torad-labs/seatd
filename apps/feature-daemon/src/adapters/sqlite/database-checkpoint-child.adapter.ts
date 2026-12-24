@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import type { ProcessSignals } from "@seatd/host/process-signals.port";
 
 /*
  * A checkpoint of `seatd.db` in a process of its own: what the write-ahead log holds is copied into the database, and
@@ -55,8 +56,6 @@ interface DatabaseCheckpoint {
    * once it is very long. Letting go closes the database, after which there is no other copy.
    */
   copy(): Copied;
-  /** Gives up where it is, once the daemon has ended: the process may exit, and the next daemon finds the log as it is. */
-  leave(): void;
 }
 
 /** How long the log beside the database at `path` is, 0 when there is none. */
@@ -121,26 +120,25 @@ function createDatabaseCheckpoint(path: string, monotonicMs: () => number): Data
       }
       return { kind: "held", pauseMs: pauseAfter(tookMs) };
     },
-    leave(): void {
-      // The reader stays open and in its read, under which its log is not copied as the process exits.
-      copier.close(true);
-    },
   };
 }
 
 /**
- * Runs the checkpoint for the daemon that started this process, and ends with it. As a process exits, Bun copies the
- * log of every database still open in it, and the last one to close does the same, both under the lock a daemon's
- * write takes. On a slow disk that write would fail, so this process exits only from where neither happens.
+ * Runs the checkpoint for the daemon that started this process, and ends with it.
+ *
+ * As a process exits, Bun copies the log of every database still open in it, and closes them, which copies it too where
+ * nobody else has the database open. Both keep a daemon out until the disk has it all. So this process exits only once
+ * it has closed the database under its daemon, and when that daemon has ended, it is killed.
  */
-function runDatabaseCheckpoint(path: string): void {
-  const checkpoint = createDatabaseCheckpoint(path, () => performance.now());
-  process.on("disconnect", () => {
-    checkpoint.leave();
-    process.exit(0);
-  });
+function runDatabaseCheckpoint(path: string, signals: Pick<ProcessSignals, "lifeOf" | "signal">): void {
+  const self = signals.lifeOf(process.pid);
+  if (self.kind !== "known") {
+    throw new Error("the host does not say which process this is");
+  }
+  process.on("disconnect", () => signals.signal(self.value, "SIGKILL"));
   // A stop of the daemon's service signals this process too, and it is the daemon that ends it.
   process.on("SIGTERM", () => undefined);
+  const checkpoint = createDatabaseCheckpoint(path, () => performance.now());
   function step(): void {
     const copied = checkpoint.copy();
     if (copied.kind === "letGo") {

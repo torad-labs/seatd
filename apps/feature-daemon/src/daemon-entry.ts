@@ -1,4 +1,5 @@
 import { socketPathBytesOf } from "@seatd/host/host-platform";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { isVersionAsked, starterMismatch, versionText } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { findLegacyProof } from "#adapters/host-files/root-folder.adapter.ts";
@@ -116,7 +117,7 @@ async function runDaemonEntry(words: readonly string[], parts: EntryParts = {}):
   }
   const [flag, databasePath] = words;
   if (flag === DATABASE_CHECKPOINT_FLAG && databasePath !== undefined) {
-    runDatabaseCheckpoint(databasePath);
+    runDatabaseCheckpoint(databasePath, createProcessSignals({ facts: platformHost().facts }));
     return;
   }
   if (words.length === 0) {

@@ -69,7 +69,7 @@ function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
       clock.clearTimer(timer);
       const ended = running;
       running = undefined;
-      ended?.kill("SIGKILL");
+      ended?.disconnect();
     },
   };
 }
