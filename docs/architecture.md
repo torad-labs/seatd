@@ -100,8 +100,8 @@ flowchart LR
   killed seat, the program the launcher reports becomes the one the kill has to end
   (`seat-lifecycle-scope.machine.ts`). Once the seat is gone, a program reported or registered under
   its launch's token is refused and ended (`seat-pipe-killed.service.ts`), and a launcher whose
-  registration is refused so ends itself and what it runs. A daemon that starts in between knows of no
-  kill, and registers the program as a running one.
+  registration is refused for that reason ends itself and what it runs. A daemon that starts in between
+  knows of no kill, and registers the program as a running one.
   The permission mode a replacement is started in follows what became of each mode Desktop asked
   for, not the asking (`pipe-mode-record.policy.ts`). An accepted mode, or the mode the program
   last said it is in, is carried. A mode the program refused, or left unanswered when it was
