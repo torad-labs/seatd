@@ -377,7 +377,7 @@ Supply `seat` and `action` and exactly the fields for that action:
 
 | Action | Additional fields | Result |
 |---|---|---|
-| `enable` | `episode_id`, `role`, optional `parent_task_id`, optional `extended: true` | observed live event with new `task_id` |
+| `enable` | `episode_id`, `role`, optional `parent_task_id`, optional `extended: true` | observed live event with new `task_id`; for a seat still starting, once it is live |
 | `report` | `task_id`, `kind`, `result` only for `verifier` | reported event |
 | `events` | `task_id`, optional `after` (event ID), optional `timeoutMs` (0–300,000) | `{events: [...]}`; use a dedicated connection for a waiting read |
 | `disable` | none | `{"enabled":false}` |

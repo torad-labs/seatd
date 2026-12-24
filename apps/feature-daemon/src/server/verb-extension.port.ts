@@ -84,11 +84,14 @@ export type WaitOutcome<View> =
   | { readonly kind: "met"; readonly view: View }
   | { readonly kind: "ended"; readonly ending: WaitEnding; readonly view: View };
 
-/** A seat as a wait sees it: not in the registry, running, or exited and not yet reaped, as `list` shows it. */
+/**
+ * A seat as a wait sees it: not there, starting, running, or exited and not yet reaped. It is `starting` from its
+ * admission until its launch answers, and `absent` once that launch has failed, even while its process is still reaped.
+ */
 export interface SeatView {
   readonly seat: SeatName;
-  readonly state: "absent" | "running" | "exited";
-  /** Undefined while the seat is absent or still spawning. */
+  readonly state: "absent" | "starting" | "running" | "exited";
+  /** Undefined while the seat is absent or starting. */
   readonly pid: number | undefined;
   readonly episodeLabel: string | undefined;
   /** How it exited, once it has. */
