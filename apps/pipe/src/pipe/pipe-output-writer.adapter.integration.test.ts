@@ -137,19 +137,19 @@ function outputGaps(frames: readonly PipeStreamV2Frame[]): readonly PipeStreamV2
 }
 
 for (const leader of LEADERS) {
-  for (const { way, options } of WAYS) {
-    test(`a program recorded ${way} that outlives a terminal its ${leader} leads runs to its end, all it says recorded`, async () => {
+  test(`when the ${leader}'s terminal closes, all recording modes keep both streams and the survivor's exit`, async () => {
+    for (const { way, options } of WAYS) {
       const home = await ownHome();
 
-      expect(await hungUp(home, launcherIn(home, options, UNTIL_CLOSED + SAYS), { leader })).toBe(EXIT);
+      expect(await hungUp(home, launcherIn(home, options, UNTIL_CLOSED + SAYS), { leader }), way).toBe(EXIT);
 
       const frames = recordIn(home);
-      expect(saidOn(frames, "stdout")).toBe(SAID.stdout);
-      expect(saidOn(frames, "stderr")).toBe(`ready\n${SAID.stderr}`);
-      expect(outputGaps(frames)).toEqual([]);
-      expect(frames.at(-1)).toMatchObject({ kind: "closed", code: EXIT, isSealed: true });
-    });
-  }
+      expect(saidOn(frames, "stdout"), way).toBe(SAID.stdout);
+      expect(saidOn(frames, "stderr"), way).toBe(`ready\n${SAID.stderr}`);
+      expect(outputGaps(frames), way).toEqual([]);
+      expect(frames.at(-1), way).toMatchObject({ kind: "closed", code: EXIT, isSealed: true });
+    }
+  });
 
   test(`a program whose launcher starts once a terminal its ${leader} leads has closed runs to its end`, async () => {
     const home = await ownHome();
@@ -175,9 +175,9 @@ for (const { closed, program } of [
   { closed: "stdout", program: "exec dd if=/dev/zero bs=65536 2>/dev/null" },
   { closed: "stderr", program: "exec dd if=/dev/zero bs=65536 >&2 2>/dev/null" },
 ] as const) {
-  for (const { way, options } of WAYS) {
-    // An endless writer: it ends only because the pipe it writes to closes, and goes on for good where one is read on.
-    test(`a program recorded ${way} ends once nobody reads the pipe its ${closed} goes to`, async () => {
+  test(`closing the ${closed} pipe ends the writer and records that stream as incomplete`, async () => {
+    for (const { way, options } of WAYS) {
+      // An endless writer: it ends only because the pipe it writes to closes, and goes on for good where one is read on.
       const home = await ownHome();
       const launcher = Bun.spawn([...launcherIn(home, options, program)], {
         cwd: home,
@@ -191,8 +191,10 @@ for (const { closed, program } of [
 
       await launcher[closed].cancel();
 
-      expect(await launcher.exited).not.toBe(0);
-      expect(outputGaps(recordIn(home))).toMatchObject([{ reason: "stream-incomplete", stream: closed }]);
-    });
-  }
+      expect(await launcher.exited, way).not.toBe(0);
+      expect(outputGaps(recordIn(home)), way).toMatchObject([
+        { reason: "stream-incomplete", stream: closed },
+      ]);
+    }
+  });
 }

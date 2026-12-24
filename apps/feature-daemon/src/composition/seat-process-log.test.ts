@@ -22,10 +22,8 @@ import {
   SECOND_START_MS,
   SHELL_ELSEWHERE,
   SHELL_ELSEWHERE_PLACE,
-  START_WITHIN_REACH_MS,
   specOf,
   started,
-  WELL_PAST_REACH_MS,
 } from "./_seat-process-log-rig.ts";
 
 /** Each launch of codex that the tests read a session from, as the profile of its executable reads it. */
@@ -69,9 +67,20 @@ const SESSIONS_RUN: (string | undefined)[] = [
   undefined,
 ];
 
+/** What is listed long after a process exited beside one still running, which started at `startedAt`. */
+async function listedBesideRunning(startedAt: number): Promise<(readonly [number, boolean])[]> {
+  const { log, start, exit, at } = rig();
+  at(FIRST_START_MS);
+  const { process } = await start(alpha, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS });
+  await start(beta, { launch: CODEX_IN_SHARED, startedAt });
+  await exit(process);
+  at(LONG_AFTER_MS);
+  return log.list().map((entry) => [entry.process.pid, entry.isRunning]);
+}
+
 describe("seat process log, a launch's place", () => {
-  test("only successful launches get process records with their profile's working directory", async () => {
-    const { log, start, launcher } = rig();
+  test("only successful launches are listed, with their start and place, and run on past their episode's end until they exit", async () => {
+    const { log, start, at, launcher, exit } = rig();
     launcher.failNextSpawn("no terminal left");
 
     const launched = await log.launcher.spawn(specOf(CODEX_IN_SHARED));
@@ -80,9 +89,12 @@ describe("seat process log, a launch's place", () => {
     }
     expect(launched.error).toEqual({ kind: "launchFailed", reason: "no terminal left" });
     expect(log.list()).toEqual([]);
-
-    await start(alpha, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS });
-    await start(beta, { launch: SHELL_ELSEWHERE, startedAt: SECOND_START_MS });
+    at(FIRST_START_MS);
+    const { id, process } = await start(alpha, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS });
+    at(SECOND_START_MS);
+    const { process: other } = await start(beta, { launch: SHELL_ELSEWHERE, startedAt: SECOND_START_MS });
+    expect(log.episodes.stampTerminal(id, ownershipLost(OWNERSHIP_LOST_MS))).toBe(true);
+    at(LONG_AFTER_MS);
 
     expect(log.list()).toEqual([
       {
@@ -98,6 +110,13 @@ describe("seat process log, a launch's place", () => {
         isRunning: true,
       },
     ]);
+    await exit(other);
+    expect(log.list().map((entry) => [entry.process.pid, entry.isRunning])).toEqual([
+      [FIRST_PID, true],
+      [FIRST_PID + 1, false],
+    ]);
+    await exit(process);
+    expect(log.list()).toEqual([]);
   });
 
   test("each launch is placed by the profile its executable names, built in or configured, and by none when it names none", async () => {
@@ -130,12 +149,12 @@ describe("seat process log, the session a launch names", () => {
 
     expect(log.list().map((entry) => entry.launchedSessionId)).toEqual(SESSIONS_RUN);
 
-    const [alphaProcess] = launcher.processes;
-    if (alphaProcess === undefined) {
+    const [firstProcess] = launcher.processes;
+    if (firstProcess === undefined) {
       throw new Error("missing first resumed process");
     }
     at(EXIT_SEEN_MS);
-    await exit(alphaProcess);
+    await exit(firstProcess);
     expect(log.list().slice(0, 1)).toEqual([
       {
         seat: alpha,
@@ -150,81 +169,47 @@ describe("seat process log, the session a launch names", () => {
   });
 });
 
-describe("seat process log, a process's exit", () => {
-  test("an episode that ends while its process runs on leaves the process listed running and kept, until it exits", async () => {
-    const { log, start, exit, at } = rig();
-    at(FIRST_START_MS);
-    const { id, process: alphaProcess } = await start(alpha, {
-      launch: CODEX_IN_SHARED,
-      startedAt: FIRST_START_MS,
-    });
-
-    expect(log.episodes.stampTerminal(id, ownershipLost(OWNERSHIP_LOST_MS))).toBe(true);
-    at(LONG_AFTER_MS);
-    expect(log.list().map((entry) => [entry.process.pid, entry.isRunning])).toEqual([[FIRST_PID, true]]);
-
-    await exit(alphaProcess);
-    expect(log.list()).toEqual([]);
-  });
-});
-
 describe("seat process log, how long an exited process stays listed", () => {
-  test("an exited process stays listed while a process could still start within reach of it", async () => {
-    const { log, start, exit, at } = rig();
-    at(FIRST_START_MS);
-    const { process: alphaProcess } = await start(alpha, {
-      launch: CODEX_IN_SHARED,
-      startedAt: FIRST_START_MS,
-    });
-    at(EXIT_SEEN_MS);
-    await exit(alphaProcess);
-    expect(log.list()).toEqual([
-      {
-        seat: alpha,
-        process: { pid: FIRST_PID, startedAtMs: FIRST_START_MS },
-        place: CODEX_IN_SHARED_PLACE,
-        isRunning: false,
-        exitedAtMs: EXIT_SEEN_MS,
-      },
-    ]);
-
-    at(FIRST_START_MS + REACH_MS);
-    expect(log.list().map((entry) => entry.process.pid)).toEqual([FIRST_PID]);
-    at(FIRST_START_MS + REACH_MS + 1);
-    expect(log.list()).toEqual([]);
-  });
-
-  test("an exited process stays listed while one still running started within reach of it", async () => {
-    const { log, start, exit, at } = rig();
-    at(FIRST_START_MS);
-    const { process: alphaProcess } = await start(alpha, {
-      launch: CODEX_IN_SHARED,
-      startedAt: FIRST_START_MS,
-    });
-    await start(beta, { launch: CODEX_IN_SHARED, startedAt: START_WITHIN_REACH_MS });
-    await exit(alphaProcess);
-
-    at(WELL_PAST_REACH_MS);
-    expect(log.list().map((entry) => [entry.process.pid, entry.isRunning])).toEqual([
+  test("an exited process keeps its place and session to its exact reach, and past it only beside a running one started within reach", async () => {
+    const resumed = { ...CODEX_IN_SHARED, args: [...CODEX_IN_SHARED.args, "exec", "resume", RESUMED] };
+    for (const [label, launch, session] of [
+      ["plain", CODEX_IN_SHARED, {}],
+      ["resumed", resumed, { launchedSessionId: RESUMED }],
+    ] as const) {
+      const { log, start, exit, at } = rig();
+      at(FIRST_START_MS);
+      const { process } = await start(alpha, { launch, startedAt: FIRST_START_MS });
+      at(EXIT_SEEN_MS);
+      await exit(process);
+      const retained = [
+        {
+          seat: alpha,
+          process: { pid: FIRST_PID, startedAtMs: FIRST_START_MS },
+          place: CODEX_IN_SHARED_PLACE,
+          isRunning: false,
+          exitedAtMs: EXIT_SEEN_MS,
+          ...session,
+        },
+      ];
+      expect(log.list(), label).toEqual(retained);
+      at(FIRST_START_MS + REACH_MS);
+      expect(log.list(), label).toEqual(retained);
+      at(FIRST_START_MS + REACH_MS + 1);
+      expect(log.list(), label).toEqual([]);
+      const startedAt = FIRST_START_MS + REACH_MS + PAST_REACH_BY_MS;
+      at(startedAt);
+      await start(beta, { launch: CODEX_IN_SHARED, startedAt });
+      for (const seenAt of [startedAt, LONG_AFTER_MS]) {
+        at(seenAt);
+        const listed = log.list().map((entry) => [entry.process.pid, entry.isRunning]);
+        expect(listed, `${label} at ${seenAt}`).toEqual([[FIRST_PID + 1, true]]);
+      }
+    }
+    expect(await listedBesideRunning(FIRST_START_MS + REACH_MS)).toEqual([
       [FIRST_PID, false],
       [FIRST_PID + 1, true],
     ]);
-  });
-
-  test("an exited process no running one started within reach of is dropped once its reach has passed", async () => {
-    const { log, start, exit, at } = rig();
-    at(FIRST_START_MS);
-    const { process: alphaProcess } = await start(alpha, {
-      launch: CODEX_IN_SHARED,
-      startedAt: FIRST_START_MS,
-    });
-    await exit(alphaProcess);
-    at(FIRST_START_MS + REACH_MS + PAST_REACH_BY_MS);
-    await start(beta, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS + REACH_MS + PAST_REACH_BY_MS });
-
-    expect(log.list().map((entry) => entry.process.pid)).toEqual([FIRST_PID + 1]);
-    at(LONG_AFTER_MS);
-    expect(log.list().map((entry) => [entry.process.pid, entry.isRunning])).toEqual([[FIRST_PID + 1, true]]);
+    expect(await listedBesideRunning(FIRST_START_MS + REACH_MS + 1)).toEqual([[FIRST_PID + 1, true]]);
   });
 });
 

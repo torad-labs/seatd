@@ -104,7 +104,7 @@ test("--agy-compact-at says where agy compacts: 512,000 by default, never at 0",
 /** What Desktop gave `claude`, after the translator's own flags: passed on as given, whatever the launcher said. */
 const CLAUDE_ARGS = ["--stands-in-for", "claude", "--resume", "session-a"];
 
-test.each([
+const UNUSABLE_FLAGS = [
   {
     label: "two conversations it succeeds",
     flags: ["--agy-launcher=4141.9000001", "--agy-succeeds=session-a", "--agy-succeeds=session-b"],
@@ -129,15 +129,16 @@ test.each([
     rest: ["--", "--resume", "session-a"],
     unsettled: ["--agy-launcher"],
   },
-])(
-  "a launcher that gives $label is read as having said it in no usable way, never as not having said it",
-  ({ flags, rest, unsettled }) => {
+] as const;
+
+test("a launcher that gives a flag twice or bare is read as having said it in no usable way, never as not having said it", () => {
+  for (const { label, flags, rest, unsettled } of UNUSABLE_FLAGS) {
     const config = parseAcpBridgeConfig([...flags, ...rest]);
-    expect(config.succeeds).toBeUndefined();
-    expect(config.unsettled).toEqual(unsettled);
-    expect(config.restArgv).toEqual(rest);
-  },
-);
+    expect(config.succeeds, label).toBeUndefined();
+    expect(config.unsettled, label).toEqual(unsettled);
+    expect(config.restArgv, label).toEqual(rest);
+  }
+});
 
 test("a launcher that gives each of its flags once, in words that can be read, leaves nothing unsettled", () => {
   const config = parseAcpBridgeConfig(["--agy-launcher=4141.9000001", "--agy-succeeds=session-a"]);

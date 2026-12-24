@@ -53,8 +53,14 @@ test("a turn's reply is what the program said last before its record ends the tu
     others: [],
   } as const;
   expect(turnOf(lines, input)).toEqual(running);
-  const later = [...lines, END, said("later"), answered("not this")];
-  expect(turnOf(later, input)).toEqual({ ...running, state: "ended" });
+  const stopped = said("", { message: { role: "user", content: [{ type: "text", text: STOPPED }] } });
+  for (const [termination, isInterrupted] of [
+    [END, false],
+    [stopped, true],
+  ] as const) {
+    const later = [...lines, termination, said("later"), answered("not this")];
+    expect(turnOf(later, input), termination).toEqual({ ...running, state: "ended", isInterrupted });
+  }
 });
 
 test("a text sent twice is read at the occurrence it was confirmed on, and a copy of a record is no occurrence", () => {
@@ -79,22 +85,6 @@ test("an occurrence its confirmation did not count, for how it is spelled, is no
   expect(turnOf(lines, "continue")).toMatchObject({ at: 3, reply: "new" });
 });
 
-test("a note of the program's own that holds the words is no proof that they were said", () => {
-  for (const own of [{ isMeta: true }, { isSidechain: true }]) {
-    const lines = [said("check logs", own), answered("something else"), END];
-    expect(turnOf(lines, "check logs")).toBeUndefined();
-  }
-});
-
-test("a turn somebody stopped is told from one that was finished", () => {
-  const stopped = said("", { message: { role: "user", content: [{ type: "text", text: STOPPED }] } });
-  expect(turnOf([said("go"), answered("so far"), stopped, said("next")], "go")).toMatchObject({
-    state: "ended",
-    isInterrupted: true,
-    others: [],
-  });
-});
-
 test("what a person typed into the turn is told, and the program's own notes and helpers are not", () => {
   const queued = { type: "attachment", attachment: { type: "queued_command", prompt: "a steer" } };
   const lines = [
@@ -107,6 +97,10 @@ test("what a person typed into the turn is told, and the program's own notes and
     "not json",
     END,
   ];
+  for (const own of [{ isMeta: true }, { isSidechain: true }]) {
+    const alone = [said("check logs", own), answered("something else"), END];
+    expect(turnOf(alone, "check logs"), JSON.stringify(own)).toBeUndefined();
+  }
   expect(turnOf(lines, "go")).toEqual({
     state: "ended",
     at: 0,
@@ -126,17 +120,14 @@ test("words added to an input before it was sent, and an input sent in one messa
     isOpener: true,
     others: [{ at: 0, text: "and end with plum" }],
   });
-  const together = [said("first\nsecond"), said("third"), END];
+  const together = [said("first\nsecond"), said("third"), answered("ok"), END];
   expect(turnOf(together, "first")).toMatchObject({
     others: [
       { at: 0, text: "second" },
       { at: 1, text: "third" },
     ],
   });
-});
-
-test("an input typed while a person's turn ran did not open it", () => {
-  expect(turnOf([said("mine first"), said("go"), answered("ok"), END], "go")).toMatchObject({
+  expect(turnOf(together, "third")).toMatchObject({
     state: "ended",
     isOpener: false,
   });

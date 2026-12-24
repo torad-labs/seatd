@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { stripChildCredentials } from "./child-credentials.policy.ts";
 
-test("child credentials are omitted without changing the translator environment", () => {
+test("named and selected credentials are stripped without changing the translator's environment", () => {
   const env = Object.freeze(
     Object.fromEntries([
       ["ANTHROPIC_API_KEY", "synthetic"],
@@ -25,12 +25,9 @@ test("child credentials are omitted without changing the translator environment"
   ]);
   expect(env.CUSTOM_AUTH).toBe("synthetic");
   expect(env.ANTHROPIC_AUTH_TOKEN).toBe("synthetic");
-});
-
-test("only named credential keys are omitted without a selector", () => {
-  const env = Object.fromEntries([
+  const unselected = Object.fromEntries([
     ["CUSTOM_AUTH", "kept"],
     ["ANTHROPIC_API_KEY", "synthetic"],
   ]);
-  expect(Object.entries(stripChildCredentials(env))).toEqual([["CUSTOM_AUTH", "kept"]]);
+  expect(Object.entries(stripChildCredentials(unselected))).toEqual([["CUSTOM_AUTH", "kept"]]);
 });

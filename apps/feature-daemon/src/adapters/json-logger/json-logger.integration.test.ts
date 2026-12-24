@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createJsonLogger } from "./json-logger.adapter.ts";
 
-/** Three calls, one per level, in the first test. */
+/** Three calls, one per level. */
 const CALLS = 3;
 const ONE_MINUTE_MS = 60_000;
 
@@ -88,6 +88,7 @@ describe("json logger, fields that are not plain", () => {
       const loop: Record<string, unknown> = {};
       loop.self = loop;
       logger.info("cyclic", { loop });
+      expect(await linesOf(file)).toHaveLength(1);
       const fields = parseObject(
         '{"__proto__":{"isAdmin":true},"level":"debug","message":"fake","time":"yesterday"}',
       );
@@ -128,8 +129,18 @@ function failingSink(code: string, attempts: string[]): Bun.BunFile {
 }
 
 describe("json logger, a sink that fails", () => {
-  for (const code of ["EPIPE", "EBADF", "EIO", "ECONNRESET", "ERR_STREAM_DESTROYED"]) {
-    test(`a sink that is closed (${code}) is tried once: the observer is told, and no later line is written to it`, () => {
+  /** Each error a sink fails with, and how many of the three lines are tried: a closed sink gets the first alone. */
+  const SinkErrors = [
+    ["EPIPE", 1],
+    ["EBADF", 1],
+    ["EIO", 1],
+    ["ECONNRESET", 1],
+    ["ERR_STREAM_DESTROYED", 1],
+    ["ENOSPC", CALLS],
+  ] as const;
+
+  test("a closed sink is tried once and the observer told once, while a full disk is tried and told of on every line", () => {
+    for (const [code, tries] of SinkErrors) {
       const attempts: string[] = [];
       const told: unknown[] = [];
       const logger = createJsonLogger({
@@ -142,25 +153,12 @@ describe("json logger, a sink that fails", () => {
       logger.info("first");
       logger.warn("second");
       logger.error("third");
-      expect(attempts).toHaveLength(1);
-      expect(told).toHaveLength(1);
-    });
-  }
-
-  test("a write that fails for any other reason (a full disk) does not silence the logger: the next line is tried", () => {
-    const attempts: string[] = [];
-    const told: unknown[] = [];
-    const logger = createJsonLogger({
-      sink: failingSink("ENOSPC", attempts),
-      level: "info",
-      onSinkError: (error: unknown): void => {
-        told.push(error);
-      },
-    });
-    logger.info("first");
-    logger.warn("second");
-    expect(attempts).toHaveLength(2);
-    expect(told).toHaveLength(2);
+      expect(
+        attempts.map((text) => parseObject(text).message),
+        code,
+      ).toEqual(["first", "second", "third"].slice(0, tries));
+      expect(told, code).toEqual(Array.from({ length: tries }, () => expect.objectContaining({ code })));
+    }
   });
 });
 

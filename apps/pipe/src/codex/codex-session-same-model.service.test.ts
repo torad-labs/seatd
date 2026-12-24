@@ -203,26 +203,14 @@ const INTACT: Omit<ReturnType<typeof outcomeOf>, "isTurnOverAtReply"> = {
   resultErrors: [false],
 };
 
-test("a same-model set_model with only a window tag, sent before the brief's turn starts, is answered and the brief runs once on the same model", async () => {
-  const run = await runWithSetModel("before the turn", TAGGED_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: false });
-});
-
-test("a same-model set_model with only a window tag, sent while the brief's turn runs, is answered before the turn ends and the turn finishes once", async () => {
-  const run = await runWithSetModel("during the turn", TAGGED_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: false });
-});
-
-test("a same-model set_model with only a window tag, sent after the brief's turn ended, is answered and starts no further turn", async () => {
-  const run = await runWithSetModel("after the turn", TAGGED_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: true });
-});
-
-test("a set_model naming the launch model exactly, sent while the brief's turn runs, leaves the turn running and it finishes once", async () => {
-  const run = await runWithSetModel("during the turn", LAUNCH_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: false });
+test("reselecting the launch model, tagged or not, answers immediately without interrupting or replaying the brief", async () => {
+  for (const [timing, model, isTurnOverAtReply] of [
+    ["before the turn", TAGGED_MODEL, false],
+    ["during the turn", TAGGED_MODEL, false],
+    ["during the turn", LAUNCH_MODEL, false],
+    ["after the turn", TAGGED_MODEL, true],
+  ] as const) {
+    const run = await runWithSetModel(timing, model);
+    expect(outcomeOf(run), `${model} ${timing}`).toEqual({ ...INTACT, isTurnOverAtReply });
+  }
 });

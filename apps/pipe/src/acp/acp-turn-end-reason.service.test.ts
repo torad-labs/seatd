@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { settled } from "./_acp-background-turn-world.ts";
 import {
   compact,
@@ -35,9 +34,8 @@ import {
 } from "./_acp-end-turn-helpers.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
 import { promptsOf, type ReadScene, type SeenAgy, startReadScene } from "./_acp-steer-read-scene.ts";
-import { createSteerableAgy, emitReply, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -46,7 +44,6 @@ import { wireObject } from "./acp-json.policy.ts";
  * and an unsettled reply step never emits `"end_turn"` while the turn remains open.
  */
 
-const SETTLE_WAIT_MS = 50;
 const CHECKPOINT_STEP = 3;
 const CHECKPOINT_PRE_TOKENS = 510_123;
 const CHECKPOINT_FUTURE_MS = 1000;
@@ -122,31 +119,6 @@ test("plan-mode /plan reads activate watching from scratch, gate steers, and nev
   expect(endTurnFrameViolations(harness.emitted)).toEqual([]);
 });
 
-test("a pending reply waiting on replySettleMs never emits stop_reason end_turn before the turn actually ends", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
-  const turnTimer = manualPipeTimer();
-  const world = await startTurn(agy, {
-    firstPrompt,
-    replySettleMs: SETTLE_WAIT_MS,
-    turnTimer,
-  });
-
-  await emitReply(world, "Background task started.");
-  await settled(world);
-  const endTurnsWhileSettling = endTurnFrameCount(world.harness.emitted);
-
-  turnTimer.advance(SETTLE_WAIT_MS);
-  await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"), "settled result");
-  firstPrompt.resolve(END_TURN);
-  world.stdin.end();
-  await world.running;
-
-  expect(endTurnsWhileSettling).toBe(0);
-  expect(assistantStopReasons(world.harness.emitted)).toEqual(["end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
-});
-
 test("discarded attempts in user turns and self-turns flush with pause_turn instead of end_turn", async () => {
   const world = await startWorld();
   await agyStreams(world, "agent_message_chunk", ATTEMPT);
@@ -191,42 +163,27 @@ test("discarded attempts in user turns and self-turns flush with pause_turn inst
   expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
 });
 
-test("mid-turn compaction closes open text with pause_turn instead of end_turn", async () => {
-  const world = await startCompactionTurn();
-  await say(world, "Reading files before compacting.");
-  compact(world);
-  await waitUntil(
-    () => world.harness.emitted.some((line) => line.type === "system" && line.subtype === "compact_boundary"),
-    "text compaction boundary",
-  );
-  const reasonsAfterCompact = assistantStopReasons(world.harness.emitted);
-  const endTurnsAfterCompact = endTurnFrameCount(world.harness.emitted);
-
-  await say(world, "Done after compaction.");
-  await endTurn(world);
-
-  expect(endTurnsAfterCompact).toBe(0);
-  expect(reasonsAfterCompact).toEqual(["pause_turn"]);
-  expect(assistantStopReasons(world.harness.emitted)).toEqual(["pause_turn", "end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
-});
-
-test("mid-turn compaction closes open tool_use with tool_use", async () => {
-  const world = await startCompactionTurn();
-  await runCommand(world, "cmd-1");
-  compact(world);
-  await waitUntil(
-    () => world.harness.emitted.some((line) => line.type === "system" && line.subtype === "compact_boundary"),
-    "tool compaction boundary",
-  );
-  const reasonsAfterCompact = assistantStopReasons(world.harness.emitted);
-
-  await say(world, "Done after compaction.");
-  await endTurn(world);
-
-  expect(reasonsAfterCompact).toEqual(["tool_use"]);
-  expect(assistantStopReasons(world.harness.emitted)).toEqual(["tool_use", "end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
+test("compaction flushes the open block with its nonterminal reason, reserving end_turn for the final reply", async () => {
+  for (const reason of ["pause_turn", "tool_use"]) {
+    const world = await startCompactionTurn();
+    if (reason === "tool_use") {
+      await runCommand(world, "cmd-1");
+    } else {
+      await say(world, "Reading files before compacting.");
+    }
+    compact(world);
+    const { emitted } = world.harness;
+    await waitUntil(
+      () => emitted.some((line) => line.type === "system" && line.subtype === "compact_boundary"),
+      reason,
+    );
+    expect(endTurnFrameCount(emitted), reason).toBe(0);
+    expect(assistantStopReasons(emitted), reason).toEqual([reason]);
+    await say(world, "Done after compaction.");
+    await endTurn(world);
+    expect(assistantStopReasons(emitted), reason).toEqual([reason, "end_turn"]);
+    expect(endTurnFrameViolations(emitted), reason).toEqual([]);
+  }
 });
 
 test("a mid-turn steer read while agy streams thinking/text commits the open block with pause_turn", async () => {

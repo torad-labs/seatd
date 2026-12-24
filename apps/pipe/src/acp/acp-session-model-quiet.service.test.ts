@@ -77,7 +77,7 @@ const MUST_REACH: readonly string[] = [
   "texts said",
 ];
 
-test.each([
+const LATE_STEPS: readonly [string, readonly QuietOp[], string, readonly string[]][] = [
   [
     "#481: a Stop with a card open and a queued message preserves the thought",
     [
@@ -90,6 +90,8 @@ test.each([
       { kind: "update", update: "agent_thought_chunk" },
       { kind: "interrupt" },
     ],
+    "idle",
+    ["a card open", "texts said", "a Stop"],
   ],
   [
     // The thought begins a turn of `agy`'s own that only its next reply ends (`A_THOUGHT_WITH_NO_PROMPT_HELD`), and the
@@ -106,82 +108,113 @@ test.each([
       { kind: "reply" },
       { kind: "quiet" },
     ],
+    "running",
+    ["texts said"],
   ],
-  ["agy exits with a card open at rest", AN_EXIT_WITH_A_CARD_OPEN],
-  ["a thought after a reply the transcript drew", A_THOUGHT_AFTER_A_DRAWN_REPLY],
+  ["exit with a card at rest", AN_EXIT_WITH_A_CARD_OPEN, "idle", ["a card open", "agy exits"]],
+  ["thought after a drawn reply", A_THOUGHT_AFTER_A_DRAWN_REPLY, "idle", ["a person's turn open"]],
   [
-    "a stopped turn of agy's own the transcript records after a late read of the prompt",
+    "stopped own turn recorded after a late read",
     A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
+    "idle",
+    ["a Stop", "texts said"],
   ],
-  ["more text after a reply the transcript recorded in the turn", MORE_TEXT_AFTER_A_RECORDED_REPLY],
-  ["the reviewer's seeds 1601757251 and -1598450967, shrunk", THE_REVIEWERS_SEEDS],
+  ["more text after a recorded reply", MORE_TEXT_AFTER_A_RECORDED_REPLY, "idle", ["a person's turn open"]],
+  ["seeds 1601757251 and -1598450967", THE_REVIEWERS_SEEDS, "idle", ["texts said"]],
   [
-    "an older prompt's answer while a copy is owed (seed -1598450967, shrunk)",
+    "-1598450967: older answer while a copy is owed",
     AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED,
+    "idle",
+    ["a person's turn open"],
   ],
   [
-    "a Stop between words said while a copy is owed (seed -49158804, shrunk)",
+    "-49158804: Stop between words while a copy is owed",
     A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
+    "idle",
+    ["a Stop"],
   ],
   [
-    "a Stop mid self-turn after the same reply (seed -300977751, shrunk)",
+    "-300977751: Stop mid self-turn after the same reply",
     A_STOP_MID_SELF_TURN_AFTER_SAME_REPLY,
+    "idle",
+    ["a Stop", "texts said"],
   ],
-] satisfies [string, readonly QuietOp[]][])("%s: every invariant holds", async (_name, ops) => {
-  const found = await runQuietModel(ops, true);
-  expect(found.broken).toEqual([]);
+];
+// Check the state before the model closes its input. Teardown would otherwise hide an open card or turn.
+test("after a late transcript step or Stop, Desktop retains only the work not yet answered", async () => {
+  for (const [label, ops, state, reached] of LATE_STEPS) {
+    const found = await runQuietModel(ops);
+    expect(found.broken, label).toEqual([]);
+    expect([...found.reached], label).toEqual(expect.arrayContaining(reached));
+    const at = found.trace.findIndex((event) => event.kind === "ops_end");
+    expect(at, label).toBeGreaterThan(0);
+    const view = desktopViewOf(found.trace, at);
+    expect([view.told, view.cards.size], label).toEqual([state, 0]);
+  }
 });
 
-test.each([
-  ["one thought after the reply", ONE_THOUGHT_AFTER_THE_REPLY],
-  ["an unrecorded call after the reply", AN_UNRECORDED_CALL_AFTER_THE_REPLY],
-  ["a reply after a card answered at rest", A_REPLY_AFTER_A_CARD_AT_REST],
-  ["a card answered at rest", A_CARD_ANSWERED_AT_REST],
-  [
-    "a person's reply the transcript wrote first, which the driver sends whole after the turn",
-    A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
-  ],
-  ["a call of agy's own, then its answer to the prompt it held", A_CALL_THEN_THE_HELD_PROMPT_ANSWERED],
-  [
-    "a thought after a reply the driver streamed whole, then agy's answer to the prompt it held",
-    A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
-  ],
-])("%s: Desktop is told the turn ended within two settle waits", async (_name, ops) => {
-  const found = await runQuietModel(ops);
-  expect(found.broken).toEqual([]);
-  expect(found.checked).toBeGreaterThan(0);
+test("a quiet turn ends within two settle waits despite trailing work or a card at rest", async () => {
+  const endings = [
+    ["one thought after the reply", ONE_THOUGHT_AFTER_THE_REPLY],
+    ["an unrecorded call after the reply", AN_UNRECORDED_CALL_AFTER_THE_REPLY],
+    ["a reply after a card answered at rest", A_REPLY_AFTER_A_CARD_AT_REST],
+    ["a card answered at rest", A_CARD_ANSWERED_AT_REST],
+    [
+      "a person's reply the transcript wrote first, which the driver sends whole after the turn",
+      A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
+    ],
+    ["a call of agy's own, then its answer to the prompt it held", A_CALL_THEN_THE_HELD_PROMPT_ANSWERED],
+    [
+      "a thought after a reply the driver streamed whole, then agy's answer to the prompt it held",
+      A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
+    ],
+  ] as const;
+  for (const [name, ops] of endings) {
+    const found = await runQuietModel(ops);
+    expect(found.broken, name).toEqual([]);
+    expect(found.checked, name).toBeGreaterThan(0);
+  }
 });
 
-test.each([
-  [
-    "a reply that begins as the last one began, after a reply the driver still owed",
-    A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
-  ],
-  ["the same reply in two turns in a row", THE_SAME_REPLY_TWICE],
-  ["a person's reply the transcript records long after the turn ended", A_REPLY_RECORDED_LONG_AFTER_ITS_TURN],
-])("%s: every text is drawn exactly once, and the turn ends", async (_name, ops) => {
-  const found = await runQuietModel(ops);
-  expect(found.broken).toEqual([]);
-  expect(found.reached.has("texts said")).toBe(true);
-  expect(found.checked).toBeGreaterThan(0);
+test("late or repeated replies are drawn once per turn and settle", async () => {
+  const replies = [
+    [
+      "a reply that begins as the last one began, after a reply the driver still owed",
+      A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
+    ],
+    ["the same reply in two turns in a row", THE_SAME_REPLY_TWICE],
+    [
+      "a person's reply the transcript records long after the turn ended",
+      A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
+    ],
+  ] as const;
+  for (const [name, ops] of replies) {
+    const found = await runQuietModel(ops);
+    expect(found.broken, name).toEqual([]);
+    expect(found.reached.has("texts said"), name).toBe(true);
+    expect(found.checked, name).toBeGreaterThan(0);
+  }
 });
 
-test.each([
-  [
-    "agy's own reply, recorded after a step of calls that holds what it said first",
-    A_REPLY_PAST_A_STEP_OF_CALLS,
-  ],
-  ["agy's own text, recorded after a Stop that found no turn open", A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT],
-  ["agy's own text over two of its turns, recorded as one step", OWN_TEXT_OVER_TWO_TURNS],
-  ["agy's own words said while a call runs, recorded after its turn ended", WORDS_WHILE_A_CALL_RUNS],
-  [
-    "the same words said past a recorded reply, recorded after the turn",
-    THE_SAME_WORDS_PAST_A_RECORDED_REPLY,
-  ],
-])("%s: every text is drawn exactly once", async (_name, ops) => {
-  const found = await runQuietModel(ops);
-  expect(found.broken).toEqual([]);
-  expect(found.reached.has("texts said")).toBe(true);
+test("the record of agy's own words never draws a second copy across step and turn boundaries", async () => {
+  const records = [
+    [
+      "agy's own reply, recorded after a step of calls that holds what it said first",
+      A_REPLY_PAST_A_STEP_OF_CALLS,
+    ],
+    ["agy's own text, recorded after a Stop that found no turn open", A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT],
+    ["agy's own text over two of its turns, recorded as one step", OWN_TEXT_OVER_TWO_TURNS],
+    ["agy's own words said while a call runs, recorded after its turn ended", WORDS_WHILE_A_CALL_RUNS],
+    [
+      "the same words said past a recorded reply, recorded after the turn",
+      THE_SAME_WORDS_PAST_A_RECORDED_REPLY,
+    ],
+  ] as const;
+  for (const [name, ops] of records) {
+    const found = await runQuietModel(ops);
+    expect(found.broken, name).toEqual([]);
+    expect(found.reached.has("texts said"), name).toBe(true);
+  }
 });
 
 test("a thought of agy's own with no prompt held stays running until agy's next reply, which ends it", async () => {

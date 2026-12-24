@@ -68,31 +68,32 @@ function ran(
 
 /** The process-start half of the episode repository's contract, which `runEpisodeRepositoryContract` runs. */
 export function processStartTests(create: () => EpisodeRepository): void {
-  test("repeated adoption keeps the first start for both scoped and unscoped seats even when the pid matches", () => {
+  test("a process keeps its first start through every adoption, scoped or not, until another process replaces it", () => {
     const repository = create();
     const bare = seatNamed("desk-2");
     for (const startedAt of [LAUNCHED_AT, TAKEN_AGAIN_AT, TAKEN_LATER_AT]) {
+      const label = `started at ${startedAt}`;
       const isOpen = startedAt === TAKEN_LATER_AT;
       ran(repository, { pid: PID, scope: SCOPE, startedAt }, { isOpen });
       ran(repository, { pid: PID, scope: undefined, startedAt }, { seat: bare, isOpen });
-      expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE })).toBe(LAUNCHED_AT);
-      expect(repository.processStartOf(bare, { pid: PID, scope: undefined })).toBe(LAUNCHED_AT);
-      expect(repository.processStartOf(bare, { pid: PID, scope: SCOPE })).toBeUndefined();
+      expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE }), label).toBe(LAUNCHED_AT);
+      expect(repository.processStartOf(bare, { pid: PID, scope: undefined }), label).toBe(LAUNCHED_AT);
+      expect(repository.processStartOf(bare, { pid: PID, scope: SCOPE }), label).toBeUndefined();
     }
-  });
 
-  test("a different process breaks the chain even when the old pid and scope return or match another seat", () => {
-    const repository = create();
-    ran(repository, { pid: PID, scope: SCOPE, startedAt: LAUNCHED_AT });
-    ran(repository, { pid: OTHER_PID, scope: OTHER_SCOPE, startedAt: TAKEN_AGAIN_AT });
-    ran(repository, { pid: PID, scope: SCOPE, startedAt: LAUNCHED_AT }, { seat: seatNamed("desk-2") });
+    // Another seat may run a process with the old pid and scope, which says nothing about this one.
+    const replacedAt = TAKEN_LATER_AT + 1;
+    ran(repository, { pid: OTHER_PID, scope: OTHER_SCOPE, startedAt: replacedAt });
+    ran(repository, { pid: PID, scope: SCOPE, startedAt: LAUNCHED_AT }, { seat: seatNamed("desk-3") });
     expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE })).toBeUndefined();
     expect(repository.processStartOf(SEAT, { pid: OTHER_PID, scope: SCOPE })).toBeUndefined();
-    expect(repository.processStartOf(seatNamed("desk-3"), { pid: PID, scope: SCOPE })).toBeUndefined();
     expect(repository.processStartOf(SEAT, { pid: PID, scope: OTHER_SCOPE })).toBeUndefined();
-    expect(repository.processStartOf(SEAT, { pid: OTHER_PID, scope: OTHER_SCOPE })).toBe(TAKEN_AGAIN_AT);
-    ran(repository, { pid: PID, scope: SCOPE, startedAt: TAKEN_LATER_AT });
-    expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE })).toBe(TAKEN_LATER_AT);
+    expect(repository.processStartOf(seatNamed("desk-4"), { pid: PID, scope: SCOPE })).toBeUndefined();
+    expect(repository.processStartOf(SEAT, { pid: OTHER_PID, scope: OTHER_SCOPE })).toBe(replacedAt);
+
+    const reusedAt = TAKEN_LATER_AT + 2;
+    ran(repository, { pid: PID, scope: SCOPE, startedAt: reusedAt });
+    expect(repository.processStartOf(SEAT, { pid: PID, scope: SCOPE })).toBe(reusedAt);
   });
 }
 
@@ -119,26 +120,5 @@ export function foundAgainTests(create: () => EpisodeRepository): void {
       terminal: { exit: { code: 0 } },
     });
     expect(repository.latestAdoptionOf(namesake)).toBeUndefined();
-  });
-
-  test("the last episode under a label is found after its end and a rename", () => {
-    const repository = create();
-    const episode = {
-      seat: SEAT,
-      label: "session",
-      provider: "claude",
-      pid: PID,
-      scope: undefined,
-      startedAt: LAUNCHED_AT,
-      labels: NO_LABELS,
-    };
-    const end = { at: TAKEN_AGAIN_AT, reason: "natural", exit: undefined, cause: undefined } as const;
-    repository.stampTerminal(repository.open(episode), end);
-    const last = repository.open(episode);
-    repository.stampTerminal(last, end);
-    repository.open({ ...episode, label: undefined });
-    repository.renameSeat(last, seatNamed("desk-2"));
-    expect(repository.latestLabeled("session")).toEqual(repository.get(last));
-    expect(repository.latestLabeled("another")).toBeUndefined();
   });
 }

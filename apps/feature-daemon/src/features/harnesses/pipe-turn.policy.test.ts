@@ -14,22 +14,21 @@ test("Claude's turn line is Desktop's message line, one line whatever newlines t
   );
 });
 
-test.each([
-  ["no place for the words", { type: "user" }],
-  ["two places for the words", { a: "{text}", b: ["{text}"] }],
-  ["not an object", ["{text}"]],
-])("a pipeTurn with %s is refused", (_what, raw) => {
-  expect(readPipeTurn(raw).ok).toBe(false);
+test("a pipe turn must be an object with exactly one text slot", () => {
+  for (const [why, raw] of [
+    ["no place for the words", { type: "user" }],
+    ["two places for the words", { a: "{text}", b: ["{text}"] }],
+    ["not an object", ["{text}"]],
+  ] as const) {
+    expect(readPipeTurn(raw).ok, why).toBe(false);
+  }
 });
 
-test("the Desktop launch profile controls translated usage; bare Codex has no Desktop turn contract", () => {
+test("a launcher only meters native results with a declared usage contract, as Claude's shipped profile has", () => {
   expect(builtInProfileOf("claude").pipeUsage).toBe("turn");
   expect(builtInProfileOf("codex").pipeUsage).toBeUndefined();
-  const configured = parseConfiguredProfiles(JSON.stringify([{ provider: "claude", wakeText: null }]));
-  expect(configured).toMatchObject({ ok: true, value: [{ pipeUsage: "turn" }] });
-});
-
-test("a launcher only meters native results with a declared usage contract", () => {
+  const inherited = parseConfiguredProfiles(JSON.stringify([{ provider: "claude", wakeText: null }]));
+  expect(inherited).toMatchObject({ ok: true, value: [{ pipeUsage: "turn" }] });
   const profile = { provider: "quill", executable: "quill", pipeUsage: "turn" };
   const parsed = parseConfiguredProfiles(JSON.stringify([profile]));
   expect(parsed).toMatchObject({ ok: true, value: [{ pipeUsage: "turn" }] });

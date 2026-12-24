@@ -97,29 +97,7 @@ test(
 );
 
 test(
-  "said twice, answers the first receipt again and changes nothing",
-  async () => {
-    const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: QUIET });
-    const token = await declareAndStart(daemon, { seat: SEAT, workDir });
-    const asSeat = await seatClientOf(world, { daemon, token });
-    const first = unwrap(await asSeat.done({ result: "the first answer", workId: undefined }));
-    const again = unwrap(await asSeat.done({ result: "a second answer" }));
-    expect(first.isRepeated).toBe(false);
-    expect(again).toEqual({ ...first, isRepeated: true });
-
-    asSeat.close();
-    await awaitSeatGone(daemon, SEAT, { what: "the seat ended once its caller hung up" });
-    expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({
-      state: "done",
-      episode: first.episode,
-      result: "the first answer",
-    });
-  },
-  SLOW_TEST_TIMEOUT_MS,
-);
-
-test(
-  "from the host, a CLI with no seat identity, or an attach token, and with a result too large or empty, closes nothing",
+  "only the first valid result from this run closes it: invalid credentials and payloads cannot, retries replay it",
   async () => {
     const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: QUIET });
     const token = await declareAndStart(daemon, { seat: SEAT, workDir });
@@ -151,6 +129,19 @@ test(
 
     expect(await isSeatAlive(daemon, SEAT)).toBe(true);
     expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running" });
+
+    const first = unwrap(await asSeat.done({ result: "the first answer", workId: undefined }));
+    const again = unwrap(await asSeat.done({ result: "a second answer" }));
+    expect(first.isRepeated).toBe(false);
+    expect(again).toEqual({ ...first, isRepeated: true });
+
+    asSeat.close();
+    await awaitSeatGone(daemon, SEAT, { what: "the seat ended once its caller hung up" });
+    expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({
+      state: "done",
+      episode: first.episode,
+      result: "the first answer",
+    });
   },
   SLOW_TEST_TIMEOUT_MS,
 );

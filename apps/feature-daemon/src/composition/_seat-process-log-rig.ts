@@ -63,8 +63,6 @@ export const FIRST_START_MS = 1_000_000;
 export const SECOND_START_MS = 1_001_000;
 /** When the first process's exit is seen, thirty seconds after it started. */
 export const EXIT_SEEN_MS = 1_030_000;
-/** A second process starts at this time, thirty seconds after the first and so within reach of it. */
-export const START_WITHIN_REACH_MS = 1_030_000;
 /** A process's episode ends with its connection two seconds after the process started. */
 export const OWNERSHIP_LOST_MS = 1_002_000;
 /** An episode's two natural endings, and the earlier run's episode ending after the daemon came up again. */
@@ -73,8 +71,6 @@ export const EPISODE_ENDED_AGAIN_MS = 1_020_000;
 export const EARLIER_EPISODE_ENDED_MS = 1_002_000;
 /** Far past the reach of any start in these tests. */
 export const LONG_AFTER_MS = 90_000_000;
-/** Past the reach of the first start, while a process started within reach of it still runs. */
-export const WELL_PAST_REACH_MS = 5_000_000;
 /** How far past the reach of the first start the next process starts, so no running process is within reach of it. */
 export const PAST_REACH_BY_MS = 10_000;
 

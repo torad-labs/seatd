@@ -84,7 +84,7 @@ test("concurrent claimants have one winner; the same generation may own other in
   });
 });
 
-test("reserve and renewal replay preserve their original expiry, and exact expiry ends authority, not coverage", async () => {
+test("replayed grants retain their expiry; the deadline ends authority and wakes a reader on the next fence", async () => {
   const daemon = await cleanups.startDaemon();
   const owner = await start(daemon);
   const expiresAtMs = daemon.root.clock.now() + RESERVE.ttlMs;
@@ -116,13 +116,10 @@ test("reserve and renewal replay preserve their original expiry, and exact expir
   await call(daemon, { ...owner, action: "reset" });
   expect(binding(await call(daemon, { ...RESERVE, episodeId: OTHER })).fence).toBe(2);
   expect(await refused(daemon, { ...owner, action: "reset" })).toBe(DENIED);
-});
 
-test("the deadline wakes a reader without another request or seat change", async () => {
-  const daemon = await cleanups.startDaemon();
-  await start(daemon);
+  // No other request or seat change can wake this reader at the successor’s deadline.
   const send = await wire(daemon);
-  const pending = send({ ...EVENTS, afterSeq: 1, timeoutMs: RESERVE.ttlMs * 2 });
+  const pending = send({ ...EVENTS, episodeId: OTHER, afterSeq: 1, timeoutMs: RESERVE.ttlMs * 2 });
   unwrap(await daemon.host.alive(SEAT));
   daemon.root.clock.advance(RESERVE.ttlMs);
   expect(await pending).toMatchObject({

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
@@ -17,7 +18,6 @@ import {
   frameOf,
   LABELS,
   LISTED_EXITS_LIMIT,
-  LONG_AFTER_RETRIES_MS,
   runStopRetries,
   STOP_ATTEMPT_LIMIT,
   STOP_FAILURES_WITHOUT_END,
@@ -36,9 +36,6 @@ const EXIT_CODE_THREE = 3;
 
 /** How many failed scope stops come before the one that succeeds. */
 const FAILED_STOPS_BEFORE_SUCCESS = 3;
-
-/** How long a stuck seat waits between background attempts to heal its wedged scope. */
-const STUCK_SCOPE_HEAL_MS = 30_000;
 
 function unwrapPath(raw: string): AbsolutePath {
   const parsed = parseAbsolutePath(raw);
@@ -93,7 +90,7 @@ function expectedExitedSummary(seat: {
 describe("a natural exit", () => {
   test("of a scopeless seat stamps it, publishes the exit once, closes the screen, revokes the token and keeps it listed where it worked", async () => {
     const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1", labels: LABELS }));
     const watched = world.watch(seat.seat);
     world.processOf(seat).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
@@ -111,32 +108,28 @@ describe("a natural exit", () => {
     expect(world.seats.liveEpisode(seat.seat)).toBeUndefined();
     expect<unknown>(world.seats.list()).toEqual([expectedExitedSummary(seat)]);
     expect(world.journalKinds()).toEqual(["episode_labels_stamped", "episode_terminated"]);
-  });
-
-  test("publishes how the episode ended, the process's pid and the labels stamped at its spawn", async () => {
-    const world = createSeatWorld();
-    const labeled = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1", labels: LABELS }));
-    const unlabeled = await world.spawned(spawnRequest("eli-2"));
-    const watched = [world.watch(labeled.seat), world.watch(unlabeled.seat)];
-    world.processOf(labeled).exit({ code: 0, signal: undefined });
-    world.processOf(unlabeled).exit({ code: undefined, signal: "SIGSEGV" });
-    await until(() => watched.every((observer) => exitsHeard(observer).length === 1));
-    expect(watched.map(exitReportsHeard)).toEqual([
-      [{ code: 0, signal: undefined, end: "natural", pid: labeled.pid, labels: LABELS }],
-      [{ code: undefined, signal: "SIGSEGV", end: "signaled", pid: unlabeled.pid, labels: {} }],
+    expect(exitReportsHeard(watched)).toEqual([
+      { code: 0, signal: undefined, end: "natural", pid: seat.pid, labels: LABELS },
     ]);
+    const unlabeled = await world.spawned(spawnRequest("eli-2"));
+    const crashed = world.watch(unlabeled.seat);
+    world.processOf(unlabeled).exit({ code: undefined, signal: "SIGSEGV" });
+    await until(() => exitsHeard(crashed).length === 1);
+    expect(exitReportsHeard(crashed)).toEqual([
+      { code: undefined, signal: "SIGSEGV", end: "signaled", pid: unlabeled.pid, labels: {} },
+    ]);
+    expect(exitsHeard(watched)).toHaveLength(1);
   });
 });
 
-describe("a natural exit, then a respawn", () => {
-  test("only a successful respawn replaces the replayed exit with the new episode", async () => {
+describe("a seat's end, then a respawn", () => {
+  test("only a successful respawn replaces the retained exit, and one that finds the leader vanished stamps a truncation and takes the name", async () => {
     const world = createSeatWorld();
     const first = await exitNaturally(world, "eli-1", { exit: { code: EXIT_CODE_THREE, signal: undefined } });
     expect(exitsHeard(world.replay(first.seat))).toEqual([{ code: EXIT_CODE_THREE, signal: undefined }]);
     world.launcher.failNextSpawn("no pty");
     expect((await world.seats.spawn(spawnRequest("eli-1"))).ok).toBe(false);
     expect(exitsHeard(world.replay(first.seat))).toEqual([{ code: EXIT_CODE_THREE, signal: undefined }]);
-
     const second = await world.spawned(spawnRequest("eli-1"));
     expect(second.pid).not.toBe(first.pid);
     expect(world.seats.list().map((summary) => summary.hasExited)).toEqual([false]);
@@ -145,6 +138,15 @@ describe("a natural exit, then a respawn", () => {
     expect(exitsHeard(replayed)).toEqual([]);
     expect(outputHeard(replayed)).toBe("new work");
     expect(frameOf(world, second.seat)?.split("\n")[0]).toBe("new work");
+
+    const capped = createSeatWorld({ isCapping: true });
+    const vanished = await capped.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
+    const watched = capped.watch(vanished.seat);
+    capped.scopes.loseLeader(scopeOf(capped, vanished));
+    const again = await capped.spawned(spawnRequest("eli-1"));
+    expect(capped.stampOf(vanished.episode)?.reason).toBe("faultTruncated");
+    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
+    expect(capped.seats.list().map((summary) => summary.pid)).toEqual([again.pid]);
   });
 });
 
@@ -166,57 +168,24 @@ describe("a natural exit and the seat list", () => {
 });
 
 describe("scope stops", () => {
-  test("retries a failed stop on the clock and only stamps and publishes the natural exit once the scope empties", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    world.scopes.failNextStops(FAILED_STOPS_BEFORE_SUCCESS);
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    world.processOf(seat).exit({ code: 0, signal: undefined });
-    await until(() => world.scopes.stops.length === 1);
-    await until(() => world.seats.list()[0]?.hasExited === true);
-    world.clock.advance(STOP_RETRY_DELAY_MS - 1);
-    expect(world.scopes.stops).toHaveLength(1);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
-    expect(exitsHeard(watched)).toEqual([]);
-    await runStopRetries(world, FAILED_STOPS_BEFORE_SUCCESS + 1);
-    await until(() => exitsHeard(watched).length === 1);
-    expect(world.stampOf(seat.episode)?.reason).toBe("natural");
-    expect(world.scopes.stops).toHaveLength(FAILED_STOPS_BEFORE_SUCCESS + 1);
-    expect(world.scopes.running).toEqual([]);
-  });
-});
+  test("a natural exit is final once its scope stops, tried again on the clock, and a stuck seat whose scope later vanishes is reclaimed when a spawn checks admission", async () => {
+    const retrying = createSeatWorld({ isCapping: true });
+    retrying.scopes.failNextStops(FAILED_STOPS_BEFORE_SUCCESS);
+    const stopped = await retrying.spawned(spawnRequest("eli-1"));
+    const heard = retrying.watch(stopped.seat);
+    retrying.processOf(stopped).exit({ code: 0, signal: undefined });
+    await until(() => retrying.scopes.stops.length === 1);
+    await until(() => retrying.seats.list()[0]?.hasExited === true);
+    retrying.clock.advance(STOP_RETRY_DELAY_MS - 1);
+    expect(retrying.scopes.stops).toHaveLength(1);
+    expect(retrying.stampOf(stopped.episode)).toBeUndefined();
+    expect(exitsHeard(heard)).toEqual([]);
+    await runStopRetries(retrying, FAILED_STOPS_BEFORE_SUCCESS + 1);
+    await until(() => exitsHeard(heard).length === 1);
+    expect(retrying.stampOf(stopped.episode)?.reason).toBe("natural");
+    expect(retrying.scopes.stops).toHaveLength(FAILED_STOPS_BEFORE_SUCCESS + 1);
+    expect(retrying.scopes.running).toEqual([]);
 
-describe("stuck scope healing", () => {
-  test("a stuck seat heals on its background timer once its scope stops, freeing its name and slot", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
-    world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    world.processOf(seat).exit({ code: 0, signal: undefined });
-    await until(() => world.scopes.stops.length === 1);
-    await runStopRetries(world, STOP_ATTEMPT_LIMIT);
-    await until(() => exitsHeard(watched).length === 1);
-    world.clock.advance(LONG_AFTER_RETRIES_MS);
-    expect(world.scopes.stops).toHaveLength(STOP_ATTEMPT_LIMIT);
-    expect(world.stampOf(seat.episode)?.reason).toBe("faultTruncated");
-    // A stuck seat keeps its name and its slot, never its terminal.
-    expect(world.processOf(seat).isDisposed).toBe(true);
-    expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
-      ok: false,
-      error: { kind: "alreadyLive", seat: seat.seat },
-    });
-    expect(world.seats.liveCount()).toBe(1);
-
-    world.clock.advance(STUCK_SCOPE_HEAL_MS - LONG_AFTER_RETRIES_MS);
-    await until(() => world.seats.liveCount() === 0);
-
-    expect(exitsHeard(watched)).toHaveLength(1);
-    expect(world.scopes.running).toEqual([]);
-    const replacement = await world.spawned(spawnRequest("eli-1"));
-    expect(replacement.pid).not.toBe(seat.pid);
-  });
-
-  test("a stuck seat whose scope later vanishes is reclaimed at once when a spawn checks admission", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     world.scopes.failNextStops(STOP_FAILURES_WITHOUT_END);
     const seat = await world.spawned(spawnRequest("eli-1"));

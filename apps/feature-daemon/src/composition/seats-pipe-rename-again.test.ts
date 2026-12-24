@@ -70,51 +70,7 @@ function spawnArgsOf(seat: Planned, adopt: PipeAdoption | undefined): PipeSpawnA
 }
 
 describe("a renamed pipe seat its caller registers again while this daemon holds it", () => {
-  test("stays the one seat it was, under its new name, and its caller is answered with the plan it runs", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    expect(world.seats.pipes.holds(adoptionOf(seat, CALLER_PID))).toBe(true);
-    expect(await world.seats.pipes.again(adoptionOf(seat, CALLER_PID))).toEqual({
-      ok: true,
-      value: seat.plan,
-    });
-    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
-    expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
-  });
-
-  test("takes a pid it names anew, found in the seat's scope, as its program's now", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    world.pids.run(LATER_PID);
-    expect(await world.seats.pipes.again(adoptionOf(seat, LATER_PID))).toEqual({
-      ok: true,
-      value: seat.plan,
-    });
-    expect(world.seats.summary(SEAT)?.pid).toBe(LATER_PID);
-  });
-
-  test("is refused a pid it names anew that is not in the seat's scope, and keeps its own", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    world.scopes.loseLeader(seat.scope);
-    const answer = await world.seats.pipes.again(adoptionOf(seat, LATER_PID));
-    expect(answer).toEqual({ ok: false, error: `process ${LATER_PID} does not run in ${seat.scope}` });
-    expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
-  });
-
-  test("is not held for a token or a scope other than its own", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    const otherToken = { ...adoptionOf(seat, CALLER_PID), token: "f".repeat(seat.plan.token.length) };
-    const noScope = { ...adoptionOf(seat, CALLER_PID), scope: undefined };
-    for (const adoption of [otherToken, noScope]) {
-      expect(world.seats.pipes.holds(adoption)).toBe(false);
-      expect((await world.seats.pipes.again(adoption)).ok).toBe(false);
-    }
-    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
-  });
-
-  test("launches no seat, so a stopping daemon admits it, while a new launch and another's adopt still launch", async () => {
+  test("only a held registration bypasses admission and returns its existing plan", async () => {
     const world = createSeatWorld({ isCapping: true });
     const seat = await renamedPipe(world);
     const bypass = createFirstLaunchBypass({ clock: world.clock, logger: world.logger });
@@ -123,29 +79,49 @@ describe("a renamed pipe seat its caller registers again while this daemon holds
     expect(pipeSpawn.launchesSeat(spawnArgsOf(seat, undefined))).toBe(true);
     const foreign = { ...adoptionOf(seat, CALLER_PID), token: "f".repeat(seat.plan.token.length) };
     expect(pipeSpawn.launchesSeat(spawnArgsOf(seat, foreign))).toBe(true);
+    const noScope = { ...adoptionOf(seat, CALLER_PID), scope: undefined };
+    for (const [caseName, adoption] of [
+      ["foreign token", foreign],
+      ["missing scope", noScope],
+    ] as const) {
+      expect(world.seats.pipes.holds(adoption), caseName).toBe(false);
+      expect((await world.seats.pipes.again(adoption)).ok, caseName).toBe(false);
+    }
+    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
+    expect(world.seats.pipes.holds(adoptionOf(seat, CALLER_PID))).toBe(true);
+    expect(await world.seats.pipes.again(adoptionOf(seat, CALLER_PID))).toEqual({
+      ok: true,
+      value: seat.plan,
+    });
+    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
+    expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
+    world.scopes.loseLeader(seat.scope);
+    const answer = await world.seats.pipes.again(adoptionOf(seat, LATER_PID));
+    expect(answer).toEqual({ ok: false, error: `process ${LATER_PID} does not run in ${seat.scope}` });
+    expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
+    world.scopes.takeLeader(seat.scope);
+    world.pids.run(LATER_PID);
+    expect(await world.seats.pipes.again(adoptionOf(seat, LATER_PID))).toEqual({
+      ok: true,
+      value: seat.plan,
+    });
+    expect(world.seats.summary(SEAT)?.pid).toBe(LATER_PID);
+    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
   });
 });
 
 describe("a renamed pipe seat's name through renames and restarts", () => {
-  test("renamed twice, keeps the last name across a restart, and the first is free", async () => {
-    const first = createSeatWorld({ isCapping: true, holding: HOLDING });
-    const seat = await renamedPipe(first);
-    const later = seatNamed("desk-later");
-    renamed(first, RENAMED, later);
-    expect(first.seatNames.list()).toMatchObject([{ seat: SEAT, name: later, isPipe: true }]);
-    const again = await registerAgain(first, seat, RESTART);
-    expect(rows(again.next)).toEqual([[SEAT, later]]);
-    expect(again.next.seats.isNameTaken(RENAMED)).toBe(false);
-  });
-
-  test("renamed back to the name it was launched under, is called by it across a restart", async () => {
-    const first = createSeatWorld({ isCapping: true, holding: HOLDING });
-    const seat = await renamedPipe(first);
-    renamed(first, RENAMED, SEAT);
-    expect(first.seatNames.list()).toEqual([]);
-    const again = await registerAgain(first, seat, RESTART);
-    expect(rows(again.next)).toEqual([[SEAT, SEAT]]);
-    expect(again.next.seats.isNameTaken(RENAMED)).toBe(false);
+  test("renamed again, or back to its launch name, keeps the last name across a restart, and the one between is free", async () => {
+    for (const last of [seatNamed("desk-later"), SEAT]) {
+      const first = createSeatWorld({ isCapping: true, holding: HOLDING });
+      const seat = await renamedPipe(first);
+      renamed(first, RENAMED, last);
+      const stored = first.seatNames.list().map((name) => [name.seat, name.name, name.isPipe] as const);
+      expect(stored, last).toEqual([[SEAT, last, true] as const].filter(([, name]) => name !== SEAT));
+      const again = await registerAgain(first, seat, RESTART);
+      expect(rows(again.next), last).toEqual([[SEAT, last]]);
+      expect(again.next.seats.isNameTaken(RENAMED), last).toBe(false);
+    }
   });
 
   test("after a switch of its program, is called by its new name again once its caller registers the new pid", async () => {

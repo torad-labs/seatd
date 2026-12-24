@@ -38,13 +38,17 @@ async function daemonRunning(scriptFor: (spec: ProcessSpec) => SimScript): Promi
   return await cleanups.startDaemon({ launcher: recordingLauncher(createRecording(), { scriptFor }) });
 }
 
-/** Starts the seat and makes its program exit, answering once the daemon has told its exit. */
 async function startAndExit(daemon: BootedDaemon, seat: string): Promise<void> {
   unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
+  await exitOnWrite(daemon, seat);
+}
+
+/** The next write ends the program. Wait for the daemon to report its exit. */
+async function exitOnWrite(daemon: BootedDaemon, seat: string): Promise<void> {
   unwrap(await daemon.host.subscribe(seat));
   unwrap(await daemon.host.write({ seat, bytes: "go\n" }));
   for await (const event of daemon.host.events()) {
-    if (event.kind === "exit") {
+    if (event.kind === "exit" && event.seat === seat) {
       return;
     }
   }
@@ -86,7 +90,7 @@ async function seatdJson(
 }
 
 describe("what a seat's program printed, after it exits", () => {
-  test("a program that prints two lines and exits 2 at once is read by capture and by the seatd capture command", async () => {
+  test("capture preserves a fast failure’s output until undeclare; status still describes the exit afterward", async () => {
     const daemon = await daemonRunning(
       refusingProgram("usage: probe <name>\r\nno such name\r\n", EXIT_REFUSED),
     );
@@ -102,58 +106,77 @@ describe("what a seat's program printed, after it exits", () => {
       command: "capture",
       result: { text: expect.stringContaining("usage: probe <name>\nno such name\n"), isTruncated: false },
     });
-  });
 
-  test("capture of an exited seat takes the newest rows a caller asks for, as it does while the seat runs", async () => {
-    const rows = Array.from({ length: TALL_ROWS }, (_, index) => `row-${index}`).join("\r\n");
-    const daemon = await daemonRunning(refusingProgram(`${rows}\r\n`, EXIT_REFUSED));
-    await startAndExit(daemon, "tall");
-    const everything = unwrap(
-      await daemon.host.call("capture", { args: { seat: "tall" }, read: readCaptureResult }),
-    );
-    expect(everything.text).toContain("row-0\n");
-    expect(everything.text).toContain("row-99\n");
-    const newest = unwrap(
-      await daemon.host.call("capture", {
-        args: { seat: "tall", lines: NEWEST_ROWS },
-        read: readCaptureResult,
-      }),
-    );
-    // Each row ends in a newline, so the split leaves one empty piece after the last.
-    expect(newest.text.split("\n").length).toBe(NEWEST_ROWS + 1);
-    expect(newest.text).toContain("row-99\n");
-    expect(newest.text).not.toContain("row-0\n");
-    expect(newest.isTruncated).toBe(true);
-  });
-
-  test("a program that prints nothing leaves an empty capture, not an error", async () => {
-    const daemon = await daemonRunning(refusingProgram(undefined, EXIT_REFUSED));
-    await startAndExit(daemon, "silent");
-    const text = await captured(daemon, "silent");
-    expect(text.trim()).toBe("");
+    unwrap(await daemon.host.undeclare("probe"));
+    const asked = await daemon.host.status("probe");
+    expect(asked.ok).toBe(false);
+    expect(asked.ok === false && asked.error).toMatchObject({
+      kind: "refused",
+      error: "UNKNOWN_SEAT",
+      reason: expect.stringContaining("exit 2"),
+      ended: { exitCode: EXIT_REFUSED, end: "spawnFailed", endedAt: expect.any(Number) },
+    });
+    const forgotten = await seatdJson(daemon, ["status", "probe"]);
+    expect(forgotten.printed).toMatchObject({
+      ok: false,
+      error: "UNKNOWN_SEAT",
+      exitCode: EXIT_REFUSED,
+      end: "spawnFailed",
+    });
   });
 });
 
-describe("what a seat keeps, and for how long", () => {
-  test("a seat that is still running answers capture as it did, and a killed seat is gone", async () => {
-    const daemon = await daemonRunning(refusingProgram("ready\r\n", 0));
-    unwrap(await daemon.host.start({ seat: "steady", provider: "claude", workDir: daemon.home.rootDir }));
-    expect(await captured(daemon, "steady")).toContain("ready\n");
-    unwrap(await daemon.host.kill("steady"));
-    const refused = refusalOf(
-      await daemon.host.call("capture", { args: { seat: "steady" }, read: readCaptureResult }),
-    );
-    expect(refused.error).toBe("UNKNOWN_SEAT");
+test("live and exited captures retain scrollback, and both CLI and wire can select its newest rows", async () => {
+  const rows = Array.from({ length: TALL_ROWS }, (_, index) => `row-${index}`);
+  const daemon = await daemonRunning(() => ({
+    turns: [
+      { output: ENCODER.encode(rows.join("\r\n")), exitCode: undefined },
+      { output: ENCODER.encode("\r\n"), exitCode: EXIT_REFUSED },
+    ],
+  }));
+  const seat = "tall";
+  unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
+  unwrap(await daemon.host.write({ seat, bytes: "produce" }));
+  const live = await captured(daemon, seat);
+  expect(live).toContain(`${rows.join("\n")}\n`);
+  const frame = unwrap(await daemon.host.readScreen(seat));
+  expect(frame).toMatchObject({ frame: expect.not.stringContaining("row-0\n") });
+
+  const lines = 8;
+  const cli = await seatdJson(daemon, ["capture", seat, "--lines", String(lines)]);
+  expect(cli.code).toBe(0);
+  expect(cli.printed).toMatchObject({
+    ok: true,
+    command: "capture",
+    result: { text: `${rows.slice(-lines).join("\n")}\n`, isTruncated: true },
   });
 
-  test("a caller that undeclares the seat, or starts it again, no longer reads the old output", async () => {
-    const outputs = ["first run\r\n", "second run\r\n"];
-    let started = 0;
-    const daemon = await daemonRunning(() => {
-      const printed = outputs[started];
-      started += 1;
-      return { start: ENCODER.encode(printed ?? ""), turns: [{ output: NOTHING, exitCode: 0 }] };
+  await exitOnWrite(daemon, seat);
+  const everything = await captured(daemon, seat);
+  expect(everything).toContain(`${rows.join("\n")}\n`);
+  const newest = unwrap(
+    await daemon.host.call("capture", {
+      args: { seat, lines: NEWEST_ROWS },
+      read: readCaptureResult,
+    }),
+  );
+  // The final CRLF moved the cursor onto a blank row, which counts toward the line limit.
+  expect(newest.text).toBe(`${rows.slice(1 - NEWEST_ROWS).join("\n")}\n\n`);
+  expect(newest.isTruncated).toBe(true);
+});
+
+describe("what a seat keeps, and for how long", () => {
+  test("a silent failure leaves an empty capture; new runs replace it and undeclare drops it", async () => {
+    const outputs = [undefined, "first run\r\n", "second run\r\n"];
+    const daemon = await daemonRunning((spec: ProcessSpec) => {
+      const output = outputs.shift();
+      if (output === undefined) {
+        return refusingProgram(undefined, EXIT_REFUSED)(spec);
+      }
+      return refusingProgram(output, 0)(spec);
     });
+    await startAndExit(daemon, "again");
+    expect((await captured(daemon, "again")).trim()).toBe("");
     await startAndExit(daemon, "again");
     expect(await captured(daemon, "again")).toContain("first run\n");
     await startAndExit(daemon, "again");
@@ -169,27 +192,6 @@ describe("what a seat keeps, and for how long", () => {
 });
 
 describe("a seat the daemon has forgotten", () => {
-  test("a caller reads how a forgotten seat ended from fields beside the UNKNOWN_SEAT sentence", async () => {
-    const daemon = await daemonRunning(refusingProgram("usage: probe NAME\r\n", EXIT_REFUSED));
-    await startAndExit(daemon, "forgotten");
-    unwrap(await daemon.host.undeclare("forgotten"));
-    const asked = await daemon.host.status("forgotten");
-    expect(asked.ok).toBe(false);
-    expect(asked.ok === false && asked.error).toMatchObject({
-      kind: "refused",
-      error: "UNKNOWN_SEAT",
-      reason: expect.stringContaining("exit 2"),
-      ended: { exitCode: EXIT_REFUSED, end: "spawnFailed", endedAt: expect.any(Number) },
-    });
-    const cli = await seatdJson(daemon, ["status", "forgotten"]);
-    expect(cli.printed).toMatchObject({
-      ok: false,
-      error: "UNKNOWN_SEAT",
-      exitCode: EXIT_REFUSED,
-      end: "spawnFailed",
-    });
-  });
-
   test("the daemon keeps the output of the newest exits only, so held memory stays bounded", async () => {
     const daemon = await daemonRunning(refusingProgram("kept\r\n", 0));
     const seats = Array.from({ length: KEPT_EXITS + 1 }, (_, index) => `exit-${index}`);

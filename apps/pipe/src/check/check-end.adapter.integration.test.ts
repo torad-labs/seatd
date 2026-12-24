@@ -105,33 +105,22 @@ test("an end forced by a second stop signal that ended every process of the run 
     return Promise.resolve();
   }));
 
-test("an end forced while a process of the run cannot be ended leaves its folder, with a note naming it", () =>
-  withRunFolder((runFolder) => {
-    const ended = enderFor(runFolder, neverClosed, {
-      conversation: CONVERSATION,
-      forced: { left: [OUTLIVER], isConfirmed: true, hasReading: true },
-    }).force();
-
-    expect(fileIdentitySync(runFolder)).toBeDefined();
-    expect(noteOf(runFolder)).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
-    expect(ended.left).toEqual([OUTLIVER]);
-    expect(ended.conversation?.reason).toStartWith("1 process(es) of the run outlived it");
-    return Promise.resolve();
-  }));
-
-test("an end forced while the process table cannot be read leaves its folder, noting what it could not confirm", () =>
-  withRunFolder((runFolder) => {
-    const ended = enderFor(runFolder, neverClosed, {
-      conversation: CONVERSATION,
-      forced: { left: [OUTLIVER], isConfirmed: false, hasReading: true },
-    }).force();
-
-    expect(fileIdentitySync(runFolder)).toBeDefined();
-    expect(noteOf(runFolder)).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
-    expect(ended.left).toEqual([OUTLIVER]);
-    expect(ended.conversation?.reason).toStartWith("1 process(es) of the run outlived it");
-    return Promise.resolve();
-  }));
+test("forced cleanup keeps an outliver's folder and identity whether or not its last sighting is confirmed", async () => {
+  for (const isConfirmed of [true, false]) {
+    await withRunFolder((runFolder) => {
+      const ended = enderFor(runFolder, neverClosed, {
+        conversation: CONVERSATION,
+        forced: { left: [OUTLIVER], isConfirmed, hasReading: true },
+      }).force();
+      const evidence = `confirmed: ${isConfirmed}`;
+      expect(fileIdentitySync(runFolder), evidence).toBeDefined();
+      expect(noteOf(runFolder), evidence).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
+      expect(ended.left, evidence).toEqual([OUTLIVER]);
+      expect(ended.conversation?.reason, evidence).toStartWith("1 process(es) of the run outlived it");
+      return Promise.resolve();
+    });
+  }
+});
 
 test("an end forced before the agent named its conversation records that one may remain, not removed", () =>
   withRunFolder((runFolder) => {

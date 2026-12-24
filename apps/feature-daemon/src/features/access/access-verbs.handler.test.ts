@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createFixture, gym, host, seat } from "./_access-world.ts";
 import { type AccessVerbPorts, accessVerbs, mintFailureOf } from "./access-verbs.handler.ts";
@@ -15,60 +15,40 @@ function accessPorts(): AccessVerbPorts {
   };
 }
 
-describe("mint refusals", () => {
-  test("a mint by an attach principal is a principal denial", () => {
-    expect(mintFailureOf({ kind: "attachRequester", reason: "no" }).code).toBe("PRINCIPAL_DENIED");
+test("minting preserves each refusal's reason and distinguishes principal, seat and backend failures", () => {
+  expect(mintFailureOf({ kind: "attachRequester", reason: "no" })).toEqual({
+    code: "PRINCIPAL_DENIED",
+    reason: "no",
   });
-  test("a mint for a dead seat is an unknown seat", () => {
-    expect(mintFailureOf({ kind: "seatNotLive", reason: "gone" })).toEqual({
-      code: "UNKNOWN_SEAT",
-      reason: "gone",
-    });
+  expect(mintFailureOf({ kind: "seatNotLive", reason: "gone" })).toEqual({
+    code: "UNKNOWN_SEAT",
+    reason: "gone",
   });
-  test("a mint over the limit is a backend denial", () => {
-    expect(mintFailureOf({ kind: "limitReached", limit: "outstandingPerSeat", reason: "capped" }).code).toBe(
-      "BACKEND_DENIED",
-    );
+  expect(mintFailureOf({ kind: "limitReached", limit: "outstandingPerSeat", reason: "capped" })).toEqual({
+    code: "BACKEND_DENIED",
+    reason: "capped",
+  });
+  expect(mintFailureOf({ kind: "quiesced", reason: "closed" })).toEqual({
+    code: "BACKEND_DENIED",
+    reason: "closed",
   });
 });
 
-describe("whoami (19-contracts.md section 4.1)", () => {
+test("whoami adds the principal kind only on request, without changing its name", async () => {
   const { whoami } = accessVerbs(accessPorts());
-
-  test("answers the seat field alone when the call does not ask for the kind, as protocol 1 did", async () => {
-    expect(
-      await whoami.run({
-        connectionLost: KEPT_CONNECTION,
-        principal: { kind: "seat", seat },
-        args: { isKindAsked: false },
-      }),
-    ).toEqual({
+  for (const [principal, name, kind] of [
+    [{ kind: "seat", seat }, "builder-a", "seat"],
+    [host, "host", "host"],
+    [gym, "gym", "role"],
+  ] as const) {
+    const caller = { connectionLost: KEPT_CONNECTION, principal };
+    expect(await whoami.run({ ...caller, args: { isKindAsked: false } }), name).toEqual({
       kind: "reply",
-      result: { seat: "builder-a" },
+      result: { seat: name },
     });
-    expect(
-      await whoami.run({ connectionLost: KEPT_CONNECTION, principal: host, args: { isKindAsked: false } }),
-    ).toEqual({
+    expect(await whoami.run({ ...caller, args: { isKindAsked: true } }), name).toEqual({
       kind: "reply",
-      result: { seat: "host" },
+      result: { seat: name, kind },
     });
-  });
-
-  test("names the caller's kind after its seat field when asked", async () => {
-    const asked = { isKindAsked: true };
-    expect(
-      await whoami.run({ connectionLost: KEPT_CONNECTION, principal: { kind: "seat", seat }, args: asked }),
-    ).toEqual({
-      kind: "reply",
-      result: { seat: "builder-a", kind: "seat" },
-    });
-    expect(await whoami.run({ connectionLost: KEPT_CONNECTION, principal: host, args: asked })).toEqual({
-      kind: "reply",
-      result: { seat: "host", kind: "host" },
-    });
-    expect(await whoami.run({ connectionLost: KEPT_CONNECTION, principal: gym, args: asked })).toEqual({
-      kind: "reply",
-      result: { seat: "gym", kind: "role" },
-    });
-  });
+  }
 });

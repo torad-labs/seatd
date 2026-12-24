@@ -120,7 +120,7 @@ test(
 );
 
 test(
-  "a public Control accepts complete paste and mouse units after an actual bare Escape timeout",
+  "Control times out a bare Escape but not a partial paste terminator, and routes the next mouse report",
   async () => {
     const { daemon, recording } = await recordedPair(cleanups, false);
     const workspace = await workspaceFor(daemon);
@@ -138,27 +138,7 @@ test(
     expect(recording.typedInto("left").join("")).toBe(`${left}\u001b${payload}fresh`);
     expect(recording.typedInto("right").join("")).toBe("seed");
     expect(tty.isRaw).toBe(true);
-    tty.type("\u001b");
-    await until(() => recording.typedInto("left").join("").endsWith("\u001b"), "second bare Escape timer");
-    tty.type(`${CSI}<0;45;3M`);
-    await until(
-      () => recording.typedInto("right").join("").includes(`${CSI}<0;`),
-      "independent mouse coordinates and target",
-    );
-    expect(recording.typedInto("right").join("")).toBe(`seed${CSI}<0;4;1M`);
-    tty.type(`${PREFIX}d`);
-    await ended;
-  },
-  TIMEOUT_MS,
-);
 
-test(
-  "a known public paste with bracketed mode disabled holds its end marker's first Escape through timeout",
-  async () => {
-    const { daemon, recording } = await recordedPair(cleanups, false);
-    const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups, shouldUseCli: true });
-    await until(() => screen.frame().includes("ready"), "Control receipt");
     const before = recording.typedInto("left").join("");
     tty.type(`${CSI}200~payload\u001b`);
     await until(() => recording.typedInto("left").join("") === `${before}payload`, "paste payload");
@@ -168,6 +148,15 @@ test(
     tty.type("[201~fresh");
     await until(() => recording.typedInto("left").join("").endsWith("fresh"), "independent post-paste input");
     expect(recording.typedInto("left").join("")).toBe(`${before}payloadfresh`);
+
+    tty.type("\u001b");
+    await until(() => recording.typedInto("left").join("").endsWith("\u001b"), "second bare Escape timer");
+    tty.type(`${CSI}<0;45;3M`);
+    await until(
+      () => recording.typedInto("right").join("").includes(`${CSI}<0;`),
+      "independent mouse coordinates and target",
+    );
+    expect(recording.typedInto("right").join("")).toBe(`seed${CSI}<0;4;1M`);
     tty.type(`${PREFIX}d`);
     await ended;
   },

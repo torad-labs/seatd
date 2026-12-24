@@ -11,7 +11,7 @@ import {
   seatNamed,
   TEST_ROOT,
 } from "./_seat-scopes-fixtures.ts";
-import { installScript, SCAN_TIMEOUT_MS, scratchFolders } from "./_seat-scopes-host.ts";
+import { canStartRealScopes, installScript, SCAN_TIMEOUT_MS, scratchFolders } from "./_seat-scopes-host.ts";
 
 /** A seat's slug is cut at this many characters. */
 const SLUG_LIMIT = 32;
@@ -39,19 +39,21 @@ const scratch = scratchFolders();
 
 // `prepare` needs no systemd, only programs to find, so it runs on every host. Each folder is built once:
 // toolsFolder holds systemd-run, a systemctl that answers and choom, withoutChoom the first two, withoutSystemdRun
-// the systemctl alone.
+// the systemctl alone, and withoutUserManager systemd-run and a systemctl that fails.
 let toolsFolder = "";
 let withoutChoom = "";
 let withoutSystemdRun = "";
+let withoutUserManager = "";
 beforeAll(async () => {
   const folders = [
     scratch.folderWith(["systemd-run", "true"], ["systemctl", "true"], ["choom", "true"]),
     scratch.folderWith(["systemd-run", "true"], ["systemctl", "true"]),
     scratch.folderWith(["systemctl", "true"]),
+    scratch.folderWith(["systemd-run", "true"], ["systemctl", "false"]),
   ] as const;
   // Every build ends before the hook does, so afterAll removes every folder made, then the first failure throws.
   await Promise.allSettled(folders);
-  [toolsFolder, withoutChoom, withoutSystemdRun] = await Promise.all(folders);
+  [toolsFolder, withoutChoom, withoutSystemdRun, withoutUserManager] = await Promise.all(folders);
 });
 afterAll(scratch.removeAll);
 
@@ -60,28 +62,20 @@ function hostScopes(): ReturnType<typeof newScopes> {
 }
 
 describe("systemd seat scopes: prepare names the scope", () => {
-  test("relaunches share a sanitized seat slug but never the random suffix", () => {
+  test("relaunches share a sanitized slug of at most 32 characters, if any, but never the random suffix", () => {
     const { scopes } = hostScopes();
-    const seat = seatNamed("Eli_7 Prime!");
-    const first = prepared(scopes, seat).scope;
-    const next = prepared(scopes, seat).scope;
-    expect(first).toMatch(NAMED_FOR_SEAT);
-    expect(next).toMatch(NAMED_FOR_SEAT);
-    expect(next).not.toBe(first);
-  });
-
-  test("a long name is cut at 32 characters without a trailing dash", () => {
-    const { scopes } = hostScopes();
-
-    const launch = prepared(scopes, seatNamed(NAME_PAST_THE_CUT));
-
-    expect(launch.scope).toMatch(new RegExp(`^seatd-spawn-${"a".repeat(SLUG_LIMIT - 1)}-${NAME_END}`, "u"));
-  });
-
-  test("a name with nothing alphanumeric in it leaves the slug out", () => {
-    const { scopes } = hostScopes();
-
-    expect(prepared(scopes, seatNamed("!!! ???")).scope).toMatch(NAMED_WITHOUT_SLUG);
+    for (const [name, pattern] of [
+      ["Eli_7 Prime!", NAMED_FOR_SEAT],
+      [NAME_PAST_THE_CUT, new RegExp(`^seatd-spawn-${"a".repeat(SLUG_LIMIT - 1)}-${NAME_END}`, "u")],
+      ["!!! ???", NAMED_WITHOUT_SLUG],
+    ] as const) {
+      const seat = seatNamed(name);
+      const first = prepared(scopes, seat).scope;
+      const next = prepared(scopes, seat).scope;
+      expect(first, name).toMatch(pattern);
+      expect(next, name).toMatch(pattern);
+      expect(next, name).not.toBe(first);
+    }
   });
 });
 
@@ -107,8 +101,8 @@ test("isolated launches strip the bus with the configured env or its absolute fa
 });
 
 describe("systemd seat scopes: prepare wraps the command", () => {
-  test("uses the configured task, CPU, OOM and stop limits", () => {
-    const { scopes } = hostScopes();
+  test("a launch's custom limits cannot leak into the next scope's default wrapper", () => {
+    const { scopes, lines } = hostScopes();
     const launch = scopes.prepare(seatNamed("custom-limits"), {
       ...LIMITS,
       tasksMax: 8192,
@@ -121,37 +115,29 @@ describe("systemd seat scopes: prepare wraps the command", () => {
     expect(properties).toContainEqual(["CPUQuota", "1600%"]);
     expect(properties).toContainEqual(["TimeoutStopSec", "30"]);
     expect(launch?.argvPrefix.slice(-CHOOM_OPTION_COUNT)).toEqual(["-n", "100", "--"]);
-  });
-
-  test("wraps the command in a scope with the legacy's properties, then choom", () => {
-    const { scopes } = hostScopes();
-
     const { scope, argvPrefix } = prepared(scopes, seatNamed("eli"));
 
     expect(argvPrefix[0]).toMatch(SYSTEMD_RUN_PATH);
     expect(argvPrefix.slice(1, -CHOOM_ARGUMENT_COUNT)).toEqual(scopeArguments(scope));
     expect(argvPrefix.at(-CHOOM_ARGUMENT_COUNT)).toMatch(CHOOM_PATH);
     expect(argvPrefix.slice(-CHOOM_OPTION_COUNT)).toEqual(["-n", "300", "--"]);
+    expect(lines).toEqual([]);
   });
 
-  test("without systemd-run, a seat is refused unless uncapped seats are allowed", () => {
-    const { scopes } = newScopes({ binaryDirectories: ["/nonexistent"] });
-
-    expect(() => scopes.prepare(seatNamed("eli"), LIMITS)).toThrow(
+  test("without systemd-run a seat is refused unless uncapped seats are allowed; then only the launch itself warns", () => {
+    const refusing = newScopes({ binaryDirectories: ["/nonexistent"] });
+    expect(() => refusing.scopes.prepare(seatNamed("eli"), LIMITS)).toThrow(
       "(set SEATD_ALLOW_UNCAPPED=1 to override on Linux)",
     );
-  });
 
-  test("without systemd-run, neither choom nor a bus is needed; the uncapped launch itself warns", () => {
+    // Neither choom nor a bus is needed, so nothing is said of them at the start.
     const { scopes, lines } = newScopes({
       binaryDirectories: [withoutSystemdRun],
       isUncappedAllowed: true,
       userBus: NO_USER_BUS,
     });
     expect(lines).toEqual([]);
-
     expect(scopes.prepare(seatNamed("eli"), LIMITS)).toBeUndefined();
-
     expect(lines).toMatchObject([{ level: "warn", message: expect.stringContaining("SECURITY WARNING") }]);
   });
 });
@@ -184,6 +170,14 @@ describe("systemd seat scopes: prepare and the user's systemd", () => {
   });
 });
 
+describe("systemd seat scopes: the condition the real-scope tests wait on", () => {
+  test("real scopes need systemd-run and a responding user manager, but not choom", () => {
+    expect(canStartRealScopes({ binaryDirectories: ["/nonexistent"] })).toBe(false);
+    expect(canStartRealScopes({ binaryDirectories: [withoutUserManager] })).toBe(false);
+    expect(canStartRealScopes({ binaryDirectories: [withoutChoom] })).toBe(true);
+  });
+});
+
 interface RecordingSystemctl {
   readonly folder: string;
   seen(): Promise<string>;
@@ -197,8 +191,12 @@ async function recordingSystemctl(): Promise<RecordingSystemctl> {
 }
 
 describe("systemd seat scopes: systemd's commands", () => {
-  test("run with the environment the daemon gives them, so a stop and a scan reach the user's systemd", async () => {
+  test("an explicit control environment replaces rather than extends the daemon's environment", async () => {
     const { folder, seen } = await recordingSystemctl();
+    const inherited = newScopes({ binaryDirectories: [folder] }).scopes;
+    expect(await inherited.stop(scopeNamed("seatd-spawn-eli-00000000.scope"))).toBe("stopped");
+    expect((await seen()).split("\n")).toContain(`HOME=${Bun.env.HOME}`);
+
     const controlEnv = Object.fromEntries([["XDG_RUNTIME_DIR", "/run/user/4242"]]);
     const { scopes } = newScopes({ binaryDirectories: [folder], controlEnv });
 
@@ -210,15 +208,6 @@ describe("systemd seat scopes: systemd's commands", () => {
     expect(stopped).toContain("XDG_RUNTIME_DIR=/run/user/4242");
     expect(scanned).toContain("XDG_RUNTIME_DIR=/run/user/4242");
     expect(scanned.some((line) => line.startsWith("HOME="))).toBe(false);
-  });
-
-  test("inherit the daemon's environment when it gives none", async () => {
-    const { folder, seen } = await recordingSystemctl();
-    const { scopes } = newScopes({ binaryDirectories: [folder] });
-
-    await scopes.stop(scopeNamed("seatd-spawn-eli-00000000.scope"));
-
-    expect((await seen()).split("\n")).toContain(`HOME=${Bun.env.HOME}`);
   });
 });
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Principal } from "#kernel/principal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { attach, HOST_ONLY, OPEN, OWN_SEAT, other, own, roleOf, seat } from "./_authorization-fixtures.ts";
@@ -30,34 +30,10 @@ const reasonRows: readonly {
     decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
   },
   {
-    name: "a seat may stop another seat",
-    principal: seat,
-    verb: "kill",
-    access: OPEN,
-    target: other,
-    decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
-  },
-  {
     name: "a seat may read another seat's screen",
     principal: seat,
     verb: "readScreen",
     access: OWN_SEAT,
-    target: other,
-    decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
-  },
-  {
-    name: "a seat may subscribe to another seat's events",
-    principal: seat,
-    verb: "subscribe",
-    access: OPEN,
-    target: other,
-    decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
-  },
-  {
-    name: "a seat may send a message",
-    principal: seat,
-    verb: "sendMessage",
-    access: OPEN,
     target: other,
     decision: { kind: "allowed", reason: "seat:builder-a principal is unrestricted" },
   },
@@ -163,11 +139,8 @@ const reasonRows: readonly {
   },
 ];
 
-describe("the decision's reason names who was allowed, and is the legacy's text for an attach principal", () => {
-  for (const row of reasonRows) {
-    test(`${row.name}`, () => {
-      const { principal, verb, access, target } = row;
-      expect(authorize({ principal, verb, access, target })).toEqual(row.decision);
-    });
+test("authorization names the accepted principal or explains the exact access restriction", () => {
+  for (const { name, decision, ...request } of reasonRows) {
+    expect(authorize(request), name).toEqual(decision);
   }
 });

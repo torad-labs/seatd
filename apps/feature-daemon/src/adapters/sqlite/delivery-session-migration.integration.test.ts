@@ -74,19 +74,14 @@ function upgrade(database: Database): void {
   }
 }
 
-test("a row queued at the upgrade takes the session its seat ran when it was sent, and a settled row takes none", () => {
+test("queued messages take the pinned session before the send-time match; settled messages take none", () => {
   using database = previousSchema();
   upgrade(database);
   const repository = createDeliveryRepositorySqlite({ database });
   expect(repository.get("to-desk")?.recipientSession).toBe(parseSeatId("seat_1"));
   expect(repository.get("to-worker")?.recipientSession).toBe(parseSeatId("seat_3"));
   expect(repository.get("settled")?.recipientSession).toBeUndefined();
-});
-
-test("a row pinned to a process at the upgrade takes that process's session, whatever the clock read as it was sent", () => {
-  using database = previousSchema();
-  upgrade(database);
-  const repository = createDeliveryRepositorySqlite({ database });
+  // The pin survives re-registration even when the send clock stepped back before launch.
   expect(repository.get("pinned")?.recipientSession).toBe(parseSeatId("seat_1"));
 });
 

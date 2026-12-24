@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Read } from "./process-facts.port.ts";
-import type { ExactProcess, ProcessSignals } from "./process-signals.port.ts";
+import type { ExactProcess, GroupLeader, ProcessSignals } from "./process-signals.port.ts";
 import { parseProcessStart } from "./process-start.ts";
 
 /*
@@ -35,8 +35,6 @@ interface SignalWorld {
   readonly signals: ProcessSignals;
   /** A process that runs until it is signalled, leading a group of its own. */
   running(): Promise<SignalChild>;
-  /** The pid of a process that ended and was reaped. */
-  reaped(): Promise<number>;
   /** A process's life read while it ran, after it has exited and while it is left unreaped. */
   zombie(): Promise<ExactProcess>;
   /** A group whose leader exited and is left unreaped, with one member still running. */
@@ -86,30 +84,21 @@ async function inWorld(
 }
 
 function lifeTests(makeWorld: () => SignalWorld): void {
-  test("a running life is alive by its start, unknown by its pid alone, and is sent a signal and ends", () =>
+  test("a stale start cannot stop a running life; its own start can, once, and then it is absent and gone", () =>
     inWorld(makeWorld, async (world: SignalWorld) => {
       const child = await world.running();
       const life = known(world.signals.lifeOf(child.pid));
+      const earlier = earlierLifeOf(life);
+      expect(world.signals.presenceOf(earlier)).toBe("gone");
+      expect(world.signals.signal(earlier, "SIGTERM")).toBe("gone");
+      expect(await child.hasEnded(UNTOUCHED_MS)).toBe(false);
       expect(world.signals.presenceOf(life)).toBe("alive");
       expect(world.signals.presenceOf({ pid: child.pid })).toBe("unknown");
       expect(world.signals.signal(life, "SIGTERM")).toBe("sent");
       expect(await child.hasEnded(ENDS_WITHIN_MS)).toBe(true);
-    }));
-
-  test("a process that ended and was reaped is absent and gone, and is sent nothing", () =>
-    inWorld(makeWorld, async (world: SignalWorld) => {
-      const pid = await world.reaped();
-      expect(world.signals.lifeOf(pid)).toEqual({ kind: "absent" });
-      expect(world.signals.presenceOf({ pid })).toBe("gone");
-    }));
-
-  test("a running process named by another life's start is gone, and is sent nothing", () =>
-    inWorld(makeWorld, async (world: SignalWorld) => {
-      const child = await world.running();
-      const earlier = earlierLifeOf(known(world.signals.lifeOf(child.pid)));
-      expect(world.signals.presenceOf(earlier)).toBe("gone");
-      expect(world.signals.signal(earlier, "SIGTERM")).toBe("gone");
-      expect(await child.hasEnded(UNTOUCHED_MS)).toBe(false);
+      expect(world.signals.lifeOf(child.pid)).toEqual({ kind: "absent" });
+      expect(world.signals.presenceOf({ pid: child.pid })).toBe("gone");
+      expect(world.signals.signal(life, "SIGTERM")).toBe("gone");
     }));
 
   test("a zombie of the life asked about is gone, its life over, and sent nothing; by its pid alone never gone", () =>
@@ -145,26 +134,22 @@ function lifeTests(makeWorld: () => SignalWorld): void {
 }
 
 function leaderTests(makeWorld: () => SignalWorld): void {
-  test("a group led by a running life is sent the signal and ends, then is gone", () =>
+  test("a reused group number rejects stale leaders before accepting the current leader once", () =>
     inWorld(makeWorld, async (world: SignalWorld) => {
       const child = await world.running();
-      const { start } = known(world.signals.lifeOf(child.pid));
-      const group = { pgid: child.pid, leader: { kind: "life", start } } as const;
-      expect(world.signals.groupPresenceOf(child.pid)).toBe("known");
-      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("sent");
-      expect(await child.hasEnded(ENDS_WITHIN_MS)).toBe(true);
-      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("gone");
-    }));
-
-  test("a group whose number another life holds is gone, and that life is sent nothing", () =>
-    inWorld(makeWorld, async (world: SignalWorld) => {
-      const child = await world.running();
-      const earlier = earlierLifeOf(known(world.signals.lifeOf(child.pid)));
+      const life = known(world.signals.lifeOf(child.pid));
+      const { start } = life;
+      const earlier = earlierLifeOf(life);
       const byLife = { pgid: child.pid, leader: { kind: "life", start: earlier.start } } as const;
       const byReapedChild = { pgid: child.pid, leader: { kind: "child", isReaped: true } } as const;
       expect(world.signals.signalGroup(byLife, "SIGTERM")).toBe("gone");
       expect(world.signals.signalGroup(byReapedChild, "SIGTERM")).toBe("gone");
       expect(await child.hasEnded(UNTOUCHED_MS)).toBe(false);
+      const group = { pgid: child.pid, leader: { kind: "life", start } } as const;
+      expect(world.signals.groupPresenceOf(child.pid)).toBe("known");
+      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("sent");
+      expect(await child.hasEnded(ENDS_WITHIN_MS)).toBe(true);
+      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("gone");
     }));
 
   test("an unreaped child's group is sent the signal", () =>
@@ -176,24 +161,28 @@ function leaderTests(makeWorld: () => SignalWorld): void {
     }));
 }
 
-function memberTests(makeWorld: () => SignalWorld): void {
-  test("a group whose leader is a zombie is reached through its live member, then is gone", () =>
-    inWorld(makeWorld, async (world: SignalWorld) => {
-      const { pgid, member } = await world.zombieLed();
-      const group = { pgid, leader: { kind: "unread" } } as const;
-      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("sent");
-      expect(await member.hasEnded(ENDS_WITHIN_MS)).toBe(true);
-      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("gone");
-    }));
+async function groupWithoutLeader(
+  world: SignalWorld,
+  lost: "zombie" | "reaped",
+): Promise<LeftGroup & { readonly leader: GroupLeader }> {
+  if (lost === "zombie") {
+    return { ...(await world.zombieLed()), leader: { kind: "unread" } };
+  }
+  return { ...(await world.reapedLed()), leader: { kind: "child", isReaped: true } };
+}
 
-  test("a child's group is reached through its live member after the child is reaped, then is gone", () =>
-    inWorld(makeWorld, async (world: SignalWorld) => {
-      const { pgid, member } = await world.reapedLed();
-      const group = { pgid, leader: { kind: "child", isReaped: true } } as const;
-      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("sent");
-      expect(await member.hasEnded(ENDS_WITHIN_MS)).toBe(true);
-      expect(world.signals.signalGroup(group, "SIGTERM")).toBe("gone");
-    }));
+function memberTests(makeWorld: () => SignalWorld): void {
+  test("a live member survives either loss of its leader and can be signalled exactly once", async () => {
+    for (const lost of ["zombie", "reaped"] as const) {
+      await inWorld(makeWorld, async (world: SignalWorld) => {
+        const { pgid, member, leader } = await groupWithoutLeader(world, lost);
+        const group = { pgid, leader };
+        expect(world.signals.signalGroup(group, "SIGTERM"), lost).toBe("sent");
+        expect(await member.hasEnded(ENDS_WITHIN_MS), lost).toBe(true);
+        expect(world.signals.signalGroup(group, "SIGTERM"), lost).toBe("gone");
+      });
+    }
+  });
 
   describe.skipIf(!makeWorld().canRunAsAnother)("where this user may run a command as another user", () => {
     test("a child's group whose one live member this user ran as another user is sent the signal, then is gone", () =>

@@ -2,7 +2,6 @@ import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { runEpisodeRepositoryContract } from "#features/seats/episode.repository.contract.ts";
 import type { EpisodeRepository, NewEpisode } from "#features/seats/episode.repository.ts";
-import { runOpenEpisodesContract } from "#features/seats/episode-open.contract.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
@@ -40,7 +39,6 @@ function sqliteEpisodes(): EpisodeRepository {
 }
 
 runEpisodeRepositoryContract("the SQLite episode repository", sqliteEpisodes);
-runOpenEpisodesContract("the SQLite episode repository", sqliteEpisodes);
 
 /** File-backed: the upgrade tests write an older schema's file, then open it as this seatd does. */
 
@@ -93,31 +91,10 @@ function writeOlderDatabase(
   older.close();
 }
 
-const KILLED = { reason: "killed", at: ENDED_AT, exit: undefined, cause: undefined } as const;
-
 function openEpisodes(database: Database): EpisodeRepository {
   const run = createDaemonRunRepositorySqlite({ database }).start(RUN_STARTED_AT, DAEMON_PID);
   return createEpisodeRepositorySqlite({ database, daemonRun: () => run });
 }
-
-describe("the SQLite episode label", () => {
-  test("a label is unique only while open, and both episodes retain it after reuse", () => {
-    using seatd = openSeatdDatabase({ path: ":memory:" });
-    const episodes = openEpisodes(seatd.database);
-    const first = episodes.open(labeledEpisode("eli-1", "ep-7"));
-    expect(() => episodes.open(labeledEpisode("eli-2", "ep-7"))).toThrow();
-    expect(episodes.listOpen().map((open) => open.id)).toEqual([first]);
-
-    episodes.stampTerminal(first, KILLED);
-
-    const second = episodes.open(labeledEpisode("eli-1", "ep-7"));
-
-    expect(episodes.hasLabel("ep-7")).toBe(true);
-    expect(episodes.get(first)?.label).toBe("ep-7");
-    expect(episodes.get(second)?.label).toBe("ep-7");
-    expect(episodes.listOpen().map((open) => open.id)).toEqual([second]);
-  });
-});
 
 describe("the SQLite episode label in a database an older seatd wrote", () => {
   test("a database written before migration 5 frees the labels of its ended episodes when it is opened", () => {
@@ -137,6 +114,10 @@ describe("the SQLite episode label in a database an older seatd wrote", () => {
       expect(() => episodes.open(labeledEpisode("eli-1", "ep-ended"))).not.toThrow();
       expect(episodes.hasLabel("ep-open")).toBe(true);
       expect(() => episodes.open(labeledEpisode("eli-3", "ep-open"))).toThrow();
+      expect(episodes.listOpen().map((open) => `${open.seat}: ${open.label}`)).toEqual([
+        "eli-2: ep-open",
+        "eli-1: ep-ended",
+      ]);
     } finally {
       removeOwnDatabase(path);
     }

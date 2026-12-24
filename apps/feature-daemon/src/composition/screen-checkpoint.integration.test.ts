@@ -164,75 +164,38 @@ function divergences(script: Script): Divergence[] {
   return found;
 }
 
-describe("a checkpoint cut at every byte of a script rebuilds the screen that kept parsing", () => {
-  test("ordinary text", () => {
-    expect(divergences({ size: SMALL, script: "hello world\r\nsecond", after: "tail" })).toEqual([]);
-  });
-
-  test("a UTF-8 character split between chunks, and a wide one", () => {
-    expect(divergences({ size: SMALL, script: "hello \u{1F30E}!", after: "\u{1F30E}x" })).toEqual([]);
-    expect(divergences({ size: SMALL, script: "ab漢字cd", after: "e漢" })).toEqual([]);
-  });
-
-  test("an escape sequence split anywhere", () => {
-    expect(divergences({ size: SMALL, script: `abcd${CSI}2JX${CSI}1;31mred${CSI}0m`, after: "yz" })).toEqual(
-      [],
-    );
-    expect(divergences({ size: SMALL, script: `abcd${CSI}2;3H${CSI}K!`, after: "yz" })).toEqual([]);
-    expect(
-      divergences({ size: SMALL, script: `a${ESC}]0;a title${ESC}\\b${ESC}]2;t${BEL}c`, after: "yz" }),
-    ).toEqual([]);
-  });
-
-  test("text that ends exactly at the right margin, then wraps", () => {
-    expect(divergences({ size: SMALL, script: "12345678Z", after: "ab" })).toEqual([]);
-    expect(divergences({ size: SMALL, script: `${CSI}1;7H漢Y`, after: "ab" })).toEqual([]);
-    expect(divergences({ size: SMALL, script: `${CSI}31m12345678${CSI}0m`, after: `${CSI}Kab` })).toEqual([]);
-  });
-
-  test("the alternate screen over the primary one, and back", () => {
-    expect(
-      divergences({
-        size: SMALL,
-        script: `shell\r\n$ ${CSI}?1049hmenu${CSI}2;2Hitem${CSI}?1049l`,
-        after: "back",
-      }),
-    ).toEqual([]);
-    expect(divergences({ size: SMALL, script: `shell${CSI}?1049hmenu`, after: `${CSI}?1049lback` })).toEqual(
-      [],
-    );
-  });
+test("a checkpoint at any byte preserves partial characters, escape sequences and pending wraps", () => {
+  for (const [script, after] of [
+    ["hello world\r\nsecond", "tail"],
+    ["hello \u{1F30E}!", "\u{1F30E}x"],
+    ["ab漢字cd", "e漢"],
+    [`abcd${CSI}2JX${CSI}1;31mred${CSI}0m`, "yz"],
+    [`abcd${CSI}2;3H${CSI}K!`, "yz"],
+    [`a${ESC}]0;a title${ESC}\\b${ESC}]2;t${BEL}c`, "yz"],
+    ["12345678Z", "ab"],
+    [`${CSI}1;7H漢Y`, "ab"],
+    [`${CSI}31m12345678${CSI}0m`, `${CSI}Kab`],
+  ] as const) {
+    expect(divergences({ size: SMALL, script, after }), JSON.stringify(script)).toEqual([]);
+  }
 });
 
-describe("a checkpoint cut at every byte of a script keeps what the next bytes act on", () => {
-  test("a cursor saved by ESC 7, and restored later", () => {
-    expect(divergences({ size: SMALL, script: `abc${ESC}7def${ESC}8X`, after: `${ESC}8Y` })).toEqual([]);
-    expect(
-      divergences({
-        size: SMALL,
-        script: `${CSI}1;31mabc${ESC}7${CSI}0m${CSI}3;1Hdef`,
-        after: `${ESC}8Y`,
-      }),
-    ).toEqual([]);
-  });
-
-  test("the scroll region, origin mode, insert mode and autowrap off", () => {
-    expect(
-      divergences({ size: SMALL, script: `${CSI}2;3r${CSI}?6h${CSI}1;1Hab`, after: "\r\n\r\n\r\nzz" }),
-    ).toEqual([]);
-    expect(divergences({ size: SMALL, script: `${CSI}?7l12345678`, after: "xyz" })).toEqual([]);
-    expect(divergences({ size: SMALL, script: `abc${CSI}1;1H${CSI}4hXY`, after: "Z" })).toEqual([]);
-  });
-
-  test("a mixed script with the pen, a hidden cursor, bracketed paste and scrollback", () => {
-    expect(
-      divergences({
-        size: SMALL,
-        script: `one\r\ntwo\r\nthree\r\n${CSI}1;32mgreen${CSI}?25l${CSI}?2004h${ESC}7four\r\nfive`,
-        after: `${ESC}8${CSI}1;1HZ\r\nq!${ESC}8k`,
-      }),
-    ).toEqual([]);
-  });
+test("subsequent output acts on the same buffers, saved cursor and modes after a cut at any byte", () => {
+  for (const [script, after] of [
+    [`shell\r\n$ ${CSI}?1049hmenu${CSI}2;2Hitem${CSI}?1049l`, "back"],
+    [`shell${CSI}?1049hmenu`, `${CSI}?1049lback`],
+    [`abc${ESC}7def${ESC}8X`, `${ESC}8Y`],
+    [`${CSI}1;31mabc${ESC}7${CSI}0m${CSI}3;1Hdef`, `${ESC}8Y`],
+    [`${CSI}2;3r${CSI}?6h${CSI}1;1Hab`, "\r\n\r\n\r\nzz"],
+    [`${CSI}?7l12345678`, "xyz"],
+    [`abc${CSI}1;1H${CSI}4hXY`, "Z"],
+    [
+      `one\r\ntwo\r\nthree\r\n${CSI}1;32mgreen${CSI}?25l${CSI}?2004h${ESC}7four\r\nfive`,
+      `${ESC}8${CSI}1;1HZ\r\nq!${ESC}8k`,
+    ],
+  ] as const) {
+    expect(divergences({ size: SMALL, script, after }), JSON.stringify(script)).toEqual([]);
+  }
 });
 
 describe("a checkpoint that cannot say the parser's state is not drawn", () => {
@@ -258,26 +221,17 @@ describe("a checkpoint that cannot say the parser's state is not drawn", () => {
     screens.close(live);
   });
 
-  test("an escape sequence longer than the engine keeps gives none, and its end brings one back", () => {
+  test("an oversized unfinished escape keeps suppressing checkpoints until its terminator", () => {
     const screens = createScreens();
     screens.open(live, SMALL);
     screens.feed(live, encoder.encode(`${ESC}]0;${"t".repeat(LONGER_THAN_KEPT)}`));
     expect(screens.checkpoint(live)).toBeUndefined();
-    screens.feed(live, encoder.encode(BEL));
-    expect(screens.checkpoint(live)).toBeDefined();
-    screens.close(live);
-  });
-
-  test("what is carried for an unfinished escape stays bounded however much more output follows it", () => {
-    const screens = createScreens();
-    screens.open(live, SMALL);
-    screens.feed(live, encoder.encode(`${ESC}]0;`));
-    const checkpoints: boolean[] = [];
     for (let chunk = 0; chunk < CHUNKS_AFTER_ESCAPE; chunk += 1) {
       screens.feed(live, encoder.encode("x".repeat(CHUNK_BYTES)));
-      checkpoints.push(screens.checkpoint(live) !== undefined);
+      expect(screens.checkpoint(live), `chunk ${chunk}`).toBeUndefined();
     }
-    expect(checkpoints.slice(-1)).toEqual([false]);
+    screens.feed(live, encoder.encode(BEL));
+    expect(screens.checkpoint(live)).toBeDefined();
     screens.close(live);
   });
 });

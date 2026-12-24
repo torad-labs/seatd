@@ -55,22 +55,6 @@ async function denseSeat(
   return seat;
 }
 
-/** A viewport whose client stopped reading while the seat printed a new step each turn. */
-async function blockedViewport(): Promise<{
-  readonly world: World;
-  readonly peer: Peer;
-  readonly process: SeatProcess;
-}> {
-  const world = await startedWorld();
-  const { seat, process } = await liveSeat(world, "agent-1");
-  const { peer } = await viewportPeer(world, seat);
-  stallTransport(peer, STALLED_WRITES);
-  for (let turn = 0; turn < BLOCKED_TURNS; turn += 1) {
-    await printed(process, `\r${stepText(turn)}`);
-  }
-  return { world, peer, process };
-}
-
 /** The frames that show the newest step. */
 function framesShowingNewest(messages: InboundMessage[]): number[] {
   const newest = stepText(BLOCKED_TURNS - 1);
@@ -98,6 +82,14 @@ async function failingViewport(): Promise<{
   const { seat, process } = await liveSeat(world, "agent-1");
   const { peer } = await viewportPeer(world, seat);
   return { world, peer, seat, process };
+}
+
+/** Whether the connection is destroyed just short of its idle lease, and then once past it. */
+function destroyedAroundLease(world: World, peer: Peer): boolean[] {
+  return [NEARLY_IDLE_MS, LEASE_OVERRUN_MS].map((turn) => {
+    world.clock.advance(turn);
+    return peer.connection.transport.isDestroyed;
+  });
 }
 
 describe("a viewport paint larger than one frame", () => {
@@ -141,101 +133,50 @@ describe("a viewport paint larger than one frame", () => {
   });
 });
 
-describe("viewport divergence recovery", () => {
-  test("one drain sends exactly one resync paint, last, then the stream paints again", async () => {
-    const { world, peer, process } = await blockedViewport();
+test("a delayed resync and a free drain each end in one newest paint, without disturbing the other viewport", async () => {
+  const world = await startedWorld();
+  const { seat, process } = await liveSeat(world, "agent-1");
+  const { peer: free } = await viewportPeer(world, seat);
+  const { peer: held } = await viewportPeer(world, seat);
+  for (const peer of [free, held]) {
+    stallTransport(peer, STALLED_WRITES);
+  }
+  for (let turn = 0; turn < BLOCKED_TURNS; turn += 1) {
+    await printed(process, `\r${stepText(turn)}`);
+  }
+  drainTransport(free);
+  held.connection.transport.takeScript.length = 0;
+  for (let index = 0; index < OBSERVER_QUEUE_FRAMES; index += 1) {
+    held.connection.transport.takeScript.push(ROOMY_TAKE_BYTES);
+  }
+  stallTransport(held, RESYNC_STALLED_WRITES);
+  held.connection.hooks.drained();
+  await settled();
+  expect(framesShowingNewest(held.allMessages())).toEqual([]);
+  const first = free.messages();
+  expect(framesShowingNewest(first)).toEqual([first.length - 1]);
+  drainTransport(held);
+  await settled();
+  const delayed = held.messages();
+  expect(framesShowingNewest(delayed)).toEqual([delayed.length - 1]);
+  expect(delayed.at(-1)).toEqual(first.at(-1));
+  for (const peer of [free, held]) {
     expect(peer.connection.transport.isDestroyed).toBe(false);
-    drainTransport(peer);
-    await settled();
-    // What was queued flushes, then exactly one resync at the screen as it is now.
-    const messages = peer.messages();
-    expect(framesShowingNewest(messages)).toEqual([messages.length - 1]);
-    // A second drain paints nothing and sends nothing.
     peer.connection.hooks.drained();
     await settled();
     expect(peer.unreadCount()).toBe(0);
-    // Divergence is over: the next change paints and arrives at once.
-    await printed(process, "\rlive again");
+  }
+  await printed(process, "\rlive again");
+  for (const peer of [free, held]) {
     const next = peer.messages();
     expect(next).toHaveLength(1);
     expect(outputChunk(onlyEvent(next, 0))).toContain("live again");
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-
-  test("a resync paint still queued is not painted again when it flushes", async () => {
-    const { world, peer, process } = await blockedViewport();
-    expect(peer.connection.transport.isDestroyed).toBe(false);
-    // Let the old queue flush (one full take per queued frame) but take nothing more, so the
-    // exit-edge resync itself stays queued.
-    peer.connection.transport.takeScript.length = 0;
-    for (let index = 0; index < OBSERVER_QUEUE_FRAMES; index += 1) {
-      peer.connection.transport.takeScript.push(ROOMY_TAKE_BYTES);
-    }
-    stallTransport(peer, RESYNC_STALLED_WRITES);
-    peer.connection.hooks.drained();
-    await settled();
-    expect(framesShowingNewest(peer.allMessages())).toEqual([]);
-    // Writable again: the queued resync flushes as the newest frame, and only once.
-    drainTransport(peer);
-    await settled();
-    const messages = peer.messages();
-    expect(framesShowingNewest(messages)).toEqual([messages.length - 1]);
-    // And the stream is live again: the next change paints and arrives at once.
-    await printed(process, "\rlive again");
-    const next = peer.messages();
-    expect(next).toHaveLength(1);
-    expect(outputChunk(onlyEvent(next, 0))).toContain("live again");
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
+  }
+  await world.server.close();
 });
 
 describe("a viewport paint that throws", () => {
-  test("persistent paint failure ends the stream, keeps the peer usable and releases the idle lease", async () => {
-    const { world, peer, seat, process } = await failingViewport();
-    world.features.engines.failCellReads({ count: 1000, after: 0 });
-    await printed(process, "changed");
-    expect(world.logger.errors()).toContain("viewport paint failed; stream dropped");
-    expect(eventsRead(peer)).toEqual([{ kind: "exit", seat }]);
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    world.clock.advance(NEARLY_IDLE_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(false);
-    world.clock.advance(LEASE_OVERRUN_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(true);
-    await world.server.close();
-  });
-
-  test("a screen change whose paint fails once ends the stream once and writes nothing after", async () => {
-    const { world, peer, seat, process } = await failingViewport();
-    world.features.engines.failCellReads({ count: 1, after: 0 });
-    await printed(process, "changed");
-    // The screen library recovered at once, yet the stream was ended: no snapshot may follow it.
-    expect(eventsRead(peer)).toEqual([{ kind: "exit", seat }]);
-    await printed(process, "changed again");
-    expect(peer.unreadCount()).toBe(0);
-    expect(world.logger.errors()).toEqual(["viewport paint failed; stream dropped"]);
-    await printed(process, "\u0007");
-    expect(peer.unreadCount()).toBe(0);
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-
-  test("a revision paint that fails ends the stream the same way", async () => {
-    const { world, peer, seat, process } = await failingViewport();
-    world.features.engines.failCellReads({ count: 1, after: 0 });
-    // A bell moves only the revision, and the paint it asks for is what fails.
-    await printed(process, "\u0007");
-    expect(world.logger.errors()).toContain("viewport paint failed; stream dropped");
-    expect(eventsRead(peer)).toEqual([{ kind: "exit", seat }]);
-    await printed(process, "changed");
-    expect(peer.unreadCount()).toBe(0);
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-});
-
-describe("a viewport paint that throws after a stall", () => {
   test("a divergence repaint that fails ends the stream the same way", async () => {
     const { world, peer, seat, process } = await failingViewport();
     stallTransport(peer, STALLED_WRITES);
@@ -257,6 +198,36 @@ describe("a viewport paint that throws after a stall", () => {
     await printed(process, "\rafter the end");
     expect(peer.unreadCount()).toBe(0);
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
+    await world.server.close();
+  });
+
+  test("a paint that fails ends the stream once, logs one line, keeps the peer usable and hands back the idle lease", async () => {
+    for (const { label, failures, change } of [
+      { label: "every paint fails", failures: 1000, change: "changed" },
+      { label: "one paint fails", failures: 1, change: "changed" },
+      // A bell moves only the revision, and the paint it asks for is what fails.
+      { label: "one paint asked for by a bell fails", failures: 1, change: "\u0007" },
+    ]) {
+      const { world, peer, seat, process } = await failingViewport();
+      world.features.engines.failCellReads({ count: failures, after: 0 });
+      await printed(process, change);
+      expect(eventsRead(peer), label).toEqual([{ kind: "exit", seat }]);
+      // Even where the screen library recovered at once the stream was ended: no snapshot may follow it.
+      for (const later of ["changed again", "\u0007"]) {
+        await printed(process, later);
+        expect(peer.unreadCount(), label).toBe(0);
+      }
+      expect(world.logger.errors(), label).toEqual(["viewport paint failed; stream dropped"]);
+      expect(await probeConnection(peer), label).toEqual(ANSWERS_AS_HOST);
+      expect(destroyedAroundLease(world, peer), label).toEqual([false, true]);
+      await world.server.close();
+    }
+    // This peer sends nothing after its stream ended, so the end itself must have restarted the lease.
+    const { world, peer, process } = await failingViewport();
+    world.features.engines.failCellReads({ count: 1, after: 0 });
+    await printed(process, "changed");
+    expect(eventsRead(peer)).toEqual([{ kind: "exit", seat: "agent-1" }]);
+    expect(destroyedAroundLease(world, peer)).toEqual([false, true]);
     await world.server.close();
   });
 });

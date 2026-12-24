@@ -1,61 +1,38 @@
 import { describe, expect, test } from "bun:test";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { defaults, hostFiles } from "./_provider-trust-filesystem.ts";
+import { bareNames, localHarnesses, searchRoots, shells, symlinks } from "./_provider-trust-fixtures.ts";
 import { buildTrustedSearchPath } from "./provider-profiles.policy.ts";
 import { buildSeatSearchPath, judgeProvider } from "./provider-trust.policy.ts";
 import type { ProviderTrustContext, ProviderTrustSettings, ProviderVerdict } from "./provider-trust.types.ts";
 
-test("profile shells must name installed files in trusted directories, including shell symlinks", () => {
-  const ctx = { settings: defaults, files: hostFiles };
-  for (const executable of ["/bin/bash", "/bin/sh"]) {
-    expect<unknown>(judgeProvider(executable, ctx)).toEqual({ kind: "trusted", executable, isShell: true });
-  }
-  for (const name of [
-    "",
-    "python3",
-    "/tmp/evil/bash",
-    "/opt/homebrew/bin/zsh",
-    "/bin/fish",
-    "/opt/homebrew/bin/openclaw",
-  ]) {
-    expect(judgeProvider(name, ctx), name).toEqual({ kind: "notAllowlisted" });
-  }
-});
+/** Names every kind of program at once: being named here makes neither a folder nor a login shell trusted. */
+const NAMED: ProviderTrustSettings = {
+  ...defaults,
+  allowlist: ["/srv/providers/claude", "/home/u/.local/bin/claude", "aider", "codex", "quill", "Bash"],
+  localHarnessOverride: "/opt/linked/openclaw",
+  providerBinDirOverride: "/srv/providers",
+};
 
-test("an allowlist does not make a directory trusted, even for an absolute path", () => {
-  const inside = "/srv/providers/claude";
-  const outside = "/home/u/.local/bin/claude";
-  const settings = {
-    ...defaults,
-    providerBinDirOverride: "/srv/providers",
-    allowlist: [inside, outside, "aider"],
-  };
-  const ctx = { settings, files: hostFiles };
-  expect<unknown>(judgeProvider(inside, ctx)).toEqual({
-    kind: "trusted",
-    executable: inside,
-    isShell: false,
-  });
-  expect(judgeProvider(outside, ctx)).toEqual({ kind: "notResolvable" });
-  expect(judgeProvider("aider", ctx)).toEqual({ kind: "notResolvable" });
-});
-
-test("program links keep their spelling, but a login shell behind any link is refused", () => {
-  const local = "/opt/linked/openclaw";
-  const settings = {
-    ...defaults,
-    allowlist: ["quill", "Bash", "codex"],
-    localHarnessOverride: local,
-    providerBinDirOverride: "/srv/providers",
-  };
-  const ctx = { settings, files: hostFiles };
-  expect<unknown>(judgeProvider("codex", ctx)).toEqual({
-    kind: "trusted",
-    executable: "/srv/providers/codex",
-    isShell: false,
-  });
-  for (const name of ["quill", "Bash", local]) {
-    expect(judgeProvider(name, ctx), name).toEqual({ kind: "loginShell" });
+test("under profiles only trusted programs resolve, regardless of the caller's PATH", () => {
+  const env = Object.fromEntries([["PATH", "/tmp/evil:/home/u/.local/bin"]]);
+  for (const row of [...bareNames, ...shells, ...localHarnesses, ...searchRoots, ...symlinks]) {
+    const ctx = { settings: row.settings, files: hostFiles };
+    expect(judgeProvider(row.provider, ctx), row.name).toEqual(row.expected);
+    expect(buildSeatSearchPath(ctx, env), row.name).toBe(buildTrustedSearchPath(ctx));
+  }
+  for (const [provider, verdict] of [
+    ["/srv/providers/claude", { kind: "trusted", executable: "/srv/providers/claude", isShell: false }],
+    ["codex", { kind: "trusted", executable: "/srv/providers/codex", isShell: false }],
+    ["/home/u/.local/bin/claude", { kind: "notResolvable" }],
+    ["aider", { kind: "notResolvable" }],
+    ["quill", { kind: "loginShell" }],
+    ["Bash", { kind: "loginShell" }],
+    ["/opt/linked/openclaw", { kind: "loginShell" }],
+  ] as const) {
+    expect<unknown>(judgeProvider(provider, { settings: NAMED, files: hostFiles }), provider).toEqual(
+      verdict,
+    );
   }
 });
 
@@ -89,83 +66,54 @@ test("lookup and PATH agree on the override, daemon directory and trusted system
   });
 });
 
-describe("provider directory hardening", () => {
-  test("noncanonical overrides cannot enter PATH even when the filesystem resolves them", () => {
-    const files = { ...hostFiles, isDirectory: (): boolean => true };
-    const pathWith = (providerBinDirOverride: string): string =>
-      buildTrustedSearchPath({ settings: { ...defaults, providerBinDirOverride }, files });
-    const system = "/usr/bin:/bin:/usr/local/bin";
-    expect(pathWith("/srv/providers")).toBe(`/srv/providers:${system}`);
-    expect(pathWith("srv/providers")).toBe(system);
-    expect(pathWith("/srv/./providers")).toBe(system);
-    expect(pathWith("/srv/providers/")).toBe(system);
-    expect(pathWith("/srv/providers:/tmp")).toBe(system);
-  });
-
-  test("writable package trees and missing directories are neither searched nor passed to seats", () => {
-    const rejected = {
-      ...defaults,
-      providerBinDirOverride: "/home/u/.local/bin",
-      daemonExecutableDir: "/home/u/.bun/bin",
-    };
-    const ctx = { settings: rejected, files: hostFiles };
-    expect(buildTrustedSearchPath(ctx)).toBe("/usr/bin:/bin:/usr/local/bin");
-    expect(judgeProvider("claude", ctx)).toMatchObject({
+test("a directory is searched and enters PATH only when it exists, is written canonically and no seat can write to it", () => {
+  const files = { ...hostFiles, isDirectory: (): boolean => true };
+  const system = "/usr/bin:/bin:/usr/local/bin";
+  const pathWith = (providerBinDirOverride: string): string =>
+    buildTrustedSearchPath({ settings: { ...defaults, providerBinDirOverride }, files });
+  expect(pathWith("/srv/providers")).toBe(`/srv/providers:${system}`);
+  for (const dir of [
+    "srv/providers",
+    "/srv/./providers",
+    "/srv/providers/",
+    "/srv/providers:/tmp",
+    "/home/u/.local/bin",
+    "/home/u/.bun/bin",
+  ]) {
+    expect(pathWith(dir), dir).toBe(system);
+  }
+  const homeTrees = {
+    providerBinDirOverride: "/home/u/.local/bin",
+    daemonExecutableDir: "/home/u/.bun/bin",
+  };
+  for (const [why, dirs, facts] of [
+    ["the daemon's own folder in a home tree", { daemonExecutableDir: "/home/u/.bun/bin" }, files],
+    ["a missing daemon folder", { daemonExecutableDir: "/srv/missing" }, hostFiles],
+    ["a missing override", { providerBinDirOverride: "/srv/missing" }, hostFiles],
+    ["both in home trees", homeTrees, hostFiles],
+  ] as const) {
+    const ctx = { settings: { ...defaults, ...dirs }, files: facts };
+    expect(buildTrustedSearchPath(ctx), why).toBe(system);
+    expect<unknown>(judgeProvider("claude", ctx), why).toEqual({
       kind: "trusted",
       executable: "/usr/local/bin/claude",
       isShell: false,
     });
-    expect(
-      buildTrustedSearchPath({
-        settings: { ...defaults, providerBinDirOverride: "/srv/missing" },
-        files: hostFiles,
-      }),
-    ).toBe("/usr/bin:/bin:/usr/local/bin");
-  });
+  }
 });
 
-describe("profile-restricted launches", () => {
-  test("only the currently configured local harness basename is trusted in a system directory", () => {
-    const judge = (provider: string, localHarnessBasename: string | undefined): ProviderVerdict =>
-      judgeProvider(provider, { settings: { ...defaults, localHarnessBasename }, files: hostFiles });
-    const local = "/usr/bin/openclaw";
-    const other = "/usr/bin/python3";
-    expect(judge(local, defaults.localHarnessBasename)).toMatchObject({
-      kind: "trusted",
-      executable: local,
-      isShell: false,
-    });
-    expect(judge(other, defaults.localHarnessBasename)).toEqual({ kind: "notAllowlisted" });
-    expect(judge(other, "python3")).toMatchObject({ kind: "trusted", executable: other, isShell: false });
-    expect(judge(local, undefined)).toEqual({ kind: "notAllowlisted" });
-  });
-
-  test("a local harness outside the trusted directory needs the exact trimmed override", () => {
-    const local = "/opt/harness/openclaw";
-    const configured = { ...defaults, localHarnessOverride: `  ${local}  ` };
-    expect(judgeProvider(local, { settings: defaults, files: hostFiles })).toEqual({
-      kind: "notAllowlisted",
-    });
-    expect(judgeProvider(local, { settings: configured, files: hostFiles })).toMatchObject({
-      kind: "trusted",
-      executable: local,
-      isShell: false,
-    });
-  });
-
-  test("SEATD_EXEC_POLICY=profiles ignores caller PATH and uses trusted directories unless SEATD_SEAT_PATH overrides it", () => {
-    const profileCtx: ProviderTrustContext = {
-      settings: { ...defaults, execPolicy: "profiles", providerBinDirOverride: "/srv/providers" },
-      files: hostFiles,
-    };
-    const callerEnv = Object.fromEntries([["PATH", "/tmp/attacker:/usr/bin"]]);
-    expect(buildSeatSearchPath(profileCtx, callerEnv)).toBe("/srv/providers:/usr/bin:/bin:/usr/local/bin");
-    const withSeatPath: ProviderTrustContext = {
-      settings: { ...profileCtx.settings, seatPath: "/usr/local/bin:/usr/bin" },
-      files: hostFiles,
-    };
-    expect(buildSeatSearchPath(withSeatPath, callerEnv)).toBe("/usr/local/bin:/usr/bin");
-  });
+test("SEATD_EXEC_POLICY=profiles ignores caller PATH and uses trusted directories unless SEATD_SEAT_PATH overrides it", () => {
+  const profileCtx: ProviderTrustContext = {
+    settings: { ...defaults, execPolicy: "profiles", providerBinDirOverride: "/srv/providers" },
+    files: hostFiles,
+  };
+  const callerEnv = Object.fromEntries([["PATH", "/tmp/attacker:/usr/bin"]]);
+  expect(buildSeatSearchPath(profileCtx, callerEnv)).toBe("/srv/providers:/usr/bin:/bin:/usr/local/bin");
+  const withSeatPath: ProviderTrustContext = {
+    settings: { ...profileCtx.settings, seatPath: "/usr/local/bin:/usr/bin" },
+    files: hostFiles,
+  };
+  expect(buildSeatSearchPath(withSeatPath, callerEnv)).toBe("/usr/local/bin:/usr/bin");
 });
 
 const settings: ProviderTrustSettings = {
@@ -180,58 +128,57 @@ if (!workDir.ok) {
 }
 
 describe("generic PTY program resolution", () => {
-  test("unprofiled paths resolve literally, while a bare name follows the first executable on PATH", () => {
-    const home = "/home/u/.local/bin/claude";
-    const launch = { workDir: workDir.value, env: {} };
-    const found = { kind: "trusted", executable: home, isShell: false };
-    expect(judgeProvider("claude", context)).toMatchObject(found);
-    expect(judgeProvider(".local/bin/claude", context, launch)).toMatchObject(found);
-    for (const absolute of [home, "/srv/providers/quill", "/opt/homebrew/bin/aider"]) {
-      expect(judgeProvider(absolute, context)).toMatchObject({ ...found, executable: absolute });
-    }
-  });
-
-  test("caller PATH controls lookup and the operator override wins for lookup and child PATH", () => {
-    const env = Object.fromEntries([["PATH", "/srv/providers:/bin"]]);
-    const launch = { workDir: workDir.value, env };
-    expect(judgeProvider("claude", context, launch)).toMatchObject({
-      kind: "trusted",
-      executable: "/srv/providers/claude",
-    });
-    const override = { ...context, settings: { ...settings, seatPath: "/usr/local/bin:/usr/bin" } };
-    expect(buildSeatSearchPath(override, env)).toBe("/usr/local/bin:/usr/bin");
-    expect(judgeProvider("claude", override, launch)).toMatchObject({
-      kind: "trusted",
-      executable: "/usr/local/bin/claude",
-    });
-  });
-
-  test("an empty PATH entry searches the requested working directory", () => {
+  test("generic lookup honors program paths and searches the same PATH that the child receives", () => {
     const cwd = parseAbsolutePath("/home/u/.local/bin");
     if (!cwd.ok) {
       throw new Error("test cwd must be absolute");
     }
-    expect(
-      judgeProvider("claude", context, { workDir: cwd.value, env: Object.fromEntries([["PATH", ""]]) }),
-    ).toMatchObject({
-      kind: "trusted",
-      executable: "/home/u/.local/bin/claude",
-    });
+    const env = Object.fromEntries([["PATH", "/srv/providers:/bin"]]);
+    const launch = { workDir: workDir.value, env };
+    const empty = { workDir: cwd.value, env: Object.fromEntries([["PATH", ""]]) };
+    const seatPath = "/usr/local/bin:/usr/bin";
+    const override = { ...context, settings: { ...settings, seatPath } };
+    expect(buildSeatSearchPath(context, env)).toBe("/srv/providers:/bin");
+    expect(buildSeatSearchPath(override, env)).toBe(seatPath);
+    for (const [why, program, ctx, options, executable] of [
+      ["plain", "python3", context, undefined, "/usr/bin/python3"],
+      ["user PATH", "claude", context, undefined, "/home/u/.local/bin/claude"],
+      ["absolute", "/opt/homebrew/bin/aider", context, undefined, "/opt/homebrew/bin/aider"],
+      ["home path", "/home/u/.local/bin/claude", context, undefined, "/home/u/.local/bin/claude"],
+      [
+        "relative",
+        ".local/bin/claude",
+        context,
+        { workDir: workDir.value, env: {} },
+        "/home/u/.local/bin/claude",
+      ],
+      ["symlink", "/srv/providers/quill", context, undefined, "/srv/providers/quill"],
+      ["caller", "claude", context, launch, "/srv/providers/claude"],
+      ["override", "claude", override, launch, "/usr/local/bin/claude"],
+      ["empty PATH", "claude", context, empty, "/home/u/.local/bin/claude"],
+    ] as const) {
+      expect<unknown>(judgeProvider(program, ctx, options), why).toEqual({
+        kind: "trusted",
+        executable,
+        isShell: false,
+      });
+    }
   });
 
-  test("a nonexecutable PATH entry is skipped before the next executable", () => {
-    expect(judgeProvider("python3", context)).toMatchObject({
-      kind: "trusted",
-      executable: "/usr/bin/python3",
-    });
-    const files = { ...hostFiles, isExecutableFile: (path: string): boolean => path === "/usr/bin/python3" };
+  test("a file on PATH that cannot be executed is passed over for the next one that can", () => {
+    const files = { ...hostFiles, isExecutableFile: (path: string): boolean => path === "/usr/bin/claude" };
     const ctx = { ...context, files };
-    expect(
-      judgeProvider("python3", ctx, {
-        workDir: workDir.value,
-        env: Object.fromEntries([["PATH", "/work:/usr/bin"]]),
-      }),
-    ).toMatchObject({ kind: "trusted", executable: "/usr/bin/python3" });
-    expect(judgeProvider("claude", ctx)).toEqual({ kind: "notResolvable" });
+    const env = Object.fromEntries([["PATH", "/srv/providers:/usr/bin"]]);
+    for (const [whose, launch] of [
+      ["the daemon's PATH", undefined],
+      ["the caller's PATH", { workDir: workDir.value, env }],
+    ] as const) {
+      expect<unknown>(judgeProvider("claude", ctx, launch), whose).toEqual({
+        kind: "trusted",
+        executable: "/usr/bin/claude",
+        isShell: false,
+      });
+    }
+    expect(judgeProvider("python3", ctx)).toEqual({ kind: "notResolvable" });
   });
 });

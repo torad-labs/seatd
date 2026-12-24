@@ -176,34 +176,21 @@ test("fleet meter never bills context snapshots as spend or token burn", () => {
       provenance: "seatd_context_tokens",
     },
   });
-  const bogusSpend = makeFact("c2", "usage", {
-    payload: {
-      quantity: CONTEXT_TOKENS,
-      unit: "USD",
-      scope: "1:turn:1",
-      mode: "incremental",
-      measurement: "spend",
-      provenance: "seatd_context_tokens",
-    },
-  });
-  const tokenSpend = makeFact("c3", "usage", {
-    payload: {
-      quantity: BOGUS_TOKENS,
-      unit: "tokens",
-      scope: "1:turn:1",
-      mode: "incremental",
-      measurement: "spend",
-      provenance: "bad-adapter",
-    },
-  });
-
   expect(meter.consumeFact(contextSnap, STEP_TEN)).toBe(true);
-  expect(meter.consumeFact(bogusSpend, STEP_TEN + STEP_TEN)).toBe(false);
-  expect(meter.consumeFact(tokenSpend, STEP_FIFTY)).toBe(false);
-
+  const invalid = [
+    { id: "c2", quantity: CONTEXT_TOKENS, unit: "USD", provenance: "seatd_context_tokens" },
+    { id: "c3", quantity: BOGUS_TOKENS, unit: "tokens", provenance: "bad-adapter" },
+    { id: "c4", quantity: CONTEXT_TOKENS, unit: "EUR", provenance: "usage.cost" },
+  ];
+  for (const { id, ...amount } of invalid) {
+    const fact = makeFact(id, "usage", {
+      payload: { ...amount, scope: "1:turn:1", mode: "incremental", measurement: "spend" },
+    });
+    expect(meter.consumeFact(fact, STEP_FIFTY), id).toBe(false);
+  }
   const snap = meter.snapshot(STEP_FIFTY);
   expect(snap.attempts["att-1"]).toMatchObject({ tokens: 0, spendUsd: 0, contextTokens: CONTEXT_TOKENS });
-  expect(snap.rejections.map((entry) => entry.factId)).toEqual(["c2", "c3"]);
+  expect(snap.rejections.map((entry) => entry.factId)).toEqual(["c2", "c3", "c4"]);
 });
 
 test("self-started turns bind at observation and count only once at consumption", () => {

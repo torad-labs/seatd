@@ -15,131 +15,114 @@ import { answered, ID_DIGITS, runSubmitDraft, SEEN, WIRE_SEEN } from "./_submit-
 const UNKNOWN_SEAT_CODE = /\b3\b.*unknown seat/u;
 const NOT_SUBMITTED_CODE = /\b5\b.*not submitted/u;
 const WHITESPACE_RUN = /\s+/gu;
-/** send-key, send-keys, type, interrupt and submit-draft. */
-const KEYBOARD_COMMANDS = 5;
 
-describe("seatd submit-draft <seat>: a look, which presses nothing", () => {
-  test("a draft exits 0, sends the seat alone, and --json writes its text and id", async () => {
-    const ran = await runSubmitDraft(["agent", "--json"], { reply: answered("draft", 0, WIRE_SEEN) });
-    expect(ran.code).toBe(EXIT_CODE.ok);
-    expect(ran.asked).toEqual([{ verb: "submitDraft", args: { seat: "agent" } }]);
-    expect(ran.out.map((line) => JSON.parse(line))).toEqual([
-      {
-        ok: true,
-        command: "submitDraft",
-        result: { seat: "agent", outcome: "draft", enterPresses: 0, screenHash: "1f", draft: WIRE_SEEN },
-      },
-    ]);
+test("a JSON look names the draft without pressing anything; submitting that id presses Enter once", async () => {
+  const look = await runSubmitDraft(["agent", "--json"], { reply: answered("draft", 0, WIRE_SEEN) });
+  expect(look.code).toBe(EXIT_CODE.ok);
+  expect(look.asked).toEqual([{ verb: "submitDraft", args: { seat: "agent" } }]);
+  expect(look.out.map((line) => JSON.parse(line))).toEqual([
+    {
+      ok: true,
+      command: "submitDraft",
+      result: { seat: "agent", outcome: "draft", enterPresses: 0, screenHash: "1f", draft: WIRE_SEEN },
+    },
+  ]);
+  const { id } = JSON.parse(look.out.join("")).result.draft;
+  const ran = await runSubmitDraft(["agent", "--draft", id, "--json"], {
+    reply: answered("submitted", 1),
   });
-
-  test("a person reads the text, its id, that nothing was pressed, and the exact command that submits it", async () => {
-    const ran = await runSubmitDraft(["agent"], { reply: answered("draft", 0, WIRE_SEEN) });
-    const out = ran.out.join("\n");
-    expect(ran.code).toBe(EXIT_CODE.ok);
-    expect(out).toContain(SEEN.text);
-    expect(out).toContain(SEEN.id);
-    expect(out).toContain("nothing was pressed");
-    expect(out).toContain(`seatd submit-draft agent --draft ${SEEN.id}`);
-  });
-
-  test.each([
-    ["dialog", "DIALOG_OPEN"],
-    ["inputHidden", "INPUT_HIDDEN"],
-    ["noDraft", "NO_DRAFT"],
-  ] as const)("%s exits 5 as %s", async (outcome, error) => {
-    const ran = await runSubmitDraft(["agent", "--json"], { reply: answered(outcome, 0) });
-    expect(ran.code).toBe(EXIT_CODE.deliveryFailed);
-    expect(JSON.parse(ran.out.join(""))).toMatchObject({
-      ok: false,
-      error,
-      result: { seat: "agent", outcome, enterPresses: 0 },
-    });
+  expect(ran.code).toBe(EXIT_CODE.ok);
+  expect(ran.asked).toEqual([{ verb: "submitDraft", args: { seat: "agent", draft: SEEN.id } }]);
+  expect(JSON.parse(ran.out.join(""))).toEqual({
+    ok: true,
+    command: "submitDraft",
+    result: { seat: "agent", outcome: "submitted", enterPresses: 1, screenHash: "1f" },
   });
 });
 
-describe("seatd submit-draft <seat> --draft <id>: a press on the text the look reported", () => {
-  test("a submitted draft exits 0, sends the seat and the id, and --json writes the outcome", async () => {
-    const ran = await runSubmitDraft(["agent", "--draft", SEEN.id, "--json"], {
-      reply: answered("submitted", 1),
-    });
-    expect(ran.code).toBe(EXIT_CODE.ok);
-    expect(ran.asked).toEqual([{ verb: "submitDraft", args: { seat: "agent", draft: SEEN.id } }]);
-    expect(JSON.parse(ran.out.join(""))).toEqual({
-      ok: true,
-      command: "submitDraft",
-      result: { seat: "agent", outcome: "submitted", enterPresses: 1, screenHash: "1f" },
-    });
-  });
+test("a human look shows the exact submission command and the press reports what it did", async () => {
+  const look = await runSubmitDraft(["agent"], { reply: answered("draft", 0, WIRE_SEEN) });
+  const out = look.out.join("\n");
+  expect(look.code).toBe(EXIT_CODE.ok);
+  expect(out).toContain(SEEN.text);
+  expect(out).toContain(SEEN.id);
+  expect(out).toContain("nothing was pressed");
+  expect(out).toContain("rows a box hides below what it shows, if any, are not read either");
+  const command = `seatd submit-draft agent --draft ${SEEN.id}`;
+  expect(out).toContain(command);
+  const ran = await runSubmitDraft(command.split(" ").slice(2), { reply: answered("submitted", 1) });
+  expect(ran.code).toBe(EXIT_CODE.ok);
+  expect(ran.out.join("\n")).toContain("pressed Enter once on the draft in agent");
+});
 
-  test("a person reads that Enter was pressed once and the box emptied", async () => {
-    const ran = await runSubmitDraft(["agent", "--draft", SEEN.id], { reply: answered("submitted", 1) });
-    expect(ran.code).toBe(EXIT_CODE.ok);
-    expect(ran.out.join("\n")).toContain("pressed Enter once on the draft in agent");
-  });
+test("a refused draft reports the observed Enter count and hash, whether failure preceded or followed the press", async () => {
+  for (const [outcome, error, enterPresses] of [
+    ["dialog", "DIALOG_OPEN", 0],
+    ["inputHidden", "INPUT_HIDDEN", 0],
+    ["noDraft", "NO_DRAFT", 0],
+    ["notCleared", "NOT_CLEARED", 1],
+    ["seatEnded", "SEAT_ENDED", 1],
+  ] as const) {
+    const variants = [["--draft", SEEN.id]];
+    if (enterPresses === 0) {
+      variants.push([]);
+    }
+    for (const flags of variants) {
+      const label = [outcome, ...flags].join(" ");
+      const ran = await runSubmitDraft(["agent", ...flags, "--json"], {
+        reply: answered(outcome, enterPresses),
+      });
+      expect(ran.code, label).toBe(EXIT_CODE.deliveryFailed);
+      expect(JSON.parse(ran.out.join("")), label).toMatchObject({
+        ok: false,
+        command: "submitDraft",
+        error,
+        result: { seat: "agent", outcome, enterPresses, screenHash: "1f" },
+      });
+    }
+  }
+  const human = await runSubmitDraft(["agent", "--draft", SEEN.id], { reply: answered("notCleared", 1) });
+  expect(human.code).toBe(EXIT_CODE.deliveryFailed);
+  expect(human.err.join("\n")).toContain("look again");
+});
 
-  test.each([
-    ["notCleared", 1, "NOT_CLEARED"],
-    ["seatEnded", 1, "SEAT_ENDED"],
-    ["dialog", 0, "DIALOG_OPEN"],
-    ["inputHidden", 0, "INPUT_HIDDEN"],
-    ["noDraft", 0, "NO_DRAFT"],
-  ] as const)("%s exits 5 as %s, with the daemon's answer under --json", async (outcome, presses, error) => {
-    const ran = await runSubmitDraft(["agent", "--draft", SEEN.id, "--json"], {
-      reply: answered(outcome, presses),
-    });
-    expect(ran.code).toBe(EXIT_CODE.deliveryFailed);
-    expect(JSON.parse(ran.out.join(""))).toMatchObject({
-      ok: false,
-      command: "submitDraft",
-      error,
-      result: { seat: "agent", outcome, enterPresses: presses, screenHash: "1f" },
-    });
+test("a changed draft exits 5 as DRAFT_CHANGED, and a person reads the new text, its id and how to submit it", async () => {
+  const now = { id: "b".repeat(ID_DIGITS), text: "fix the tests, then the docs" };
+  const json = await runSubmitDraft(["agent", "--draft", SEEN.id, "--json"], {
+    reply: answered("draftChanged", 0, now),
   });
-
-  test("a changed draft exits 5 as DRAFT_CHANGED, and a person reads the new text, its id and how to submit it", async () => {
-    const now = { id: "b".repeat(ID_DIGITS), text: "fix the tests, then the docs" };
-    const json = await runSubmitDraft(["agent", "--draft", SEEN.id, "--json"], {
-      reply: answered("draftChanged", 0, now),
-    });
-    const human = await runSubmitDraft(["agent", "--draft", SEEN.id], {
-      reply: answered("draftChanged", 0, now),
-    });
-    expect(json.code).toBe(EXIT_CODE.deliveryFailed);
-    expect(JSON.parse(json.out.join(""))).toMatchObject({
-      ok: false,
-      error: "DRAFT_CHANGED",
-      result: { outcome: "draftChanged", enterPresses: 0, draft: now },
-    });
-    const said = human.err.join("\n");
-    expect(said).toContain(now.text);
-    expect(said).toContain(`seatd submit-draft agent --draft ${now.id}`);
+  const human = await runSubmitDraft(["agent", "--draft", SEEN.id], {
+    reply: answered("draftChanged", 0, now),
   });
-
-  test("notCleared tells a person to look again rather than press again", async () => {
-    const ran = await runSubmitDraft(["agent", "--draft", SEEN.id], { reply: answered("notCleared", 1) });
-    expect(ran.code).toBe(EXIT_CODE.deliveryFailed);
-    expect(ran.err.join("\n")).toContain("look again");
+  expect(json.code).toBe(EXIT_CODE.deliveryFailed);
+  expect(JSON.parse(json.out.join(""))).toMatchObject({
+    ok: false,
+    error: "DRAFT_CHANGED",
+    result: { outcome: "draftChanged", enterPresses: 0, draft: now },
   });
+  const said = human.err.join("\n");
+  expect(said).toContain(now.text);
+  expect(said).toContain(`seatd submit-draft agent --draft ${now.id}`);
 });
 
 describe("seatd submit-draft refused", () => {
-  test("an unknown seat exits 3", async () => {
-    const reply = { ok: false, error: "UNKNOWN_SEAT", reason: "no screen for seat: ghost" };
-    const ran = await runSubmitDraft(["ghost", "--json"], { reply });
-    expect(ran.code).toBe(EXIT_CODE.unknown);
-    expect(JSON.parse(ran.out.join(""))).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
+  test("a daemon refusal keeps its error and distinguishes a missing seat from a denied press", async () => {
+    for (const [seat, error, reason, code] of [
+      ["ghost", "UNKNOWN_SEAT", "no screen for seat: ghost", EXIT_CODE.unknown],
+      [
+        "sh",
+        "BACKEND_DENIED",
+        "submit-draft refused: this seat's provider is a login shell",
+        EXIT_CODE.refused,
+      ],
+    ] as const) {
+      const ran = await runSubmitDraft([seat, "--json"], { reply: { ok: false, error, reason } });
+      expect(ran.code, seat).toBe(code);
+      expect(JSON.parse(ran.out.join("")), seat).toMatchObject({ ok: false, error, reason });
+    }
   });
 
-  test("a refusal exits 4 with the daemon's reason", async () => {
-    const reason = "submit-draft refused: this seat's provider is a login shell";
-    const ran = await runSubmitDraft(["sh", "--json"], {
-      reply: { ok: false, error: "BACKEND_DENIED", reason },
-    });
-    expect(ran.code).toBe(EXIT_CODE.refused);
-    expect(JSON.parse(ran.out.join(""))).toMatchObject({ ok: false, error: "BACKEND_DENIED", reason });
-  });
-
-  test("a daemon without submit-draft is told daemon-too-old, exit 4, and asked nothing", async () => {
+  test("unsupported daemon and missing target both prevent a press but return different exit codes", async () => {
     const ran = await runSubmitDraft(["agent", "--json"], {
       reply: answered("submitted", 1),
       capabilities: ["seat-status"],
@@ -147,48 +130,28 @@ describe("seatd submit-draft refused", () => {
     expect(ran.code).toBe(EXIT_CODE.refused);
     expect(JSON.parse(ran.out.join("")).reason).toStartWith("daemon-too-old");
     expect(ran.asked).toEqual([]);
-  });
-
-  test("no seat is a usage error, exit 2, and asks nothing", async () => {
-    const ran = await runSubmitDraft([], { reply: answered("submitted", 1) });
-    expect(ran.code).toBe(EXIT_CODE.usage);
-    expect(ran.asked).toEqual([]);
+    const absent = await runSubmitDraft([], { reply: answered("submitted", 1) });
+    expect(absent.code).toBe(EXIT_CODE.usage);
+    expect(absent.asked).toEqual([]);
   });
 });
 
-describe("seatd help submit-draft", () => {
-  /** The page as one line, since its note wraps wherever the terminal's width puts the breaks. */
-  const page = helpBlock("submitDraft", PLAIN_LOOK).map(plainText).join(" ").replace(WHITESPACE_RUN, " ");
-
-  test("says how to find the draft, what it guarantees, and what it does not", () => {
-    expect(page).toContain("how an agent finds out what the draft is");
-    expect(page).toContain("--draft <id>");
-    expect(page).toContain("at most once");
-    expect(page).toContain("on the frame it looked at");
-    expect(page).toContain("never types, edits or clears text");
-    expect(page).toContain("not that the program started a turn");
-    expect(page).toContain("look again");
-  });
-
-  test("states its limits: visible rows only, and a slash command's completion menu, not verified live", () => {
-    expect(page).toContain("rows shown");
-    expect(page).toContain("completion menu");
-    expect(page).toContain("not verified against live programs");
-  });
-
-  test("lists exit 5 for a draft that was not submitted, and 3 for an unknown seat", () => {
-    expect(page).toContain("NOT_CLEARED");
-    expect(page).toContain("DRAFT_CHANGED");
-    expect(page).toContain("SEAT_ENDED");
-    const lines = helpBlock("submitDraft", PLAIN_LOOK).map(plainText);
-    expect(lines.some((line) => UNKNOWN_SEAT_CODE.test(line))).toBe(true);
-    expect(lines.some((line) => NOT_SUBMITTED_CODE.test(line))).toBe(true);
-  });
-
-  test("is listed under Keyboard on the summary", () => {
-    const lines = helpBlock(undefined, PLAIN_LOOK).map(plainText);
-    const heading = lines.indexOf("Keyboard");
-    const keyboard = lines.slice(heading + 1, heading + 1 + KEYBOARD_COMMANDS);
-    expect(keyboard.some((line) => line.startsWith("  submit-draft "))).toBe(true);
-  });
+test("submit-draft help explains how to look, the limits of a press and the failure codes", () => {
+  const lines = helpBlock("submitDraft", PLAIN_LOOK).map(plainText);
+  const page = lines.join(" ").replace(WHITESPACE_RUN, " ");
+  expect(page).toContain("how an agent finds out what the draft is");
+  expect(page).toContain("--draft <id>");
+  expect(page).toContain("at most once");
+  expect(page).toContain("on the frame it looked at");
+  expect(page).toContain("never types, edits or clears text");
+  expect(page).toContain("not that the program started a turn");
+  expect(page).toContain("look again");
+  expect(page).toContain("rows shown");
+  expect(page).toContain("completion menu");
+  expect(page).toContain("not verified against live programs");
+  expect(page).toContain("NOT_CLEARED");
+  expect(page).toContain("DRAFT_CHANGED");
+  expect(page).toContain("SEAT_ENDED");
+  expect(lines.some((line) => UNKNOWN_SEAT_CODE.test(line))).toBe(true);
+  expect(lines.some((line) => NOT_SUBMITTED_CODE.test(line))).toBe(true);
 });

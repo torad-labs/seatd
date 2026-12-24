@@ -43,37 +43,25 @@ function seatsFromJson(line: string): readonly Record<string, unknown>[] {
   return seats.filter(isJsonObjectValue);
 }
 
-describe("spawn and list classification CLI flags", () => {
-  test("parses spawn classification flags and keeps bare stdin mode intact", () => {
-    expect(parseCommandLine({ argv: ["spawn"], cwd: "/" })).toMatchObject({
-      kind: "run",
-      command: { name: "spawn" },
-    });
-    expect(
-      parseCommandLine({
-        argv: ["spawn", "--kind", "worker", "--ephemeral", "--tag", "run=r-1", "--tag", "run=r-2"],
-        cwd: "/",
-      }),
-    ).toMatchObject({
-      kind: "run",
-      command: {
-        name: "spawn",
-        classification: { kind: "worker", isEphemeral: true, tags: { run: "r-2" } },
-      },
-    });
-    expect(parseCommandLine({ argv: ["spawn", "--kind", "batch"], cwd: "/" }).kind).toBe("usage");
-    expect(parseCommandLine({ argv: ["spawn", "--tag", "missing-equals"], cwd: "/" }).kind).toBe("usage");
+test("parses spawn classification flags and keeps bare stdin mode intact", () => {
+  expect(parseCommandLine({ argv: ["spawn"], cwd: "/" })).toMatchObject({
+    kind: "run",
+    command: { name: "spawn" },
   });
-
-  test("parses list --kind and --exclude-ephemeral and refuses unknown kinds", () => {
-    expect(
-      parseCommandLine({ argv: ["list", "--kind", "interactive", "--exclude-ephemeral"], cwd: "/" }),
-    ).toMatchObject({
-      kind: "run",
-      command: { name: "list", kind: "interactive", shouldExcludeEphemeral: true },
-    });
-    expect(parseCommandLine({ argv: ["list", "--kind", "batch"], cwd: "/" }).kind).toBe("usage");
+  expect(
+    parseCommandLine({
+      argv: ["spawn", "--kind", "worker", "--ephemeral", "--tag", "run=r-1", "--tag", "run=r-2"],
+      cwd: "/",
+    }),
+  ).toMatchObject({
+    kind: "run",
+    command: {
+      name: "spawn",
+      classification: { kind: "worker", isEphemeral: true, tags: { run: "r-2" } },
+    },
   });
+  expect(parseCommandLine({ argv: ["spawn", "--kind", "batch"], cwd: "/" }).kind).toBe("usage");
+  expect(parseCommandLine({ argv: ["spawn", "--tag", "missing-equals"], cwd: "/" }).kind).toBe("usage");
 });
 
 describe("statusWire and statusBlock classification display", () => {
@@ -112,66 +100,81 @@ describe("statusWire and statusBlock classification display", () => {
   });
 });
 
-describe("listCommand filtering", () => {
-  test("filters raw JSON rows while preserving newer daemon fields and defaulting older rows to interactive", async () => {
-    const daemon = startDaemon(
-      () => ({
-        ok: true,
-        result: {
-          seats: [
-            { seat: "legacy-human", pid: 1, exited: false, futureField: "kept" },
-            { seat: "worker-keep", pid: 2, exited: false, kind: "worker", ephemeral: false, tags: {} },
-            { seat: "worker-temp", pid: 3, exited: false, kind: "worker", ephemeral: true, tags: { a: "1" } },
-          ],
-        },
-      }),
-      { verb: "list" },
-    );
-    try {
-      const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
-      if (!opened.ok) {
-        throw new Error(opened.error.reason);
-      }
-      const client = opened.value;
-      try {
-        const runFilter = async (
-          kind: "interactive" | "worker" | undefined,
-          shouldExcludeEphemeral: boolean,
-        ): Promise<readonly Record<string, unknown>[]> => {
-          const out: string[] = [];
-          const output: Output = {
-            out: (line: string): void => {
-              out.push(line);
-            },
-            err: (line: string): never => {
-              throw new Error(line);
-            },
-          };
-          const context: CommandContext = {
-            client,
-            report: { command: "list", isJson: true, output, looks: PLAIN_LOOKS },
-            environment: { env: {}, cwd: "/", isStdinTty: false, output, readStdin: async () => "" },
-          };
-          const code = await listCommand({ name: "list", levels: [], kind, shouldExcludeEphemeral }, context);
-          expect(code).toBe(0);
-          return seatsFromJson(out[0] ?? "{}");
-        };
+async function runFilter(
+  client: CommandContext["client"],
+  ...flags: string[]
+): Promise<{ readonly code: number; readonly seats: readonly Record<string, unknown>[] }> {
+  const parsed = parseCommandLine({ argv: ["list", "--by", "none", ...flags], cwd: "/" });
+  if (parsed.kind !== "run" || parsed.command.name !== "list") {
+    throw new Error(`expected a list command for ${flags.join(" ")}`);
+  }
+  const out: string[] = [];
+  const output: Output = {
+    out: (line: string): void => {
+      out.push(line);
+    },
+    err: (line: string): never => {
+      throw new Error(line);
+    },
+  };
+  const context: CommandContext = {
+    client,
+    report: { command: "list", isJson: true, output, looks: PLAIN_LOOKS },
+    environment: { env: {}, cwd: "/", isStdinTty: false, output, readStdin: async () => "" },
+  };
+  const code = await listCommand(parsed.command, context);
+  return { code, seats: seatsFromJson(out[0] ?? "{}") };
+}
 
-        expect(await runFilter("interactive", false)).toEqual([
-          { seat: "legacy-human", pid: 1, exited: false, futureField: "kept" },
-        ]);
-        expect(await runFilter(undefined, true)).toEqual([
+test("list --kind and --exclude-ephemeral filter raw rows while preserving newer fields and treating old rows as interactive", async () => {
+  expect(parseCommandLine({ argv: ["list", "--kind", "batch"], cwd: "/" }).kind).toBe("usage");
+  expect(
+    parseCommandLine({ argv: ["list", "--kind", "interactive", "--exclude-ephemeral"], cwd: "/" }),
+  ).toMatchObject({
+    kind: "run",
+    command: { name: "list", kind: "interactive", shouldExcludeEphemeral: true },
+  });
+  const daemon = startDaemon(
+    () => ({
+      ok: true,
+      result: {
+        seats: [
           { seat: "legacy-human", pid: 1, exited: false, futureField: "kept" },
           { seat: "worker-keep", pid: 2, exited: false, kind: "worker", ephemeral: false, tags: {} },
-        ]);
-        expect(await runFilter("worker", true)).toEqual([
-          { seat: "worker-keep", pid: 2, exited: false, kind: "worker", ephemeral: false, tags: {} },
-        ]);
-      } finally {
-        client.close();
+          { seat: "worker-temp", pid: 3, exited: false, kind: "worker", ephemeral: true, tags: { a: "1" } },
+        ],
+      },
+    }),
+    { verb: "list" },
+  );
+  try {
+    const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
+    if (!opened.ok) {
+      throw new Error(opened.error.reason);
+    }
+    const client = opened.value;
+    try {
+      const human = { seat: "legacy-human", pid: 1, exited: false, futureField: "kept" };
+      const worker = {
+        seat: "worker-keep",
+        pid: 2,
+        exited: false,
+        kind: "worker",
+        ephemeral: false,
+        tags: {},
+      };
+      for (const [flags, seats] of [
+        [["--kind", "interactive", "--exclude-ephemeral"], [human]],
+        [["--kind", "interactive"], [human]],
+        [["--exclude-ephemeral"], [human, worker]],
+        [["--kind", "worker", "--exclude-ephemeral"], [worker]],
+      ] as const) {
+        expect(await runFilter(client, ...flags), flags.join(" ")).toEqual({ code: 0, seats });
       }
     } finally {
-      daemon.stop();
+      client.close();
     }
-  });
+  } finally {
+    daemon.stop();
+  }
 });

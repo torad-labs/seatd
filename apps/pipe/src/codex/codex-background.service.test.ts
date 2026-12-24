@@ -104,58 +104,56 @@ async function closed({ world }: Scene): Promise<void> {
   await world.running;
 }
 
-test("a command its turn leaves running is a task, which ends as Codex says it did", async () => {
-  const scene = await leftRunning();
-  const before = await factsOf(scene.world);
-  expect(before.filter(({ name }) => name === "taskStarted")).toMatchObject([
-    { kind: "background", title: "sleep 60" },
-  ]);
-  expect(before.some(({ name }) => name === "taskEnded")).toBe(false);
-  scene.say("item/completed", { item: { ...COMMAND, status: "completed", aggregatedOutput: "ok" } });
-  await waitUntil(
-    () => scene.world.emitted.some((line) => line.subtype === "task_notification"),
-    "task over",
-  );
-  expect(await factsOf(scene.world)).toContainEqual(
-    expect.objectContaining({ name: "taskEnded", status: "succeeded" }),
-  );
-  await closed(scene);
-});
-
-test("a command is let go by a turn that was over before Codex named it", async () => {
-  const scene = await leftRunning("ended", true);
-  expect((await factsOf(scene.world)).filter(({ name }) => name === "taskStarted")).toMatchObject([
-    { kind: "background", title: "sleep 60" },
-  ]);
-  await closed(scene);
-});
-
-test("a command that ends by itself as it is being stopped ends as Codex says it did", async () => {
-  const scene = await leftRunning("refused");
-  const error = "stop_task: Codex says the command is no longer running";
-  expect(await stopped(scene)).toMatchObject({ response: { subtype: "error", error } });
-  const ends = (await factsOf(scene.world)).filter(({ name }) => name === "taskEnded");
-  expect(ends).toMatchObject([{ status: "succeeded" }]);
-  await closed(scene);
-});
-
-test("a stop succeeds once the command's processes are gone, and its task is stopped, not failed", async () => {
-  const scene = await leftRunning("ended");
-  expect(await stopped(scene)).toMatchObject({ response: { subtype: "success" } });
-  const ends = (await factsOf(scene.world)).filter(({ name }) => name === "taskEnded");
-  expect(ends).toMatchObject([{ status: "stopped" }]);
-  await closed(scene);
-});
-
-test.each(["running", "unseen"] as const)(
-  "Codex's own word that it ended the command is no success when it is %s",
-  async (end) => {
-    const scene = await leftRunning(end);
-    expect(await stopped(scene)).toMatchObject({ response: { subtype: "error" } });
-    expect((await factsOf(scene.world)).some(({ name }) => name === "taskEnded")).toBe(false);
+test("a command outliving its turn stays a background task until completion, even when the turn id came last", async () => {
+  for (const isNamedLast of [false, true]) {
+    const scene = await leftRunning("ended", isNamedLast);
+    const timing = `id after turn completion: ${isNamedLast}`;
+    const before = await factsOf(scene.world);
+    expect(
+      before.filter(({ name }) => name === "taskStarted"),
+      timing,
+    ).toMatchObject([{ kind: "background", title: "sleep 60" }]);
+    expect(
+      before.some(({ name }) => name === "taskEnded"),
+      timing,
+    ).toBe(false);
+    scene.say("item/completed", { item: { ...COMMAND, status: "completed", aggregatedOutput: "ok" } });
+    await waitUntil(
+      () => scene.world.emitted.some((line) => line.subtype === "task_notification"),
+      "task over",
+    );
+    expect(await factsOf(scene.world), timing).toContainEqual(
+      expect.objectContaining({ name: "taskEnded", status: "succeeded" }),
+    );
     await closed(scene);
-  },
-);
+  }
+});
+
+test("Stop and the task's final fact agree with the observed terminal exit, never just the request", async () => {
+  for (const [end, response, expected] of [
+    [
+      "refused",
+      { subtype: "error", error: "stop_task: Codex says the command is no longer running" },
+      ["succeeded"],
+    ],
+    ["ended", { subtype: "success" }, ["stopped"]],
+    ["running", { subtype: "error", error: expect.stringContaining("still running") }, []],
+    ["unseen", { subtype: "error", error: expect.stringContaining("could not be seen to be gone") }, []],
+  ] as const) {
+    const scene = await leftRunning(end);
+    expect(await stopped(scene), end).toMatchObject({ response });
+    const facts = await factsOf(scene.world);
+    expect(
+      facts.filter(({ name }) => name === "taskStarted"),
+      end,
+    ).toHaveLength(1);
+    expect(
+      facts.filter(({ name }) => name === "taskEnded").map(({ status }) => status),
+      end,
+    ).toEqual([...expected]);
+    await closed(scene);
+  }
+});
 
 test("Codex's plan and settings are told as facts", async () => {
   const scene = await leftRunning();

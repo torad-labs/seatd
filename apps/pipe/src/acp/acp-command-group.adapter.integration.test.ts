@@ -52,6 +52,7 @@ test("a group with a process that runs is known, and gone once that process has 
     expect(isMemberSeenRunning(hostReads(), child.pid)).toBe(false);
     // The pass made while it ran is asked again, and answers for now: nothing it said before is kept.
     expect(await groupStateFrom(child.pid, pass)).toBe("gone");
+    expect(await groupStateFrom(child.pid, groupReadsOfOnePass())).toBe("gone");
   } finally {
     endEach(ends);
   }
@@ -92,17 +93,5 @@ test("a group whose every process has exited and is not yet reaped is known howe
     expect(await groupStateFrom(group, pass)).toBe("gone");
   } finally {
     end();
-  }
-});
-
-test("a number the system has no group of is gone", async () => {
-  const ends: End[] = [];
-  const child = startShell(ends, ["true"], { env: Bun.env });
-  try {
-    await child.exited;
-    expect(await groupStateOf(child.pid)).toBe("gone");
-    expect(await groupStateFrom(child.pid, groupReadsOfOnePass())).toBe("gone");
-  } finally {
-    endEach(ends);
   }
 });

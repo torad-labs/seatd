@@ -129,59 +129,42 @@ async function endSession(world: AnswerWorld): Promise<void> {
   await world.running;
 }
 
-test.each([
-  [
-    "an allow echoing the card's call is accepted",
-    allowed(
-      wireObject([
-        ["updatedInput", { command: COMMAND }],
-        ["toolUseID", "tool-1"],
-      ]),
-    ),
-    "accept",
-  ],
-  ["an allow naming nothing more is accepted", allowed({}), "accept"],
-  [
-    "an allow of an edited command is declined",
-    allowed({ updatedInput: { command: "rm -rf /" } }),
-    "decline",
-  ],
-  ["an allow of another call is declined", allowed(wireObject([["toolUseID", "tool-2"]])), "decline"],
-  ["a deny is declined", { subtype: "success", response: { behavior: "deny", message: "No" } }, "decline"],
-  ["a failed card is declined", { subtype: "error", error: "Desktop could not ask" }, "decline"],
-  [
-    "an answer neither allow nor deny is declined",
-    { subtype: "success", response: { behavior: "maybe" } },
-    "decline",
-  ],
-] as const)("%s, once", async (_name, response, decision) => {
-  const world = await askedWorld();
-  world.stdin.push(answerLine(world.card, response));
-  // A second answer to the same card finds it settled.
-  world.stdin.push(answerLine(world.card, allowed({})));
-  await settled(world);
-  await endSession(world);
+test("only approval of the original call accepts, and a second answer changes nothing", async () => {
+  for (const [name, response, decision] of [
+    [
+      "an allow echoing the card's call is accepted",
+      allowed(
+        wireObject([
+          ["updatedInput", { command: COMMAND }],
+          ["toolUseID", "tool-1"],
+        ]),
+      ),
+      "accept",
+    ],
+    ["an allow naming nothing more is accepted", allowed({}), "accept"],
+    [
+      "an allow of an edited command is declined",
+      allowed({ updatedInput: { command: "rm -rf /" } }),
+      "decline",
+    ],
+    ["an allow of another call is declined", allowed(wireObject([["toolUseID", "tool-2"]])), "decline"],
+    ["a deny is declined", { subtype: "success", response: { behavior: "deny", message: "No" } }, "decline"],
+    ["a failed card is declined", { subtype: "error", error: "Desktop could not ask" }, "decline"],
+    [
+      "an answer neither allow nor deny is declined",
+      { subtype: "success", response: { behavior: "maybe" } },
+      "decline",
+    ],
+  ] as const) {
+    const world = await askedWorld();
+    world.stdin.push(answerLine(world.card, response));
+    // A second answer to the same card finds it settled.
+    world.stdin.push(answerLine(world.card, allowed({})));
+    await settled(world);
+    await endSession(world);
 
-  expect(world.answered).toEqual([{ id: "approval", result: { decision } }]);
-});
-
-test("an allow arriving after the turn ended answers nothing", async () => {
-  const world = await askedWorld();
-  world.codex.emit(TURN_COMPLETED);
-  await waitUntil(() => world.emitted.some((line) => line.type === "result"));
-  world.stdin.push(answerLine(world.card, allowed({})));
-  await settled(world);
-  world.stdin.end();
-  await world.running;
-
-  // The ended turn withdrew the card and declined it; the late allow neither answers again nor accepts.
-  expect(world.answered).toEqual([{ id: "approval", result: { decision: "decline" } }]);
-  expect(world.emitted).toContainEqual(
-    wireObject([
-      ["type", "control_cancel_request"],
-      ["request_id", world.card.request_id],
-    ]),
-  );
+    expect(world.answered, name).toEqual([{ id: "approval", result: { decision } }]);
+  }
 });
 
 test("only a resolution can overtake a held compaction, and a late allow answers nothing", async () => {
@@ -224,39 +207,54 @@ function cancelOf(card: JsonRecord): JsonRecord {
   ]);
 }
 
-test.each(["dontAsk", "plan"])(
-  "a switch to %s declines the open card before the mode is applied, and a later allow accepts nothing",
-  async (mode) => {
+test("closing a card cancels it once and fences late approval; a Codex resolution needs no reply", async () => {
+  for (const [event, decisions] of [
+    ["turn end", ["decline"]],
+    ["dontAsk", ["decline"]],
+    ["plan", ["decline"]],
+    ["resolved", []],
+  ] as const) {
     const world = await askedWorld();
-    world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode }));
-    await waitUntil(() =>
-      world.emitted.some((line) => recordField(line, "response")?.request_id === "mode-1"),
-    );
+    const cancellation = cancelOf(world.card);
+    const boundary = (line: JsonRecord): boolean => {
+      if (event === "turn end") {
+        return line.type === "result";
+      }
+      if (event === "resolved") {
+        return Bun.deepEquals(line, cancellation);
+      }
+      return recordField(line, "response")?.request_id === "mode-1";
+    };
+    if (event === "turn end") {
+      world.codex.emit(TURN_COMPLETED);
+    } else if (event === "resolved") {
+      world.codex.emit({
+        jsonrpc: "2.0",
+        method: "serverRequest/resolved",
+        params: { threadId: "thread-1", requestId: "approval" },
+      });
+    } else {
+      world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: event }));
+    }
+    await waitUntil(() => world.emitted.some(boundary), event);
+    const cancelled = world.emitted.filter((line) => Bun.deepEquals(line, cancellation));
+    expect(cancelled, event).toEqual([cancellation]);
+    const at = world.emitted.findIndex((line) => Bun.deepEquals(line, cancellation));
+    expect(at, event).toBeGreaterThan(-1);
+    expect(at <= world.emitted.findIndex(boundary), event).toBe(true);
     world.stdin.push(answerLine(world.card, allowed({})));
     await settled(world);
-    await endSession(world);
-
-    expect(world.answered).toEqual([{ id: "approval", result: { decision: "decline" } }]);
-    const modeApplied = world.emitted.findIndex(
-      (line) => recordField(line, "response")?.request_id === "mode-1",
+    if (event !== "turn end") {
+      world.codex.emit(TURN_COMPLETED);
+    }
+    world.stdin.end();
+    await world.running;
+    expect(world.answered, event).toEqual(
+      decisions.map((decision) => ({ id: "approval", result: { decision } })),
     );
-    const cancelled = world.emitted.findIndex((line) => Bun.deepEquals(line, cancelOf(world.card)));
-    expect(cancelled).toBeGreaterThan(-1);
-    expect(cancelled).toBeLessThan(modeApplied);
-  },
-);
-
-test("a request Codex resolved without the session's answer withdraws its card, and a later allow answers nothing", async () => {
-  const world = await askedWorld();
-  world.codex.emit({
-    jsonrpc: "2.0",
-    method: "serverRequest/resolved",
-    params: { threadId: "thread-1", requestId: "approval" },
-  });
-  await waitUntil(() => world.emitted.some((line) => Bun.deepEquals(line, cancelOf(world.card))));
-  world.stdin.push(answerLine(world.card, allowed({})));
-  await settled(world);
-  await endSession(world);
-
-  expect(world.answered).toEqual([]);
+    expect(
+      world.emitted.filter((line) => Bun.deepEquals(line, cancellation)),
+      event,
+    ).toEqual([cancellation]);
+  }
 });

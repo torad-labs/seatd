@@ -31,14 +31,12 @@ function signalledFolder(): { readonly dir: string; readonly token: string } {
   return { dir, token };
 }
 
-test("a folder removed with a launch of it not verified ended leaves what its stop did to that launch", () => {
+test("a signalled launch outlives folder removal until that launch alone is verified ended", () => {
   const { dir, token } = signalledFolder();
   removeLaunchWitnessDirSync(dir);
   expect(isInLedgerSync(dir, "signalled", token)).toBe(true);
-});
-
-test("a folder removed once its launches were verified ended takes what its stops did to those alone", () => {
-  const { dir, token } = signalledFolder();
+  mkdirSync(`${dir}/launches`, { recursive: true, mode: PRIVATE_FOLDER });
+  writeFileSync(`${dir}/launches/${token}`, "", { mode: PRIVATE_FILE });
   const later = crypto.randomUUID();
   writeLedgerSync(dir, "signalled", later);
   // A launch that came into the folder after its launches were read and verified is not among them.

@@ -31,37 +31,40 @@ function rowOf(scene: Parameters<typeof rowsOf>[0], toolUseId: string): string {
   return rowsOf(scene, toolUseId)[0] ?? "";
 }
 
-test("Stop on the call's row and on its task's row name one launch, bound while the call was in the foreground", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  const callRow = rowOf(scene, "call-a");
-  const launch = launchToken(scene, STEP_A);
-  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ kind: "command", taskId: "call-a", launch });
-
-  tellTask(scene, { step: STEP_A });
-  const taskRow = rowOf(scene, taskName(STEP_A));
-  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ kind: "command", taskId: "call-a", launch });
-  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({
-    kind: "command",
-    taskId: taskName(STEP_A),
-    launch,
-  });
-});
-
-test("a launch bound to its invocation stays that invocation's when its call id is used again", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-x", step: STEP_A, command: SLEEP });
-  const firstRow = rowOf(scene, "call-x");
-  expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  tellTask(scene, { step: STEP_A });
-
-  // The id now names two launches in the witness's record; the first invocation's was bound before it did.
-  beginCommand(scene, { id: "call-x", step: STEP_B, command: SLEEP });
-  expect(tokenOf(scene, "call-x")).toBe("ambiguous");
-  expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_A)))).toMatchObject({
-    launch: launchToken(scene, STEP_A),
-  });
+test("both rows retain their foreground launch when a later command reuses the call or task name", () => {
+  for (const collision of ["call id", "task name"]) {
+    const scene = sceneOf();
+    const id = "call-a";
+    const task = taskName(STEP_A);
+    beginCommand(scene, { id, step: STEP_A, command: SLEEP });
+    const callRow = rowOf(scene, id);
+    const launch = launchToken(scene, STEP_A);
+    expect(scene.drawer.taskToStop(callRow), collision).toMatchObject({
+      kind: "command",
+      taskId: id,
+      launch,
+    });
+    tellTask(scene, { step: STEP_A });
+    const taskRow = rowOf(scene, task);
+    const bound = [
+      [callRow, id],
+      [taskRow, task],
+    ] as const;
+    for (const [row, taskId] of bound) {
+      expect(scene.drawer.taskToStop(row), collision).toMatchObject({ kind: "command", taskId, launch });
+    }
+    let reused = task;
+    if (collision === "call id") {
+      beginCommand(scene, { id, step: STEP_B, command: SLEEP });
+      reused = id;
+    } else {
+      announce(scene, { names: ["call-other", task], step: STEP_LATER });
+    }
+    expect(tokenOf(scene, reused), collision).toBe("ambiguous");
+    for (const [row, taskId] of bound) {
+      expect(scene.drawer.taskToStop(row), collision).toMatchObject({ kind: "command", taskId, launch });
+    }
+  }
 });
 
 test("a call that bears the id Desktop knows another call by is not that call: each row names its own launch", () => {
@@ -106,20 +109,6 @@ test("one launch recorded for two invocations is neither's: both Stops are refus
   expect(scene.logs.filter((line) => line.includes("outcome=launch_binding_conflict"))).toHaveLength(2);
 });
 
-test("a task's name that a second launch comes to claim leaves both rows bound to the launch their own call was announced with", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  tellTask(scene, { step: STEP_A });
-  const callRow = rowOf(scene, "call-a");
-  const taskRow = rowOf(scene, taskName(STEP_A));
-  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  // Another call's hook then announces the very same task name: the call's own id still tells which launch is its.
-  announce(scene, { names: ["call-other", taskName(STEP_A)], step: STEP_LATER });
-
-  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-});
-
 test("for a call id used again, Stop on either row of the new command names that command's launch, by its task's name alone", () => {
   const scene = sceneOf();
   beginCommand(scene, { id: "call-x", step: STEP_A, command: SLEEP });
@@ -146,39 +135,32 @@ test("for a call id used again, Stop on either row of the new command names that
   expect(endsOf(scene, earlierRow)).toEqual(["completed"]);
 });
 
-test("a stop seen on the task's row ends it at once, and its call's row as stopped when agy answers the call", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  tellTask(scene, { step: STEP_A });
-  const callRow = rowOf(scene, "call-a");
-  const taskRow = rowOf(scene, taskName(STEP_A));
-
-  scene.drawer.endStoppedTask(taskName(STEP_A));
-  expect(endsOf(scene, taskRow)).toEqual(["stopped"]);
-  // The call keeps its result: its row ends when `agy` gives it, as that stop whatever `agy` calls it.
-  expect(endsOf(scene, callRow)).toEqual([]);
-  answerCall(scene, { id: "call-a", text: "exit 0" });
-  expect(endsOf(scene, callRow)).toEqual(["stopped"]);
-  expect(endsOf(scene, taskRow)).toEqual(["stopped"]);
-});
-
-test.each([
-  { said: "failed", reads: [], ends: ["stopped"] },
-  { said: "completed", reads: ["completed"], ends: ["completed"] },
-] as const)(
-  "after a Stop this session signalled on the call, a task report of $said ends the task once: a failure as stopped once the stop sees the group gone, a success as completed",
-  ({ said, reads, ends }) => {
+test("the task ends once on a witnessed Stop or a prior success; its call waits for the agent's own answer", () => {
+  const reports = [
+    ["no report", undefined, [], ["stopped"]],
+    ["failure while Stop is pending", "failed", [], ["stopped"]],
+    ["success while Stop is pending", "completed", ["completed"], ["completed"]],
+  ] as const;
+  for (const [label, status, before, after] of reports) {
     const scene = sceneOf();
     beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
     tellTask(scene, { step: STEP_A });
-    scene.drawer.noteStopPending("call-a");
-
-    scene.drawer.completeExternalTask(taskName(STEP_A), { status: said, summary: "exit" });
-    expect(endsOf(scene, rowOf(scene, taskName(STEP_A)))).toEqual(reads);
-    scene.drawer.endStoppedTask(taskName(STEP_A));
-    expect(endsOf(scene, rowOf(scene, taskName(STEP_A)))).toEqual(ends);
-  },
-);
+    const task = taskName(STEP_A);
+    const callRow = rowOf(scene, "call-a");
+    const taskRow = rowOf(scene, task);
+    if (status !== undefined) {
+      scene.drawer.noteStopPending("call-a");
+      scene.drawer.completeExternalTask(task, { status, summary: "exit" });
+    }
+    expect(endsOf(scene, taskRow), label).toEqual(before);
+    scene.drawer.endStoppedTask(task);
+    expect(endsOf(scene, taskRow), label).toEqual(after);
+    expect(endsOf(scene, callRow), label).toEqual([]);
+    answerCall(scene, { id: "call-a", text: "exit 0" });
+    expect(endsOf(scene, callRow), label).toEqual(after);
+    expect(endsOf(scene, taskRow), label).toEqual(after);
+  }
+});
 
 test("two commands of one command line are not each other's rows: a stop of one marks nothing of the other", () => {
   const scene = sceneOf();

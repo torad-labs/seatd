@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { argvFor, inScene, PLAN, SCOPE, SEAT, SEAT_TOKEN, until } from "./_pipe-scene.ts";
+import { argvFor, GROUP, inScene, PLAN, PROGRAM, SCOPE, SEAT, SEAT_TOKEN, until } from "./_pipe-scene.ts";
 import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
@@ -53,6 +53,16 @@ describe("a line seatd handed over just before it restarted", () => {
       expect(seated?.read?.join("")).toBe(
         `${DESKTOP_FIRST}{"type":"user","message":"half of a line"}\n${HIS_TURN}\n${NEXT_TURN}\n`,
       );
+      const [first, again] = daemon.sent("pipeSpawn");
+      expect(first).toMatchObject({ seat: SEAT, group: GROUP });
+      expect(first).not.toHaveProperty("hostSession");
+      expect(again).not.toHaveProperty("hostSession");
+      expect(again).toMatchObject({
+        seat: SEAT,
+        group: GROUP,
+        provider: PROGRAM,
+        adopt: { pid: seated?.pid ?? 0, scope: SCOPE, token: SEAT_TOKEN },
+      });
       // The first ask the next daemon hears says the old daemon's line went in; a daemon's ids carry its start, so
       // the next one settles nothing of its own by it. The one after says its own line went in.
       const [, afterRestart, afterNext] = daemon.sent("pipeInput");
@@ -63,6 +73,7 @@ describe("a line seatd handed over just before it restarted", () => {
       host.close();
       seated?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
+      expect(daemon.reports().at(-1)).toMatchObject({ kind: "exited", code: 0 });
     });
   });
 });

@@ -30,18 +30,12 @@ function brokenOf(trace: Trace): readonly string[] {
   return readViolations(trace).map((violation) => `${violation.subject} (${violation.about})`);
 }
 
-test("agy finishing a prompt has read the message joined to it, so its echo then is not early", () => {
-  expect(brokenOf([...JOINED, echo("user-3"), echo("user-2"), result("user-1")])).toEqual([]);
-});
-
-test("an echo of a message joined to a prompt agy took, before agy read or finished it, is early", () => {
+test("a joined message must echo after its prompt is read or finished, and before the result", () => {
   const given = JOINED.findLastIndex((event) => event.kind === "prompt") + 1;
   expect(brokenOf([...JOINED.slice(0, given), echo("user-2")])).toEqual([
     "an echo before agy read the message (user-2)",
   ]);
-});
-
-test("a result while a message joined to a prompt agy took is unshown is a message left in the waiting band", () => {
+  expect(brokenOf([...JOINED, echo("user-3"), echo("user-2"), result("user-1")])).toEqual([]);
   expect(brokenOf([...JOINED, echo("user-3"), result("user-1")])).toEqual([
     "a result while a steered message was not shown (user-2)",
   ]);
@@ -65,16 +59,15 @@ const LOST_UNSEEN: Trace = [
   { kind: "read", launch: 1, prompt: 3, isCut: false },
 ];
 
-test("a message first shown unseen, given again as its own prompt to an agy whose reads show, waits to be read", () => {
-  const again: Trace = [{ kind: "prompt", launch: 1, prompt: 4, message: "user-2" }, echo("user-2")];
-  expect(brokenOf([...LOST_UNSEEN, ...again])).toEqual(["an echo before agy read the message (user-2)"]);
-});
-
-test("a message first shown unseen, given again joined to an agy whose reads show, waits to be read", () => {
-  const again: Trace = [
+test("a replacement with visible reads cannot echo an unseen message early, even when joined", () => {
+  const own: Trace = [{ kind: "prompt", launch: 1, prompt: 4, message: "user-2" }];
+  const joined: Trace = [
     { kind: "user", uuid: "user-3" },
     { kind: "prompt", launch: 1, prompt: 4, message: "user-3", joined: ["user-2"] },
-    echo("user-2"),
   ];
-  expect(brokenOf([...LOST_UNSEEN, ...again])).toEqual(["an echo before agy read the message (user-2)"]);
+  for (const [how, again] of Object.entries({ own, joined })) {
+    expect(brokenOf([...LOST_UNSEEN, ...again, echo("user-2")]), how).toEqual([
+      "an echo before agy read the message (user-2)",
+    ]);
+  }
 });

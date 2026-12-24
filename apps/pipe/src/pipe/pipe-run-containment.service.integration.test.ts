@@ -50,6 +50,7 @@ const UNWRAPPED_PLAN: JsonValue = {
     scope: SCOPE,
   },
 };
+/** Exits a program may meet at once: success, the code a wrapper fails with, and the program's own. */
 const AT_ONCE_EXITS: readonly { readonly code: number }[] = [
   { code: 0 },
   { code: SCOPE_FAILED_EXIT },
@@ -116,71 +117,79 @@ describe("a program started through a wrapper and never seen in its containment"
       expect(mark.isCleared()).toBe(true);
     });
   });
-
-  test.each(AT_ONCE_EXITS)(
-    "that ended on its own between two looks exits with its own $code and is never run twice",
-    async ({ code }) => {
+  test("an early exit without proof of a missed start is final, including a signal with an absent mark", async () => {
+    for (const [label, mark, code, signal, expected] of [
+      ["unavailable", undefined, SCOPE_FAILED_EXIT, undefined, SCOPE_FAILED_EXIT],
+      ["unknown", fakeStartMark("unknown"), SCOPE_FAILED_EXIT, undefined, SCOPE_FAILED_EXIT],
+      ["terminated", fakeStartMark("absent"), undefined, "SIGTERM", SIGNAL_EXIT_BASE + SIGTERM_NUMBER],
+    ] as const) {
       await inScene({}, async ({ daemon, host, deps }) => {
-        const mark = fakeStartMark("left");
+        host.onStart((process) => {
+          process.end({ code, signal });
+        });
+        const given = mark && { startMark: mark.startMark };
+        expect(await runPipe(argvFor(daemon.root), { ...deps, ...given }), label).toBe(expected);
+        expect(host.started, label).toHaveLength(1);
+        expect(
+          daemon.reports().map((report) => report.kind),
+          label,
+        ).toEqual(["failed"]);
+      });
+    }
+  });
+});
+
+test("an immediate exit is final for both a marked and an unwrapped program, but only the latter reports started", async () => {
+  const plain = [PROGRAM, ...PROGRAM_ARGS];
+  for (const { code } of AT_ONCE_EXITS) {
+    const label = `exit ${code}`;
+    const mark = fakeStartMark("left");
+    for (const [script, settings, argv] of [
+      [{}, { startMark: mark.startMark }, [...WRAPPER, ...MARK_ARGV, ...plain]],
+      [{ pipeSpawn: UNWRAPPED_PLAN }, {}, plain],
+    ] as const) {
+      await inScene(script, async ({ daemon, host, deps }) => {
         host.onStart((process) => {
           process.end({ code, signal: undefined });
         });
-        expect(await runPipe(argvFor(daemon.root), { ...deps, startMark: mark.startMark })).toBe(code);
-        expect(host.started).toHaveLength(1);
-        expect(daemon.reports()).toEqual([
+        expect(await runPipe(argvFor(daemon.root), { ...deps, ...settings }), label).toBe(code);
+        expect(
+          host.started.map((process) => process.argv),
+          label,
+        ).toEqual([[...argv]]);
+        const [seated] = host.started;
+        let reports: PipeReportEvent[] = [
           { kind: "failed", reason: "the program ended before it was seen in its scope" },
-        ]);
-        expect(mark.isCleared()).toBe(true);
+        ];
+        if ("pipeSpawn" in script) {
+          reports = [
+            { kind: "started", pid: seated?.pid ?? 0 },
+            { kind: "exited", code, signal: undefined },
+          ];
+        }
+        expect(daemon.reports(), label).toEqual(reports);
       });
-    },
-  );
-
-  test.each([{ startMark: undefined }, { startMark: fakeStartMark("unknown").startMark }])(
-    "is not run again on an exit alone, where no mark can say whether it ran",
-    async ({ startMark }) => {
-      await inScene({}, async ({ daemon, host, deps }) => {
-        host.onStart((process) => {
-          process.end({ code: SCOPE_FAILED_EXIT, signal: undefined });
-        });
-        const given = startMark && { startMark };
-        expect(await runPipe(argvFor(daemon.root), { ...deps, ...given })).toBe(SCOPE_FAILED_EXIT);
-        expect(host.started).toHaveLength(1);
-      });
-    },
-  );
+    }
+    expect(mark.isCleared(), label).toBe(true);
+  }
 });
 
-describe("a wrapper that a signal ended", () => {
-  test("has its program not run at all", async () => {
-    await inScene({}, async ({ daemon, host, deps }) => {
-      host.onStart((process) => {
-        process.end({ code: undefined, signal: "SIGTERM" });
-      });
-      const { startMark } = fakeStartMark("absent");
-      expect(await runPipe(argvFor(daemon.root), { ...deps, startMark })).toBe(
-        SIGNAL_EXIT_BASE + SIGTERM_NUMBER,
-      );
-      expect(host.started).toHaveLength(1);
-    });
-  });
-
-  test("has its program not run at all either when it had failed by itself just before", async () => {
-    await inScene({}, async ({ daemon, host, deps }) => {
-      let stop: ((signal: string) => void) | undefined;
-      const onSignal = (forward: (signal: string) => void): (() => void) => {
-        stop = forward;
-        return (): void => undefined;
-      };
-      const { startMark } = fakeStartMark("absent");
-      host.holdLooks();
-      const running = runPipe(argvFor(daemon.root), { ...deps, startMark, onSignal });
-      await until(() => host.started.length === 1, "the wrapper started");
-      host.started[0]?.end({ code: SCOPE_FAILED_EXIT, signal: undefined });
-      stop?.("SIGTERM");
-      host.releaseLooks();
-      expect(await running).toBe(SIGNAL_EXIT_BASE + SIGTERM_NUMBER);
-      expect(host.started).toHaveLength(1);
-    });
+test("a wrapper that a signal ended just after it had failed by itself has its program not run at all", async () => {
+  await inScene({}, async ({ daemon, host, deps }) => {
+    let stop: ((signal: string) => void) | undefined;
+    const onSignal = (forward: (signal: string) => void): (() => void) => {
+      stop = forward;
+      return (): void => undefined;
+    };
+    const { startMark } = fakeStartMark("absent");
+    host.holdLooks();
+    const running = runPipe(argvFor(daemon.root), { ...deps, startMark, onSignal });
+    await until(() => host.started.length === 1, "the wrapper started");
+    host.started[0]?.end({ code: SCOPE_FAILED_EXIT, signal: undefined });
+    stop?.("SIGTERM");
+    host.releaseLooks();
+    expect(await running).toBe(SIGNAL_EXIT_BASE + SIGTERM_NUMBER);
+    expect(host.started).toHaveLength(1);
   });
 });
 
@@ -202,25 +211,6 @@ describe("a host that cannot say where the program is", () => {
 });
 
 describe("a program started with no wrapper", () => {
-  test.each(AT_ONCE_EXITS)(
-    "that exits at once with $code is reported exited with $code and is not run again",
-    async ({ code }) => {
-      await inScene({ pipeSpawn: UNWRAPPED_PLAN }, async ({ daemon, host, deps }) => {
-        host.onStart((process) => {
-          process.end({ code, signal: undefined });
-        });
-        expect(await runPipe(argvFor(daemon.root), deps)).toBe(code);
-        const [seated] = host.started;
-        expect(host.started).toHaveLength(1);
-        expect(seated?.argv).toEqual([PROGRAM, ...PROGRAM_ARGS]);
-        expect(daemon.reports()).toEqual([
-          { kind: "started", pid: seated?.pid ?? 0 },
-          { kind: "exited", code, signal: undefined },
-        ]);
-      });
-    },
-  );
-
   test("is given its caller's input from the start, never waiting to see it in its containment", async () => {
     await inScene({ pipeSpawn: UNWRAPPED_PLAN }, async ({ daemon, host, deps }) => {
       // A launcher that looked for the program in its containment would look for good: the host never places it.
@@ -242,17 +232,15 @@ describe("a program started with no wrapper", () => {
   });
 });
 
-describe("a program a signal ended", () => {
-  test.each(PLATFORM_SIGNALS)(
-    "by $signal on $platform exits the launcher with $exit",
-    async ({ platform, signal, exit }) => {
-      await inScene({ pipeSpawn: UNWRAPPED_PLAN }, async ({ daemon, host, deps }) => {
-        const running = runPipe(argvFor(daemon.root), { ...deps, signals: signalNumbersOf(platform) });
-        await until(() => daemon.reports().length === 1, "the start report");
-        host.started[0]?.end({ code: undefined, signal });
-        expect(await running).toBe(exit);
-        expect(daemon.reports().at(-1)).toEqual({ kind: "exited", code: undefined, signal });
-      });
-    },
-  );
+test("a signal's end exits the launcher with that platform's number for it and is reported by name", async () => {
+  for (const { platform, signal, exit } of PLATFORM_SIGNALS) {
+    const label = `${signal} on ${platform}`;
+    await inScene({ pipeSpawn: UNWRAPPED_PLAN }, async ({ daemon, host, deps }) => {
+      const running = runPipe(argvFor(daemon.root), { ...deps, signals: signalNumbersOf(platform) });
+      await until(() => daemon.reports().length === 1, `the start report before ${label}`);
+      host.started[0]?.end({ code: undefined, signal });
+      expect(await running, label).toBe(exit);
+      expect(daemon.reports().at(-1), label).toEqual({ kind: "exited", code: undefined, signal });
+    });
+  }
 });

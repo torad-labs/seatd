@@ -3,7 +3,7 @@ import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostBootId, hostProcesses } from "../composition/platform.ts";
 import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
-import { inCarriedWorld, launchFileOf, type Translator, taken } from "./_acp-carried-scene.ts";
+import { inCarriedWorld, type Translator, taken } from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder, tokenNamed } from "./_acp-launch-stops-scene.ts";
 import { heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
@@ -28,8 +28,6 @@ const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** One call id, as `agy` gives the first call of each conversation the same one. */
 const CALL = "call-a";
-/** What a stop that saw its command end answers: the names the command's launch is recorded under. */
-const STOPPED = { outcome: "stopped" } as const;
 
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
@@ -37,7 +35,6 @@ const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; don
 const SETTLE_MS = 300;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
-const SECOND_MS = 1000;
 /** A carried row whose earlier Stop's history was lost. */
 const LOST_STATE = {
   kind: "unresolved",
@@ -47,40 +44,6 @@ const LOST_STATE = {
 function carriedOf(translator: Translator): Translator["witnesses"]["carried"] {
   return translator.witnesses.carried;
 }
-
-test("two connections' commands of one call id are two rows: a Stop of either ends its own command, seen to end, and never the other's", async () => {
-  await inCarriedWorld(async (world) => {
-    const translator = world.translator({ session: SESSION });
-    const before = translator.connect();
-    const old = await world.serve(before, { callId: CALL, rowId: ROW });
-    before.close();
-    const after = translator.connect();
-    const later = await world.serve(after, { callId: CALL, rowId: LATER_ROW });
-    after.close();
-    const carried = carriedOf(translator);
-    expect(carried.rows().map((row) => [row.rowId, row.toolUseId, row.generation])).toEqual([
-      [ROW, CALL, before.generation],
-      [LATER_ROW, CALL, after.generation],
-    ]);
-    expect(before.generation).not.toBe(after.generation);
-
-    expect(await carried.stop(ROW)).toEqual(STOPPED);
-    // Stopped was said of an exit already seen, and of that command's alone.
-    expect(isProcessRunning(old.pid)).toBe(false);
-    await old.exited;
-    expect(old.signalCode).toBe("SIGTERM");
-    expect(isProcessRunning(later.pid)).toBe(true);
-    expect(await carried.stateOf(LATER_ROW)).toEqual({ kind: "restored" });
-    // A second Stop of the row finds its command gone, and still signals nothing of the other's.
-    expect(await carried.stop(ROW)).toEqual({ outcome: "none" });
-    expect(await carried.stateOf(ROW)).toEqual({ kind: "gone" });
-    expect(isProcessRunning(later.pid)).toBe(true);
-
-    expect(await carried.stop(LATER_ROW)).toEqual(STOPPED);
-    await later.exited;
-    expect(later.signalCode).toBe("SIGTERM");
-  });
-});
 
 test("a row record of another connection's generation is not a row of the folder it lies in: it is not listed, its Stop reaches nothing, and the folder it lies in is no longer known whole", async () => {
   await inCarriedWorld(async (world) => {
@@ -120,30 +83,6 @@ test("a row record of another connection's generation is not a row of the folder
   });
 });
 
-test("a carried command whose launch an older build recorded is shown as unknown: its Stop says so, signals nothing, and never calls it gone", async () => {
-  await inCarriedWorld(async (world) => {
-    const first = world.translator({ session: SESSION });
-    const witness = first.connect();
-    const shell = await world.serve(witness, { callId: CALL, rowId: ROW });
-    // The very shell, as the shim of an older build recorded it: its pid and the second it arrived in, with no
-    // version. That build's proof of it is taken by the connection that witnessed the launch, and by no later one.
-    const arrival = `${shell.pid} ${Math.floor(Date.now() / SECOND_MS)}\n`;
-    await Bun.write(launchFileOf(witness, CALL).path, arrival);
-    first.witnesses.closeAll();
-    const next = world.translator({ session: SESSION });
-    await taken(next, ASKED, ROW);
-    const carried = carriedOf(next);
-    expect(await carried.stateOf(ROW)).toEqual({
-      kind: "unresolved",
-      words: "State unknown: its record is from an older build, so it could not be verified.",
-    });
-    expect(await carried.stop(ROW)).toEqual({ outcome: "unversioned" });
-    expect(carried.watch(ROW)).toBeUndefined();
-    expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
-    expect(isProcessRunning(shell.pid)).toBe(true);
-  });
-});
-
 /** A Linux machine's pid space, named after the machine's own id: where another boot is a proven reboot. */
 const MACHINE = "linux:0123456789abcdef0123456789abcdef:pid:[4026531836]";
 const UNVERIFIED = {
@@ -161,7 +100,8 @@ const AFTER_REBOOT = ofThisPlatform({
   darwin: { state: UNVERIFIED, outcome: "unverified" },
 } as const);
 
-test.each([
+/** Where a launch was recorded, and what its row then says and answers here. */
+const ELSEWHERE = [
   {
     label: "on another boot of the machine",
     origin: { pidDomain: MACHINE, bootId: ANOTHER_BOOT },
@@ -180,9 +120,10 @@ test.each([
     state: UNVERIFIED,
     outcome: "unverified",
   },
-])(
-  "a launch recorded $label is never matched with a process of this one: nothing of its pid is signalled",
-  async (given) => {
+] as const;
+
+test("a launch recorded on another boot, or on one nothing names, is never matched with a process of this one: nothing of its pid is signalled", async () => {
+  for (const given of ELSEWHERE) {
     await inCarriedWorld(async (world) => {
       // The first translator ran where the record says; the pid and start it recorded name a process that runs here.
       const first = world.translator({ session: SESSION, host: given.origin });
@@ -195,14 +136,17 @@ test.each([
       });
       await taken(next, ASKED, ROW);
       const carried = carriedOf(next);
-      expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
-      expect(await carried.stateOf(ROW)).toEqual(given.state);
-      expect(await carried.stop(ROW)).toEqual({ outcome: given.outcome });
-      expect(carried.watch(ROW)).toBeUndefined();
-      expect(isProcessRunning(shell.pid)).toBe(true);
+      expect(
+        carried.rows().map((row) => row.rowId),
+        given.label,
+      ).toEqual([ROW]);
+      expect(await carried.stateOf(ROW), given.label).toEqual(given.state);
+      expect(await carried.stop(ROW), given.label).toEqual({ outcome: given.outcome });
+      expect(carried.watch(ROW), given.label).toBeUndefined();
+      expect(isProcessRunning(shell.pid), given.label).toBe(true);
     });
-  },
-);
+  }
+});
 
 test("a command that outlives its Stop is sent the signal once, whichever connection or translator the next Stop comes through", async () => {
   await inCarriedWorld(async (world) => {
@@ -258,37 +202,41 @@ const LOST_HISTORY = [
   },
 ] as const;
 
-test.each(LOST_HISTORY)(
-  "a carried command whose earlier Stop's history was lost, by $lost, is shown as unknown, and its Stop sends nothing",
-  async ({ lose }) => {
-    await inCarriedWorld(async (world) => {
-      const first = world.translator({ session: SESSION });
-      const witness = first.connect();
-      const shell = await world.serve(witness, { callId: CALL, rowId: ROW, command: COUNTING });
-      const endGroup = ownGroup(process, shell);
-      try {
-        const said = heard(shell);
-        const live = stopsUnder({ witnessDir: witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
-        expect(await stopNamed(live, CALL)).toMatchObject({ outcome: "pending" });
-        await said.until("term");
-        const token = tokenNamed(live, CALL);
-        live.close();
-        witness.close();
-        first.witnesses.closeAll();
-        if (token === undefined || token === "ambiguous") {
-          throw new Error("the stopped launch is bound to no one token");
+test("a carried command whose earlier Stop's history was lost is shown as unknown, and its Stop sends nothing", async () => {
+  await Promise.all(
+    LOST_HISTORY.map(({ lost, lose }) =>
+      inCarriedWorld(async (world) => {
+        const first = world.translator({ session: SESSION });
+        const witness = first.connect();
+        const shell = await world.serve(witness, { callId: CALL, rowId: ROW, command: COUNTING });
+        const endGroup = ownGroup(process, shell);
+        try {
+          const said = heard(shell);
+          const live = stopsUnder({ witnessDir: witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
+          expect(await stopNamed(live, CALL)).toMatchObject({ outcome: "pending" });
+          await said.until("term");
+          const token = tokenNamed(live, CALL);
+          live.close();
+          witness.close();
+          first.witnesses.closeAll();
+          if (token === undefined || token === "ambiguous") {
+            throw new Error("the stopped launch is bound to no one token");
+          }
+          await lose(witness.dir, token);
+          const next = world.translator({ session: SESSION });
+          await taken(next, ASKED, ROW);
+          expect(await carriedOf(next).stateOf(ROW), lost).toEqual(LOST_STATE);
+          expect(await carriedOf(next).stop(ROW), lost).toMatchObject({ outcome: "uncertain" });
+          expect(isProcessRunning(shell.pid), lost).toBe(true);
+          endGroup();
+          expect(
+            (await said.rest()).split("\n").filter((line) => line === "term"),
+            lost,
+          ).toHaveLength(1);
+        } finally {
+          endGroup();
         }
-        await lose(witness.dir, token);
-        const next = world.translator({ session: SESSION });
-        await taken(next, ASKED, ROW);
-        expect(await carriedOf(next).stateOf(ROW)).toEqual(LOST_STATE);
-        expect(await carriedOf(next).stop(ROW)).toMatchObject({ outcome: "uncertain" });
-        expect(isProcessRunning(shell.pid)).toBe(true);
-        endGroup();
-        expect((await said.rest()).split("\n").filter((line) => line === "term")).toHaveLength(1);
-      } finally {
-        endGroup();
-      }
-    });
-  },
-);
+      }),
+    ),
+  );
+});

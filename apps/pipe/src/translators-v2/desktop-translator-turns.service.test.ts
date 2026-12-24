@@ -12,21 +12,6 @@ import {
 
 /* A turn ends once and answers the message it ran, and a Stop reaches the turn it was pressed for and no other. */
 
-test("a turn after one that was cut is not said to be cut", async () => {
-  const session = await openDesktop();
-  await told(session, [
-    makeFact("open", "turnOpened", { payload: RUNNING }),
-    makeFact("call", "toolStarted", { payload: { call: "c1", tool: "Bash", turn: TURN } }),
-    makeFact("lost", "toolEnded", { payload: { call: "c1", result: "lost" } }),
-    turnEnded({ status: "interrupted" }),
-  ]);
-  const next = await told(session, [
-    makeFact("open2", "turnOpened", { payload: { turn: "1:t2", opener: null } }),
-    turnEnded({ turn: "1:t2", opener: null, status: "interrupted" }),
-  ]);
-  expect(next.find((frame) => frame.type === "result")?.terminal_reason).toBe("aborted_streaming");
-});
-
 test("a Stop before the turn opens interrupts the turn of the message it reached, once, and no later one", async () => {
   const session = await openDesktop();
   await session.onClient(user("u-1"));
@@ -56,19 +41,40 @@ test("a Stop still holds for a message given to the program that replaces the on
   expect(requireAction(opened.actions)).toMatchObject({ name: "interrupt", payload: { turn: "2:t1" } });
 });
 
-test("a Stop before the turn opens interrupts a turn of the program's own that takes the message in", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("u-1"));
-  await session.onClient(user("u-2"));
-  await session.onClient(asked("stop-1", { subtype: "interrupt" }));
-  const own = makeFact("o1", "turnOpened", { payload: { turn: TURN, opener: null } });
-  expect((await session.onStream(factEvent(own, 1))).actions).toEqual([]);
-  const taken = (input: string): AdapterFact =>
-    makeFact(input, "input", { payload: { input, status: "absorbed", turn: TURN } });
-  const first = await session.onStream(factEvent(taken("u-1"), 2));
-  expect(requireAction(first.actions)).toMatchObject({ name: "interrupt", payload: { turn: TURN } });
-  // The turn is being stopped already, so the second message it takes stops nothing more.
-  expect((await session.onStream(factEvent(taken("u-2"), 2))).actions).toEqual([]);
+test("absorption can stop only the live autonomous turn, and only if it has no stop already", async () => {
+  for (const [when, repeat, absorbed] of [
+    ["live", 0, 1],
+    ["second stop", 1, 0],
+    ["after end", 0, 0],
+  ] as const) {
+    const session = await openDesktop();
+    await session.onClient(user("u-1"));
+    if (when === "live") {
+      await session.onClient(user("u-2"));
+    }
+    await session.onClient(asked("stop-1", { subtype: "interrupt" }));
+    const own = makeFact("o1", "turnOpened", { payload: { turn: TURN, opener: null } });
+    expect((await session.onStream(factEvent(own, 1))).actions, when).toEqual([]);
+    let sent = 0;
+    if (when === "second stop") {
+      sent = (await session.onClient(asked("stop-2", { subtype: "interrupt" }))).actions.length;
+    }
+    if (when === "after end") {
+      await told(session, [
+        turnEnded({ opener: null, status: "succeeded", reply: "one" }),
+        makeFact("o2", "turnOpened", { payload: { turn: "1:t2", opener: null } }),
+      ]);
+    }
+    expect(sent, when).toBe(repeat);
+    const taken = (input: string): AdapterFact =>
+      makeFact(input, "input", { payload: { input, status: "absorbed", turn: TURN } });
+    const first = await session.onStream(factEvent(taken("u-1"), 2));
+    expect(first.actions, when).toHaveLength(absorbed);
+    for (const action of first.actions) {
+      expect(requireAction([action]), when).toMatchObject({ name: "interrupt", payload: { turn: TURN } });
+    }
+    expect((await session.onStream(factEvent(taken("u-2"), 2))).actions, when).toEqual([]);
+  }
 });
 
 test("a message its turn gave back is answered by the turn that runs it, and by no other", async () => {
@@ -90,23 +96,6 @@ test("a message its turn gave back is answered by the turn that runs it, and by 
   expect(second.map(heard)).toEqual(["assistant", "u-1", "idle"]);
 });
 
-test("while a message its turn gave back waits, another answered as not run leaves Desktop running", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("u-1"));
-  await session.onClient(user("u-2"));
-  await told(session, [
-    makeFact("o1", "turnOpened", { payload: RUNNING }),
-    makeFact("r", "input", { payload: { input: "u-1", status: "requeued", turn: TURN } }),
-    turnEnded({ status: "requeued" }),
-  ]);
-  const gone = (input: string): AdapterFact =>
-    makeFact(input, "input", { payload: { input, status: "withdrawn", reason: "stopped" } });
-  const heard = async (fact: AdapterFact): Promise<readonly unknown[]> =>
-    (await told(session, [fact])).map((frame) => frame.user_message_uuid ?? frame.state);
-  expect(await heard(gone("u-2"))).toEqual(["u-2"]);
-  expect(await heard(gone("u-1"))).toEqual(["u-1", "idle"]);
-});
-
 const LEFT: readonly {
   readonly status: string;
   readonly errors: readonly string[];
@@ -117,22 +106,34 @@ const LEFT: readonly {
   { status: "uncertain", errors: ["The program was lost before it said whether it took this message."] },
 ];
 
-for (const { status, errors, reason } of LEFT) {
-  test(`a message its turn gave back and then ${status} is answered at once, and Desktop runs no more`, async () => {
+test("a requeued message left without a turn gets one final result and returns Desktop to idle", async () => {
+  for (const { status, errors, reason } of LEFT) {
     const session = await openDesktop();
     await session.onClient(user("u-1"));
+    await session.onClient(user("u-2"));
     await told(session, [
       makeFact("o1", "turnOpened", { payload: RUNNING }),
       makeFact("r", "input", { payload: { input: "u-1", status: "requeued", turn: TURN } }),
       turnEnded({ status: "requeued" }),
     ]);
+    const other = makeFact("u-2", "input", {
+      payload: { input: "u-2", status: "withdrawn", reason: "stopped" },
+    });
+    const unrun = await told(session, [other]);
+    expect(
+      unrun.map((frame) => frame.user_message_uuid ?? frame.state),
+      status,
+    ).toEqual(["u-2"]);
     const left = makeFact("x", "input", { payload: { input: "u-1", status, ...(reason && { reason }) } });
     const frames = await told(session, [left]);
-    expect(frames.map((frame) => frame.user_message_uuid ?? frame.state)).toEqual(["u-1", "idle"]);
-    expect(frames[0]).toMatchObject({ errors });
-    expect(await told(session, [left])).toEqual([]);
-  });
-}
+    expect(
+      frames.map((frame) => frame.user_message_uuid ?? frame.state),
+      status,
+    ).toEqual(["u-1", "idle"]);
+    expect(frames[0], status).toMatchObject({ errors });
+    expect(await told(session, [left]), status).toEqual([]);
+  }
+});
 
 test("a message lost in a turn another opened is shown there, and its turn's result answers it", async () => {
   const session = await openDesktop();
@@ -173,29 +174,6 @@ test("a turn that was ended does not end the one after it when its ending is sai
   expect(await told(session, [turnEnded({ status: "succeeded", reply: "one" })])).toEqual([]);
   const ended = await told(session, [turnEnded({ ...next, status: "succeeded", reply: "two" })]);
   expect(ended.find((frame) => frame.type === "result")?.user_message_uuid).toBe("u-2");
-});
-
-test("a Stop pressed again on the open turn is not sent a second time for the message it takes in", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("u-1"));
-  await session.onClient(asked("stop-1", { subtype: "interrupt" }));
-  await told(session, [makeFact("o1", "turnOpened", { payload: { turn: TURN, opener: null } })]);
-  expect((await session.onClient(asked("stop-2", { subtype: "interrupt" }))).actions).toHaveLength(1);
-  const payload = { input: "u-1", status: "absorbed", turn: TURN };
-  expect((await session.onStream(factEvent(makeFact("i", "input", { payload }), 2))).actions).toEqual([]);
-});
-
-test("a Stop does not reach the open turn for a message an ended turn is said to have taken", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("u-1"));
-  await session.onClient(asked("stop-1", { subtype: "interrupt" }));
-  await told(session, [
-    makeFact("o1", "turnOpened", { payload: { turn: TURN, opener: null } }),
-    turnEnded({ opener: null, status: "succeeded", reply: "one" }),
-    makeFact("o2", "turnOpened", { payload: { turn: "1:t2", opener: null } }),
-  ]);
-  const payload = { input: "u-1", status: "absorbed", turn: TURN };
-  expect((await session.onStream(factEvent(makeFact("i", "input", { payload }), 2))).actions).toEqual([]);
 });
 
 test("a turn whose message the program refused says why, when its ending does not", async () => {

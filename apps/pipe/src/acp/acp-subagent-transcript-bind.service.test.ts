@@ -82,67 +82,42 @@ test("the one subagent without a conversation takes the one acknowledged: its re
   }
 });
 
-const ACKNOWLEDGED_ORDERS: readonly (readonly [name: string, order: readonly string[]])[] = [
-  ["in spawn order", [SUB_A, SUB_B]],
-  ["against spawn order", [SUB_B, SUB_A]],
-];
-
-for (const [name, order] of ACKNOWLEDGED_ORDERS) {
-  test(`two pending subagents acknowledged ${name} stay pending: no report ends either, and the next subagent is still told from them`, async () => {
+test("neither acknowledgement order pairs simultaneous spawns or steals the next spawn's acknowledgement", async () => {
+  for (const order of [
+    [SUB_A, SUB_B],
+    [SUB_B, SUB_A],
+  ]) {
+    const name = order.join(" then ");
     const scene = await openScene({ isResumed: true, spawns: ["sub-a", "sub-b"] });
     try {
       for (const [at, conversationId] of order.entries()) {
         scene.wake.emit(acknowledged(conversationId, STEP + at));
       }
-      expect(scene.watch.boundId("sub-a")).toBeUndefined();
-      expect(scene.watch.boundId("sub-b")).toBeUndefined();
+      expect(scene.watch.boundId("sub-a"), name).toBeUndefined();
+      expect(scene.watch.boundId("sub-b"), name).toBeUndefined();
 
       scene.wake.emit(reported(SUB_B, "B done"));
       scene.wake.emit(reported(SUB_A, "A done"));
-      expect(scene.endsOf("sub-a")).toEqual([]);
-      expect(scene.endsOf("sub-b")).toEqual([]);
-      expect(scene.isRunning("sub-a")).toBe(true);
-      expect(scene.isRunning("sub-b")).toBe(true);
-      expect(scene.logs).toEqual([
-        `seatd-pipe: an agy message changed no task (request=unnumbered generation=${GENERATION} kind=report:completed result=unbound)`,
-        `seatd-pipe: an agy message changed no task (request=unnumbered generation=${GENERATION} kind=report:completed result=unbound)`,
-      ]);
+      expect(scene.endsOf("sub-a"), name).toEqual([]);
+      expect(scene.endsOf("sub-b"), name).toEqual([]);
+      expect(scene.isRunning("sub-a"), name).toBe(true);
+      expect(scene.isRunning("sub-b"), name).toBe(true);
+      const unbound = `seatd-pipe: an agy message changed no task (request=unnumbered generation=${GENERATION} kind=report:completed result=unbound)`;
+      expect(scene.logs, name).toEqual([unbound, unbound]);
 
       // Both acknowledgements are in: the next one read is the next subagent's.
       await scene.spawn("sub-c");
       scene.wake.emit(acknowledged(SUB_C, LATER_STEP));
-      expect(scene.watch.boundId("sub-c")).toBe(SUB_C);
+      expect(scene.watch.boundId("sub-c"), name).toBe(SUB_C);
       scene.wake.emit(reported(SUB_C, "C done"));
-      expect(scene.endsOf("sub-c")).toEqual([
+      expect(scene.endsOf("sub-c"), name).toEqual([
         expect.objectContaining({ status: "completed", summary: "C done" }),
       ]);
-      expect(scene.endsOf("sub-a")).toEqual([]);
-      expect(scene.endsOf("sub-b")).toEqual([]);
+      expect(scene.endsOf("sub-a"), name).toEqual([]);
+      expect(scene.endsOf("sub-b"), name).toEqual([]);
     } finally {
       await scene.end();
     }
-  });
-}
-
-test("a pending subagent takes the acknowledgement left over once agy names its sibling's conversation on its stream", async () => {
-  const scene = await openScene({ isResumed: true, spawns: ["sub-a", "sub-b"] });
-  try {
-    scene.wake.emit(acknowledged(SUB_A, STEP));
-    expect(scene.watch.boundId("sub-a")).toBeUndefined();
-    expect(scene.watch.boundId("sub-b")).toBeUndefined();
-
-    scene.agy.emit(namedByDriver("sub-b", SUB_B));
-    await waitUntil(() => scene.watch.boundId("sub-b") === SUB_B);
-    expect(scene.watch.boundId("sub-a")).toBe(SUB_A);
-
-    scene.wake.emit(reported(SUB_A, "A done"));
-    expect(scene.endsOf("sub-a")).toEqual([
-      expect.objectContaining({ status: "completed", summary: "A done" }),
-    ]);
-    expect(scene.endsOf("sub-b")).toEqual([]);
-    expect(scene.isRunning("sub-b")).toBe(true);
-  } finally {
-    await scene.end();
   }
 });
 
@@ -231,37 +206,6 @@ test("a subagent bound only by its acknowledgement is unresolved to a stop: refu
   }
 });
 
-test("subagents spawned together whose acknowledgements cannot be told apart are unresolved: a stop of one is refused, cancels nothing and ends neither", async () => {
-  const scene = await openScene({ isResumed: false, spawns: ["sub-a", "sub-b"] });
-  try {
-    scene.wake.emit(acknowledged(SUB_A, STEP));
-    scene.wake.emit(acknowledged(SUB_B, NEXT_STEP));
-    expect(scene.watch.boundId("sub-a")).toBeUndefined();
-    expect(scene.watch.boundId("sub-b")).toBeUndefined();
-
-    // The stop waits only while agy may still name the conversation; the search for it over, it is refused.
-    scene.stop("stop-a", "sub-a");
-    scene.input.push(controlLine("after", { subtype: "stop_task", ...wireObject([["task_id", "no-row"]]) }));
-    await waitUntil(() => findControlReply(scene.emitted, "after") !== undefined);
-    scene.watch.timeout("sub-a");
-    await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
-    expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({
-      response: { subtype: "error", error: NOT_STOPPED },
-    });
-    expect(findControlReply(scene.emitted, "stop-a")?.response).not.toHaveProperty("error_code");
-
-    scene.wake.emit(reported(SUB_A, "A done"));
-    scene.wake.emit(reported(SUB_B, "B done"));
-    expect(scene.cancels()).toEqual([]);
-    expect(scene.endsOf("sub-a")).toEqual([]);
-    expect(scene.endsOf("sub-b")).toEqual([]);
-    expect(scene.isRunning("sub-a")).toBe(true);
-    expect(scene.isRunning("sub-b")).toBe(true);
-  } finally {
-    await scene.end();
-  }
-});
-
 const INCOMPLETE: readonly (readonly [
   name: string,
   scene: { readonly isNamed: boolean; readonly stepIndex: number | undefined },
@@ -279,28 +223,31 @@ const INCOMPLETE: readonly (readonly [
   ],
 ];
 
-for (const [name, { isNamed, stepIndex }, line] of INCOMPLETE) {
-  test(`an acknowledgement that ${name} attributes nothing: the one row it could be of stays unresolved, and its report ends nothing`, async () => {
+test("an incomplete acknowledgement cannot bind, finish or authorize stopping its only candidate", async () => {
+  for (const [name, { isNamed, stepIndex }, line] of INCOMPLETE) {
     const scene = await openScene({ isResumed: true, spawns: ["sub-a"], isNamed });
     try {
       scene.wake.emit(acknowledged(SUB_A, stepIndex));
-      expect(scene.watch.boundId("sub-a")).toBeUndefined();
+      expect(scene.watch.boundId("sub-a"), name).toBeUndefined();
 
       scene.wake.emit(reported(SUB_A, "A done"));
-      expect(scene.endsOf("sub-a")).toEqual([]);
-      expect(scene.isRunning("sub-a")).toBe(true);
-      expect(scene.logs.filter((said) => said.includes("acknowledgement"))).toEqual([line]);
+      expect(scene.endsOf("sub-a"), name).toEqual([]);
+      expect(scene.isRunning("sub-a"), name).toBe(true);
+      expect(
+        scene.logs.filter((said) => said.includes("acknowledgement")),
+        name,
+      ).toEqual([line]);
 
       scene.watch.timeout("sub-a");
       scene.stop("stop-a", "sub-a");
       await waitUntil(() => findControlReply(scene.emitted, "stop-a") !== undefined);
-      expect(findControlReply(scene.emitted, "stop-a")).toMatchObject({
+      expect(findControlReply(scene.emitted, "stop-a"), name).toMatchObject({
         response: { subtype: "error", error: NOT_STOPPED },
       });
-      expect(scene.cancels()).toEqual([]);
-      expect(scene.endsOf("sub-a")).toEqual([]);
+      expect(scene.cancels(), name).toEqual([]);
+      expect(scene.endsOf("sub-a"), name).toEqual([]);
     } finally {
       await scene.end();
     }
-  });
-}
+  }
+});

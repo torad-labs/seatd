@@ -32,16 +32,20 @@ const KEPT_TOKEN = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ff
 const SHORT_TOKEN = KEPT_TOKEN.slice(1);
 
 describe("pipeSpawn", () => {
-  test("both executable and working directory must be absolute", () => {
+  test("new launches and adoptions share path checks but require different process evidence", () => {
     const launch = pipeSpawnArgumentsOf(LAUNCH);
     for (const field of ["provider", "workDir"]) {
       expect<unknown>(parsePipeSpawn({ ...launch, [field]: "relative" })).toEqual(
         refusal(`pipeSpawn ${field} must be an absolute path`),
       );
     }
-  });
-
-  test("reads back an adoption of a running process, its scope, its token and its replacement generation", () => {
+    const fractionalGeneration = 1.5;
+    for (const replacement of [-1, fractionalGeneration, "1"]) {
+      expect(parsePipeSpawn({ ...launch, adopt: { pid: 4242, token: KEPT_TOKEN, replacement } }).ok).toBe(
+        false,
+      );
+      expect(parsePipeReport({ seat: "desk", token: "t", event: "replacing", replacement }).ok).toBe(false);
+    }
     const adoption: PipeSpawnArguments = {
       ...LAUNCH,
       adopt: {
@@ -52,27 +56,9 @@ describe("pipeSpawn", () => {
       },
     };
     expect(parsePipeSpawn(pipeSpawnArgumentsOf(adoption))).toEqual({ ok: true, value: adoption });
-  });
-
-  test("reads back an adoption without a replacement generation, as an older launcher sends", () => {
-    const adoption: PipeSpawnArguments = {
-      ...LAUNCH,
-      adopt: { pid: 4242, scope: "seatd-spawn-seatd-dev-desktop-0001.scope", token: KEPT_TOKEN },
-    };
-    expect(parsePipeSpawn(pipeSpawnArgumentsOf(adoption))).toEqual({ ok: true, value: adoption });
-  });
-
-  test("adoption requires both a live pid shape and a full lowercase token", () => {
-    const launch = pipeSpawnArgumentsOf(LAUNCH);
     expect<unknown>(parsePipeSpawn({ ...launch, adopt: { token: KEPT_TOKEN } })).toEqual(
       refusal("adopt.pid must be a positive safe integer"),
     );
-    const fractionalGeneration = 1.5;
-    for (const replacement of [-1, fractionalGeneration]) {
-      expect(parsePipeSpawn({ ...launch, adopt: { pid: 4242, token: KEPT_TOKEN, replacement } }).ok).toBe(
-        false,
-      );
-    }
     const invalid = refusal(
       "adopt.token must be the seat token the process carries: 64 lowercase hex digits",
     );
@@ -137,7 +123,7 @@ describe("pipeSpawn's Desktop session", () => {
 });
 
 describe("pipeReport", () => {
-  test("a replacement stream preserves its seat, event order and the final process id", () => {
+  test("one launcher reports replacement, failed startup and signalled exit without mixing their fields", () => {
     const owner = { seat: "desk", token: "minted" };
     const reports: readonly PipeReportArguments[] = [
       { ...owner, event: { kind: "started", pid: 4242 } },
@@ -153,10 +139,6 @@ describe("pipeReport", () => {
       { ...owner, event: "exited", code: 0, signal: null },
     ]);
     expect(frames.map(parsePipeReport)).toEqual(reports.map((value) => ({ ok: true, value })));
-  });
-
-  test("failure before startup and a signal exit are distinct from exit zero", () => {
-    const owner = { seat: "desk", token: "minted" };
     const failed: PipeReportArguments = {
       ...owner,
       event: { kind: "failed", reason: "systemd-run is missing" },
@@ -169,9 +151,8 @@ describe("pipeReport", () => {
     expect(parsePipeReport(pipeReportArgumentsOf(signaled))).toEqual({ ok: true, value: signaled });
   });
 
-  test("only recognized process events carrying a valid pid can report a new writer", () => {
+  test("invalid launcher reports cannot masquerade as a recognized process transition", () => {
     const owner = { seat: "desk", token: "t" };
-    expect(parsePipeReport({ ...owner, event: "replacing", replacement: -1 }).ok).toBe(false);
     for (const event of ["started", "replaced"]) {
       const reason = refusal(`pipeReport ${event} needs a positive safe integer pid`);
       expect<unknown>(parsePipeReport({ ...owner, event })).toEqual(reason);
@@ -181,9 +162,6 @@ describe("pipeReport", () => {
     expect<unknown>(parsePipeReport({ ...owner, event: "paused", pid: 1 })).toEqual(
       refusal("unknown pipeReport event: paused"),
     );
-  });
-
-  test("an exit status is exactly one unsigned byte when supplied", () => {
     const exit = { seat: "desk", token: "t", event: "exited" };
     const maximum = 255;
     for (let code = 0; code <= maximum; code += 1) {

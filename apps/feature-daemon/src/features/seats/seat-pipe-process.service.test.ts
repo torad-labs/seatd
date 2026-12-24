@@ -99,79 +99,50 @@ function settled(): Promise<void> {
 }
 
 describe("a pipe seat's process", () => {
-  test("ends with no exit code or signal once its leader's life is gone and its caller reported nothing", async () => {
-    const world = running();
-
-    await world.pass(POLL_MS * 2);
-    expect(world.exit()).toBeUndefined();
-    world.pids.end(LEADER_PID);
-    await world.pass(NOTICE_MS);
-
-    expect(world.exit()).toEqual({ code: undefined, signal: undefined });
+  test("a vanished leader ends the process even if replacement grace was pending", async () => {
+    for (const phase of ["running", "replacing"]) {
+      const world = running();
+      await world.pass(POLL_MS * 2);
+      expect(world.exit(), phase).toBeUndefined();
+      if (phase === "replacing") {
+        world.pipe.beginReplace();
+      }
+      world.pids.end(LEADER_PID);
+      await world.pass(NOTICE_MS);
+      expect(world.exit(), phase).toEqual({ code: undefined, signal: undefined });
+    }
   });
 
-  test("reports nothing about its leader once the seat has let it go", async () => {
-    const world = running();
-
-    world.pipe.process[Symbol.dispose]();
-    world.pids.end(LEADER_PID);
-    await world.pass(NOTICE_MS);
-
-    expect(world.disposals).toHaveLength(1);
-    expect(world.exit()).toBeUndefined();
-  });
-
-  test("never goes back to watching the old leader when the seat lets it go before a replacement finished", async () => {
-    const world = running();
-
-    world.pipe.beginReplace();
-    world.pipe.process[Symbol.dispose]();
-    world.pids.end(LEADER_PID);
-    await world.pass(NOTICE_MS);
-
-    expect(world.exit()).toBeUndefined();
-  });
-
-  test("goes back to watching the old leader when a replacement does not finish in its grace, and ends when it is gone", async () => {
-    const world = running();
-
-    world.pipe.beginReplace();
-    world.pids.end(LEADER_PID);
-    await world.pass(NOTICE_MS);
-
-    expect(world.exit()).toEqual({ code: undefined, signal: undefined });
+  test("disposal stops liveness observations, including any pending replacement grace", async () => {
+    for (const phase of ["running", "replacing"]) {
+      const world = running();
+      if (phase === "replacing") {
+        world.pipe.beginReplace();
+      }
+      world.pipe.process[Symbol.dispose]();
+      world.pids.end(LEADER_PID);
+      await world.pass(NOTICE_MS);
+      expect(world.disposals, phase).toHaveLength(1);
+      expect(world.exit(), phase).toBeUndefined();
+    }
   });
 });
 
-describe("exit report grace for an open report connection", () => {
-  test("waits one poll for an open report connection before marking a gone leader vanished", async () => {
-    const world = running({ hasReportConnection: (): boolean => true });
-
+test("an open connection buys exactly one poll for a report, which wins over a vanished leader", async () => {
+  const reported = running({ hasReportConnection: (): boolean => true });
+  const open = running({ hasReportConnection: (): boolean => true });
+  const closed = running({ hasReportConnection: (): boolean => false });
+  const vanished = { code: undefined, signal: undefined };
+  for (const world of [reported, open, closed]) {
     world.pids.end(LEADER_PID);
     await world.pass(POLL_MS);
-    expect(world.exit()).toBeUndefined();
-
-    world.pipe.finish({ code: 2, signal: undefined });
-    await world.pass(POLL_MS * 2);
-    expect(world.exit()).toEqual({ code: 2, signal: undefined });
-  });
-
-  test("still marks a gone leader vanished on the second poll if no exit report arrives", async () => {
-    const world = running({ hasReportConnection: (): boolean => true });
-
-    world.pids.end(LEADER_PID);
-    await world.pass(POLL_MS);
-    expect(world.exit()).toBeUndefined();
-
-    await world.pass(POLL_MS);
-    expect(world.exit()).toEqual({ code: undefined, signal: undefined });
-  });
-
-  test("ends on the first missing poll when the report connection is already closed", async () => {
-    const world = running({ hasReportConnection: (): boolean => false });
-
-    world.pids.end(LEADER_PID);
-    await world.pass(POLL_MS);
-    expect(world.exit()).toEqual({ code: undefined, signal: undefined });
-  });
+  }
+  expect(closed.exit()).toEqual(vanished);
+  expect(open.exit()).toBeUndefined();
+  expect(reported.exit()).toBeUndefined();
+  reported.pipe.finish({ code: 2, signal: undefined });
+  await open.pass(POLL_MS);
+  expect(open.exit()).toEqual(vanished);
+  await reported.pass(POLL_MS * 2);
+  expect(reported.exit()).toEqual({ code: 2, signal: undefined });
 });

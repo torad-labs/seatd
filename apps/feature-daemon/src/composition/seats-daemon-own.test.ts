@@ -28,7 +28,7 @@ async function worldOfOwnSeat(): Promise<{
   return { world, own, episode: own.episode };
 }
 
-test("a kill of the seat the daemon leads is refused: it is sent no signal, its scope is not stopped, and it stays live", async () => {
+test("neither direct stops nor a drain may kill the daemon's own seat", async () => {
   const { world, own, episode } = await worldOfOwnSeat();
 
   expect(await world.seats.kill(own.seat)).toEqual({
@@ -41,10 +41,6 @@ test("a kill of the seat the daemon leads is refused: it is sent no signal, its 
   expect(world.scopes.stops).toEqual([]);
   expect(world.seats.isAlive(own.seat)).toBe(true);
   expect(world.isTokenLive(own.token)).toBe(true);
-});
-
-test("a drain that ends the seats ends the others, stamps the daemon's own for the shutdown, and does not wait for it", async () => {
-  const { world, own } = await worldOfOwnSeat();
   const other = await world.spawned(spawnRequest("other"));
 
   const drained = world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS, shouldEndSeats: true });

@@ -12,6 +12,10 @@ interface Fixture {
   input: string;
   output: string;
   names: readonly string[];
+  /** Lines that cannot open a turn or publish facts, even while an input is outstanding. */
+  ignoredBeforeOutput?: readonly string[];
+  /** Required details of a named fact, in addition to its exact place in the trace. */
+  payloads?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 async function observe(adapter: PipeAdapter, chunk: string): Promise<AdapterFact[]> {
   const groups = await Promise.all(
@@ -52,8 +56,14 @@ function adapterContract(name: string, fixture: Fixture): void {
       expect((await driver.act({ ...fixture.action, name: "undeclared" })).outcome).toBe("refused");
       const result = await driver.act(fixture.action);
       expect(result.input).toEqual([fixture.input]);
+      for (const chunk of fixture.ignoredBeforeOutput ?? []) {
+        expect(await observe(adapter, chunk), chunk).toEqual([]);
+      }
       const facts = [...result.facts, ...(await observe(adapter, fixture.output))];
       expect(facts.map((fact) => fact.name)).toEqual([...fixture.names]);
+      for (const [factName, payload] of Object.entries(fixture.payloads ?? {})) {
+        expect(facts.find((fact) => fact.name === factName)?.payload, factName).toMatchObject(payload);
+      }
       expect(facts.every((fact) => isCatalogFact(fact, catalog))).toBe(true);
       expect(verifyInterfaceConformance(facts, catalog.interfaces)).toMatchObject({ ok: true });
       expect((await driver.replace(2)).outcome).toBe("accepted");

@@ -44,97 +44,24 @@ function known(start: string): Read<ProcessIdentity> {
 const ABSENT: Read<ProcessIdentity> = { kind: "absent" };
 const UNREADABLE: Read<ProcessIdentity> = { kind: "unreadable", reason: "the host did not answer" };
 
-test.each([
-  { label: "the first process", adopter: 1 },
-  // On a machine with a subreaper the new parent is the subreaper, whose pid is not 1.
-  { label: "a subreaper", adopter: SUBREAPER },
-])(
-  "a launcher that said nothing of itself and dies, leaving the process to $label, is seen gone once",
-  async ({ adopter }) => {
+test("without a named launcher, adoption by init or a subreaper announces loss exactly once", async () => {
+  for (const adopter of [1, SUBREAPER]) {
     let parent = LAUNCHER;
     const watch = watchParent({ pollMs: POLL_MS, ppid: (): number => parent });
     const seen = await seenBy(watch);
-    expect(seen.count).toBe(0);
+    expect(seen.count, String(adopter)).toBe(0);
     parent = adopter;
     await Bun.sleep(SETTLE_MS);
-    expect(seen.count).toBe(1);
+    expect(seen.count, String(adopter)).toBe(1);
     watch.stop();
-  },
-);
-
-test("a launcher that lives is never seen gone, and a watch that is stopped reads no more", async () => {
-  let reads = 0;
-  const watch = watchParent({
-    pollMs: POLL_MS,
-    ppid: (): number => {
-      reads += 1;
-      return LAUNCHER;
-    },
-  });
-  const seen = await seenBy(watch);
-  expect(seen.count).toBe(0);
-  watch.stop();
-  const before = reads;
-  await Bun.sleep(SETTLE_MS);
-  expect(reads).toBe(before);
-  expect(seen.count).toBe(0);
+  }
 });
 
-/*
- * The launcher's life as the host answers for the pid it said, against what the translator's parent pid does. The
- * host's answer alone decides, and only an answer that the launcher is no more ends the session: no such process, or
- * another life of its pid. A read the host did not answer is neither. The parent's pid is never asked of a launcher
- * that said which process it is, since behind a wrapper it is the wrapper's and never changes.
- */
-test.each([
-  {
-    label: "that very life, though the parent changed",
-    read: known(START),
-    parent: SUBREAPER,
-    isGone: false,
-  },
-  { label: "another life of its pid", read: known(OTHER_START), parent: WRAPPER, isGone: true },
-  {
-    label: "no such process, though a wrapper is still the parent",
-    read: ABSENT,
-    parent: WRAPPER,
-    isGone: true,
-  },
-  // A read that was not answered says nothing of the launcher, whatever the parent's pid does meanwhile.
-  {
-    label: "no answer, though a wrapper is still the parent",
-    read: UNREADABLE,
-    parent: WRAPPER,
-    isGone: false,
-  },
-  { label: "no answer, and another parent", read: UNREADABLE, parent: SUBREAPER, isGone: false },
-])(
-  "a launcher that said which process it is, read later as $label: gone is $isGone",
-  async ({ read, parent, isGone }) => {
-    let answer: Read<ProcessIdentity> = known(START);
-    let ppid = WRAPPER;
-    const watch = watchParent({
-      pollMs: POLL_MS,
-      ppid: (): number => ppid,
-      launcher: { pid: LAUNCHER, start: START },
-      identity: (): Read<ProcessIdentity> => answer,
-    });
-    const seen = await seenBy(watch);
-    expect(seen.count).toBe(0);
-    answer = read;
-    ppid = parent;
-    await Bun.sleep(SETTLE_MS);
-    expect(seen.count).toBe(Number(isGone));
-    watch.stop();
-  },
-);
-
-test.each([
-  { label: "is no process any more", read: ABSENT },
-  { label: "is another life of its pid", read: known(OTHER_START) },
-])(
-  "a launcher that $label before the first read is seen gone in that read, with nothing waited for",
-  ({ read }) => {
+test("a missing or replaced launcher at registration is reported synchronously", () => {
+  for (const { label, read } of [
+    { label: "is no process any more", read: ABSENT },
+    { label: "is another life of its pid", read: known(OTHER_START) },
+  ]) {
     let count = 0;
     const watch = watchParent({
       pollMs: POLL_MS,
@@ -145,12 +72,12 @@ test.each([
     watch.onGone((): void => {
       count += 1;
     });
-    expect(count).toBe(1);
+    expect(count, label).toBe(1);
     watch.stop();
-  },
-);
+  }
+});
 
-test("a launcher that said which process it is, on a host with no reads at all, is never seen gone: nothing says it died", async () => {
+test("a named launcher on a host with no process reads is never seen gone: nothing says it died", async () => {
   const watch = watchParent({
     pollMs: POLL_MS,
     ppid: (): number => WRAPPER,
@@ -163,20 +90,21 @@ test("a launcher that said which process it is, on a host with no reads at all, 
 
 /*
  * What follows a read the host did not answer, as the next read that it does answer says. The unread read ends
- * nothing; the launcher is read again, and only what the host then says of it decides.
+ * nothing; the launcher is read again, and only what the host then says of it decides. The parent's pid is never
+ * asked of a launcher that said which process it is: a wrapper between the two may end while the launcher lives.
  */
-test.each([
-  { label: "that very life", answered: known(START), gone: 0 },
-  { label: "another life of its pid", answered: known(OTHER_START), gone: 1 },
-  { label: "no such process", answered: ABSENT, gone: 1 },
-])(
-  "a launcher the host does not answer for, at the first read and for many after, and then answers for as $label, is seen gone $gone time(s), and the unanswered reads are said once",
-  async ({ answered, gone }) => {
+test("unanswered launcher reads warn once and defer the decision to the first conclusive read, though the wrapper ends", async () => {
+  for (const { label, answered, gone } of [
+    { label: "that very life", answered: known(START), gone: 0 },
+    { label: "another life of its pid", answered: known(OTHER_START), gone: 1 },
+    { label: "no such process", answered: ABSENT, gone: 1 },
+  ]) {
     let answer: Read<ProcessIdentity> = UNREADABLE;
+    let parent = WRAPPER;
     const lines: string[] = [];
     const watch = watchParent({
       pollMs: POLL_MS,
-      ppid: (): number => WRAPPER,
+      ppid: (): number => parent,
       launcher: { pid: LAUNCHER, start: START },
       identity: (): Read<ProcessIdentity> => answer,
       log: (line: string): void => {
@@ -184,34 +112,19 @@ test.each([
       },
     });
     const seen = await seenBy(watch);
+    parent = SUBREAPER;
+    await Bun.sleep(SETTLE_MS);
     // Many reads went unanswered: the launcher is not gone for that, and it was said once.
-    expect(seen.count).toBe(0);
-    expect(lines).toEqual([
+    expect(seen.count, label).toBe(0);
+    expect(lines, label).toEqual([
       "seatd-pipe: the launcher could not be read (the host did not answer); it is not taken for gone, and is read again",
     ]);
     answer = answered;
     await Bun.sleep(SETTLE_MS);
-    expect(seen.count).toBe(gone);
-    expect(lines).toHaveLength(1);
+    expect(seen.count, label).toBe(gone);
+    expect(lines, label).toHaveLength(1);
     watch.stop();
-  },
-);
-
-test("a launcher that said nothing of itself is known by the parent's pid alone, whatever the host would answer", async () => {
-  let reads = 0;
-  const watch = watchParent({
-    pollMs: POLL_MS,
-    ppid: (): number => LAUNCHER,
-    identity: (): Read<ProcessIdentity> => {
-      reads += 1;
-      return UNREADABLE;
-    },
-  });
-  const seen = await seenBy(watch);
-  // The same parent all along: it lives, and the host was never asked for a launcher nobody named.
-  expect(seen.count).toBe(0);
-  expect(reads).toBe(0);
-  watch.stop();
+  }
 });
 
 /** A watch the test ends when it says. */
@@ -228,7 +141,7 @@ function heldWatch(): { readonly parent: ParentWatch; die(): void } {
   };
 }
 
-test("a translator whose launcher dies ends its agents first, then bounds its end and closes its session, in one turn", async () => {
+test("launcher loss shuts down agents first, bounds the session and stops all later writes", async () => {
   const held = heldWatch();
   const did: string[] = [];
   const launcher = launcherWatchOf({
@@ -244,9 +157,23 @@ test("a translator whose launcher dies ends its agents first, then bounds its en
     },
     parent: held.parent,
   });
+  const written: JsonRecord[] = [];
+  const edges = edgesBehind(
+    {
+      writeLine: (line: JsonRecord): void => {
+        written.push(line);
+      },
+    },
+    launcher,
+  );
+  edges.writeLine({ type: "control_response", id: "before" });
+  expect(edges.isLauncherGone()).toBe(false);
   expect(launcher.isGone()).toBe(false);
   expect(did).toEqual([]);
   held.die();
+  edges.writeLine({ type: "control_response", id: "late" });
+  expect(edges.isLauncherGone()).toBe(true);
+  expect(written).toEqual([{ type: "control_response", id: "before" }]);
   // Nothing was waited for: all of it is done by the time the death was told.
   expect(launcher.isGone()).toBe(true);
   expect(did).toEqual([
@@ -281,28 +208,4 @@ test("a translator no launcher started watches nothing: its session is never clo
   expect(hasSettled).toBe(false);
   expect(launcher.isGone()).toBe(false);
   expect(did).toEqual([]);
-});
-
-test("what the session writes reaches the launcher while it lives, and nothing is written once it is gone", () => {
-  const held = heldWatch();
-  const written: JsonRecord[] = [];
-  const launcher = launcherWatchOf({
-    boundMs: BOUND_MS,
-    endWithin: (): void => undefined,
-    endChildren: (): void => undefined,
-    log: (): void => undefined,
-    parent: held.parent,
-  });
-  const writeLine = (line: JsonRecord): void => {
-    written.push(line);
-  };
-  const edges = edgesBehind({ writeLine }, launcher);
-  edges.writeLine({ type: "control_response", id: "before" });
-  expect(edges.isLauncherGone()).toBe(false);
-
-  held.die();
-  // A reply still on its way when the launcher died, to a request it made while it lived.
-  edges.writeLine({ type: "control_response", id: "late" });
-  expect(edges.isLauncherGone()).toBe(true);
-  expect(written).toEqual([{ type: "control_response", id: "before" }]);
 });

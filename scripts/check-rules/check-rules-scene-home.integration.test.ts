@@ -1,6 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import { astGrepFindings, expectedLinesOf, type SourceLine, sourceOf } from "./_check-rules-tree.ts";
+import {
+  astGrepFindings,
+  expectedLinesOf,
+  linesReportedBy,
+  type SourceLine,
+  sourceOf,
+} from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -32,18 +38,17 @@ const CASES: readonly SourceLine[] = [
   { code: 'const own = homedir() + "/.claude";' },
 ];
 
-async function reported(file: string): Promise<number[]> {
-  const findings = await astGrepFindings({ [file]: sourceOf(CASES) });
-  return findings.filter((finding) => finding.ruleId === RULE).map((finding) => finding.line);
-}
-
-test("a literal home under /home or /Users in a scene or the test root is refused, in any quoting", async () => {
-  for (const file of [DAEMON_SCENE, WEB_SCENE, TEST_ROOT]) {
-    expect(await reported(file)).toEqual(expectedLinesOf(CASES));
+test("home literals are refused in shared scenes, not the callers of those scenes", async () => {
+  const sample = sourceOf(CASES);
+  const covered = [DAEMON_SCENE, WEB_SCENE, TEST_ROOT];
+  const excluded = [OTHER_RIG, INTEGRATION];
+  const findings = await astGrepFindings(
+    Object.fromEntries([...covered, ...excluded].map((file) => [file, sample])),
+  );
+  for (const file of covered) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual(expectedLinesOf(CASES));
   }
-});
-
-test("a rig of the composition and an integration test, which parse paths as text, are left alone", async () => {
-  expect(await reported(OTHER_RIG)).toEqual([]);
-  expect(await reported(INTEGRATION)).toEqual([]);
+  for (const file of excluded) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
+  }
 });

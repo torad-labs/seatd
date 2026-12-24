@@ -29,9 +29,10 @@ async function lose(route: DesktopRoute, isOutputFirst: boolean): Promise<void> 
   route.scene.prompts.at(-1)?.resolve({ kind: "ended" });
 }
 
-for (const { how, isOutputFirst } of LOSSES) {
-  for (const isRead of [false, true]) {
-    test(`a message agy did nothing with (read: ${isRead}) is answered once, by the next agy, when ${how}`, async () => {
+test("the next agy answers the untouched message once whether or not the first agent read it", async () => {
+  for (const { how, isOutputFirst } of LOSSES) {
+    for (const isRead of [false, true]) {
+      const context = `${how}; read: ${isRead}`;
       const { gaps, fields, told } = await compared(
         async (route) => {
           await started(route, "Go");
@@ -46,19 +47,22 @@ for (const { how, isOutputFirst } of LOSSES) {
           await barrier(next);
           route.scene.prompts[1]?.resolve(END_TURN);
           await ended(route);
-          expect(linesOf(route).filter((line) => line.startsWith("ended"))).toEqual([
-            `ended ${FIRST} success`,
-          ]);
+          expect(
+            linesOf(route).filter((line) => line.startsWith("ended")),
+            context,
+          ).toEqual([`ended ${FIRST} success`]);
         },
         { agyCount: 2 },
       );
-      expect(told.translator).toEqual(told.bridge);
-      expect(gaps).toEqual([]);
-      expect(fields).toEqual([]);
-    });
+      expect(told.translator, context).toEqual(told.bridge);
+      expect(gaps, context).toEqual([]);
+      expect(fields, context).toEqual([]);
+    }
   }
+});
 
-  test(`a turn agy had begun to answer ends as it is when ${how}`, async () => {
+test("a turn already producing an answer is cut off regardless of loss order", async () => {
+  for (const { how, isOutputFirst } of LOSSES) {
     const { gaps } = await compared(
       async (route) => {
         const [agy] = route.scene.agys;
@@ -70,11 +74,12 @@ for (const { how, isOutputFirst } of LOSSES) {
       },
       { agyCount: 2 },
     );
-    // The bridge says the connection was lost when it sees that, which may be before or after the turn's result.
-    expect(gaps).toEqual([]);
-  });
+    expect(gaps, how).toEqual([]);
+  }
+});
 
-  test(`a second message given in the turn ends with it when ${how}`, async () => {
+test("a second message given in a lost turn ends with that turn in either loss order", async () => {
+  for (const { how, isOutputFirst } of LOSSES) {
     const { gaps } = await compared(
       async (route) => {
         await started(route, "Go");
@@ -82,14 +87,16 @@ for (const { how, isOutputFirst } of LOSSES) {
         await waitUntil(() => route.scene.prompts.length === 2, "agy has the second message");
         await lose(route, isOutputFirst);
         await ended(route);
-        expect(linesOf(route)).toContain(`echo ${SECOND}`);
+        expect(linesOf(route), how).toContain(`echo ${SECOND}`);
       },
       { agyCount: 2 },
     );
-    expect(gaps).toEqual([]);
-  });
+    expect(gaps, how).toEqual([]);
+  }
+});
 
-  test(`a turn Desktop stopped ends as stopped when ${how}`, async () => {
+test("the turn Desktop stopped remains stopped regardless of loss order", async () => {
+  for (const { how, isOutputFirst } of LOSSES) {
     const { gaps, fields } = await compared(
       async (route) => {
         const [agy] = route.scene.agys;
@@ -101,23 +108,28 @@ for (const { how, isOutputFirst } of LOSSES) {
       },
       { agyCount: 2 },
     );
-    expect(gaps).toEqual([]);
-    expect(fields).toEqual([]);
-  });
+    expect(gaps, how).toEqual([]);
+    expect(fields, how).toEqual([]);
+  }
+});
 
-  test(`a message no other agy can be opened for is answered as not run when ${how}`, async () => {
+test("without a replacement the message is answered as not run in either loss order", async () => {
+  for (const { how, isOutputFirst } of LOSSES) {
     const { gaps } = await compared(
       async (route) => {
         await started(route, "Go");
         await lose(route, isOutputFirst);
         await ended(route);
-        expect(linesOf(route).filter((line) => line.startsWith("ended"))).toHaveLength(1);
+        expect(
+          linesOf(route).filter((line) => line.startsWith("ended")),
+          how,
+        ).toHaveLength(1);
       },
       { workingStarts: 1 },
     );
-    expect(gaps).toEqual([]);
-  });
-}
+    expect(gaps, how).toEqual([]);
+  }
+});
 
 test("a new connection's call and its visible row have the same name, without reusing the old target", async () => {
   const { gaps, fields } = await compared(

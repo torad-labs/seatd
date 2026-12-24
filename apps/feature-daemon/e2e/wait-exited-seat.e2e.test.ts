@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { readCaptureResult } from "@seatd/protocol/verb-capture";
 import { type PipeReportEvent, pipeReportArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import { readPipeReportResult, readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
@@ -6,7 +7,7 @@ import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { type BootedDaemon, createRecording, recordingLauncher, unwrap } from "./_harness.ts";
+import { type BootedDaemon, createRecording, recordingLauncher, refusalOf, unwrap } from "./_harness.ts";
 
 /*
  * `seatd wait --until dead` against a real daemon when the seat exited before `wait` ran: terminal tombstones return
@@ -98,7 +99,7 @@ async function seatdJson(
   return { code, printed: JSON.parse(out.join("")) };
 }
 
-test("a short-lived terminal seat held as a tombstone returns matched dead with status and exitCode", async () => {
+test("waiting after exit distinguishes a terminal tombstone, a reaped kill, and a seat never started", async () => {
   const daemon = await daemonRunning(EXIT_REFUSED);
   await startAndExit(daemon, "short-term");
   const cli = await seatdJson(daemon, ["wait", "short-term", "--until", "dead"]);
@@ -112,6 +113,31 @@ test("a short-lived terminal seat held as a tombstone returns matched dead with 
       status: { seat: "short-term", process: { hasExited: true, exitCode: EXIT_REFUSED, signal: null } },
     },
   });
+
+  unwrap(await daemon.host.start({ seat: "killed-one", provider: "claude", workDir: daemon.home.rootDir }));
+  const capture = { args: { seat: "killed-one" }, read: readCaptureResult };
+  expect(unwrap(await daemon.host.call("capture", capture)).text).toContain("done\n");
+  unwrap(await daemon.host.kill("killed-one"));
+  expect(refusalOf(await daemon.host.call("capture", capture)).error).toBe("UNKNOWN_SEAT");
+  const killed = await seatdJson(daemon, ["wait", "killed-one", "--until", "dead"]);
+  expect(killed.code).toBe(0);
+  expect(killed.printed).toMatchObject({
+    ok: true,
+    command: "wait",
+    result: {
+      seat: "killed-one",
+      matched: "dead",
+      status: null,
+      end: "killed",
+      endedAt: expect.any(Number),
+    },
+  });
+  const missing = await seatdJson(daemon, ["wait", "never-ran", "--until", "dead"]);
+  expect(missing.code).toBe(EXIT_UNKNOWN_SEAT);
+  expect(missing.printed).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
+  const wantIdle = await seatdJson(daemon, ["wait", "killed-one", "--until", "idle"]);
+  expect(wantIdle.code).toBe(EXIT_UNKNOWN_SEAT);
+  expect(wantIdle.printed).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
 });
 
 test("short-lived pipe seats return matched dead with status null and recorded exitCode or signal", async () => {
@@ -148,31 +174,6 @@ test("short-lived pipe seats return matched dead with status null and recorded e
       endedAt: expect.any(Number),
     },
   });
-});
-
-test("a killed seat returns matched dead with end killed, while unknown seats and --until idle exit 3", async () => {
-  const daemon = await daemonRunning(0);
-  unwrap(await daemon.host.start({ seat: "killed-one", provider: "claude", workDir: daemon.home.rootDir }));
-  unwrap(await daemon.host.kill("killed-one"));
-  const killed = await seatdJson(daemon, ["wait", "killed-one", "--until", "dead"]);
-  expect(killed.code).toBe(0);
-  expect(killed.printed).toMatchObject({
-    ok: true,
-    command: "wait",
-    result: {
-      seat: "killed-one",
-      matched: "dead",
-      status: null,
-      end: "killed",
-      endedAt: expect.any(Number),
-    },
-  });
-  const missing = await seatdJson(daemon, ["wait", "never-ran", "--until", "dead"]);
-  expect(missing.code).toBe(EXIT_UNKNOWN_SEAT);
-  expect(missing.printed).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
-  const wantIdle = await seatdJson(daemon, ["wait", "killed-one", "--until", "idle"]);
-  expect(wantIdle.code).toBe(EXIT_UNKNOWN_SEAT);
-  expect(wantIdle.printed).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
 });
 
 test("a real shell seat that exits 2 before wait runs returns matched dead with exitCode 2", async () => {

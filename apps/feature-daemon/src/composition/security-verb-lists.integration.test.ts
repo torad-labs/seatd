@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { VerbAccess } from "@seatd/protocol/verb-spec";
 import { VERB_NAMES, verbSpecOf } from "@seatd/protocol/verbs";
 
@@ -32,14 +32,12 @@ function verbsWhere(holds: (access: VerbAccess) => boolean): ReadonlySet<string>
   return new Set(VERB_NAMES.filter((verb) => holds(verbSpecOf(verb).access)));
 }
 
-describe("the verb lists SECURITY.md states are the verb table's access", () => {
-  test("the verbs it names host-only are the verbs the table opens to the host alone", async () => {
-    const stated = namedAfter(await securityParagraphs(), "the host-only verbs");
-    expect(stated).toEqual(verbsWhere((access) => access.callers === "hostOnly"));
-  });
-
-  test("the verbs it names an attach token's are the verbs the table opens to an attach token on its own seat", async () => {
-    const stated = namedAfter(await securityParagraphs(), "the interactive attach verbs");
-    expect(stated).toEqual(verbsWhere((access) => access.attach === "ownSeat"));
-  });
+test("the documented host-only and own-seat attach sets match the verb table", async () => {
+  const policy = await securityParagraphs();
+  expect(namedAfter(policy, "the host-only verbs")).toEqual(
+    verbsWhere((access) => access.callers === "hostOnly"),
+  );
+  expect(namedAfter(policy, "the interactive attach verbs")).toEqual(
+    verbsWhere((access) => access.attach === "ownSeat"),
+  );
 });

@@ -54,18 +54,6 @@ test("a record name may open with any lowercase letter and with nothing else", (
   expect(store.names()).toEqual(["z.local_aaa.one.json"]);
 });
 
-test("a socket under a record's name is read as nothing and never thrown", async () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-  const close = await listenAt(`${dir}/${INTENT}`);
-
-  expect(store.read(INTENT)).toBeUndefined();
-  expect(store.names()).toEqual([INTENT]);
-  expect(store.write(CLAIM, "still works")).toBe(true);
-
-  close();
-});
-
 test("a directory under a record's name is read as nothing, and removing it answers false, never thrown", () => {
   const dir = scratchRecordsDir();
   const store = createStartRecordStore(dir);
@@ -77,30 +65,28 @@ test("a directory under a record's name is read as nothing, and removing it answ
   expect(store.names()).toEqual([INTENT]);
 });
 
-test("a file nobody may read under a record's name is read as nothing and never thrown", () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-  store.write(INTENT, "mine");
-
-  chmodSync(`${dir}/${INTENT}`, 0);
-
-  expect(store.read(INTENT)).toBeUndefined();
-});
-
-test("a failure that is more than a record not being there is reported, and a plain absence is not", async () => {
+test("a bad socket record is reported without stopping the store; ordinary writes and misses are quiet", async () => {
   const dir = scratchRecordsDir();
   const lines: string[] = [];
   const store = createStartRecordStore(dir, (line) => {
     lines.push(line);
   });
 
+  expect(store.write(INTENT, "mine")).toBe(true);
+  expect(store.read(INTENT)).toBe("mine");
+  expect(store.remove(INTENT)).toBe(true);
   expect(store.read(INTENT)).toBeUndefined();
   expect(store.remove(INTENT)).toBe(false);
   expect(lines).toEqual([]);
 
   const close = await listenAt(`${dir}/${INTENT}`);
-  expect(store.read(INTENT)).toBeUndefined();
-  close();
+  try {
+    expect(store.read(INTENT)).toBeUndefined();
+    expect(store.names()).toEqual([INTENT]);
+    expect(store.write(CLAIM, "still works")).toBe(true);
+  } finally {
+    close();
+  }
 
   expect(lines).toHaveLength(1);
   expect(lines[0]).toContain("the start records could not be used");
@@ -144,36 +130,27 @@ test("a temporary file a write left behind more than an hour ago is swept when t
   expect(store.read(INTENT)).toBe("mine");
 });
 
-test("a folder that is group writable is reported once and keeps nothing", () => {
-  const dir = scratchRecordsDir();
-  createStartRecordStore(dir).write(INTENT, "mine");
-  chmodSync(dir, GROUP_WRITABLE_FOLDER);
-  const lines: string[] = [];
-
-  const closed = createStartRecordStore(dir, (line) => {
-    lines.push(line);
-  });
-  closed.write(CLAIM, "x");
-  closed.read(INTENT);
-  closed.names();
-  closed.remove(INTENT);
-
-  expect(lines).toHaveLength(1);
-  expect(lines[0]).toContain(dir);
-  expect(lines[0]).toContain("left to Desktop");
-  expect(closed.names()).toEqual([]);
-  expect(statSync(`${dir}/${INTENT}`).isFile()).toBe(true);
-});
-
-test("a folder the user alone may use reports nothing", () => {
-  const lines: string[] = [];
-  const store = createStartRecordStore(scratchRecordsDir(), (line) => {
-    lines.push(line);
-  });
-
-  store.write(INTENT, "mine");
-  store.read(INTENT);
-  store.remove(INTENT);
-
-  expect(lines).toEqual([]);
+test("a shared folder refuses every operation, reports once and preserves its private records", () => {
+  const openFolder = 0o755;
+  for (const mode of [openFolder, GROUP_WRITABLE_FOLDER]) {
+    const dir = scratchRecordsDir();
+    const store = createStartRecordStore(dir);
+    expect(store.write(INTENT, "mine")).toBe(true);
+    chmodSync(dir, mode);
+    const lines: string[] = [];
+    const closed = createStartRecordStore(dir, (line) => {
+      lines.push(line);
+    });
+    expect(closed.write(CLAIM, "x")).toBe(false);
+    expect(closed.read(INTENT)).toBeUndefined();
+    expect(closed.remove(INTENT)).toBe(false);
+    expect(closed.watch(() => undefined)).toBeUndefined();
+    expect(closed.names()).toEqual([]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(dir);
+    expect(lines[0]).toContain("left to Desktop");
+    expect(statSync(`${dir}/${INTENT}`).isFile()).toBe(true);
+    expect(store.read(INTENT)).toBe("mine");
+    expect(store.names()).toEqual([INTENT]);
+  }
 });

@@ -29,17 +29,16 @@ async function giveUp(agy: AgyWorld, canRetry: boolean): Promise<void> {
   await settled();
 }
 
-test.each([true, false])(
-  "a turn agy gives up fails in its own words, and agy is not lost (retryable: %p)",
-  async (canRetry) => {
+test("a turn agy gives up fails in its own words, retryable as agy says, and agy is not lost", async () => {
+  for (const canRetry of [true, false]) {
     const agy = new AgyWorld();
     await agy.pipe.open(undefined);
     const turn = agy.pipe.send({ text: "hello" });
     await giveUp(agy, canRetry);
     expect(await turn).toEqual({ kind: "failed", message: WHY, canRetry });
-    expect(agy.losses).toBe(0);
-  },
-);
+    expect(agy.losses, `retryable: ${canRetry}`).toBe(0);
+  }
+});
 
 test("the message after a turn agy gave up goes to another agy on the same conversation", async () => {
   const agy = new AgyWorld();

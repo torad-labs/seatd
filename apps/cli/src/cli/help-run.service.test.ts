@@ -62,6 +62,7 @@ test("all top-level help spellings print the same summary on stdout and exit 0",
   expect(options.code).toBe(0);
   expect(options.out.join("\n")).toContain("Options for every command");
   expect(options.out.join("\n")).toContain("--no-color");
+  expect(options.out.join("\n")).toContain("Exit codes");
 });
 
 describe("family pages", () => {

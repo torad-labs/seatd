@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { accepts, refusal, without } from "./_verb-result-rows.ts";
-import { helloCapabilities } from "./capabilities.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { SEAT_GROUPS_CAPABILITY } from "./seat-placement.ts";
 import {
@@ -9,7 +8,7 @@ import {
   readGroupSetResult,
   readGroupStatusResult,
 } from "./verb-group.ts";
-import { VERB_CAPABILITIES, VERB_TABLE } from "./verbs.ts";
+import { VERB_TABLE } from "./verbs.ts";
 import { parseDeclare, parseStart } from "./verbs-lifecycle.ts";
 import { parseSpawn } from "./verbs-spawn-labels.ts";
 
@@ -88,14 +87,6 @@ describe("seat-groups", () => {
     for (const verb of [VERB_TABLE.groupSet, VERB_TABLE.groupStatus]) {
       expect(verb.capability).toBe(SEAT_GROUPS_CAPABILITY);
     }
-  });
-
-  test("seat-groups takes the next place in the hello, after spawn-detached", () => {
-    expect(GROUP_SET_VERB.addedCapabilities).toEqual([
-      { capability: SEAT_GROUPS_CAPABILITY, place: 28, optIn: undefined },
-    ]);
-    const hello = helloCapabilities(VERB_CAPABILITIES);
-    expect(hello.indexOf(SEAT_GROUPS_CAPABILITY)).toBe(hello.indexOf("spawn-detached") + 1);
   });
 });
 

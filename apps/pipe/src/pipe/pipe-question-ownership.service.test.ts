@@ -4,14 +4,11 @@ import { askUserQuestionLine, createScene, desktopReplyLine, wireOf } from "./_p
 function prompt(requestId: string): string {
   return askUserQuestionLine({ requestId, toolUseId: "shared", questions: [{ question: requestId }] });
 }
-
-test.each([
-  JSON.stringify({ type: "result", ...wireOf([["parent_tool_use_id", "other"]]) }),
-  JSON.stringify({ isSidechain: true, type: "result" }),
-])("a child result leaves the parent question answerable: %s", async (result) => {
+test("subagent and sidechain results leave the parent question answerable", async () => {
   const scene = createScene();
   scene.tracker.onChildLine(prompt("parent"));
-  scene.tracker.onChildLine(result);
+  scene.tracker.onChildLine(JSON.stringify({ type: "result", ...wireOf([["parent_tool_use_id", "other"]]) }));
+  scene.tracker.onChildLine(JSON.stringify({ isSidechain: true, type: "result" }));
   const answers = { parent: "blue" };
   const outcome = await scene.tracker.answer({ id: "control", kind: "answerQuestion", answers });
   expect(outcome).toMatchObject({ ok: true, requestId: "parent" });
@@ -48,9 +45,13 @@ test("a shared tool use does not choose a question; its unique request id does",
 test("a late answer for a reused request id cannot dismiss the replacement's question", async () => {
   const scene = createScene();
   scene.tracker.onChildLine(prompt("same"));
-  expect(await scene.tracker.answer({ kind: "answerQuestion", id: "old", deny: true })).toMatchObject({
+  scene.tracker.onChildLine(prompt("again"));
+  expect(
+    await scene.tracker.answer({ kind: "answerQuestion", id: "old", toolUseId: "same", deny: true }),
+  ).toMatchObject({
     ok: true,
   });
+  await scene.tracker.answer({ kind: "answerQuestion", id: "other", deny: true });
   scene.tracker.onChildReplaced();
   scene.tracker.onChildLine(
     askUserQuestionLine({ requestId: "same", toolUseId: "new", questions: [{ question: "Color?" }] }),
@@ -65,13 +66,8 @@ test("a late answer for a reused request id cannot dismiss the replacement's que
   expect(JSON.parse(scene.toChild.at(-1) ?? "")).toMatchObject({
     response: { response: { updatedInput: { answers: { "Color?": "green" } } } },
   });
-});
 
-test("an identified approval wins over an old answer with the same request id", async () => {
-  const scene = createScene();
-  scene.tracker.onChildLine(prompt("again"));
-  await scene.tracker.answer({ kind: "answerQuestion", id: "old", deny: true });
-  scene.tracker.onChildReplaced();
+  // The same race with an identified approval: only the answer naming the new call passes.
   scene.tracker.onChildLine(
     '{"type":"control_request","request_id":"again","request":{"subtype":"can_use_tool","tool_name":"Read","tool_use_id":"fresh","input":{}}}',
   );

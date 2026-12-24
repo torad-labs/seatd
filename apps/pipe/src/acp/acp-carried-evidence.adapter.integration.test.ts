@@ -167,7 +167,6 @@ interface Damage {
 const DAMAGES: readonly Damage[] = [
   { label: "reads as no owner record this build knows", damage: (): string => "{}\n" },
   { label: "is cut short", damage: (): string => '{"format":2,"generation":"' },
-  // The record reads, as one of the very connection that made the folder: one field of it is not what was written.
   {
     label: "names its boot as empty, and all else as it was written",
     damage: (text: string): string =>
@@ -199,9 +198,15 @@ const DAMAGES: readonly Damage[] = [
   },
 ];
 
-test.each(DAMAGES)(
-  "a folder that records no row when its connection closes, and whose owner record $label, is not removed: its records stay, at the close, when its translator lets it go and when another's start looks at it",
-  async ({ damage }) => {
+test("a folder that records no row goes with its connection only on the very owner record written: any other keeps it through close, release and sweep", async () => {
+  await inCarriedWorld(async (world) => {
+    const { first, witness } = await servingIn(world, { session: SESSION, rowId: ROW });
+    witness.noteRowEnded?.(ROW);
+    witness.close();
+    expect(first.witnesses.carried.rows()).toEqual([]);
+    expect(await Bun.file(`${witness.dir}/owner.json`).exists()).toBe(false);
+  });
+  for (const { label, damage } of DAMAGES) {
     await inCarriedWorld(async (world) => {
       const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
       const owner = `${witness.dir}/owner.json`;
@@ -215,30 +220,20 @@ test.each(DAMAGES)(
       const evidence = await recordsIn(witness);
       witness.close();
 
-      expect(first.witnesses.carried.rows()).toEqual([]);
-      expect(await recordsIn(witness)).toEqual(evidence);
-      expect(await Bun.file(arrival).exists()).toBe(true);
-      expect(await Bun.file(owner).text()).toBe(damaged);
+      expect(first.witnesses.carried.rows(), label).toEqual([]);
+      expect(await recordsIn(witness), label).toEqual(evidence);
+      expect(await Bun.file(arrival).exists(), label).toBe(true);
+      expect(await Bun.file(owner).text(), label).toBe(damaged);
       // What only a running connection needs is withdrawn.
-      expect(await Bun.file(`${witness.dir}/.agents/hooks.json`).exists()).toBe(false);
+      expect(await Bun.file(`${witness.dir}/.agents/hooks.json`).exists(), label).toBe(false);
 
       first.witnesses.closeAll();
       const other = world.translator({ session: UNRELATED });
       await other.witnesses.takeOver(SWEEPS).swept;
       await other.witnesses.takeOver(SWEEPS).swept;
-      expect(await recordsIn(witness)).toEqual(evidence);
-      expect(await Bun.file(owner).text()).toBe(damaged);
-      expect(isProcessRunning(shell.pid)).toBe(true);
+      expect(await recordsIn(witness), label).toEqual(evidence);
+      expect(await Bun.file(owner).text(), label).toBe(damaged);
+      expect(isProcessRunning(shell.pid), label).toBe(true);
     });
-  },
-);
-
-test("a folder that records no row when its connection closes, and whose owner record reads as the one written, is removed with its connection", async () => {
-  await inCarriedWorld(async (world) => {
-    const { first, witness } = await servingIn(world, { session: SESSION, rowId: ROW });
-    witness.noteRowEnded?.(ROW);
-    witness.close();
-    expect(first.witnesses.carried.rows()).toEqual([]);
-    expect(await Bun.file(`${witness.dir}/owner.json`).exists()).toBe(false);
-  });
+  }
 });

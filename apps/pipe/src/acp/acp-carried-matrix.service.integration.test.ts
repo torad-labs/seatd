@@ -5,6 +5,7 @@ import {
   type Ordering,
   type Point,
   pressed,
+  type Seen,
   type State,
   seenNow,
 } from "./_acp-carried-matrix-scene.ts";
@@ -47,55 +48,62 @@ const MOVES: readonly (readonly [State, State])[] = [
 const WHOLE_OR_IN_CONFLICT: readonly Fault[] = ["none", "duplicate", "claim"];
 const LOST: readonly Fault[] = ["rowUnread", "ownerUnread"];
 const BEFORE_THE_STOPS: readonly Point[] = ["beforeLoss", "afterLoss", "atState"];
-const FIRSTS = ["earlier", "later"] as const;
+type Scenario = Omit<Ordering, "first">;
 
-function labelled(ordering: Ordering): Ordering & { readonly label: string } {
-  const { fault, at, first, states } = ordering;
-  return { ...ordering, label: `${fault} ${at}, ${first} row first, ${states[0]} then ${states[1]}` };
+function labelled(scenario: Scenario): Scenario & { readonly label: string } {
+  const { fault, at, states } = scenario;
+  return { ...scenario, label: `${fault} ${at}, ${states[0]} then ${states[1]}` };
 }
 
-/** Evidence whole or in conflict from the start, wherever the session is at each Stop. */
 const CONFLICTS = WHOLE_OR_IN_CONFLICT.flatMap((fault) =>
-  [...STAYS, ...MOVES].flatMap((states) =>
-    FIRSTS.map((first) => labelled({ fault, at: "beforeLoss", first, states })),
-  ),
+  [...STAYS, ...MOVES].map((states) => labelled({ fault, at: "beforeLoss", states })),
 );
-
-/** A record lost before the first Stop, wherever the session stays for both Stops. */
 const LOST_BEFORE = LOST.flatMap((fault) =>
-  BEFORE_THE_STOPS.flatMap((at) =>
-    STAYS.flatMap((states) => FIRSTS.map((first) => labelled({ fault, at, first, states }))),
-  ),
+  BEFORE_THE_STOPS.flatMap((at) => STAYS.map((states) => labelled({ fault, at, states }))),
 );
 
-/**
- * A record lost between the two Stops, the later row stopped first: the earlier row's Stop meets the loss. A folder
- * whose owner record is lost before the session is resumed is nobody's to take over, and with the later row stopped
- * nothing is left to resume: those plays have no successor, and are not played.
- */
+// A later loss can only affect the second Stop. A missing owner and no remaining row leave nothing to resume.
 const LOST_BETWEEN = LOST.flatMap((fault) =>
   [...STAYS, ...MOVES]
     .filter((states) => !(fault === "ownerUnread" && states[0] !== "resumed" && states[1] === "resumed"))
-    .map((states) => labelled({ fault, at: "afterFirstStop", first: "later", states })),
+    .map((states) => labelled({ fault, at: "afterFirstStop", states })),
 );
 
+// When evidence is fixed, reversing the order must leave exactly the same rows and commands.
+// A fault between Stops is asymmetric: only the later row can be asked first.
+function orders(at: Point): readonly Ordering["first"][] {
+  if (at === "afterFirstStop") {
+    return ["later"];
+  }
+  return ["earlier", "later"];
+}
+
 test.each([...CONFLICTS, ...LOST_BEFORE, ...LOST_BETWEEN])(
-  "ordering ($label): each Stop ends exactly its own command or none, the other runs on, and Desktop gets the right answer and list each time",
-  async (ordering) => {
-    await inReconnectScene(async (scene) => {
-      const started: End[] = [];
-      try {
-        const play = await begun(scene, started, ordering);
-        const expected = expectedOf(ordering);
-        for (const { press, left } of expected.presses) {
-          expect({ press, left: await pressed(play, press) }).toEqual({ press, left });
+  "each Stop is isolated and the final survivors depend only on the evidence ($label)",
+  async (scenario) => {
+    const outcomes: Seen[] = [];
+    const firsts = orders(scenario.at);
+    for (const first of firsts) {
+      const ordering = { ...scenario, first };
+      await inReconnectScene(async (scene) => {
+        const started: End[] = [];
+        try {
+          const play = await begun(scene, started, ordering);
+          const expected = expectedOf(ordering);
+          for (const { press, left } of expected.presses) {
+            expect(await pressed(play, press), `${first} first: ${press}`).toEqual(left);
+          }
+          await Bun.sleep(SETTLE_MS);
+          const settled = await seenNow(play);
+          expect(settled, first).toEqual(expected.end);
+          outcomes.push(settled);
+        } finally {
+          endEach(started);
         }
-        await Bun.sleep(SETTLE_MS);
-        expect(await seenNow(play)).toEqual(expected.end);
-      } finally {
-        endEach(started);
-      }
-    });
+      });
+    }
+    expect(outcomes).toHaveLength(firsts.length);
+    expect(outcomes.at(-1)).toEqual(outcomes[0]);
   },
   MATRIX_TEST_MS,
 );

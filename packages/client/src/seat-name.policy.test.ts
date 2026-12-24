@@ -8,52 +8,40 @@ const NAME_LIMIT = 64;
 /** A name at the limit with a count of 2 keeps this much of itself: the count takes `-2`. */
 const COUNTED_KEEPS = 62;
 
-describe("a seat is named project-worktree-session", () => {
-  test("cleaning and adding the project prefix is idempotent only at a whole-name boundary", () => {
-    const input = { place: SEATD_DEV, cwd: "/w/seatd" };
-    const name = seatNameFor({ ...input, session: "Fix the Codex composer!" });
-    expect(name).toBe("seatd-dev-fix-the-codex-composer");
-    expect(seatNameFor({ ...input, session: name })).toBe(name);
-    expect(seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: "seatd-dev-claude-2" })).toBe(
-      "seatd-dev-claude-2",
-    );
-    expect(seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: "seatd-devtools" })).toBe(
-      "seatd-dev-seatd-devtools",
-    );
-  });
-});
-
 describe("the project and worktree parts", () => {
-  test("a linked worktree's branch names it by its last part, and a program by its file name", () => {
-    const place = {
-      kind: "repository",
-      folder: "/w/repo",
-      origin: "https://github.com/example/web-app",
-      checkout: "campaign/ask-cards",
-    } as const;
-    expect(
-      seatNameFor({ place, cwd: "/w/repo-campaign-ask-cards", session: programNameOf("/usr/bin/bash") }),
-    ).toBe("web-app-ask-cards-bash");
-  });
-
-  test("without a remote the repository folder names the project, suppressing a duplicate branch", () => {
-    const place = { kind: "repository", folder: "/w/Docs Dev", origin: undefined, checkout: "main" } as const;
-    expect(seatNameFor({ place, cwd: "/w/Docs Dev", session: "codex" })).toBe("docs-dev-main-codex");
-    const matching = { ...place, folder: "/w/splice", checkout: "splice" };
-    expect(seatNameFor({ place: matching, cwd: "/w/splice", session: "claude" })).toBe("splice-claude");
-  });
-
-  test("a detached head's commit is a code, so the name leaves the worktree out", () => {
-    const place = { kind: "repository", folder: "/w/seatd", origin: SEATD, checkout: "4fdc80c" } as const;
-    expect(seatNameFor({ place, cwd: "/w/seatd", session: "bun" })).toBe("seatd-bun");
-    expect(seatPrefixOf({ place, cwd: "/w/seatd" })).toBe("seatd");
-  });
-
-  test("outside a repository the folder names the project", () => {
-    expect(seatNameFor({ place: { kind: "outside" }, cwd: "/home/m/notes/", session: "vim" })).toBe(
-      "notes-vim",
-    );
-    expect(seatNameFor({ place: { kind: "unknown" }, cwd: "/", session: "top" })).toBe("top");
+  test("project, checkout and session use the most specific available name without repeating a branch", () => {
+    const local = { kind: "repository", origin: undefined, folder: "/w/Docs Dev", checkout: "main" } as const;
+    const detached = { ...SEATD_DEV, checkout: "4fdc80c" };
+    const unknown = { kind: "unknown" } as const;
+    for (const [place, cwd, session, expected] of [
+      [
+        {
+          kind: "repository",
+          folder: "/w/repo",
+          origin: "https://github.com/example/web-app",
+          checkout: "campaign/ask-cards",
+        },
+        "/w/repo-campaign-ask-cards",
+        programNameOf("/usr/bin/bash"),
+        "web-app-ask-cards-bash",
+      ],
+      [local, local.folder, "codex", "docs-dev-main-codex"],
+      [{ ...local, folder: "/w/splice", checkout: "splice" }, "/w/splice", "claude", "splice-claude"],
+      [detached, detached.folder, "bun", "seatd-bun"],
+      [{ kind: "outside" }, "/home/m/notes/", "vim", "notes-vim"],
+      [unknown, "/", "top", "top"],
+      [SEATD_DEV, SEATD_DEV.folder, "!!!", "seatd-dev"],
+      [unknown, "/", "", "seat"],
+      [SEATD_DEV, SEATD_DEV.folder, "Fix the Codex composer!", "seatd-dev-fix-the-codex-composer"],
+      // A session that already carries the prefix keeps its name; one that only starts like it does not.
+      [SEATD_DEV, SEATD_DEV.folder, "seatd-dev-claude-2", "seatd-dev-claude-2"],
+      [SEATD_DEV, SEATD_DEV.folder, "seatd-devtools", "seatd-dev-seatd-devtools"],
+    ] as const) {
+      expect(seatNameFor({ place, cwd, session }), expected).toBe(expected);
+      // A seat's own name, given back as its session, is not prefixed twice.
+      expect(seatNameFor({ place, cwd, session: expected }), expected).toBe(expected);
+    }
+    expect(seatPrefixOf({ place: detached, cwd: detached.folder })).toBe("seatd");
   });
 });
 
@@ -72,11 +60,6 @@ describe("what a name holds at its edges", () => {
     const head = prefix + "a".repeat(NAME_LIMIT - prefix.length - 1);
     const clipped = seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: `${head}-suffix` });
     expect(clipped).toBe(head);
-  });
-
-  test("a session name with nothing a name can hold leaves the project and worktree", () => {
-    expect(seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: "!!!" })).toBe("seatd-dev");
-    expect(seatNameFor({ place: { kind: "unknown" }, cwd: "/", session: "" })).toBe("seat");
   });
 });
 

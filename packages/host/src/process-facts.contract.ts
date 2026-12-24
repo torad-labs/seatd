@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { inWorld, known, type Run } from "./_process-facts-run.ts";
 import type { OpenFile, ProcessFact, ProcessIdentity } from "./process-facts.port.ts";
-import { listTests } from "./process-facts-lists.contract.ts";
 import type { ProcessWorld, WorldFile } from "./process-world.types.ts";
 
 /*
@@ -22,6 +21,8 @@ const HELD_BYTES = 67_108_864;
 
 /** Under every budget the suite's children reach. */
 const ROOMY = 64;
+/** The host's first process, which another user runs (root, on Linux and macOS) and which leads its own group. */
+const FIRST_PROCESS = 1;
 /** A variable no child of the suite has. */
 const NOT_SET = "SEATD_WORLD_NOT_SET";
 
@@ -45,6 +46,9 @@ function lifeTests(makeWorld: () => ProcessWorld): void {
       expect(first.start).not.toBe(siblingStart);
       expect(first.parent).toBe(child.parent);
       expect(known(facts.children(child.parent))).toContain(child.pid);
+      const listed = known(facts.ofUser());
+      expect(listed).toEqual(expect.arrayContaining([child.parent, sibling.pid, child.pid]));
+      expect(listed).toEqual(listed.toSorted((left, right) => left - right));
       const threads = known(facts.threads(child.pid));
       expect(threads).toEqual([expect.any(String)]);
       child.signal("SIGSTOP");
@@ -59,10 +63,10 @@ function lifeTests(makeWorld: () => ProcessWorld): void {
       expect(known(facts.children(child.parent))).not.toContain(child.pid);
       expect(facts.fact(run.world.absentPid()).kind).toBe("absent");
       expect(known(facts.fact(sibling.pid)).start).toBe(siblingStart);
-      const listed = known(facts.ofUser());
-      expect(listed).toEqual(expect.arrayContaining([sibling.parent, sibling.pid]));
-      expect(listed).not.toContain(child.pid);
-      expect(listed).toEqual(listed.toSorted((left, right) => left - right));
+      const remaining = known(facts.ofUser());
+      expect(remaining).toEqual(expect.arrayContaining([sibling.parent, sibling.pid]));
+      expect(remaining).not.toContain(child.pid);
+      expect(remaining).toEqual(remaining.toSorted((left, right) => left - right));
     }));
 }
 
@@ -72,21 +76,22 @@ function identityIn(fact: ProcessFact): ProcessIdentity {
 }
 
 function identityTests(makeWorld: () => ProcessWorld): void {
-  test("pid 1 has parent 0 even when the host restricts its environment", () =>
+  test("pid 1 has a known identity with parent 0 even when its environment is unreadable", () =>
     inWorld(makeWorld, (run: Run) => {
-      const { facts } = run.world;
-      expect(facts.identity(1)).toMatchObject({ kind: "known", value: { pid: 1, parent: 0 } });
-      expect(["unreadable", "known"]).toContain(facts.environment(1, ["PATH"]).kind);
+      expect(["unreadable", "known"]).toContain(run.world.facts.environment(1, ["PATH"]).kind);
+      expect(run.world.facts.identity(1)).toMatchObject({ kind: "known", value: { pid: 1, parent: 0 } });
       return Promise.resolve();
     }));
 }
 
 function runTests(makeWorld: () => ProcessWorld): void {
-  test("a sleeping child sleeps and uses no CPU; a busy one runs and its CPU time rises", () =>
+  test("a busy child's CPU time rises, a sleeping one's does not, and one holding 64 MiB uses that much", () =>
     inWorld(makeWorld, async (run: Run) => {
       const sleeping = await run.start("sleeping");
       const busy = await run.start("busy");
+      const holding = await run.start("holding");
       const { facts } = run.world;
+      expect(known(facts.use(holding.pid)).memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
       await until(run, () => known(facts.fact(sleeping.pid)).run === "sleeping");
       const sleptBefore = known(facts.fact(sleeping.pid));
       const busyBefore = known(facts.fact(busy.pid));
@@ -111,7 +116,7 @@ function runTests(makeWorld: () => ProcessWorld): void {
 }
 
 function fileTests(makeWorld: () => ProcessWorld): void {
-  test("a file open for writing is listed writable with its device and inode, one open to read is not writable", () =>
+  test("the descriptor budget refuses partial results; a full read distinguishes writable and read-only inodes", () =>
     inWorld(makeWorld, async (run: Run) => {
       const child = await run.start("with-open-files");
       expect(run.world.facts.openFiles(child.pid, 1).kind).toBe("unreadable");
@@ -147,15 +152,15 @@ function environmentTests(makeWorld: () => ProcessWorld): void {
 }
 
 function terminalTests(makeWorld: () => ProcessWorld): void {
-  test("the foreground leader has the same terminal in both views until it exits", () =>
+  test("a terminal's leader has one identity, and its terminal and group list it alone until it is reaped", () =>
     inWorld(makeWorld, async (run: Run) => {
       const child = await run.start("on-terminal");
       const fact = known(run.world.facts.fact(child.pid));
-      expect(run.world.facts.identity(child.pid)).toEqual({ kind: "known", value: identityIn(fact) });
       expect(fact.terminal).not.toBe(0);
       expect(fact.terminal).toBe(child.terminal ?? -1);
       expect(fact.foregroundGroup).toBe(fact.group);
       expect(fact.group).toBe(child.pid);
+      expect(run.world.facts.identity(child.pid)).toEqual({ kind: "known", value: identityIn(fact) });
       const elsewhere = await run.start("sleeping");
       expect(fact.isSessionLeader).toBe(true);
       expect(known(run.world.facts.fact(elsewhere.pid)).isSessionLeader).toBe(false);
@@ -163,18 +168,13 @@ function terminalTests(makeWorld: () => ProcessWorld): void {
       expect(listed).toContain(child.pid);
       expect(listed).not.toContain(elsewhere.pid);
       expect(run.world.facts.onTerminal(0)).toEqual({ kind: "known", value: [] });
+      expect(run.world.facts.inGroup(fact.group)).toEqual({ kind: "known", value: [child.pid] });
+      // A group is read whoever runs it.
+      expect(known(run.world.facts.inGroup(FIRST_PROCESS))).toContain(FIRST_PROCESS);
       await child.end();
+      expect(run.world.facts.inGroup(fact.group)).toEqual({ kind: "known", value: [] });
       expect(run.world.facts.identity(child.pid).kind).toBe("absent");
       expect(run.world.facts.identity(run.world.absentPid()).kind).toBe("absent");
-    }));
-}
-
-function useTests(makeWorld: () => ProcessWorld): void {
-  test("a child holding 64 MiB uses at least that much memory", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("holding");
-      const read = run.world.facts.use(child.pid);
-      expect(read.kind === "known" && read.value.memoryBytes >= HELD_BYTES).toBe(true);
     }));
 
   test("a busy child's CPU time read alone lies between the uses read before and after it, and a reaped child has none", () =>
@@ -205,7 +205,5 @@ export function processFactsContract(name: string, makeWorld: () => ProcessWorld
     fileTests(makeWorld);
     environmentTests(makeWorld);
     terminalTests(makeWorld);
-    listTests(makeWorld);
-    useTests(makeWorld);
   });
 }

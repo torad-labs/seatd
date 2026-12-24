@@ -24,21 +24,16 @@ function fieldsOf(world: SeatWorld): readonly unknown[] {
   return refusalLines(world).map((line) => line.fields);
 }
 
-async function failedLaunches(world: SeatWorld, times: number): Promise<void> {
-  if (times === 0) {
-    return;
-  }
-  world.launcher.failNextSpawn(LAUNCH_REASON);
-  await world.seats.spawn(spawnRequest("eli-1"));
-  await failedLaunches(world, times - 1);
-}
-
 describe("a program the holder could not start", () => {
-  test("writes one line with the kind and the requester, and nothing the launch said", async () => {
+  test("logs only the kind and requester of a failed launch burst, not its reason or a successful start", async () => {
     const world = createSeatWorld();
-    world.launcher.failNextSpawn(LAUNCH_REASON);
-    const answer = await world.seats.spawn(spawnRequest("eli-1"));
-    expect(answer.ok).toBe(false);
+    await world.spawned(spawnRequest("eli-2"));
+    expect(refusalLines(world)).toEqual([]);
+    for (let attempt = 0; attempt < RETRIES; attempt += 1) {
+      world.launcher.failNextSpawn(LAUNCH_REASON);
+      const answer = await world.seats.spawn(spawnRequest("eli-1"));
+      expect(answer.ok, `attempt ${attempt}`).toBe(false);
+    }
     expect(refusalLines(world)).toEqual([
       { level: "warn", message: REFUSED, fields: { kind: "launchFailed", requester: "gym" } },
     ]);
@@ -46,18 +41,6 @@ describe("a program the holder could not start", () => {
     for (const fragment of ["private", "srv", "execute"]) {
       expect(logged).not.toContain(fragment);
     }
-  });
-
-  test("writes no line for a program that started", async () => {
-    const world = createSeatWorld();
-    await world.spawned(spawnRequest("eli-1"));
-    expect(refusalLines(world)).toEqual([]);
-  });
-
-  test("holds back the lines of a retry loop and tells their count when the window ends", async () => {
-    const world = createSeatWorld();
-    await failedLaunches(world, RETRIES);
-    expect(fieldsOf(world)).toEqual([{ kind: "launchFailed", requester: "gym" }]);
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     expect(fieldsOf(world)).toEqual([
       { kind: "launchFailed", requester: "gym" },
@@ -67,29 +50,19 @@ describe("a program the holder could not start", () => {
 });
 
 describe("a program a pipe launcher could not start", () => {
-  test("is told by the one line when the launcher reports the failure, and nothing of its reason", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const pipe = await planned(world);
-    const reported = world.seats.pipes.report(pipe.plan.seat, {
-      token: pipe.plan.token,
-      event: { kind: "failed", reason: LAUNCH_REASON },
-    });
-    expect(reported.ok).toBe(true);
-    expect((await pipe.spawning).ok).toBe(false);
-    expect(fieldsOf(world)).toEqual([{ kind: "launchFailed", requester: "gym" }]);
-    expect(JSON.stringify(refusalLines(world))).not.toContain("private");
-  });
-
-  test("is told by a held-back count when the window ends on a loop of failed launches", async () => {
+  test("logs a launcher's failed reports once and counts retries without disclosing why", async () => {
     const world = createSeatWorld({ isCapping: true });
     for (let attempt = 0; attempt < RETRIES; attempt += 1) {
       const pipe = await planned(world);
-      world.seats.pipes.report(pipe.plan.seat, {
+      const reported = world.seats.pipes.report(pipe.plan.seat, {
         token: pipe.plan.token,
         event: { kind: "failed", reason: LAUNCH_REASON },
       });
-      await pipe.spawning;
+      expect(reported.ok, `attempt ${attempt}`).toBe(true);
+      expect((await pipe.spawning).ok, `attempt ${attempt}`).toBe(false);
     }
+    expect(fieldsOf(world)).toEqual([{ kind: "launchFailed", requester: "gym" }]);
+    expect(JSON.stringify(refusalLines(world))).not.toContain("private");
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     expect(fieldsOf(world)).toEqual([
       { kind: "launchFailed", requester: "gym" },

@@ -40,12 +40,6 @@ function memoryWorld(): SignalWorld {
       host.run(started);
       return Promise.resolve(childIn(host, started));
     },
-    reaped: (): Promise<number> => {
-      const ended = pid();
-      host.run(ended);
-      host.end(ended);
-      return Promise.resolve(ended);
-    },
     zombie: (): ReturnType<SignalWorld["zombie"]> => {
       const exited = pid();
       const life = host.run(exited);
@@ -88,23 +82,23 @@ describe("what only the memory host can stage", () => {
     expect(host.sent).toEqual([]);
   });
 
-  test("a reaped child's group whose live member's group cannot be read is sent the signal, never called gone", () => {
-    const host = createProcessSignalsMemory();
-    host.run(FIRST_PID);
-    host.run(FIRST_PID + 1, { group: FIRST_PID });
-    host.end(FIRST_PID);
-    host.obscure(FIRST_PID + 1);
-    const group = { pgid: FIRST_PID, leader: { kind: "child", isReaped: true } } as const;
-    expect(host.signalGroup(group, "SIGTERM")).toBe("sent");
-    expect(host.sent).toEqual([{ target: "group", id: FIRST_PID, signal: "SIGTERM" }]);
-  });
-
-  test("an unreaped child's group is sent the signal though the host does not answer for its leader", () => {
-    const host = createProcessSignalsMemory();
-    host.run(FIRST_PID);
-    host.obscure(FIRST_PID);
-    const group = { pgid: FIRST_PID, leader: { kind: "child", isReaped: false } } as const;
-    expect(host.signalGroup(group, "SIGTERM")).toBe("sent");
-    expect(host.sent).toEqual([{ target: "group", id: FIRST_PID, signal: "SIGTERM" }]);
+  test("a child's group is sent the signal though the host cannot read the child, or the member a reaped child left", () => {
+    const running = createProcessSignalsMemory();
+    running.run(FIRST_PID);
+    running.obscure(FIRST_PID);
+    const reaped = createProcessSignalsMemory();
+    reaped.run(FIRST_PID);
+    reaped.run(FIRST_PID + 1, { group: FIRST_PID });
+    reaped.end(FIRST_PID);
+    reaped.obscure(FIRST_PID + 1);
+    for (const [host, isReaped] of [
+      [running, false],
+      [reaped, true],
+    ] as const) {
+      const label = `reaped: ${isReaped}`;
+      const group = { pgid: FIRST_PID, leader: { kind: "child", isReaped } } as const;
+      expect(host.signalGroup(group, "SIGTERM"), label).toBe("sent");
+      expect(host.sent, label).toEqual([{ target: "group", id: FIRST_PID, signal: "SIGTERM" }]);
+    }
   });
 });

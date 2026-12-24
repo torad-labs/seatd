@@ -12,15 +12,12 @@ import { CODEX_DECISION_ROWS, codexDecisionOf } from "./codex-request-decisions.
  * nothing on Codex.
  */
 
-test("the Codex table names each request Desktop sends once, and the launcher's drain", () => {
+test("the Codex decision table covers every Desktop request once and serves all declared features", () => {
   const names: readonly string[] = CODEX_DECISION_ROWS.map(([name]) => name);
   const desktopNames: readonly string[] = [...DESKTOP_REQUEST_NAMES, TRANSLATOR_DRAIN];
 
   expect(new Set(names).size).toBe(names.length);
   expect([...names].sort()).toEqual([...desktopNames].sort());
-});
-
-test("each feature a Codex session declares to Desktop brings only requests the Codex table serves", () => {
   const unserved = DECLARED_FEATURES.flatMap(([, requests]) =>
     requests.filter((name) => codexDecisionOf(name).kind !== "served"),
   );

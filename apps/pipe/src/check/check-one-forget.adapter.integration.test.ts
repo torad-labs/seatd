@@ -49,21 +49,7 @@ function forgetScene(
 }
 
 test(
-  "a run that is not kept changes nothing in the agent's store but through the agent's own delete of its conversation",
-  () =>
-    inFolder("seatd-check-forget-test-", async (folder) => {
-      const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined });
-      await startCheck(folder, scene).exited;
-
-      expect(linesOf(scene.asked)).toEqual([["conversations", "clean", "--yes", scene.id]]);
-      expect(conversationOf(scene)).toEqual({ id: scene.id, isRemoved: true, reason: undefined });
-      expect(storeOf(scene.store)).toEqual(scene.before);
-    }),
-  TEST_MS,
-);
-
-test(
-  "a check run from a seat starts the agent's delete with none of seatd's variables, the seat's token among them",
+  "from a seat, only the agent's own delete changes its store and no seatd variables reach the agent",
   () =>
     inFolder("seatd-check-forget-env-test-", async (folder) => {
       const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined });
@@ -76,6 +62,8 @@ test(
       const names = linesOf(scene.envs).flat();
 
       expect(linesOf(scene.asked)).toEqual([["conversations", "clean", "--yes", scene.id]]);
+      expect(conversationOf(scene)).toEqual({ id: scene.id, isRemoved: true, reason: undefined });
+      expect(storeOf(scene.store)).toEqual(scene.before);
       expect(names).toContain("PATH");
       expect(names.filter((name) => typeof name !== "string" || isInSeatdNamespace(name))).toEqual([]);
     }),

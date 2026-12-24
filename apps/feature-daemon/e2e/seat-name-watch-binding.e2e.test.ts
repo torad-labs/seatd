@@ -157,24 +157,18 @@ test("once the binding is cleared, a name given the session no longer renames th
   expect(await seatAfterRename(rig, "Cleared rename")).toBe(SEAT);
 });
 
-test("once the bound session's file is deleted and another made at its path, a name given that session no longer renames the seat", async () => {
-  await using rig = await sessionIdentityRig();
-  await startWriter(rig);
-  await bindChosen(rig);
-  await Bun.file(rig.secondPath).delete();
-  await advance(rig, 2 * WATCH_MS);
-  await Bun.write(rig.secondPath, `${JSON.stringify({ type: "session_meta", payload: { id: CHOSEN } })}\n`);
-  await advance(rig, WATCH_MS);
-  expect(await seatAfterRename(rig, "Recreated rename")).toBe(SEAT);
-});
-
-test("once the bound session's file is replaced in place, a name given that session no longer renames the seat", async () => {
-  await using rig = await sessionIdentityRig();
-  await startWriter(rig);
-  await bindChosen(rig);
-  // Another file now stands at the bound path; the program still writes the one it opened.
-  await Bun.file(rig.secondPath).delete();
-  await Bun.write(rig.secondPath, `${JSON.stringify({ type: "session_meta", payload: { id: CHOSEN } })}\n`);
-  await advance(rig, WATCH_MS);
-  expect(await seatAfterRename(rig, "Foreign rename")).toBe(SEAT);
+test("neither immediate nor delayed replacement of a bound file transfers rename authority", async () => {
+  for (const [delay, title] of [
+    [0, "Foreign rename"],
+    [2 * WATCH_MS, "Recreated rename"],
+  ] as const) {
+    await using rig = await sessionIdentityRig();
+    await startWriter(rig);
+    await bindChosen(rig);
+    await Bun.file(rig.secondPath).delete();
+    await advance(rig, delay);
+    await Bun.write(rig.secondPath, `${JSON.stringify({ type: "session_meta", payload: { id: CHOSEN } })}\n`);
+    await advance(rig, WATCH_MS);
+    expect(await seatAfterRename(rig, title), title).toBe(SEAT);
+  }
 });

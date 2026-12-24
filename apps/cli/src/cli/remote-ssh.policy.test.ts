@@ -3,81 +3,64 @@ import { remoteInvocationOf, sshCommandOf, withoutSeatdAuthority } from "./remot
 
 const HOST = "operator@fleet-host";
 
-describe("SSH is selected outside literal program arguments and message bodies", () => {
-  const localRows = [
-    ["seat", ["claude", "--remote", HOST]],
-    ["seat", ["--name", "--remote", "claude"]],
-    ["seat", ["--", "--remote", HOST]],
-    ["seatd", ["sendMessage", "worker", "literal text", "--remote", HOST]],
-    ["seatd", ["inbox", "send", "worker", "deploy", "--remote", HOST]],
-    ["seatd", ["inbox", "send", "--from", "lead", "worker", "see", `--remote=${HOST}`, "in the docs"]],
-    ["seatd", ["--color", "never", "sendMessage", "worker", "deploy", "--remote", HOST]],
-    ["seatd", ["--color=never", "sendMessage", "worker", "deploy", "--remote", HOST]],
-    ["seatd", ["--unknown", "sendMessage", "worker", "deploy", "--remote", HOST]],
-    ["seatd", ["start", "worker", "--provider", "--remote", "claude"]],
-    ["seatd", ["start", "worker", "--", "--remote", HOST]],
-    ["seatd", ["workflow", "build", "--remote", "-o", "plan.json"]],
-    ["seatd", ["workflow", "show", `--remote=${HOST}`]],
-    ["seatd", ["workspace", "attach", "desk", "--window", "--remote"]],
-    ["seatd", ["workspace", "pane-launch", "desk", "pane", "new-seat", "--", "program", "--remote", HOST]],
-  ] as const;
+const localRows = [
+  ["seat", ["claude", "--remote", HOST]],
+  ["seat", ["--name", "--remote", "claude"]],
+  ["seat", ["--", "--remote", HOST]],
+  ["seatd", ["sendMessage", "worker", "literal text", "--remote", HOST]],
+  ["seatd", ["inbox", "send", "worker", "deploy", "--remote", HOST]],
+  ["seatd", ["inbox", "send", "--from", "lead", "worker", "see", `--remote=${HOST}`, "in the docs"]],
+  ["seatd", ["--color", "never", "sendMessage", "worker", "deploy", "--remote", HOST]],
+  ["seatd", ["--color=never", "sendMessage", "worker", "deploy", "--remote", HOST]],
+  ["seatd", ["--unknown", "sendMessage", "worker", "deploy", "--remote", HOST]],
+  ["seatd", ["start", "worker", "--provider", "--remote", "claude"]],
+  ["seatd", ["start", "worker", "--", "--remote", HOST]],
+  ["seatd", ["workflow", "build", "--remote", "-o", "plan.json"]],
+  ["seatd", ["workflow", "show", `--remote=${HOST}`]],
+  ["seatd", ["workspace", "attach", "desk", "--window", "--remote"]],
+  ["seatd", ["workspace", "pane-launch", "desk", "pane", "new-seat", "--", "program", "--remote", HOST]],
+] as const;
+test("a selector inside an operand, a flag value or a literal tail cannot start SSH", () => {
   for (const [program, argv] of localRows) {
-    test(`${program} ${JSON.stringify(argv)} stays local`, () => {
-      expect(remoteInvocationOf({ program, argv, isStdinTty: true })).toEqual({ kind: "local" });
-    });
-  }
-
-  test("only a leading remote selector belongs to seatd, not the workflow client", () => {
-    const argv = ["workflow", "check", "--remote=plan"];
     expect(
-      remoteInvocationOf({ program: "seatd", argv: ["--remote", HOST, ...argv], isStdinTty: true }),
-    ).toEqual({
-      kind: "remote",
-      program: "seatd",
-      destination: HOST,
-      argv,
-      isTty: false,
-    });
-  });
-
-  test("only the transport selector is removed; every other word remains identical", () => {
-    const args = [
-      "--name",
-      "x",
-      "claudex",
-      "first\nsecond",
-      "quotes ' \" ; > < & ` $(literal)",
-      "",
-      "--remote",
-      "literal",
-    ];
-    const selected = remoteInvocationOf({
-      program: "seat",
-      argv: ["--remote", HOST, ...args],
-      isStdinTty: true,
-    });
-    expect(selected).toEqual({ kind: "remote", program: "seat", destination: HOST, argv: args, isTty: true });
-  });
+      remoteInvocationOf({ program, argv, isStdinTty: true }),
+      `${program} ${JSON.stringify(argv)}`,
+    ).toEqual({ kind: "local" });
+  }
 });
 
-describe("SSH is selected after a leading global option", () => {
-  test("a selector after a leading --color is accepted, and the choice is kept for the far side", () => {
-    expect(
-      remoteInvocationOf({
-        program: "seatd",
-        argv: ["--color", "never", "--remote", HOST, "list"],
-        isStdinTty: false,
-      }),
-    ).toMatchObject({ kind: "remote", destination: HOST, argv: ["--color", "never", "list"] });
-  });
-
-  test("a selector after the seatd command and before its free-form tail is accepted", () => {
-    const argv = ["start", "x", "--provider", "claude", "--remote", HOST, "--", "--remote", "literal"];
-    expect(remoteInvocationOf({ program: "seatd", argv, isStdinTty: true })).toMatchObject({
+test("strips just the transport selector before the program, workflow or provider takes over", () => {
+  const args = [
+    "--name",
+    "x",
+    "claudex",
+    "first\nsecond",
+    "quotes ' \" ; > < & ` $(literal)",
+    "",
+    "--remote",
+    "literal",
+  ];
+  const workflow = ["workflow", "check", "--remote=plan"];
+  for (const [program, argv, forwarded, isStdinTty, isTty] of [
+    ["seat", ["--remote", HOST, ...args], args, true, true],
+    ["seatd", ["--remote", HOST, ...workflow], workflow, true, false],
+    ["seatd", ["--color", "never", "--remote", HOST, "list"], ["--color", "never", "list"], false, false],
+    [
+      "seatd",
+      ["start", "x", "--provider", "claude", "--remote", HOST, "--", "--remote", "literal"],
+      ["start", "x", "--provider", "claude", "--", "--remote", "literal"],
+      true,
+      false,
+    ],
+  ] as const) {
+    expect(remoteInvocationOf({ program, argv, isStdinTty }), JSON.stringify(argv)).toEqual({
       kind: "remote",
-      argv: ["start", "x", "--provider", "claude", "--", "--remote", "literal"],
+      program,
+      destination: HOST,
+      argv: forwarded,
+      isTty,
     });
-  });
+  }
 });
 
 describe("SSH terminal allocation", () => {
@@ -101,23 +84,24 @@ describe("SSH terminal allocation", () => {
     ["seatd", ["workspace", "attach", "desk", "--help"], true, false],
     ["seatd", ["workspace", "attach", "desk", "--json"], true, false],
   ] as const;
-  for (const [program, args, isStdinTty, isTty] of rows) {
-    test(`${program} ${JSON.stringify(args)} allocates tty=${isTty}`, () => {
+  test("ssh allocates a terminal only for interactive invocations", () => {
+    for (const [program, args, isStdinTty, isTty] of rows) {
+      const label = `${program} ${JSON.stringify(args)}, stdin TTY=${isStdinTty}`;
       const selected = remoteInvocationOf({ program, argv: [`--remote=${HOST}`, ...args], isStdinTty });
-      expect(selected).toMatchObject({ kind: "remote", isTty });
       if (selected.kind !== "remote") {
-        throw new Error("not remote");
+        throw new Error(`${label}: ${JSON.stringify(selected)}`);
       }
+      expect(selected.isTty, label).toBe(isTty);
       let allocation = "-T";
       if (isTty) {
         allocation = "-tt";
       }
-      expect(sshCommandOf(selected).slice(0, -1)).toEqual(["ssh", allocation, "--", HOST]);
-    });
-  }
+      expect(sshCommandOf(selected).slice(0, -1), label).toEqual(["ssh", allocation, "--", HOST]);
+    }
+  });
 });
 
-test("missing, option-shaped and duplicate destinations are rejected before SSH starts", () => {
+test("only complete SSH selectors and NUL-free arguments reach the transport", () => {
   for (const args of [
     ["--remote"],
     ["--remote="],
@@ -128,33 +112,6 @@ test("missing, option-shaped and duplicate destinations are rejected before SSH 
       remoteInvocationOf({ program: "seatd", argv: ["--json", ...args], isStdinTty: false }),
     ).toMatchObject({ kind: "usage", isJson: true });
   }
-});
-
-test("neither spelling of attempt leases can launch SSH", () => {
-  for (const command of ["attempt-leases", "attemptLeases"]) {
-    expect(
-      remoteInvocationOf({
-        program: "seatd",
-        argv: ["--remote", HOST, command, "inspect"],
-        isStdinTty: false,
-      }),
-    ).toMatchObject({ kind: "usage" });
-  }
-});
-
-test("task signal operations never leave the local machine", () => {
-  for (const command of ["task-signals", "taskSignals"]) {
-    expect(
-      remoteInvocationOf({
-        program: "seatd",
-        argv: ["--remote", HOST, command, "demo", "disable", "--json"],
-        isStdinTty: false,
-      }),
-    ).toMatchObject({ kind: "usage", isJson: true });
-  }
-});
-
-test("NUL cannot enter an SSH argument", () => {
   expect(
     remoteInvocationOf({
       program: "seat",
@@ -162,6 +119,21 @@ test("NUL cannot enter an SSH argument", () => {
       isStdinTty: false,
     }),
   ).toMatchObject({ kind: "usage" });
+});
+
+test("both spellings of local-only attempt leases and task signals refuse remote dispatch", () => {
+  for (const [name, alias, args, isJson] of [
+    ["attempt-leases", "attemptLeases", ["inspect"], false],
+    ["task-signals", "taskSignals", ["demo", "disable", "--json"], true],
+  ] as const) {
+    for (const command of [name, alias]) {
+      const argv = ["--remote", HOST, command, ...args];
+      expect(remoteInvocationOf({ program: "seatd", argv, isStdinTty: false }), command).toMatchObject({
+        kind: "usage",
+        isJson,
+      });
+    }
+  }
 });
 
 test("SSH keeps its native authentication environment while local seat authority stays local", () => {
@@ -176,10 +148,6 @@ test("SSH keeps its native authentication environment while local seat authority
     ["SEATD_ROOT", "/local/root"],
     ["SEATD_SEAT_PATH", "/codex-app/bin"],
   ]);
-  expect(withoutSeatdAuthority({ ...native, ...local })).toEqual(native);
-});
-
-test("SSH withholds every seatd variable under every name, as a pipe seat's program is withheld them", () => {
   const seatd = Object.fromEntries(
     [
       "SEATD_SEAT",
@@ -203,9 +171,9 @@ test("SSH withholds every seatd variable under every name, as a pipe seat's prog
   const others = Object.fromEntries([
     ["TORAD_ROLE_TOKEN", "local"],
     ["TORAD_RUN", "1"],
-    ["PATH", "/client/bin"],
   ]);
-  expect(withoutSeatdAuthority({ ...seatd, ...families, ...others })).toEqual(others);
+  const retained = { ...native, ...others };
+  expect(withoutSeatdAuthority({ ...local, ...seatd, ...families, ...retained })).toEqual(retained);
 });
 
 test("SSH single-pass quoting keeps backslashes and single quotes outside quoted spans for POSIX and fish", () => {

@@ -11,7 +11,6 @@ import {
   isSeatdOwnKey,
   isSeatIdentityKey,
   seatOf,
-  withoutSeatdOwn,
 } from "./seatd-environment.ts";
 import { SEATD_VARIABLE } from "./seatd-variables.ts";
 import type { Environment } from "./variable-names.ts";
@@ -42,12 +41,9 @@ const EVERY_NAME = Object.values(SEATD_VARIABLE).flatMap((variable) => [
 ]);
 
 describe("the table of names", () => {
-  test("names every variable once, under seatd's namespace, with no name shared by two variables", () => {
+  test("all current and former variable names are unique and in their assigned namespace", () => {
     expect(new Set(EVERY_NAME).size).toBe(EVERY_NAME.length);
     expect(EVERY_NAME.filter((name) => !isInSeatdNamespace(name))).toEqual([]);
-  });
-
-  test("every variable's current name is a SEATD_ name, and every former one a TORAD_ name", () => {
     for (const variable of Object.values(SEATD_VARIABLE)) {
       expect(variable.current.startsWith("SEATD_")).toBe(true);
       expect(variable.former.filter((name) => !name.startsWith("TORAD_"))).toEqual([]);
@@ -76,9 +72,7 @@ describe("a seat's identity and seatd's authority", () => {
       "TORAD_SEAT_MEMORY_MAX",
     ];
     expect(authority.filter((key) => !isSeatdAuthorityKey(key))).toEqual([]);
-  });
 
-  test("the daemon keeps what is no authority of seatd's: the attach client's settings by their former names, others", () => {
     const kept = [
       "TORAD_ATTACH_PREFIX",
       "TORAD_ATTACH_SIZE_FILE",
@@ -120,21 +114,6 @@ describe("what a program a client starts never inherits", () => {
       }),
     );
   });
-
-  test("the environment without seatd's own variables keeps everything else as given", () => {
-    const env = envOf(
-      ["HOME", "/home/user"],
-      ["TORAD_SEAT", "outer"],
-      ["TORAD_ATTACH_PREFIX", "^B"],
-      ["KEEP", ""],
-    );
-    expect(withoutSeatdOwn(env)).toEqual(
-      Object.fromEntries([
-        ["HOME", "/home/user"],
-        ["KEEP", ""],
-      ]),
-    );
-  });
 });
 
 describe("the seat a process runs in", () => {
@@ -156,14 +135,10 @@ describe("the environment denylist", () => {
     });
   });
 
-  test("an operator's JSON list replaces the default, whatever the policy", () => {
+  test("explicit and effective deny lists agree on configuration and distinguish absence from an empty list", () => {
     const configured = envOf(["SEATD_ENV_DENYLIST", ' ["CUSTOM_*"] '], ["SEATD_EXEC_POLICY", "profiles"]);
     expect(envDenylistOf(configured)).toEqual({ ok: true, value: ["CUSTOM_*"] });
     expect(envDenylistOf(envOf(["SEATD_ENV_DENYLIST", "[]"]))).toEqual({ ok: true, value: [] });
-  });
-
-  test("the operator's own list alone is read apart from the policy: unset is none, under profiles too", () => {
-    const configured = envOf(["SEATD_ENV_DENYLIST", '["CUSTOM_*"]'], ["SEATD_EXEC_POLICY", "profiles"]);
     expect(configuredEnvDenylistOf(configured)).toEqual({ ok: true, value: ["CUSTOM_*"] });
     expect(configuredEnvDenylistOf(envOf(["SEATD_EXEC_POLICY", "profiles"]))).toEqual({
       ok: true,

@@ -1,6 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import { astGrepFindings, expectedLinesOf, type SourceLine, sourceOf } from "./_check-rules-tree.ts";
+import {
+  astGrepFindings,
+  expectedLinesOf,
+  linesReportedBy,
+  type SourceLine,
+  sourceOf,
+} from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -78,36 +84,37 @@ const KILLS: readonly SourceLine[] = [
   { code: 'try { work(); } finally { child.kill("SIGTERM"); }' },
 ];
 
-async function reported(file: string, rule: string, cases: readonly SourceLine[]): Promise<number[]> {
-  const findings = await astGrepFindings({ [file]: sourceOf(cases) });
-  return findings.filter((finding) => finding.ruleId === rule).map((finding) => finding.line);
+const scenes: readonly string[] = [TEST_FILE, UNIT_TEST_FILE, SCENE_FILE];
+const outside: readonly string[] = [PRODUCT_FILE, OTHER_FOLDER];
+
+for (const [ruleId, lines] of [
+  [SHELL_RULE, SHELLS],
+  [KILL_RULE, KILLS],
+] as const) {
+  test(`${ruleId} applies only to ACP tests and their helpers`, async () => {
+    const source = sourceOf(lines);
+    const files = [...scenes, ...outside];
+    const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, source])));
+    for (const file of scenes) {
+      expect(linesReportedBy(findings, { ruleId, file }), file).toEqual(expectedLinesOf(lines));
+    }
+    for (const file of outside) {
+      expect(linesReportedBy(findings, { ruleId, file }), file).toEqual([]);
+    }
+  });
 }
 
-test("a scene's own detached spawn, in any shape of its options, is refused in a test and a test helper of the acp scenes", async () => {
-  for (const file of [TEST_FILE, UNIT_TEST_FILE, SCENE_FILE]) {
-    expect(await reported(file, SHELL_RULE, SHELLS)).toEqual(expectedLinesOf(SHELLS));
-  }
-});
-
-test("the one function of the helper and of each owner that ends its group by other means may spawn detached, and nothing else of those files may", async () => {
+test("the detached-spawn exception is scoped to the owner function, not the whole owner file", async () => {
+  const cases: SourceLine[] = [...SHELLS];
   for (const name of OWNER_FUNCTIONS) {
-    const inside: SourceLine[] = [
-      { code: `function ${name}(): void {` },
-      ...SHELLS.map((line) => ({ code: line.code })),
-      { code: "}" },
-    ];
-    for (const file of OWNER_FILES) {
-      expect(await reported(file, SHELL_RULE, inside)).toEqual([]);
-    }
+    cases.push({ code: `function ${name}(): void {` }, ...SHELLS.map(({ code }) => ({ code })), {
+      code: "}",
+    });
   }
+  const source = sourceOf(cases);
+  const findings = await astGrepFindings(Object.fromEntries(OWNER_FILES.map((file) => [file, source])));
   for (const file of OWNER_FILES) {
-    expect(await reported(file, SHELL_RULE, SHELLS)).toEqual(expectedLinesOf(SHELLS));
-  }
-});
-
-test("a spawn outside the acp tests and their helpers is left alone", async () => {
-  for (const file of [PRODUCT_FILE, OTHER_FOLDER]) {
-    expect(await reported(file, SHELL_RULE, SHELLS)).toEqual([]);
+    expect(linesReportedBy(findings, { ruleId: SHELL_RULE, file }), file).toEqual(expectedLinesOf(SHELLS));
   }
 });
 
@@ -147,16 +154,4 @@ test("a test file that ends what it registers with the file's scope, or register
   }
   // The helpers that register are not test files: the file's scope is the test file's.
   expect(await endsRuleReports(SCENE_FILE, `${REGISTERING[0]}\n`)).toBe(0);
-});
-
-test("a kill of a child in a finally is refused in a test and a test helper of the acp scenes, and the registration's end is not", async () => {
-  for (const file of [TEST_FILE, UNIT_TEST_FILE, SCENE_FILE]) {
-    expect(await reported(file, KILL_RULE, KILLS)).toEqual(expectedLinesOf(KILLS));
-  }
-});
-
-test("a kill in a finally outside the acp tests and their helpers is left alone", async () => {
-  for (const file of [PRODUCT_FILE, OTHER_FOLDER]) {
-    expect(await reported(file, KILL_RULE, KILLS)).toEqual([]);
-  }
 });

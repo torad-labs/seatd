@@ -18,7 +18,7 @@ const GROUP_READABLE = 0o640;
 const OTHER_WRITABLE = 0o606;
 const OWNER_READ_ONLY = 0o400;
 const OWNER_ALL = 0o700;
-const OPEN_FOLDER = 0o755;
+const MAX_RECORD_BYTES = 65_536;
 const TOO_BIG_RECORD_BYTES = 70_000;
 const WATCH_SETTLE_STEPS = 5;
 const POLL_STEP_MS = 20;
@@ -46,81 +46,41 @@ function modeOf(path: string): number {
   return statSync(path).mode % (PERMISSION_BITS + 1);
 }
 
-test("a record written is read back whole, and is among the names kept", () => {
-  const store = createStartRecordStore(scratchRecordsDir());
-
+test("private intent and claim records survive replacement and reopening without listing scratch files", () => {
+  const dir = scratchRecordsDir();
+  const store = createStartRecordStore(dir);
+  expect(store.read(INTENT)).toBeUndefined();
+  expect(store.remove(INTENT)).toBe(false);
   expect(store.write(INTENT, '{"asker":"x"}')).toBe(true);
 
   expect(store.read(INTENT)).toBe('{"asker":"x"}');
   expect(store.names()).toEqual([INTENT]);
-});
 
-test("a record written again replaces what was there", () => {
-  const store = createStartRecordStore(scratchRecordsDir());
-  store.write(CLAIM, "first");
-
+  expect(store.write(CLAIM, "first")).toBe(true);
   expect(store.write(CLAIM, "second")).toBe(true);
-
   expect(store.read(CLAIM)).toBe("second");
-  expect(store.names()).toEqual([CLAIM]);
-});
-
-test("the names kept are what was written and nothing else", () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-  store.write(INTENT, "one");
-  store.write(CLAIM, "two");
-  writeFileSync(`${dir}/notes.txt`, "not a record", { mode: OWNER_ONLY });
-  writeFileSync(`${dir}/n.a.b.json.tmp`, "a leftover", { mode: OWNER_ONLY });
-
-  expect([...store.names()].sort()).toEqual([CLAIM, INTENT].sort());
-  expect(createStartRecordStore(dir).names()).toHaveLength(2);
-});
-
-test("a record that is not there is not read, and a name that is no record name is refused whole", () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-  writeFileSync(`${dir}/notes.txt`, "secret", { mode: OWNER_ONLY });
-
-  expect(store.read(INTENT)).toBeUndefined();
-  expect(store.read("notes.txt")).toBeUndefined();
-  expect(store.read("../outside.json")).toBeUndefined();
-  expect(store.write("../outside.json", "x")).toBe(false);
-  expect(store.write("notes.txt", "x")).toBe(false);
-  expect(store.remove("notes.txt")).toBe(false);
-  expect(statSync(`${dir}/notes.txt`).isFile()).toBe(true);
-});
-
-test("the folder is the user's own at mode 0700 and each record is a file at mode 0600", () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-
-  store.write(INTENT, "one");
-  store.write(CLAIM, "two");
-
   expect(modeOf(dir)).toBe(OWNER_DIR);
   expect(modeOf(`${dir}/${INTENT}`)).toBe(OWNER_ONLY);
   expect(modeOf(`${dir}/${CLAIM}`)).toBe(OWNER_ONLY);
-});
+  writeFileSync(`${dir}/notes.txt`, "not a record", { mode: OWNER_ONLY });
+  writeFileSync(`${dir}/n.a.b.json.tmp`, "a leftover", { mode: OWNER_ONLY });
 
-test("a record is removed once: of two removers exactly one is told it removed it", () => {
-  const dir = scratchRecordsDir();
-  const first = createStartRecordStore(dir);
-  const second = createStartRecordStore(dir);
-  first.write(INTENT, "one");
-
-  const answers = [first.remove(INTENT), second.remove(INTENT)];
-
-  expect(answers.filter((removed) => removed)).toHaveLength(1);
-  expect(answers).toEqual([true, false]);
-  expect(first.names()).toEqual([]);
-  expect(second.read(INTENT)).toBeUndefined();
-});
-
-test("a record never written is removed by no one", () => {
-  const store = createStartRecordStore(scratchRecordsDir());
-
-  expect(store.remove(INTENT)).toBe(false);
+  for (const name of ["notes.txt", "../outside.json", "n.a.b.json.tmp"]) {
+    expect(store.read(name), name).toBeUndefined();
+    expect(store.write(name, "x"), name).toBe(false);
+    expect(store.remove(name), name).toBe(false);
+  }
+  expect(statSync(`${dir}/notes.txt`).isFile()).toBe(true);
+  expect([...store.names()].sort()).toEqual([CLAIM, INTENT].sort());
+  const reopened = createStartRecordStore(dir);
+  expect([...reopened.names()].sort()).toEqual([CLAIM, INTENT].sort());
+  expect(reopened.read(CLAIM)).toBe("second");
+  expect(reopened.read(INTENT)).toBe('{"asker":"x"}');
+  expect([reopened.remove(INTENT), store.remove(INTENT)]).toEqual([true, false]);
+  expect(store.names()).toEqual([CLAIM]);
+  expect(reopened.read(INTENT)).toBeUndefined();
+  expect(store.remove(CLAIM)).toBe(true);
+  expect(reopened.names()).toEqual([]);
 });
 
 test("a link planted under a record's name is not read, though what it points to is a good record", () => {
@@ -134,58 +94,38 @@ test("a link planted under a record's name is not read, though what it points to
   expect(statSync(target).isFile()).toBe(true);
 });
 
-test("a file with group or other permission bits is not read", () => {
+test("a record becomes readable only with exactly owner read and write permission", () => {
   const dir = scratchRecordsDir();
   const store = createStartRecordStore(dir);
   store.write(INTENT, "mine");
   store.write(CLAIM, "mine");
-
-  chmodSync(`${dir}/${INTENT}`, GROUP_READABLE);
-  chmodSync(`${dir}/${CLAIM}`, OTHER_WRITABLE);
-
-  expect(store.read(INTENT)).toBeUndefined();
-  expect(store.read(CLAIM)).toBeUndefined();
-
-  chmodSync(`${dir}/${INTENT}`, OWNER_ONLY);
-  expect(store.read(INTENT)).toBe("mine");
+  const octal = 8;
+  for (const [name, mode] of [
+    [INTENT, 0],
+    [INTENT, GROUP_READABLE],
+    [CLAIM, OTHER_WRITABLE],
+    [INTENT, OWNER_READ_ONLY],
+    [CLAIM, OWNER_ALL],
+  ] as const) {
+    chmodSync(`${dir}/${name}`, mode);
+    expect(store.read(name), mode.toString(octal)).toBeUndefined();
+    chmodSync(`${dir}/${name}`, OWNER_ONLY);
+    expect(store.read(name)).toBe("mine");
+  }
 });
 
-test("a file readable by the owner alone but more than it should be, such as 0400 or 0700, is not read", () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-  store.write(INTENT, "mine");
-  store.write(CLAIM, "mine");
-
-  chmodSync(`${dir}/${INTENT}`, OWNER_READ_ONLY);
-  chmodSync(`${dir}/${CLAIM}`, OWNER_ALL);
-
-  expect(store.read(INTENT)).toBeUndefined();
-  expect(store.read(CLAIM)).toBeUndefined();
-});
-
-test("a record larger than a record can be is not read", () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-  const bigRecord = "x".repeat(TOO_BIG_RECORD_BYTES);
-
-  expect(store.write(INTENT, bigRecord)).toBe(true);
-
-  expect(store.read(INTENT)).toBeUndefined();
-});
-
-test("a folder open to others keeps nothing and answers nothing", () => {
-  const dir = scratchRecordsDir();
-  const store = createStartRecordStore(dir);
-  store.write(INTENT, "mine");
-  chmodSync(dir, OPEN_FOLDER);
-
-  const closed = createStartRecordStore(dir);
-
-  expect(closed.names()).toEqual([]);
-  expect(closed.read(INTENT)).toBeUndefined();
-  expect(closed.write(CLAIM, "x")).toBe(false);
-  expect(closed.remove(INTENT)).toBe(false);
-  expect(closed.watch(() => undefined)).toBeUndefined();
+test("rewriting an oversized record restores readability only at the byte limit", () => {
+  const store = createStartRecordStore(scratchRecordsDir());
+  const full = "x".repeat(MAX_RECORD_BYTES);
+  for (const [record, expected] of [
+    ["x".repeat(TOO_BIG_RECORD_BYTES), undefined],
+    [`${full}x`, undefined],
+    [full, full],
+  ] as const) {
+    const size = String(record.length);
+    expect(store.write(INTENT, record), size).toBe(true);
+    expect(store.read(INTENT), size).toBe(expected);
+  }
 });
 
 test("a watcher is called back after a record is written, and no more once it is stopped", async () => {

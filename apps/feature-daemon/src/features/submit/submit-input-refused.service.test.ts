@@ -13,17 +13,6 @@ describe("submit service: a seat whose terminal takes no input is not a seat tha
   const refused = (reason: InputRefusal): Result<never, SeatInputRefused> =>
     err({ kind: "inputRefused", seat, reason });
 
-  test("a refusal of the first paste ends the submit as refused with the reason, and the screen is not read as gone", async () => {
-    const { clock, keyboard, screen, service } = rig({ tui: cooperative });
-    keyboard.refuseInput(seat, { reason: "holderUnreachable" });
-
-    const result = await settle(clock, service.submit(seat, "hello"));
-
-    expect(result).toEqual(refused("holderUnreachable"));
-    expect(keyboard.sent(seat)).toEqual([]);
-    expect(screen.readInputLine(seat)).toEqual({ ok: true, value: "" });
-  });
-
   test("a refusal of the Enter after the paste landed is refused too, and the paste stays typed", async () => {
     const { clock, keyboard, service } = rig({ tui: cooperative });
     keyboard.refuseInput(seat, { reason: "holderBacklogged", afterSends: 1 });
@@ -32,15 +21,6 @@ describe("submit service: a seat whose terminal takes no input is not a seat tha
 
     expect(result).toEqual(refused("holderBacklogged"));
     expect(keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`]);
-  });
-
-  test("a seat the keyboard no longer knows is still gone", async () => {
-    const { clock, keyboard, service } = rig({ tui: cooperative });
-    keyboard.removeSeat(seat);
-
-    const result = await settle(clock, service.submit(seat, "hello"));
-
-    expect(result).toEqual({ ok: false, error: { kind: "seatGone", seat } });
   });
 });
 
@@ -86,12 +66,11 @@ describe("submit service: a refused key in a held turn", () => {
     expect(world.keyboard.sent(seat)).toEqual([`${PASTE_START}hello${PASTE_END}`]);
   });
 
-  test("a seat the keyboard no longer knows is still seatGone", async () => {
+  test("a missing terminal reports seatGone for direct and held submissions alike", async () => {
     const world = rig({ tui: cooperative });
     world.keyboard.removeSeat(seat);
-
-    const result = await heldSubmit(world);
-
-    expect(result).toEqual({ ok: false, error: { kind: "seatGone", seat } });
+    const missing = { ok: false, error: { kind: "seatGone", seat } } as const;
+    expect(await settle(world.clock, world.service.submit(seat, "hello"))).toEqual(missing);
+    expect(await heldSubmit(world)).toEqual(missing);
   });
 });

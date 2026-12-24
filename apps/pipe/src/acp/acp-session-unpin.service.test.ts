@@ -100,33 +100,24 @@ function unpinnedInStore(store: AgyStore, id: string): AgyUnpinOutcome {
   return { kind: "clean", removed: held.length };
 }
 
-test("a conversation that holds a dead launcher's servers is cleaned in agy's store and resumed with its own memory", async () => {
-  const world = worldOf({
-    mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
-    unpin: unpinnedInStore,
-  });
-  await runTurn(world.deps, "Ship it");
-
-  expect(world.store.get(OLD_AGY)).toEqual([]);
-  expect(callsOf(world.agy, "reopen").map((call) => call.sessionId)).toContain(OLD_AGY);
-  expect(callsOf(world.agy, "open")).toEqual([]);
-  // Its own conversation remembers the earlier turns: only what came after them is sent.
-  const [given] = callsOf(world.agy, "prompt");
-  expect(promptTextOf(given)).toBe("Ship it");
-  expect(contextOf(given)).toBe("");
-  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
-    agySessionId: OLD_AGY,
-    lastSyncedUuid: "u-Ship it",
-    hasPinnedServers: false,
-  });
-});
-
-test("a conversation found holding the servers again at a later open is cleaned again before it resumes", async () => {
+test("a conversation holding dead servers is cleaned on every open even if the map says it was cleaned", async () => {
   const first = worldOf({
     mapping: { agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true },
     unpin: unpinnedInStore,
   });
   await runTurn(first.deps, "Ship it");
+  expect(first.store.get(OLD_AGY)).toEqual([]);
+  expect(callsOf(first.agy, "reopen").map((call) => call.sessionId)).toContain(OLD_AGY);
+  expect(callsOf(first.agy, "open")).toEqual([]);
+  // Its own conversation remembers the earlier turns: only what came after them is sent.
+  const [given] = callsOf(first.agy, "prompt");
+  expect(promptTextOf(given)).toBe("Ship it");
+  expect(contextOf(given)).toBe("");
+  expect(first.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
+    agySessionId: OLD_AGY,
+    lastSyncedUuid: "u-Ship it",
+    hasPinnedServers: false,
+  });
   const leftByFirst = first.harness.sessionMappings.get(DESKTOP_SESSION);
   if (leftByFirst === undefined) {
     throw new Error("the first open left no record");

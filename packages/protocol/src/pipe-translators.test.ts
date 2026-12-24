@@ -93,7 +93,7 @@ test("negotiateTranslator refuses cleanly naming every missing required interfac
   expect(reason).toContain("interrupt");
 });
 
-test("negotiateTranslator refuses overlapping required and optional capabilities", () => {
+test("invalid requirements and invalid catalogs are identified before negotiation", () => {
   const overlapping: TranslatorRequirements = {
     translator: "bad",
     requiredInterfaces: ["conversation@1"],
@@ -106,9 +106,6 @@ test("negotiateTranslator refuses overlapping required and optional capabilities
     ok: false,
     reason: "invalid translator requirements",
   });
-});
-
-test("negotiateTranslator refuses an invalid adapter catalog without throwing", () => {
   const broken: AdapterCatalog = {
     adapter: "",
     revision: "1",

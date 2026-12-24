@@ -54,70 +54,71 @@ const SUMMARY: Readonly<Record<string, unknown>> = {
 };
 
 describe("a spawn refused at the ceiling", () => {
-  test("writes one line naming the kind, the requester and the occupancy", async () => {
+  test("records occupancy by requester, identifying an attach token only by its kind", async () => {
     const world = await fullWorld();
     await world.seats.spawn(spawnRequest("eli-3"));
     expect(refusalLines(world)).toEqual([{ level: "warn", message: REFUSED, fields: FIRST }]);
-  });
-
-  test("gives each requester its own line, a seat's as the daemon spells it everywhere", async () => {
-    const world = await fullWorld();
-    await world.seats.spawn(spawnRequest("eli-3"));
     await world.seats.spawn(spawnRequest("eli-4", { requester: { kind: "host" } }));
     await world.seats.spawn(spawnRequest("eli-5", { requester: { kind: "seat", seat: seatNamed("eli-1") } }));
     expect(refusalLines(world).map((line) => line.fields?.requester)).toEqual(["gym", "host", "seat:eli-1"]);
-  });
-
-  test("names an attach principal by its kind alone, never its seat or mint id", async () => {
-    const world = await fullWorld();
     const requester = { kind: "attach", seat: seatNamed("eli-1"), mintId: "mint-secret" } as const;
     await world.seats.spawn(spawnRequest("eli-3", { requester }));
-    expect(fieldsOf(world)).toEqual([{ ...FIRST, requester: "attach" }]);
+    expect(fieldsOf(world)).toEqual([
+      FIRST,
+      { ...FIRST, requester: "host" },
+      { ...FIRST, requester: "seat:eli-1" },
+      { ...FIRST, requester: "attach" },
+    ]);
     expect(JSON.stringify(world.logger.lines())).not.toContain("mint-secret");
   });
 });
 
 describe("a retry loop at the ceiling", () => {
-  test("writes no further line inside the window", async () => {
+  test("emits one held-back count per window until a quiet window releases its timer", async () => {
     const world = await fullWorld();
+    const quiet = world.clock.pendingTimers;
     await retry(world, RETRIES);
     expect(fieldsOf(world)).toEqual([FIRST]);
-  });
-
-  test("tells how many were held back when the window ends, and not a tick before", async () => {
-    const world = await fullWorld();
-    await retry(world, RETRIES);
     world.clock.advance(REFUSAL_LOG_WINDOW_MS - 1);
     expect(fieldsOf(world)).toEqual([FIRST]);
     world.clock.advance(1);
     expect(refusalLines(world).map((line) => line.message)).toEqual([REFUSED, HELD_BACK]);
     expect(fieldsOf(world)).toEqual([FIRST, SUMMARY]);
+    await retry(world, 2);
+    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
+    expect(fieldsOf(world)).toEqual([FIRST, SUMMARY, { ...SUMMARY, held: 2 }]);
+    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
+    expect(world.clock.pendingTimers).toBe(quiet);
   });
 
-  test("tells the held-back refusals of a burst that ends in a success, with no refusal after the window", async () => {
+  test("a full roster rejects once per requester in the journal and reports held retries even after admission reopens", async () => {
     const world = createSeatWorld({ maxSeats: CEILING });
     const first = await world.spawned(spawnRequest("eli-1"));
     await world.spawned(spawnRequest("eli-2"));
-    await retry(world, RETRIES);
+    const refused = await world.seats.spawn(spawnRequest("eli-3"));
+    await world.seats.spawn(spawnRequest("eli-4"));
+    expect(refused).toEqual({
+      ok: false,
+      error: {
+        kind: "capacityExhausted",
+        detail: "SEAT_CAPACITY_EXHAUSTED: 2/2 seats occupied (2 live, 0 exited-with-pending-scope)",
+      },
+    });
+    expect(world.journalKinds()).toEqual(["spawn_rejected_capacity"]);
+    expect(world.seats.liveCount()).toBe(2);
+    await retry(world, RETRIES - 2);
     world.processOf(first).exit(NATURAL_EXIT);
     await until(() => world.seats.liveCount() < CEILING);
+    expect(world.seats.liveCount()).toBe(1);
     await world.spawned(spawnRequest("eli-3"));
+    expect(world.seats.liveCount()).toBe(CEILING);
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     expect(fieldsOf(world)).toEqual([FIRST, SUMMARY]);
   });
 });
 
 describe("what the log keeps of a requester", () => {
-  test("opens a new window after the held-back line, and tells what it holds back in turn", async () => {
-    const world = await fullWorld();
-    await retry(world, RETRIES);
-    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
-    await retry(world, 2);
-    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
-    expect(fieldsOf(world)).toEqual([FIRST, SUMMARY, { ...SUMMARY, held: 2 }]);
-  });
-
-  test("keeps nothing once a window ends with nothing held back, and the next refusal is a whole line again", async () => {
+  test("a quiet window releases the requester; a fresh burst is flushed exactly once at drain", async () => {
     const world = await fullWorld();
     const quiet = world.clock.pendingTimers;
     await world.seats.spawn(spawnRequest("eli-3"));
@@ -126,23 +127,10 @@ describe("what the log keeps of a requester", () => {
     expect(world.clock.pendingTimers).toBe(quiet);
     await world.seats.spawn(spawnRequest("eli-3"));
     expect(fieldsOf(world)).toEqual([FIRST, FIRST]);
-  });
-
-  test("keeps nothing after the held-back line once the next window is quiet", async () => {
-    const world = await fullWorld();
-    const quiet = world.clock.pendingTimers;
-    await retry(world, RETRIES);
-    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
-    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
-    expect(world.clock.pendingTimers).toBe(quiet);
-  });
-
-  test("says at the daemon's drain what is still held back", async () => {
-    const world = await fullWorld();
-    await retry(world, RETRIES);
+    await retry(world, RETRIES - 1);
     await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS });
-    expect(fieldsOf(world)).toEqual([FIRST, SUMMARY]);
+    expect(fieldsOf(world)).toEqual([FIRST, FIRST, SUMMARY]);
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);
-    expect(fieldsOf(world)).toEqual([FIRST, SUMMARY]);
+    expect(fieldsOf(world)).toEqual([FIRST, FIRST, SUMMARY]);
   });
 });

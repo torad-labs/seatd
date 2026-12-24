@@ -153,10 +153,16 @@ describe("a subscriber to the host's memory", () => {
 
 describe("a subscriber that starts while enough memory is available", () => {
   test(
-    "is told when memory drops below the level after it started, in lines a person reads",
+    "rejects an impossible recovery level, then reports crossings for a valid watch until stdin closes",
     async () => {
       const machine = machineWith(PLENTY_BYTES);
       const daemon = await cleanups.startDaemon({ machine: machine.facts });
+      const invalid = startCli(daemon, ["--json", "subscribe", "--memory-below", "60G"]);
+      expect(await invalid.code).toBe(EXIT_REFUSED);
+      expect(invalid.lines.join("\n")).toContain(
+        "memory would never count as recovered: this host has 64G in all",
+      );
+
       const run = startCli(daemon, WATCH);
       await untilTold(run, 0);
       machine.availableBytes = LOW_BYTES;
@@ -204,19 +210,6 @@ describe("a memory watch that cannot be kept", () => {
             "this host gives no figure for available memory: seatd reads the Linux kernel's MemAvailable, and macOS has no equal of it",
         },
       ]);
-    },
-    TEST_MS,
-  );
-
-  test(
-    "is refused when the recovery level is more than the host has, since it would never be told recovered",
-    async () => {
-      const daemon = await cleanups.startDaemon({ machine: machineWith(PLENTY_BYTES).facts });
-      const run = startCli(daemon, ["--json", "subscribe", "--memory-below", "60G"]);
-      expect(await run.code).toBe(EXIT_REFUSED);
-      expect(run.lines.join("\n")).toContain(
-        "memory would never count as recovered: this host has 64G in all",
-      );
     },
     TEST_MS,
   );

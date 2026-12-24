@@ -29,19 +29,18 @@ function leftovers(folder: string): readonly string[] {
 }
 
 describe("a swap cut off while placing names, over a database the old build opens", () => {
-  test.each(NAMES.map((_name, index) => [index]))(
-    "after %i names is undone: the old build is back whole",
-    async (placed) => {
+  test("every cut restores the original install and removes all staging", async () => {
+    for (const [placed, next] of NAMES.entries()) {
       const { folder, before } = cutOff(placed);
 
-      expect(await recoverSwap(folder, { database: at(A_OPENS) })).toEqual({
+      expect(await recoverSwap(folder, { database: at(A_OPENS) }), next).toEqual({
         ok: true,
         value: { kind: "undone", from: "1.0.0", to: "2.0.0" },
       });
-      expect(pictureOf(folder)).toEqual(before);
-      expect(leftovers(folder)).toEqual([]);
-    },
-  );
+      expect(pictureOf(folder), next).toEqual(before);
+      expect(leftovers(folder), next).toEqual([]);
+    }
+  });
 
   test("after every name, before the journal moved on, is undone too, and so it is with no database yet", async () => {
     const { folder, before } = cutOff(NAMES.length);
@@ -53,8 +52,16 @@ describe("a swap cut off while placing names, over a database the old build open
     expect(pictureOf(folder)).toEqual(before);
   });
 
-  test("before its journal was written leaves no journal: the build in place is untouched and its folder is swept", async () => {
-    const { folder, before } = preparedSwap();
+  test("before the first rename both phase journals are staged but no recovery is needed", async () => {
+    const { folder, before, staging } = preparedSwap();
+    expect(JSON.parse(readFileSync(`${staging}/journal-placing`, "utf8"))).toMatchObject({
+      phase: "placing",
+    });
+    expect(JSON.parse(readFileSync(`${staging}/journal-keeping`, "utf8"))).toMatchObject({
+      phase: "keeping",
+      fromOpens: A_OPENS,
+      toOpens: B_OPENS,
+    });
 
     expect(await recoverSwap(folder, { database: at(A_OPENS) })).toEqual({ ok: true, value: undefined });
     sweepStaging(folder);
@@ -63,56 +70,55 @@ describe("a swap cut off while placing names, over a database the old build open
 });
 
 describe("a swap cut off while placing names, once a daemon of the new build moved the database past the old", () => {
-  test.each(NAMES.map((_name, index) => [index]))(
-    "after %i names is finished: the new build in place whole, the old one kept",
-    async (placed) => {
+  test("every cut finishes the new build and keeps the old build and its schema", async () => {
+    for (const [placed, next] of NAMES.entries()) {
       const { folder, before } = cutOff(placed);
 
-      expect(await recoverSwap(folder, { database: at(B_OPENS) })).toEqual({
+      expect(await recoverSwap(folder, { database: at(B_OPENS) }), next).toEqual({
         ok: true,
         value: { kind: "finished", from: "1.0.0", to: "2.0.0" },
       });
       const after = pictureOf(folder);
-      expect(after["/seatd"]).toBe(`file 755: ${buildScript("2.0.0")}`);
-      expect(after["/libseatd_screen.so"]).toBe("file 644: library B");
-      expect(after["/seatd-holder"]).toBe("link -> seatd");
-      expect(after["/.seatd-previous/seatd"]).toBe(before["/seatd"]);
-      expect(after["/.seatd-previous/seatd-holder"]).toBe(before["/seatd-holder"]);
-      expect(after["/.seatd-previous/.database-schema"]).toBe(`file 644: ${A_OPENS}\n`);
-      expect(leftovers(folder)).toEqual([]);
-    },
-  );
+      expect(after, next).toMatchObject({
+        "/seatd": `file 755: ${buildScript("2.0.0")}`,
+        "/libseatd_screen.so": "file 644: library B",
+        "/seatd-holder": "link -> seatd",
+        "/.seatd-previous/seatd": before["/seatd"],
+        "/.seatd-previous/seatd-holder": before["/seatd-holder"],
+        "/.seatd-previous/.database-schema": `file 644: ${A_OPENS}\n`,
+      });
+      expect(leftovers(folder), next).toEqual([]);
+    }
+  });
 });
 
 describe("a swap cut off while placing names that may go neither way", () => {
-  test.each([
-    [
-      "the database is past both builds",
-      at(PAST_BOTH),
-      "which neither seatd 1.0.0 nor seatd 2.0.0 is known to open",
-    ],
-    [
-      "the database cannot be read",
-      (): Promise<DatabaseState> => Promise.resolve({ kind: "unreadable", reason: "disk I/O error" }),
-      "the database cannot be read (disk I/O error)",
-    ],
-  ])(
-    "when %s is left as it is, its journal kept, and says where each build is",
-    async (_case, database, why) => {
-      const { folder, staging } = cutOff(2);
-      const left = pictureOf(folder);
-
+  test("recovery with no safe build reports why and preserves the journal and both builds", async () => {
+    const { folder, staging } = cutOff(2);
+    const left = pictureOf(folder);
+    for (const [scenario, database, why] of [
+      [
+        "the database is past both builds",
+        at(PAST_BOTH),
+        "which neither seatd 1.0.0 nor seatd 2.0.0 is known to open",
+      ],
+      [
+        "the database cannot be read",
+        (): Promise<DatabaseState> => Promise.resolve({ kind: "unreadable", reason: "disk I/O error" }),
+        "the database cannot be read (disk I/O error)",
+      ],
+    ] as const) {
       const settled = await recoverSwap(folder, { database });
 
       if (settled.ok) {
-        throw new Error("a swap that may go neither way was settled");
+        throw new Error(`${scenario}: no safe recovery`);
       }
-      expect(settled.error.code).toBe("INSTALL_INTERRUPTED");
-      expect(settled.error.reason).toContain(why);
-      expect(settled.error.reason).toContain(`${staging}/kept`);
-      expect(pictureOf(folder)).toEqual(left);
-    },
-  );
+      expect(settled.error.code, scenario).toBe("INSTALL_INTERRUPTED");
+      expect(settled.error.reason, scenario).toContain(why);
+      expect(settled.error.reason, scenario).toContain(`${staging}/kept`);
+      expect(pictureOf(folder), scenario).toEqual(left);
+    }
+  });
 });
 
 describe("a swap cut off while keeping the old build", () => {
@@ -142,40 +148,12 @@ describe("a swap cut off while keeping the old build", () => {
 });
 
 describe("moving the journal on to keeping", () => {
-  test("needs no new room: both journals are written before the first rename", () => {
-    const { staging } = preparedSwap();
-
-    expect(JSON.parse(readFileSync(`${staging}/journal-placing`, "utf8"))).toMatchObject({
-      phase: "placing",
-    });
-    expect(JSON.parse(readFileSync(`${staging}/journal-keeping`, "utf8"))).toMatchObject({
-      phase: "keeping",
-      fromOpens: A_OPENS,
-      toOpens: B_OPENS,
-    });
-  });
-
-  test("a missing draft interrupts even a swap the database would let us undo", async () => {
-    const { folder, staging, swap } = preparedSwap();
-    rmSync(`${staging}/journal-keeping`);
-
-    expect(
-      await completeSwap(swap, () =>
-        Promise.resolve({ state: { kind: "at", schema: A_OPENS }, path: "seatd.db" }),
-      ),
-    ).toMatchObject({
-      ok: false,
-      error: { code: "INSTALL_INTERRUPTED", reason: expect.stringContaining("journal-keeping") },
-    });
-    expect(readdirSync(folder)).toContain(JOURNAL_FILE);
-  });
-
-  test("a missing keeping draft leaves a migrated install interrupted, without rotating the backup", async () => {
+  test("a missing draft interrupts an undoable swap and still blocks recovery after migration", async () => {
     const { folder, staging, swap } = preparedSwap();
     rmSync(`${staging}/journal-keeping`);
 
     const done = await completeSwap(swap, () =>
-      Promise.resolve({ state: { kind: "at", schema: B_OPENS }, path: "seatd.db" }),
+      Promise.resolve({ state: { kind: "at", schema: A_OPENS }, path: "seatd.db" }),
     );
 
     expect(done).toMatchObject({
@@ -186,6 +164,7 @@ describe("moving the journal on to keeping", () => {
         hint: expect.stringContaining("by hand"),
       },
     });
+    expect(readdirSync(folder)).toContain(JOURNAL_FILE);
     const left = pictureOf(folder);
     expect(await recoverSwap(folder, { database: at(B_OPENS) })).toMatchObject({
       ok: false,
@@ -232,26 +211,26 @@ describe("a swap whose placing fails", () => {
   });
 });
 
-describe("a swap whose private folder is gone", () => {
-  test.each([
+test("missing staging data leaves an interrupted install unchanged and says so", async () => {
+  for (const [missing, part] of [
     ["its whole folder", ""],
     ["the old build it kept", "/kept"],
     ["the next build", "/next"],
     ["the draft for keeping", "/journal-keeping"],
-  ])("missing %s is left as it is, and says so", async (_case, part) => {
+  ] as const) {
     const { folder, staging } = cutOff(2);
     rmSync(`${staging}${part}`, { recursive: true });
     const left = pictureOf(folder);
 
     const settled = await recoverSwap(folder, { database: at(A_OPENS) });
 
-    expect(settled).toMatchObject({
+    expect(settled, missing).toMatchObject({
       ok: false,
       error: {
         code: "INSTALL_INTERRUPTED",
         reason: expect.stringMatching(GONE_UNCHANGED),
       },
     });
-    expect(pictureOf(folder)).toEqual(left);
-  });
+    expect(pictureOf(folder), missing).toEqual(left);
+  }
 });

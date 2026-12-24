@@ -10,29 +10,20 @@ const CWD = "/work/project";
 const TEN_MINUTES_MS = 600_000;
 const ONE_SECOND_MS = 1000;
 
-test("subscribe SEAT --silent-for carries the threshold in milliseconds", () => {
+test("--silent-for uses millisecond thresholds on one seat and requires silent among wait's states", () => {
   expect(parseCommandLine({ argv: ["subscribe", "w", "--silent-for", "10m"], cwd: CWD })).toMatchObject({
     kind: "run",
     command: { name: "subscribe", target: { kind: "seat", seat: "w" }, silentForMs: TEN_MINUTES_MS },
   });
-});
-
-test("subscribe without --silent-for asks for no silence", () => {
-  const parsed = parseCommandLine({ argv: ["subscribe", "w"], cwd: CWD });
-  expect(parsed).toMatchObject({ kind: "run", command: { name: "subscribe" } });
-  expect(parsed.kind === "run" && "silentForMs" in parsed.command).toBe(false);
-});
-
-test("wait --until dead,silent --silent-for carries both", () => {
+  const plain = parseCommandLine({ argv: ["subscribe", "w"], cwd: CWD });
+  expect(plain).toMatchObject({ kind: "run", command: { name: "subscribe" } });
+  expect(plain.kind === "run" && "silentForMs" in plain.command).toBe(false);
   expect(
     parseCommandLine({ argv: ["wait", "w", "--until", "dead,silent", "--silent-for", "1s"], cwd: CWD }),
   ).toMatchObject({
     kind: "run",
     command: { name: "wait", seat: "w", until: ["dead", "silent"], silentForMs: ONE_SECOND_MS },
   });
-});
-
-test("the refused spellings of --silent-for each say why", () => {
   for (const [argv, reason] of [
     [["subscribe", "--group", "g", "--silent-for", "1m"], "subscribe --silent-for watches one seat"],
     [["subscribe", "--all", "--silent-for", "1m"], "subscribe --silent-for watches one seat"],
@@ -42,7 +33,7 @@ test("the refused spellings of --silent-for each say why", () => {
     [["wait", "--capacity", "--silent-for", "1m"], "--until and --silent-for wait on a seat"],
   ] as const) {
     const parsed = parseCommandLine({ argv: [...argv], cwd: CWD });
-    expect(parsed.kind).toBe("usage");
-    expect(parsed.kind === "usage" && parsed.reason.startsWith(reason)).toBe(true);
+    expect(parsed.kind, argv.join(" ")).toBe("usage");
+    expect(parsed.kind === "usage" && parsed.reason.startsWith(reason), argv.join(" ")).toBe(true);
   }
 });

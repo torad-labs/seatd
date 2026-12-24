@@ -51,49 +51,31 @@ function stoppable(scene: DrawerScene, row: string): string | undefined {
   return target.conversationId;
 }
 
-test("the one row and the one acknowledgement of its own transcript are joined: its report ends the row, and no stop may cancel on it", () => {
+test("only this transcript's acknowledgement can join the row, and it grants reporting but not Stop", () => {
   const scene = drawerScene();
   const row = spawn(scene, "sub-a");
+  const foreign = `seatd-pipe: a subagent acknowledgement bound no row (step=${STEP} generation=${GENERATION} key=foreign)`;
+  for (const [parentConversationId, generation, conversationId] of [
+    ["agy-parent-0", GENERATION, SUB_B],
+    [PARENT, OTHER_GENERATION, SUB_C],
+  ] as const) {
+    scene.drawer.bindTranscriptSubagent({
+      parentConversationId,
+      generation,
+      stepIndex: STEP,
+      conversationId,
+    });
+    expect(scene.watch.boundId("sub-a"), conversationId).toBeUndefined();
+    expect(report(scene, conversationId), conversationId).toBe(false);
+    expect(endsOf(scene, "sub-a"), conversationId).toEqual([]);
+  }
+  expect(scene.logs).toEqual([foreign, foreign]);
   acknowledge(scene, SUB_A, STEP);
   expect(scene.watch.boundId("sub-a")).toBe(SUB_A);
-  // Attributed, which is not authority: the conversation is not one a stop may cancel.
   expect(stoppable(scene, row)).toBeUndefined();
-
   expect(report(scene, SUB_A)).toBe(true);
   expect(endsOf(scene, "sub-a")).toEqual(["completed"]);
-  expect(scene.logs).toEqual([]);
-});
-
-test("a step index met again in another conversation or connection binds nothing here, and the same step of this transcript still binds", () => {
-  const scene = drawerScene();
-  spawn(scene, "sub-a");
-  // The steps of a conversation agy replaced, and of a connection before this one, count from the start too.
-  scene.drawer.bindTranscriptSubagent({
-    parentConversationId: "agy-parent-0",
-    generation: GENERATION,
-    stepIndex: STEP,
-    conversationId: SUB_B,
-  });
-  scene.drawer.bindTranscriptSubagent({
-    parentConversationId: PARENT,
-    generation: OTHER_GENERATION,
-    stepIndex: STEP,
-    conversationId: SUB_C,
-  });
-  expect(scene.watch.boundId("sub-a")).toBeUndefined();
-  expect(report(scene, SUB_B)).toBe(false);
-  expect(report(scene, SUB_C)).toBe(false);
-  expect(endsOf(scene, "sub-a")).toEqual([]);
-  expect(scene.logs).toEqual([
-    `seatd-pipe: a subagent acknowledgement bound no row (step=${STEP} generation=${GENERATION} key=foreign)`,
-    `seatd-pipe: a subagent acknowledgement bound no row (step=${STEP} generation=${GENERATION} key=foreign)`,
-  ]);
-
-  // Neither took the step: this transcript's own acknowledgement at that step is the row's.
-  acknowledge(scene, SUB_A, STEP);
-  expect(scene.watch.boundId("sub-a")).toBe(SUB_A);
-  expect(report(scene, SUB_A)).toBe(true);
-  expect(endsOf(scene, "sub-a")).toEqual(["completed"]);
+  expect(scene.logs).toEqual([foreign, foreign]);
 });
 
 test("a step read again as acknowledging another conversation is believed for neither: the row attributed on it is unresolved again", () => {
@@ -102,6 +84,7 @@ test("a step read again as acknowledging another conversation is believed for ne
   acknowledge(scene, SUB_A, STEP);
   expect(scene.watch.boundId("sub-a")).toBe(SUB_A);
 
+  expect(scene.logs).toEqual([]);
   acknowledge(scene, SUB_B, STEP);
   expect(scene.watch.boundId("sub-a")).toBeUndefined();
   expect(report(scene, SUB_A)).toBe(false);
@@ -147,33 +130,33 @@ const WRITTEN_ORDERS: readonly (readonly [name: string, order: readonly string[]
   ["against spawn order", [SUB_B, SUB_A]],
 ];
 
-for (const [name, order] of WRITTEN_ORDERS) {
-  test(`spawns made together and acknowledged ${name} are attributed nothing: no report ends either, and each is settled only by agy naming it on its stream`, () => {
+test("simultaneous spawns stay unbound in either acknowledgement order until agy names the exact call", () => {
+  for (const [name, order] of WRITTEN_ORDERS) {
     const scene = drawerScene();
     const rowA = spawn(scene, "sub-a");
     const rowB = spawn(scene, "sub-b");
     for (const [at, conversationId] of order.entries()) {
       acknowledge(scene, conversationId, STEP + at);
     }
-    expect(scene.watch.boundId("sub-a")).toBeUndefined();
-    expect(scene.watch.boundId("sub-b")).toBeUndefined();
-    expect(report(scene, SUB_A)).toBe(false);
-    expect(report(scene, SUB_B)).toBe(false);
-    expect(stoppable(scene, rowA)).toBeUndefined();
-    expect(stoppable(scene, rowB)).toBeUndefined();
-    expect(listed(scene)).toEqual([rowA, rowB]);
+    expect(scene.watch.boundId("sub-a"), name).toBeUndefined();
+    expect(scene.watch.boundId("sub-b"), name).toBeUndefined();
+    expect(report(scene, SUB_A), name).toBe(false);
+    expect(report(scene, SUB_B), name).toBe(false);
+    expect(stoppable(scene, rowA), name).toBeUndefined();
+    expect(stoppable(scene, rowB), name).toBeUndefined();
+    expect(listed(scene), name).toEqual([rowA, rowB]);
 
     // agy names one on its stream: that row alone is settled, for a report and for a stop.
     nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
-    expect(stoppable(scene, rowB)).toBe(SUB_B);
-    expect(stoppable(scene, rowA)).toBeUndefined();
-    expect(report(scene, SUB_A)).toBe(false);
-    expect(report(scene, SUB_B)).toBe(true);
-    expect(endsOf(scene, "sub-b")).toEqual(["completed"]);
-    expect(endsOf(scene, "sub-a")).toEqual([]);
-    expect(listed(scene)).toEqual([rowA]);
-  });
-}
+    expect(stoppable(scene, rowB), name).toBe(SUB_B);
+    expect(stoppable(scene, rowA), name).toBeUndefined();
+    expect(report(scene, SUB_A), name).toBe(false);
+    expect(report(scene, SUB_B), name).toBe(true);
+    expect(endsOf(scene, "sub-b"), name).toEqual(["completed"]);
+    expect(endsOf(scene, "sub-a"), name).toEqual([]);
+    expect(listed(scene), name).toEqual([rowA]);
+  }
+});
 
 test("a spawn acknowledged while another waits takes what is left once agy names the other on its stream", () => {
   const scene = drawerScene();
@@ -191,99 +174,65 @@ test("a spawn acknowledged while another waits takes what is left once agy names
   expect(endsOf(scene, "sub-a")).toEqual(["completed"]);
 });
 
-test("a spawn that failed unnamed while its acknowledgement waited does not leave that acknowledgement to the other: the failed spawn's report ends nothing of the row still running", () => {
-  const scene = drawerScene();
-  spawn(scene, "sub-a");
-  const rowB = spawn(scene, "sub-b");
-  // One acknowledgement, of the first spawn's conversation, read while two spawns could own it.
-  acknowledge(scene, SUB_A, STEP);
-  expect(scene.watch.boundId("sub-b")).toBeUndefined();
-
-  // agy ends the first spawn on its stream and names no conversation: its row's end says nothing of the
-  // acknowledgement.
-  endByDriver(scene, "sub-a", "failed");
-  expect(endsOf(scene, "sub-a")).toEqual(["failed"]);
-  expect(scene.watch.boundId("sub-b")).toBeUndefined();
-
-  expect(report(scene, SUB_A)).toBe(false);
-  expect(endsOf(scene, "sub-b")).toEqual([]);
-  expect(listed(scene)).toEqual([rowB]);
-  expect(stoppable(scene, rowB)).toBeUndefined();
-
-  // The second acknowledgement is one of each, with no one pairing: the row is settled only by the name its own call
-  // gives.
-  acknowledge(scene, SUB_B, STEP + 1);
-  expect(scene.watch.boundId("sub-b")).toBeUndefined();
-  expect(report(scene, SUB_B)).toBe(false);
-  nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
-  expect(report(scene, SUB_B)).toBe(true);
-  expect(endsOf(scene, "sub-b")).toEqual(["completed"]);
+test("an unnamed failure never donates its acknowledgement to the surviving row, in either order", () => {
+  for (const when of ["before failure", "after failure"]) {
+    const scene = drawerScene();
+    spawn(scene, "sub-a");
+    const rowB = spawn(scene, "sub-b");
+    if (when === "before failure") {
+      acknowledge(scene, SUB_A, STEP);
+    }
+    expect(scene.watch.boundId("sub-b"), when).toBeUndefined();
+    endByDriver(scene, "sub-a", "failed");
+    if (when === "after failure") {
+      acknowledge(scene, SUB_A, STEP);
+    }
+    expect(endsOf(scene, "sub-a"), when).toEqual(["failed"]);
+    expect(scene.watch.boundId("sub-b"), when).toBeUndefined();
+    expect(report(scene, SUB_A), when).toBe(false);
+    expect(endsOf(scene, "sub-b"), when).toEqual([]);
+    expect(listed(scene), when).toEqual([rowB]);
+    expect(stoppable(scene, rowB), when).toBeUndefined();
+    if (when === "before failure") {
+      acknowledge(scene, SUB_B, STEP + 1);
+    }
+    expect(scene.watch.boundId("sub-b"), when).toBeUndefined();
+    expect(report(scene, SUB_B), when).toBe(false);
+    nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
+    expect(report(scene, SUB_A), when).toBe(false);
+    expect(report(scene, SUB_B), when).toBe(true);
+    expect(endsOf(scene, "sub-b"), when).toEqual(["completed"]);
+  }
 });
 
-test("a spawn agy named on its stream before it failed is told from the other: the acknowledgement left over is the other row's", () => {
-  const scene = drawerScene();
-  spawn(scene, "sub-a");
-  spawn(scene, "sub-b");
-  acknowledge(scene, SUB_B, STEP);
-  // The distinct name is what tells the two apart; the failure that follows adds nothing.
-  nameByDriver(scene, { callId: "sub-a", conversationId: SUB_A });
-  expect(scene.watch.boundId("sub-b")).toBe(SUB_B);
-  endByDriver(scene, "sub-a", "failed");
-  expect(report(scene, SUB_A)).toBe(false);
-  expect(report(scene, SUB_B)).toBe(true);
-  expect(endsOf(scene, "sub-a")).toEqual(["failed"]);
-  expect(endsOf(scene, "sub-b")).toEqual(["completed"]);
-});
+test("a later row can bind only after the failed spawn's own acknowledgement has been accounted for", () => {
+  for (const [label, id, step, outcome] of [
+    ["acknowledged", SUB_C, STEP + 1, "completed"],
+    ["unnamed", undefined, STEP, "failed"],
+  ] as const) {
+    const scene = drawerScene();
+    spawn(scene, "sub-a");
+    endByDriver(scene, "sub-a", "failed");
+    if (id !== undefined) {
+      acknowledge(scene, SUB_A, STEP);
+    }
+    const row = spawn(scene, "sub-c");
+    acknowledge(scene, SUB_C, step);
+    expect(scene.watch.boundId("sub-c"), label).toBe(id);
+    expect(report(scene, SUB_A), label).toBe(false);
+    expect(report(scene, SUB_C), label).toBe(id !== undefined);
+    const initialEnds: string[] = [];
+    const waiting: string[] = [];
+    if (id === undefined) {
+      waiting.push(row);
+    } else {
+      initialEnds.push(outcome);
+    }
+    expect(endsOf(scene, "sub-c"), label).toEqual(initialEnds);
+    expect(listed(scene), label).toEqual(waiting);
 
-test("a spawn that failed unnamed before the acknowledgement was read is still one it could be of: the failed spawn's report ends nothing, and the row left running stays unbound", () => {
-  const scene = drawerScene();
-  spawn(scene, "sub-a");
-  const rowB = spawn(scene, "sub-b");
-  endByDriver(scene, "sub-a", "failed");
-  // Read only now, as a transcript read after the pipe is: it may be the failed spawn's.
-  acknowledge(scene, SUB_A, STEP);
-  expect(scene.watch.boundId("sub-b")).toBeUndefined();
-
-  expect(report(scene, SUB_A)).toBe(false);
-  expect(endsOf(scene, "sub-b")).toEqual([]);
-  expect(listed(scene)).toEqual([rowB]);
-  expect(stoppable(scene, rowB)).toBeUndefined();
-
-  // Only its own call settles the row: the name it gives, and then its report.
-  nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
-  expect(report(scene, SUB_A)).toBe(false);
-  expect(report(scene, SUB_B)).toBe(true);
-  expect(endsOf(scene, "sub-b")).toEqual(["completed"]);
-});
-
-test("a spawn that ended alone and is acknowledged late has had its acknowledgement: the next spawn's is told from it and bound", () => {
-  const scene = drawerScene();
-  spawn(scene, "sub-a");
-  endByDriver(scene, "sub-a", "failed");
-  acknowledge(scene, SUB_A, STEP);
-
-  spawn(scene, "sub-c");
-  acknowledge(scene, SUB_C, STEP + 1);
-  expect(scene.watch.boundId("sub-c")).toBe(SUB_C);
-  expect(report(scene, SUB_A)).toBe(false);
-  expect(report(scene, SUB_C)).toBe(true);
-  expect(endsOf(scene, "sub-c")).toEqual(["completed"]);
-});
-
-test("a spawn that ended unnamed and was never acknowledged leaves a later spawn's acknowledgement ambiguous: it attributes nothing, and the row ends only on its own call's word", () => {
-  const scene = drawerScene();
-  spawn(scene, "sub-a");
-  endByDriver(scene, "sub-a", "failed");
-
-  const rowC = spawn(scene, "sub-c");
-  // It may be the failed spawn's, read late: nothing tells the two apart.
-  acknowledge(scene, SUB_C, STEP);
-  expect(scene.watch.boundId("sub-c")).toBeUndefined();
-  expect(report(scene, SUB_C)).toBe(false);
-  expect(endsOf(scene, "sub-c")).toEqual([]);
-  expect(listed(scene)).toEqual([rowC]);
-
-  endByDriver(scene, "sub-c", "failed");
-  expect(endsOf(scene, "sub-c")).toEqual(["failed"]);
-  expect(listed(scene)).toEqual([]);
+    endByDriver(scene, "sub-c", "failed");
+    expect(endsOf(scene, "sub-c"), label).toEqual([outcome]);
+    expect(listed(scene), label).toEqual([]);
+  }
 });

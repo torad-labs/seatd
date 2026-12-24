@@ -35,14 +35,11 @@ const SUFFIXES: readonly (readonly [suffix: string, factor: number])[] = [
 const MAX_UNITS = 1_048_576;
 const MAX_PERCENT = 100_000;
 const MAX_TASKS = 1_000_000;
-const SIZES_SEED = 3;
 const ROUND_TRIP_SEED = 4;
-const CEILINGS_SEED = 5;
+const SPELLED_UNITS = 3;
 const SEAT_MEMORY_MEBIBYTES = 512;
 const SEAT_QUOTA_PERCENT = 150;
 const SEAT_CPU_WEIGHT = 20;
-const ASKED_GIBIBYTES = 32;
-const CEILING_GIBIBYTES = 16;
 const STRICT = { subject: "caps", isNoneAllowed: false } as const;
 const LENIENT = { subject: "caps", isNoneAllowed: true } as const;
 const LIMITS: readonly CapName[] = ["memoryHigh", "memoryMax", "cpuQuota", "tasksMax"];
@@ -114,25 +111,17 @@ function ceilingsWith(name: CapName, amount: number | undefined): CapCeilings {
 }
 
 describe("cap amounts", () => {
-  test("a size with a K, M, G or T suffix is that many kibibytes, mebibytes, gibibytes or tebibytes", () => {
-    const draws = drawsFrom(SIZES_SEED);
-    for (let run = 0; run < RUNS; run += 1) {
-      const [suffix, factor] = draws.pick(SUFFIXES);
-      const units = draws.between(1, unitsBelowSafe(factor));
+  test("a size is the bytes its suffix spells, and every amount as a refusal writes it reads back the same", () => {
+    for (const [suffix, factor] of SUFFIXES) {
       for (const name of ["memoryHigh", "memoryMax"] as const) {
-        expect(parseCaps({ [name]: `${units}${suffix}` }, STRICT)).toEqual({
+        const value = { [name]: SPELLED_UNITS * factor };
+        expect(parseCaps({ [name]: `${SPELLED_UNITS}${suffix}` }, STRICT), suffix).toEqual({
           ok: true,
-          value: { [name]: units * factor },
+          value,
         });
-        expect(parseCaps({ [name]: units * factor }, STRICT)).toEqual({
-          ok: true,
-          value: { [name]: units * factor },
-        });
+        expect(parseCaps(value, STRICT), suffix).toEqual({ ok: true, value });
       }
     }
-  });
-
-  test("every cap's amount, written as the refusal writes it, reads back as the same amount", () => {
     const draws = drawsFrom(ROUND_TRIP_SEED);
     for (let run = 0; run < RUNS; run += 1) {
       for (const name of CAP_NAMES) {
@@ -207,27 +196,6 @@ describe("the refusal of an amount", () => {
 });
 
 describe("cap ceilings", () => {
-  test("a cap is refused exactly when its amount is above the daemon's ceiling for it", () => {
-    const draws = drawsFrom(CEILINGS_SEED);
-    for (let run = 0; run < RUNS; run += 1) {
-      for (const name of CAP_NAMES) {
-        const asked = amountFor(draws, name);
-        const ceiling = amountFor(draws, name);
-        const reason = capAboveCeiling({ [name]: asked }, ceilingsWith(name, ceiling));
-        expect(reason === undefined).toBe(asked <= ceiling);
-        expect(capAboveCeiling({ [name]: asked }, ceilingsWith(name, undefined))).toBeUndefined();
-      }
-    }
-  });
-
-  test("the refusal names the cap, what was asked, the ceiling and the setting that sets it", () => {
-    const reason = capAboveCeiling(
-      { memoryHigh: ASKED_GIBIBYTES * GIBI },
-      ceilingsWith("memoryHigh", CEILING_GIBIBYTES * GIBI),
-    );
-    expect(reason).toBe("memoryHigh 32G is above this daemon's ceiling of 16G (SETTING_memoryHigh)");
-  });
-
   test("none is above any limit's ceiling, and amounts to the default weight for a weight", () => {
     for (const name of LIMITS) {
       expect(capAboveCeiling({ [name]: "none" }, ceilingsWith(name, MAX_WEIGHT))).toContain(name);

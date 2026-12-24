@@ -127,17 +127,22 @@ test("a line a person reads never denies its own crossing, however its sizes rou
   ]);
 });
 
-test("a round that ends with nothing crossed prints nothing, and the watch asks again until memory is low", async () => {
+test("a watch reports stream loss after the acknowledgement, whether quiet or after an actual crossing", async () => {
   const quietRound = { ...NOT_LOW, waited: true };
-  const run = await watchThrough({
-    capabilities: [MEMORY_WAIT_CAPABILITY],
-    answers: [{ ...NOT_LOW, waited: false }, quietRound, quietRound, { ...LOW, waited: true }],
-  });
-  expect(run.out).toMatchObject([
-    { ok: true, result: { subscribed: true, scope: "memory" } },
-    { event: "memory-low", availableBytes: LOW.availableBytes },
-    { ok: false, reason: expect.stringContaining("the events of host memory stopped") },
-  ]);
+  const first = { ...NOT_LOW, waited: false };
+  const subscribed = { ok: true, result: { subscribed: true, scope: "memory" } };
+  const stopped = { ok: false, reason: expect.stringContaining("the events of host memory stopped") };
+  for (const [answers, events] of [
+    [[first], []],
+    [
+      [first, quietRound, quietRound, { ...LOW, waited: true }],
+      [{ event: "memory-low", availableBytes: LOW.availableBytes }],
+    ],
+  ] as const) {
+    const run = await watchThrough({ capabilities: [MEMORY_WAIT_CAPABILITY], answers });
+    expect(run.code, JSON.stringify(answers)).toBe(EXIT_REFUSED);
+    expect(run.out, JSON.stringify(answers)).toMatchObject([subscribed, ...events, stopped]);
+  }
 });
 
 describe("seatd subscribe --memory-below, a daemon that cannot serve it", () => {
@@ -154,18 +159,6 @@ describe("seatd subscribe --memory-below, a daemon that cannot serve it", () => 
         },
       ],
     });
-  });
-
-  test("a daemon that goes away ends the watch with a failure, so a caller never takes silence for enough memory", async () => {
-    const run = await watchThrough({
-      capabilities: [MEMORY_WAIT_CAPABILITY],
-      answers: [{ ...NOT_LOW, waited: false }],
-    });
-    expect(run.code).toBe(EXIT_REFUSED);
-    expect(run.out).toMatchObject([
-      { ok: true, result: { subscribed: true, scope: "memory" } },
-      { ok: false, reason: expect.stringContaining("the events of host memory stopped") },
-    ]);
   });
 
   test("a daemon that answers not low without holding the caller is reported, not asked again without end", async () => {

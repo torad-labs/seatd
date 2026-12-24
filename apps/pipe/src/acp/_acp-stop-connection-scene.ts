@@ -140,7 +140,7 @@ function cancelsOf(agent: FakeAgy): readonly unknown[] {
   return agent.calls.filter((call) => call.method === "stopSubagent").map((call) => call.params.sessionId);
 }
 
-export type { Replaced, Turn };
+export type { Replaced };
 export {
   cancelsOf,
   endsOf,

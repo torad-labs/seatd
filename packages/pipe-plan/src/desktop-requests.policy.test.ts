@@ -24,7 +24,7 @@ const RENDERER = [
   'var a="renderer_card_display_v0"',
 ].join(";");
 
-test("reads every request name in each shape, and counts the one named by a variable", () => {
+test("one bundle scan separates literal requests, variable requests and feature names", () => {
   const scan = scanDesktopBundles(MAIN, [RENDERER]);
 
   expect(scan.requests).toEqual([
@@ -35,8 +35,5 @@ test("reads every request name in each shape, and counts the one named by a vari
     "set_model",
   ]);
   expect(scan.namedByVariable).toBe(1);
-});
-
-test("reads feature names from the main bundle only", () => {
-  expect(scanDesktopBundles(MAIN, [RENDERER]).features).toEqual(["update_queued_message_v1"]);
+  expect(scan.features).toEqual(["update_queued_message_v1"]);
 });

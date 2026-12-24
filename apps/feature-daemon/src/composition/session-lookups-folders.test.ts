@@ -1,14 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { DeclarationMark } from "#features/declarations/declaration.types.ts";
 import type { SeatSummary } from "#features/seats/seat.service.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { folderMarksOf } from "./session-lookups.ts";
+import { SETTLE_MS } from "./session-look.policy.ts";
+import { createSessionLookups, folderMarksOf } from "./session-lookups.ts";
 
 /*
  * Which changes elsewhere in the fleet have the name watch look a seat up again at the next period
  * (33-session-names.md section 4): those in its folder, as the folder its program was launched in is written. Each
- * row is a fleet before and after one change, and whether the watched seat's folder mark changed. Two spellings of one
+ * row is a fleet before and after one change, and whether the watched seat sees a new session. Two spellings of one
  * folder count as two folders today; the minute look follows what they miss.
  */
 
@@ -119,14 +120,26 @@ const CASES: readonly Case[] = [
   },
 ];
 
-function markOf(fleet: Fleet): string | undefined {
-  return folderMarksOf(fleet.rows, fleet.declarations).get(WATCHED);
-}
-
-describe("which changes in the fleet have a seat looked up again at the next period", () => {
-  for (const testCase of CASES) {
-    test(`${testCase.name}`, () => {
-      expect(markOf(testCase.before) !== markOf(testCase.after)).toBe(testCase.isLookedUpAgain);
+test("the next period refreshes a settled seat only for changes that can affect its launch folder", () => {
+  for (const { name, before, after, isLookedUpAgain } of CASES) {
+    let session = "original";
+    const lookups = createSessionLookups({
+      now: () => SETTLE_MS,
+      marksOf: () => ({
+        pid: WATCHED_PID,
+        run: 1,
+        openedAt: 0,
+        lastOutputAt: 0,
+        profile: undefined,
+        binding: undefined,
+        declared: undefined,
+      }),
+      look: () => session,
     });
+    lookups.beginPeriod({ running: [WATCHED], folders: folderMarksOf(before.rows, before.declarations) });
+    expect(lookups.of(WATCHED), name).toBe("original");
+    session = "replacement";
+    lookups.beginPeriod({ running: [WATCHED], folders: folderMarksOf(after.rows, after.declarations) });
+    expect(lookups.of(WATCHED) === "replacement", name).toBe(isLookedUpAgain);
   }
 });

@@ -86,15 +86,23 @@ class Session {
   }
 }
 
-test("a turn is told when the transcript shows it, and its reply when the transcript ends it", async () => {
+test("a terminal interruption discards its partial reply and the next turn reports only its own", async () => {
   const session = await new Session().start();
   await session.input("a", "go");
   await session.see("a", WAITING);
   expect(session.told()).toEqual(["a accepted", "a dispatched"]);
   await session.see("a", { reply: "partly" });
-  await session.see("a", { state: "ended", reply: "done" });
-  expect(session.told().slice(2)).toEqual(["turnOpened a", "a entered", "turnEnded succeeded"]);
-  expect(session.end()).toMatchObject({ opener: "a", contributors: [], reply: "done" });
+  await session.see("a", { state: "ended", reply: "so far", isInterrupted: true });
+  expect(session.end()).toMatchObject({ status: "incomplete", reply: null });
+  expect(session.verdict()).toMatchObject({ ok: true });
+  const before = session.told().length;
+  await session.input("b", "again");
+  await session.see("b", WAITING);
+  expect(session.told().slice(before)).toEqual(["b accepted", "b dispatched"]);
+  await session.see("b", { reply: "partly" });
+  await session.see("b", { state: "ended", reply: "done" });
+  expect(session.told().slice(before + 2)).toEqual(["turnOpened b", "b entered", "turnEnded succeeded"]);
+  expect(session.end()).toMatchObject({ opener: "b", contributors: [], reply: "done" });
   expect(session.verdict()).toMatchObject({ ok: true });
 });
 
@@ -115,38 +123,32 @@ test("what a person typed is a contributor nobody authorized, and a steer sent h
   expect(session.verdict()).toMatchObject({ ok: true });
 });
 
-test("a person's words that hold a steer are the person's, and the steer goes on to its own turn", async () => {
-  const session = await new Session().start();
-  await session.input("a", "go");
-  await session.input("b", "check logs");
-  session.daemon.turns.set("m-b", { ...WAITING, state: "queued" });
-  await session.see("a", { state: "ended", reply: "ok", others: [{ at: "r:1", text: "check logs later" }] });
-  expect(session.end()?.contributors).toEqual(["person:1:1"]);
-  await session.see("b", { state: "ended", at: "r:2", reply: "checked" });
-  expect(session.end()).toMatchObject({ opener: "b", contributors: [], reply: "checked" });
-  expect(session.verdict()).toMatchObject({ ok: true });
-});
-
-test("a turn is not told while a steer that was typed could be what was said in it", async () => {
-  const session = await new Session().start();
-  await session.input("a", "go");
-  await session.input("b", "check logs");
-  const turn = { state: "ended", reply: "ok", others: [{ at: "r:1", text: "check logs please" }] } as const;
-  await session.see("a", turn);
-  expect(session.end()).toBeUndefined();
-  session.daemon.turns.set("m-b", { ...RUNNING, at: "r:1", isOpener: false });
-  await session.see("a", turn);
-  // The word somebody added to it is somebody's.
-  expect(session.end()?.contributors).toEqual(["b", "person:1:1"]);
-  expect(session.verdict()).toMatchObject({ ok: true });
-});
-
-test("a turn stopped at the terminal has no reply, whatever was said in it", async () => {
-  const session = await new Session().start();
-  await session.input("a", "go");
-  await session.see("a", { state: "ended", reply: "so far", isInterrupted: true });
-  expect(session.end()).toMatchObject({ status: "incomplete", reply: null });
-  expect(session.verdict()).toMatchObject({ ok: true });
+test("only transcript evidence can attribute a person's longer text to a matching steer", async () => {
+  for (const [state, text, expected, next] of [
+    ["queued", "check logs later", ["person:1:1"], [{ opener: "b", contributors: [], reply: "checked" }]],
+    ["running", "check logs please", ["b", "person:1:1"], []],
+  ] as const) {
+    const session = await new Session().start();
+    await session.input("a", "go");
+    await session.input("b", "check logs");
+    const turn = { state: "ended", reply: "ok", others: [{ at: "r:1", text }] } as const;
+    await session.see("a", turn);
+    expect(session.end(), state).toBeUndefined();
+    if (state === "queued") {
+      session.daemon.turns.set("m-b", { ...WAITING, state });
+    } else {
+      session.daemon.turns.set("m-b", { ...RUNNING, at: "r:1", isOpener: false });
+    }
+    await session.see("a", turn);
+    expect(session.end()?.contributors, state).toEqual(expected);
+    // A queued steer still gets its own turn. One already credited cannot open another.
+    await session.see("b", { state: "ended", at: "r:2", reply: "checked" });
+    expect(
+      session.facts.filter((fact) => fact.name === "turnEnded").map((fact) => fact.payload),
+      state,
+    ).toMatchObject([{ opener: "a", contributors: expected, reply: "ok" }, ...next]);
+    expect(session.verdict(), state).toMatchObject({ ok: true });
+  }
 });
 
 test("a session with nothing out ends when its program leaves the terminal", async () => {
@@ -187,15 +189,7 @@ test("a program that dies in a turn ends the session, with what its transcript s
   ]);
 });
 
-test("an input that joined a person's turn is absorbed, and that turn has no opener of ours", async () => {
-  const session = await new Session().start();
-  await session.input("a", "go");
-  await session.see("a", { state: "ended", isOpener: false, reply: "ok" });
-  expect(session.told().slice(2)).toEqual(["turnOpened null", "a absorbed", "turnEnded succeeded"]);
-  expect(session.verdict()).toMatchObject({ ok: true });
-});
-
-test("a refused input is dropped, and one nobody can follow is uncertain", async () => {
+test("neither a refused nor an untraceable input owns the next turn joined on a person's terminal", async () => {
   const session = await new Session().start();
   session.daemon.refused.add("a");
   await session.input("a", "go");
@@ -203,15 +197,28 @@ test("a refused input is dropped, and one nobody can follow is uncertain", async
   await session.see("b", { state: "unbound", reason: "never confirmed" });
   expect(session.told().filter((told) => !SENT.test(told))).toEqual(["a dropped", "b uncertain"]);
   expect(session.verdict()).toMatchObject({ ok: true });
+  const before = session.told().length;
+  await session.input("c", "go");
+  await session.see("c", { state: "ended", isOpener: false, reply: "ok" });
+  expect(session.told().slice(before)).toEqual([
+    "c accepted",
+    "c dispatched",
+    "turnOpened null",
+    "c absorbed",
+    "turnEnded succeeded",
+  ]);
+  expect(session.verdict()).toMatchObject({ ok: true });
 });
 
 test("an input a dialog or a draft kept out is offered until it goes in, and is dropped with its terminal", async () => {
   const session = await new Session().start();
   const unsent: Partial<TerminalTurnReading> = { state: "unbound", isUnsent: true };
+  session.daemon.lost = 2;
   await session.input("a", "go");
+  expect(session.daemon.sent).toEqual(["a", "a", "a"]);
   await session.see("a", unsent);
   await session.see("a#1", unsent);
-  expect(session.daemon.sent).toEqual(["a", "a#1", "a#2"]);
+  expect(session.daemon.sent).toEqual(["a", "a", "a", "a#1", "a#2"]);
   expect(session.told()).toEqual(["a accepted", "a dispatched"]);
   await session.see("a#2", { state: "ended", reply: "done" });
   expect(session.end()).toMatchObject({ opener: "a", reply: "done" });
@@ -234,13 +241,4 @@ test("a terminal that ends in a turn leaves the turn incomplete, and one that cl
   await session.close();
   expect(session.told().slice(-2)).toEqual(["c uncertain", "turnEnded replaced"]);
   expect(session.verdict()).toMatchObject({ ok: true });
-});
-
-test("an answer lost with the daemon is asked for again", async () => {
-  const session = await new Session().start();
-  session.daemon.lost = 2;
-  await session.input("a", "go");
-  expect(session.daemon.sent).toEqual(["a", "a", "a"]);
-  await session.see("a", { state: "ended", reply: "done" });
-  expect(session.end()?.reply).toBe("done");
 });

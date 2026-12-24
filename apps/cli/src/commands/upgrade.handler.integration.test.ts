@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { pictureOf } from "../adapters/host-files/_install-tree.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
-import { systemdStandIn } from "./_systemd-stand-in.ts";
+import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
+import { systemctlCalls, systemdStandIn } from "./_systemd-stand-in.ts";
 import {
   buildPicture,
   cleanUpWorld,
@@ -44,8 +45,16 @@ describe("a disk that refuses a full flush", () => {
   });
 });
 
+/** What a release does to each unit: a running daemon or web unit is restarted, a stopped one is left. */
+const UNIT_OUTCOMES = [
+  { unit: "seatd.service", outcome: "restarted", reason: null },
+  { unit: "seatd-agy-mirror.service", outcome: "notActive", reason: null },
+  { unit: "seatd-web.service", outcome: "restarted", reason: null },
+  { unit: "seatd-workflows.service", outcome: "restarted", reason: null },
+];
+
 describe("upgrading to the latest release", () => {
-  test("swaps the build in, keeps the old one whole, turns a copied applet into a link, and leaves units in the archive", async () => {
+  test("keeps the replaced build whole and restarts only its active daemon units, never the holder", async () => {
     const { home, installed } = newHome();
     const before = pictureOf(installed);
     const { base } = await releaseServer(home, { latest: NEWER });
@@ -68,12 +77,16 @@ describe("upgrading to the latest release", () => {
         from: CLI_VERSION,
         to: NEWER,
         folder: installed,
+        replaced: expect.arrayContaining([{ name: "seatd-holder", was: "file", target: null }]),
+        units: UNIT_OUTCOMES,
+        holder: "not restarted",
       },
     });
-    expect(done.reply.result).toMatchObject({
-      replaced: expect.arrayContaining([{ name: "seatd-holder", was: "file", target: null }]),
-    });
     expect(buildPicture(installed)).toEqual({ ...installedBuild(NEWER), ...keptAs(before) });
+    // Database discovery also queries the manager. Only restarts change a unit.
+    const asked = (await systemctlCalls(systemd.log)).filter((call) => call.startsWith("--user restart "));
+    const running = ["seatd", "seatd-web", "seatd-workflows"];
+    expect(asked).toEqual(running.map((unit) => `--user restart ${unit}.service`));
   });
 
   test("a release that adds an applet installs it, as the release lays it out, not as this seatd knows them", async () => {
@@ -99,19 +112,35 @@ describe("upgrading to the latest release", () => {
 });
 
 describe("--rollback after an upgrade", () => {
-  test("puts back the build the upgrade replaced, copies and all, and keeps the upgraded one in its place", async () => {
+  test("checking creates no backup; after installation two rollbacks restore the old build and then the whole upgrade", async () => {
     const { home, installed } = newHome();
     const before = pictureOf(installed);
-    const { base } = await releaseServer(home, { latest: NEWER });
-    await upgrade({ mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` });
-
-    const done = await upgrade({
-      mode: { kind: "rollback" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
+    const { base, asked } = await releaseServer(home, { latest: NEWER });
+    const input = { home, installed, base, systemctl: `${home}/nowhere` };
+    expect(await upgrade({ ...input, mode: { kind: "check" } })).toEqual({
+      exitCode: 0,
+      reply: {
+        ok: true,
+        command: "upgrade",
+        result: { current: CLI_VERSION, latest: NEWER, newer: true, recovered: null },
+      },
     });
+    expect(asked).toEqual(["/releases/latest"]);
+    expect(buildPicture(installed)).toEqual(before);
+
+    const empty = await upgrade({ ...input, mode: { kind: "rollback" } });
+    expect(empty.exitCode).toBe(EXIT_CODE.refused);
+    expect(empty.reply).toMatchObject({ ok: false, error: "NO_PREVIOUS_BUILD" });
+    expect(buildPicture(installed)).toEqual(before);
+    expect(asked).toEqual(["/releases/latest"]);
+
+    const forward = await upgrade({ ...input, mode: { kind: "latest" } });
+    expect(forward.exitCode).toBe(0);
+    expect(forward.reply).toMatchObject({ ok: true, result: { changed: true, to: NEWER, units: null } });
+    const upgraded = buildPicture(installed);
+    expect(upgraded).toMatchObject(installedBuild(NEWER));
+
+    const done = await upgrade({ ...input, mode: { kind: "rollback" } });
 
     expect(done.exitCode).toBe(0);
     expect(done.reply).toMatchObject({
@@ -119,24 +148,10 @@ describe("--rollback after an upgrade", () => {
       result: { changed: true, action: "rolledBack", to: OLD_BUILD },
     });
     expect(buildPicture(installed)).toEqual({ ...before, ...keptAs(installedBuild(NEWER, RELEASE_SAYS)) });
-  });
 
-  test("a second rollback undoes the first", async () => {
-    const { home, installed } = newHome();
-    const { base } = await releaseServer(home, { latest: NEWER });
-    await upgrade({ mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` });
-    const upgraded = buildPicture(installed);
-    await upgrade({ mode: { kind: "rollback" }, home, installed, base, systemctl: `${home}/nowhere` });
-
-    const done = await upgrade({
-      mode: { kind: "rollback" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.reply).toMatchObject({ ok: true, result: { action: "rolledBack", to: NEWER } });
+    const again = await upgrade({ ...input, mode: { kind: "rollback" } });
+    expect(again.exitCode).toBe(0);
+    expect(again.reply).toMatchObject({ ok: true, result: { action: "rolledBack", to: NEWER } });
     expect(buildPicture(installed)).toEqual(upgraded);
   });
 });

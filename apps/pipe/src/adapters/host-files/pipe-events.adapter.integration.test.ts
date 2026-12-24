@@ -140,21 +140,23 @@ test("private observers receive replay and live lines exactly once through final
   expect(readdirSync(world.root)).toEqual([]);
 });
 
-test.each([
-  { limit: "line", keep: 1024, payload: "AQ==" },
-  { limit: "byte", keep: 7, payload: FULL_CHUNK },
-])("late observers get only whole lines inside the $limit bound", async ({ keep, payload }) => {
-  using world = fixture();
-  const lines = Array.from({ length: keep + 2 }, (_, index) => eventLine(index + 1, payload));
-  for (const line of lines) {
-    world.server.publish(line);
+test("late subscribers see only whole recent lines within the record and byte limits", async () => {
+  for (const { limit, keep, payload } of [
+    { limit: "line", keep: 1024, payload: "AQ==" },
+    { limit: "byte", keep: 7, payload: FULL_CHUNK },
+  ]) {
+    using world = fixture();
+    const lines = Array.from({ length: keep + 2 }, (_, index) => eventLine(index + 1, payload));
+    for (const line of lines) {
+      world.server.publish(line);
+    }
+    using late = await observe(world.path);
+    const replay = lines.slice(-keep).join("");
+    expect(await late.read(replay.length), limit).toBe(replay);
+    world.server.publish(CLOSED);
+    world.server.close();
+    expect(await late.rest(), limit).toBe(CLOSED);
   }
-  using late = await observe(world.path);
-  const replay = lines.slice(-keep).join("");
-  expect(await late.read(replay.length)).toBe(replay);
-  world.server.publish(CLOSED);
-  world.server.close();
-  expect(await late.rest()).toBe(CLOSED);
 });
 
 test("refuses collisions, unsafe parents and malformed or overlong paths without changes", () => {

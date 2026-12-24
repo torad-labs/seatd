@@ -28,13 +28,10 @@ async function eventsOfWriteTo(exitCode: number | null): Promise<readonly PipeEv
   return published.filter((body) => "stream" in body && body.stream === "stdin");
 }
 
-test("a write that reached a living child is reported as its stdin data", async () => {
+test("a write is reported as stdin data when it reached a living child, and as incomplete once that was gone", async () => {
   expect(await eventsOfWriteTo(null)).toEqual([
     { kind: "data", child: 1, stream: "stdin", base64: BYTES.toBase64() },
   ]);
-});
-
-test("a write that resolved after the child was already gone is reported as incomplete, never as data", async () => {
   expect(await eventsOfWriteTo(0)).toEqual([{ kind: "incomplete", child: 1, stream: "stdin" }]);
 });
 

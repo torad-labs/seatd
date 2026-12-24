@@ -86,59 +86,35 @@ const LONG_PEER_PREFIX = "abc".repeat(LONG_PEER_REPETITIONS);
 const LONG_PEER_TEXT = `${LONG_PEER_PREFIX} ${PEER_TEXT} preserve-this-unique-suffix`;
 
 test.each([
-  ["accepted", true],
-  ["refused", false],
+  ["accepted", true, 0],
+  ["refused", false, 1],
 ] as const)(
-  "a native resume that was %s hands over the whole long peer message, then a warm resume leaves it settled",
-  async (_name, isResumeTaken) => {
-    const { root, receipt } = await crashedSession({ peerText: LONG_PEER_TEXT });
-    try {
-      const first = await promptsAfterCrash(root, { isResumeTaken, hasMap: true });
-      const second = await promptsAfterCrash(root, { isResumeTaken: true, hasMap: true });
+  "a native resume that was %s hands over the whole peer message once, however long and with or without a map, and leaves it settled",
+  async (_name, isResumeTaken, instructions) => {
+    for (const [label, peerText, hasMap] of [
+      ["a long message", LONG_PEER_TEXT, true],
+      ["no session map", PEER_TEXT, false],
+    ] as const) {
+      const { root, receipt } = await crashedSession({ peerText });
+      try {
+        const first = await promptsAfterCrash(root, { isResumeTaken, hasMap });
 
-      expect(receipt).toMatchObject(wireObject([["status", "delivered"]]));
-      expect(first.hasSavedMap).toBe(true);
-      expect(first.hasNewSession).toBe(!isResumeTaken);
-      expect(occurrences(first.prompts, INSTRUCTION)).toBe(instructionsExpected(isResumeTaken));
-      expect(occurrences(first.prompts, PEER_TEXT)).toBe(1);
-      expect(occurrences(first.prompts, LONG_PEER_TEXT)).toBe(1);
-      expect(second.hasNewSession).toBe(false);
-      expect(second.prompts).not.toContain("preserve-this-unique-suffix");
-      expect(second.prompts).not.toContain(LONG_PEER_PREFIX);
-      expect(second.prompts).not.toContain(PEER_TEXT);
-    } finally {
-      await removeAgyFolder(root);
-    }
-  },
-  CRASH_TEST_MS,
-);
-
-/** How many times the user's own instruction is sent again: never to a conversation `agy` already acted in. */
-function instructionsExpected(isResumeTaken: boolean): 0 | 1 {
-  if (isResumeTaken) {
-    return 0;
-  }
-  return 1;
-}
-
-test.each([
-  ["agy refuses the resume and the session map is gone", { isResumeTaken: false, hasMap: false }],
-  ["agy takes the resume and the session map is gone", { isResumeTaken: true, hasMap: false }],
-] as const)(
-  "without a map, the first recovery prompt includes the delivered peer message once when %s",
-  async (_how, opened) => {
-    const { root, receipt } = await crashedSession();
-    try {
-      const after = await promptsAfterCrash(root, opened);
-
-      expect(receipt).toMatchObject(wireObject([["status", "delivered"]]));
-      expect(after.hasSavedMap).toBe(true);
-      expect(after.hasNewSession).toBe(!opened.isResumeTaken);
-      expect(occurrences(after.prompts, PEER_TEXT)).toBe(1);
-      // A fresh conversation is handed the whole story; one `agy` took back already acted on the instruction.
-      expect(occurrences(after.prompts, INSTRUCTION)).toBe(instructionsExpected(opened.isResumeTaken));
-    } finally {
-      await removeAgyFolder(root);
+        expect(receipt, label).toMatchObject(wireObject([["status", "delivered"]]));
+        expect(first.hasSavedMap, label).toBe(true);
+        expect(first.hasNewSession, label).toBe(!isResumeTaken);
+        // A fresh conversation is handed the whole story; one `agy` took back already acted on the instruction.
+        expect(occurrences(first.prompts, INSTRUCTION), label).toBe(instructions);
+        expect(occurrences(first.prompts, PEER_TEXT), label).toBe(1);
+        expect(occurrences(first.prompts, peerText), label).toBe(1);
+        // The first launch saved a map whether or not it found one, so the next resumes by it.
+        const second = await promptsAfterCrash(root, { isResumeTaken: true, hasMap: true });
+        expect(second.hasNewSession, label).toBe(false);
+        for (const part of [PEER_TEXT, LONG_PEER_PREFIX, "preserve-this-unique-suffix"]) {
+          expect(second.prompts, label).not.toContain(part);
+        }
+      } finally {
+        await removeAgyFolder(root);
+      }
     }
   },
   CRASH_TEST_MS,

@@ -64,41 +64,32 @@ async function launchedWhileAnswerLags(
   return { args, said };
 }
 
-test("a session whose call Desktop answers as late as it ever does after the launch still starts on the model asked", async () => {
-  const store = createMemoryStartRecords();
-  leaveNotice(store, { model: NEON });
-  const { args, said } = await launchedWhileAnswerLags(store, () => {
-    leaveAddressed(store, { model: NEON });
-    store.remove(NOTICE);
-  });
-
-  expect(args.join(" ")).toContain(`--model=${NEON}`);
-  expect(said.filter((line) => line.includes("was not answered"))).toEqual([]);
-});
-
-test("a card clicked beside a call Desktop answers that late still starts on the card's model, and its record goes", async () => {
-  const store = createMemoryStartRecords();
-  leaveCard(store, { model: SOL });
-  leaveNotice(store, { model: NEON });
-  const { args, said } = await launchedWhileAnswerLags(store, () => {
-    // The call started another session: its caller's launcher addresses that one, and withdraws the notice.
-    store.remove(NOTICE);
-  });
-
-  expect(args.join(" ")).toContain(`--model=${SOL}`);
-  expect(kept(store, "k")).toEqual([]);
-  expect(said.filter((line) => line.includes("was not answered"))).toEqual([]);
-});
-
-test("a card clicked beside a same-titled notice whose caller never answers falls back safely, warns on stderr and keeps its card record", async () => {
-  const store = createMemoryStartRecords();
-  leaveCard(store, { model: SOL });
-  leaveNotice(store, { model: NEON });
-  const { args, said } = await launchedWhileAnswerLags(store, () => {
-    // The caller launcher died before Desktop's answer reached it, so its notice never clears.
-  });
-
-  expect(args.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
-  expect(kept(store, "k")).toHaveLength(1);
-  expect(said.some((line) => line.includes("was not answered"))).toBe(true);
+test("at Desktop's maximum answer lag only a cleared notice frees a competing card", async () => {
+  for (const [answer, model, cards, warned] of [
+    ["addressed", NEON, 0, false],
+    ["another child", SOL, 0, false],
+    ["never", FABLE_LAUNCH, 1, true],
+  ] as const) {
+    const store = createMemoryStartRecords();
+    if (answer !== "addressed") {
+      leaveCard(store, { model: SOL });
+    }
+    leaveNotice(store, { model: NEON });
+    const { args, said } = await launchedWhileAnswerLags(store, () => {
+      if (answer === "addressed") {
+        leaveAddressed(store, { model: NEON });
+      }
+      if (answer !== "never") {
+        store.remove(NOTICE);
+      }
+    });
+    expect(args, answer).toContain(`--model=${model}`);
+    expect(kept(store, "k"), answer).toHaveLength(cards);
+    expect(kept(store, "a"), answer).toEqual([]);
+    expect(kept(store, "n").length > 0, answer).toBe(warned);
+    expect(
+      said.some((line) => line.includes("was not answered")),
+      answer,
+    ).toBe(warned);
+  }
 });

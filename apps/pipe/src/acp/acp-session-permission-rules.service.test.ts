@@ -138,12 +138,21 @@ test("an edit in the working directory runs with no card in auto mode, but for o
   }
 });
 
-test("a later write replaces the one before: an allow it leaves out is withdrawn at once", async () => {
+test("only a successful replacement withdraws an existing command grant", async () => {
   const world = startSession("default", [commandCall("npm test"), commandCall("npm test")]);
   try {
     await write(world, "w-1", { allow: ["Bash(npm test)"] });
+    world.stdin.push(
+      controlLine("w-2", {
+        subtype: "apply_flag_settings",
+        settings: { permissions: { allow: ["Read(./x)"] } },
+      }),
+    );
+    await waitUntil(() => findControlReply(world.emitted, "w-2") !== undefined, "the refused write's answer");
+    expect(recordField(findControlReply(world.emitted, "w-2"), "response")?.subtype).toBe("error");
     await turn(world, 1);
-    await write(world, "w-2", { deny: ["WebFetch"] });
+    expect(world.answers).toEqual([allowed(1)]);
+    await write(world, "w-3", { deny: ["WebFetch"] });
     await turn(world, 2);
     expect(world.answers).toEqual([allowed(1)]);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
@@ -159,25 +168,6 @@ test("no rule grants a launch place: an allow of the launch tool still asks Desk
     await turn(world, 1);
     expect(world.answers).toEqual([]);
     expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_name)).toEqual([START_SESSION]);
-  } finally {
-    await end(world);
-  }
-});
-
-test("a write refused whole leaves the rules before it in force", async () => {
-  const world = startSession("default", [commandCall("npm test")]);
-  try {
-    await write(world, "w-1", { allow: ["Bash(npm test)"] });
-    world.stdin.push(
-      controlLine("w-2", {
-        subtype: "apply_flag_settings",
-        settings: { permissions: { allow: ["Read(./x)"] } },
-      }),
-    );
-    await waitUntil(() => findControlReply(world.emitted, "w-2") !== undefined, "the refused write's answer");
-    expect(recordField(findControlReply(world.emitted, "w-2"), "response")?.subtype).toBe("error");
-    await turn(world, 1);
-    expect(world.answers).toEqual([allowed(1)]);
   } finally {
     await end(world);
   }

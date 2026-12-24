@@ -145,7 +145,7 @@ function failures(answer: QuestionResult): readonly (readonly [string, string | 
     .map((measure) => [measure.name, measure.note] as const);
 }
 
-test("two held messages each run once and shown once, with one result naming the first, pass", () => {
+test("the held pair needs exactly one command and one echo apiece", () => {
   const answer = answerOf(clean());
 
   expect(answer.id).toBe("held-at-stop");
@@ -157,9 +157,6 @@ test("two held messages each run once and shown once, with one result naming the
     ["the second held message shown to Desktop as taken in", "once"],
     ["one result for the held messages", "naming the first, with its reply"],
   ]);
-});
-
-test("a held message the agent read and never ran fails, as one it ran twice does", () => {
   const skipped = clean().filter(
     (one) => !(one.record.type === "PLANNER_RESPONSE" && JSON.stringify(one.record).includes("m-two")),
   );
@@ -167,12 +164,10 @@ test("a held message the agent read and never ran fails, as one it ran twice doe
 
   expect(failures(answerOf(skipped))).toEqual([["the second held message's command started", "never"]]);
   expect(failures(answerOf(doubled))).toEqual([["the first held message's command started", "2 times"]]);
-});
-
-test("a held message shown twice fails", () => {
-  const answer = answerOf([...clean(), echo(AT.late, TWO)]);
-
-  expect(failures(answer)).toEqual([["the second held message shown to Desktop as taken in", "2 times"]]);
+  const repeatedEcho = [...clean(), echo(AT.late, TWO)];
+  expect(failures(answerOf(repeatedEcho))).toEqual([
+    ["the second held message shown to Desktop as taken in", "2 times"],
+  ]);
 });
 
 test("the held messages answered twice, with nothing shown, as an error or under the second fail", () => {
@@ -221,7 +216,7 @@ function cleanExit(): Observation[] {
   ];
 }
 
-test("a message held as the agent ends, run once and shown once by the agent started again, with one result, passes", () => {
+test("a restart must run and answer the held message exactly once", () => {
   const answer = answerOf(cleanExit(), true);
 
   expect(answer.id).toBe("exit-holding");
@@ -231,9 +226,6 @@ test("a message held as the agent ends, run once and shown once by the agent sta
     ["the held message shown to Desktop as taken in", "once"],
     ["one result for the held message", "naming it, with its reply"],
   ]);
-});
-
-test("a message held as the agent ends that runs twice, or gets no result, fails", () => {
   const doubled = [...cleanExit(), command(AT.late, HELD)];
   const unanswered = cleanExit().filter((one) => one.record.user_message_uuid !== HELD.uuid);
 

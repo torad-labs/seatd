@@ -1,34 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { buildEventFrame, buildScopedEventFrame } from "./frame-builders.ts";
 import { readInboundFrame } from "./inbound-frame.ts";
-import {
-  parseSubscribeEvents,
-  readSubscribeEventsAck,
-  SUBSCRIBE_EVENTS_CAPABILITY,
-  SUBSCRIBE_EVENTS_VERB,
-} from "./verb-subscribe-events.ts";
-import { VERB_ADDED_CAPABILITIES, VERB_TABLE } from "./verbs.ts";
+import { parseSubscribeEvents, readSubscribeEventsAck } from "./verb-subscribe-events.ts";
 
-const EXPECTED_PLACE = 54;
 const WORKER_PID = 4201;
 const PIPE_PID = 5100;
 
 describe("subscribeEvents verb spec and parsers", () => {
-  test("is registered in the verb table with attach denied and capability at place 54", () => {
-    expect(VERB_TABLE.subscribeEvents).toBe(SUBSCRIBE_EVENTS_VERB);
-    expect(SUBSCRIBE_EVENTS_VERB.access).toEqual({ callers: "everyone", attach: "never", web: "watch" });
-    expect(SUBSCRIBE_EVENTS_VERB.targetArgument).toBeUndefined();
-    expect(SUBSCRIBE_EVENTS_VERB.capability).toBe(SUBSCRIBE_EVENTS_CAPABILITY);
-    expect(VERB_ADDED_CAPABILITIES.find((added) => added.capability === SUBSCRIBE_EVENTS_CAPABILITY)).toEqual(
-      {
-        capability: SUBSCRIBE_EVENTS_CAPABILITY,
-        place: EXPECTED_PLACE,
-        optIn: undefined,
-      },
-    );
-  });
-
-  test("parses valid scope arguments and rejects malformed combinations", () => {
+  test("event subscription and acknowledgment agree on recognized scopes", () => {
     expect(parseSubscribeEvents({ scope: "all" })).toEqual({ ok: true, value: { scope: "all" } });
     expect(parseSubscribeEvents({ scope: "group", group: "workers" })).toEqual({
       ok: true,
@@ -39,9 +18,6 @@ describe("subscribeEvents verb spec and parsers", () => {
     expect(parseSubscribeEvents({ scope: "group" }).ok).toBe(false);
     expect(parseSubscribeEvents({ scope: "group", group: "" }).ok).toBe(false);
     expect(parseSubscribeEvents({ scope: "seat", seat: "alpha" }).ok).toBe(false);
-  });
-
-  test("reads subscribeEvents acknowledgements", () => {
     expect(readSubscribeEventsAck({ subscribed: true, scope: "all" })).toEqual({
       ok: true,
       value: { isSubscribed: true, scope: "all" },

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import type { TranscriptModelAsk } from "./seat-reader.types.ts";
 import { readTranscriptModelOutput } from "./transcript-model-output.adapter.ts";
 
@@ -128,13 +128,26 @@ async function transcript(lines: readonly string[], ending = "\n"): Promise<stri
   return path;
 }
 
-test("a tool the assistant started and no result ended is a tool at work, silent since the model last wrote", async () => {
-  const path = await transcript([
-    prompt(PROMPT_AT),
-    toolUse("t1", TOOL_AT),
-    toolResult("t1", RESULT_AT),
-    toolUse("t2", LATER_TOOL_AT),
-  ]);
+test("model and tool waits change only on complete records as the turn progresses", async () => {
+  const path = await transcript([prompt(PROMPT_AT)]);
+  const promptWait = { since: msAt(PROMPT_AT), waitingOn: "model", openTools: 0 } as const;
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual(promptWait);
+  const first = toolUse("t1", TOOL_AT);
+  appendFileSync(path, first.slice(0, PARTIAL_BYTES));
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual(promptWait);
+  appendFileSync(path, `${first.slice(PARTIAL_BYTES)}\n`);
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
+    since: msAt(TOOL_AT),
+    waitingOn: "tool",
+    openTools: 1,
+  });
+  appendFileSync(path, `${toolResult("t1", RESULT_AT)}\n`);
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
+    since: msAt(RESULT_AT),
+    waitingOn: "model",
+    openTools: 0,
+  });
+  appendFileSync(path, `${toolUse("t2", LATER_TOOL_AT)}\n`);
   expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
     since: msAt(LATER_TOOL_AT),
     waitingOn: "tool",
@@ -142,19 +155,13 @@ test("a tool the assistant started and no result ended is a tool at work, silent
   });
 });
 
-test("a prompt or a tool's result leaves the model owing the next output, from that record's time", async () => {
-  for (const [lines, since] of [
-    [[prompt(PROMPT_AT)], PROMPT_AT],
-    [[prompt(PROMPT_AT), toolUse("t1", TOOL_AT), toolResult("t1", RESULT_AT)], RESULT_AT],
-    [[prompt(PROMPT_AT), answer(TOOL_AT), quotedToolUse(RESULT_AT)], RESULT_AT],
-  ] as const) {
-    const path = await transcript(lines);
-    expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
-      since: msAt(since),
-      waitingOn: "model",
-      openTools: 0,
-    });
-  }
+test("a quoted tool request is user text, not a running tool", async () => {
+  const path = await transcript([prompt(PROMPT_AT), answer(TOOL_AT), quotedToolUse(RESULT_AT)]);
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
+    since: msAt(RESULT_AT),
+    waitingOn: "model",
+    openTools: 0,
+  });
 });
 
 test("a seat retrying its request to the model is silent since the model last wrote, however its file grows", async () => {
@@ -198,67 +205,64 @@ test("a retry loop longer than the tail holds is silent at least since the tail'
   });
 });
 
-test("a cut tail that holds a tool's records still says who the turn waits on", async () => {
-  const path = await transcript([
-    toolUse("old", PROMPT_AT),
-    retry(TOOL_AT, "x".repeat(LARGE_RECORD_BYTES)),
-    toolUse("t1", LATER_TOOL_AT),
-  ]);
-  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
-    since: msAt(LATER_TOOL_AT),
-    waitingOn: "tool",
-    openTools: 1,
-  });
+test("a bounded tail counts exactly the open tools, even across messages and a cut through a tool group", async () => {
+  const cut = retry(TOOL_AT, "x".repeat(LARGE_RECORD_BYTES));
+  const earlier = answer(PROMPT_AT, EARLIER_MESSAGE);
+  const opened = [toolUse("a", PROMPT_AT), toolUse("b", PROMPT_AT)];
+  const cases = [
+    {
+      name: "a new tool after the cut",
+      lines: [toolUse("old", PROMPT_AT), cut, toolUse("t1", LATER_TOOL_AT)],
+      since: LATER_TOOL_AT,
+      open: 1,
+    },
+    {
+      name: "one of three completed across the cut",
+      lines: [earlier, ...opened, toolUse("c", PROMPT_AT), cut, toolResult("a", RESULT_AT)],
+      since: RESULT_AT,
+      open: 2,
+    },
+    {
+      name: "a stranded tool from the previous message",
+      lines: [
+        toolUse("stranded", PROMPT_AT, "", EARLIER_MESSAGE),
+        answer(TOOL_AT, EARLIER_MESSAGE),
+        cut,
+        toolUse("a", RESULT_AT),
+        toolResult("a", LATER_TOOL_AT),
+      ],
+      since: LATER_TOOL_AT,
+      open: 1,
+    },
+    {
+      name: "the newest group fully closed",
+      lines: [
+        retry(PROMPT_AT, "x".repeat(LARGE_RECORD_BYTES)),
+        earlier,
+        toolUse("a", TOOL_AT),
+        toolUse("b", TOOL_AT),
+        toolResult("b", RESULT_AT),
+        toolResult("a", LATER_TOOL_AT),
+      ],
+      since: LATER_TOOL_AT,
+      open: 0,
+    },
+  ];
+  for (const { lines, since, open, name } of cases) {
+    const path = await transcript(lines);
+    let waitingOn: "tool" | "model" = "tool";
+    if (open === 0) {
+      waitingOn = "model";
+    }
+    expect(readTranscriptModelOutput(path, CLAUDE_MODEL), name).toEqual({
+      since: msAt(since),
+      waitingOn,
+      openTools: open,
+    });
+  }
 });
 
-test("a cut tail that shows only the end of one of several tool uses reads the rest of its message", async () => {
-  const path = await transcript([
-    answer(PROMPT_AT, EARLIER_MESSAGE),
-    toolUse("a", PROMPT_AT),
-    toolUse("b", PROMPT_AT),
-    toolUse("c", PROMPT_AT),
-    retry(TOOL_AT, "x".repeat(LARGE_RECORD_BYTES)),
-    toolResult("a", RESULT_AT),
-  ]);
-  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
-    since: msAt(RESULT_AT),
-    waitingOn: "tool",
-    openTools: 2,
-  });
-});
-
-test("a tool use of an earlier message that never ended is still a tool at work, never the model", async () => {
-  const path = await transcript([
-    toolUse("stranded", PROMPT_AT, "", EARLIER_MESSAGE),
-    answer(TOOL_AT, EARLIER_MESSAGE),
-    retry(TOOL_AT, "x".repeat(LARGE_RECORD_BYTES)),
-    toolUse("a", RESULT_AT),
-    toolResult("a", LATER_TOOL_AT),
-  ]);
-  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
-    since: msAt(LATER_TOOL_AT),
-    waitingOn: "tool",
-    openTools: 1,
-  });
-});
-
-test("a cut tail that holds its newest message whole, every tool use ended, says the model is waited on", async () => {
-  const path = await transcript([
-    retry(PROMPT_AT, "x".repeat(LARGE_RECORD_BYTES)),
-    answer(PROMPT_AT, EARLIER_MESSAGE),
-    toolUse("a", TOOL_AT),
-    toolUse("b", TOOL_AT),
-    toolResult("b", RESULT_AT),
-    toolResult("a", LATER_TOOL_AT),
-  ]);
-  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
-    since: msAt(LATER_TOOL_AT),
-    waitingOn: "model",
-    openTools: 0,
-  });
-});
-
-test("a newest message further back than the read reaches leaves who the turn waits on unknown", async () => {
+test("a result beyond the newest message's visible context leaves the wait unknown with or without message ids", async () => {
   const path = await transcript([
     answer(PROMPT_AT, EARLIER_MESSAGE),
     toolUse("a", PROMPT_AT),
@@ -270,28 +274,10 @@ test("a newest message further back than the read reaches leaves who the turn wa
     waitingOn: "unknown",
     openTools: undefined,
   });
-});
-
-test("a program whose records do not name their message, in a file past the reach, says nothing of who waits", async () => {
-  const path = await transcript([
-    answer(PROMPT_AT, EARLIER_MESSAGE),
-    toolUse("a", PROMPT_AT),
-    retry(TOOL_AT, "x".repeat(BEYOND_REACH_BYTES)),
-    toolResult("a", RESULT_AT),
-  ]);
   const { inMessage, ...tools } = CLAUDE_MODEL.model.tools;
   expect(
     readTranscriptModelOutput(path, { ...CLAUDE_MODEL, model: { ...CLAUDE_MODEL.model, tools } }),
   ).toEqual({ since: msAt(RESULT_AT), waitingOn: "unknown", openTools: undefined });
-});
-
-test("a record still being written is left for the next read", async () => {
-  const path = await transcript([prompt(PROMPT_AT), toolUse("t1", TOOL_AT).slice(0, PARTIAL_BYTES)], "");
-  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
-    since: msAt(PROMPT_AT),
-    waitingOn: "model",
-    openTools: 0,
-  });
 });
 
 test("a transcript with no dated record, or none at all, says nothing", async () => {

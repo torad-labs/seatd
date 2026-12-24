@@ -171,29 +171,21 @@ async function answeredBeforeItsShellReads(
 }
 
 test(
-  "a resumed call answered as a task before its shell reads is still bound to that shell, and a later call is too",
+  "a resumed call and the later call keep their own shell even if agy answered before the shell read",
   async () => {
-    const bound = await answeredBeforeItsShellReads(
-      backgroundedCall(),
-      (line) => line.subtype === "task_started" && line.tool_use_id === TASK,
-    );
-    expect(bound.call.attributed).toBe(bound.call.shell);
-    expect(bound.names).toEqual([OPEN_CALL, TASK].toSorted());
-    expect(bound.later.attributed).toBe(bound.later.shell);
-  },
-  REPLACED_TEST_MS,
-);
-
-test(
-  "a resumed call that ended before its shell reads is still bound to that shell, and a later call is too",
-  async () => {
-    const bound = await answeredBeforeItsShellReads(
-      commandEnd(OPEN_CALL, "done"),
-      (line) => line.subtype === "task_notification" && line.tool_use_id === OPEN_CALL,
-    );
-    expect(bound.call.attributed).toBe(bound.call.shell);
-    expect(bound.names).toEqual([OPEN_CALL, TASK].toSorted());
-    expect(bound.later.attributed).toBe(bound.later.shell);
+    const answers = [
+      [backgroundedCall(), "task_started", TASK],
+      [commandEnd(OPEN_CALL, "done"), "task_notification", OPEN_CALL],
+    ] as const;
+    for (const [answer, subtype, name] of answers) {
+      const bound = await answeredBeforeItsShellReads(
+        answer,
+        (line) => line.subtype === subtype && line.tool_use_id === name,
+      );
+      expect(bound.call.attributed, subtype).toBe(bound.call.shell);
+      expect(bound.names, subtype).toEqual([OPEN_CALL, TASK].toSorted());
+      expect(bound.later.attributed, subtype).toBe(bound.later.shell);
+    }
   },
   REPLACED_TEST_MS,
 );
@@ -207,7 +199,7 @@ async function foldersLeftIn(root: string): Promise<readonly string[]> {
   return names.filter((name) => !name.endsWith(".lock"));
 }
 
-test("an agy that cannot be started leaves no folder of its connection", async () => {
+test("unused witness folders are released on failed start and on shutdown after reconnecting", async () => {
   const root = `/tmp/acpr.${crypto.randomUUID()}`;
   const endFolder = ownFolder(root);
   try {
@@ -235,17 +227,8 @@ test("an agy that cannot be started leaves no folder of its connection", async (
     connection.close();
     // It showed Desktop no command, so nothing of it is kept: the whole folder is gone, not its hook alone.
     expect(await foldersLeftIn(root)).toEqual([]);
-  } finally {
-    endFolder();
-  }
-});
 
-test("a process that ends leaves no folder of a connection that showed Desktop no command", async () => {
-  const root = `/tmp/acpr.${crypto.randomUUID()}`;
-  const endFolder = ownFolder(root);
-  try {
-    const env = runtimeEnvOf(root);
-    const witnesses = createConnectionWitnesses({ env, isScheduleDenied: false, log: (): void => undefined });
+    // New connections still get independent folders; closing them retires both.
     const first = witnesses.start();
     const second = witnesses.start();
     if (first === undefined || second === undefined) {

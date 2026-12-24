@@ -21,23 +21,18 @@ function claudeEchoPattern(): RegExp {
   return pattern;
 }
 
-test("the shipped Claude profile sees a folded paste of one line and of several lines as echoed", () => {
+test("the shipped profile recognizes only whole folded text markers with a complete optional line count", () => {
   const pattern = claudeEchoPattern();
-  for (const marker of ["[Pasted text #1]", "[Pasted text #4 +3 lines]", "[Pasted text #2 +1 line]"]) {
+  for (const [words, isEcho] of [
+    ["[Pasted text #1]", true],
+    ["[Pasted text #1] and more", false],
+    ["[Pasted image #1]", false],
+    ["[Pasted text #4 +3 lines]", true],
+    ["[Pasted text #4 +3]", false],
+    ["Pasted text #4 +3 lines", false],
+    ["[Pasted text #2 +1 line]", true],
+  ] as const) {
     pattern.lastIndex = 0;
-    expect(pattern.test(marker)).toBe(true);
-  }
-});
-
-test("the shipped Claude profile takes no other words for a paste marker", () => {
-  const pattern = claudeEchoPattern();
-  for (const words of [
-    "[Pasted text #1] and more",
-    "[Pasted text #4 +3]",
-    "Pasted text #4 +3 lines",
-    "[Pasted image #1]",
-  ]) {
-    pattern.lastIndex = 0;
-    expect(pattern.test(words)).toBe(false);
+    expect(pattern.test(words), words).toBe(isEcho);
   }
 });

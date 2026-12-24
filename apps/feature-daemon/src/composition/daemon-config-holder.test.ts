@@ -9,23 +9,18 @@ import { type EnvEntry, load, loadManaged, loadOnHost, refusalOf } from "./_daem
 
 const HOME: EnvEntry = ["HOME", "/h"];
 
-describe("SEATD_TERMINAL_HOLDER", () => {
-  test("the seats run in the terminal holder unless the setting turns it off", () => {
-    expect(load().terminalHolder).toBe("on");
-    expect(load(HOME, ["SEATD_TERMINAL_HOLDER", "on"]).terminalHolder).toBe("on");
-    expect(load(HOME, ["SEATD_TERMINAL_HOLDER", "off"]).terminalHolder).toBe("off");
-    expect(load(HOME, ["SEATD_TERMINAL_HOLDER", " off "]).terminalHolder).toBe("off");
-    expect(load(HOME, ["SEATD_TERMINAL_HOLDER", ""]).terminalHolder).toBe("on");
-  });
-
-  test("any other value stops the daemon, naming the setting and what it got", () => {
-    expect(refusalOf(HOME, ["SEATD_TERMINAL_HOLDER", "yes"])).toBe(
-      "SEATD_TERMINAL_HOLDER must be on or off (got 'yes')",
-    );
-    expect(refusalOf(HOME, ["SEATD_TERMINAL_HOLDER", "OFF"])).toBe(
-      "SEATD_TERMINAL_HOLDER must be on or off (got 'OFF')",
-    );
-  });
+test("SEATD_TERMINAL_HOLDER defaults to on and accepts only on or off", () => {
+  expect(load().terminalHolder).toBe("on");
+  expect(load(HOME, ["SEATD_TERMINAL_HOLDER", "on"]).terminalHolder).toBe("on");
+  expect(load(HOME, ["SEATD_TERMINAL_HOLDER", "off"]).terminalHolder).toBe("off");
+  expect(load(HOME, ["SEATD_TERMINAL_HOLDER", " off "]).terminalHolder).toBe("off");
+  expect(load(HOME, ["SEATD_TERMINAL_HOLDER", ""]).terminalHolder).toBe("on");
+  expect(refusalOf(HOME, ["SEATD_TERMINAL_HOLDER", "yes"])).toBe(
+    "SEATD_TERMINAL_HOLDER must be on or off (got 'yes')",
+  );
+  expect(refusalOf(HOME, ["SEATD_TERMINAL_HOLDER", "OFF"])).toBe(
+    "SEATD_TERMINAL_HOLDER must be on or off (got 'OFF')",
+  );
 });
 
 describe("a daemon a service manager runs", () => {

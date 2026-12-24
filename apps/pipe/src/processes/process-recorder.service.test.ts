@@ -84,7 +84,7 @@ function started(pid: number, parent: number, command: string | null): ProcessEv
   return { kind: "started", pid, parent, command, workDir: "/w" };
 }
 
-test("a helper is told of as what it became, with when it started and how it ended", () => {
+test("a helper is told of as what it became, with when it started and how it ended, and again only as another program", () => {
   const { clock, frames, hear } = scene();
   hear({ ...started(HELPER, PROGRAM, "sh"), at: 5 });
   expect(frames).toEqual([]);
@@ -92,6 +92,7 @@ test("a helper is told of as what it became, with when it started and how it end
   hear({ kind: "exited", pid: HELPER, code: 1, signal: null, at: 9 });
   hear({ ...started(TOOL, PROGRAM, "sh"), at: 10 });
   clock.pass(BECOMES_MS);
+  expect(frames.at(-1)).toBe(`10 started ${TOOL} sh /w`);
   hear({ kind: "exited", pid: TOOL, code: null, signal: SIGTERM, at: 200 });
   expect(frames).toEqual([
     `6 started ${HELPER} git /repo`,
@@ -99,30 +100,26 @@ test("a helper is told of as what it became, with when it started and how it end
     `10 started ${TOOL} sh /w`,
     `200 exited ${TOOL} sh /w SIGTERM`,
   ]);
+  const later = scene();
+  later.hear(started(HELPER, PROGRAM, "sh"));
+  later.clock.pass(BECOMES_MS);
+  later.hear({ kind: "replaced", pid: HELPER, command: "sh", workDir: "/w" });
+  later.hear({ kind: "replaced", pid: HELPER, command: "node", workDir: "/w" });
+  expect(later.frames).toEqual([`0 started ${HELPER} sh /w`, `${BECOMES_MS} started ${HELPER} node /w`]);
 });
 
-test("one that ended before it could be read is its parent's program, as it was when it began", () => {
+test("an unread child inherits its parent's program at birth, but an unread replacement does not", () => {
   const { frames, hear } = scene();
   hear(started(HELPER, PROGRAM, "make"));
   hear(started(TOOL, HELPER, null));
   hear({ kind: "exited", pid: TOOL, code: 0, signal: null });
   expect(frames).toEqual([`0 started ${TOOL} make /w`, `0 exited ${TOOL} make /w 0`]);
-});
-
-test("one that became a program nobody could read is not told of as its parent's", () => {
-  const { frames, hear } = scene();
-  hear(started(HELPER, PROGRAM, "sh"));
   hear({ kind: "replaced", pid: HELPER, command: null, workDir: null });
-  expect(frames).toEqual([`0 started ${HELPER}  /w`]);
-});
-
-test("one that becomes another program later is told of again, and only then", () => {
-  const { clock, frames, hear } = scene();
-  hear(started(HELPER, PROGRAM, "sh"));
-  clock.pass(BECOMES_MS);
-  hear({ kind: "replaced", pid: HELPER, command: "sh", workDir: "/w" });
-  hear({ kind: "replaced", pid: HELPER, command: "node", workDir: "/w" });
-  expect(frames).toEqual([`0 started ${HELPER} sh /w`, `100 started ${HELPER} node /w`]);
+  expect(frames).toEqual([
+    `0 started ${TOOL} make /w`,
+    `0 exited ${TOOL} make /w 0`,
+    `0 started ${HELPER}  /w`,
+  ]);
 });
 
 test("the program's end waits for the news before it, but not for news that never comes", async () => {

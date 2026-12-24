@@ -62,7 +62,7 @@ function placementOfHolder(root: ScopeRoot, scope: readonly (readonly [string, s
   return PLACEMENT.filter((name) => name in launch.env);
 }
 
-test("a daemon started inside a seat of its own root hands that seat's placement to no holder", () => {
+test("the holder drops only placement owned by this root, including its default untagged scope", () => {
   const tagged = { tag: "r0a1b2c3d", isDefault: false };
   const untagged = { tag: "r0a1b2c3d", isDefault: true };
   const ownScope = "seatd-spawn-a-seat-0a1_r0a1b2c3d.scope";
@@ -75,18 +75,16 @@ test("a daemon started inside a seat of its own root hands that seat's placement
   ).toEqual([]);
   expect(placementOfHolder(tagged, [["PTY_SCOPE_ID", ownScope]])).toEqual([]);
   expect(placementOfHolder(untagged, [["SEATD_SCOPE", "seatd-spawn-a-seat-0a1.scope"]])).toEqual([]);
-});
-
-test("a daemon started inside a seat of another root hands the placement on, so that root's stop ends its holder too", () => {
-  const root = { tag: "r0a1b2c3d", isDefault: false };
 
   expect(
-    placementOfHolder(root, [
+    placementOfHolder(tagged, [
       ["SEATD_SCOPE", "seatd-spawn-a-seat-0a1_r99999999.scope"],
       ["SEATD_SCOPE_GROUP", "a-group"],
     ]),
   ).toEqual(["SEATD_SCOPE", "SEATD_SCOPE_GROUP"]);
-  expect(placementOfHolder(root, [["SEATD_SCOPE", "seatd-spawn-a-seat-0a1.scope"]])).toEqual(["SEATD_SCOPE"]);
+  expect(placementOfHolder(tagged, [["SEATD_SCOPE", "seatd-spawn-a-seat-0a1.scope"]])).toEqual([
+    "SEATD_SCOPE",
+  ]);
 });
 
 test("ownCommandOf routes multi-call seatd by subcommand and falls back to sibling binaries when dereferenced as seatd-daemon", () => {

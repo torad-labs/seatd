@@ -11,6 +11,7 @@ import {
   promptCalls,
   queueFollowUp,
   SETTLE_MS,
+  type SteerWorld,
   sendSuiteToBackground,
   sessionStates,
   startTurn,
@@ -30,36 +31,64 @@ const STEERED_TWICE = 3;
  * works are given to `agy` at once, into the turn it is in, instead of waiting in a queue.
  */
 
-test("a message queued while a background command runs before agy replies steers the open turn, which ends once", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt });
-  sendSuiteToBackground(world);
-  queueFollowUp(world);
-  await waitUntil(() => promptCalls(agy).length === 2);
-  await Bun.sleep(SETTLE_MS);
-  const resultsWhileSteered = countOf(world.harness.emitted, (line) => line.type === "result");
-  firstPrompt.resolve(END);
-  await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
-  world.stdin.end();
-  await world.running;
+/** A command of `agy`'s goes to the background with no planner step seen. */
+async function sendToBackgroundUnplanned(world: SteerWorld): Promise<void> {
+  world.agy.emit(
+    updateOf({ sessionUpdate: "tool_call", toolCallId: "cmd-1", title: "run_command", kind: "execute" }),
+  );
+  await waitUntil(() => JSON.stringify(world.harness.emitted).includes("cmd-1"));
+  world.wakeup.emit({
+    kind: "tool_result",
+    status: "RUNNING",
+    content: `Tool is running as a background task with task id: ${BACKGROUND_TASK}`,
+    backgroundTaskId: BACKGROUND_TASK,
+    backgroundDescription: "mac suite",
+  });
+}
 
-  expect(resultsWhileSteered).toBe(0);
-  expect(JSON.stringify(promptCalls(agy)[1]?.prompt)).toContain("Also check linux");
-  expect(agy.calls.some((call) => call.method === "stop")).toBe(false);
-  expect(countOf(world.harness.emitted, (line) => line.type === "result")).toBe(1);
-  expect(sessionStates(world)).toEqual(["running", "idle"]);
-  expect(countOf(world.harness.emitted, isReplayOf("u-2"))).toBe(1);
-  const operations = transcriptRecords(world).filter((line) => line.type === "queue-operation");
-  expect(operations).toEqual([
-    expect.objectContaining({
-      operation: "enqueue",
-      commandUuid: "u-2",
-      content: "Also check linux",
-      origin: PEER_ORIGIN,
-    }),
-    expect.objectContaining({ operation: "dequeue", commandUuid: "u-2" }),
-  ]);
+test("a message queued while a background command runs before agy replies steers the open turn, which ends once, a planner step seen or not", async () => {
+  for (const goesToBackground of [sendSuiteToBackground, sendToBackgroundUnplanned]) {
+    const label = goesToBackground.name;
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
+    const agy = createSteerableAgy(firstPrompt, () => END);
+    const world = await startTurn(agy, { firstPrompt });
+    await goesToBackground(world);
+    queueFollowUp(world);
+    await waitUntil(() => promptCalls(agy).length === 2);
+    await Bun.sleep(SETTLE_MS);
+    const resultsWhileSteered = countOf(world.harness.emitted, (line) => line.type === "result");
+    firstPrompt.resolve(END);
+    await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
+    world.stdin.end();
+    await world.running;
+
+    expect(resultsWhileSteered, label).toBe(0);
+    expect(JSON.stringify(promptCalls(agy)[1]?.prompt), label).toContain("Also check linux");
+    expect(
+      agy.calls.some((call) => call.method === "stop"),
+      label,
+    ).toBe(false);
+    expect(
+      countOf(world.harness.emitted, (line) => line.type === "result"),
+      label,
+    ).toBe(1);
+    expect(sessionStates(world), label).toEqual(["running", "idle"]);
+    expect(countOf(world.harness.emitted, isReplayOf("u-2")), label).toBe(1);
+    const told = world.harness.emitted
+      .filter((line) => line.type === "command_lifecycle")
+      .map((line) => `${String(line.state)} ${String(line.command_uuid)}`);
+    expect(told, label).toEqual(["queued u-1", "started u-1", "queued u-2"]);
+    const operations = transcriptRecords(world).filter((line) => line.type === "queue-operation");
+    expect(operations, label).toEqual([
+      expect.objectContaining({
+        operation: "enqueue",
+        commandUuid: "u-2",
+        content: "Also check linux",
+        origin: PEER_ORIGIN,
+      }),
+      expect.objectContaining({ operation: "dequeue", commandUuid: "u-2" }),
+    ]);
+  }
 });
 
 test("two peer messages a failed turn left unread are given again in order, the second joining the turn the first opens", async () => {
@@ -111,37 +140,6 @@ test("a peer message agy read and answered is not given again when agy fails aft
 
   expect(promptCalls(agy)).toHaveLength(2);
   expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
-});
-
-test("a message sent after a command went to the background steers the turn with no planner step seen", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt });
-  agy.emit(
-    updateOf({
-      sessionUpdate: "tool_call",
-      toolCallId: "cmd-1",
-      title: "run_command",
-      kind: "execute",
-    }),
-  );
-  await waitUntil(() => JSON.stringify(world.harness.emitted).includes("cmd-1"));
-  world.wakeup.emit({
-    kind: "tool_result",
-    status: "RUNNING",
-    content: `Tool is running as a background task with task id: ${BACKGROUND_TASK}`,
-    backgroundTaskId: BACKGROUND_TASK,
-    backgroundDescription: "mac suite",
-  });
-  queueFollowUp(world);
-  await waitUntil(() => promptCalls(agy).length === 2);
-  firstPrompt.resolve(END);
-  await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
-  world.stdin.end();
-  await world.running;
-
-  expect(countOf(world.harness.emitted, (line) => line.type === "result")).toBe(1);
-  expect(agy.calls.some((call) => call.method === "stop")).toBe(false);
 });
 
 test("a message sent for later stays queued until the turn ends", async () => {

@@ -157,7 +157,7 @@ test("transcript tasks are display only", () => {
   ).toContain("display");
   expect(verdict("task@1", [start])).toContain("unfinished");
 });
-test("context size never accumulates as spend", () => {
+test("both model context sources require valid snapshots, not token deltas", () => {
   const context = {
     quantity: 1024,
     unit: "tokens",
@@ -169,8 +169,15 @@ test("context size never accumulates as spend", () => {
   expect(verdict("usage@1", [fact("u", "usage", context)])).toBe("passed");
   expect(verdict("usage@1", [fact("u", "usage", { ...context, mode: "cumulative" })])).toContain("snapshot");
   expect(verdict("usage@1", [fact("u", "usage", { ...context, provenance: "" })])).toContain("payload");
+  const reading = { ...context, provenance: "seatd_context_tokens" };
+  expect(verdict("usage@1", [fact("u", "usage", reading)])).toBe("passed");
+  for (const mode of ["incremental", "cumulative"]) {
+    const tokens = { ...reading, measurement: "tokens", mode };
+    expect(verdict("usage@1", [fact("u", "usage", tokens)])).toContain("snapshot");
+  }
+  expect(verdict("usage@1", [fact("u", "usage", { ...reading, unit: "USD" })])).toContain("snapshot");
 });
-test("transport, settlement and handover differ across stopped input and surviving tasks", () => {
+test("a handover cannot hide surviving children, lost agents or deferred input", () => {
   const transport = fact("t", "drain", { barrier: "transport" });
   const settlement = fact("settle", "drain", { barrier: "settlement" });
   const handover = fact("h", "drain", { barrier: "handover" });
@@ -198,6 +205,8 @@ test("transport, settlement and handover differ across stopped input and survivi
   expect(verdict("drain@1", [...carry, settlement])).toContain("deferred input");
   expect(verdict("drain@1", [start, settlement, handover])).toContain("surviving");
   expect(verdict("drain@1", [root, child, exit, handover])).toContain("surviving");
+  const lost = { ...finish, payload: { task: "agent", status: "lost" } };
+  expect(verdict("drain@1", [start, lost, handover])).toContain("surviving");
 });
 test("steps and test counts are whole, loss can be fractional", () => {
   expect(
@@ -211,12 +220,6 @@ test("steps and test counts are whole, loss can be fractional", () => {
   );
 });
 
-test("a lost task is not evidence that handover is safe", () => {
-  const lost = { ...finish, payload: { task: "agent", status: "lost" } };
-  expect(verdict("drain@1", [start, lost, fact("h", "drain", { barrier: "handover" })])).toContain(
-    "surviving",
-  );
-});
 test("usage counters are monotone within their measured scope and context provenance cannot be billed", () => {
   const spend = {
     quantity: 1,
@@ -280,21 +283,4 @@ test("queue events alone never exercise a drain barrier", () => {
   for (const barrier of ["transport", "settlement", "handover"]) {
     expect(verdict("drain@1", [...queue, fact("b", "drain", { barrier })])).toBe("passed");
   }
-});
-
-test("context provenance requires a snapshot even if presented as token consumption", () => {
-  const reading = {
-    quantity: 1024,
-    scope: "model",
-    measurement: "context",
-    unit: "tokens",
-    mode: "snapshot",
-    provenance: "seatd_context_tokens",
-  };
-  expect(verdict("usage@1", [fact("u", "usage", reading)])).toBe("passed");
-  for (const mode of ["incremental", "cumulative"]) {
-    const tokens = { ...reading, measurement: "tokens", mode };
-    expect(verdict("usage@1", [fact("u", "usage", tokens)])).toContain("snapshot");
-  }
-  expect(verdict("usage@1", [fact("u", "usage", { ...reading, unit: "USD" })])).toContain("snapshot");
 });

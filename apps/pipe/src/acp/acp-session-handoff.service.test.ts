@@ -180,12 +180,11 @@ test("resumes warm agy session via sessionMap and tells only the turns added aft
   });
 });
 
-test.each([
-  ["cold", "claude-sess-99", COLD_PRIOR_TRANSCRIPT, "We are debugging seatd."],
-  ["warm", "claude-sess-7", WARM_RESUME_TRANSCRIPT, "Claude middle turn"],
-] as const)(
-  "at a %s handoff what was said before is agy's context once, and never the person's words",
-  async (_kind, resume, existingTranscript, history) => {
+test("at a cold or warm handoff what was said before is agy's context once, and never the person's words", async () => {
+  for (const [kind, resume, existingTranscript, history] of [
+    ["cold", "claude-sess-99", COLD_PRIOR_TRANSCRIPT, "We are debugging seatd."],
+    ["warm", "claude-sess-7", WARM_RESUME_TRANSCRIPT, "Claude middle turn"],
+  ] as const) {
     const agy = answeringAgy();
     const harness = createSessionHarness({
       argv: [`--resume=${resume}`, "--model=claude-antigravity--gem-4-neon"],
@@ -203,9 +202,9 @@ test.each([
     await running;
 
     const [first, second] = promptsOf(agy);
-    expect(first?.prompt).toEqual([{ type: "text", text: "Continue please" }]);
-    expect(first?.context).toEqual([expect.stringContaining(history)]);
-    expect(second?.prompt).toEqual([{ type: "text", text: "And then?" }]);
-    expect(second?.context).toEqual([]);
-  },
-);
+    expect(first?.prompt, kind).toEqual([{ type: "text", text: "Continue please" }]);
+    expect(first?.context, kind).toEqual([expect.stringContaining(history)]);
+    expect(second?.prompt, kind).toEqual([{ type: "text", text: "And then?" }]);
+    expect(second?.context, kind).toEqual([]);
+  }
+});

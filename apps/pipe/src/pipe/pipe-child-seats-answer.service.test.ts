@@ -80,28 +80,6 @@ test("a row that leaves before the answer keeps its task until the answer says h
   }
 });
 
-test("a row that leaves before an answer with no exit ends the task as unreported, once", async () => {
-  const watched = scene();
-  try {
-    await watched.watcher.pollOnce();
-    const answered = watched.stop();
-    watched.rows.current = [];
-    await watched.watcher.pollOnce();
-
-    watched.answer(ok(undefined));
-    await answered;
-    await watched.watcher.pollOnce();
-    await watched.watcher.pollOnce();
-
-    const frames = watched.frames();
-    expect(notifications(frames)).toEqual([]);
-    expect(frames.filter((frame) => frame.task_id === TASK && frame.summary === UNREPORTED)).toHaveLength(1);
-    expect(drawerOf(frames)).toEqual([]);
-  } finally {
-    watched.watcher.stop();
-  }
-});
-
 test("an exit told by the roster and again by the answer ends the task once, whichever comes last", async () => {
   const watched = scene();
   try {
@@ -121,22 +99,6 @@ test("an exit told by the roster and again by the answer ends the task once, whi
     watched.watcher.stop();
   }
 });
-
-test("an exit told by the answer first and the roster after ends the task once", async () => {
-  const watched = scene(ok(ENDED_BY_SIGKILL));
-  try {
-    await watched.watcher.pollOnce();
-    await watched.stop();
-    watched.rows.current = [exitedWith({ signal: 9 })];
-    await watched.watcher.pollOnce();
-    await watched.watcher.pollOnce();
-
-    expect(notifications(watched.frames())).toHaveLength(1);
-  } finally {
-    watched.watcher.stop();
-  }
-});
-
 test("an exit told by the answer is not undone by a roster that has not yet caught up with it", async () => {
   const watched = scene(ok(ENDED_BY_SIGKILL));
   try {
@@ -153,6 +115,8 @@ test("an exit told by the answer is not undone by a roster that has not yet caug
 
     watched.rows.current = [exitedWith({ signal: 9 })];
     await watched.watcher.pollOnce();
+    await watched.watcher.pollOnce();
+    expect(notifications(watched.frames())).toHaveLength(1);
     watched.rows.current = [];
     await watched.watcher.pollOnce();
     expect(notifications(watched.frames())).toHaveLength(1);

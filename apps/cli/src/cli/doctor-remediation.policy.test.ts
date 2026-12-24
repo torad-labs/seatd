@@ -13,7 +13,7 @@ const BOOTSTRAP = "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.to
 const START = "start seatd-holder, then seatd-daemon";
 const NEXT = "or run 'seatd doctor' to see what is missing";
 
-test("the hint and doctor give the same holder-first command on each supported platform", () => {
+test("the hint and doctor give the same holder-first command, and the hint names missing Mac agents instead", () => {
   for (const [platform, command] of [
     ["darwin", `${BOOTSTRAP}.seatd-holder.plist && ${BOOTSTRAP}.seatd.plist`],
     ["linux", "systemctl --user enable --now seatd-holder seatd"],
@@ -23,46 +23,35 @@ test("the hint and doctor give the same holder-first command on each supported p
     expect(withRemediation({ ...socket, status: "fail" }, platform).remediation, platform).toContain(command);
     expect(withRemediation({ ...socket, status: "ok" }, platform).remediation, platform).toBeUndefined();
   }
+  // Where nobody looked for the services, Linux still names its units and a Mac names no agent.
+  expect(startDaemonHint("linux")).toBe(startDaemonHint("linux", INSTALLED));
+  expect(startDaemonHint("darwin")).toBe(`${START}, ${NEXT}`);
   expect(startDaemonHint(undefined)).toBe(`${START}, ${NEXT}`);
-});
-
-describe("the next step when no daemon answers", () => {
-  test("on a Mac whose launch agents are not installed says to install them, naming the ones missing", () => {
-    expect(startDaemonHint("darwin", { isHolderInstalled: false, isDaemonInstalled: false })).toBe(
-      "the seatd service is not installed here (missing: seatd-holder, seatd); install it as docs/deployment.md " +
-        "says, holder first; or run 'seatd doctor' to see what is missing",
-    );
-    expect(startDaemonHint("darwin", { isHolderInstalled: true, isDaemonInstalled: false })).toContain(
-      "(missing: seatd);",
-    );
-  });
-
-  test("on a Mac whose agents could not be looked for names no agent", () => {
-    expect(startDaemonHint("darwin")).toBe(
-      "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
-    );
-  });
-
-  test("anywhere else names the order to start them by hand", () => {
-    expect(startDaemonHint(undefined)).toBe(
-      "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
-    );
-  });
+  expect(startDaemonHint("darwin", { isHolderInstalled: false, isDaemonInstalled: false })).toBe(
+    "the seatd service is not installed here (missing: seatd-holder, seatd); install it as docs/deployment.md " +
+      "says, holder first; or run 'seatd doctor' to see what is missing",
+  );
+  expect(startDaemonHint("darwin", { isHolderInstalled: true, isDaemonInstalled: false })).toContain(
+    "(missing: seatd);",
+  );
 });
 
 const socketFailed = { name: "socket", status: "fail", detail: "no socket" } as const;
 const holderFailed = { name: "holder", status: "fail", detail: "no holder" } as const;
 const holderWarned = { name: "holder", status: "warn", detail: "no holder" } as const;
 const neither = { isHolderInstalled: false, isDaemonInstalled: false };
-const both = { isHolderInstalled: true, isDaemonInstalled: true };
 
 describe("a start command is named only for a service that is installed", () => {
-  test("on a Mac with neither launch agent, says the service is not installed and names no plist", () => {
-    for (const check of [socketFailed, holderFailed]) {
-      const { remediation } = withRemediation(check, "darwin", { installed: neither });
-
-      expect(remediation).not.toContain("launchctl");
-      expect(remediation).not.toContain(".plist");
+  test("a missing service gets installation instructions, never a command to start that service", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      for (const check of [socketFailed, holderFailed]) {
+        const { remediation } = withRemediation(check, platform, { installed: neither });
+        const label = `${platform} ${check.name}`;
+        expect(remediation, label).toContain("not installed here");
+        expect(remediation, label).not.toContain("launchctl");
+        expect(remediation, label).not.toContain(".plist");
+        expect(remediation, label).not.toContain("systemctl");
+      }
     }
     expect(withRemediation(socketFailed, "darwin", { installed: neither }).remediation).toBe(
       "the seatd service is not installed here (missing: seatd-holder, seatd); install it as docs/deployment.md " +
@@ -74,48 +63,34 @@ describe("a start command is named only for a service that is installed", () => 
     );
   });
 
-  test("on Linux with neither unit, says the same and names no systemctl command", () => {
-    for (const check of [socketFailed, holderFailed]) {
-      const { remediation } = withRemediation(check, "linux", { installed: neither });
-
-      expect(remediation).toContain("not installed here");
-      expect(remediation).not.toContain("systemctl");
-    }
-  });
-
   test("with both installed, or when doctor could not tell, the start commands are as they were", () => {
     for (const platform of ["darwin", "linux"] as const) {
       for (const check of [socketFailed, holderFailed, holderWarned]) {
+        const label = `${platform} ${check.name} ${check.status}`;
         const unknown = withRemediation(check, platform).remediation;
-
-        expect(withRemediation(check, platform, { installed: both }).remediation).toBe(unknown);
-        expect(unknown).not.toContain("not installed");
+        expect(withRemediation(check, platform, { installed: INSTALLED }).remediation, label).toBe(unknown);
+        expect(unknown, label).not.toContain("not installed");
       }
     }
   });
 });
 
-describe("the holder's step", () => {
-  test("a daemon answering with no holder's agent says to start the holder, and that its service is not installed", () => {
-    const daemonOnly = { isHolderInstalled: false, isDaemonInstalled: true };
-    const { remediation } = withRemediation(holderWarned, "darwin", { installed: daemonOnly });
+test("the holder's step uses its own installation status even when the daemon's is different", () => {
+  const daemonOnly = { isHolderInstalled: false, isDaemonInstalled: true };
+  const warning = withRemediation(holderWarned, "darwin", { installed: daemonOnly });
 
-    expect(remediation).toBe(
-      "without its holder the daemon stops within 10 s unless it runs with SEATD_TERMINAL_HOLDER=off; start it so " +
-        "seats survive a daemon restart; its service is not installed here: install it as docs/deployment.md " +
-        "says, or run seatd-holder",
-    );
-  });
+  expect(warning.remediation).toBe(
+    "without its holder the daemon stops within 10 s unless it runs with SEATD_TERMINAL_HOLDER=off; start it so " +
+      "seats survive a daemon restart; its service is not installed here: install it as docs/deployment.md " +
+      "says, or run seatd-holder",
+  );
+  const holderOnly = { isHolderInstalled: true, isDaemonInstalled: false };
+  for (const platform of ["darwin", "linux"] as const) {
+    const { remediation } = withRemediation(holderFailed, platform, { installed: holderOnly });
 
-  test("the holder's step looks only at the holder's service: with it installed, it still starts the holder", () => {
-    const holderOnly = { isHolderInstalled: true, isDaemonInstalled: false };
-    for (const platform of ["darwin", "linux"] as const) {
-      const { remediation } = withRemediation(holderFailed, platform, { installed: holderOnly });
-
-      expect(remediation).toBe(withRemediation(holderFailed, platform).remediation);
-      expect(remediation).toStartWith("start the terminal holder before the daemon: ");
-    }
-  });
+    expect(remediation).toBe(withRemediation(holderFailed, platform).remediation);
+    expect(remediation).toStartWith("start the terminal holder before the daemon: ");
+  }
 });
 
 describe("a hello from a daemon that is not seatd", () => {

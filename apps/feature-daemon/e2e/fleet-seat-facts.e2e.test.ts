@@ -39,7 +39,7 @@ async function snapshotIdOf(daemon: BootedDaemon, seat: string): Promise<JsonVal
   return rowsOf((await call(daemon, { action: "snapshot" })).seats).find((row) => row.seat === seat)?.id;
 }
 
-test("a spawned seat is announced live once, under the episode the snapshot reads it by", async () => {
+test("fleet watches announce a single live event and then killing under the same snapshot episode", async () => {
   const daemon = await cleanups.startDaemon();
   const before = cursorOf(await call(daemon, { action: "snapshot" }));
   unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
@@ -48,16 +48,11 @@ test("a spawned seat is announced live once, under the episode the snapshot read
   const changes = await call(daemon, { action: "watch", after: before, timeoutMs: 0 });
   const live = rowsOf(changes.events).filter((event) => event.kind === "live");
   expect(live.map((event) => event.id)).toEqual([id]);
-});
 
-test("a killed seat is announced stopping and gone under the same episode it went live under", async () => {
-  const daemon = await cleanups.startDaemon();
-  unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
-  const id = await snapshotIdOf(daemon, SEAT);
-  const before = cursorOf(await call(daemon, { action: "snapshot" }));
+  const after = cursorOf(changes);
   unwrap(await daemon.host.kill(SEAT));
-  const changes = await call(daemon, { action: "watch", after: before, timeoutMs: 0 });
-  const events = rowsOf(changes.events);
+  const stopped = await call(daemon, { action: "watch", after, timeoutMs: 0 });
+  const events = rowsOf(stopped.events);
   expect(events.map((event) => event.id)).toEqual(events.map(() => id));
   expect(events.map((event) => event.kind)).toContain("killing");
   expect(events.filter((event) => event.kind === "live")).toEqual([]);

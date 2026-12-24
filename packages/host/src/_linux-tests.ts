@@ -14,7 +14,6 @@ export const describe: Registrars["describe"] = onLinux.describe;
 export const test: Registrars["test"] = onLinux.test;
 export const beforeAll: Registrars["beforeAll"] = onLinux.beforeAll;
 export const afterAll: Registrars["afterAll"] = onLinux.afterAll;
-export const beforeEach: Registrars["beforeEach"] = onLinux.beforeEach;
 export const afterEach: Registrars["afterEach"] = onLinux.afterEach;
 // What a test file takes from bun:test beside them, so one import gives it all it declares and checks with.
 export const expect: typeof bunExpect = bunExpect;

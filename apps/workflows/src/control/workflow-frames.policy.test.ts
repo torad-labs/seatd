@@ -25,13 +25,13 @@ function received(wire: Uint8Array, reader = new MessageReader(MAX_REQUEST_BYTES
   return undefined;
 }
 
-test.each([10, MAX_FRAME_BYTES, MAX_PLAN_BYTES])(
-  "a message of %i characters arrives as it was sent",
-  (length) => {
-    const message = { action: "run", plan: "é".repeat(length / 2) };
-    expect(received(messageFrames(message))).toEqual({ message, isLast: true });
-  },
-);
+test("a UTF-8 plan spanning any number of frames is delivered whole, only on the last frame", () => {
+  const shortBytes = 10;
+  for (const bytes of [shortBytes, MAX_FRAME_BYTES, MAX_PLAN_BYTES]) {
+    const message = { action: "run", plan: "é".repeat(bytes / 2) };
+    expect(received(messageFrames(message)), String(bytes)).toEqual({ message, isLast: true });
+  }
+});
 
 test("a sender cannot make the coordinator hold more than a request may be", () => {
   const wire = messageFrames({ plan: "x".repeat(MAX_REQUEST_BYTES) });

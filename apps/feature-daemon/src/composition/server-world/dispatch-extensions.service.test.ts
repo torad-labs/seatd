@@ -8,7 +8,7 @@ import type { LabelMap } from "#kernel/label-map.ts";
 import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { type DispatchOutcome, precheckVerb } from "#server/dispatch.service.ts";
+import { precheckVerb } from "#server/dispatch.service.ts";
 import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
 import {
   asBuilder,
@@ -17,7 +17,6 @@ import {
   type Harness,
   harness,
   host,
-  isJsonObject,
   refusalOf,
   replyOf,
 } from "./_dispatch-world.ts";
@@ -117,30 +116,35 @@ function shadowExtension(effects: string[]): VerbExtension {
 
 const ARGUMENT_VARIANTS: readonly (JsonObject | undefined)[] = [{ text: "x" }, {}, undefined];
 
-describe("an extension's verbs that are not served or are shadowed", () => {
-  test("a verb no running extension serves is BACKEND_DENIED as unregistered, as the connection's pre-check says", async () => {
-    const world = harness();
-    expect(refusalOf(await world.run("note", { text: "hi" }))).toEqual({
-      code: "BACKEND_DENIED",
-      reason: "note is not a registered verb",
-    });
-    expect(
-      precheckVerb({ features: world.features.ports, principal: host, verb: "note", args: { text: "hi" } }),
-    ).toEqual({ code: "BACKEND_DENIED", reason: "note is not a registered verb" });
-  });
-
-  test("an extension cannot answer a core verb: whoami still runs the core's", async () => {
-    const effects: string[] = [];
-    const world = harness({ extensions: [() => shadowExtension(effects)] });
-    expect(replyOf(await world.run("whoami", undefined))).toEqual({ seat: "host" });
-    expect(replyOf(await world.run("whoami", { kind: true }))).toEqual({ seat: "host", kind: "host" });
-    expect(effects).toEqual([]);
-  });
+test("only registered extension verbs can run, and core verbs retain precedence", async () => {
+  const effects: string[] = [];
+  const world = harness({ extensions: [() => shadowExtension(effects)] });
+  const missing: WireFailure = { code: "BACKEND_DENIED", reason: "note is not a registered verb" };
+  const args = { text: "hi" };
+  expect(refusalOf(await world.run("note", args))).toEqual(missing);
+  expect(precheckVerb({ features: world.features.ports, principal: host, verb: "note", args })).toEqual(
+    missing,
+  );
+  expect(replyOf(await world.run("whoami", undefined))).toEqual({ seat: "host" });
+  expect(replyOf(await world.run("whoami", { kind: true }))).toEqual({ seat: "host", kind: "host" });
+  expect(effects).toEqual([]);
 });
 
 describe("an extension's verbs that run", () => {
-  test("a call that passes every check runs once and answers the extension's reply", async () => {
+  test("a refusal without effects leaves the extension available for subsequent valid calls", async () => {
     const { world, effects } = probed();
+    const malformed: WireFailure = { code: "MALFORMED", reason: "probe requires a text string" };
+    expect(refusalOf(await world.as(asBuilder).run("note", { text: 7 }))).toEqual(malformed);
+    expect(refusalOf(await world.run("audit", undefined))).toEqual(malformed);
+    expect(
+      precheckVerb({ features: world.features.ports, principal: host, verb: "audit", args: {} }),
+    ).toEqual(malformed);
+    expect(effects).toEqual([]);
+    expect(refusalOf(await world.run("note", { text: "refuse" }))).toEqual({
+      code: "BACKEND_DENIED",
+      reason: "the probe refused",
+    });
+    expect(effects).toEqual([]);
     expect(replyOf(await world.as(asBuilder).run("note", { text: "hi" }))).toEqual({
       noted: "hi",
       by: "seat",
@@ -163,7 +167,7 @@ describe("an extension's verbs that run", () => {
 });
 
 describe("who may call an extension's verbs", () => {
-  test("an attach principal is PRINCIPAL_DENIED whatever the verb and its arguments, and nothing runs", async () => {
+  test("attach is denied before parsing, but a seat can target itself or another seat", async () => {
     const { world, effects } = probed();
     const attempts = await Promise.all(
       ARGUMENT_VARIANTS.map(async (args) => ({
@@ -175,21 +179,19 @@ describe("who may call an extension's verbs", () => {
     );
     for (const attempt of attempts) {
       expect(refusalOf(attempt.audit).code).toBe("PRINCIPAL_DENIED");
-      expect(refusalOf(attempt.own).code).toBe("PRINCIPAL_DENIED");
       expect(refusalOf(attempt.note).code).toBe("PRINCIPAL_DENIED");
+      expect(refusalOf(attempt.own).code).toBe("PRINCIPAL_DENIED");
       expect(attempt.precheck?.code).toBe("PRINCIPAL_DENIED");
     }
     expect(effects).toEqual([]);
-  });
-
-  test("a seat may call a verb open to everyone, on another seat as on its own", async () => {
-    const { world, effects } = probed();
-    expect(replyOf(await world.as(asBuilder).run("own", { seat: "reviewer-b", text: "theirs" })).noted).toBe(
-      "theirs",
-    );
-    expect(replyOf(await world.as(asBuilder).run("own", { seat: "builder-a", text: "mine" })).noted).toBe(
-      "mine",
-    );
+    for (const [seat, text] of [
+      ["reviewer-b", "theirs"],
+      ["builder-a", "mine"],
+    ] as const) {
+      const args = { seat, text };
+      expect(refusalOf(await world.as(attached).run("own", args)).code, seat).toBe("PRINCIPAL_DENIED");
+      expect(replyOf(await world.as(asBuilder).run("own", args)), seat).toEqual({ noted: text, by: "seat" });
+    }
     expect(replyOf(await world.as(asBuilder).run("audit", { text: "all" })).noted).toBe("all");
     // A seat is refused nothing, so a call with bad arguments hears their shape, as the host does.
     expect(refusalOf(await world.as(asBuilder).run("own", { seat: "reviewer-b" })).code).toBe("MALFORMED");
@@ -198,24 +200,6 @@ describe("who may call an extension's verbs", () => {
 });
 
 describe("what stops an extension's verb before it runs", () => {
-  test("preserves parser and execution refusals as distinct errors with no effects", async () => {
-    const { world, effects } = probed();
-    const malformed: WireFailure = { code: "MALFORMED", reason: "probe requires a text string" };
-    expect(refusalOf(await world.as(asBuilder).run("note", { text: 7 }))).toEqual(malformed);
-    expect(refusalOf(await world.run("audit", undefined))).toEqual(malformed);
-    expect(
-      precheckVerb({ features: world.features.ports, principal: host, verb: "audit", args: {} }),
-    ).toEqual(malformed);
-    expect(effects).toEqual([]);
-
-    // A well-formed request can still be refused by the extension itself.
-    expect(refusalOf(await world.run("note", { text: "refuse" }))).toEqual({
-      code: "BACKEND_DENIED",
-      reason: "the probe refused",
-    });
-    expect(effects).toEqual([]);
-  });
-
   test("while quiesced, or once verbs are refused, an extension verb is BACKEND_DENIED and nothing runs", async () => {
     const { world, effects } = probed();
     await world.features.runDaemon(createDaemonServerMemory());
@@ -232,17 +216,6 @@ describe("what stops an extension's verb before it runs", () => {
     await refused.world.dispatcher.inFlightSettled();
   });
 });
-
-function spawnedResultOf(outcome: DispatchOutcome): JsonObject {
-  if (outcome.kind !== "reply") {
-    throw new Error(`expected a spawn, got ${outcome.kind}`);
-  }
-  const { result } = outcome;
-  if (!isJsonObject(result)) {
-    throw new Error("expected an object result");
-  }
-  return result;
-}
 
 /** What an episode extension answers for a labeled episode, and nothing for an unlabeled one. */
 function labeledEpisodeFields(
@@ -265,16 +238,17 @@ function fieldsWorld(): Harness {
 }
 
 describe("an extension's fields on a spawn's reply", () => {
-  test("a labeled spawn's reply appends the fields after episode, and a field never replaces a core key", async () => {
+  test("a labeled spawn's reply appends the fields after token, and a field never replaces a core key", async () => {
     const world = fieldsWorld();
-    const plain = spawnedResultOf(await world.run("spawn", { seat: "plain", provider: "claude" }));
-    expect(Object.keys(plain)).toEqual(["seat", "pid", "token", "episode"]);
-    const reply = spawnedResultOf(
+    const reply = replyOf(
       await world.run("spawn", { seat: "builder-a", provider: "claude", episodeLabel: "ep-1" }),
     );
     expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "episode", "probeId", "__proto__"]);
     expect(reply.seat).toBe("builder-a");
     expect(reply.probeId).toBe("p-1");
     expect(Object.getPrototypeOf(reply)).toBe(Object.prototype);
+
+    const plain = replyOf(await world.run("spawn", { seat: "reviewer-b", provider: "claude" }));
+    expect(Object.keys(plain)).toEqual(["seat", "pid", "token", "episode"]);
   });
 });

@@ -4,12 +4,12 @@ import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { SeatRecord, SeatState } from "./seat.types.ts";
-import { createSeatFactOutbox, recordFactOf } from "./seat-fact-outbox.service.ts";
+import { createSeatFactOutbox } from "./seat-fact-outbox.service.ts";
 import type { SeatFact } from "./seat-facts.port.ts";
 
 /*
  * The outbox holds what a seat operation commits until the outermost operation returns, then hands each fact on once,
- * in commit order. The record table says which committed changes are facts at all.
+ * in commit order. Only record changes that publish a fact take a revision.
  */
 
 function seatOf(raw: string): SeatName {
@@ -89,7 +89,7 @@ function recording(): {
 }
 
 describe("the outbox's timing", () => {
-  test("holds an operation's facts until the outermost operation returns, then hands them on in commit order", () => {
+  test("defers nested operations' facts until the outermost returns, then resumes immediate delivery", () => {
     const { heard, outbox } = recording();
     let heardInside = 0;
     outbox.within(() => {
@@ -104,6 +104,11 @@ describe("the outbox's timing", () => {
       { kind: "screen", revision: FIRST, seat: SEAT, change: "opened" },
       { kind: "removed", revision: SECOND, seat: OTHER, episode: undefined },
     ]);
+
+    outbox.committed(undefined);
+    outbox.committed({ kind: "screen", seat: SEAT, change: "reset" });
+    expect(heard).toHaveLength(THIRD);
+    expect(heard.at(-1)).toEqual({ kind: "screen", revision: THIRD, seat: SEAT, change: "reset" });
   });
 
   test("hands on what an operation committed before it threw", () => {
@@ -115,13 +120,6 @@ describe("the outbox's timing", () => {
       }),
     ).toThrow("an effect failed");
     expect(heard.map((fact) => fact.kind)).toEqual(["screen"]);
-  });
-
-  test("hands a fact committed outside any operation on at once, and no fact for a change that names none", () => {
-    const { heard, outbox } = recording();
-    outbox.committed(undefined);
-    outbox.committed({ kind: "screen", seat: SEAT, change: "reset" });
-    expect(heard).toEqual([{ kind: "screen", revision: FIRST, seat: SEAT, change: "reset" }]);
   });
 });
 
@@ -240,43 +238,57 @@ describe("the outbox's readers", () => {
   });
 });
 
-type Row = readonly [string, SeatRecord, SeatRecord, ReturnType<typeof recordFactOf>];
-
-const ROWS: readonly Row[] = [
-  [
-    "a spawn that went live",
-    recordOf(SPAWNING, undefined),
-    recordOf(LIVE, LEADER),
-    { kind: "entered", seat: SEAT, episode: EPISODE, pid: LEADER, from: "spawning", phase: "live" },
-  ],
-  [
-    "a kill",
-    recordOf(LIVE, LEADER),
-    recordOf(KILLING, LEADER),
-    { kind: "entered", seat: SEAT, episode: EPISODE, pid: LEADER, from: "live", phase: "killing" },
-  ],
-  [
-    "a live program replaced under its episode",
-    recordOf(LIVE, LEADER),
-    recordOf({ ...LIVE, pid: SUCCESSOR }, SUCCESSOR),
-    { kind: "leaderReplaced", seat: SEAT, episode: EPISODE, pid: SUCCESSOR, previousPid: LEADER },
-  ],
-  [
-    "a stop retried in the same phase",
-    recordOf(KILLING, LEADER),
-    recordOf({ ...KILLING, scopeStopAttempts: 1 }, LEADER),
-    undefined,
-  ],
-  [
-    "a removal, which is its own fact",
-    recordOf(LIVE, LEADER),
-    recordOf({ kind: "removed", seat: SEAT }, LEADER),
-    undefined,
-  ],
-];
-
 describe("which committed record changes are facts", () => {
-  test.each(ROWS)("%s", (_name: string, before: SeatRecord, after: SeatRecord, fact: Row[3]) => {
-    expect(recordFactOf(before, after)).toEqual(fact);
+  test("entering live and killing each publish once; retrying the same stop does not re-enter killing", () => {
+    const { heard, outbox } = recording();
+    const live = recordOf(LIVE, LEADER);
+    const killing = recordOf(KILLING, LEADER);
+    outbox.changed(recordOf(SPAWNING, undefined), live);
+    expect(heard).toEqual([
+      {
+        kind: "entered",
+        revision: FIRST,
+        seat: SEAT,
+        episode: EPISODE,
+        pid: LEADER,
+        from: "spawning",
+        phase: "live",
+      },
+    ]);
+    outbox.changed(live, killing);
+    expect(heard.at(-1)).toEqual({
+      kind: "entered",
+      revision: SECOND,
+      seat: SEAT,
+      episode: EPISODE,
+      pid: LEADER,
+      from: "live",
+      phase: "killing",
+    });
+    outbox.changed(killing, recordOf({ ...KILLING, scopeStopAttempts: 1 }, LEADER));
+    expect(heard).toHaveLength(SECOND);
+  });
+
+  test("replacing a live program names both leaders under the same episode", () => {
+    const { heard, outbox } = recording();
+    outbox.changed(recordOf(LIVE, LEADER), recordOf({ ...LIVE, pid: SUCCESSOR }, SUCCESSOR));
+    expect(heard).toEqual([
+      {
+        kind: "leaderReplaced",
+        revision: FIRST,
+        seat: SEAT,
+        episode: EPISODE,
+        pid: SUCCESSOR,
+        previousPid: LEADER,
+      },
+    ]);
+  });
+
+  test("a removal is its own fact, not an entered phase or a gap in revisions", () => {
+    const { heard, outbox } = recording();
+    outbox.changed(recordOf(LIVE, LEADER), recordOf({ kind: "removed", seat: SEAT }, LEADER));
+    expect(heard).toEqual([]);
+    outbox.committed({ kind: "removed", seat: SEAT, episode: EPISODE });
+    expect(heard).toEqual([{ kind: "removed", revision: FIRST, seat: SEAT, episode: EPISODE }]);
   });
 });

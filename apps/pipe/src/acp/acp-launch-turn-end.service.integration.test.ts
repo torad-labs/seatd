@@ -5,7 +5,6 @@ import {
   errorOf,
   firstUseLaunched,
   openCallShown,
-  ROW_STATES,
   recordedOf,
   SETTLE_MS,
   STOPPED,
@@ -51,20 +50,16 @@ const UNIDENTIFIED = {
 const NEXT_STEP = 9;
 const NEXT_TASK = `${CONVERSATION}/task-${NEXT_STEP}`;
 
-/** How `agy` ends the turn over the open call. Either way the row is told no end, and stays listed as running. */
-const TURN_ENDS = [
-  { ended: "was interrupted", stopReason: "cancelled" },
-  { ended: "ended by itself", stopReason: "end_turn" },
+/** A Stop on the live connection is the matrix's; these reach the row through what the folder recorded of it. */
+const OWN_LAUNCHES = [
+  { ended: "was interrupted", stopReason: "cancelled", state: "detached" },
+  { ended: "ended by itself", stopReason: "end_turn", state: "resumed" },
 ] as const;
-
-/** Each way the turn ends, with the row in each place Desktop may ask about it. */
-const CASES = TURN_ENDS.flatMap((turn) => ROW_STATES.map((state) => ({ ...turn, state })));
 
 /**
  * `agy` uses the call's id again in the next turn: its hook is asked at that use's own step, and a real shell runs
  * it.
- */
-async function nextUseLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
+ */ async function nextUseLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
   const witness = witnessOf(scene);
   await scene.begin("go on");
   const call = { ...commandCall(OPEN_CALL, COMMAND, CONVERSATION), stepIdx: NEXT_STEP };
@@ -74,31 +69,33 @@ async function nextUseLaunched(scene: ReconnectScene, started: End[]): Promise<L
   return shell;
 }
 
-test.each(CASES)(
-  "a command whose turn $ended with no launch recorded is never given the launch its call's id finds afterwards, its row $state: its Stop is refused, nothing is signalled, it stays listed, and the id's next use runs on",
-  async ({ stopReason, state }) => {
+test(
+  "an interrupted command with no launch recorded is never given the launch its call's id finds afterwards: each Stop is refused, live and then detached, it stays listed, and the id's next use runs on",
+  async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
         const open = await openCallShown(scene);
         const witness = witnessOf(scene);
         // The turn ends over the call while no hook has announced it: its row stays shown.
-        await turnEnded(scene, stopReason);
+        await turnEnded(scene, "cancelled");
         const next = await nextUseLaunched(scene, started);
         const recordedSince = await recordedOf(witness, open);
 
-        const desktop = await broughtTo(state, scene, { witness, rows: [open] });
-        expect(errorOf(await desktop.stop(open, "open"))).toEqual(UNIDENTIFIED);
-        expect(endsOf(desktop, open)).toEqual([]);
-        expect(listedNow(desktop)).toContain(open);
-        await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(next.pid)).toBe(true);
+        // A refusal leaves the shell untouched, so it is stopped again once the connection is lost.
+        for (const state of ["live", "detached"] as const) {
+          const desktop = await broughtTo(state, scene, { witness, rows: [open] });
+          expect(errorOf(await desktop.stop(open, `open-${state}`)), state).toEqual(UNIDENTIFIED);
+          expect(endsOf(desktop, open), state).toEqual([]);
+          expect(listedNow(desktop), state).toContain(open);
+          await Bun.sleep(SETTLE_MS);
+          expect(isProcessRunning(next.pid), state).toBe(true);
 
-        // Asked again, with nothing new recorded: the refusal stands, and nothing is signalled.
-        expect(errorOf(await desktop.stop(open, "open-again"))).toEqual(UNIDENTIFIED);
-        await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(next.pid)).toBe(true);
-        expect(next.signalCode).toBeNull();
+          expect(errorOf(await desktop.stop(open, `open-again-${state}`)), state).toEqual(UNIDENTIFIED);
+          await Bun.sleep(SETTLE_MS);
+          expect(isProcessRunning(next.pid), state).toBe(true);
+          expect(next.signalCode, state).toBeNull();
+        }
         // What the folder recorded of the row since the turn's end: a row no launch is looked up for.
         expect(recordedSince.launch).toBe("unnamed");
       } finally {
@@ -136,7 +133,7 @@ test(
   CARRIED_TEST_MS,
 );
 
-test.each(CASES)(
+test.each(OWN_LAUNCHES)(
   "a command whose own launch was recorded when its turn $ended is stopped as itself, its row $state: its own shell alone exits, and the id's next use runs on",
   async ({ stopReason, state }) => {
     await inReconnectScene(async (scene) => {

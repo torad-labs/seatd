@@ -178,10 +178,7 @@ test("Send now during agy's own turn, then a Stop: Send now on the message behin
 async function firstAdmittedBeforeMoved(
   movedHookSays: string | undefined,
   goOn: (scene: HooksScene, gates: Gates) => Promise<void>,
-): Promise<{
-  readonly outcome: string | undefined;
-  readonly given: readonly string[];
-}> {
+): Promise<{ readonly outcome: string | undefined; readonly given: readonly string[] }> {
   const gates: Gates = {
     ownTurn: Promise.withResolvers<AgentAnswer>(),
     taken: Promise.withResolvers<void>(),
@@ -212,40 +209,34 @@ async function firstAdmittedBeforeMoved(
   return { outcome, given: givenOf(scene) };
 }
 
-test("a message whose hooks admit it first does not go ahead of the one Send now moved while that one's hooks decide", async () => {
-  const { outcome, given } = await firstAdmittedBeforeMoved(undefined, async (scene, gates) => {
+test("a message its hooks admit first waits for the one Send now moved, until that one's hooks decide or it is withdrawn", async () => {
+  const refusal = JSON.stringify({ decision: "block", reason: "Refused by the hook." });
+  const admitted = await firstAdmittedBeforeMoved(undefined, async (scene, gates) => {
     gates.moved.resolve();
     await waitUntil(() => scene.agy.calls.some((call) => call.method === "stop"), "agy's own turn stopped");
     gates.ownTurn.resolve(CANCELLED);
     await waitUntil(() => givenOf(scene).length === ALL_GIVEN, "both messages given");
   });
-  expect(outcome).toBe("applied");
-  expect(given).toEqual([
-    expect.stringContaining(OWN),
-    expect.stringContaining(MOVED),
-    expect.stringContaining(TAKEN),
-  ]);
-});
-
-test("a message waiting behind the one Send now moved runs during agy's own turn once that one's hooks refuse it", async () => {
-  const refusal = JSON.stringify({ decision: "block", reason: "Refused by the hook." });
-  const { given } = await firstAdmittedBeforeMoved(refusal, async (scene, gates) => {
+  const refused = await firstAdmittedBeforeMoved(refusal, async (scene, gates) => {
     gates.moved.resolve();
-    await waitUntil(() => isGiven(scene, TAKEN), "the first message given");
+    await waitUntil(() => isGiven(scene, TAKEN), "the first message given after the refusal");
   });
-  expect(given).toEqual([expect.stringContaining(OWN), expect.stringContaining(TAKEN)]);
-});
-
-test("a message waiting behind the one Send now moved runs once that one is withdrawn, its hooks still deciding", async () => {
-  const { given } = await firstAdmittedBeforeMoved(undefined, async (scene) => {
+  const withdrawn = await firstAdmittedBeforeMoved(undefined, async (scene) => {
     const withdrawal = wireObject([
       ["subtype", "cancel_async_message"],
       ["message_uuid", "u-moved"],
     ]);
     scene.stdin.push(controlLine("withdraw-1", withdrawal));
-    await waitUntil(() => isGiven(scene, TAKEN), "the first message given");
+    await waitUntil(() => isGiven(scene, TAKEN), "the first message given after the withdrawal");
     const answered = recordField(findControlReply(scene.harness.emitted, "withdraw-1"), "response");
     expect(recordField(answered, "response")?.cancelled).toBe(true);
   });
-  expect(given).toEqual([expect.stringContaining(OWN), expect.stringContaining(TAKEN)]);
+  for (const [name, { outcome, given }, order] of [
+    ["admitted", admitted, [OWN, MOVED, TAKEN]],
+    ["refused", refused, [OWN, TAKEN]],
+    ["withdrawn", withdrawn, [OWN, TAKEN]],
+  ] as const) {
+    expect(outcome, name).toBe("applied");
+    expect(given, name).toEqual(order.map((text) => expect.stringContaining(text)));
+  }
 });

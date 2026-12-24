@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { realPathOf } from "#adapters/host-files/_real-path.ts";
 import { EXIT_FAILED, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
-import { cleaned, cli, dispose, fixture, resource } from "./_isolation.ts";
+import { acceptedGuest, cleaned, cli, dispose, fixture, resource } from "./_isolation.ts";
 import { waitUntil } from "./_real-holder.ts";
 
 setDefaultTimeout(LONG_TEST_TIMEOUT_MS);
@@ -21,10 +21,7 @@ const launch: readonly string[] = [
   "--",
 ];
 const guest = ["guest-only", "-n", "x y", "雪", "'\n;$HOME"];
-const sandbox: readonly string[] = [
-  "isolate",
-  "launch",
-  seat,
+const lockedProfile: readonly string[] = [
   "--mode",
   "openshell",
   "--profile",
@@ -33,6 +30,7 @@ const sandbox: readonly string[] = [
   "--",
   ...guest,
 ];
+const sandbox: readonly string[] = ["isolate", "launch", seat, ...lockedProfile];
 
 test("real PTYs have distinct empty workspaces, a clean environment and generation-scoped cleanup", async () => {
   const daemon = await fixture();
@@ -94,10 +92,7 @@ test("OpenShell runs only supervised create, answers with guest metadata and ver
   try {
     const result = await cli(daemon, sandbox);
     const { dir } = daemon.place;
-    await waitUntil(
-      async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness,
-      "accepted guest",
-    );
+    await acceptedGuest(daemon, seat, "accepted guest");
     const { resourceId } = await resource(daemon, seat);
     const name = `seatd-${resourceId.slice("res_".length)}`;
     const base = ["--gateway", "test", "--workspace", "private", "sandbox"];
@@ -136,94 +131,110 @@ test("OpenShell runs only supervised create, answers with guest metadata and ver
   }
 });
 
-for (const mode of ["unauthorized", "http", "offline", "degraded", "denied", "lint", "collision"]) {
-  test(`preflight refuses ${mode} without create or cleanup`, async () => {
-    const daemon = await fixture();
-    try {
-      const { dir, root } = daemon.place;
-      await Bun.write(`${dir}/mode`, mode);
-      expect((await seatdAt(root, sandbox)).exitCode).toBe(EXIT_FAILED);
-      expect((await resource(daemon, seat)).cleanupStatus).toBe("failed");
-      await cli(daemon, ["isolate", "reconcile"]);
-      expect((await resource(daemon, seat)).cleanupStatus).toBe("failed");
-      expect(await Bun.file(`${dir}/create.json`).exists()).toBe(false);
-      expect(await Bun.file(`${dir}/deleted`).exists()).toBe(false);
-    } finally {
-      await dispose(daemon);
-    }
-  });
-}
-for (const mode of [
-  "foreign",
-  "changed",
-  "wrongWorkspace",
-  "unknown",
-  "pending",
-  "error",
-  "failedDelete",
-  "remains",
-  "lost",
-]) {
-  test(`unverified teardown quarantines ${mode}`, async () => {
-    const daemon = await fixture();
-    try {
-      const { dir } = daemon.place;
-      await cli(daemon, sandbox);
-      await waitUntil(async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness, "ready");
-      await Bun.write(`${dir}/mode`, mode);
-      expect((await resource(daemon, seat)).hasConfirmedProviderReadiness).toBe(
-        ["failedDelete", "remains", "lost"].includes(mode),
-      );
-      unwrap(await daemon.host.write({ seat, bytes: "done\r" }));
-      await cleaned(daemon, seat, "quarantined");
-      expect(await Bun.file(`${dir}/deleted`).exists()).toBe(["remains", "lost"].includes(mode));
-      await Bun.write(`${dir}/mode`, "normal");
-      await cli(daemon, ["isolate", "reconcile"]);
-      await cleaned(daemon, seat, "reclaimed");
-    } finally {
-      await dispose(daemon);
-    }
-  });
-}
-test("malformed JSON diagnostics do not establish provider absence", async () => {
+test("failed preflight records each refusal without creating or deleting anything, even on reconciliation", async () => {
   const daemon = await fixture();
   try {
     const { dir, root } = daemon.place;
-    await Bun.write(`${dir}/mode`, "malformed");
-    expect((await seatdAt(root, sandbox)).exitCode).toBe(EXIT_FAILED);
-    expect((await resource(daemon, seat)).reason).toBe("absence_unconfirmed");
-    expect(await Bun.file(`${dir}/create.json`).exists()).toBe(false);
+    for (const [mode, reason] of [
+      ["unauthorized", "gateway_not_authenticated"],
+      ["http", "gateway_not_authenticated"],
+      ["offline", "gateway_not_authenticated"],
+      ["degraded", "gateway_unhealthy"],
+      ["lint", "policy_lint_failed"],
+      ["collision", "name_collision"],
+      ["denied", "absence_unconfirmed"],
+      ["malformed", "absence_unconfirmed"],
+    ] as const) {
+      await Bun.write(`${dir}/mode`, mode);
+      const args = ["isolate", "launch", mode, ...lockedProfile];
+      expect((await seatdAt(root, args)).exitCode, mode).toBe(EXIT_FAILED);
+      expect(await resource(daemon, mode), mode).toMatchObject({ cleanupStatus: "failed", reason });
+      await cli(daemon, ["isolate", "reconcile"]);
+      expect((await resource(daemon, mode)).cleanupStatus, mode).toBe("failed");
+      expect(await Bun.file(`${dir}/create.json`).exists(), mode).toBe(false);
+      expect(await Bun.file(`${dir}/deleted`).exists(), mode).toBe(false);
+    }
   } finally {
     await dispose(daemon);
   }
 });
+
+async function quarantineEvidence(
+  mode: string,
+): Promise<{ isReady: boolean; reason: string | undefined; hasDeleteMarker: boolean }> {
+  const daemon = await fixture();
+  try {
+    const { dir } = daemon.place;
+    await cli(daemon, sandbox);
+    await acceptedGuest(daemon, seat, `${mode}: ready`);
+    await Bun.write(`${dir}/mode`, mode);
+    const isReady = (await resource(daemon, seat)).hasConfirmedProviderReadiness;
+    unwrap(await daemon.host.write({ seat, bytes: "done\r" }));
+    await cleaned(daemon, seat, "quarantined");
+    const { reason } = await resource(daemon, seat);
+    const hasDeleteMarker = await Bun.file(`${dir}/deleted`).exists();
+    await Bun.write(`${dir}/mode`, "normal");
+    await cli(daemon, ["isolate", "reconcile"]);
+    await cleaned(daemon, seat, "reclaimed");
+    return { isReady, reason, hasDeleteMarker };
+  } catch (cause) {
+    throw new Error(`teardown: ${mode}`, { cause });
+  } finally {
+    await dispose(daemon);
+  }
+}
+
+test("unsafe provider observations revoke readiness and quarantine without deletion until reconciliation", async () => {
+  for (const [mode, reason] of [
+    ["foreign", "ownership_mismatch"],
+    ["changed", "ownership_mismatch"],
+    ["wrongWorkspace", "ownership_mismatch"],
+    ["unknown", "unknown_phase"],
+    ["pending", "driver_operation_pending"],
+    ["error", "cleanup_error"],
+  ] as const) {
+    expect(await quarantineEvidence(mode), mode).toEqual({ isReady: false, reason, hasDeleteMarker: false });
+  }
+});
+
+test("a ready guest remains quarantined until deletion succeeds and authenticated absence is confirmed", async () => {
+  for (const [mode, reason, hasDeleteMarker] of [
+    ["failedDelete", "delete_failed", false],
+    ["remains", "sandbox_remains", true],
+    ["lost", "provider_unavailable", true],
+  ] as const) {
+    expect(await quarantineEvidence(mode), mode).toEqual({ isReady: true, reason, hasDeleteMarker });
+  }
+});
+
 const TEARDOWN_SECONDS = 2;
-for (const [mode, status] of [
-  ["deleting", "reclaimed"],
-  ["stalled", "quarantined"],
-] as const) {
-  test(`pending deletion: ${mode} is polled to authenticated absence or timeout`, async () => {
+test("pending deletion is polled until authenticated absence or timeout", async () => {
+  for (const [mode, status] of [
+    ["deleting", "reclaimed"],
+    ["stalled", "quarantined"],
+  ] as const) {
     const daemon = await fixture(TEARDOWN_SECONDS);
     try {
       const { dir } = daemon.place;
       await cli(daemon, sandbox);
-      await waitUntil(async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness, "ready");
+      await acceptedGuest(daemon, seat, `${mode}: ready`);
       await Bun.write(`${dir}/mode`, mode);
       unwrap(await daemon.host.write({ seat, bytes: "done\r" }));
       await cleaned(daemon, seat, status);
-      expect(await Bun.file(`${dir}/polled`).exists()).toBe(true);
-      expect(await Bun.file(`${dir}/object.json`).exists()).toBe(mode === "stalled");
+      expect(await Bun.file(`${dir}/polled`).exists(), mode).toBe(true);
+      expect(await Bun.file(`${dir}/object.json`).exists(), mode).toBe(mode === "stalled");
     } finally {
       await dispose(daemon);
     }
-  });
-}
+  }
+});
+
 test("reconcile confirms deletion between lookups without a second delete", async () => {
   const daemon = await fixture();
   try {
     const { dir } = daemon.place;
     await cli(daemon, sandbox);
-    await waitUntil(async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness, "ready");
+    await acceptedGuest(daemon, seat);
     await Bun.write(`${dir}/mode`, "pending");
     unwrap(await daemon.host.write({ seat, bytes: "done\r" }));
     await cleaned(daemon, seat, "quarantined");
@@ -244,7 +255,7 @@ test("a late provider deletion cannot reach a replacement with the same name", a
   const { dir, root } = daemon.place;
   try {
     await cli(daemon, sandbox);
-    await waitUntil(async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness, "ready");
+    await acceptedGuest(daemon, seat);
     const original = await resource(daemon, seat);
     await Bun.write(`${dir}/mode`, "pauseDelete");
     unwrap(await daemon.host.write({ seat, bytes: "done\r" }));

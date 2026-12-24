@@ -1,14 +1,8 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { createDeliveryRepositorySqlite } from "#adapters/sqlite/delivery.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { createTurnInboxRepositorySqlite } from "#adapters/sqlite/turn-inbox.sqlite.ts";
-import {
-  breakableInbox,
-  message,
-  type QueueWorld,
-  queueWorld,
-} from "#features/messaging/_turn-queue-world.ts";
-import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
+import { breakableInbox, message, queueWorld } from "#features/messaging/_turn-queue-world.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import {
   type DaemonConnection,
@@ -17,7 +11,7 @@ import {
   newSeatdFile,
   openDaemonConnection,
 } from "./_seatd-file.ts";
-import { createMessagingWorld, type MessagingWorld, seatName } from "./server-world/_messaging-world.ts";
+import { createMessagingWorld, seatName } from "./server-world/_messaging-world.ts";
 
 /*
  * Messages over `seatd.db` on disk when the disk refuses the write that keeps them: a full disk (SQLITE_FULL) or
@@ -39,129 +33,68 @@ afterAll(() => {
   cleanup.dispose();
 });
 
-/** The outbox rows for builder-a, as a daemon started over the file next reads them. */
-function outboxAfterRestart(path: string): readonly StoredDelivery[] {
+/** Both delivery routes write to the same file. Reopening it must agree with their receipts. */
+function afterRestart(path: string): { outbox: number; inbox: string | undefined } {
   using next = openSeatdDatabase({ path });
-  return createDeliveryRepositorySqlite({ database: next.database }).listForRecipient(builderA);
+  const inbox = createTurnInboxRepositorySqlite({ database: next.database, logger: createMemoryLogger() });
+  return {
+    outbox: createDeliveryRepositorySqlite({ database: next.database }).listForRecipient(builderA).length,
+    inbox: inbox.find(builderA, "m1")?.id,
+  };
 }
 
-interface Outbox {
-  readonly path: string;
-  readonly seatd: DaemonConnection;
-  readonly world: MessagingWorld;
-}
-
-/** A daemon booted to ready with builder-a spawned, its outbox `seatd.db` on disk. */
-async function outboxOnDisk(): Promise<Outbox> {
-  const path = newSeatdFile(cleanup);
-  const seatd = openDaemonConnection(path, cleanup);
-  const world = await createMessagingWorld(["builder-a"], {
-    openOutbox: () => createDeliveryRepositorySqlite({ database: seatd.database }),
-  });
-  return { path, seatd, world };
-}
-
-describe("sendMessage while the disk refuses the outbox's insert", () => {
-  test("a full disk: no receipt, nothing typed, and nothing a restart finds", async () => {
-    const outbox = await outboxOnDisk();
-
+for (const { fault, request, reason, block } of [
+  {
+    fault: "a full disk",
+    request: { recipient: "builder-a", text: LONG_WORDS },
+    reason: "database or disk is full",
+    block: (seatd: DaemonConnection): Disposable => fillDisk(seatd),
+  },
+  {
+    fault: "a held write lock",
+    request: { recipient: "builder-a", text: SHORT_WORDS, idempotencyKey: "retry-me" },
+    reason: "database is locked",
+    block: (_seatd: DaemonConnection, path: string): Disposable => holdWriteLock(path),
+  },
+]) {
+  test(`${fault} leaves neither route a phantom delivery; both accept the same request once freed`, async () => {
+    const path = newSeatdFile(cleanup);
+    const seatd = openDaemonConnection(path, cleanup);
+    const { database } = seatd;
+    const outbox = await createMessagingWorld(["builder-a"], {
+      openOutbox: () => createDeliveryRepositorySqlite({ database }),
+    });
+    const inner = createTurnInboxRepositorySqlite({ database, logger: createMemoryLogger() });
+    const inbox = queueWorld({ inbox: breakableInbox(inner) });
+    const caller = inbox.listener();
+    const turn = message("m1", request.text);
     {
-      using _full = fillDisk(outbox.seatd);
-      expect(() => outbox.world.messaging.sendMessage({ recipient: "builder-a", text: LONG_WORDS })).toThrow(
-        "database or disk is full",
-      );
+      using _blocked = block(seatd, path);
+      expect(() => outbox.messaging.sendMessage(request)).toThrow(reason);
+      expect(database.inTransaction).toBe(false);
+      await inbox.send(turn, caller);
     }
-    await outbox.world.pumpThrough();
-
-    expect(outbox.seatd.database.inTransaction).toBe(false);
-    expect(outbox.world.typed("builder-a")).not.toContain("Ship the branch");
-    expect(outboxAfterRestart(outbox.path)).toEqual([]);
-  });
-
-  test("a held write lock: no receipt, nothing typed; the same send once it is free is kept and typed once", async () => {
-    const outbox = await outboxOnDisk();
-    const request = { recipient: "builder-a", text: SHORT_WORDS, idempotencyKey: "retry-me" };
-
-    {
-      using _locked = holdWriteLock(outbox.path);
-      expect(() => outbox.world.messaging.sendMessage(request)).toThrow("database is locked");
-    }
-    await outbox.world.pumpThrough();
-    expect(outbox.world.typed("builder-a")).not.toContain(SHORT_WORDS);
-    expect(outboxAfterRestart(outbox.path)).toEqual([]);
-
-    expect(outbox.world.messaging.sendMessage(request).ok).toBe(true);
-    await outbox.world.pumpThrough();
-    expect(outbox.world.typed("builder-a").split(SHORT_WORDS)).toHaveLength(2);
-    expect(outboxAfterRestart(outbox.path)).toHaveLength(1);
-  });
-});
-
-interface Inbox {
-  readonly path: string;
-  readonly seatd: DaemonConnection;
-  readonly world: QueueWorld;
-}
-
-/** builder-a's turn queue over the turn inbox in `seatd.db` on disk. */
-function inboxOnDisk(): Inbox {
-  const path = newSeatdFile(cleanup);
-  const seatd = openDaemonConnection(path, cleanup);
-  const inner = createTurnInboxRepositorySqlite({ database: seatd.database, logger: createMemoryLogger() });
-  return { path, seatd, world: queueWorld({ inbox: breakableInbox(inner) }) };
-}
-
-/** The SQLite error the turn queue logged when its store refused the message. */
-function storeErrorOf(world: QueueWorld): string {
-  return String(world.logger.lines().find((line) => line.level === "error")?.fields?.error);
-}
-
-/** What the turn inbox in the file holds of builder-a's message `id`, as a daemon started over it next reads it. */
-function inboxRowAfterRestart(path: string, id: string): unknown {
-  using next = openSeatdDatabase({ path });
-  return createTurnInboxRepositorySqlite({ database: next.database, logger: createMemoryLogger() }).find(
-    builderA,
-    id,
-  );
-}
-
-describe("a turn inbox message while the disk refuses its insert", () => {
-  test("a held write lock: refused store-failed to its connection, never typed, and nothing a restart finds", async () => {
-    const inbox = inboxOnDisk();
-    const caller = inbox.world.listener();
-
-    {
-      using _locked = holdWriteLock(inbox.path);
-      await inbox.world.send(message("m1", SHORT_WORDS), caller);
-    }
-    await inbox.world.tick();
-
+    await outbox.pumpThrough();
+    await inbox.tick();
+    expect(database.inTransaction).toBe(false);
+    expect(outbox.typed("builder-a")).toBe("");
     expect(caller.heard).toEqual([
       { id: "m1", receipt: "refused", reason: "store-failed", detail: expect.any(String) },
     ]);
-    expect(storeErrorOf(inbox.world)).toContain("database is locked");
-    expect(inbox.world.entry.entered()).toEqual([]);
-    expect(inboxRowAfterRestart(inbox.path, "m1")).toBeUndefined();
-  });
+    const failure = inbox.logger.lines().find((line) => line.level === "error");
+    expect(String(failure?.fields?.error)).toContain(reason);
+    expect(inbox.entry.entered()).toEqual([]);
+    expect(afterRestart(path)).toEqual({ outbox: 0, inbox: undefined });
 
-  test("a full disk: refused store-failed, never typed; sent again once there is room, it is accepted and typed once", async () => {
-    const inbox = inboxOnDisk();
-    const caller = inbox.world.listener();
-
-    {
-      using _full = fillDisk(inbox.seatd);
-      await inbox.world.send(message("m1", LONG_WORDS), caller);
-    }
-    await inbox.world.tick();
-    expect(caller.receiptsOf("m1")).toEqual(["refused"]);
-    expect(storeErrorOf(inbox.world)).toContain("database or disk is full");
-    expect(inbox.world.entry.entered()).toEqual([]);
-    expect(inboxRowAfterRestart(inbox.path, "m1")).toBeUndefined();
-
-    const again = inbox.world.listener();
-    await inbox.world.send(message("m1", LONG_WORDS), again);
-    await inbox.world.tick();
+    expect(outbox.messaging.sendMessage(request).ok).toBe(true);
+    await outbox.pumpThrough();
+    const again = inbox.listener();
+    await inbox.send(turn, again);
+    await inbox.tick();
+    expect(outbox.typed("builder-a").split(request.text.trimEnd())).toHaveLength(2);
+    expect(outbox.pasted.map((paste) => paste.text)).toEqual([`host: ${request.text.trimEnd()}`]);
     expect(again.receiptsOf("m1")[0]).toBe("accepted");
-    expect(inbox.world.entry.entered().map((entered) => entered.text)).toEqual([LONG_WORDS]);
+    expect(inbox.entry.entered().map((entered) => entered.text)).toEqual([request.text]);
+    expect(afterRestart(path)).toEqual({ outbox: 1, inbox: "m1" });
   });
-});
+}

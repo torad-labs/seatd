@@ -26,7 +26,7 @@ async function modeOf(path: string): Promise<number> {
   return (await Bun.file(path).stat()).mode % (PERMISSION_BITS + 1);
 }
 
-test("the first original is kept whole, for its owner alone", async () => {
+test("the first private original survives later saves unchanged", async () => {
   await withFolder(async (dir) => {
     const original = encoder.encode("as agy last wrote it");
     expect(keepFirstOriginalSync(dir, "conv.trajectory_metadata_blob", original)).toEqual({ kind: "saved" });
@@ -35,42 +35,27 @@ test("the first original is kept whole, for its owner alone", async () => {
     expect(await modeOf(dir)).toBe(OWNER_DIR);
     // Nothing but the original is left in its folder.
     expect(readdirSync(dir)).toEqual(["conv.trajectory_metadata_blob"]);
-  });
-});
-
-test("a later original never replaces the first", async () => {
-  await withFolder(async (dir) => {
-    const first = encoder.encode("first");
-    keepFirstOriginalSync(dir, "conv.trajectory_metadata_blob", first);
     expect(keepFirstOriginalSync(dir, "conv.trajectory_metadata_blob", encoder.encode("later"))).toEqual({
       kind: "found",
-      existing: first,
+      existing: original,
     });
-    expect(await Bun.file(`${dir}/conv.trajectory_metadata_blob`).bytes()).toEqual(first);
+    expect(await Bun.file(`${dir}/conv.trajectory_metadata_blob`).bytes()).toEqual(original);
   });
 });
 
-test("an empty file at the original's place is handed back as it is, not taken for a kept original", async () => {
+test("an existing empty file and a dangling link are distinct and neither is overwritten", async () => {
   await withFolder(async (dir) => {
     mkdirSync(dir, { recursive: true });
-    await Bun.write(`${dir}/conv.trajectory_metadata_blob`, "");
-    expect(keepFirstOriginalSync(dir, "conv.trajectory_metadata_blob", encoder.encode("original"))).toEqual({
-      kind: "found",
-      existing: new Uint8Array(),
-    });
-    expect(await Bun.file(`${dir}/conv.trajectory_metadata_blob`).bytes()).toEqual(new Uint8Array());
-  });
-});
-
-test("a link at the original's place, even a dangling one, is handed back with no bytes and not followed", async () => {
-  await withFolder(async (dir) => {
-    mkdirSync(dir, { recursive: true });
-    symlinkSync(`${dir}/nowhere`, `${dir}/conv.trajectory_metadata_blob`);
-    expect(keepFirstOriginalSync(dir, "conv.trajectory_metadata_blob", encoder.encode("original"))).toEqual({
-      kind: "found",
-      existing: undefined,
-    });
+    const original = encoder.encode("original");
+    const file = "conv.trajectory_metadata_blob";
+    const link = "other.trajectory_metadata_blob";
+    await Bun.write(`${dir}/${file}`, "");
+    symlinkSync(`${dir}/nowhere`, `${dir}/${link}`);
+    expect(keepFirstOriginalSync(dir, file, original)).toEqual({ kind: "found", existing: new Uint8Array() });
+    expect(keepFirstOriginalSync(dir, link, original)).toEqual({ kind: "found", existing: undefined });
+    expect(await Bun.file(`${dir}/${file}`).bytes()).toEqual(new Uint8Array());
     expect(await Bun.file(`${dir}/nowhere`).exists()).toBe(false);
+    expect(readdirSync(dir).toSorted()).toEqual([file, link]);
   });
 });
 

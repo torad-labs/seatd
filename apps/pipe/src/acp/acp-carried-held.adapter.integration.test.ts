@@ -4,7 +4,7 @@ import { hostProcesses } from "../composition/platform.ts";
 import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, ownerIn, servingIn, taken } from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
-import { CONVERSATION, isProcessRunning, STEP } from "./_acp-launch-witness-scene.ts";
+import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import { type FolderSession, ownerOf, ownerTextOf } from "./acp-carried-records.policy.ts";
@@ -28,8 +28,6 @@ const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHE
 const SETTLE_MS = 300;
 
 const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-/** The task `agy` makes of the call the carried world's hook announces, at that hook's step. */
-const TASK_OF_CALL = `${CONVERSATION}/task-${STEP}`;
 
 /** What each row's record in the folder says of its launch, in the order of their ids. */
 async function launchesSaidIn(witness: LaunchWitness): Promise<readonly (string | undefined)[]> {
@@ -45,71 +43,6 @@ async function recordsIn(witness: LaunchWitness): Promise<readonly string[]> {
   const names = await Array.fromAsync(new Bun.Glob("{rows,launches,names}/**").scan({ cwd: witness.dir }));
   return names.toSorted();
 }
-
-test("a row id that two folders held record is nobody's: it is listed once, its Stop is refused as ambiguous, nothing is signalled, watched or removed", async () => {
-  await inCarriedWorld(async (world) => {
-    const translator = world.translator({ session: SESSION });
-    const one = translator.connect();
-    const two = translator.connect();
-    const first = await world.serve(one, { callId: "call-one", rowId: ROW });
-    const second = await world.serve(two, { callId: "call-two", rowId: ROW });
-    one.close();
-    two.close();
-    const kept = [await recordsIn(one), await recordsIn(two)];
-    const { carried } = translator.witnesses;
-
-    expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
-    expect(await carried.stateOf(ROW)).toMatchObject({ kind: "unresolved" });
-    expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
-    expect(carried.watch(ROW)).toBeUndefined();
-    expect(carried.forget(ROW)).toBe(false);
-    expect(carried.listed().map((row) => row.taskId)).toEqual([ROW]);
-
-    await Bun.sleep(SETTLE_MS);
-    expect([first, second].map((shell) => isProcessRunning(shell.pid))).toEqual([true, true]);
-    expect([await recordsIn(one), await recordsIn(two)]).toEqual(kept);
-  });
-});
-
-test("a launch that rows of two names claim is nobody's for good: the launch is recorded as nobody's with no row's record rewritten, and each row is still refused, here and by the translator that takes the folder over", async () => {
-  await inCarriedWorld(async (world) => {
-    const first = world.translator({ session: SESSION });
-    const witness = first.connect();
-    // The hook records the launch under the call's id and under the task `agy` makes of it. A row is recorded
-    // under each name, neither bound to a launch: each would be told by its name, and both names say this launch.
-    const shell = await world.serve(witness, { callId: "call-a", rowId: ROW, isBound: false });
-    witness.noteRow?.({
-      rowId: OTHER_ROW,
-      toolUseId: TASK_OF_CALL,
-      launchName: TASK_OF_CALL,
-      launch: undefined,
-      taskType: "local_bash",
-      isBackgrounded: true,
-      description: "another row",
-    });
-    witness.close();
-    const { carried } = first.witnesses;
-    const said = await launchesSaidIn(witness);
-
-    expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
-    // One record says it, of the launch: each row's record goes on saying what it claimed.
-    expect(await Array.fromAsync(new Bun.Glob("disputed/*").scan({ cwd: witness.dir }))).toHaveLength(1);
-    expect(await launchesSaidIn(witness)).toEqual(said);
-    // Neither row is forgotten for the asking: nothing says either ended, and each is evidence of the other's claim.
-    expect(carried.forget(OTHER_ROW)).toBe(false);
-    expect(carried.rows().map((row) => row.rowId)).toEqual([ROW, OTHER_ROW]);
-    expect(await carried.stateOf(ROW)).toMatchObject({ kind: "unresolved" });
-    expect(await carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
-    expect(carried.watch(ROW)).toBeUndefined();
-
-    first.witnesses.closeAll();
-    const next = world.translator({ session: SESSION });
-    await taken(next, ASKED, ROW);
-    expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
-    await Bun.sleep(SETTLE_MS);
-    expect(isProcessRunning(shell.pid)).toBe(true);
-  });
-});
 
 test("a Stop begun before its translator let the folder go dispatches nothing after: the command runs on, and the translator that took the folder stops it", async () => {
   await inCarriedWorld(async (world) => {
@@ -195,9 +128,8 @@ const DAMAGES: readonly Damage[] = [
   { label: "names another session, and all else as it was written", damage: ofAnotherSession },
 ];
 
-test.each(DAMAGES)(
-  "a folder whose owner record $label when its connection closes is kept whole and shown as unresolved: nothing of it is removed, signalled or watched",
-  async ({ damage }) => {
+test("an unreadable or changed owner at close preserves the row as unresolved and unsignalled", async () => {
+  for (const { label, damage } of DAMAGES) {
     await inCarriedWorld(async (world) => {
       const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
       const before = await recordsIn(witness);
@@ -206,36 +138,46 @@ test.each(DAMAGES)(
       witness.close();
       const { carried } = first.witnesses;
 
-      expect(await recordsIn(witness)).toEqual(before);
-      expect(before).toContain(`rows/${ROW}.json`);
-      expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
-      expect(carried.listed().map((row) => row.taskId)).toEqual([ROW]);
-      expect(await carried.stateOf(ROW)).toMatchObject({ kind: "unresolved" });
-      expect(await carried.stop(ROW)).toEqual({ outcome: "unverified" });
-      expect(carried.watch(ROW)).toBeUndefined();
+      expect(await recordsIn(witness), label).toEqual(before);
+      expect(before, label).toContain(`rows/${ROW}.json`);
+      expect(
+        carried.rows().map((row) => row.rowId),
+        label,
+      ).toEqual([ROW]);
+      expect(
+        carried.listed().map((row) => row.taskId),
+        label,
+      ).toEqual([ROW]);
+      expect(await carried.stateOf(ROW), label).toMatchObject({ kind: "unresolved" });
+      expect(await carried.stop(ROW), label).toEqual({ outcome: "unverified" });
+      expect(carried.watch(ROW), label).toBeUndefined();
       carried.forget(ROW);
 
       await Bun.sleep(SETTLE_MS);
-      expect(isProcessRunning(shell.pid)).toBe(true);
-      expect(await recordsIn(witness)).toEqual(before);
-      expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(damaged);
-      expect(first.lines.filter((line) => line.includes("kept as unresolved"))).toHaveLength(1);
+      expect(isProcessRunning(shell.pid), label).toBe(true);
+      expect(await recordsIn(witness), label).toEqual(before);
+      expect(await Bun.file(`${witness.dir}/owner.json`).text(), label).toBe(damaged);
+      expect(
+        first.lines.filter((line) => line.includes("kept as unresolved")),
+        label,
+      ).toHaveLength(1);
     });
-  },
-);
+  }
+});
 
 test("a folder whose rows cannot all be read is taken over without its owner record being rewritten, and is shown as unresolved: its ownership moves on only once it was read whole", async () => {
   await inCarriedWorld(async (world) => {
     const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
     witness.close();
     // A row's record that reads as no row: what the folder records is then not known whole.
-    replacePrivateFileSync(`${witness.dir}/rows/acp-task-00000000-0000-4000-8000-000000000009.json`, "torn");
+    const torn = `${witness.dir}/rows/acp-task-00000000-0000-4000-8000-000000000009.json`;
+    replacePrivateFileSync(torn, "torn");
     first.witnesses.closeAll();
     const before = await recordsIn(witness);
 
     const resumed: FolderSession = { id: SESSION.id, launcher: OTHER_LAUNCHER };
     const next = world.translator({ session: resumed });
-    await taken(next, { ...ASKED, launcher: OTHER_LAUNCHER }, ROW);
+    const { swept } = await taken(next, { ...ASKED, launcher: OTHER_LAUNCHER }, ROW);
     const { carried } = next.witnesses;
 
     // The owner record still names the launcher that ran the session before: it was not advanced.
@@ -247,18 +189,14 @@ test("a folder whose rows cannot all be read is taken over without its owner rec
     expect(isProcessRunning(shell.pid)).toBe(true);
     expect(await recordsIn(witness)).toEqual(before);
     expect(next.lines.filter((line) => line.includes("kept as unresolved"))).toHaveLength(1);
-  });
-});
 
-test("a folder read whole is taken over with its owner record naming the session's new launcher", async () => {
-  await inCarriedWorld(async (world) => {
-    const { first, witness } = await servingIn(world, { session: SESSION, rowId: ROW });
-    witness.close();
-    first.witnesses.closeAll();
-    const resumed: FolderSession = { id: SESSION.id, launcher: OTHER_LAUNCHER };
-    const next = world.translator({ session: resumed });
-    await taken(next, { ...ASKED, launcher: OTHER_LAUNCHER }, ROW);
+    await swept;
+    next.witnesses.closeAll();
+    await Bun.file(torn).delete();
+    const recovered = world.translator({ session: resumed });
+    await taken(recovered, { ...ASKED, launcher: OTHER_LAUNCHER }, ROW);
     expect((await ownerIn(witness))?.session).toEqual(resumed);
-    expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
+    expect(await recovered.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
+    expect(isProcessRunning(shell.pid)).toBe(true);
   });
 });

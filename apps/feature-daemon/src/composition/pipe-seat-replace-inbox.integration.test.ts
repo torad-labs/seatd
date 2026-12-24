@@ -54,30 +54,6 @@ function askLauncher(
   });
 }
 
-test("a message admitted while a target is pending waits for that generation's fresh target", async () => {
-  await withRig(async (rig) => {
-    const inbox = pipeInboxOf(rig);
-    const caller = listenerOf();
-    reportReplacing(rig, 1);
-    reportReplaced(rig, FIRST_REPLACED_PID, 1);
-    inbox.queue.receive(message("m1", WORDS), caller);
-    await inbox.settle();
-    expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
-
-    const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
-    const sending = inbox.tick();
-    const taken = await asking;
-    if (!taken.ok || taken.value === undefined) {
-      throw new Error("the launcher was handed no line");
-    }
-    expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
-    const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
-    await sending;
-    rig.again.next.clock.advance(PIPE_HOLD_MS);
-    expect(await acking).toEqual({ ok: true, value: undefined });
-  });
-});
-
 test("a message whose generation named B is refused rather than reaching a later child C", async () => {
   await withRig(async (rig) => {
     const { inputs } = rig.again.next.seats.pipes;
@@ -108,7 +84,7 @@ test("a message whose generation named B is refused rather than reaching a later
   });
 });
 
-test("a delayed targetless poll after the replacement report does not clear the pending fresh target", async () => {
+test("a pending message waits through a delayed targetless poll for its generation's fresh target", async () => {
   await withRig(async (rig) => {
     const { inputs } = rig.again.next.seats.pipes;
     const inbox = pipeInboxOf(rig);

@@ -33,7 +33,7 @@ afterAll(endOwned);
 const OLDER_BUILD = "State unknown: its record is from an older build, so it could not be verified.";
 const UNRECORDED = "State unknown: its launch was not recorded, so it could not be verified.";
 
-test.each([
+const INCONCLUSIVE = [
   {
     label: "an older build recorded",
     spoil: (path: string, launch: { readonly pid: number; readonly start: string }): Promise<unknown> =>
@@ -68,23 +68,27 @@ test.each([
     words: UNVERIFIED,
     outcome: "unverified",
   },
-])(
-  "after a proven reboot, a command whose launch record $label is still not called gone: its folder is kept and its row unknown",
-  async ({ spoil, words, outcome }) => {
+] as const;
+
+test("a proven reboot leaves an inconclusive launch unresolved, unsignalled and unswept", async () => {
+  for (const { label, spoil, words, outcome } of INCONCLUSIVE) {
     await inCarriedWorld(async (world) => {
       const left = await leftRunning(world, { killer: process, origin: RECORDED, spoil });
       const before = await namesUnder(left.witness.dir);
-      expect(await sweptOn(world, REBOOTED, left.witness.dir)).toEqual(before);
+      expect(before, label).toContain(`rows/${ROW}.json`);
+      expect(await sweptOn(world, REBOOTED, left.witness.dir), label).toEqual(before);
       const next = world.translator({ session: SESSION, host: REBOOTED });
       await taken(next, RESUMES, ROW);
       const { carried } = next.witnesses;
-      expect(await carried.stateOf(ROW)).toEqual({ kind: "unresolved", words });
-      expect(await carried.stop(ROW)).toEqual({ outcome });
-      expect(rowsOf(next)).toEqual([ROW]);
-      expect(await left.hasRunUnsignalled()).toBe(true);
+      expect(await carried.stateOf(ROW), label).toEqual({ kind: "unresolved", words });
+      expect(await carried.stop(ROW), label).toEqual({ outcome });
+      expect(carried.watch(ROW), label).toBeUndefined();
+      expect(rowsOf(next), label).toEqual([ROW]);
+      expect(await namesUnder(left.witness.dir), label).toEqual(before);
+      expect(await left.hasRunUnsignalled(), label).toBe(true);
     });
-  },
-);
+  }
+});
 
 /** The launch record as the shim of a Linux machine writes it, on whichever system these tests run. */
 function asLinux(path: string, launch: { readonly pid: number; readonly start: string }): Promise<unknown> {
@@ -122,38 +126,37 @@ const TIMED = "22222222-2222-1222-8222-222222222222";
 const UNSET_MACHINE = "linux:00000000000000000000000000000000:pid:[4026531836]";
 const ALL_SET_MACHINE = "linux:ffffffffffffffffffffffffffffffff:pid:[4026531836]";
 
-test.each([
-  { label: "names its boot as every bit clear", origin: at(MACHINE, NIL), host: REBOOTED },
-  { label: "names its boot as every bit set", origin: at(MACHINE, ALL_SET), host: REBOOTED },
-  { label: "names its boot as no kernel makes one", origin: at(MACHINE, TIMED), host: REBOOTED },
-  {
-    label: "names, as its host does, a machine whose id is every bit clear",
-    origin: at(UNSET_MACHINE, BEFORE),
-    host: at(UNSET_MACHINE, NOW),
-  },
-  {
-    label: "names, as its host does, a machine whose id is every bit set",
-    origin: at(ALL_SET_MACHINE, BEFORE),
-    host: at(ALL_SET_MACHINE, NOW),
-  },
-])(
-  "a command this build recorded as one process, in a folder that $label, is not called gone on a host of another boot: its folder is not swept, its row is unknown, and it is sent nothing",
-  async ({ origin, host }) => {
+test("even a Linux launch record cannot prove a reboot with an invalid boot or machine identity", async () => {
+  for (const { label, origin, host } of [
+    { label: "names its boot as every bit clear", origin: at(MACHINE, NIL), host: REBOOTED },
+    { label: "names its boot as every bit set", origin: at(MACHINE, ALL_SET), host: REBOOTED },
+    { label: "names its boot as no kernel makes one", origin: at(MACHINE, TIMED), host: REBOOTED },
+    {
+      label: "names, as its host does, a machine whose id is every bit clear",
+      origin: at(UNSET_MACHINE, BEFORE),
+      host: at(UNSET_MACHINE, NOW),
+    },
+    {
+      label: "names, as its host does, a machine whose id is every bit set",
+      origin: at(ALL_SET_MACHINE, BEFORE),
+      host: at(ALL_SET_MACHINE, NOW),
+    },
+  ]) {
     await inCarriedWorld(async (world) => {
       // Recorded as a Linux machine records one life of one pid: all that keeps it is what its folder says of itself.
       const left = await leftRunning(world, { killer: process, origin, spoil: asLinux });
       const before = await namesUnder(left.witness.dir);
-      expect(before).toContain(`rows/${ROW}.json`);
+      expect(before, label).toContain(`rows/${ROW}.json`);
       // A translator of another session sweeps, and takes nothing over.
-      expect(await sweptOn(world, host, left.witness.dir)).toEqual(before);
+      expect(await sweptOn(world, host, left.witness.dir), label).toEqual(before);
       const next = world.translator({ session: SESSION, host });
       await taken(next, RESUMES, ROW);
       const { carried } = next.witnesses;
-      expect(await carried.stateOf(ROW)).toEqual({ kind: "unresolved", words: UNVERIFIED });
-      expect(await carried.stop(ROW)).toEqual({ outcome: "unverified" });
-      expect(carried.watch(ROW)).toBeUndefined();
-      expect(rowsOf(next)).toEqual([ROW]);
-      expect(await left.hasRunUnsignalled()).toBe(true);
+      expect(await carried.stateOf(ROW), label).toEqual({ kind: "unresolved", words: UNVERIFIED });
+      expect(await carried.stop(ROW), label).toEqual({ outcome: "unverified" });
+      expect(carried.watch(ROW), label).toBeUndefined();
+      expect(rowsOf(next), label).toEqual([ROW]);
+      expect(await left.hasRunUnsignalled(), label).toBe(true);
     });
-  },
-);
+  }
+});

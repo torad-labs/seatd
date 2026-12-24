@@ -11,68 +11,59 @@ import { isOneShotTimer, type WakeupReport, wakeupReportOf } from "./acp-wakeup-
 /** A subagent that ended with no message of its own. */
 const SILENT = "865e8c5e-0fb4-4da6-80f8-f1f6b772142d";
 
-/** One `[Message]` line of `agy`'s, and what it reports of which name. */
-const REPORTS: readonly (readonly [line: string, report: WakeupReport])[] = [
-  [
-    '[Message] sender=s/task-1 content=Task id "s/task-1" finished with result:\nCommand exited with code 0.',
-    { kind: "exit", name: "s/task-1", outcome: "completed" },
-  ],
-  [
-    '[Message] sender=s/task-1 content=Task id "s/task-1" finished with result:\nCommand exited with code 2.',
-    { kind: "exit", name: "s/task-1", outcome: "failed" },
-  ],
-  [
-    '[Message] sender=s/task-1 content=Task id "s/task-1" failed.',
-    { kind: "exit", name: "s/task-1", outcome: "failed" },
-  ],
-  [
-    '[Message] sender=s/task-1 content=Task id "s/task-1" was cancelled with result:\nTool execution was canceled',
-    { kind: "exit", name: "s/task-1", outcome: "stopped" },
-  ],
-  [
-    '[Message] content=Task id "s/task-1" finished.',
-    { kind: "exit", name: "s/task-1", outcome: "completed" },
-  ],
-  [
-    "[Message] sender=s/task-1 content=Background command is still running after 60s: make",
-    { kind: "progress", name: "s/task-1" },
-  ],
-  [
-    "[Message] sender=s/task-1 content=Task s/task-1 has completed successfully",
-    { kind: "progress", name: "s/task-1" },
-  ],
-  ["[Message] sender=s/task-1 status=FAILED content=Out of memory", { kind: "progress", name: "s/task-1" }],
-  // A banner another sender quotes is that sender's own message: a task's note, or a conversation's report.
-  ['[Message] sender=s/task-2 content=Task id "s/task-1" finished.', { kind: "progress", name: "s/task-2" }],
-  [
-    '[Message] sender=11111111-1111-4111-8111-111111111111 content=Task id "s/task-1" was canceled.',
-    { kind: "report", name: "11111111-1111-4111-8111-111111111111", outcome: "completed" },
-  ],
-  [
-    "[Message] sender=11111111-1111-4111-8111-111111111111 status=FAILED content=Timed out",
-    { kind: "report", name: "11111111-1111-4111-8111-111111111111", outcome: "failed" },
-  ],
-  [
-    `[Message] timestamp=2026-12-23T09:13:34Z sender=system priority=MESSAGE_PRIORITY_HIGH content=Subagent ${SILENT} has gone idle. This was the subagent's most recent response: The build failed: 2 errors.`,
-    { kind: "report", name: SILENT, outcome: "completed" },
-  ],
-  // The same words from anyone but `agy` itself are the sender's own.
-  [
-    `[Message] sender=11111111-1111-4111-8111-111111111111 content=Subagent ${SILENT} has gone idle.`,
-    { kind: "report", name: "11111111-1111-4111-8111-111111111111", outcome: "completed" },
-  ],
-  ["[Message] content=Nothing says who sent this", { kind: "unrecognized" }],
-];
-
-for (const [line, report] of REPORTS) {
-  test(`reads ${JSON.stringify(line)} as ${JSON.stringify(report)}`, () => {
-    const [step] = parseWakeupStepsFromChunk(JSON.stringify({ type: "SYSTEM_MESSAGE", content: line }));
-    if (step?.kind !== "wakeup_message") {
-      throw new Error("Expected a wakeup message");
-    }
-    expect(wakeupReportOf(step)).toEqual(report);
-  });
+function reportOf(line: string): WakeupReport {
+  const [step] = parseWakeupStepsFromChunk(JSON.stringify({ type: "SYSTEM_MESSAGE", content: line }));
+  if (step?.kind !== "wakeup_message") {
+    throw new Error(`Expected a wakeup message: ${line}`);
+  }
+  return wakeupReportOf(step);
 }
+
+test("only a task's own banner reports its exit; quoted banners and status words depend on the sender", () => {
+  const task = "s/task-1";
+  const conversation = "11111111-1111-4111-8111-111111111111";
+  const exits = [
+    ["finished with result:\nCommand exited with code 0.", "completed"],
+    ["finished with result:\nCommand exited with code 2.", "failed"],
+    ["failed.", "failed"],
+    ["was cancelled with result:\nTool execution was canceled", "stopped"],
+  ] as const;
+
+  const banner = `content=Task id "${task}" finished.`;
+  const progress: WakeupReport = { kind: "progress", name: task };
+  const cases: readonly [string, WakeupReport][] = [
+    ...exits.map(([text, outcome]): [string, WakeupReport] => [
+      `sender=${task} content=Task id "${task}" ${text}`,
+      { kind: "exit", name: task, outcome },
+    ]),
+    [banner, { kind: "exit", name: task, outcome: "completed" }],
+    [`sender=s/task-2 ${banner}`, { kind: "progress", name: "s/task-2" }],
+    [`sender=${task} content=Background command is still running after 60s: make`, progress],
+    [`sender=${task} content=Task s/task-1 has completed successfully`, progress],
+    [`sender=${task} status=FAILED content=Out of memory`, progress],
+    [
+      `sender=${conversation} content=Task id "s/task-1" was canceled.`,
+      { kind: "report", name: conversation, outcome: "completed" },
+    ],
+    [
+      `sender=${conversation} status=FAILED content=Timed out`,
+      { kind: "report", name: conversation, outcome: "failed" },
+    ],
+    [
+      `timestamp=2026-12-23T09:13:34Z sender=system priority=MESSAGE_PRIORITY_HIGH content=Subagent ${SILENT} has gone idle. This was the subagent's most recent response: The build failed: 2 errors.`,
+      { kind: "report", name: SILENT, outcome: "completed" },
+    ],
+    // The same words from anyone but `agy` itself are the sender's own.
+    [
+      `sender=${conversation} content=Subagent ${SILENT} has gone idle.`,
+      { kind: "report", name: conversation, outcome: "completed" },
+    ],
+    ["content=Nothing says who sent this", { kind: "unrecognized" }],
+  ];
+  for (const [message, expected] of cases) {
+    expect(reportOf(`[Message] ${message}`), message).toEqual(expected);
+  }
+});
 
 test("a silent subagent's row is told what it said last, without the tags agy wraps a message in", () => {
   const content = [

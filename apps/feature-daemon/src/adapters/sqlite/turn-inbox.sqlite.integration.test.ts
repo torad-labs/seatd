@@ -67,6 +67,10 @@ function wordsCellsOf(database: Database, messageId: string): WordsCells | null 
     .get(messageId);
 }
 
+function answersCellOf(database: Database): string | undefined {
+  return database.query<{ answers: string }, []>("SELECT answers FROM turn_inbox").get()?.answers;
+}
+
 describe("the SQLite turn inbox's cells", () => {
   test("finalization erases the words, not the ordered JSON answers", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
@@ -74,44 +78,59 @@ describe("the SQLite turn inbox's cells", () => {
     const message = waitingMessage("m-1");
     const later = '{"id":"key-m-1","receipt":"accepted","ahead":0,"from":"host","durable":true}';
     const answers = [...message.answers, later];
+    const answersCell = `[${message.answers[0]},${later}]`;
     repository.insert({ ...message, answers });
     expect(wordsCellsOf(seatd.database, "m-1")).toEqual({
       text: "host: deploy the branch",
       sentCell: '{"text":"deploy the branch","attachments":[]}',
     });
+    expect(answersCellOf(seatd.database)).toBe(answersCell);
     expect(repository.findByMessageId("m-1")?.answers).toEqual(answers);
     repository.update({ ...message, answers, stage: "final", finalAt: FINAL_AT, updatedAt: FINAL_AT });
     expect(wordsCellsOf(seatd.database, "m-1")).toEqual({ text: "", sentCell: "{}" });
-    expect(
-      seatd.database.query<{ answers: string }, []>("SELECT answers FROM turn_inbox").get()?.answers,
-    ).toBe(`[${message.answers[0]},${later}]`);
+    expect(answersCellOf(seatd.database)).toBe(answersCell);
     expect(repository.findByMessageId("m-1")?.answers).toEqual(answers);
   });
 });
 
-function insertDamagedRows(
-  damaged: (id: string, column: "answers" | "seam" | "item", cell: string) => void,
-): void {
-  damaged("broken", "answers", "not json");
-  damaged("single", "answers", '{"id":"key-single","receipt":"accepted"}');
-  damaged("encoded", "answers", JSON.stringify([{}, '{"id":"key-encoded"}']));
-  damaged("number", "answers", "[1]");
-  damaged("empty", "seam", "{}");
-  damaged("terminal", "seam", '{"kind":"terminal","nowOrder":0}');
-  damaged("phase", "seam", '{"kind":"pipe","uuid":"u","phase":"typing","isNow":false,"write":"none"}');
-  damaged(
-    "program",
-    "seam",
-    '{"kind":"pipe","uuid":"u","phase":"waiting","isNow":false,"isProgram":"yes","write":"none"}',
-  );
-  damaged(
-    "offset",
-    "seam",
-    '{"kind":"pipe","uuid":"u","phase":"waiting","isNow":false,"write":"none","mark":{"offset":"0"}}',
-  );
-  damaged("words", "item", '{"text":"deploy the branch"}');
-  damaged("file", "item", '{"text":"deploy the branch","attachments":[{"name":"x.png"}]}');
-}
+const NOT_JSON = "answers that are not valid JSON";
+const NOT_OBJECTS = "answers that are not a list of JSON objects";
+const NEITHER_SEAM = "seam facts of neither seam";
+const NOT_AN_ITEM = "an item that is not his words and files";
+
+const DAMAGED_ROWS = [
+  { id: "broken", column: "answers", cell: "not json", reason: NOT_JSON },
+  { id: "single", column: "answers", cell: '{"id":"key-single","receipt":"accepted"}', reason: NOT_OBJECTS },
+  { id: "encoded", column: "answers", cell: '[{},"{\\"id\\":\\"key-encoded\\"}"]', reason: NOT_OBJECTS },
+  { id: "number", column: "answers", cell: "[1]", reason: NOT_OBJECTS },
+  { id: "empty", column: "seam", cell: "{}", reason: NEITHER_SEAM },
+  { id: "terminal", column: "seam", cell: '{"kind":"terminal","nowOrder":0}', reason: NEITHER_SEAM },
+  {
+    id: "phase",
+    column: "seam",
+    cell: '{"kind":"pipe","uuid":"u","phase":"typing","isNow":false,"write":"none"}',
+    reason: NEITHER_SEAM,
+  },
+  {
+    id: "program",
+    column: "seam",
+    cell: '{"kind":"pipe","uuid":"u","phase":"waiting","isNow":false,"isProgram":"yes","write":"none"}',
+    reason: NEITHER_SEAM,
+  },
+  {
+    id: "offset",
+    column: "seam",
+    cell: '{"kind":"pipe","uuid":"u","phase":"waiting","isNow":false,"write":"none","mark":{"offset":"0"}}',
+    reason: NEITHER_SEAM,
+  },
+  { id: "words", column: "item", cell: '{"text":"deploy the branch"}', reason: NOT_AN_ITEM },
+  {
+    id: "file",
+    column: "item",
+    cell: '{"text":"deploy the branch","attachments":[{"name":"x.png"}]}',
+    reason: NOT_AN_ITEM,
+  },
+] as const;
 
 test("open scans preserve healthy neighbors in order and identify each damaged cell without its contents", () => {
   using seatd = openSeatdDatabase({ path: ":memory:" });
@@ -119,50 +138,27 @@ test("open scans preserve healthy neighbors in order and identify each damaged c
   const repository = createTurnInboxRepositorySqlite({ database: seatd.database, logger });
   const first = waitingMessage("first");
   const last = waitingMessage("last");
-  function damaged(id: string, column: "answers" | "seam" | "item", cell: string): void {
+  repository.insert(first);
+  for (const { id, column, cell } of DAMAGED_ROWS) {
     repository.insert(waitingMessage(id));
     seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [cell, id]);
   }
-
-  repository.insert(first);
-  insertDamagedRows(damaged);
   repository.insert(last);
 
   expect(repository.listOpen()).toEqual([first, last]);
-  const unreadable = [
-    "broken",
-    "single",
-    "encoded",
-    "number",
-    "empty",
-    "terminal",
-    "phase",
-    "program",
-    "offset",
-    "words",
-    "file",
-  ];
   expect(logger.lines()).toEqual(
-    unreadable.map((messageId) => ({
+    DAMAGED_ROWS.map(({ id }) => ({
       level: "warn",
       message: "skipping an unreadable turn inbox row",
-      fields: { seat: first.seat, messageId, errorType: "Error" },
+      fields: { seat: first.seat, messageId: id, errorType: "Error" },
     })),
   );
   expect(repository.openOf(first.seat)).toEqual([first, last]);
 
   // A single lookup must fail, not pretend the message is absent or deliver a partial answer list.
-  expect(() => repository.findByMessageId("broken")).toThrow("answers that are not valid JSON");
-  expect(() => repository.findByMessageId("single")).toThrow("not a list of JSON objects");
-  expect(() => repository.findByMessageId("encoded")).toThrow("not a list of JSON objects");
-  expect(() => repository.findByMessageId("number")).toThrow("not a list of JSON objects");
-  expect(() => repository.findByMessageId("empty")).toThrow("seam facts of neither seam");
-  expect(() => repository.findByMessageId("terminal")).toThrow("seam facts of neither seam");
-  expect(() => repository.findByMessageId("phase")).toThrow("seam facts of neither seam");
-  expect(() => repository.findByMessageId("program")).toThrow("seam facts of neither seam");
-  expect(() => repository.findByMessageId("offset")).toThrow("seam facts of neither seam");
-  expect(() => repository.findByMessageId("words")).toThrow("item that is not his words and files");
-  expect(() => repository.findByMessageId("file")).toThrow("item that is not his words and files");
+  for (const { id, reason } of DAMAGED_ROWS) {
+    expect(() => repository.findByMessageId(id), id).toThrow(`turn message ${id} has ${reason}`);
+  }
 });
 
 describe("the SQLite turn inbox's checks", () => {
@@ -177,16 +173,20 @@ describe("the SQLite turn inbox's checks", () => {
     ] as const;
     for (const [column, value] of invalid) {
       repository.insert(waitingMessage(column));
-      expect(() =>
-        seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [value, column]),
+      expect(
+        () => seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [value, column]),
+        column,
       ).toThrow("CHECK constraint failed");
     }
     seatd.database.run("PRAGMA ignore_check_constraints = ON");
     for (const [column, value] of invalid) {
       seatd.database.run(`UPDATE turn_inbox SET ${column} = ? WHERE message_id = ?`, [value, column]);
-      expect(() => repository.findByMessageId(column)).toThrow(`unknown ${column}: ${value}`);
+      expect(() => repository.findByMessageId(column), column).toThrow(
+        `turn message ${column} has an unknown ${column}: ${value}`,
+      );
     }
     expect(repository.findByMessageId("intact")).toEqual(intact);
+    expect(repository.listOpen()).toEqual([intact]);
   });
 
   test("the table holds what being over means: a final stage has final_at, and a row that is over keeps no words", () => {

@@ -39,6 +39,8 @@ test("a persisted zero-byte hold outlives restart pacing and sends when the real
   first.advance(COLD_START_MS);
   await first.messaging.pump();
   const held = repository.get(id);
+  expect(held?.state).toBe("actuating");
+  expect(held?.holdReason).toBeUndefined();
   expect(held?.heldAt).toBe(INITIAL_TIME_MS + COLD_START_MS);
 
   const restarted = world({
@@ -52,6 +54,7 @@ test("a persisted zero-byte hold outlives restart pacing and sends when the real
   restarted.advance(COLD_START_MS - RETRY_WINDOW_PASSED_MS);
   await restarted.messaging.pump();
   expect(restarted.messaging.deliveryStatus(id)?.state).toBe("confirmed");
+  expect(repository.get(id)?.nativeSessionId).toBe("native-recipient-session");
   expect(restarted.channelMessages).toEqual(["host: a held native message waits through restart cold start"]);
   expect(restarted.terminal.turns).toEqual([]);
 });

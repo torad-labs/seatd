@@ -40,44 +40,43 @@ async function sweepTwice(sweeper: Translator): Promise<void> {
   await sweeper.witnesses.takeOver(SWEEPS).swept;
 }
 
-test.each([
-  {
-    label: "another machine",
-    host: { pidDomain: "linux:fedcba9876543210fedcba9876543210:pid:[4026531836]", bootId: hostBootId() },
-  },
-  {
-    label: "a Mac on another boot",
-    host: { pidDomain: "darwin", bootId: "22222222-2222-4222-8222-222222222222" },
-  },
-  { label: "a host whose boot nothing names", host: { pidDomain: hostPidDomain(), bootId: undefined } },
-  { label: "a host whose pid space nothing names", host: { pidDomain: undefined, bootId: hostBootId() } },
-])(
-  "a folder that records nothing is not swept by a translator on $label, and is by one proven to be on its machine",
-  async ({ host }) => {
-    await inCarriedWorld(async (world) => {
-      const first = await world.process(SESSION);
-      const witness = await first.connect();
-      await first.kill();
-      await unheld(witness.dir);
-      const before = await namesUnder(witness.dir);
-      expect(before).toContain("owner.json");
-      expect(before.filter((name) => name.startsWith("rows/") || name.startsWith("launches/"))).toEqual([]);
+test("an empty folder survives all unproven hosts until swept by its own machine", async () => {
+  await inCarriedWorld(async (world) => {
+    const first = await world.process(SESSION);
+    const witness = await first.connect();
+    await first.kill();
+    await unheld(witness.dir);
+    const before = await namesUnder(witness.dir);
+    expect(before).toContain("owner.json");
+    expect(before.filter((name) => name.startsWith("rows/") || name.startsWith("launches/"))).toEqual([]);
+    for (const { label, host } of [
+      {
+        label: "another machine",
+        host: { pidDomain: "linux:fedcba9876543210fedcba9876543210:pid:[4026531836]", bootId: hostBootId() },
+      },
+      {
+        label: "a Mac on another boot",
+        host: { pidDomain: "darwin", bootId: "22222222-2222-4222-8222-222222222222" },
+      },
+      { label: "a host whose boot nothing names", host: { pidDomain: hostPidDomain(), bootId: undefined } },
+      { label: "a host whose pid space nothing names", host: { pidDomain: undefined, bootId: hostBootId() } },
+    ]) {
       const elsewhere = world.translator({ session: UNRELATED, host });
       await sweepTwice(elsewhere);
       elsewhere.witnesses.closeAll();
-      expect(await Bun.file(`${witness.dir}/owner.json`).exists()).toBe(true);
-      expect(await namesUnder(witness.dir)).toEqual(before);
+      expect(await Bun.file(`${witness.dir}/owner.json`).exists(), label).toBe(true);
+      expect(await namesUnder(witness.dir), label).toEqual(before);
       await unheld(witness.dir);
-      // Where it was recorded was all that kept it: a translator that says where it really runs removes it.
-      const here = world.translator({ session: UNRELATED });
-      await waitFor(
-        async (): Promise<boolean> => {
-          await here.witnesses.takeOver(SWEEPS).swept;
-          return !(await Bun.file(`${witness.dir}/owner.json`).exists());
-        },
-        "the folder swept",
-        (): boolean => false,
-      );
-    });
-  },
-);
+    }
+    // Where it was recorded was all that kept it: a translator that says where it really runs removes it.
+    const here = world.translator({ session: UNRELATED });
+    await waitFor(
+      async (): Promise<boolean> => {
+        await here.witnesses.takeOver(SWEEPS).swept;
+        return !(await Bun.file(`${witness.dir}/owner.json`).exists());
+      },
+      "the folder swept",
+      (): boolean => false,
+    );
+  });
+});

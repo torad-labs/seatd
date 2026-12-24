@@ -30,8 +30,13 @@ const ROWS: readonly (readonly [name: string, trace: Trace, outstanding: readonl
   ["an answer on another launch ends nothing", [ask("a", 1), reply("a")], ["a"]],
 ];
 
-test.each(ROWS)("%s", (_name, trace, outstanding) => {
-  expect(outstandingAfter(trace).map(({ id }) => id)).toEqual([...outstanding]);
+test("an answer or a withdrawal ends just the ask it names, on its own launch", () => {
+  for (const [name, trace, outstanding] of ROWS) {
+    expect(
+      outstandingAfter(trace).map(({ id }) => id),
+      name,
+    ).toEqual([...outstanding]);
+  }
 });
 
 /** A message typed in a running turn, `asked` first, and given only after the turn's result. */

@@ -12,15 +12,12 @@ const BYTES = {
 const USEC = { tenths: 4_500_000, minutes: 90_000_000, hours: 7_500_000_000 };
 
 describe("sizes", () => {
-  test("are said in the largest binary unit, with one decimal place only where it is not whole", () => {
+  test("sizes use binary units and round to the nearest tenth unless a ceiling forbids rounding up", () => {
     expect(sizeText(BYTES.zero)).toBe("0B");
     expect(sizeText(BYTES.half)).toBe("512B");
     expect(sizeText(BYTES.mebi)).toBe("512M");
     expect(sizeText(BYTES.fivePointTwoGibi)).toBe("5.2G");
     expect(sizeText(BYTES.eightGibi)).toBe("8G");
-  });
-
-  test("of what is left are never said to be more than there is", () => {
     expect(sizeText(BYTES.justUnderEightGibi)).toBe("8G");
     expect(sizeTextAtMost(BYTES.justUnderEightGibi)).toBe("7.9G");
     expect(sizeTextAtMost(BYTES.eightGibi)).toBe("8G");

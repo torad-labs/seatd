@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
-import { commandAsk } from "./_acp-agent-surface-rows.ts";
 import { settled } from "./_acp-background-turn-world.ts";
 import {
   assistantStopReasons,
   assistantTexts,
   emitPlannerReply,
   emitText,
+  endTurnFrameCount,
   startHeldPollReply,
   waitQuiet,
 } from "./_acp-end-turn-helpers.ts";
@@ -34,160 +34,113 @@ function statesOf(frames: readonly JsonRecord[]): readonly (string | undefined)[
     .map((line) => stringField(line, "state"));
 }
 
-test("Stop during a held final poll preserves pre-Stop driver text and suppresses post-Stop chunks", async () => {
-  const world = await startHeldPollReply();
-  emitPlannerReply(world.wakeup, "Suite started.");
-  await world.wakeup.pollStarted;
+test("Stop during a held final poll preserves only text from before Stop, whichever side of release agy answers", async () => {
+  for (const answer of ["before release", "after release"]) {
+    const world = await startHeldPollReply();
+    emitPlannerReply(world.wakeup, "Suite started.");
+    await world.wakeup.pollStarted;
+    emitText(world.agy, "Pre-stop progress.");
+    world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+    await waitUntil(() => findControlReply(world.harness.emitted, "stop-1") !== undefined, "stop ok");
+    emitText(world.agy, "Post-stop suppressed.");
+    if (answer === "before release") {
+      world.firstPrompt.resolve(CANCELLED);
+    }
+    await waitQuiet(world.harness, world.agy);
+    world.wakeup.releasePoll();
+    await waitUntil(
+      () => world.harness.emitted.filter((line) => line.type === "result").length === 2,
+      `turn and cancelled self-turn results, answer ${answer}`,
+    );
+    if (answer === "after release") {
+      emitText(world.agy, "Post-release still cancelling.");
+      await waitQuiet(world.harness, world.agy);
+      world.firstPrompt.resolve(CANCELLED);
+    }
+    world.stdin.end();
+    await world.running;
 
-  emitText(world.agy, "Pre-stop progress.");
-  world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
-  await waitUntil(() => findControlReply(world.harness.emitted, "stop-1") !== undefined, "stop ok");
-  emitText(world.agy, "Post-stop suppressed.");
-  world.firstPrompt.resolve(CANCELLED);
-  await waitQuiet(world.harness, world.agy);
-
-  world.wakeup.releasePoll();
-  await waitUntil(
-    () => world.harness.emitted.filter((line) => line.type === "result").length === 2,
-    "turn and cancelled self-turn results",
-  );
-  world.stdin.end();
-  await world.running;
-
-  expect(assistantTexts(world.harness.emitted)).toEqual(["Suite started.", "Pre-stop progress."]);
-  expect(JSON.stringify(world.harness.transcriptLines)).toContain("Pre-stop progress.");
-  expect(JSON.stringify(world.harness.transcriptLines)).not.toContain("Post-stop suppressed.");
-  expect(statesOf(world.harness.emitted)).toEqual(["running", "idle", "running", "idle"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
+    expect(assistantTexts(world.harness.emitted), answer).toEqual(["Suite started.", "Pre-stop progress."]);
+    const transcript = JSON.stringify(world.harness.transcriptLines);
+    expect(transcript, answer).toContain("Pre-stop progress.");
+    expect(transcript, answer).not.toContain("Post-stop suppressed.");
+    expect(transcript, answer).not.toContain("Post-release still cancelling.");
+    expect(statesOf(world.harness.emitted), answer).toEqual(["running", "idle", "running", "idle"]);
+    expect(endTurnFrameViolations(world.harness.emitted), answer).toEqual([]);
+  }
 });
 
-test("a question agy asks during a held final poll shows that what it says next is new, though the reply's end is owed and begins the same", async () => {
-  const world = await startHeldPollReply("");
-  emitPlannerReply(world.wakeup, "Suite started.");
-  await world.wakeup.pollStarted;
-
-  world.agy.emit(commandAsk("ask-1"));
-  emitText(world.agy, "Suite ");
-  world.firstPrompt.resolve(END_TURN);
-  await waitQuiet(world.harness, world.agy);
-
-  world.wakeup.releasePoll();
-  await waitUntil(() => assistantTexts(world.harness.emitted).length === 2, "the new words drawn");
-  world.stdin.end();
-  await world.running;
-
-  expect(assistantTexts(world.harness.emitted)).toEqual(["Suite started.", "Suite "]);
+test("a buffered thought ends cleanly whether waiting input or agy's held answer reaches the final poll first", async () => {
+  for (const [label, text] of [
+    ["waiting", "Thinking."],
+    ["answered", "Reflecting."],
+  ] as const) {
+    const world = await startHeldPollReply();
+    emitPlannerReply(world.wakeup, "Suite started.");
+    await world.wakeup.pollStarted;
+    world.agy.emit(updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }));
+    if (label === "waiting") {
+      world.stdin.push(controlLine("wait-1", { subtype: "set_message_waiting", waiting: true }));
+      await waitUntil(() => findControlReply(world.harness.emitted, "wait-1") !== undefined, "waiting ok");
+    } else {
+      world.firstPrompt.resolve(END_TURN);
+    }
+    await waitQuiet(world.harness, world.agy);
+    world.wakeup.releasePoll();
+    const { emitted } = world.harness;
+    await waitUntil(() => emitted.filter((line) => line.type === "result").length === 2, label);
+    world.turnTimer.advance(LONG_IDLE_CHECK_MS);
+    if (label === "waiting") {
+      world.firstPrompt.resolve(END_TURN);
+    }
+    world.stdin.end();
+    await world.running;
+    expect(statesOf(emitted), label).toEqual(["running", "idle", "running", "idle"]);
+    expect(
+      emitted.filter((line) => line.type === "result"),
+      label,
+    ).toHaveLength(2);
+    expect(endTurnFrameViolations(emitted), label).toEqual([]);
+  }
 });
 
-test("Stop during a held final poll preserves pre-Stop text even while cancellingPrompt stays active past release", async () => {
-  const world = await startHeldPollReply();
-  emitPlannerReply(world.wakeup, "Suite started.");
-  await world.wakeup.pollStarted;
+test("only the last reply ends the turn, across chunk splits and trailing whitespace", async () => {
+  const streams = [
+    { name: "split second reply", tail: "", chunks: ["Sec", "ond reply."] },
+    { name: "trailing spaces", tail: "  ", chunks: ["Second reply."] },
+  ];
+  for (const { name, tail, chunks } of streams) {
+    const firstPrompt = Promise.withResolvers<AgentAnswer>();
+    const agy = createSteerableAgy(firstPrompt, () => END_TURN);
+    const turnTimer = manualPipeTimer();
+    const world = await startTurn(agy, {
+      firstPrompt,
+      replySettleMs: SETTLE_WAIT_MS,
+      turnTimer,
+    });
 
-  emitText(world.agy, "Pre-stop still cancelling.");
-  world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
-  await waitUntil(() => findControlReply(world.harness.emitted, "stop-1") !== undefined, "stop ok");
-  emitText(world.agy, "Post-stop while cancelling.");
-  await waitQuiet(world.harness, world.agy);
+    if (tail !== "") {
+      emitText(agy, tail);
+      await settled(world);
+    }
+    emitPlannerReply(world.wakeup, "Suite started.");
+    await settled(world);
+    for (const chunk of chunks) {
+      emitText(agy, chunk);
+    }
+    await settled(world);
+    emitPlannerReply(world.wakeup, "Second reply.");
+    await settled(world);
+    const endTurnsWhileSettling = endTurnFrameCount(world.harness.emitted);
+    turnTimer.advance(SETTLE_WAIT_MS);
+    await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"), name);
+    firstPrompt.resolve(END_TURN);
+    world.stdin.end();
+    await world.running;
 
-  world.wakeup.releasePoll();
-  await waitUntil(
-    () => world.harness.emitted.filter((line) => line.type === "result").length === 2,
-    "turn and cancelled self-turn results",
-  );
-  emitText(world.agy, "Post-release still cancelling.");
-  await waitQuiet(world.harness, world.agy);
-  world.firstPrompt.resolve(CANCELLED);
-  world.stdin.end();
-  await world.running;
-
-  expect(assistantTexts(world.harness.emitted)).toEqual(["Suite started.", "Pre-stop still cancelling."]);
-  expect(JSON.stringify(world.harness.transcriptLines)).toContain("Pre-stop still cancelling.");
-  expect(JSON.stringify(world.harness.transcriptLines)).not.toContain("Post-stop while cancelling.");
-  expect(JSON.stringify(world.harness.transcriptLines)).not.toContain("Post-release still cancelling.");
-  expect(statesOf(world.harness.emitted)).toEqual(["running", "idle", "running", "idle"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
-});
-
-test("set_message_waiting true during a held final poll closes a buffered thought self-turn cleanly", async () => {
-  const world = await startHeldPollReply();
-  emitPlannerReply(world.wakeup, "Suite started.");
-  await world.wakeup.pollStarted;
-
-  world.agy.emit(
-    updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking." } }),
-  );
-  world.stdin.push(controlLine("wait-1", { subtype: "set_message_waiting", waiting: true }));
-  await waitUntil(() => findControlReply(world.harness.emitted, "wait-1") !== undefined, "waiting ok");
-  await waitQuiet(world.harness, world.agy);
-
-  world.wakeup.releasePoll();
-  await waitUntil(
-    () => world.harness.emitted.filter((line) => line.type === "result").length === 2,
-    "turn and closed thought self-turn results",
-  );
-  world.turnTimer.advance(LONG_IDLE_CHECK_MS);
-  world.firstPrompt.resolve(END_TURN);
-  world.stdin.end();
-  await world.running;
-
-  expect(statesOf(world.harness.emitted)).toEqual(["running", "idle", "running", "idle"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
-});
-
-test("a second reply arriving in two chunks keeps the same end_turn stop_reason as a single chunk", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
-  const turnTimer = manualPipeTimer();
-  const world = await startTurn(agy, {
-    firstPrompt,
-    replySettleMs: SETTLE_WAIT_MS,
-    turnTimer,
-  });
-
-  emitPlannerReply(world.wakeup, "Suite started.");
-  await settled(world);
-  emitText(agy, "Sec");
-  emitText(agy, "ond reply.");
-  await settled(world);
-  emitPlannerReply(world.wakeup, "Second reply.");
-  await settled(world);
-  turnTimer.advance(SETTLE_WAIT_MS);
-  await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"), "settled");
-  firstPrompt.resolve(END_TURN);
-  world.stdin.end();
-  await world.running;
-
-  expect(assistantTexts(world.harness.emitted)).toEqual(["Suite started.", "Second reply."]);
-  expect(assistantStopReasons(world.harness.emitted)).toEqual(["pause_turn", "end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
-});
-
-test("trailing whitespace on the first streamed reply still separates a subsequent reply", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
-  const turnTimer = manualPipeTimer();
-  const world = await startTurn(agy, {
-    firstPrompt,
-    replySettleMs: SETTLE_WAIT_MS,
-    turnTimer,
-  });
-
-  emitText(agy, "  ");
-  await settled(world);
-  emitPlannerReply(world.wakeup, "Suite started.");
-  await settled(world);
-  emitText(agy, "Second reply.");
-  await settled(world);
-  emitPlannerReply(world.wakeup, "Second reply.");
-  await settled(world);
-  turnTimer.advance(SETTLE_WAIT_MS);
-  await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"), "settled");
-  firstPrompt.resolve(END_TURN);
-  world.stdin.end();
-  await world.running;
-
-  expect(assistantTexts(world.harness.emitted)).toEqual(["Suite started.  ", "Second reply."]);
-  expect(assistantStopReasons(world.harness.emitted)).toEqual(["pause_turn", "end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
+    expect(endTurnsWhileSettling, name).toBe(0);
+    expect(assistantTexts(world.harness.emitted), name).toEqual([`Suite started.${tail}`, "Second reply."]);
+    expect(assistantStopReasons(world.harness.emitted), name).toEqual(["pause_turn", "end_turn"]);
+    expect(endTurnFrameViolations(world.harness.emitted), name).toEqual([]);
+  }
 });

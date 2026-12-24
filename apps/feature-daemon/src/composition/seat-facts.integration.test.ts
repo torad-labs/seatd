@@ -92,6 +92,8 @@ test("a spawn whose bookkeeping fails after launch is never announced live, nor 
       },
     },
   });
+  const session = createWaitSession(core, () => undefined);
+  const screen = session.waits.screen(SEAT, (view) => view.frame !== undefined);
   const { cursor } = observer.feed.since(undefined);
   const spawned = await core.seats.spawn(SPAWN);
   expect(spawned.ok).toBe(false);
@@ -101,6 +103,9 @@ test("a spawn whose bookkeeping fails after launch is never announced live, nor 
   expect(kinds.at(-1)).toBe("removed");
   expect(facts.filter((fact) => fact.kind === "screen" && fact.change === "opened")).toEqual([]);
   expect(facts.filter((fact) => fact.kind === "entered" && fact.phase === "live")).toEqual([]);
+  session.end("deadline");
+
+  expect(await screen).toMatchObject({ kind: "ended", ending: "deadline" });
 });
 
 test("a failed launch is absent to waits even while its leader is still being reaped", async () => {
@@ -130,24 +135,6 @@ test("a failed launch is absent to waits even while its leader is still being re
   expect(launched.ok).toBe(true);
   expect(await next).toMatchObject({ kind: "met", view: { pid: doubles.launcher.processes.at(-1)?.pid } });
   session.end("deadline");
-});
-
-test("a failed launch's screen is never seen by a wait, though its cleanup is heard", async () => {
-  const core = createMemoryCore(createMemoryDoubles(undefined), {
-    episodeExtensions: {
-      opened: (): ReplyFields => {
-        throw new Error("the extension could not open the episode");
-      },
-    },
-  });
-  const session = createWaitSession(core, () => undefined);
-  const screen = session.waits.screen(SEAT, (view) => view.frame !== undefined);
-
-  expect((await core.seats.spawn(SPAWN)).ok).toBe(false);
-  await until(() => core.seats.list().length === 0);
-  session.end("deadline");
-
-  expect(await screen).toMatchObject({ kind: "ended", ending: "deadline" });
 });
 
 test("a failed launch that stopped another seat first leaves that seat's stop heard", async () => {

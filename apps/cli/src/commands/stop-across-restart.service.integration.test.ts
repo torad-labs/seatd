@@ -69,7 +69,7 @@ async function stopOn(
 }
 
 describe("a stop a daemon on its way out does not take", () => {
-  test("retries quiesced stops across token rotation and only sends to an authenticated daemon", async () => {
+  test("a restart can refuse handshakes then quiesce stops; only authenticated stops reach the seat", async () => {
     const stops = [QUIESCED, QUIESCED, KILLED];
     const tries = stops.length;
     const scene = await sceneOf({
@@ -107,34 +107,29 @@ const OUT_OF_TIME: Readonly<Record<string, unknown>> = {
 };
 
 describe("a stop that keeps its minute end to end", () => {
-  test("a daemon that takes the stop and never answers ends it at 60 s, not at the client's five minutes", async () => {
-    const scene = await sceneOf({ hasToken: true, answers: { stops: [] } });
-    const { end, waitedMs } = await stopOn(scene);
-    expect([end, waitedMs <= DEADLINE_MS, scene.stopsAsked()]).toMatchObject([OUT_OF_TIME, true, 1]);
-  });
-
-  test("a handshake the daemon never answers runs within the minute, and no stop is sent", async () => {
-    const scene = await sceneOf({ hasToken: true, answers: { handshakes: [HOLD], stops: [KILLED] } });
-    const { end, waitedMs } = await stopOn(scene);
-    expect([end, waitedMs <= DEADLINE_MS, scene.stopsAsked()]).toMatchObject([OUT_OF_TIME, true, 0]);
-  });
-
-  test("a handshake that ends past the deadline sends nothing after it", async () => {
-    const scene = await sceneOf({ hasToken: true, answers: { stops: [KILLED] } });
-    const { end } = await stopOn(scene, { connectMs: DEADLINE_MS + 1 });
-    expect([end, scene.stopsAsked()]).toMatchObject([OUT_OF_TIME, 0]);
+  test("a held exchange or a late handshake never sends a stop after the deadline", async () => {
+    for (const [stage, handshakes, stops, sent] of [
+      ["stop", [], [], 1],
+      ["handshake", [HOLD], [KILLED], 0],
+    ] as const) {
+      const scene = await sceneOf({
+        hasToken: true,
+        answers: { handshakes: [...handshakes], stops: [...stops] },
+      });
+      const { end, waitedMs } = await stopOn(scene);
+      expect([end, waitedMs <= DEADLINE_MS, scene.stopsAsked()], stage).toMatchObject([
+        OUT_OF_TIME,
+        true,
+        sent,
+      ]);
+    }
+    const late = await sceneOf({ hasToken: true, answers: { stops: [KILLED] } });
+    const answer = await stopOn(late, { connectMs: DEADLINE_MS + 1 });
+    expect([answer.end, late.stopsAsked()]).toMatchObject([OUT_OF_TIME, 0]);
   });
 });
 
 describe("a stop that ends at its first answer", () => {
-  test("an unknown seat is the daemon's answer, and the stop is not sent again", async () => {
-    const scene = await sceneOf({ hasToken: true, answers: { stops: [UNKNOWN, KILLED] } });
-    const { end, waitedMs } = await stopOn(scene);
-    expect(end).toMatchObject({ kind: "answered", outcome: { ok: false, error: { error: "UNKNOWN_SEAT" } } });
-    expect(scene.stopsAsked()).toBe(1);
-    expect(waitedMs).toBe(0);
-  });
-
   test("a root with no token at all fails at once, since no daemon there will write one", async () => {
     const { end, waitedMs } = await stopOn(await sceneOf({ hasToken: false }));
     expect(end).toMatchObject({
@@ -145,11 +140,22 @@ describe("a stop that ends at its first answer", () => {
   });
 });
 
-describe("a stop a daemon took and went away before answering", () => {
-  test("is stopped when the next daemon does not know the seat, which only a stop that ran explains", async () => {
-    const scene = await sceneOf({ hasToken: true, answers: { stops: [CLOSE_CONNECTION, UNKNOWN] } });
+describe("a stop spanning a restart", () => {
+  test("UNKNOWN_SEAT is final and counts as stopped only if the earlier reply was lost", async () => {
+    const first = await sceneOf({ hasToken: true, answers: { stops: [UNKNOWN, KILLED] } });
+    const immediate = await stopOn(first);
+    expect(immediate.end).toMatchObject({
+      kind: "answered",
+      outcome: { ok: false, error: { error: "UNKNOWN_SEAT" } },
+    });
+    expect(first.stopsAsked()).toBe(1);
+    expect(immediate.waitedMs).toBe(0);
+    const lost = await sceneOf({ hasToken: true, answers: { stops: [CLOSE_CONNECTION, UNKNOWN] } });
+    expect((await stopOn(lost)).end).toEqual({ kind: "stoppedUnanswered" });
+    expect(lost.stopsAsked()).toBe(2);
+    const scene = await sceneOf({ hasToken: true, answers: { stops: [QUIESCED, UNKNOWN] } });
     const { end } = await stopOn(scene);
-    expect(end).toEqual({ kind: "stoppedUnanswered" });
+    expect(end).toMatchObject({ kind: "answered", outcome: { ok: false, error: { error: "UNKNOWN_SEAT" } } });
     expect(scene.stopsAsked()).toBe(2);
   });
 
@@ -157,13 +163,6 @@ describe("a stop a daemon took and went away before answering", () => {
     const scene = await sceneOf({ hasToken: true, answers: { stops: [CLOSE_CONNECTION, KILLED] } });
     const { end } = await stopOn(scene);
     expect(end).toEqual({ kind: "answered", outcome: { ok: true, value: { isKilled: true } } });
-    expect(scene.stopsAsked()).toBe(2);
-  });
-
-  test("whose stop a quiesced daemon refused, which did not run it, keeps the unknown seat as its answer", async () => {
-    const scene = await sceneOf({ hasToken: true, answers: { stops: [QUIESCED, UNKNOWN] } });
-    const { end } = await stopOn(scene);
-    expect(end).toMatchObject({ kind: "answered", outcome: { ok: false, error: { error: "UNKNOWN_SEAT" } } });
     expect(scene.stopsAsked()).toBe(2);
   });
 });

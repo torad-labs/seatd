@@ -2,52 +2,38 @@ import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { mcpReplyLine, parseSentMcp } from "./_pipe-desktop-call-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
-import type { DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
-import { createRelay, type Relay } from "./pipe-relay.service.ts";
 
 const SHORT_TIMEOUT_MS = 40;
 
-function desktopScene(options?: {
-  readonly id?: string;
-  readonly desktopTimeoutMs?: number;
-  readonly relay?: Relay;
-}): {
-  readonly control: PipeControlRunner;
-  readonly interceptor: DesktopCalls;
-  readonly toDesktop: string[];
-} {
+test("a bare tag is refused locally; a retry uses the picker id and ignores the previous call's late reply", async () => {
+  const { control, interceptor, toDesktop } = desktopScene();
   const bridge = pipeBindings.process.desktop.startSession;
-  const toDesktop: string[] = [];
-  const interceptor = createDesktopCalls({
-    writeToDesktop: (line: string): number => toDesktop.push(line),
-  });
-  const control = createPipeControl({
-    desktopMcp: {
-      bridge,
-      forwardMcp: (
-        serverName: string,
-        message: DesktopRecord,
-        callOptions?: { readonly timeoutMs?: number },
-      ) => interceptor.forward(serverName, message, callOptions),
-    },
-    uuid: (): string => options?.id ?? "test",
-    ...(options?.relay !== undefined && { relay: options.relay }),
-    ...(options?.desktopTimeoutMs !== undefined && { desktopTimeoutMs: options.desktopTimeoutMs }),
-  });
-  return { control, interceptor, toDesktop };
-}
+  expect(control.capabilities()).not.toContain("desktop-set-model");
+  expect(
+    await control.execute({
+      id: "ctrl-bare",
+      kind: "desktopSetModel",
+      hostSession: "local_t",
+      model: "[1m]",
+    }),
+  ).toMatchObject({ ok: false, errorKind: "refused" });
+  expect(toDesktop).toEqual([]);
 
-test("desktopSetModel calls set_session_model with pickerModelIdOf even when the seat runs --agy", async () => {
-  const bridge = pipeBindings.process.desktop.startSession;
-  const { control, interceptor, toDesktop } = desktopScene({ id: "u-1" });
-  const pending = control.execute({
-    id: "ctrl-1",
-    kind: "desktopSetModel",
-    hostSession: "local_target",
-    model: "claude-opus-4-6[1m]",
+  const target = { kind: "desktopSetModel", hostSession: "local_target", model: "claude-opus-4-6" } as const;
+  expect(await control.execute({ ...target, id: "ctrl-to" })).toMatchObject({
+    ok: false,
+    errorKind: "uncertain",
+    reason: expect.stringContaining("may still switch"),
   });
-  const sent = parseSentMcp(toDesktop[0] ?? "");
+  const timedOut = parseSentMcp(toDesktop[0] ?? "");
+  const pending = control.execute({ ...target, id: "ctrl-1", model: `${target.model}[1m]` });
+  const sent = parseSentMcp(toDesktop[1] ?? "");
+  expect(
+    interceptor.tryTakeAnswer(
+      mcpReplyLine(timedOut.requestId, { jsonrpc: "2.0", id: "x", result: { content: [] } }),
+    ),
+  ).toBe(true);
   expect(sent.subtype).toBe("mcp_message");
   expect(sent.serverName).toBe("ccd_session_mgmt");
   expect(sent.toolName).toBe("set_session_model");
@@ -60,7 +46,7 @@ test("desktopSetModel calls set_session_model with pickerModelIdOf even when the
     interceptor.tryTakeAnswer(
       mcpReplyLine(sent.requestId, {
         jsonrpc: "2.0",
-        id: "seatd-set-model-u-1",
+        id: "seatd-set-model-test",
         result: { content: [{ type: "text", text: "Model updated for local_target" }] },
       }),
     ),
@@ -74,129 +60,84 @@ test("desktopSetModel calls set_session_model with pickerModelIdOf even when the
   interceptor.stop();
 });
 
-test("desktopSetModel returns refused on explicit Desktop MCP error, and a call that may still land on timeout", async () => {
-  const { control, interceptor, toDesktop } = desktopScene({
-    id: "u-err",
+function desktopScene(): {
+  readonly control: PipeControlRunner;
+  readonly interceptor: DesktopCalls;
+  readonly toDesktop: string[];
+} {
+  const bridge = pipeBindings.process.desktop.startSession;
+  const toDesktop: string[] = [];
+  let nextId = 0;
+  const interceptor = createDesktopCalls({
+    writeToDesktop: (line: string): number => toDesktop.push(line),
+    uuid: (): string => {
+      nextId += 1;
+      return `u-${nextId}`;
+    },
+  });
+  const control = createPipeControl({
+    desktopMcp: {
+      bridge,
+      forwardMcp: interceptor.forward,
+    },
     desktopTimeoutMs: SHORT_TIMEOUT_MS,
+    uuid: (): string => "test",
   });
-  const refusedCall = control.execute({
-    id: "ctrl-err",
-    kind: "desktopSetModel",
-    hostSession: "local_target",
-    model: "bad-model",
-  });
-  const sent = parseSentMcp(toDesktop[0] ?? "");
-  interceptor.tryTakeAnswer(
-    mcpReplyLine(sent.requestId, {
-      jsonrpc: "2.0",
-      id: "seatd-set-model-u-err",
-      result: { isError: true, content: [{ type: "text", text: 'Unknown model "bad-model"' }] },
-    }),
-  );
-  expect(await refusedCall).toEqual({
-    id: "ctrl-err",
-    ok: false,
-    reason: 'Unknown model "bad-model"',
-    errorKind: "refused",
-  });
-
-  expect(
-    await control.execute({
-      id: "ctrl-to",
-      kind: "desktopSetModel",
-      hostSession: "local_target",
-      model: "claude-opus-4-6",
-    }),
-  ).toMatchObject({ ok: false, errorKind: "uncertain", reason: expect.stringContaining("may still switch") });
+  return { control, interceptor, toDesktop };
+}
+test("only an explicit rejection at the envelope, RPC or tool layer makes a failed switch certain", async () => {
+  const { control, interceptor, toDesktop } = desktopScene();
+  const rpc = { jsonrpc: "2.0", id: "seatd-set-model-test" };
+  const incomplete =
+    "Desktop returned an unmatched or incomplete model reply; the switch may still take effect";
+  const badModel = 'Unknown model "bad-model"';
+  for (const [id, hostSession, model, reply, errorKind, reason] of [
+    [
+      "tool",
+      "local_target",
+      "bad-model",
+      { ...rpc, result: { isError: true, content: [{ type: "text", text: badModel }] } },
+      "refused",
+      badModel,
+    ],
+    [
+      "rpc",
+      "local_target",
+      "claude-opus-4-6",
+      { ...rpc, error: { code: -32_602, message: "No such session" } },
+      "refused",
+      "No such session",
+    ],
+    ["envelope", "self", "opus", undefined, "refused", "User declined"],
+    [
+      "wrong id",
+      "self",
+      "opus",
+      { id: "wrong", result: { content: [{ type: "text", text: "Success elsewhere" }] } },
+      "uncertain",
+      incomplete,
+    ],
+    ["empty", "self", "opus", { id: rpc.id, result: {} }, "uncertain", incomplete],
+  ] as const) {
+    const pending = control.execute({ id, kind: "desktopSetModel", hostSession, model });
+    const sent = parseSentMcp(toDesktop.at(-1) ?? "");
+    expect(sent.toolArgs, id).toEqual({
+      ...pipeBindings.process.desktop.startSession.wireObject([["session_id", hostSession]]),
+      model,
+    });
+    let answer: string;
+    if (reply === undefined) {
+      const response = Object.fromEntries([
+        ["request_id", sent.requestId],
+        ["subtype", "error"],
+        ["error", "User declined"],
+      ]);
+      answer = JSON.stringify({ type: "control_response", response });
+    } else {
+      answer = mcpReplyLine(sent.requestId, reply);
+    }
+    expect(interceptor.tryTakeAnswer(answer), id).toBe(true);
+    expect(await pending, id).toEqual({ id, ok: false, reason, errorKind });
+  }
   interceptor.stop();
-});
-
-test("a Desktop seat advertises desktop-set-model before Desktop's first line arrives, not pipe-set-model", () => {
-  const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
-  const scene = desktopScene({ relay });
-  expect(scene.control.capabilities()).toContain("desktop-set-model");
-  expect(scene.control.capabilities()).not.toContain("pipe-set-model");
-  scene.interceptor.stop();
-});
-
-test("Desktop refusals and empty model IDs settle immediately; a later timed-out reply is still absorbed", async () => {
-  const scene = desktopScene({ desktopTimeoutMs: SHORT_TIMEOUT_MS });
-  const refusing = scene.control.execute({
-    id: "ctrl-rpc",
-    kind: "desktopSetModel",
-    hostSession: "local_target",
-    model: "claude-opus-4-6",
-  });
-  const sent = parseSentMcp(scene.toDesktop[0] ?? "");
-  scene.interceptor.tryTakeAnswer(
-    mcpReplyLine(sent.requestId, {
-      jsonrpc: "2.0",
-      id: "seatd-set-model-test",
-      error: { code: -32_602, message: "No such session" },
-    }),
-  );
-  expect(await refusing).toEqual({
-    id: "ctrl-rpc",
-    ok: false,
-    reason: "No such session",
-    errorKind: "refused",
-  });
-
-  expect(
-    await scene.control.execute({
-      id: "ctrl-bare",
-      kind: "desktopSetModel",
-      hostSession: "local_t",
-      model: "[1m]",
-    }),
-  ).toMatchObject({ ok: false, errorKind: "refused" });
-  expect(scene.toDesktop).toHaveLength(1);
-  const outcome = await scene.control.execute({
-    id: "ctrl-late",
-    kind: "desktopSetModel",
-    hostSession: "local_target",
-    model: "claude-opus-4-6",
-  });
-  expect(outcome).toMatchObject({ ok: false, errorKind: "uncertain" });
-  const timedOut = parseSentMcp(scene.toDesktop[1] ?? "");
-  const late = mcpReplyLine(timedOut.requestId, { jsonrpc: "2.0", id: "x", result: { content: [] } });
-  expect(scene.interceptor.tryTakeAnswer(late)).toBe(true);
-  scene.interceptor.stop();
-});
-
-test("an outer Desktop denial is a refusal, not an unanswered model change", async () => {
-  const scene = desktopScene();
-  const pending = scene.control.execute({
-    id: "model",
-    kind: "desktopSetModel",
-    hostSession: "self",
-    model: "opus",
-  });
-  const sent = parseSentMcp(scene.toDesktop[0] ?? "");
-  expect(sent.toolArgs?.session_id).toBe("self");
-  const response = Object.fromEntries([
-    ["request_id", sent.requestId],
-    ["subtype", "error"],
-    ["error", "User declined"],
-  ]);
-  scene.interceptor.tryTakeAnswer(JSON.stringify({ type: "control_response", response }));
-  expect(await pending).toMatchObject({ ok: false, reason: "User declined", errorKind: "refused" });
-  scene.interceptor.stop();
-});
-
-test.each([
-  { id: "wrong", result: { content: [{ type: "text", text: "Success elsewhere" }] } },
-  { id: "seatd-set-model-test", result: {} },
-])("an unconfirmed tool result cannot certify a model change: %j", async (reply) => {
-  const scene = desktopScene();
-  const pending = scene.control.execute({
-    id: "model",
-    kind: "desktopSetModel",
-    hostSession: "self",
-    model: "opus",
-  });
-  const sent = parseSentMcp(scene.toDesktop[0] ?? "");
-  scene.interceptor.tryTakeAnswer(mcpReplyLine(sent.requestId, reply));
-  expect(await pending).toMatchObject({ ok: false, errorKind: "uncertain" });
-  scene.interceptor.stop();
 });

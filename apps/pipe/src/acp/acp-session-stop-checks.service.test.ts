@@ -55,22 +55,6 @@ function bothWays(before: readonly TraceEvent[]): readonly (readonly string[])[]
   return [stopped, ran].map(brokenBy);
 }
 
-test("with agy open and idle, a Stop owes the message it reached a stopped answer, and giving it to agy breaks the rule", () => {
-  expect(bothWays([OPENED, USER_1, ...stop("d-2")])).toEqual([
-    [],
-    ["a message a Stop reached before agy was given it never reaches agy"],
-  ]);
-});
-
-test("a Stop while a turn agy began itself may be open allows the stopped answer and owes none", () => {
-  expect(bothWays([OPENED, OWN_TURN, USER_1, ...stop("d-2")])).toEqual([[], []]);
-});
-
-test("a turn agy began itself ends at its result naming no message; a Stop after it owes the stopped answer", () => {
-  const [, ran] = bothWays([OPENED, OWN_TURN, result(null), USER_1, ...stop("d-2")]);
-  expect(ran).toEqual(["a message a Stop reached before agy was given it never reaches agy"]);
-});
-
 test("a Stop while agy has not answered a prompt whose turn ended allows the stopped answer and owes none", () => {
   const held: readonly TraceEvent[] = [
     OPENED,
@@ -89,13 +73,21 @@ function shown(state: string): TraceEvent {
   return frame({ type: "system", subtype: "session_state_changed", state });
 }
 
-test("a Stop while Desktop is shown the session running is that turn's and owes none; once shown idle, it owes", () => {
-  const whileRunning = bothWays([OPENED, USER_1, shown("running"), ...stop("d-2"), shown("idle")]);
-  const onceIdle = bothWays([OPENED, USER_1, shown("running"), shown("idle"), ...stop("d-2")]);
-  expect([whileRunning, onceIdle]).toEqual([
-    [[], []],
-    [[], ["a message a Stop reached before agy was given it never reaches agy"]],
-  ]);
+test("Stop catches waiting work only when idle, judged at the press, not when the result arrives", () => {
+  const press: Trace = [USER_1, ...stop("d-2")];
+  const running = shown("running");
+  const idle = shown("idle");
+  const blocked = ["a message a Stop reached before agy was given it never reaches agy"];
+  const rows: readonly [string, Trace, readonly string[]][] = [
+    ["before own work", press, blocked],
+    ["during own work", [OWN_TURN, ...press], []],
+    ["after own work", [OWN_TURN, result(null), ...press], blocked],
+    ["idle reported after Stop", [USER_1, running, ...stop("d-2"), idle], []],
+    ["idle reported before Stop", [USER_1, running, idle, ...stop("d-2")], blocked],
+  ];
+  for (const [label, events, ifGiven] of rows) {
+    expect(bothWays([OPENED, ...events]), label).toEqual([[], ifGiven]);
+  }
 });
 
 const TURN_STOP =
@@ -104,22 +96,16 @@ const TURN_STOP =
 const LOST_AS_SUCCESS =
   "a message agy refused or lost is given to it again, or its turn's result is an error";
 
-/** A turn whose `agy` was lost holding its prompt, then Stopped, then ended with `end`. */
-function lostThenStopped(end: TraceEvent): Trace {
-  return [
-    USER_1,
-    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
-    { kind: "prompt_end", prompt: 1, ending: "ended" },
-    ...stop("d-2"),
-    end,
-    SETTLED,
-  ];
-}
+const PROMPT: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
+const LOST: TraceEvent = { kind: "prompt_end", prompt: 1, ending: "ended" };
 
-test("a turn a Stop ended after agy was lost holding it says stopped; an error or a success that is not stopped breaks", () => {
-  expect(
-    [stoppedResult("user-1"), result("user-1", true), result("user-1")].map(lostThenStopped).map(brokenBy),
-  ).toEqual([[], [TURN_STOP], [TURN_STOP, LOST_AS_SUCCESS]]);
+test("a turn stopped once its agy was lost must be reported stopped, never plain error or success", () => {
+  const outcomes = [stoppedResult("user-1"), result("user-1", true), result("user-1")];
+  expect(outcomes.map((end) => brokenBy([USER_1, PROMPT, LOST, ...stop("d-2"), end, SETTLED]))).toEqual([
+    [],
+    [TURN_STOP],
+    [TURN_STOP, LOST_AS_SUCCESS],
+  ]);
 });
 
 /**

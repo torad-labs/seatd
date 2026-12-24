@@ -3,7 +3,13 @@ import type { InputBox } from "#kernel/input-box.ts";
 import claudeTyping from "../../../../../fixtures/screen-corpus/frames/claude-typing.json" with {
   type: "json",
 };
-import { hasEchoed, INPUT_UNAVAILABLE, isInputEmpty, readInputLine } from "./input-line.policy.ts";
+import {
+  hasEchoed,
+  INPUT_UNAVAILABLE,
+  isInputEmpty,
+  readInputLine,
+  showsInputBox,
+} from "./input-line.policy.ts";
 import type { InputCell, InputCells } from "./submit.types.ts";
 
 /** Claude Code 2.1.302 at 80 by 24, a sentence typed into its input box and erased, never submitted. */
@@ -70,105 +76,137 @@ const noCells = (): InputCells => [];
 /** Claude Code's input box, as the recorded session draws it: the fixture the frames below are read with. */
 const CLAUDE_CODE_BOX: InputBox = { ruleGlyph: "─", prompt: "❯", indent: 2, placeholder: PLACEHOLDER_SHAPE };
 
-describe("profile-defined input borders", () => {
-  const box: InputBox = {
-    ruleGlyph: "=",
-    rulePattern: LABELED_RULE,
-    prompt: ">",
-    indent: 2,
-    placeholder: PLACEHOLDER_SHAPE,
-  };
-
-  test("a labeled box requires a dim placeholder unless its profile opts into shape alone", () => {
-    const frame = `banner\n=== session label ===\n> ${PLACEHOLDER}\n=======\nstatus\n`;
-    const typed = frame.replace(PLACEHOLDER, "hello");
-    expect(
-      readInputLine(typed, { readCells: drawn(typed), box: { ...box, placeholderStyle: "pattern" } }),
-    ).toBe("hello");
-    expect(readInputLine(frame, { readCells: drawn(frame, PLACEHOLDER), box })).toBe("");
-    expect(readInputLine(frame, { readCells: drawn(frame), box })).toBe(PLACEHOLDER);
-    expect(
-      readInputLine(frame, { readCells: drawn(frame), box: { ...box, placeholderStyle: "pattern" } }),
-    ).toBe("");
-  });
-});
-
 /** A frame read as a seat whose harness draws Claude Code's box. */
 function readClaudeBox(frame: string, readCells: () => InputCells): string {
   return readInputLine(frame, { readCells, box: CLAUDE_CODE_BOX });
 }
 
-test("a plain terminal drops blank rows and trailing whitespace, preserving indentation and order", () => {
-  const options = { readCells: noCells, box: undefined };
-  expect(readInputLine("", options)).toBe("");
-  expect(readInputLine("   \n\t\n\n", options)).toBe("");
-  const plain = "   > hello\nsecond";
-  expect(readInputLine("   > hello   \r\n\n   \nsecond\n", options)).toBe(plain);
-  expect(readInputLine(plain, options)).toBe(plain);
-});
-
 describe("reading Claude Code's input box", () => {
   const boxFrames = claudeFrames.filter((frame) => frame.includes("\n❯"));
 
-  test("the recorded typing sequence reads only the prompt and reaches the complete wrapped echo", () => {
-    const typed = boxFrames.filter((frame) => !frame.includes(PLACEHOLDER));
-    const lines = typed.map((frame) => readClaudeBox(frame, drawn(frame)));
-    const target = squeezed(TYPED);
-    expect(lines.filter((line) => isInputEmpty(line) || !target.startsWith(squeezed(line)))).toEqual([]);
-    const wrapped =
-      "Refactor the screen model so the hash is computed natively and only when\nrows change, then rerun parity";
-    expect(lines).toContain(wrapped);
-    expect(hasEchoed(wrapped, { text: TYPED })).toBe(true);
-  });
-
-  test("only the lowest box is live, including when the user clears it", () => {
-    const history = `${RULE}\n❯ an older box\n${RULE}\n${RULE}\n❯`;
-    const frame = `${history}\u00a0hello\n${RULE}\n  status\n`;
-    const cleared = `${history}\n${RULE}\n  status\n`;
-    expect(readClaudeBox(frame, drawn(frame))).toBe("hello");
-    expect(readClaudeBox(cleared, drawn(cleared))).toBe("");
-  });
-
-  test("neither an unfinished box nor a dialog selector counts as input, even with a broad echo pattern", () => {
-    const partial = `banner\n${RULE}\n❯ hello\n  status\n`;
-    const selector = `${RULE}\n Accessing workspace:\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n`;
-    for (const frame of [partial, selector]) {
-      const line = readClaudeBox(frame, drawn(frame));
-      expect(line).toBe(INPUT_UNAVAILABLE);
-      expect(isInputEmpty(line)).toBe(false);
-      expect(["hello", "Yes", "1"].filter((text) => hasEchoed(line, { text }))).toEqual([]);
-      expect(hasEchoed(line, { text: "No, exit", echoPattern: ANY_LINE })).toBe(false);
+  test("the recording goes from empty placeholder to typed prefixes and a complete wrapped echo", () => {
+    const firstBox = claudeFrames.findIndex((frame) => frame.includes("\n❯"));
+    expect(firstBox).toBeGreaterThan(0);
+    for (const frame of claudeFrames.slice(0, firstBox)) {
+      expect(showsInputBox(frame, CLAUDE_CODE_BOX)).toBe(false);
     }
+    for (const frame of boxFrames) {
+      expect(showsInputBox(frame, CLAUDE_CODE_BOX)).toBe(true);
+    }
+    const placeholderFrames = boxFrames.filter((frame) => frame.includes(PLACEHOLDER));
+    expect(placeholderFrames.length).toBeGreaterThan(0);
+    for (const frame of placeholderFrames) {
+      expect(isInputEmpty(readClaudeBox(frame, drawn(frame, PLACEHOLDER)))).toBe(true);
+    }
+    for (const frame of boxFrames.filter((candidate) => !candidate.includes(PLACEHOLDER))) {
+      const line = readClaudeBox(frame, drawn(frame));
+      expect(isInputEmpty(line)).toBe(false);
+      expect(squeezed(TYPED).startsWith(squeezed(line))).toBe(true);
+    }
+    const wrapped = boxFrames.find((frame) => frame.includes("\n  rows change, then rerun parity\n"));
+    expect(wrapped).toBeDefined();
+    const line = readClaudeBox(wrapped ?? "", drawn(wrapped ?? ""));
+    expect(line).toBe(
+      "Refactor the screen model so the hash is computed natively and only when\nrows change, then rerun parity",
+    );
+    expect(hasEchoed(line, { text: TYPED })).toBe(true);
   });
 });
 
-describe("reading a seat whose harness draws another box, a composer, or none", () => {
-  test("only matching borders switch plain output to a composer, without guessing dim text is a placeholder", () => {
-    const frame = `banner\n${RULE}\n❯ hello\n${RULE}\n  status\n`;
-    const readCells = drawn(frame);
-    const box: InputBox = { ruleGlyph: "═", prompt: ">>", indent: 3, placeholder: undefined };
-    expect(readInputLine(frame, { readCells, box: undefined })).toBe(frame.trimEnd());
-    expect(readInputLine(frame, { readCells, box })).toBe(INPUT_UNAVAILABLE);
-    const own = `banner\n${DOUBLE_RULE}\n>> Try "this"\n   second row\n${DOUBLE_RULE}\nstatus\n`;
-    expect(readInputLine(own, { readCells: drawn(own, 'Try "this"'), box })).toBe('Try "this"\nsecond row');
-  });
+test("only the lowest complete box supplies a draft; incomplete borders and dialog selectors never echo", () => {
+  for (const [label, frame, expected] of [
+    ["blank", `banner\n${RULE}\n❯\n${RULE}\n  status\n`, ""],
+    ["cleared", `${RULE}\n❯ an older box\n${RULE}\n${RULE}\n❯\n${RULE}\n  status\n`, ""],
+    ["bottom", `${RULE}\n❯ an older box\n${RULE}\n${RULE}\n❯\u00a0hello\n${RULE}\n  status\n`, "hello"],
+    ["no bottom", `banner\n${RULE}\n❯ hello\n  status\n`, INPUT_UNAVAILABLE],
+    [
+      "trust",
+      `${RULE}\n Accessing workspace:\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n`,
+      INPUT_UNAVAILABLE,
+    ],
+    [
+      "exit",
+      `${RULE}\n Accessing workspace:\n\n ❯ No, exit\n   Yes, I trust this folder\n`,
+      INPUT_UNAVAILABLE,
+    ],
+  ] as const) {
+    const line = readClaudeBox(frame, drawn(frame));
+    expect(line, label).toBe(expected);
+    expect(isInputEmpty(line), label).toBe(expected === "");
+    expect(showsInputBox(frame, CLAUDE_CODE_BOX), label).toBe(expected !== INPUT_UNAVAILABLE);
+    expect(hasEchoed(line, { text: "hello" }), label).toBe(expected === "hello");
+    expect(hasEchoed(line, { text: "1" }), label).toBe(false);
+    expect(hasEchoed(line, { text: "Yes" }), label).toBe(false);
+  }
+  expect(hasEchoed(INPUT_UNAVAILABLE, { text: "No, exit", echoPattern: ANY_LINE })).toBe(false);
+  expect(["", " ", "> "].filter(isInputEmpty)).toEqual([""]);
 });
 
-describe("telling Claude Code's placeholder from text typed in its shape", () => {
-  test("only fully dim cells prove the placeholder is not a typed command in every recorded frame", () => {
+test("the same frame needs the configured border, prompt and indent; a plain terminal reads it whole", () => {
+  const box: InputBox = { ruleGlyph: "═", prompt: ">>", indent: 3, placeholder: undefined };
+  for (const [frame, expected] of [
+    [
+      `banner\n${DOUBLE_RULE}\n>> first row\n   second row\n${DOUBLE_RULE}\nstatus\n`,
+      "first row\nsecond row",
+    ],
+    [`${DOUBLE_RULE}\n>> Try "this"\n${DOUBLE_RULE}\n`, 'Try "this"'],
+    [
+      `banner\n${DOUBLE_RULE}\n>> Try "this"\n   second row\n${DOUBLE_RULE}\nstatus\n`,
+      'Try "this"\nsecond row',
+    ],
+    [`banner\n${RULE}\n❯ hello\n${RULE}\n`, INPUT_UNAVAILABLE],
+    [`banner\n${RULE}\n❯ hello\n${RULE}\n  status\n`, INPUT_UNAVAILABLE],
+  ] as const) {
+    const readCells = drawn(frame, 'Try "this"');
+    expect(readInputLine(frame, { readCells, box }), frame).toBe(expected);
+    expect(readInputLine(frame, { readCells, box: undefined }), frame).toBe(frame.trimEnd());
+  }
+  // Blank rows and what trails a row are dropped; an indent and the rows' order are not.
+  const plain = "   > hello\nsecond";
+  for (const [screen, expected] of [
+    ["", ""],
+    ["   \n\t\n\n", ""],
+    ["   > hello   \r\n\n   \nsecond\n", plain],
+    [plain, plain],
+  ] as const) {
+    const label = JSON.stringify(screen);
+    expect(readInputLine(screen, { readCells: noCells, box: undefined }), label).toBe(expected);
+  }
+});
+
+/** A configured box whose borders are `=` rules, the top one with a label in it. */
+const LABELED_BOX: InputBox = {
+  ruleGlyph: "=",
+  rulePattern: LABELED_RULE,
+  prompt: ">",
+  indent: 2,
+  placeholder: PLACEHOLDER_SHAPE,
+};
+
+describe("telling a placeholder from text typed in its shape", () => {
+  test("only fully dim cells prove a placeholder in every recorded frame, unless a profile opts into shape alone", () => {
     const placeholders = claudeFrames.filter((frame) => frame.includes(`\n❯\u00a0${PLACEHOLDER}\n`));
     expect(placeholders.length).toBeGreaterThan(0);
-    for (const frame of placeholders) {
-      expect(readClaudeBox(frame, drawn(frame, PLACEHOLDER))).toBe("");
-      expect(readClaudeBox(frame, drawn(frame))).toBe(PLACEHOLDER);
-      expect(readClaudeBox(frame, noCells)).toBe(PLACEHOLDER);
+    for (const [index, frame] of placeholders.entries()) {
+      const label = `placeholder frame ${index}`;
+      expect(readClaudeBox(frame, drawn(frame, PLACEHOLDER)), label).toBe("");
+      expect(readClaudeBox(frame, drawn(frame)), label).toBe(PLACEHOLDER);
+      expect(readClaudeBox(frame, noCells), label).toBe(PLACEHOLDER);
       const text = 'Try "another command"';
       const typed = frame.replace(PLACEHOLDER, text);
       const line = readClaudeBox(typed, drawn(typed));
-      expect(line).toBe(text);
-      expect(hasEchoed(line, { text })).toBe(true);
-      expect(readClaudeBox(typed, drawn(typed, 'Try "another'))).toBe(text);
+      expect(line, label).toBe(text);
+      expect(hasEchoed(line, { text }), label).toBe(true);
+      expect(readClaudeBox(typed, drawn(typed, 'Try "another')), label).toBe(text);
     }
+
+    const labeled = `banner\n=== session label ===\n> ${PLACEHOLDER}\n=======\nstatus\n`;
+    const typed = labeled.replace(PLACEHOLDER, "hello");
+    const byShape: InputBox = { ...LABELED_BOX, placeholderStyle: "pattern" };
+    expect(readInputLine(typed, { readCells: drawn(typed), box: byShape })).toBe("hello");
+    expect(readInputLine(labeled, { readCells: drawn(labeled, PLACEHOLDER), box: LABELED_BOX })).toBe("");
+    expect(readInputLine(labeled, { readCells: drawn(labeled), box: LABELED_BOX })).toBe(PLACEHOLDER);
+    expect(readInputLine(labeled, { readCells: drawn(labeled), box: byShape })).toBe("");
   });
 });
 
@@ -182,18 +220,10 @@ describe("telling a placeholder from typed text behind a prompt drawn with a wid
   };
   const frame = `banner\n${RULE}\n界> ${PLACEHOLDER}\n${RULE}\nstatus\n`;
 
-  test("a three-column prompt still distinguishes a dim placeholder from the same words typed", () => {
+  test("only matching dim cells after the full wide prompt hide the placeholder", () => {
     expect(readInputLine(frame, { readCells: drawn(frame, PLACEHOLDER), box: WidePromptBox })).toBe("");
     expect(readInputLine(frame, { readCells: drawn(frame), box: WidePromptBox })).toBe(PLACEHOLDER);
     const otherPrompt = drawn(`banner\n${RULE}\n囗> ${PLACEHOLDER}\n${RULE}\nstatus\n`, PLACEHOLDER);
     expect(readInputLine(frame, { readCells: otherPrompt, box: WidePromptBox })).toBe(PLACEHOLDER);
-  });
-});
-
-describe("judging the input line", () => {
-  test("only an empty line is empty", () => {
-    expect(isInputEmpty("")).toBe(true);
-    expect(isInputEmpty(" ")).toBe(false);
-    expect(isInputEmpty("> ")).toBe(false);
   });
 });

@@ -1,16 +1,17 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
+import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { answerTo as agyAnswerTo } from "../acp/_acp-settings-write.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord } from "../acp/acp.types.ts";
-import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonValue } from "../acp/acp-json.types.ts";
-import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
-import type { CodexSessionDeps } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
-import { runCodexSession } from "./codex-session.service.ts";
+import {
+  DEFAULT_EDGES,
+  endTurn,
+  initialized,
+  openWorld,
+  resultsOf,
+  userLine,
+} from "./_codex-send-now-world.ts";
 
 /*
  * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied, alone or with
@@ -30,14 +31,6 @@ const REPLY_LIMIT = 600;
 const START_SESSION_RULE = "mcp__ccd_session__start_session";
 const MORE_LEFT_OUT = /and \d+ more/u;
 
-interface CodexWorld {
-  readonly codex: FakeRpc;
-  readonly emitted: JsonRecord[];
-  readonly stdin: LineStream;
-  readonly running: Promise<void>;
-}
-
-/** What Desktop reads of the reply to one settings write, the Codex calls made, and the effort its next turn has. */
 interface CodexWriteAnswer {
   readonly subtype: string | undefined;
   readonly text: string;
@@ -45,90 +38,39 @@ interface CodexWriteAnswer {
   readonly nextTurnEffort: JsonValue | undefined;
 }
 
-function codexDeps(emitted: JsonRecord[], codex: FakeRpc): CodexSessionDeps {
-  let seq = 0;
-  return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--session-id=codex-settings-refusal"]),
-    now: () => Date.now(),
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (): void => undefined,
-    startCodex: () => Promise.resolve({ connection: codex.connection, reason: "" }),
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
-    openTranscript: () => ({
-      readExisting: () => Promise.resolve(undefined),
-      appendLine: (): Promise<void> => Promise.resolve(),
-    }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-  };
-}
-
-function fakeCodex(): FakeRpc {
-  let turns = 0;
-  return createFakeCodex((method) => {
-    if (method === "initialize") {
-      return { kind: "result", result: { userAgent: "codex/0.170.0" } };
-    }
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    if (method === "turn/start") {
-      turns += 1;
-      return { kind: "result", result: { turn: { id: `turn-${turns}` } } };
-    }
-    return { kind: "result", result: {} };
+/** Each write is followed by a real turn in the same session. A partial application cannot hide behind a restart. */
+async function codexAnswers<T extends string>(
+  rows: readonly (readonly [T, JsonValue | undefined])[],
+): Promise<Map<T, CodexWriteAnswer>> {
+  const world = openWorld({
+    ...DEFAULT_EDGES,
+    argv: ["--model=claude-oai--6.2-sol", "--session-id=codex-settings-refusal"],
   });
+  await initialized(world);
+  const answers = new Map<T, CodexWriteAnswer>();
+  for (const [index, [name, settings]] of rows.entries()) {
+    const turn = index + 1;
+    const id = `write-${turn}`;
+    world.stdin.push(controlLine(id, { subtype: "apply_flag_settings", settings }));
+    await waitUntil(() => findControlReply(world.emitted, id) !== undefined, `${name} answered`);
+    world.stdin.push(userLine(`u-${turn}`));
+    await waitUntil(() => world.given.length === turn, `${name}: next turn`);
+    const response = recordField(findControlReply(world.emitted, id), "response");
+    const started = world.codex.calls.filter((entry) => entry.method === "turn/start").at(-1);
+    answers.set(name, {
+      subtype: stringField(response, "subtype"),
+      text: stringField(response, "error") ?? "",
+      code: stringField(response, "error_code"),
+      nextTurnEffort: started?.params.effort,
+    });
+    endTurn(world, `turn-${turn}`);
+    await waitUntil(() => resultsOf(world).length === turn, `${name}: result`);
+  }
+  world.stdin.end();
+  await world.running;
+  return answers;
 }
 
-function userLine(uuid: string, content: string): JsonRecord {
-  return { type: "user", uuid, message: { role: "user", content } };
-}
-
-function turnStartOf(world: CodexWorld): JsonRecord | undefined {
-  const call = world.codex.calls.find((entry) => entry.method === "turn/start");
-  return call?.params;
-}
-
-/** Sends one settings write to a running Codex session, then one message, and returns the reply and the turn's effort. */
-async function codexAnswerTo(settings: JsonValue | undefined): Promise<CodexWriteAnswer> {
-  const codex = fakeCodex();
-  const emitted: JsonRecord[] = [];
-  const stdin = createLineStream();
-  const running = runCodexSession(codexDeps(emitted, codex), stdin.iterable);
-  const world: CodexWorld = { codex, emitted, stdin, running };
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(emitted, "init-1") !== undefined, "initialize answered");
-  stdin.push(controlLine("write-1", { subtype: "apply_flag_settings", settings }));
-  await waitUntil(() => findControlReply(emitted, "write-1") !== undefined, "the write's answer");
-  stdin.push(userLine("u-1", "Start"));
-  await waitUntil(() => turnStartOf(world) !== undefined, "Codex given the message");
-  const response = recordField(findControlReply(emitted, "write-1"), "response");
-  const answer: CodexWriteAnswer = {
-    subtype: stringField(response, "subtype"),
-    text: stringField(response, "error") ?? "",
-    code: stringField(response, "error_code"),
-    nextTurnEffort: turnStartOf(world)?.effort,
-  };
-  codex.emit({
-    jsonrpc: "2.0",
-    method: "turn/completed",
-    params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } },
-  });
-  await waitUntil(() => emitted.some((frame) => frame.type === "result"), "the message's result");
-  stdin.end();
-  await running;
-  return answer;
-}
-
-/** Which of the private strings the write carried appear in a reply; none may. */
 function leaksIn(text: string): readonly string[] {
   const carried = [RULE_TEXT, FOLDER_PATH, SETTING_VALUE, "zq-notes", "zq-owner", ODD_KEY];
   return carried.filter((part) => text.includes(part));
@@ -159,93 +101,81 @@ const REFUSED_WRITES = [
   ],
   ["many keys", MANY_KEY_SETTINGS],
 ] as const;
-
-test.each(REFUSED_WRITES)(
-  "%s is refused on Codex with the agy translator's answer",
-  async (_name, settings) => {
+test("Codex and agy refuse the same unsupported settings without applying effort or exposing values", async () => {
+  const messages = await codexAnswers(REFUSED_WRITES);
+  for (const [name, settings] of REFUSED_WRITES) {
     const agy = await agyAnswerTo(settings);
-    const codex = await codexAnswerTo(settings);
-    expect(codex.subtype).toBe("error");
-    expect(codex.code).toBe("unsupported_request");
-    expect(codex.subtype).toBe(agy.subtype);
-    expect(codex.text).toBe(agy.text);
-    expect(codex.text).toStartWith("Unsupported settings; no settings changed.");
-    expect(codex.nextTurnEffort).toBeUndefined();
-    expect(leaksIn(codex.text)).toEqual([]);
-    expect(codex.text.length).toBeLessThan(REPLY_LIMIT);
-  },
-);
-
-test("a write naming many keys names them sorted and counts the rest, as agy does", async () => {
-  const codex = await codexAnswerTo(MANY_KEY_SETTINGS);
-  expect(codex.text).toContain("key01, key02, key03");
-  expect(codex.text).not.toContain("key30");
-  expect(codex.text).toMatch(MORE_LEFT_OUT);
+    const codex = messages.get(name);
+    if (codex === undefined) {
+      throw new Error(name);
+    }
+    expect(codex.subtype, name).toBe("error");
+    expect(codex.code, name).toBe("unsupported_request");
+    expect(codex.subtype, name).toBe(agy.subtype);
+    expect(codex.text, name).toBe(agy.text);
+    expect(codex.text, name).toStartWith("Unsupported settings; no settings changed.");
+    expect(codex.nextTurnEffort, name).toBeUndefined();
+    expect(leaksIn(codex.text), name).toEqual([]);
+    expect(codex.text.length, name).toBeLessThan(REPLY_LIMIT);
+  }
+  const text = messages.get("many keys")?.text;
+  expect(text).toContain("key01, key02, key03");
+  expect(text).not.toContain("key30");
+  expect(text).toMatch(MORE_LEFT_OUT);
 });
 
-test.each([
-  ["switched off", false],
-  ["switched on", true],
-] as const)(
-  "an effort Desktop pushes with Ultracode %s beside it is applied on Codex, as agy takes it",
-  async (_name, ultracode) => {
-    const agy = await agyAnswerTo({ effortLevel: "high", ultracode });
-    const codex = await codexAnswerTo({ effortLevel: "high", ultracode });
-    expect(codex.subtype).toBe("success");
-    expect(codex.subtype).toBe(agy.subtype);
-    expect(codex.nextTurnEffort).toBe("high");
-  },
-);
-
-test("Ultracode alone is answered as taken on Codex and sets no effort", async () => {
-  const agy = await agyAnswerTo({ ultracode: false });
-  const codex = await codexAnswerTo({ ultracode: false });
-  expect(codex.subtype).toBe("success");
-  expect(codex.subtype).toBe(agy.subtype);
-  expect(codex.nextTurnEffort).toBeUndefined();
+test("boolean Ultracode preserves the requested effort and cannot set one on its own", async () => {
+  const writes = [
+    ["alone", { ultracode: false }, undefined],
+    ["effort only", { effortLevel: "high" }, "high"],
+    ["disabled", { effortLevel: "high", ultracode: false }, "high"],
+    ["enabled", { effortLevel: "high", ultracode: true }, "high"],
+  ] as const;
+  // Keep the effort cases independent: a previous high effort must not make the next write pass.
+  for (const [name, settings, effort] of writes) {
+    const agy = await agyAnswerTo(settings);
+    const answers = await codexAnswers([[name, settings]]);
+    expect(agy.subtype, name).toBe("success");
+    expect(answers.get(name), name).toMatchObject({ subtype: "success", nextTurnEffort: effort });
+  }
 });
 
-test("effortLevel alone is applied on Codex and passed on the next turn, as agy takes it", async () => {
-  const agy = await agyAnswerTo({ effortLevel: "high" });
-  const codex = await codexAnswerTo({ effortLevel: "high" });
-  expect(codex.subtype).not.toBe("error");
-  expect(codex.subtype).toBe(agy.subtype);
-  expect(codex.nextTurnEffort).toBe("high");
-});
-
-test("the start-session launch rule the agy translator takes is refused on Codex, naming its kind only", async () => {
-  const write = { permissions: { ask: [START_SESSION_RULE] } };
-  const agy = await agyAnswerTo(write);
-  const codex = await codexAnswerTo(write);
-  expect(agy.subtype).not.toBe("error");
-  expect(codex.subtype).toBe("error");
-  expect(codex.code).toBe("unsupported_request");
-  expect(codex.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(codex.text).toContain("Codex applies none of Claude Code's permission rules.");
-  expect(codex.text).toContain("Permission kinds refused: ask.");
-  expect(codex.text).not.toContain(START_SESSION_RULE);
-  expect(codex.nextTurnEffort).toBeUndefined();
-});
-
-test("a permissions write with other kinds and keys names them all and applies nothing", async () => {
-  const write = {
+test("Codex rejects permissions as a whole and names only the rejected keys, even for a rule agy accepts", async () => {
+  const launch = { permissions: { ask: [START_SESSION_RULE] } };
+  expect((await agyAnswerTo(launch)).subtype).not.toBe("error");
+  const mixed = {
     permissions: { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH] },
     autoMode: { rules: [RULE_TEXT] },
     effortLevel: "high",
   };
-  const codex = await codexAnswerTo(write);
-  expect(codex.subtype).toBe("error");
-  expect(codex.code).toBe("unsupported_request");
-  expect(codex.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(codex.text).toContain("additionalDirectories, allow");
-  expect(codex.text).toContain("Other settings keys in the write, none applied: autoMode, effortLevel.");
-  expect(codex.nextTurnEffort).toBeUndefined();
-  expect(leaksIn(codex.text)).toEqual([]);
-});
-
-test("permissions that are not an object are named as such, with the value never echoed", async () => {
-  const codex = await codexAnswerTo({ permissions: SETTING_VALUE });
-  expect(codex.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(codex.text).toContain("permissions was not an object.");
-  expect(leaksIn(codex.text)).toEqual([]);
+  const replies = await codexAnswers([
+    ["launch", launch],
+    ["mixed", mixed],
+    ["malformed", { permissions: SETTING_VALUE }],
+  ]);
+  for (const [name, notes] of [
+    ["launch", ["Codex applies none of Claude Code's permission rules.", "Permission kinds refused: ask."]],
+    [
+      "mixed",
+      [
+        "additionalDirectories, allow",
+        "Other settings keys in the write, none applied: autoMode, effortLevel.",
+      ],
+    ],
+    ["malformed", ["permissions was not an object."]],
+  ] as const) {
+    const reply = replies.get(name);
+    expect(reply, name).toMatchObject({
+      subtype: "error",
+      code: "unsupported_request",
+      nextTurnEffort: undefined,
+    });
+    const text = reply?.text ?? "";
+    expect(text, name).toStartWith("Unsupported permissions; no settings changed.");
+    expect(text, name).not.toContain(START_SESSION_RULE);
+    expect(leaksIn(text), name).toEqual([]);
+    for (const note of notes) {
+      expect(text, name).toContain(note);
+    }
+  }
 });

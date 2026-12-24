@@ -30,76 +30,50 @@ const ROUTES = ["terminal", "channel", "pipe", "unknown"] as const;
 const UNDELIVERED = ["queued", "actuating", "actuated", "unverifiable", "failed"] as const;
 
 describe("what a delivery's state tells the one who sent it", () => {
-  test("queued is an acceptance on every route: nothing has reached the seat, and it is never called delivered", () => {
+  test("every route calls queued messages accepted and only confirmed ones delivered", () => {
     for (const route of ROUTES) {
-      const { means } = meaningOf({ state: "queued", route });
-      expect(means).toContain("accepted");
-      expect(means).toContain("nothing sent to it yet");
-      expect(means).not.toContain("delivered");
-    }
-  });
-
-  test("only confirmed says delivered, on every route", () => {
-    for (const route of ROUTES) {
-      expect(meaningOf({ state: "confirmed", attempts: 1, route }).means).toContain("delivered");
+      const queued = meaningOf({ state: "queued", route });
+      expect(queued.means, route).toContain("accepted");
+      expect(queued.means, route).toContain("nothing sent to it yet");
+      expect(queued.means, route).not.toContain("delivered");
+      expect(meaningOf({ state: "confirmed", attempts: 1, route }).means, route).toContain("delivered");
       for (const state of UNDELIVERED) {
-        expect(meaningOf({ state, attempts: 1, route }).means).not.toContain("delivered");
+        expect(meaningOf({ state, attempts: 1, route }).means, `${route} ${state}`).not.toContain(
+          "delivered",
+        );
       }
+      expect(meaningOf({ state: "unverifiable", attempts: 1, route }).means, route).not.toContain("safe");
     }
   });
 
-  test("a typed message seatd did not see entered is told apart from one it did, and is not said to be unsent", () => {
+  test("terminal wording follows the observed input, not just the state name", () => {
+    expect(meaningOf({ state: "actuating" }).means).toContain("input box to be drawn");
     // No Enter counted covers a paste the loop did not see and a daemon that stopped mid-turn, after which
     // seatd knows neither whether it pasted nor whether it pressed Enter.
-    const unseen = meaningOf({ state: "actuated", attempts: 0 });
-    expect(unseen.means).toContain("did not see this message entered");
-    expect(unseen.means).not.toMatch(NOT_PRESSED);
-    expect(unseen.next).toContain("seatd read-screen worker-1");
-    expect(meaningOf({ state: "actuated", attempts: 1 }).means).toContain("typed and entered");
-  });
-
-  test("a typed message seatd did not see entered may never have been typed, whether or not its transcript window has run out", () => {
     for (const state of ["actuated", "unverifiable"] as const) {
       const unseen = meaningOf({ state, attempts: 0 });
-      expect(unseen.means).toContain("never have been typed");
-      expect(unseen.means).not.toMatch(NOT_PRESSED);
-      expect(unseen.next).toContain("seatd read-screen worker-1");
+      expect(unseen.means, state).toContain("never have been typed");
+      expect(unseen.means, state).not.toMatch(NOT_PRESSED);
+      expect(unseen.next, state).toContain("seatd read-screen worker-1");
     }
-  });
-
-  test("a message at the seat may be waiting for its input box to be drawn", () => {
-    expect(meaningOf({ state: "actuating" }).means).toContain("input box to be drawn");
-  });
-
-  test("an unverifiable message is never called safe to send again, and a typed one points at the seat's screen", () => {
-    for (const route of ROUTES) {
-      expect(meaningOf({ state: "unverifiable", attempts: 1, route }).means).not.toContain("safe");
-    }
+    expect(meaningOf({ state: "actuated", attempts: 0 }).means).toContain("did not see this message entered");
+    expect(meaningOf({ state: "actuated", attempts: 1 }).means).toContain("typed and entered");
     expect(meaningOf({ state: "unverifiable", attempts: 1 }).next).toContain("seatd read-screen worker-1");
   });
 });
 
 describe("a message that was not typed", () => {
-  test("one sent over the program's channel or handed to a pipe seat is never said to be typed, entered or pasted", () => {
+  test("nonterminal deliveries never imply typing and a pipe never offers a screen", () => {
     for (const route of ["channel", "pipe"] as const) {
       for (const state of ["actuating", "actuated", "unverifiable"] as const) {
         for (const attempts of [0, 1]) {
           const { means } = meaningOf({ state, attempts, route });
-          expect(means).not.toMatch(TYPED_WORDS);
+          const label = `${route} ${state} ${attempts}`;
+          expect(means, label).not.toMatch(TYPED_WORDS);
+          expect(means, label).not.toMatch(WENT);
         }
       }
     }
-  });
-
-  test("one whose turn is over is never said to have gone: a send that threw or a restart leaves that unknown", () => {
-    for (const route of ["channel", "pipe"] as const) {
-      for (const state of ["actuated", "unverifiable"] as const) {
-        expect(meaningOf({ state, attempts: 0, route }).means).not.toMatch(WENT);
-      }
-    }
-  });
-
-  test("a pipe seat has no screen, so nothing points at one", () => {
     for (const state of [...UNDELIVERED, "confirmed"]) {
       for (const attempts of [0, 1]) {
         expect(meaningOf({ state, attempts, route: "pipe" }).next).not.toContain("read-screen");
@@ -117,31 +91,19 @@ describe("a message that was not typed", () => {
 });
 
 describe("why a message failed", () => {
-  test("a draft in the input box says the text was left as it is, and how to look at it with nothing pressed", () => {
-    const { means, next } = meaningOf({ state: "failed", failureKind: "draft-in-input" });
-    expect(means).toContain("nothing was typed");
-    expect(means).toContain("left as it is");
-    expect(next).toContain("seatd submit-draft worker-1");
-    expect(next).toContain("presses nothing");
-    expect(next).toContain("send again once the input is empty");
-  });
+  test("only a real input draft offers submit-draft; text in a composer or an unrecognized input is left alone", () => {
+    const input = meaningOf({ state: "failed", failureKind: "draft-in-input" });
+    const composer = meaningOf({ state: "failed", failureKind: "draft-in-composer" });
+    for (const [where, { means }] of Object.entries({ input, composer })) {
+      expect(means, where).toContain("nothing was typed");
+      expect(means, where).toContain("left as it is");
+    }
+    expect(input.next).toContain("seatd submit-draft worker-1");
+    expect(input.next).toContain("presses nothing");
+    expect(input.next).toContain("send again once the input is empty");
+    expect(composer.next).toContain("seatd read-screen worker-1");
+    expect(composer.next).not.toContain("submit-draft");
 
-  test("a draft in a composer is read on the screen: submit-draft does not serve a program that draws no box", () => {
-    const { means, next } = meaningOf({ state: "failed", failureKind: "draft-in-composer" });
-    expect(means).toContain("nothing was typed");
-    expect(means).toContain("left as it is");
-    expect(next).toContain("seatd read-screen worker-1");
-    expect(next).not.toContain("submit-draft");
-  });
-
-  test("a launcher not asking says nothing was written and sending again is safe", () => {
-    const { means, next } = meaningOf({ state: "failed", failureKind: "launcher-not-asking" });
-    expect(means).toContain("nothing was written");
-    expect(means).toContain("sending again is safe");
-    expect(next).toBe("");
-  });
-
-  test("a program with no known input is not said to hold a draft, and is pointed at typing into it as it is", () => {
     const { means, next } = meaningOf({ state: "failed", failureKind: "screen-holds-text" });
     expect(means).toContain("nothing was typed");
     expect(means).toContain("no input box");
@@ -150,13 +112,15 @@ describe("why a message failed", () => {
     expect(next).not.toContain("submit-draft");
   });
 
-  test("an input that was hidden or never drawn typed nothing, so sending again is safe", () => {
+  test("a launcher not asking or an input not shown makes another send safe", () => {
+    const { means, next } = meaningOf({ state: "failed", failureKind: "launcher-not-asking" });
+    expect(means).toContain("nothing was written");
+    expect(means).toContain("sending again is safe");
+    expect(next).toBe("");
     for (const failureKind of ["input-hidden", "input-not-shown"] as const) {
       expect(meaningOf({ state: "failed", failureKind }).means).toContain("sending it again is safe");
     }
-  });
-
-  test("a failure the daemon gave no kind for may have typed something, so it is given no meaning", () => {
+    // A failure of unknown kind could have typed something: never advise trying again.
     expect(meaningOf({ state: "failed", attempts: 1, failureKind: "unknown" })).toEqual({
       means: "",
       next: "",

@@ -11,7 +11,7 @@ import {
   ONE_SECOND_MS,
   pastedUnder,
 } from "./_durability-world.ts";
-import { frameHash, pastes } from "./_messaging-outbox.ts";
+import { builderB, frameHash, pastes } from "./_messaging-outbox.ts";
 import { accepted, settle } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
 
@@ -51,6 +51,39 @@ function describeMessagingBaseline(daemons: DurabilityDaemons): void {
       await third.pump();
       expect(third.messaging.deliveryStatus(sent.messageId)?.state).toBe("confirmed");
       expect(third.outbox.get(sent.messageId)?.claim?.ordinal).toBe(oldCopies + 1);
+    });
+  });
+}
+
+function describeTurnsWrittenOnEnter(daemons: DurabilityDaemons): void {
+  describe("messaging baseline taken as the paste starts", () => {
+    test("a turn written on Enter confirms in the same cycle, in a file hidden at the send or never written before", async () => {
+      const [hidden, fresh] = [builderA, builderB];
+      const world = await daemons.boot([hidden, fresh]);
+      world.transcripts.append(hidden, "host: ping");
+      world.transcripts.hideTranscript(hidden);
+      const rows = [
+        { seat: hidden, oldCopies: 1 },
+        { seat: fresh, oldCopies: 0 },
+      ].map(({ seat, oldCopies }) => {
+        world.terminal(seat).onTurn((turn) => world.transcripts.append(seat, turn));
+        const { messageId } = accepted(world.messaging, { recipient: seat, text: "ping" });
+        return { seat, oldCopies, messageId };
+      });
+      expect(rows.map(({ messageId }) => world.outbox.get(messageId)?.baselineBytes)).toEqual([undefined, 0]);
+
+      world.transcripts.revealTranscript(hidden);
+      await world.pump();
+      for (const { seat, oldCopies, messageId } of rows) {
+        const stored = world.outbox.get(messageId);
+        expect(stored, seat).toMatchObject({
+          state: "confirmed",
+          priorMatches: oldCopies,
+          claim: { ordinal: oldCopies + 1 },
+        });
+        expect(stored?.lastCheck, seat).toBeUndefined();
+        expect(world.messaging.deliveryStatus(messageId), seat).toEqual(stored);
+      }
     });
   });
 }
@@ -96,6 +129,7 @@ function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
     test("a draft that stays in the input for the whole wait fails the row with nothing typed, the draft stays and a resend is safe", async () => {
       const world = await daemons.boot();
       world.terminal("builder-a").holdDraft("half a sentence the operator typed");
+      const drawnBefore = frameHash(world, builderA);
       const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
 
       await world.pumpThrough();
@@ -106,6 +140,7 @@ function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
       expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
       expect(world.pasted).toEqual([]);
       expect(world.typed("builder-a")).toBe("");
+      expect(frameHash(world, builderA)).toBe(drawnBefore);
       const shown = world.features.screens.readFrame(builderA);
       expect(shown.ok && shown.value.frame).toContain("half a sentence the operator typed");
 
@@ -133,6 +168,7 @@ function describeUnclearedPastes(daemons: DurabilityDaemons): void {
 
       const second = accepted(world.messaging, { recipient: "builder-b", text: "ping" });
       await world.pumpThrough();
+      expect(world.outbox.get(second.messageId)?.attempts).toBe(LOOP_MAX_ATTEMPTS);
       expect(pastes(world)).toEqual(["builder-a: host: ping", "builder-b: host: ping"]);
       world.transcripts.append(builderA, "host: ping");
       await world.pump();
@@ -149,6 +185,7 @@ function describeUnclearedPastes(daemons: DurabilityDaemons): void {
         lastCheck: "transcript-missing",
       });
       expect(world.messaging.deliveryStatus(second.messageId)?.state).toBe("unverifiable");
+      expect(world.messaging.deliveryStatus(first.messageId)?.state).toBe("confirmed");
       expect(world.pasted).toHaveLength(2);
     });
   });
@@ -157,6 +194,7 @@ function describeUnclearedPastes(daemons: DurabilityDaemons): void {
 /** What the baseline and the answered loops must show over any outbox. */
 export function defineBaselineContract(daemons: DurabilityDaemons): void {
   describeMessagingBaseline(daemons);
+  describeTurnsWrittenOnEnter(daemons);
   describeMessagingBaselineEdges(daemons);
   describeMessagingAnsweredLoops(daemons);
   describeUnclearedPastes(daemons);

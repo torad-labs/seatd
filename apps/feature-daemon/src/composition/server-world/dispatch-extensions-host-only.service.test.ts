@@ -38,7 +38,7 @@ const OUTSIDE_ATTACH: WireFailure = {
 };
 
 describe("an extension's verb open to the host alone", () => {
-  test("a role, a seat and an attach token are refused before their arguments are read, at the pre-check and in the reply", async () => {
+  test("only the host reaches argument validation and execution, including on direct dispatch", async () => {
     const effects: string[] = [];
     const world = harness({ extensions: [() => hostOnlyExtension(effects)] });
     const calls = [gym, asBuilder, attached].flatMap((principal) =>
@@ -58,11 +58,6 @@ describe("an extension's verb open to the host alone", () => {
     });
     expect(answers).toEqual(expected);
     expect(effects).toEqual([]);
-  });
-
-  test("the host's call runs, and its bad arguments are MALFORMED", async () => {
-    const effects: string[] = [];
-    const world = harness({ extensions: [() => hostOnlyExtension(effects)] });
     expect(replyOf(await world.run("ledger", { text: "kept" }))).toEqual({ by: "host" });
     expect(refusalOf(await world.run("ledger", { bad: true }))).toEqual({
       code: "MALFORMED",

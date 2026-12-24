@@ -28,29 +28,37 @@ function resultCount(emitted: readonly JsonRecord[]): number {
   return resultsOf(emitted).length;
 }
 
-test("a foreground command that runs past any settle wait does not end the turn before agy replies", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    written(world, lines.plan([STATUS]));
-    await announced(world, "call-fg", STATUS);
-    await quiet(world);
-    const whileRunning = resultCount(world.harness.emitted);
-    answered(world, "call-fg", CLEAN);
-    written(world, lines.finish(CLEAN));
-    await quiet(world);
-    const beforeReply = resultCount(world.harness.emitted);
-    await replied(world, lines, "The tree is clean.");
-    await quiet(world);
-    await waitUntil(() => resultCount(world.harness.emitted) === 1, "the turn's end at agy's reply");
-    expect([whileRunning, beforeReply]).toEqual([0, 0]);
-    expect(answersTo(world.harness.emitted, "call-fg")).toEqual([expect.stringContaining(CLEAN)]);
-  } finally {
-    await closeTurn(world);
+test("neither a foreground call nor the text preceding it in its step is a reply", async () => {
+  for (const text of ["", LOOKING]) {
+    const { world, lines } = await openTurn();
+    try {
+      const { emitted } = world.harness;
+      if (text !== "") {
+        world.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+        await waitUntil(() => wasDrawn(world, text), "the text drawn");
+      }
+      written(world, lines.plan([STATUS], text));
+      await announced(world, "call-fg", STATUS);
+      await quiet(world);
+      const whileRunning = resultCount(emitted);
+      answered(world, "call-fg", CLEAN);
+      written(world, lines.finish(CLEAN));
+      if (text === "") {
+        await quiet(world);
+      }
+      expect([whileRunning, resultCount(emitted)], `preface: ${text}`).toEqual([0, 0]);
+      await replied(world, lines, "The tree is clean.");
+      await quiet(world);
+      await waitUntil(() => resultCount(emitted) === 1, "the turn's end at agy's reply");
+      expect(answersTo(emitted, "call-fg"), `preface: ${text}`).toEqual([expect.stringContaining(CLEAN)]);
+    } finally {
+      await closeTurn(world);
+    }
   }
 });
 
-for (const card of CARDS) {
-  test(`a reply does not end the turn while a ${card.name} card is open; answering it does`, async () => {
+test("a reply leaves the turn open until the outstanding card is answered", async () => {
+  for (const card of CARDS) {
     const { world, lines } = await openTurn();
     try {
       world.agy.emit(card.news);
@@ -72,31 +80,9 @@ for (const card of CARDS) {
         () => resultCount(world.harness.emitted) === 1,
         "the turn's end once the card is answered",
       );
-      expect(whileOpen).toBe(0);
+      expect(whileOpen, card.name).toBe(0);
     } finally {
       await closeTurn(world);
     }
-  });
-}
-
-test("text agy writes before a call in the same step is not taken for its reply", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    world.agy.emit(
-      updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: LOOKING } }),
-    );
-    await waitUntil(() => wasDrawn(world, LOOKING), "the text drawn");
-    written(world, lines.plan([STATUS], LOOKING));
-    await announced(world, "call-fg", STATUS);
-    await quiet(world);
-    const whileRunning = resultCount(world.harness.emitted);
-    answered(world, "call-fg", CLEAN);
-    written(world, lines.finish(CLEAN));
-    await replied(world, lines, "The tree is clean.");
-    await quiet(world);
-    await waitUntil(() => resultCount(world.harness.emitted) === 1, "the turn's end at agy's reply");
-    expect(whileRunning).toBe(0);
-  } finally {
-    await closeTurn(world);
   }
 });

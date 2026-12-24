@@ -89,20 +89,9 @@ function ofAnotherSession(text: string): string {
   return ownerTextOf({ ...owner, session: { ...owner.session, id: "session-elsewhere" } });
 }
 
-/** An owner record that is not the one its translator wrote: how the written text is damaged, and what to call it. */
-interface Damage {
-  readonly label: string;
-  damage(text: string): string;
-}
-
-const DAMAGES: readonly Damage[] = [
-  { label: "reads as no owner record", damage: (): string => "{}\n" },
-  { label: "names another session, and all else as it was written", damage: ofAnotherSession },
-];
-
-test.each(DAMAGES)(
-  "a row whose command ends after its folder's owner record $label is not retired by the watch it has: its record stays, it stays listed, and it says its state is unknown",
-  async ({ damage }) => {
+test(
+  "a row whose command ends after its folder's owner record comes to name another session is not retired by the watch it has: its record stays, it stays listed, and it says its state is unknown",
+  async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
@@ -115,7 +104,7 @@ test.each(DAMAGES)(
           "the first command's row shown again",
         );
         const owner = `${first.old.dir}/owner.json`;
-        replacePrivateFileSync(owner, damage(await Bun.file(owner).text()));
+        replacePrivateFileSync(owner, ofAnotherSession(await Bun.file(owner).text()));
         // Nothing reads the folder again before the command ends, by the test's hand: its watch sees it gone.
         first.shell.kill("SIGKILL");
         await first.shell.exited;

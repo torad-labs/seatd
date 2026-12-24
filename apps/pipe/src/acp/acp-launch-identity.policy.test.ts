@@ -20,10 +20,19 @@ const STARTS: readonly { readonly form: ArrivalForm; readonly start: string }[] 
 const START = fc.constantFrom(...STARTS);
 
 test("an invocation identifies a process only when exactly one whole arrival was published", () => {
+  // The blanks `ps` pads a start with are not part of it.
+  expect(launchIdentityOf("v1 7 ctime Sat Nov 21 16:22:33 2026 \n")).toEqual({
+    kind: "one",
+    pid: 7,
+    start: "Sat Nov 21 16:22:33 2026",
+    form: "ctime",
+  });
   fc.assert(
     fc.property(PID, START, fc.array(PID, { minLength: 1 }), (pid, { form, start }, others) => {
       const first = arrivalLineOf({ pid, form, start });
       const more = others.map((next) => arrivalLineOf({ pid: next, form, start })).join("");
+      // An earlier shim's identical pid and start carry no version or form.
+      expect(launchIdentityOf(`${pid} ${start}\n`)).toEqual({ kind: "unversioned" });
       expect(first).toBe(`v1 ${pid} ${form} ${start}\n`);
       expect(launchIdentityOf(first)).toEqual({ kind: "one", pid, start, form });
       expect(launchIdentityOf(first + first).kind).toBe("ambiguous");
@@ -33,70 +42,52 @@ test("an invocation identifies a process only when exactly one whole arrival was
   );
 });
 
-test("the blanks `ps` pads a start with are not part of it", () => {
-  expect(launchIdentityOf("v1 7 ctime Sat Nov 21 16:22:33 2026 \n")).toEqual({
-    kind: "one",
-    pid: 7,
-    start: "Sat Nov 21 16:22:33 2026",
-    form: "ctime",
-  });
+test("only the host's high-resolution start form can identify a process", () => {
+  expect(ownFormOf("linux")).toBe("ticks");
+  expect(ownFormOf("darwin")).toBe("micros");
+  expect(ownFormOf("win32")).toBeUndefined();
 });
-
-test.each([
-  { platform: "linux", form: "ticks" },
-  { platform: "darwin", form: "micros" },
-  { platform: "win32", form: undefined },
-])(
-  "the form $platform writes its own starts in is $form: a second is no host's own",
-  ({ platform, form }) => {
-    expect(ownFormOf(platform)).toBe(form);
-  },
-);
 
 /** One digit more than a start is ever written in (`@seatd/host/process-start`). */
 const DIGITS_PAST_A_START = 33;
 
-test.each([
-  "",
-  "v1 1 ticks 42\n",
-  "v1 -7 ticks 42\n",
-  "v1 7\n",
-  "v1 7 \n",
-  "v1 7 ticks\n",
-  "v1 7 ticks \n",
-  "v1 7 ticks 0\n",
-  "v1 7 ticks today\n",
-  "v1 7 ctime Sat Nov 21 2026\n",
-  // A form names what its start must be: a second is no count of ticks, and a count is no second.
-  "v1 7 ticks Sat Nov 21 16:22:33 2026\n",
-  "v1 7 ctime 48211937\n",
-  // A start with no form, as nothing this build writes: which host's count it is, nothing says.
-  "v1 7 48211937\n",
-  "v1 7 seconds 1767000000\n",
-  `v1 7 micros ${"9".repeat(DIGITS_PAST_A_START)}\n`,
-  "v1 7 ticks 42",
-  "v1\n",
-  "-7 42\n",
-  "7\n",
-])("an incomplete or invalid arrival owns no signal (%j)", (record) =>
-  expect(launchIdentityOf(record).kind).toBe("unidentified"),
-);
-
-test("an arrival with no version is a launch of an older build, never a process, whatever it names", () => {
-  fc.assert(
-    fc.property(PID, START, (pid, { start }) => {
-      // What the shim of an earlier build wrote: the same pid and start, and no version before them.
-      expect(launchIdentityOf(`${pid} ${start}\n`)).toEqual({ kind: "unversioned" });
-    }),
-  );
+test("a malformed record is unidentified, a legacy or unknown version unversioned; neither identifies a process", () => {
+  const invalid = [
+    "",
+    "v1 1 ticks 42\n",
+    "v1 -7 ticks 42\n",
+    "v1 7\n",
+    "v1 7 \n",
+    "v1 7 ticks\n",
+    "v1 7 ticks \n",
+    "v1 7 ticks 0\n",
+    "v1 7 ticks today\n",
+    "v1 7 ctime Sat Nov 21 2026\n",
+    // A form names what its start must be: a second is no count of ticks, and a count is no second.
+    "v1 7 ticks Sat Nov 21 16:22:33 2026\n",
+    "v1 7 ctime 48211937\n",
+    // A start with no form, as nothing this build writes: which host's count it is, nothing says.
+    "v1 7 48211937\n",
+    "v1 7 seconds 1767000000\n",
+    `v1 7 micros ${"9".repeat(DIGITS_PAST_A_START)}\n`,
+    "v1 7 ticks 42",
+    "v1\n",
+    "-7 42\n",
+    "7\n",
+  ];
+  const incompatible = [
+    // An earlier build's macOS shim wrote the start in epoch seconds, which reads like a Linux start in clock ticks.
+    "7 1767000000\n",
+    "7 today\n",
+    "v2 7 ticks 48211937\n",
+    "v0 7 Sat Nov 21 16:22:33 2026\n",
+  ];
+  for (const [kind, records] of [
+    ["unidentified", invalid],
+    ["unversioned", incompatible],
+  ] as const) {
+    for (const record of records) {
+      expect(launchIdentityOf(record), JSON.stringify(record)).toEqual({ kind });
+    }
+  }
 });
-
-test.each([
-  // An earlier build's macOS shim wrote the start in epoch seconds, which reads like a Linux start in clock ticks.
-  "7 1767000000\n",
-  "7 today\n",
-  "v2 7 ticks 48211937\n",
-  "v0 7 Sat Nov 21 16:22:33 2026\n",
-])("an arrival of a version this build does not read names no process (%j)", (record) =>
-  expect(launchIdentityOf(record)).toEqual({ kind: "unversioned" }),
-);

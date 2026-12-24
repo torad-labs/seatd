@@ -18,7 +18,9 @@ function answer(checks: unknown): { code: number; text: string } {
   return { code: 0, text: JSON.stringify({ checks }) };
 }
 
-test("the pipe's lines are shown as it said them", () => {
+test("doctor shows each pipe check with its own remediation, supplying the status command only for a warning without one", () => {
+  const detail =
+    "the agent check data has 1 problem, so the check it names is not run: pipeHarnessMap.harnesses.antigravity.check.bounds.givenMs must be a whole number of milliseconds, 0 or more";
   const lines = agentLinesOf(
     PIPE,
     answer([
@@ -34,6 +36,8 @@ test("the pipe's lines are shown as it said them", () => {
         detail: "1 running seatd-pipe process(es) run a build replaced",
         remediation: "start those sessions again",
       },
+      { name: "check-data", status: "warn", detail, remediation: "correct it in harness-profiles.json" },
+      { name: "agent-check", status: "warn", detail: "agy failed send-now" },
     ]),
   );
 
@@ -50,16 +54,19 @@ test("the pipe's lines are shown as it said them", () => {
       detail: "1 running seatd-pipe process(es) run a build replaced",
       remediation: "start those sessions again",
     },
+    {
+      name: "check-data",
+      status: "warn",
+      detail,
+      remediation: "correct it in harness-profiles.json",
+    },
+    {
+      name: "agent-check",
+      status: "warn",
+      detail: "agy failed send-now",
+      remediation: "run `seatd-pipe --check --status` for what each agent check found",
+    },
   ]);
-});
-
-test("a warning with no remediation is given the command that shows the details", () => {
-  const [line] = agentLinesOf(
-    PIPE,
-    answer([{ name: "agent-check", status: "warn", detail: "agy failed send-now" }]),
-  );
-
-  expect(line?.remediation).toBe("run `seatd-pipe --check --status` for what each agent check found");
 });
 
 test("an answer doctor cannot read is one warning saying why, never a pass", () => {
@@ -80,8 +87,9 @@ test("an answer doctor cannot read is one warning saying why, never a pass", () 
   }
 });
 
-test("a seatd-pipe whose usage does not offer the checks' status is never asked for it", () => {
-  const before = "usage: seatd-pipe [--name NAME] [--] COMMAND [ARGUMENT ...] | seatd-pipe --version|-V";
+test("doctor warns only when seatd-pipe usage omits agent checks or managed workflow sessions", () => {
+  const usage = "usage: seatd-pipe [--name NAME] [--] COMMAND [ARGUMENT ...]";
+  const before = `${usage} | seatd-pipe --version|-V`;
 
   expect(isStatusOffered(before)).toBe(false);
   expect(isStatusOffered(`${before} | seatd-pipe --check --status [--json] [--root DIR]`)).toBe(true);
@@ -93,29 +101,6 @@ test("a seatd-pipe whose usage does not offer the checks' status is never asked 
       remediation: "install seatd-pipe from the same release as seatd, so the two read the same records",
     },
   ]);
-});
-
-test("a seatd-pipe that cannot run a workflow's sessions is said, and one that can is not", () => {
-  const before = "usage: seatd-pipe [--name NAME] [--] COMMAND [ARGUMENT ...]";
-
-  expect(managedSessionLines(PIPE, before)).toMatchObject([{ name: "workflow-sessions", status: "warn" }]);
-  expect(managedSessionLines(PIPE, `${before} [--managed-v2 NEW_DIR]`)).toEqual([]);
-});
-
-test("what is wrong with the agent check data is shown, with what to fix", () => {
-  const detail =
-    "the agent check data has 1 problem, so the check it names is not run: pipeHarnessMap.harnesses.antigravity.check.bounds.givenMs must be a whole number of milliseconds, 0 or more";
-  const [line] = agentLinesOf(
-    PIPE,
-    answer([
-      { name: "check-data", status: "warn", detail, remediation: "correct it in harness-profiles.json" },
-    ]),
-  );
-
-  expect(line).toEqual({
-    name: "check-data",
-    status: "warn",
-    detail,
-    remediation: "correct it in harness-profiles.json",
-  });
+  expect(managedSessionLines(PIPE, usage)).toMatchObject([{ name: "workflow-sessions", status: "warn" }]);
+  expect(managedSessionLines(PIPE, `${usage} [--managed-v2 NEW_DIR]`)).toEqual([]);
 });

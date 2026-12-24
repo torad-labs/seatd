@@ -228,7 +228,7 @@ describe("a daemon whose main thread alone is held for 8 s", () => {
     ({ hold, warnings, beats } = outcome.value);
   }, HOLD_SETUP_MS);
 
-  test("its other threads go on running, and no watchdog beat reaches the socket while it is held", () => {
+  test("only the main thread stalls: beats pause, then resume within the limit with one warning", () => {
     expect(hold.otherThreads).toBeGreaterThan(0);
     expect(hold.otherThreadsStopped).toBeLessThan(hold.otherThreads);
     expect(
@@ -238,16 +238,12 @@ describe("a daemon whose main thread alone is held for 8 s", () => {
       (at) => at > hold.heldAt + HOLD_EDGES.start && at < hold.releasedAt - HOLD_EDGES.end,
     );
     expect(during).toEqual([]);
-  });
 
-  test("once it is released, the beats resume within the watchdog's limit", () => {
     const after = beats.filter(
       (at) => at >= hold.releasedAt - HOLD_EDGES.end && at <= hold.releasedAt + BEATING_LIMIT_MS,
     );
     expect(after.length).toBeGreaterThan(0);
-  });
 
-  test("once it is released, it writes one warning naming about 8 s", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.lateMs).toBeWithin(LATE_RANGE.low, LATE_RANGE.high);
   });

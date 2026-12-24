@@ -49,44 +49,43 @@ const REFUSAL: TraceEvent = {
 };
 const CLOSE: readonly TraceEvent[] = [{ kind: "input_closed" }, { kind: "closed", launch: 0 }];
 
-test("a change whose own refusal reached the translator, answered by the close as still owed, hides it", () => {
-  const trace = closedAfter([effortLow("d-2"), REFUSAL, ...CLOSE, refusal("d-2", CLOSED_UNANSWERED)]);
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
-});
-
-test("a read repeating agy's words answers for no change, so the close's fallback still hides the reason", () => {
-  const trace = closedAfter([
-    effortLow("d-2"),
-    getSettings("d-3"),
-    REFUSAL,
-    refusal("d-3", `agy refused: ${REFUSED}`),
-    ...CLOSE,
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
-});
-
-test("a change waiting behind another, whose refusal answered that one, is answered by the close with no reason", () => {
-  const trace = closedAfter([
-    effortLow("d-2"),
-    effortLow("d-3"),
-    REFUSAL,
-    refusal("d-2", `agy refused: ${REFUSED}`),
-    ...CLOSE,
-    refusal("d-3", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([]);
-});
-
-test("a change the session's close answers while the next agy is still starting was cut off, unless it hides a reason", () => {
-  const isClosing: readonly TraceEvent[] = [
+test("a generic close hides precisely the delivered refusals left unaccounted for by change replies", () => {
+  const reported = refusal("d-3", `agy refused: ${REFUSED}`);
+  const closing: Trace = [
     { kind: "closed", launch: 0 },
     { kind: "open_held", launch: 1 },
     { kind: "input_closed" },
-    refusal("d-2", CLOSED_UNANSWERED),
   ];
-  expect(hiddenOf(closedAfter([effortLow("d-2"), ...isClosing]))).toEqual([]);
-  expect(hiddenOf(closedAfter([effortLow("d-2"), REFUSAL, ...isClosing]))).toEqual([[HIDDEN, "d-2"]]);
+  const next = effortLow("d-3");
+  const missing: ReturnType<typeof hiddenOf> = [[HIDDEN, "d-2"]];
+  const rows: readonly [string, Trace, string, typeof missing][] = [
+    ["delivered", [REFUSAL, ...CLOSE], "d-2", missing],
+    ["a read repeats the reason", [getSettings("d-3"), REFUSAL, reported, ...CLOSE], "d-2", missing],
+    [
+      "the prior change already reported the only refusal",
+      [next, REFUSAL, refusal("d-2", `agy refused: ${REFUSED}`), ...CLOSE],
+      "d-3",
+      [],
+    ],
+    [
+      "sequential, one reply for two refusals",
+      [REFUSAL, next, { ...REFUSAL }, reported, ...CLOSE],
+      "d-2",
+      missing,
+    ],
+    [
+      "overlapping, one reply for two refusals",
+      [next, REFUSAL, { ...REFUSAL }, reported, ...CLOSE],
+      "d-2",
+      missing,
+    ],
+    ["replacement opening", closing, "d-2", []],
+    ["replacement opening after refusal", [REFUSAL, ...closing], "d-2", missing],
+  ];
+  for (const [label, events, id, hidden] of rows) {
+    const trace = closedAfter([effortLow("d-2"), ...events, refusal(id, CLOSED_UNANSWERED)]);
+    expect(hiddenOf(trace), label).toEqual(hidden);
+  }
 });
 
 test("a model agy offers, refused for a reason of agy's as the session closes on another start, is not excused", () => {
@@ -100,32 +99,6 @@ test("a model agy offers, refused for a reason of agy's as the session closes on
     invariant.includes("is taken"),
   );
   expect(taken.map(({ about }) => about)).toEqual(["d-2"]);
-});
-
-test("a later refusal another change carries does not account for an earlier one the close's answer leaves out", () => {
-  const trace = closedAfter([
-    effortLow("d-2"),
-    REFUSAL,
-    effortLow("d-3"),
-    { ...REFUSAL },
-    refusal("d-3", `agy refused: ${REFUSED}`),
-    ...CLOSE,
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
-});
-
-test("one reply carrying agy's words accounts for one refusal, not for the two given while two changes waited", () => {
-  const trace = closedAfter([
-    effortLow("d-2"),
-    effortLow("d-3"),
-    REFUSAL,
-    { ...REFUSAL },
-    refusal("d-3", `agy refused: ${REFUSED}`),
-    ...CLOSE,
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
 });
 
 /*
@@ -170,13 +143,14 @@ function startFailedThenClosed(waiting: readonly TraceEvent[], answered: readonl
   ]);
 }
 
-test("a pick that found agy could not be started, answered by a later launch's close, hides the failure", () => {
-  expect(hiddenOf(startFailedThenClosed([setNeon("d-2")], []))).toEqual([[START_HIDDEN, "d-2"]]);
-});
-
-test("a pick waiting while another's start failed, which that one's reply carried, is cut off by the close", () => {
-  const trace = startFailedThenClosed([setNeon("d-2"), setNeon("d-3")], [refusal("d-3", START_FAILURE)]);
-  expect(hiddenOf(trace)).toEqual([]);
+test("only another model pick's reply can account for the failure to start before close", () => {
+  const failed = setNeon("d-2");
+  const carried = [refusal("d-3", START_FAILURE)];
+  expect(hiddenOf(startFailedThenClosed([failed], []))).toEqual([[START_HIDDEN, "d-2"]]);
+  expect(hiddenOf(startFailedThenClosed([failed, getSettings("d-3")], carried))).toEqual([
+    [START_HIDDEN, "d-2"],
+  ]);
+  expect(hiddenOf(startFailedThenClosed([failed, setNeon("d-3")], carried))).toEqual([]);
 });
 
 /** Open fails on Xenon, `d-2` effort fails on Xenon, `d-3` switches to Neon on launch 2, then `tail` runs. */
@@ -199,41 +173,20 @@ function xenonEffortThenNeon(tail: readonly TraceEvent[]): Trace {
   ];
 }
 
-test("an effort whose open was refused on its model is not excused by a later refusal of the effort on another", () => {
-  const trace = xenonEffortThenNeon([
-    effortLow("d-4"),
-    { ...REFUSAL, launch: 2 },
-    refusal("d-4", `agy refused: ${REFUSED}`),
-    { kind: "input_closed" },
-    { kind: "closed", launch: 2 },
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
+test("a later effort refusal on another model cannot excuse the earlier open, even on a reused id", () => {
+  for (const resends of [["d-4"], ["d-2"], ["d-2", "d-2"]]) {
+    const trace = xenonEffortThenNeon([
+      ...resends.flatMap(
+        (id): Trace => [effortLow(id), { ...REFUSAL, launch: 2 }, refusal(id, `agy refused: ${REFUSED}`)],
+      ),
+      { kind: "input_closed" },
+      { kind: "closed", launch: 2 },
+      refusal("d-2", CLOSED_UNANSWERED),
+    ]);
+    expect(hiddenOf(trace), resends.join(" then ")).toEqual([[HIDDEN, "d-2"]]);
+  }
 });
-
-/*
- * The review of #444, round four: a read of the settings carries no change's reason, even when it repeats one; a
- * request sent again under the id of one still waiting owes its own answer, so what either waited through counts for
- * both.
- */
 
 function getSettings(id: string): TraceEvent {
   return { kind: "control", id, request: { subtype: "get_settings" } };
 }
-
-test("a read repeating why agy could not start carries no change's reason: the pick the close answered hides it", () => {
-  const trace = startFailedThenClosed([setNeon("d-2"), getSettings("d-3")], [refusal("d-3", START_FAILURE)]);
-  expect(hiddenOf(trace)).toEqual([[START_HIDDEN, "d-2"]]);
-});
-
-test("an effort sent again under its id leaves the first one's refused open owed, though another reply came", () => {
-  const trace = xenonEffortThenNeon([
-    effortLow("d-2"),
-    { ...REFUSAL, launch: 2 },
-    refusal("d-2", `agy refused: ${REFUSED}`),
-    { kind: "input_closed" },
-    { kind: "closed", launch: 2 },
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
-});

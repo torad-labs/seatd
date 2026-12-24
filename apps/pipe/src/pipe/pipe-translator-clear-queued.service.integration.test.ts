@@ -58,30 +58,6 @@ async function queueThenClear(
   await Bun.sleep(PAUSE_FOR_LINE_MS);
 }
 
-test("a message queued behind the running turn runs before the /clear typed after it, in the conversation it was sent to", async () => {
-  await onSession(
-    launchArgsOn(GEMINI),
-    async (scene) => {
-      const { host, running, first } = scene;
-      await queueThenClear(scene, [FIRST_UUID]);
-      first?.say(resultOf(OLD_ID));
-      await Bun.sleep(PAUSE_FOR_LINE_MS);
-      expect(host.started.length).toBe(1);
-
-      first?.say(echoOf(FIRST_UUID));
-      first?.say(RUNNING);
-      first?.say(resultOf(OLD_ID));
-      await answerDrain(first);
-      await until(() => host.started.length === SECOND, "cleared once the queued message's turn ended");
-      const [, fresh] = host.started;
-      expect(inputOf(fresh)).not.toContain(FIRST_UUID);
-      fresh?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    },
-    { firstLines: [BRIEF] },
-  );
-});
-
 test("two messages queued behind the running turn both run before the /clear typed after them", async () => {
   await onSession(
     launchArgsOn(GEMINI),
@@ -122,7 +98,7 @@ test("a message the program takes into the running turn keeps no turn open after
   );
 });
 
-test("a message sent after the /clear goes to the new conversation once the messages queued before it have run", async () => {
+test("/clear waits for the queued turn and sends only the later message to the new conversation", async () => {
   await onSession(
     launchArgsOn(GEMINI),
     async (scene) => {
@@ -131,7 +107,10 @@ test("a message sent after the /clear goes to the new conversation once the mess
       const after = typed("And now the new task", "", AFTER_UUID);
       host.send(`${after}\n`);
       first?.say(resultOf(OLD_ID));
+      await Bun.sleep(PAUSE_FOR_LINE_MS);
+      expect(host.started).toHaveLength(1);
       first?.say(echoOf(FIRST_UUID));
+      first?.say(RUNNING);
       first?.say(resultOf(OLD_ID));
       await answerDrain(first);
       await until(() => host.started.length === SECOND, "cleared");
@@ -140,6 +119,7 @@ test("a message sent after the /clear goes to the new conversation once the mess
         () => inputOf(fresh).includes(AFTER_UUID),
         "the later message reached the new conversation",
       );
+      expect(inputOf(fresh)).not.toContain(FIRST_UUID);
       expect(replayedLinesMatch(inputOf(fresh), INITIALIZE, [after])).toBe(true);
       expect(inputOf(first)).not.toContain(AFTER_UUID);
       fresh?.end({ code: 0, signal: undefined });

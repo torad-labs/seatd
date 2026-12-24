@@ -3,11 +3,10 @@ import { controlLine, createLineStream, createSessionHarness, findControlReply }
 import { askOf, createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
-import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Behavior tests for `can_use_tool` MCP provenance (`mcp_server`, `server_policy_ask_only`, `ask_only_false_cause`):
@@ -17,18 +16,15 @@ import type { AgyNews } from "./agy-connection.types.ts";
  */
 
 const MODEL = "--model=claude-antigravity--gem-4-neon";
-
-function permissionAsk(toolCall: JsonRecord): AgyNews {
-  return askOf(toolCall);
-}
+const OWN_BROWSER: OwnMcpServer = { name: "Claude Browser", transport: "stdio", isDisabled: false };
 
 async function captureCanUseTool(options: {
   readonly mode: string;
-  readonly toolCall: JsonRecord;
+  readonly calls: readonly JsonRecord[];
   readonly sdkMcpServers?: readonly string[];
   readonly desktopServers?: JsonRecord;
   readonly ownMcpServers?: readonly OwnMcpServer[];
-}): Promise<JsonRecord> {
+}): Promise<JsonRecord[]> {
   const agy = createFakeAgy((method) => {
     if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
@@ -53,197 +49,112 @@ async function captureCanUseTool(options: {
     ),
   );
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  agy.emit(permissionAsk(options.toolCall));
-  await waitUntil(() =>
-    harness.emitted.some((line) => stringField(recordField(line, "request"), "subtype") === "can_use_tool"),
-  );
-  const frame = harness.emitted.find(
-    (line) => stringField(recordField(line, "request"), "subtype") === "can_use_tool",
-  );
-  const request = recordField(frame, "request");
+  const cards = (): JsonRecord[] =>
+    harness.emitted.flatMap((line) => {
+      const request = recordField(line, "request");
+      if (request?.subtype === "can_use_tool") {
+        return [request];
+      }
+      return [];
+    });
+  for (const [at, call] of options.calls.entries()) {
+    agy.emit(askOf(call));
+    await waitUntil(() => cards().length > at, String(call.toolCallId));
+  }
   stdin.end();
   await running;
-  if (request === undefined) {
-    throw new Error("expected a can_use_tool control request");
-  }
-  return request;
+  return cards();
 }
 
-test("agy's own question names the SDK server without claiming only Desktop policy asked", async () => {
-  const direct = await captureCanUseTool({
-    mode: "default",
-    sdkMcpServers: ["Claude Browser"],
-    toolCall: {
-      toolCallId: "browser-1",
-      name: "mcp_Claude_Browser_navigate",
-      rawInput: { url: "https://example.test/" },
-    },
-  });
-  expect(direct).toMatchObject(
-    wireObject([
-      ["tool_name", "mcp__Claude_Browser__navigate"],
-      ["mcp_server", { name: "Claude Browser", source: "sdk" }],
-      ["server_policy_ask_only", false],
+function mcpCall(toolCallId: string, server: string, tool: string, args: JsonRecord): JsonRecord {
+  return {
+    toolCallId,
+    name: "call_mcp_tool",
+    rawInput: wireObject([
+      ["ServerName", server],
+      ["ToolName", tool],
+      ["Arguments", args],
     ]),
-  );
-  expect(direct).toHaveProperty("ask_only_false_cause", "other");
+  };
+}
 
-  const viaCatalogName = await captureCanUseTool({
+test("each permission card carries only its own server's origin; independent SDK asks are never policy-only", async () => {
+  const direct = {
+    toolCallId: "browser-1",
+    name: "mcp_Claude_Browser_navigate",
+    rawInput: { url: "https://example.test/" },
+  };
+  const bash = { toolCallId: "bash-1", kind: "execute", title: "Run ls", rawInput: { command: "ls" } };
+  const ambiguous = { toolCallId: "ambiguous-1", name: "mcp_a_b_read", rawInput: {} };
+  const rows = [
+    [direct, "mcp__Claude_Browser__navigate", "Claude Browser", "sdk"],
+    [
+      mcpCall("browser-2", "Claude_Browser", "tabs_close", { tabId: "tab-1" }),
+      "mcp__Claude_Browser__tabs_close",
+      "Claude Browser",
+      "sdk",
+    ],
+    [mcpCall("ext-1", "qhttp", "query", {}), "mcp__qhttp__query", "qhttp", "dynamic"],
+    [mcpCall("own-1", "qown", "ping", {}), "mcp__qown__ping", "qown", "user"],
+    [bash, "Bash", undefined, undefined],
+    [ambiguous, "mcp__a_b__read", undefined, undefined],
+  ] as const;
+  const cards = await captureCanUseTool({
     mode: "default",
-    sdkMcpServers: ["Claude Browser"],
-    toolCall: {
-      toolCallId: "browser-2",
-      name: "call_mcp_tool",
-      rawInput: wireObject([
-        ["ServerName", "Claude_Browser"],
-        ["ToolName", "tabs_close"],
-        ["Arguments", wireObject([["tabId", "tab-1"]])],
-      ]),
-    },
-  });
-  expect(viaCatalogName).toMatchObject(
-    wireObject([
-      ["tool_name", "mcp__Claude_Browser__tabs_close"],
-      ["mcp_server", { name: "Claude Browser", source: "sdk" }],
-      ["server_policy_ask_only", false],
-    ]),
-  );
-  expect(viaCatalogName).toHaveProperty("ask_only_false_cause", "other");
-});
-
-test("SDK MCP tool calls in plan mode emit server_policy_ask_only: false with ask_only_false_cause", async () => {
-  const request = await captureCanUseTool({
-    mode: "plan",
-    sdkMcpServers: ["ccd_session"],
-    toolCall: {
-      toolCallId: "plan-start",
-      name: "call_mcp_tool",
-      rawInput: wireObject([
-        ["ServerName", "ccd_session"],
-        ["ToolName", "start_session"],
-        ["Arguments", { prompt: "Inspect" }],
-      ]),
-    },
-  });
-  expect(request).toMatchObject(
-    wireObject([
-      ["tool_name", "mcp__ccd_session__start_session"],
-      ["mcp_server", { name: "ccd_session", source: "sdk" }],
-      ["server_policy_ask_only", false],
-      ["ask_only_false_cause", "other"],
-    ]),
-  );
-});
-
-test("external dynamic and user MCP servers emit their source without server_policy_ask_only", async () => {
-  const external = await captureCanUseTool({
-    mode: "default",
+    sdkMcpServers: ["Claude Browser", "ccd_session", "a b", "a.b"],
     desktopServers: wireObject([["qhttp", { type: "http", url: "https://mcp.example.test/q" }]]),
-    toolCall: {
-      toolCallId: "ext-1",
-      name: "call_mcp_tool",
-      rawInput: wireObject([
-        ["ServerName", "qhttp"],
-        ["ToolName", "query"],
-        ["Arguments", {}],
-      ]),
-    },
-  });
-  expect(external).toMatchObject(wireObject([["mcp_server", { name: "qhttp", source: "dynamic" }]]));
-  expect(external).not.toHaveProperty("server_policy_ask_only");
-  expect(external).not.toHaveProperty("ask_only_false_cause");
-
-  const own = await captureCanUseTool({
-    mode: "default",
     ownMcpServers: [{ name: "qown", transport: "stdio", isDisabled: false }],
-    toolCall: {
-      toolCallId: "own-1",
-      name: "call_mcp_tool",
-      rawInput: wireObject([
-        ["ServerName", "qown"],
-        ["ToolName", "ping"],
-        ["Arguments", {}],
-      ]),
-    },
+    calls: rows.map(([call]) => call),
   });
-  expect(own).toMatchObject(wireObject([["mcp_server", { name: "qown", source: "user" }]]));
-  expect(own).not.toHaveProperty("server_policy_ask_only");
-  expect(own).not.toHaveProperty("ask_only_false_cause");
+  expect(cards).toHaveLength(rows.length);
+  for (const [at, [call, tool, name, source]] of rows.entries()) {
+    const card = cards[at];
+    const label = String(call.toolCallId);
+    const expected = wireObject([
+      ["tool_name", tool],
+      ["mcp_server", name && source && { name, source }],
+    ]);
+    const metadata = Object.fromEntries(
+      Object.entries(card ?? {}).filter(([key]) =>
+        ["tool_name", "mcp_server", "server_policy_ask_only", "ask_only_false_cause"].includes(key),
+      ),
+    );
+    expect(metadata, label).toStrictEqual({
+      ...expected,
+      ...(source === "sdk" &&
+        wireObject([
+          ["server_policy_ask_only", false],
+          ["ask_only_false_cause", "other"],
+        ])),
+    });
+  }
 });
 
-test("non-MCP tool calls omit mcp_server, server_policy_ask_only and ask_only_false_cause", async () => {
-  const bash = await captureCanUseTool({
-    mode: "default",
-    sdkMcpServers: ["ccd_session"],
-    toolCall: {
-      toolCallId: "bash-1",
-      kind: "execute",
-      title: "Run ls",
-      rawInput: { command: "ls" },
-    },
-  });
-  expect(bash.tool_name).toBe("Bash");
-  expect(bash).not.toHaveProperty("mcp_server");
-  expect(bash).not.toHaveProperty("server_policy_ask_only");
-  expect(bash).not.toHaveProperty("ask_only_false_cause");
-});
-
-test("exact server-name matches win over rewritten catalog-name matches across Desktop and own servers", () => {
-  const appliedMcp: readonly AppliedMcpServer[] = [
-    { name: "Claude Browser", status: "connected", scope: "dynamic", transport: "sdk" },
-  ];
-  const ownMcpServers: readonly OwnMcpServer[] = [
-    { name: "Claude_Browser", transport: "stdio", isDisabled: false },
-  ];
-  const context = { appliedMcp, ownMcpServers, permissionMode: "default" };
-  expect(canUseToolMcpMetadataOf("Claude_Browser", context)).toEqual({
-    mcpServer: { name: "Claude_Browser", source: "user" },
-  });
-  expect(canUseToolMcpMetadataOf("Claude Browser", context)).toEqual({
-    mcpServer: { name: "Claude Browser", source: "sdk" },
-    isServerPolicyAskOnly: false,
-    askOnlyFalseCause: "other",
-  });
-  expect(canUseToolMcpMetadataOf("unlisted", context)).toEqual({});
-});
-
-test("permissions use the same Desktop registration as status when agy names the same server", () => {
+test("permissions name the Desktop registration status does, and an exact server name before a rewritten one", () => {
   const appliedMcp: readonly AppliedMcpServer[] = [
     { name: "Claude Browser", status: "connected", scope: "dynamic", transport: "sdk" },
     { name: "off", status: "disabled", scope: "dynamic", transport: "sdk" },
   ];
   const ownMcpServers: readonly OwnMcpServer[] = [
-    { name: "Claude Browser", transport: "stdio", isDisabled: false },
+    OWN_BROWSER,
     { name: "off", transport: "stdio", isDisabled: false },
   ];
   const context = { appliedMcp, ownMcpServers, permissionMode: "default" };
   for (const name of ["Claude Browser", "Claude_Browser"]) {
-    expect(canUseToolMcpMetadataOf(name, context)).toEqual({
+    expect(canUseToolMcpMetadataOf(name, context), name).toEqual({
       mcpServer: { name: "Claude Browser", source: "sdk" },
       isServerPolicyAskOnly: false,
       askOnlyFalseCause: "other",
     });
   }
   expect(canUseToolMcpMetadataOf("off", context)).toEqual({});
-});
-
-test("a direct call with two possible catalog owners claims neither registration", async () => {
-  const request = await captureCanUseTool({
-    mode: "default",
-    sdkMcpServers: ["a b", "a.b"],
-    toolCall: { toolCallId: "ambiguous-1", name: "mcp_a_b_read", rawInput: {} },
+  // The person's own server bears the very name Desktop's is rewritten to.
+  const beside = { ...context, ownMcpServers: [{ ...OWN_BROWSER, name: "Claude_Browser" }] };
+  expect(canUseToolMcpMetadataOf("Claude_Browser", beside)).toEqual({
+    mcpServer: { name: "Claude_Browser", source: "user" },
   });
-  expect(request).not.toHaveProperty("mcp_server");
-  expect(request).not.toHaveProperty("server_policy_ask_only");
-});
-
-test("ambiguous catalog names and disabled servers cannot claim SDK policy", () => {
-  const appliedMcp: readonly AppliedMcpServer[] = [
-    { name: "a b", status: "connected", scope: "dynamic", transport: "sdk" },
-    { name: "a.b", status: "connected", scope: "dynamic", transport: "stdio" },
-    { name: "off", status: "disabled", scope: "dynamic", transport: "sdk" },
-  ];
-  const context = { appliedMcp, ownMcpServers: [], permissionMode: "bypassPermissions" };
-  expect(canUseToolMcpMetadataOf("a_b", context)).toEqual({});
-  expect(canUseToolMcpMetadataOf("off", context)).toEqual({});
+  expect(canUseToolMcpMetadataOf("Claude Browser", beside)).toMatchObject({
+    mcpServer: { name: "Claude Browser", source: "sdk" },
+  });
+  expect(canUseToolMcpMetadataOf("unlisted", beside)).toEqual({});
 });

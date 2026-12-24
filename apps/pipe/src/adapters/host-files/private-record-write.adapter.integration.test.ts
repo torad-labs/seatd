@@ -15,7 +15,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { appendPrivateRecordSync, type RecordMaking } from "./private-record.adapter.ts";
+import {
+  appendPrivateRecordSync,
+  type RecordMaking,
+  type RecordRead,
+  readPrivateRecordSync,
+} from "./private-record.adapter.ts";
 
 /*
  * Integration test for the write side of `private-record.adapter.ts`, against real files: a record is written only
@@ -66,8 +71,10 @@ function append(dir: string, name: string, making: RecordMaking): ReturnType<typ
   return appendPrivateRecordSync({ folders: [dir], path: `${dir}/${name}` }, { text: "added\n", making });
 }
 
-test("a private record is made owner-only when it may be, and written at its end", () => {
+test("new, kept and either govern creation, never truncation, in a private folder", () => {
   const dir = scratch();
+  expect(append(dir, "one", "kept")).toEqual({ kind: "absent" });
+  expect(existsSync(`${dir}/one`)).toBe(false);
   expect(append(dir, "one", "either")).toEqual({ kind: "written" });
   expect(append(dir, "one", "either")).toEqual({ kind: "written" });
   expect(append(dir, "one", "kept")).toEqual({ kind: "written" });
@@ -75,21 +82,10 @@ test("a private record is made owner-only when it may be, and written at its end
   expect(statSync(`${dir}/one`).mode % PERMISSION_SPAN).toBe(PRIVATE_FILE);
   expect(append(dir, "fresh", "new")).toEqual({ kind: "written" });
   expect(readFileSync(`${dir}/fresh`, "utf8")).toBe("added\n");
-});
-
-test("a record that must be there is absent when it is not, and nothing is made for it", () => {
-  const dir = scratch();
-  expect(append(dir, "none", "kept")).toEqual({ kind: "absent" });
-  expect(existsSync(`${dir}/none`)).toBe(false);
+  expect(append(dir, "fresh", "new")).toEqual({ kind: "refused", why: expect.stringMatching(SAID) });
+  expect(readFileSync(`${dir}/fresh`, "utf8")).toBe("added\n");
   expect(append(`${dir}/gone`, "one", "either")).toEqual({ kind: "absent" });
   expect(existsSync(`${dir}/gone`)).toBe(false);
-});
-
-test("a record that must be new is refused when something has its name, which is left as it was", () => {
-  const dir = scratch();
-  record(`${dir}/one`, KEPT);
-  expect(append(dir, "one", "new")).toEqual({ kind: "refused", why: expect.stringMatching(SAID) });
-  expect(readFileSync(`${dir}/one`, "utf8")).toBe(KEPT);
 });
 
 /** What stands where a record is written, and what the folder's files hold once it has been made. */
@@ -98,6 +94,7 @@ const NOT_RECORDS: readonly {
   make(dir: string): void;
   /** The regular files of the folder and their text, which a refused write leaves exactly so. */
   readonly files: Readonly<Record<string, string>>;
+  readonly isReadable?: boolean;
 }[] = [
   {
     label: "a link to a private record",
@@ -135,12 +132,9 @@ const NOT_RECORDS: readonly {
       linkSync(`${dir}/real`, `${dir}/it`);
     },
     files: { it: KEPT, real: KEPT },
+    isReadable: true,
   },
 ];
-
-const REFUSALS = NOT_RECORDS.flatMap((given) =>
-  (["kept", "either"] as const).map((making) => ({ ...given, making })),
-);
 
 /** The regular files in `dir` and what each holds, as the system reads them with no link followed. */
 function regularFilesIn(dir: string): Record<string, string> {
@@ -153,16 +147,27 @@ function regularFilesIn(dir: string): Record<string, string> {
   return files;
 }
 
-test.each(REFUSALS)(
-  "$label is refused for a record that is $making, said why, never waited on, and nothing is written",
-  (given) => {
+test("kept and either both refuse non-private or non-regular records without writing through aliases", () => {
+  const bound = 64;
+  for (const given of NOT_RECORDS) {
     const dir = scratch();
     given.make(dir);
-    expect(append(dir, "it", given.making)).toEqual({ kind: "refused", why: expect.stringMatching(SAID) });
-    // Every file is as it was, and none was made: not where a link pointed, and not beside what was refused.
-    expect(regularFilesIn(dir)).toEqual(given.files);
-  },
-);
+    // Existing private hard links may be read but must never be appended to.
+    let read: RecordRead = { kind: "refused", why: expect.stringMatching(SAID) };
+    if (given.isReadable === true) {
+      read = { kind: "record", text: KEPT };
+    }
+    expect(readPrivateRecordSync(`${dir}/it`, bound), given.label).toEqual(read);
+    for (const making of ["kept", "either"] as const) {
+      const context = `${given.label}, ${making}`;
+      expect(append(dir, "it", making), context).toEqual({
+        kind: "refused",
+        why: expect.stringMatching(SAID),
+      });
+      expect(regularFilesIn(dir), context).toEqual(given.files);
+    }
+  }
+});
 
 test("a pipe somebody reads is refused before a byte goes into it", () => {
   const dir = scratch();

@@ -24,8 +24,8 @@ import {
  * How the daemon follows a pipe seat's leader (32-pipe-seats.md section 3), over the real seat service
  * (`_seat-world.ts`) and the host's processes and scopes in memory: a leader is gone once it left the scope it was
  * seen in, or its pid is, and a pid is bound to the process that had it, so a later process given the same pid is
- * never taken for the seat's or signalled. The registration again is refused a token another principal holds, and a
- * planned stop that hands the seats on ends a pipe seat's episode with a cause of its own.
+ * never taken for the seat's or signalled. Registration also refuses another principal's token, and a planned stop
+ * that hands the seats on ends a pipe seat's episode with a cause of its own.
  */
 
 /** How many looks find the leader outside its scope, its pid running, before it arrives. */
@@ -46,40 +46,34 @@ async function exitOf(watched: Watched): Promise<ReturnType<typeof exitsHeard>[n
 }
 
 describe("a pipe seat's leader", () => {
-  test("tolerates a late arrival but reports an exit as soon as the leader leaves its scope", async () => {
+  test("grace protects only a running leader awaiting its first scope entry, never a dead or departed leader", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const { scope } = await started(world);
-    const watched = watch(world);
-    world.scopes.loseLeader(scope);
-    for (let look = 0; look < LOOKS_BEFORE_ARRIVAL; look += 1) {
+    const delayed = await started(world);
+    const absent = await started(world, { seat: seatNamed("absent"), pid: CALLER_PID + 1 });
+    const dead = await started(world, { seat: seatNamed("dead"), pid: CALLER_PID + 2 });
+    const lateExit = watch(world);
+    const missedExit = world.watch(absent.spawned.seat);
+    const deadExit = world.watch(dead.spawned.seat);
+    for (const pipe of [delayed, absent, dead]) {
+      world.scopes.loseLeader(pipe.scope);
+    }
+    world.pids.end(CALLER_PID + 2);
+    await lookOnce(world);
+    expect(await exitOf(deadExit)).toEqual({ code: undefined, signal: undefined });
+    for (let look = 1; look < LOOKS_BEFORE_ARRIVAL; look += 1) {
       await lookOnce(world);
     }
     expect(world.seats.isAlive(SEAT)).toBe(true);
-    world.scopes.takeLeader(scope);
+    world.scopes.takeLeader(delayed.scope);
     await lookOnce(world);
-    expect(exitsHeard(watched)).toEqual([]);
-    world.scopes.loseLeader(scope);
+    world.scopes.loseLeader(delayed.scope);
     await lookOnce(world);
-    expect(await exitOf(watched)).toEqual({ code: undefined, signal: undefined });
-  });
-  test("ends when its leader never reaches its scope within the grace, though its pid runs", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const { scope } = await started(world);
-    const watched = watch(world);
-    world.scopes.loseLeader(scope);
-    for (let waited = 0; waited < PIPE_SCOPE_GRACE_MS; waited += PIPE_LIVENESS_POLL_MS) {
+    expect(await exitOf(lateExit)).toEqual({ code: undefined, signal: undefined });
+    for (let look = LOOKS_BEFORE_ARRIVAL + 2; look < PIPE_SCOPE_GRACE_MS / PIPE_LIVENESS_POLL_MS; look += 1) {
+      expect(exitsHeard(missedExit), String(look)).toEqual([]);
       await lookOnce(world);
     }
-    expect(await exitOf(watched)).toEqual({ code: undefined, signal: undefined });
-  });
-  test("ends when its leader's pid is gone before it reached its scope", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const { scope } = await started(world);
-    const watched = watch(world);
-    world.scopes.loseLeader(scope);
-    world.pids.end(CALLER_PID);
-    await lookOnce(world);
-    expect(await exitOf(watched)).toBeDefined();
+    expect(await exitOf(missedExit)).toEqual({ code: undefined, signal: undefined });
   });
   test("is signalled while its leader runs, and never through its pid once another process has it", async () => {
     const world = createSeatWorld({ isCapping: true });
@@ -95,8 +89,16 @@ describe("a pipe seat's leader", () => {
 });
 
 describe("an uncapped pipe seat", () => {
-  test("ends when its pid is gone, or another process was given it", async () => {
+  test("requires a running process to adopt; a new owner of the same pid cannot keep the seat live", async () => {
     const world = createSeatWorld();
+    const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
+      seat: SEAT,
+      pid: CALLER_PID,
+      scope: undefined,
+      token: KEPT_TOKEN,
+    });
+    expect(adopted.ok).toBe(false);
     const launch = world.seats.pipes.launch();
     const spawning = world.seats.spawn(spawnRequest(SEAT), launch.external);
     const { token } = await launch.planned;
@@ -110,18 +112,6 @@ describe("an uncapped pipe seat", () => {
     world.pids.run(CALLER_PID);
     await lookOnce(world);
     expect(await exitOf(watched)).toBeDefined();
-  });
-
-  test("is not registered again for a pid no process of this user has", async () => {
-    const world = createSeatWorld();
-    const adopted = await world.seats.pipes.adopt({
-      requester: { kind: "host" },
-      seat: SEAT,
-      pid: CALLER_PID,
-      scope: undefined,
-      token: KEPT_TOKEN,
-    });
-    expect(adopted.ok).toBe(false);
   });
 });
 

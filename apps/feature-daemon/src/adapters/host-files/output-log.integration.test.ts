@@ -59,8 +59,9 @@ function openDescriptorCount(): number {
 }
 
 describe("a seat output log", () => {
-  test("two sinks on one path share its cap exactly, each append judged against the file", () => {
+  test("two sinks share the file cap exactly and repeated closes release every descriptor", () => {
     const path = logPathInNewFolder();
+    const before = openDescriptorCount();
     const first = sinkAt(path);
     const second = sinkAt(path);
     try {
@@ -71,9 +72,18 @@ describe("a seat output log", () => {
       first.close();
       second.close();
     }
+    for (let round = 0; round < REOPENED_TIMES; round += 1) {
+      const sink = sinkAt(path);
+      expect(openDescriptorCount()).toBeGreaterThan(before);
+      sink.close();
+      sink.close();
+    }
+    expect(openDescriptorCount()).toBe(before);
     expect(readFileSync(path, "utf8")).toBe("abcde");
   });
+});
 
+describe("unsafe output log paths", () => {
   test("refuses a symlink and a FIFO without following or blocking", async () => {
     const folder = mkdtempSync("/tmp/seatd-output-log-unsafe-");
     folders.push(folder);
@@ -113,19 +123,5 @@ describe("a seat output log", () => {
     if (beside.ok) {
       beside.value.close();
     }
-  });
-});
-
-describe("a seat output log, once closed", () => {
-  test("a closed sink gives its file descriptor back, so a seat started again and again never runs the daemon out of them", () => {
-    const path = logPathInNewFolder();
-    const before = openDescriptorCount();
-    for (let round = 0; round < REOPENED_TIMES; round += 1) {
-      const sink = sinkAt(path);
-      expect(openDescriptorCount()).toBeGreaterThan(before);
-      sink.close();
-      sink.close();
-    }
-    expect(openDescriptorCount()).toBe(before);
   });
 });

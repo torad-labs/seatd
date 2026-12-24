@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createProgram, createSeat, handed, settle } from "./_pipe-watch-seat.ts";
 
 /*
@@ -21,7 +21,6 @@ const UNENDED = `{"type":"user","uuid":"${LATER_MESSAGE}","isReplay":true`;
 const TWICE_NAMED = `{"type":"user","uuid":"${OWN_MESSAGE}","uuid":"${LATER_MESSAGE}","isReplay":true}`;
 const ESCAPED_SECOND_NAME = TWICE_NAMED.replace(',"uuid"', `,"${["", "0075uid"].join("\\u")}"`);
 const NAMELESS = '{"type":"user","uuid":"","isReplay":true,"message":{"role":"user","content":"one"}}';
-
 const SIDECHAIN_REPLAY = `"isReplay":true,"${["is", "0053idechain"].join("\\u")}":true`;
 const PARENTED_REPLAY = `"isReplay":true,"${["parent_tool_use_", "0069d"].join("\\u")}":"child"`;
 
@@ -48,34 +47,6 @@ test("an echo whose identity cannot be read mid-turn stops nothing: the lines af
   first.stop();
 });
 
-describe.each([
-  { name: "holds the mark's name in its text", line: toolResult('"content":"isReplay"') },
-  { name: "holds the mark in a nested object", line: toolResult('"message":{"isReplay":true}') },
-  { name: "says it is no replay", line: toolResult('"isReplay":false') },
-  { name: "is a subagent's by a sidechain mark spelled with an escape", line: toolResult(SIDECHAIN_REPLAY) },
-  { name: "is a subagent's by a parent named with an escape", line: toolResult(PARENTED_REPLAY) },
-  { name: "names another type after its first", line: toolResult('"isReplay":true,"type":"assistant"') },
-])("a mid-turn user line that is no echo and $name", ({ line }) => {
-  test("is not remembered as one: a message later shown under its identity is a turn, closed for Desktop once", async () => {
-    const seat = createSeat();
-    const first = createProgram(1);
-    const second = createProgram(2);
-    const shown = OWN_ECHO.replace(OWN_MESSAGE, TOOL_RESULT);
-    seat.attach(first);
-    first.say(ASSISTANT_LINE);
-    first.say(line);
-    first.say(EARLIER);
-    first.say(shown);
-    first.say(EARLIER);
-    seat.attach(second);
-    first.stop();
-    second.say(INIT_LINE);
-    const closed = [ASSISTANT_LINE, line, EARLIER, shown, EARLIER, "stopped", "idle", INIT_LINE];
-    expect(handed(await seat.linesThrough(INIT_LINE))).toEqual(closed);
-    second.stop();
-  });
-});
-
 test("an echo first shown mid-turn with its mark spelled by an escape is remembered: shown again, nothing is added", async () => {
   const seat = createSeat();
   const first = createProgram(1);
@@ -96,31 +67,45 @@ test("an echo first shown mid-turn with its mark spelled by an escape is remembe
   second.stop();
 });
 
-describe.each([
-  { name: "a line that began like its echo and never ended", earlier: UNENDED, echo: LATER_ECHO },
-  { name: "a line whose mark is no JSON value", earlier: `${UNENDED}X}`, echo: LATER_ECHO },
-  { name: "an echo of another message, when it names that one first", earlier: OWN_ECHO, echo: TWICE_NAMED },
-  {
-    name: "an echo of another message, its own name spelled by an escape",
-    earlier: OWN_ECHO,
-    echo: ESCAPED_SECOND_NAME,
-  },
-  { name: "another echo that names no identity", earlier: NAMELESS, echo: NAMELESS.replace("one", "two") },
-])("an echo first shown after $name", ({ earlier, echo }) => {
-  test("is a turn, not history: a copy of the earlier result leaves it to be closed for Desktop, once", async () => {
+test("only an earlier complete echo of the same decoded identity can make a turn history", async () => {
+  const midTurn = { lead: [ASSISTANT_LINE], echo: OWN_ECHO.replace(OWN_MESSAGE, TOOL_RESULT) };
+  for (const { name, lead = [], earlier, echo } of [
+    { ...midTurn, name: "the mark's name in a text", earlier: toolResult('"content":"isReplay"') },
+    { ...midTurn, name: "the mark in a nested object", earlier: toolResult('"message":{"isReplay":true}') },
+    { ...midTurn, name: "a line that says it is no replay", earlier: toolResult('"isReplay":false') },
+    { ...midTurn, name: "a subagent's by a sidechain mark", earlier: toolResult(SIDECHAIN_REPLAY) },
+    { ...midTurn, name: "a subagent's by a parent", earlier: toolResult(PARENTED_REPLAY) },
+    {
+      ...midTurn,
+      name: "another type named after the first",
+      earlier: toolResult('"isReplay":true,"type":"assistant"'),
+    },
+    { name: "a line that began like its echo and never ended", earlier: UNENDED, echo: LATER_ECHO },
+    { name: "a line whose mark is no JSON value", earlier: `${UNENDED}X}`, echo: LATER_ECHO },
+    {
+      name: "an echo of another message, when it names that one first",
+      earlier: OWN_ECHO,
+      echo: TWICE_NAMED,
+    },
+    {
+      name: "an echo of another message, its own name spelled by an escape",
+      earlier: OWN_ECHO,
+      echo: ESCAPED_SECOND_NAME,
+    },
+    { name: "another echo that names no identity", earlier: NAMELESS, echo: NAMELESS.replace("one", "two") },
+  ]) {
     const seat = createSeat();
     const first = createProgram(1);
     const second = createProgram(2);
     seat.attach(first);
-    first.say(earlier);
-    first.say(EARLIER);
-    first.say(echo);
-    first.say(EARLIER);
+    for (const line of [...lead, earlier, EARLIER, echo, EARLIER]) {
+      first.say(line);
+    }
     seat.attach(second);
     first.stop();
     second.say(INIT_LINE);
-    const closed = [earlier, EARLIER, echo, EARLIER, "stopped", "idle", INIT_LINE];
-    expect(handed(await seat.linesThrough(INIT_LINE))).toEqual(closed);
+    const closed = [...lead, earlier, EARLIER, echo, EARLIER, "stopped", "idle", INIT_LINE];
+    expect(handed(await seat.linesThrough(INIT_LINE)), name).toEqual(closed);
     second.stop();
-  });
+  }
 });

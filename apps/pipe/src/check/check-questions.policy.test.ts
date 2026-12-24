@@ -104,14 +104,20 @@ test("a turn that ends at the reply, and a next message given and read in time, 
   ]);
 });
 
-test("a turn Desktop is never told ended fails, naming the background command and the open turn", () => {
-  const at = { given: 5, background: 400, reply: 1000, end: 60_000 };
-  const timeline = [
-    sent(0, FIRST),
-    ...given(at.given, FIRST),
-    background(at.background),
-    replied(at.reply, "DONE"),
-  ];
+test("parallel commands need a reply to be judged and a turn end to pass", () => {
+  const at = { given: 5, background: 400, reply: 1000, end: 60_000, timeout: 300_000 };
+  const waiting = [sent(0, FIRST), ...given(at.given, FIRST)];
+  const silent = answerQuestion(waiting, {
+    check: CHECK,
+    run: runOf({
+      name: "parallelCommands",
+      endAt: at.timeout,
+      stopped: "the agent did not reply DONE within 300 s",
+    }),
+  });
+  expect(silent.verdict).toBe("unanswered");
+  expect(silent.measures[0]?.note).toBe("the agent never replied DONE");
+  const timeline = [...waiting, background(at.background), replied(at.reply, "DONE")];
 
   const answer = answerQuestion(timeline, {
     check: CHECK,
@@ -173,21 +179,6 @@ test("Send now answered only after the turn fails, behind the unanswered request
     "Desktop's control request, unanswered for 3.0 s",
     "the first message, given to the agent 8.1 s before and not read",
   ]);
-});
-
-test("a scenario the agent never replied in is unanswered, not passed", () => {
-  const at = { given: 4, end: 300_000 };
-  const answer = answerQuestion([sent(0, FIRST), ...given(at.given, FIRST)], {
-    check: CHECK,
-    run: runOf({
-      name: "parallelCommands",
-      endAt: at.end,
-      stopped: "the agent did not reply DONE within 300 s",
-    }),
-  });
-
-  expect(answer.verdict).toBe("unanswered");
-  expect(answer.measures[0]?.note).toBe("the agent never replied DONE");
 });
 
 test("a mid-turn message sent after the turn already ended asks nothing and is unanswered", () => {

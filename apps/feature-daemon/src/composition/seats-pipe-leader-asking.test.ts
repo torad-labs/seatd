@@ -65,9 +65,10 @@ async function looks(world: SeatWorld, count: number): Promise<void> {
 }
 
 describe("a pipe seat whose launcher holds an ask open", () => {
-  test("asks the host nothing about its leader once a look found the leader in its scope", async () => {
+  test("stops probing a known leader while connected but discovers its loss immediately on disconnect", async () => {
     const world = createSeatWorld({ isCapping: true });
     const seat = await started(world);
+    const watched = world.watch(seatNamed(SEAT));
     const launcher = askingLauncher(world, seat);
     await lookOnce(world);
     const asked = world.scopes.asked.memberships;
@@ -75,13 +76,6 @@ describe("a pipe seat whose launcher holds an ask open", () => {
     expect(world.scopes.asked.memberships).toBe(asked);
     expect(world.seats.isAlive(SEAT)).toBe(true);
     expect(launcher.refusals).toEqual([]);
-  });
-  test("ends at the next look after its launcher's connection is lost, when its leader left with no exit reported", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await started(world);
-    const watched = world.watch(seatNamed(SEAT));
-    const launcher = askingLauncher(world, seat);
-    await lookOnce(world);
     world.scopes.loseLeader(seat.scope);
     launcher.loseConnection();
     await lookOnce(world);

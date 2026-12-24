@@ -30,8 +30,10 @@ export function defineTransactionTests(create: CreateRepository): void {
 }
 
 export function defineNestedTransactionTests(create: CreateRepository): void {
-  test("an inner transaction that throws undoes only its own writes", () => {
+  test("a caught duplicate and a rolled-back savepoint preserve surrounding writes", () => {
     const repository = create();
+    const kept = deliveryFor("kept", "builder-a", { idempotencyKey: "dup" });
+    repository.insert(kept);
     repository.transaction(() => {
       repository.insert(deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1" }));
       expect(() =>
@@ -40,21 +42,15 @@ export function defineNestedTransactionTests(create: CreateRepository): void {
           throw new Error("inner");
         }),
       ).toThrow("inner");
+      expect(() =>
+        repository.insert(deliveryFor("duplicate", "builder-a", { idempotencyKey: "dup" })),
+      ).toThrow();
       repository.insert(deliveryFor("msg-3", "builder-a", { idempotencyKey: "key-3" }));
     });
     expect(repository.get("msg-1")?.messageId).toBe("msg-1");
     expect(repository.get("msg-2")).toBeUndefined();
     expect(repository.get("msg-3")?.messageId).toBe("msg-3");
-  });
-
-  test("a duplicate key caught inside a transaction leaves the transaction's other writes in place", () => {
-    const repository = create();
-    repository.insert(deliveryFor("msg-1", "builder-a", { idempotencyKey: "dup" }));
-    repository.transaction(() => {
-      expect(() => repository.insert(deliveryFor("msg-2", "builder-a", { idempotencyKey: "dup" }))).toThrow();
-      repository.insert(deliveryFor("msg-3", "builder-a", { idempotencyKey: "other" }));
-    });
-    expect(repository.get("msg-2")).toBeUndefined();
-    expect(repository.get("msg-3")?.messageId).toBe("msg-3");
+    expect(repository.get("duplicate")).toBeUndefined();
+    expect(repository.get("kept")).toEqual(kept);
   });
 }

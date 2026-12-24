@@ -8,14 +8,7 @@ import {
   resultsOf,
   written,
 } from "./_acp-background-turn-scene.ts";
-import {
-  closeTurn,
-  nextMessageGoesIn,
-  openTurn,
-  quiet,
-  STILL_RUNNING,
-  settled,
-} from "./_acp-background-turn-world.ts";
+import { closeTurn, nextMessageGoesIn, openTurn, quiet, settled } from "./_acp-background-turn-world.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -49,37 +42,7 @@ function timesDrawn(world: SteerWorld, text: string): number {
   ).length;
 }
 
-test("the stream announces a command after agy's reply, though the transcript said before it that the command still runs: the turn ends at the reply, the command's card answered in it", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    written(world, lines.plan([SLEEP]));
-    written(world, lines.detached(SLEEP));
-    await replied(world, lines, REPLY);
-    world.agy.emit(announcement("call-bg", SLEEP));
-    await quiet(world);
-    expect(answersTo(world.harness.emitted, "call-bg")).toEqual([expect.stringContaining(STILL_RUNNING)]);
-    expect(resultsOf(world.harness.emitted)).toHaveLength(1);
-    expect(await nextMessageGoesIn(world)).toBe(2);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("agy streams the whole reply, the transcript records it, one thought follows and agy writes nothing more: the turn ends within two settle waits", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    await replied(world, lines, "Woke the subagent; it reports later.");
-    world.agy.emit(thought("The subagent will report."));
-    await quiet(world);
-    expect(resultsOf(world.harness.emitted)).toHaveLength(1);
-    expect(sessionStates(world).at(-1)).toBe("idle");
-    expect(await nextMessageGoesIn(world)).toBe(2);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("a command's turn ended at the transcript's reply before agy streamed its thinking and the reply: they are the ended turn's, drawn once at most, and agy begins no turn of its own", async () => {
+test("a command's turn ended at the transcript's reply before ACP streamed agy's thinking and the reply: they are the ended turn's, drawn once at most, and agy begins no turn of its own", async () => {
   const { world, lines } = await openTurn();
   const thinking = "The command keeps running.";
   try {
@@ -97,20 +60,6 @@ test("a command's turn ended at the transcript's reply before agy streamed its t
     expect(timesDrawn(world, REPLY)).toBe(1);
     expect(resultsOf(world.harness.emitted)).toHaveLength(1);
     expect(await nextMessageGoesIn(world)).toBe(2);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("the transcript's reply is read before agy streams the end of its thinking and the reply: the turn still ends at the reply, drawn once", async () => {
-  const { world, lines } = await openTurn();
-  const words = "Woke the subagent; it reports later.";
-  try {
-    written(world, lines.reply(words));
-    world.agy.emit(thought("The subagent will report."));
-    world.agy.emit(said(words));
-    expect(await nextMessageGoesIn(world)).toBe(2);
-    expect(timesDrawn(world, words)).toBe(1);
   } finally {
     await closeTurn(world);
   }

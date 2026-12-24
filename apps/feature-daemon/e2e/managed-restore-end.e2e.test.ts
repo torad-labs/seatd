@@ -26,13 +26,27 @@ const TEST_MS = 60_000;
 const FAILED = 3;
 
 test(
-  "a retired session never comes back, also by an earlier episode, twice, or while it waits",
+  "a restorable launch cannot take an assignment and retirement by a prior episode also ends a pending retry",
   async () => {
     const place = await home(cleanups);
     const { host } = await boot(cleanups, place);
     const asked = launchOf(place);
     unwrap(await managed(host, asked));
     const first = await ready(host);
+    const bundle = "work";
+    unwrap(await managed(host, { op: "reserve", bundle, ids: ["one"] }));
+    expect(
+      await managed(host, {
+        op: "assign",
+        launchKey,
+        bundle,
+        episode: first.episode,
+        id: "one",
+        goal: "work",
+        criteria: "proof",
+      }),
+    ).toMatchObject({ ok: false, error: { reason: "a launch that comes back takes no assignment" } });
+
     expect((await managed(host, { op: "retire", launchKey, episode: "seat_999999" })).ok).toBe(false);
     process.kill(await pidIn(first, "program.json"), "SIGKILL");
     const second = await after(host, first);
@@ -102,31 +116,6 @@ test(
       ok: false,
       error: { reason: "launch key conflict" },
     });
-  },
-  TEST_MS,
-);
-
-test(
-  "a session that comes back takes no fleet assignment",
-  async () => {
-    const place = await home(cleanups);
-    const { host } = await boot(cleanups, place);
-    unwrap(await managed(host, launchOf(place)));
-    const { episode } = await ready(host);
-    const bundle = "work";
-    unwrap(await managed(host, { op: "reserve", bundle, ids: ["one"] }));
-    expect(
-      await managed(host, {
-        op: "assign",
-        launchKey,
-        bundle,
-        episode,
-        id: "one",
-        goal: "work",
-        criteria: "proof",
-      }),
-    ).toMatchObject({ ok: false, error: { reason: "a launch that comes back takes no assignment" } });
-    await settle(host, episode);
   },
   TEST_MS,
 );

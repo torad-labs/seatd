@@ -58,84 +58,55 @@ async function answerWhatIsRead({ first, seen }: Scene): Promise<string> {
   return id;
 }
 
-test("a message that is over without a word of it does not keep a switch waiting", async () => {
-  await onSession(
-    launchArgsOn(FABLE),
-    async (scene) => {
-      const { first, host, running, seen } = scene;
-      await queueMessage(scene, FABLE);
-      first?.say(resultFor("brief-1"));
-      first?.say(messageState("brief-1", "completed"));
-      first?.say(stateOf("idle"));
-      await until(() => seen().includes(stateOf("idle")), "the old program is idle");
-      host.send(`${SET_GEMINI}\n`);
-      const asked = await answerWhatIsRead(scene);
-      // The question is the launcher's own, so Desktop never sees its answer.
-      expect(seen().some((line) => line.includes(asked))).toBe(false);
-      await until(() => inputOf(host.started[1]).includes(SET_GEMINI), "the replacement read the switch");
-      await acceptSwitch(host.started[1], "r-gemini");
-      host.started[1]?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    },
-    { firstLines: [BRIEF] },
-  );
+test("a probe retires silent work only when the program is idle and does not still hold the message", async () => {
+  const ended = [resultFor("brief-1"), messageState("brief-1", "completed"), stateOf("idle")];
+  const finish = [echoOf(MESSAGE), resultFor(MESSAGE)];
+  for (const [label, before, after] of [
+    ["idle", ended, []],
+    ["running", [resultFor("brief-1"), stateOf("running")], [...finish, stateOf("idle")]],
+    [
+      "queued",
+      [messageState(MESSAGE, "queued"), ...ended],
+      [stateOf("running"), ...finish, messageState(MESSAGE, "completed")],
+    ],
+  ] as const) {
+    await onSession(
+      launchArgsOn(FABLE),
+      async (scene) => {
+        const { first, host, running, seen } = scene;
+        await queueMessage(scene, FABLE);
+        for (const line of before) {
+          first?.say(line);
+        }
+        if (label !== "running") {
+          await until(() => seen().includes(stateOf("idle")), "the old program is idle");
+        }
+        host.send(`${SET_GEMINI}\n`);
+        const asked = await answerWhatIsRead(scene);
+        expect(
+          seen().some((line) => line.includes(asked)),
+          label,
+        ).toBe(false);
+        const started = host.started.length;
+        for (const line of after) {
+          first?.say(line);
+        }
+        await until(() => inputOf(host.started[1]).includes(SET_GEMINI), "the replacement read the switch");
+        expect(started === 1 || after.length === 0, label).toBe(true);
+        const results = seen().filter((line) => line.includes('"type":"result"'));
+        expect(results, label).toEqual([
+          resultFor("brief-1"),
+          ...after.filter((line) => line === resultFor(MESSAGE)),
+        ]);
+        await acceptSwitch(host.started[1], "r-gemini");
+        host.started[1]?.end({ code: 0, signal: undefined });
+        expect(await running, label).toBe(0);
+      },
+      { firstLines: [BRIEF] },
+    );
+  }
 });
 
-test("a message the program says is running finishes before the switch", async () => {
-  await onSession(
-    launchArgsOn(FABLE),
-    async (scene) => {
-      const { first, host, running, seen } = scene;
-      await queueMessage(scene, FABLE);
-      first?.say(resultFor("brief-1"));
-      first?.say(stateOf("running"));
-      host.send(`${SET_GEMINI}\n`);
-      await answerWhatIsRead(scene);
-      expect(host.started).toHaveLength(1);
-      first?.say(echoOf(MESSAGE));
-      first?.say(resultFor(MESSAGE));
-      first?.say(stateOf("idle"));
-      await until(() => inputOf(host.started[1]).includes(SET_GEMINI), "the replacement read the switch");
-      expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
-        resultFor("brief-1"),
-        resultFor(MESSAGE),
-      ]);
-      await acceptSwitch(host.started[1], "r-gemini");
-      host.started[1]?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    },
-    { firstLines: [BRIEF] },
-  );
-});
-
-test("a message the program still holds keeps a switch waiting, though it says it is idle between two", async () => {
-  await onSession(
-    launchArgsOn(FABLE),
-    async (scene) => {
-      const { first, host, running, seen } = scene;
-      await queueMessage(scene, FABLE);
-      first?.say(messageState(MESSAGE, "queued"));
-      first?.say(resultFor("brief-1"));
-      first?.say(messageState("brief-1", "completed"));
-      first?.say(stateOf("idle"));
-      await until(() => seen().includes(stateOf("idle")), "the old program is between two messages");
-      host.send(`${SET_GEMINI}\n`);
-      await answerWhatIsRead(scene);
-      expect(host.started).toHaveLength(1);
-      first?.say(stateOf("running"));
-      first?.say(echoOf(MESSAGE));
-      first?.say(resultFor(MESSAGE));
-      first?.say(messageState(MESSAGE, "completed"));
-      await until(() => inputOf(host.started[1]).includes(SET_GEMINI), "the replacement read the switch");
-      await acceptSwitch(host.started[1], "r-gemini");
-      host.started[1]?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    },
-    { firstLines: [BRIEF] },
-  );
-});
-
-/** The first message's turn runs to its end, and the program says it is idle. Only then comes more. */
 async function nextAfterIdle(
   { first, host, seen }: Scene,
   said: readonly string[],

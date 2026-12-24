@@ -9,6 +9,7 @@ import {
   ENTER,
   HOST,
   idOf,
+  lookAt,
   pressOn,
   seat,
   seatNamed,
@@ -49,41 +50,31 @@ async function pressed(options: DraftWorldOptions): Promise<{ world: DraftWorld;
 }
 
 describe("a press on the draft the caller saw, in a drawn box with no dialog, is exactly one Enter", () => {
-  test("the program takes it: submitted, one Enter, and the hash of the frame it ended on", async () => {
-    const { world, reply } = await pressed({ box: DRAFT });
-    expect(reply).toEqual({
-      kind: "reply",
-      result: { outcome: "submitted", enterPresses: 1, screenHash: hashNow(world) },
-    });
-    expect(world.received()).toEqual([ENTER]);
-    expect(world.box()).toBe("");
+  test("one Enter submits only if the box clears inside the wait, never by pressing into a dialog", async () => {
+    for (const [label, onEnter, outcome, box] of [
+      ["immediate", { kind: "takes" }, "submitted", ""],
+      ["inside wait", { kind: "takesAfter", ms: SLOW_MS }, "submitted", ""],
+      ["past wait", { kind: "takesAfter", ms: WAIT_MS * 2 }, "notCleared", DRAFT],
+      ["opens dialog", { kind: "opensDialog" }, "notCleared", DRAFT],
+    ] as const) {
+      const { world, reply } = await pressed({ box: DRAFT, onEnter });
+      expect(reply, label).toEqual({
+        kind: "reply",
+        result: { outcome, enterPresses: 1, screenHash: hashNow(world) },
+      });
+      expect(world.received(), label).toEqual([ENTER]);
+      expect(world.box(), label).toBe(box);
+    }
   });
 
-  test("a program slow to take it inside the wait is still submitted", async () => {
-    const { world, reply } = await pressed({ box: DRAFT, onEnter: { kind: "takesAfter", ms: SLOW_MS } });
-    expect(reply).toMatchObject({ kind: "reply", result: { outcome: "submitted", enterPresses: 1 } });
-    expect(world.received()).toEqual([ENTER]);
-  });
-
-  test("a program that leaves the box as it was is notCleared, and Enter is not pressed again", async () => {
+  test("each call with a matching id is one more Enter, which is why a caller looks again after notCleared", async () => {
     const { world, reply } = await pressed({ box: DRAFT, onEnter: { kind: "ignores" } });
-    expect(reply).toMatchObject({ kind: "reply", result: { outcome: "notCleared", enterPresses: 1 } });
-    expect(world.received()).toEqual([ENTER]);
-    expect(world.box()).toBe(DRAFT);
     world.clock.advance(WAIT_MS * 2);
     expect(world.received()).toEqual([ENTER]);
-  });
-
-  test("a program slower than the wait is notCleared, with the one Enter only", async () => {
-    const { world, reply } = await pressed({ box: DRAFT, onEnter: { kind: "takesAfter", ms: WAIT_MS * 2 } });
-    expect(reply).toMatchObject({ kind: "reply", result: { outcome: "notCleared", enterPresses: 1 } });
-    expect(world.received()).toEqual([ENTER]);
-  });
-
-  test("a dialog that opens on Enter is notCleared at once, and nothing more reaches the dialog", async () => {
-    const { world, reply } = await pressed({ box: DRAFT, onEnter: { kind: "opensDialog" } });
-    expect(reply).toMatchObject({ kind: "reply", result: { outcome: "notCleared", enterPresses: 1 } });
-    expect(world.received()).toEqual([ENTER]);
+    const again = await pressOn(world, idOf(DRAFT));
+    expect(again).toMatchObject({ kind: "reply", result: { outcome: "notCleared", enterPresses: 1 } });
+    expect(again).toEqual(reply);
+    expect(world.received()).toEqual([ENTER, ENTER]);
   });
 
   test("a program that ends on the Enter, as /exit ends it, is seatEnded with the Enter counted, not an unknown seat", async () => {
@@ -95,47 +86,42 @@ describe("a press on the draft the caller saw, in a drawn box with no dialog, is
       result: { outcome: "seatEnded", enterPresses: 1, screenHash: before },
     });
   });
-
-  test("each call with a matching id is one more Enter, which is why a caller looks again after notCleared", async () => {
-    const { world } = await pressed({ box: DRAFT, onEnter: { kind: "ignores" } });
-    const again = await pressOn(world, idOf(DRAFT));
-    expect(again).toMatchObject({ kind: "reply", result: { outcome: "notCleared", enterPresses: 1 } });
-    expect(world.received()).toEqual([ENTER, ENTER]);
-  });
 });
 
 describe("refusals, each with nothing sent", () => {
-  test("a seat with no screen is the unknown-seat refusal", async () => {
+  test("look and press both name a missing screen, and no press is made on what is no seat name", async () => {
     const world = draftWorld({ box: DRAFT });
-    const reply = await pressOn(world, idOf(DRAFT), seatNamed("ghost"));
-    expect(reply).toEqual({
+    const missing = seatNamed("ghost");
+    const failure = {
       kind: "refused",
       failure: { code: "UNKNOWN_SEAT", reason: "no screen for seat: ghost" },
+    } as const;
+    expect(await lookAt(world, missing)).toEqual(failure);
+    expect(await pressOn(world, idOf(DRAFT), missing)).toEqual(failure);
+    const nameless = world.verbs.submitDraft.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: { seat: "Not A Seat", draft: idOf(DRAFT) },
     });
+    expect(await settle(world.clock, nameless)).toMatchObject({ kind: "refused" });
     expect(world.received()).toEqual([]);
   });
 
-  test("a shell seat is refused: Enter would execute its command line", async () => {
-    const world = draftWorld({ box: "rm -rf build", shellSeats: [seat] });
-    const reply = await pressOn(world, idOf("rm -rf build"));
-    expect(reply).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
-    expect(JSON.stringify(reply)).toContain("login shell");
-    expect(world.received()).toEqual([]);
-  });
-
-  test("a pipe seat is refused: it has no screen and its input is its caller's", async () => {
-    const { world, reply } = await pressed({ box: DRAFT, pipeSeats: [seat] });
-    expect(reply).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
-    expect(JSON.stringify(reply)).toContain("pipe seat");
-    expect(world.received()).toEqual([]);
-  });
-
-  test("a program whose profile names no input box is refused: seatd cannot read where its input is", async () => {
-    const { world, reply } = await pressed({ box: DRAFT, hasInputBox: false });
-    expect(reply).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
-    expect(JSON.stringify(reply)).toContain("cannot read this program's input box");
-    expect(JSON.stringify(reply)).toContain("nothing was typed");
-    expect(world.received()).toEqual([]);
+  test("look and press refuse the same unsupported input surfaces without typing", async () => {
+    for (const [options, reason] of [
+      [{ box: "rm -rf build", shellSeats: [seat] }, "login shell"],
+      [{ box: DRAFT, pipeSeats: [seat] }, "pipe seat"],
+      [{ box: DRAFT, hasInputBox: false }, "cannot read this program's input box"],
+    ] as const) {
+      const world = draftWorld(options);
+      const look = await lookAt(world);
+      const press = await pressOn(world, idOf(options.box));
+      expect(press, reason).toMatchObject({ kind: "refused", failure: { code: "BACKEND_DENIED" } });
+      expect(press.kind === "refused" && press.failure.reason, reason).toContain(reason);
+      expect(press.kind === "refused" && press.failure.reason, reason).toContain("nothing was typed");
+      expect(look, reason).toEqual(press);
+      expect(world.received(), reason).toEqual([]);
+    }
   });
 
   test("a closing seat is BACKEND_DENIED with seat-closing and says nothing was typed", () => {
@@ -143,20 +129,6 @@ describe("refusals, each with nothing sent", () => {
       code: "BACKEND_DENIED",
       reason: `seat-closing: seat ${seat} recorded its Done for seat_7 and its run is ending; start or resume it to send more; nothing was typed`,
     });
-  });
-
-  test("a name that is no seat name is refused before anything is read", async () => {
-    const world = draftWorld({ box: DRAFT });
-    const reply = await settle(
-      world.clock,
-      world.verbs.submitDraft.run({
-        connectionLost: KEPT_CONNECTION,
-        principal: HOST,
-        args: { seat: "Not A Seat", draft: idOf(DRAFT) },
-      }),
-    );
-    expect(reply).toMatchObject({ kind: "refused" });
-    expect(world.received()).toEqual([]);
   });
 });
 

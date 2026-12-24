@@ -54,43 +54,37 @@ async function resultOfTurnEndedAs(
   await waitUntil(() => resultsOf(world).length === 1, "the turn's result");
   world.stdin.end();
   await world.running;
-  const [result] = resultsOf(world);
-  return result ?? {};
+  const results = resultsOf(world);
+  if (results.length !== 1 || results[0] === undefined) {
+    throw new Error(`expected one answer to ${JSON.stringify(turn)}, got ${results.length}`);
+  }
+  return results[0];
 }
 
-test("a turn Codex ends as failed is shown failed, with Codex's reason or a plain one", async () => {
-  const withReason = await resultOfTurnEndedAs({ status: "failed", error: { message: "quota exceeded" } });
-  const withoutReason = await resultOfTurnEndedAs({ status: "failed", error: null });
-
-  expect(withReason.is_error).toBe(true);
-  expect(stringField(withReason, "result")).toBe("quota exceeded");
-  expect(withoutReason.is_error).toBe(true);
-  expect(stringField(withoutReason, "result")).toContain("failed");
-});
-
-test("a failed turn without a reason carries the reason Codex's error notice gave", async () => {
-  const result = await resultOfTurnEndedAs({ status: "failed", error: null }, (server) => {
+test("only a completed status succeeds; failures prefer the turn's reason to a notice or generic error", async () => {
+  const notice = (server: FakeRpc): void =>
     notifyFrom(server, "error", {
       threadId: THREAD,
       turnId: "turn-1",
       willRetry: false,
       error: { message: "the model is overloaded" },
     });
-  });
-
-  expect(result.is_error).toBe(true);
-  expect(stringField(result, "result")).toBe("the model is overloaded");
-});
-
-test("a status the session does not know, or a turn still in progress, is never shown as a success", async () => {
-  const unknown = await resultOfTurnEndedAs({ status: "paused" });
-  const inProgress = await resultOfTurnEndedAs({ status: "inProgress" });
-  const completed = await resultOfTurnEndedAs({ status: "completed" });
-
-  expect(unknown.is_error).toBe(true);
-  expect(stringField(unknown, "result")).toContain("paused");
-  expect(inProgress.is_error).toBe(true);
-  expect(completed.is_error).toBe(false);
+  const quota = { status: "failed", error: { message: "quota exceeded" } };
+  const bare = { status: "failed", error: null };
+  for (const [turn, before, isError, reason] of [
+    [quota, undefined, true, "quota exceeded"],
+    [quota, notice, true, "quota exceeded"],
+    [bare, undefined, true, expect.stringContaining("failed")],
+    [bare, notice, true, "the model is overloaded"],
+    [{ status: "paused" }, undefined, true, expect.stringContaining("paused")],
+    [{ status: "inProgress" }, undefined, true, expect.any(String)],
+    [{ status: "completed" }, undefined, false, ""],
+  ] as const) {
+    const label = `${JSON.stringify(turn)}; notice: ${before !== undefined}`;
+    const result = await resultOfTurnEndedAs(turn, before);
+    expect(result.is_error, label).toBe(isError);
+    expect(stringField(result, "result"), label).toEqual(reason);
+  }
 });
 
 test("a completion for another turn, or naming none, ends nothing, even while the turn is starting", async () => {
@@ -119,20 +113,6 @@ test("a completion for another turn, or naming none, ends nothing, even while th
   await waitUntil(() => resultsOf(world).length === 1, "the turn's own result");
   world.stdin.end();
   await world.running;
-  expect(resultsOf(world)[0]?.is_error).toBe(false);
-});
-
-test("a completion for this turn that comes before Codex answers turn/start ends the turn once it is answered", async () => {
-  const server = fakeCodex((self) => {
-    completion(self, { id: "turn-1", status: "completed" });
-    return turnAnswer("turn-1");
-  });
-  const world = await openCodexWorld([server]);
-  world.stdin.push(userLine("u-1", "Run the migration"));
-  await waitUntil(() => resultsOf(world).length === 1, "the turn's result");
-  world.stdin.end();
-  await world.running;
-
   expect(resultsOf(world)[0]?.is_error).toBe(false);
 });
 

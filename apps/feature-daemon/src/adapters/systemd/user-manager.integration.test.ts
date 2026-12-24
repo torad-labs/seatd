@@ -59,7 +59,11 @@ function printing(state: string, code: number): string {
 
 function managerOver(
   folder: string,
-  options: { readonly isService?: boolean; readonly timeoutMs?: number; readonly logger?: MemoryLogger } = {},
+  options: {
+    readonly isService?: boolean;
+    readonly timeoutMs?: number | undefined;
+    readonly logger?: MemoryLogger;
+  } = {},
 ): ReturnType<typeof createUserManagerSystemd> {
   return createUserManagerSystemd({
     isService: options.isService ?? true,
@@ -121,28 +125,18 @@ test("a degraded manager is still running despite systemctl exiting with 1", asy
 });
 
 describe("the systemd user manager, when it cannot be asked", () => {
-  test("answers false, and logs why, when systemctl prints no state", async () => {
-    const logger = createMemoryLogger();
-    const { folder } = folderWithSystemctl(STAGED.unreachable);
-
-    expect(await managerOver(folder, { logger }).isStopping()).toBe(false);
-    expect(logger.lines()).toEqual([
-      {
-        level: "warn",
-        message: COULD_NOT_READ,
-        fields: { reason: "systemctl printed no state: Failed to connect to bus" },
-      },
-    ]);
-  });
-
-  test("answers false, and logs it, when systemctl outlives its timeout", async () => {
-    const logger = createMemoryLogger();
-    const { folder } = folderWithSystemctl("sleep 10; echo stopping");
-
-    expect(await managerOver(folder, { logger, timeoutMs: SHORT_TIMEOUT_MS }).isStopping()).toBe(false);
-    expect(logger.lines()).toEqual([
-      { level: "warn", message: COULD_NOT_READ, fields: { reason: "systemctl was killed by SIGKILL" } },
-    ]);
+  test("answers false, and logs why, when systemctl prints no state or outlives its timeout", async () => {
+    for (const [body, reason, timeoutMs] of [
+      [STAGED.unreachable, "systemctl printed no state: Failed to connect to bus", undefined],
+      ["sleep 10; echo stopping", "systemctl was killed by SIGKILL", SHORT_TIMEOUT_MS],
+    ] as const) {
+      const logger = createMemoryLogger();
+      const { folder } = folderWithSystemctl(body);
+      expect(await managerOver(folder, { logger, timeoutMs }).isStopping(), reason).toBe(false);
+      expect(logger.lines(), reason).toEqual([
+        { level: "warn", message: COULD_NOT_READ, fields: { reason } },
+      ]);
+    }
   });
 
   test("answers false, and logs it, when no systemctl is found", async () => {

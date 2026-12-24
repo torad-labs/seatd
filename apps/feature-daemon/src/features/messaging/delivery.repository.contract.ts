@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseSeatId } from "#kernel/seat-id.ts";
-import { type CreateRepository, confirmedOn, deliveryFor, seatName } from "./_delivery-contract-fixtures.ts";
+import { type CreateRepository, confirmedOn, deliveryFor } from "./_delivery-contract-fixtures.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 import { defineChannelPacingTests, defineManagedTests } from "./delivery-episode.repository.contract.ts";
 import {
@@ -55,51 +55,93 @@ function defineInsertTests(create: CreateRepository): void {
     expect(repository.get("msg-2")).toEqual(second);
     expect(repository.findByIdempotency(first.recipient, key)).toEqual(first);
     expect(repository.findByIdempotency(second.recipient, key)).toEqual(second);
+    // A key written through the outbox is never an old key, which a pinned send may retry.
+    expect(repository.legacyMessageId(first.recipient, key)).toBeUndefined();
   });
 }
 
-function defineKeyTests(create: CreateRepository): void {
-  test("a key written through the outbox, by name or pinned, is never an old key a pinned send may retry", () => {
-    const repository = create();
-    const recipientEpisode = parseSeatId("seat_17");
-    if (recipientEpisode === undefined) {
-      throw new Error("expected a valid episode id");
-    }
-    repository.insert(deliveryFor("named", "builder-a", { idempotencyKey: "k-named" }));
-    repository.insert({
-      ...deliveryFor("pinned", "builder-a", { idempotencyKey: "k-pinned" }),
-      recipientEpisode,
-    });
-    const recipient = seatName("builder-a");
-    const answers = ["k-named", "k-pinned"].map((idempotencyKey) =>
-      repository.legacyMessageId(recipient, idempotencyKey),
-    );
-    expect(answers).toEqual([undefined, undefined]);
-  });
+/** A queued row as each later step writes it, from its hold to its claim. */
+function laterStepsOf(row: StoredDelivery): readonly StoredDelivery[] {
+  const held: StoredDelivery = {
+    ...row,
+    state: "actuating",
+    heldAt: HELD_AT,
+    holdReason: "modal-probe-failed",
+    updatedAt: HELD_AT,
+  };
+  const actuated: StoredDelivery = {
+    ...row,
+    state: "actuated",
+    attempts: 2,
+    screenHash: 0x9f_2c,
+    actuatedAt: 2000,
+    updatedAt: 2000,
+  };
+  return [
+    held,
+    { ...held, holdReason: "modal-held", updatedAt: 1550 },
+    { ...row, state: "actuating", updatedAt: 1600 },
+    actuated,
+    { ...actuated, lastCheck: "transcript-unreadable", updatedAt: 2100 },
+    { ...actuated, lastCheck: "no-new-match", updatedAt: 2200 },
+    { ...actuated, state: "confirmed", claim: { path: "/t/a.jsonl", ordinal: 2 }, updatedAt: 2300 },
+  ];
 }
 
 function defineUpdateAndListTests(create: CreateRepository): void {
-  test("keyless duplicates keep their enqueue order in both indexes across an update", () => {
+  test("the message, key and state views keep the whole row, its native peer too, from admission to its claim", () => {
     const repository = create();
-    const row = deliveryFor("msg-1", "builder-a", { enqueuedAt: 3000 });
-    const tied = deliveryFor("msg-4", "builder-a", { enqueuedAt: 3000 });
-    const older = deliveryFor("msg-2", "builder-a", {
-      idempotencyKey: "k2",
-      state: "actuated",
-      enqueuedAt: 1000,
-    });
-    const other = deliveryFor("msg-3", "builder-b", { idempotencyKey: "k3", enqueuedAt: 2000 });
+    const row: StoredDelivery = {
+      ...deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1" }),
+      delivery: "channel",
+      nativeSessionId: "selected-peer-session",
+      recipientSession: parseSeatId("seat_7"),
+    };
     expect(() => repository.update(row)).toThrow();
-    repository.insert(row);
-    repository.insert(older);
-    repository.insert(other);
-    repository.insert(tied);
-    expect(repository.get(row.messageId)).toEqual(row);
-    expect(repository.get(tied.messageId)).toEqual(tied);
-    expect(repository.listByState("queued")).toEqual([other, row, tied]);
-    expect(repository.listForRecipient(row.recipient)).toEqual([older, row, tied]);
+    expect(repository.get(row.messageId)).toBeUndefined();
+    expect(repository.findByIdempotency(row.recipient, "key-1")).toBeUndefined();
+
+    for (const current of [row, ...laterStepsOf(row)]) {
+      if (current === row) {
+        repository.insert(current);
+      } else {
+        repository.update(current);
+      }
+      const label = `${current.state} at ${current.updatedAt}`;
+      expect(repository.get(row.messageId), label).toEqual(current);
+      expect(repository.findByIdempotency(row.recipient, "key-1"), label).toEqual(current);
+      expect(repository.listByState(current.state), label).toEqual([current]);
+    }
+    expect(repository.claimedOrdinals("/t/a.jsonl", row.normalizedHash)).toEqual([2]);
+  });
+}
+
+function defineOrderTests(create: CreateRepository): void {
+  test("both indexes list whole rows in enqueue order, and an update moves only its own row between states", () => {
+    const repository = create();
+    // The ids and the keys sort the other way from the enqueue order, and two rows have no key at all.
+    const first = deliveryFor("msg-d", "builder-a", { enqueuedAt: 3000 });
+    const tied = [
+      deliveryFor("msg-c", "builder-a", { idempotencyKey: "key-2", enqueuedAt: 3000 }),
+      deliveryFor("msg-b", "builder-a", { idempotencyKey: "key-1", enqueuedAt: 3000 }),
+      deliveryFor("msg-a", "builder-a", { enqueuedAt: 3000 }),
+    ];
+    const older = deliveryFor("older", "builder-a", { state: "actuated", enqueuedAt: 1000 });
+    const other = deliveryFor("other", "builder-b", { idempotencyKey: "key-3", enqueuedAt: 2000 });
+    for (const row of [first, ...tied, older, other]) {
+      repository.insert(row);
+    }
+    expect(repository.listByState("queued")).toEqual([other, first, ...tied]);
+    expect(repository.listForRecipient(first.recipient)).toEqual([older, first, ...tied]);
+
+    // An update rewrites the row in place, so the first delivery keeps its place in line.
+    const retried: StoredDelivery = { ...first, attempts: 1, updatedAt: 3500 };
+    repository.update(retried);
+    expect(repository.listByState("queued")).toEqual([other, retried, ...tied]);
+    expect(repository.listForRecipient(first.recipient)).toEqual([older, retried, ...tied]);
+
     const updated: StoredDelivery = {
-      ...row,
+      ...retried,
       state: "actuated",
       attempts: 2,
       screenHash: 0x9f_2c,
@@ -107,62 +149,10 @@ function defineUpdateAndListTests(create: CreateRepository): void {
       updatedAt: 4000,
     };
     repository.update(updated);
-    expect(repository.get("msg-1")).toEqual(updated);
-    expect(repository.listByState("queued")).toEqual([other, tied]);
+    expect(repository.get(first.messageId)).toEqual(updated);
+    expect(repository.listByState("queued")).toEqual([other, ...tied]);
     expect(repository.listByState("actuated")).toEqual([older, updated]);
-    expect(repository.listForRecipient(row.recipient)).toEqual([older, updated, tied]);
-  });
-}
-
-function defineHoldTests(create: CreateRepository): void {
-  test("a held delivery clears its hold on actuation and its last check on confirmation", () => {
-    const repository = create();
-    const row = deliveryFor("msg-1", "builder-a", { idempotencyKey: "key-1", state: "actuating" });
-    repository.insert(row);
-
-    const held: StoredDelivery = {
-      ...row,
-      heldAt: HELD_AT,
-      holdReason: "modal-probe-failed",
-      updatedAt: 1500,
-    };
-    repository.update(held);
-    expect(repository.get("msg-1")).toEqual(held);
-    expect(repository.listByState("actuating")).toEqual([held]);
-
-    repository.update({ ...held, holdReason: "modal-held", updatedAt: 1550 });
-    expect(repository.get("msg-1")?.holdReason).toBe("modal-held");
-
-    const released: StoredDelivery = {
-      ...held,
-      state: "actuated",
-      heldAt: undefined,
-      holdReason: undefined,
-      updatedAt: 1600,
-    };
-    repository.update(released);
-    expect(repository.get("msg-1")).toEqual(released);
-    expect(repository.get("msg-1")?.lastCheck).toBeUndefined();
-
-    const unreadable: StoredDelivery = { ...released, lastCheck: "transcript-unreadable", updatedAt: 1650 };
-    repository.update(unreadable);
-    expect(repository.get("msg-1")).toEqual(unreadable);
-    expect(repository.listByState("actuated")).toEqual([unreadable]);
-
-    const unmatched: StoredDelivery = { ...unreadable, lastCheck: "no-new-match", updatedAt: 1680 };
-    repository.update(unmatched);
-    expect(repository.findByIdempotency(row.recipient, "key-1")).toEqual(unmatched);
-
-    const claimed: StoredDelivery = {
-      ...unmatched,
-      state: "confirmed",
-      claim: { path: "/t/a.jsonl", ordinal: 2 },
-      lastCheck: undefined,
-      updatedAt: 1700,
-    };
-    repository.update(claimed);
-    expect(repository.get("msg-1")).toEqual(claimed);
-    expect(repository.claimedOrdinals("/t/a.jsonl", row.normalizedHash)).toEqual([2]);
+    expect(repository.listForRecipient(first.recipient)).toEqual([older, updated, ...tied]);
   });
 }
 
@@ -192,43 +182,14 @@ function defineClaimTests(create: CreateRepository): void {
   });
 }
 
-function defineNativeTargetTests(create: CreateRepository): void {
-  test("a native delivery retains its selected session through a state change", () => {
-    const repository = create();
-    const row: StoredDelivery = {
-      ...deliveryFor("msg-native", "builder-a", { state: "actuating" }),
-      delivery: "channel",
-      nativeSessionId: "selected-peer-session",
-    };
-    repository.insert(row);
-    repository.update({ ...row, state: "actuated", updatedAt: 2000 });
-
-    expect(repository.get(row.messageId)?.nativeSessionId).toBe("selected-peer-session");
-  });
-
-  test("a delivery keeps the session it was sent to through a state change", () => {
-    const repository = create();
-    const row: StoredDelivery = {
-      ...deliveryFor("msg-session", "builder-a"),
-      recipientSession: parseSeatId("seat_7"),
-    };
-    repository.insert(row);
-    repository.update({ ...row, state: "actuating", updatedAt: 2000 });
-
-    expect(repository.get(row.messageId)?.recipientSession).toBe(parseSeatId("seat_7"));
-  });
-}
-
 /** The behavior every DeliveryRepository adapter must show, SQLite included. */
 export function runDeliveryRepositoryContract(name: string, create: CreateRepository): void {
   describe(`${name} keeps the delivery repository contract`, () => {
     defineWatchTests(create);
     defineInsertTests(create);
-    defineKeyTests(create);
     defineUpdateAndListTests(create);
-    defineHoldTests(create);
+    defineOrderTests(create);
     defineClaimTests(create);
-    defineNativeTargetTests(create);
     defineManagedTests(create);
     defineChannelPacingTests(create);
     defineTransactionTests(create);

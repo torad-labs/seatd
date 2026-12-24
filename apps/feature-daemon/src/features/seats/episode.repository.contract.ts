@@ -3,7 +3,6 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeRepository, NewEpisode, TerminalStamp } from "./episode.repository.ts";
-import { classificationTests, parseLabels } from "./episode-classification.contract.ts";
 import { foundAgainTests, processStartTests } from "./episode-process-start.contract.ts";
 import { renameTests } from "./episode-rename.contract.ts";
 
@@ -13,6 +12,22 @@ function seatNamed(raw: string): SeatName {
     throw new Error(`bad seat name in contract: ${raw}`);
   }
   return parsed.value;
+}
+
+/** Reads a JSON object of string values; `__proto__` stays an own key, as `JSON.parse` makes it. */
+function parseLabels(json: string): LabelMap {
+  const parsed: unknown = JSON.parse(json);
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error("the labels must be a JSON object");
+  }
+  const entries: [string, string][] = [];
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value !== "string") {
+      throw new Error(`the label ${key} is not a string`);
+    }
+    entries.push([key, value]);
+  }
+  return Object.fromEntries(entries);
 }
 
 function isEpisodeId(value: number): value is EpisodeId {
@@ -45,6 +60,8 @@ function episodeFor(raw: string, label: string | undefined): NewEpisode {
   };
 }
 
+/** What an episode reads back with when it was opened with no classification and nothing has stamped it. */
+const UNCLASSIFIED = { kind: "interactive", isEphemeral: false, tags: {}, terminal: undefined } as const;
 /** A row id no test opens an episode at. */
 const NEVER_OPENED_ROW = 999;
 const UNKNOWN_EPISODE = episodeIdOf(NEVER_OPENED_ROW);
@@ -57,59 +74,84 @@ const TRUNCATED: TerminalStamp = {
 };
 
 function openingTests(create: () => EpisodeRepository): void {
-  test("simultaneous episodes of one seat retain independent ids, metadata and open state", () => {
+  test("simultaneous episodes keep their own ids, metadata and open state, and are listed in full in id order", () => {
     const repository = create();
     const labels = parseLabels(
       '{"episodeLabel":"ep-1","policyLineage.seed":"7","run":"nightly-12","__proto__":"x"}',
     );
     const labeled = { ...episodeFor("eli-1", "ep-1"), labels };
+    const inFull = (): ReturnType<EpisodeRepository["listOpenEpisodes"]> =>
+      ["eli-1", "eli-2"]
+        .flatMap((seat) => repository.openOf(seatNamed(seat)))
+        .toSorted((one, other) => one.id - other.id);
     const first = repository.open(labeled);
     expect(repository.listOpen()).toEqual([
       { id: first, seat: labeled.seat, label: "ep-1", startedAt: 1000 },
     ]);
-    expect(repository.openOf(labeled.seat)[0]).toEqual(repository.get(first));
-    const second = repository.open(episodeFor("eli-1", undefined));
+    expect([repository.get(first)]).toEqual([...repository.openOf(labeled.seat)]);
+    const neighbor = repository.open({ ...episodeFor("eli-2", undefined), startedAt: 1001 });
+    const second = repository.open({ ...episodeFor("eli-1", undefined), startedAt: 1002 });
+    expect(second).not.toBe(first);
     expect(repository.stampTerminal(UNKNOWN_EPISODE, KILLED)).toBe(false);
     expect(repository.get(UNKNOWN_EPISODE)).toBeUndefined();
-    expect(second).not.toBe(first);
-    expect(repository.listOpen()).toHaveLength(2);
+    expect(repository.listOpen().map(({ id }) => id)).toEqual([first, neighbor, second]);
+    expect(repository.openOf(labeled.seat).map(({ id }) => id)).toEqual([first, second]);
+    expect(repository.listOpenEpisodes()).toEqual(inFull());
     expect(repository.get(second)?.labels).toEqual({});
-    expect(repository.openOf(labeled.seat).map((episode) => episode.id)).toEqual([first, second]);
-    expect(repository.get(first)).toEqual({
-      ...labeled,
-      id: first,
-      kind: "interactive",
-      isEphemeral: false,
-      tags: {},
-      terminal: undefined,
-    });
+    expect(repository.get(first)).toEqual({ ...labeled, ...UNCLASSIFIED, id: first });
     const stored = repository.get(first)?.labels;
-    if (stored === undefined) {
-      throw new Error("expected the episode's labels");
-    }
-    expect(Object.entries(stored)).toEqual(Object.entries(labels));
+    expect(Object.entries(stored ?? {})).toEqual(Object.entries(labels));
     expect(Object.getPrototypeOf(stored)).toBe(Object.prototype);
+
     expect(repository.stampTerminal(first, TRUNCATED)).toBe(true);
-    expect(repository.listOpen().map((episode) => episode.id)).toEqual([second]);
     expect(repository.get(first)?.terminal).toEqual(TRUNCATED);
     expect(repository.get(second)?.terminal).toBeUndefined();
+    expect(repository.listOpen().map(({ id }) => id)).toEqual([neighbor, second]);
+    expect(repository.listOpenEpisodes()).toEqual(inFull());
+    expect(repository.stampTerminal(second, KILLED)).toBe(true);
+    expect(repository.openOf(labeled.seat)).toEqual([]);
+    expect(repository.listOpenEpisodes()).toEqual(repository.openOf(seatNamed("eli-2")));
+    expect(repository.stampTerminal(neighbor, KILLED)).toBe(true);
+    expect(repository.listOpen()).toEqual([]);
+    expect(repository.listOpenEpisodes()).toEqual([]);
   });
+}
 
-  test("a released label can be reused without a late stamp claiming the new episode", () => {
+function labelTests(create: () => EpisodeRepository): void {
+  test("a released label can be reused without a late stamp claiming the new episode, and names the latest one", () => {
     const repository = create();
     expect(repository.hasLabel("ep-1")).toBe(false);
     const id = repository.open(episodeFor("eli-1", "ep-1"));
     expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.hasLabel("ep-2")).toBe(false);
     expect(() => repository.open(episodeFor("eli-2", "ep-1"))).toThrow();
+    expect(repository.listOpen()).toHaveLength(1);
+    expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.stampTerminal(id, KILLED)).toBe(true);
     expect(repository.hasLabel("ep-1")).toBe(false);
     expect(repository.openOf(seatNamed("eli-1"))).toEqual([]);
-    const next = repository.open(episodeFor("eli-2", "ep-1"));
+
+    const tags = parseLabels('{"run":"r-9","__proto__":"safe"}');
+    const worker = { ...episodeFor("eli-2", "ep-1"), kind: "worker", isEphemeral: true, tags } as const;
+    const next = repository.open(worker);
     expect(repository.stampTerminal(id, TRUNCATED)).toBe(false);
     expect(repository.get(id)?.terminal).toEqual(KILLED);
     expect(repository.hasLabel("ep-1")).toBe(true);
     expect(repository.listOpen().map((episode) => episode.id)).toEqual([next]);
+    expect([id, next].map((episode) => repository.get(episode)?.label)).toEqual(["ep-1", "ep-1"]);
+    const latest = repository.latestLabeled("ep-1");
+    expect(latest).toEqual(repository.get(next));
+    expect(latest).toMatchObject({ kind: "worker", isEphemeral: true });
+    expect(Object.entries(latest?.tags ?? {})).toEqual(Object.entries(tags));
+    expect(Object.getPrototypeOf(latest?.tags)).toBe(Object.prototype);
+
+    repository.stampTerminal(next, endedAt("natural", DRAIN_AT));
+    const last = repository.open(episodeFor("eli-2", "ep-1"));
+    repository.stampTerminal(last, endedAt("natural", DRAIN_AT));
+    repository.open(episodeFor("eli-2", undefined));
+    repository.renameSeat(last, seatNamed("desk-2"));
+    expect(repository.latestLabeled("ep-1")).toEqual(repository.get(last));
+    expect(repository.latestLabeled("another")).toBeUndefined();
   });
 }
 
@@ -123,105 +165,86 @@ function shutDownAt(at: number): TerminalStamp {
   return { reason: "daemonShutdown", at, exit: undefined, cause: undefined };
 }
 
-function shutDownTests(create: () => EpisodeRepository): void {
-  test("the seats a drain stamped since a moment are listed once each, in the order their episodes opened", () => {
-    const repository = create();
-    const before = repository.open(episodeFor("eli-1", undefined));
-    const first = repository.open(episodeFor("eli-2", undefined));
-    const second = repository.open(episodeFor("eli-3", undefined));
-    repository.stampTerminal(before, shutDownAt(EARLY_DRAIN_AT));
-    repository.stampTerminal(second, shutDownAt(LATE_DRAIN_AT));
-    repository.stampTerminal(first, shutDownAt(DRAIN_AT));
-
-    expect(repository.listShutDownSince(DRAIN_AT)).toEqual([seatNamed("eli-2"), seatNamed("eli-3")]);
-    expect(repository.listShutDownSince(EARLY_DRAIN_AT)).toEqual([
-      seatNamed("eli-1"),
-      seatNamed("eli-2"),
-      seatNamed("eli-3"),
-    ]);
-    expect(repository.listShutDownSince(LATE_DRAIN_AT + 1)).toEqual([]);
-  });
-
-  test("only the newest episode counts, even when a drain finishes after its successor", () => {
-    const repository = create();
-    const drainedThenStarted = repository.open(episodeFor("eli-1", undefined));
-    repository.stampTerminal(drainedThenStarted, shutDownAt(DRAIN_AT));
-    repository.open(episodeFor("eli-1", undefined));
-    const older = repository.open(episodeFor("eli-2", undefined));
-    const killed = repository.open(episodeFor("eli-2", undefined));
-    repository.stampTerminal(killed, KILLED);
-    repository.stampTerminal(older, shutDownAt(LATE_DRAIN_AT));
-    const truncated = repository.open(episodeFor("eli-3", undefined));
-    repository.stampTerminal(truncated, TRUNCATED);
-    repository.open(episodeFor("eli-4", undefined));
-
-    expect(repository.listShutDownSince(0)).toEqual([]);
-    expect(repository.listEndedSince(0)).toEqual([seatNamed("eli-3")]);
-  });
-}
-
-/** The ends a seat's newest episode can have, each stamped on a seat of its own in the test below, in order. */
-const EVERY_END: readonly TerminalStamp["reason"][] = [
-  "daemonShutdown",
-  "signaled",
-  "natural",
-  "faultTruncated",
-  "killed",
-  "spawnFailed",
-];
-
 function endedAt(reason: TerminalStamp["reason"], at: number): TerminalStamp {
   return { reason, at, exit: undefined, cause: undefined };
 }
 
-function endedTests(create: () => EpisodeRepository): void {
-  test("the seats anything but a kill or a failed spawn ended since a moment are listed once each, in the order their episodes opened", () => {
-    const repository = create();
-    const before = repository.open(episodeFor("eli-0", undefined));
-    repository.stampTerminal(before, endedAt("signaled", EARLY_DRAIN_AT));
-    for (const [index, reason] of EVERY_END.entries()) {
-      repository.stampTerminal(
-        repository.open(episodeFor(`eli-${index + 1}`, undefined)),
-        endedAt(reason, DRAIN_AT),
-      );
-    }
-
-    expect(repository.listEndedSince(DRAIN_AT + 1)).toEqual([]);
-    expect(repository.listEndedSince(DRAIN_AT)).toEqual(["eli-1", "eli-2", "eli-3", "eli-4"].map(seatNamed));
-    expect(repository.listEndedSince(EARLY_DRAIN_AT)).toEqual(
-      ["eli-0", "eli-1", "eli-2", "eli-3", "eli-4"].map(seatNamed),
-    );
-    // Restart the signaled seat next to a new, still-running seat.
-    repository.open(episodeFor("eli-2", undefined));
-    repository.open(episodeFor("eli-7", undefined));
-    expect(repository.listEndedSince(0)).toEqual(["eli-0", "eli-1", "eli-3", "eli-4"].map(seatNamed));
-  });
-}
-
-function rebootTests(create: () => EpisodeRepository): void {
-  test("a changed boot restores interrupted latest episodes and excludes deliberately ended or completed seats", () => {
+function recoveryTests(create: () => EpisodeRepository): void {
+  test("drain, stop and reboot select distinct terminal reasons in opening order at the inclusive cutoff", () => {
     const repository = create();
     repository.open(episodeFor("still-open", undefined));
     const ends: readonly (readonly [string, TerminalStamp])[] = [
+      ["old-signal", endedAt("signaled", EARLY_DRAIN_AT)],
+      ["old-drain", shutDownAt(EARLY_DRAIN_AT)],
       ["drained", shutDownAt(DRAIN_AT)],
+      ["late-drain", shutDownAt(LATE_DRAIN_AT)],
+      ["signaled", endedAt("signaled", DRAIN_AT)],
       ["truncated", TRUNCATED],
+      ["truncated-at-cutoff", endedAt("faultTruncated", DRAIN_AT)],
       ["hung-up", { ...endedAt("signaled", DRAIN_AT), exit: { code: undefined, signal: "SIGHUP" } }],
       ["terminated", { ...endedAt("signaled", DRAIN_AT), exit: { code: undefined, signal: "SIGTERM" } }],
       ["interrupted", { ...endedAt("signaled", DRAIN_AT), exit: { code: undefined, signal: "SIGINT" } }],
       ["killed", KILLED],
       ["failed", endedAt("spawnFailed", DRAIN_AT)],
       ["completed", endedAt("natural", DRAIN_AT)],
-      ["old-drain", shutDownAt(EARLY_DRAIN_AT)],
     ];
-    for (const [seat, terminal] of ends) {
-      repository.stampTerminal(repository.open(episodeFor(seat, undefined)), terminal);
+    const episodes = ends.map(([seat, stamp]) => ({
+      id: repository.open(episodeFor(seat, undefined)),
+      stamp,
+    }));
+    for (const { id, stamp } of episodes.reverse()) {
+      repository.stampTerminal(id, stamp);
     }
-    expect(repository.listRebootableSince(DRAIN_AT)).toEqual(
-      ["still-open", "drained", "truncated", "hung-up", "terminated"].map(seatNamed),
+    const drained = ["drained", "late-drain"];
+    const ended = [
+      ...drained,
+      "signaled",
+      "truncated",
+      "truncated-at-cutoff",
+      "hung-up",
+      "terminated",
+      "interrupted",
+      "completed",
+    ];
+    expect(repository.listShutDownSince(EARLY_DRAIN_AT)).toEqual(["old-drain", ...drained].map(seatNamed));
+    expect(repository.listShutDownSince(DRAIN_AT)).toEqual(drained.map(seatNamed));
+    expect(repository.listShutDownSince(LATE_DRAIN_AT + 1)).toEqual([]);
+    expect(repository.listEndedSince(EARLY_DRAIN_AT)).toEqual(
+      ["old-signal", "old-drain", ...ended].map(seatNamed),
     );
-    // A manual stop of a newer episode also excludes an older interrupted episode of the same seat.
+    expect(repository.listEndedSince(DRAIN_AT)).toEqual(ended.map(seatNamed));
+    expect(repository.listEndedSince(DRAIN_AT + 1)).toEqual(["late-drain", "truncated"].map(seatNamed));
+    expect(repository.listRebootableSince(DRAIN_AT)).toEqual(
+      ["still-open", ...drained, "truncated", "truncated-at-cutoff", "hung-up", "terminated"].map(seatNamed),
+    );
+  });
+}
+
+function supersededTests(create: () => EpisodeRepository): void {
+  test("restarts and deliberate stops supersede earlier interruptions even when stamped out of order", () => {
+    const repository = create();
+    repository.stampTerminal(repository.open(episodeFor("truncated", undefined)), TRUNCATED);
+    const drained = repository.open(episodeFor("drained", undefined));
+    repository.stampTerminal(drained, shutDownAt(DRAIN_AT));
+    const interrupted = repository.open(episodeFor("interrupted", undefined));
+    repository.stampTerminal(interrupted, endedAt("signaled", DRAIN_AT));
+    const older = repository.open(episodeFor("late", undefined));
+    const hungUp = repository.open(episodeFor("hung-up", undefined));
+    repository.stampTerminal(hungUp, {
+      ...endedAt("signaled", DRAIN_AT),
+      exit: { code: undefined, signal: "SIGHUP" },
+    });
+    repository.open(episodeFor("drained", undefined));
+    repository.open(episodeFor("interrupted", undefined));
+    repository.open(episodeFor("running", undefined));
+    repository.stampTerminal(repository.open(episodeFor("late", undefined)), KILLED);
+    expect(repository.stampTerminal(older, shutDownAt(LATE_DRAIN_AT))).toBe(true);
     repository.stampTerminal(repository.open(episodeFor("hung-up", undefined)), KILLED);
-    expect(repository.listRebootableSince(DRAIN_AT)).not.toContain(seatNamed("hung-up"));
+    expect(repository.listShutDownSince(0)).toEqual([]);
+    expect(repository.listEndedSince(0)).toEqual([seatNamed("truncated")]);
+    expect(repository.listRebootableSince(DRAIN_AT)).toEqual(
+      ["truncated", "drained", "interrupted", "running"].map(seatNamed),
+    );
   });
 }
 
@@ -229,10 +252,9 @@ function rebootTests(create: () => EpisodeRepository): void {
 export function runEpisodeRepositoryContract(name: string, create: () => EpisodeRepository): void {
   describe(`${name} satisfies the episode repository contract`, () => {
     openingTests(create);
-    classificationTests(create, episodeFor);
-    shutDownTests(create);
-    endedTests(create);
-    rebootTests(create);
+    labelTests(create);
+    recoveryTests(create);
+    supersededTests(create);
     renameTests(create);
     processStartTests(create);
     foundAgainTests(create);

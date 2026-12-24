@@ -88,40 +88,40 @@ const EARLIER_LAUNCHER: Change = {
 };
 
 test.each([
-  { ...MADE, ...AS_WRITTEN },
-  { ...MADE, ...OTHER_SESSION },
-  { ...MADE, ...NO_LAUNCHER },
-  { ...TAKEN, ...AS_WRITTEN },
-  { ...TAKEN, ...OTHER_SESSION },
-  { ...TAKEN, ...NO_LAUNCHER },
-  { ...TAKEN, ...EARLIER_LAUNCHER },
+  { ...MADE, records: [AS_WRITTEN, OTHER_SESSION, NO_LAUNCHER] },
+  { ...TAKEN, records: [AS_WRITTEN, OTHER_SESSION, NO_LAUNCHER, EARLIER_LAUNCHER] },
 ])(
-  "a folder held by $holder whose owner record $change: a Stop of its row answers $outcome, and the row is kept",
-  async ({ isTakenOver, damage, outcome, isLeftRunning }) => {
-    await inCarriedWorld(async (world) => {
-      const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
-      witness.close();
-      let holder = first;
-      if (isTakenOver) {
-        first.witnesses.closeAll();
-        holder = world.translator({ session: RESUMED });
-        await taken(holder, { ...ASKED, launcher: OTHER_LAUNCHER }, ROW);
-      }
-      const { carried } = holder.witnesses;
-      // Found running, on the record as its holder wrote it: the record changes only after.
-      expect(await carried.stateOf(ROW)).toEqual({ kind: "restored" });
-      const owner = `${witness.dir}/owner.json`;
-      const changed = damage(await Bun.file(owner).text());
-      replacePrivateFileSync(owner, changed);
-      const before = await recordsIn(witness);
+  "$holder can signal only on the exact owner record it wrote and retains the row either way",
+  async ({ isTakenOver, records }) => {
+    for (const { change, damage, outcome, isLeftRunning } of records) {
+      await inCarriedWorld(async (world) => {
+        const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
+        witness.close();
+        let holder = first;
+        if (isTakenOver) {
+          first.witnesses.closeAll();
+          holder = world.translator({ session: RESUMED });
+          await taken(holder, { ...ASKED, launcher: OTHER_LAUNCHER }, ROW);
+        }
+        const { carried } = holder.witnesses;
+        // Found running, on the record as its holder wrote it: the record changes only after.
+        expect(await carried.stateOf(ROW), change).toEqual({ kind: "restored" });
+        const owner = `${witness.dir}/owner.json`;
+        const changed = damage(await Bun.file(owner).text());
+        replacePrivateFileSync(owner, changed);
+        const before = await recordsIn(witness);
 
-      expect(await carried.stop(ROW)).toEqual({ outcome });
-      await Bun.sleep(SETTLE_MS);
-      expect(isProcessRunning(shell.pid)).toBe(isLeftRunning);
-      // Whatever the Stop answered, nothing told the row its end: it is still recorded, and still held.
-      expect(carried.rows().map((row) => row.rowId)).toEqual([ROW]);
-      expect(await recordsIn(witness)).toEqual(before);
-      expect(await Bun.file(owner).text()).toBe(changed);
-    });
+        expect(await carried.stop(ROW), change).toEqual({ outcome });
+        await Bun.sleep(SETTLE_MS);
+        expect(isProcessRunning(shell.pid), change).toBe(isLeftRunning);
+        // Whatever the Stop answered, nothing told the row its end: it is still recorded, and still held.
+        expect(
+          carried.rows().map((row) => row.rowId),
+          change,
+        ).toEqual([ROW]);
+        expect(await recordsIn(witness), change).toEqual(before);
+        expect(await Bun.file(owner).text(), change).toBe(changed);
+      });
+    }
   },
 );

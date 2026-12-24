@@ -48,17 +48,6 @@ describe("seatd wait event-driven blocking", () => {
       rig.stop();
     }
   });
-
-  test("returns exit code 5 with WAIT_TIMEOUT when timeout elapses while still working", async () => {
-    const rig = startWaitDaemon();
-    try {
-      const { code, out } = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: TIMEOUT_TEST_MS });
-      expect(code).toBe(EXIT_CODE.deliveryFailed);
-      expect(JSON.parse(out[0] ?? "{}")).toMatchObject({ ok: false, command: "wait", error: "WAIT_TIMEOUT" });
-    } finally {
-      rig.stop();
-    }
-  });
 });
 
 test("a stream ending between status reads reports the client's failure reason", async () => {
@@ -160,60 +149,31 @@ describe("seatd wait wakeups", () => {
   });
 });
 
-describe("seatd wait on a seat the daemon assessed as unknown", () => {
-  /* Protocol 1 reports an unknown assessment as working, so the legacy word alone would match `--until working`. */
-  test("does not match working while the evidence is unknown, and times out", async () => {
-    const rig = startWaitDaemon();
-    rig.setState("working");
+/* Protocol 1 reports an unknown assessment as working. Only trust that word when there is no evidence. */
+test("wait uses the legacy activity until the daemon supplies evidence, even an unknown assessment", async () => {
+  const rig = startWaitDaemon();
+  rig.setState("working");
+  try {
+    const legacy = await runWaitAgainst(rig, { until: ["working"], timeoutMs: HANG_GUARD_MS });
+    expect(legacy.code).toBe(EXIT_CODE.ok);
+    expect(matchedOf(legacy.out)).toBe("working");
     rig.setEvidence("unknown");
-    try {
-      const { code, out } = await runWaitAgainst(rig, { until: ["working"], timeoutMs: TIMEOUT_TEST_MS });
-      expect(code).toBe(EXIT_CODE.deliveryFailed);
-      expect(JSON.parse(out[0] ?? "{}")).toMatchObject({ ok: false, command: "wait", error: "WAIT_TIMEOUT" });
-    } finally {
-      rig.stop();
-    }
-  });
-
-  test("matches working once the evidence says working", async () => {
-    const rig = startWaitDaemon();
+    const { code, out } = await runWaitAgainst(rig, { until: ["working"], timeoutMs: TIMEOUT_TEST_MS });
+    expect(code).toBe(EXIT_CODE.deliveryFailed);
+    expect(JSON.parse(out[0] ?? "{}")).toMatchObject({ ok: false, command: "wait", error: "WAIT_TIMEOUT" });
     const time = manualClock();
-    rig.setState("working");
-    rig.setEvidence("unknown");
-    try {
-      const waiting = runWaitAgainst(rig, { until: ["working"], timeoutMs: undefined, clock: time.clock });
-      await untilBlocked(rig, time, 1);
-      rig.setEvidence("working");
-      await time.fireNextSleep();
-      const result = await settledWithin(waiting);
-      expect(matchedOf(result.out)).toBe("working");
-    } finally {
-      rig.stop();
-    }
-  });
-
-  test("matches the evidence's state over the legacy word, as idle evidence beside a working word", async () => {
-    const rig = startWaitDaemon();
-    rig.setState("working");
+    const next = rig.statusReads() + 1;
+    const waiting = runWaitAgainst(rig, { until: ["working"], timeoutMs: undefined, clock: time.clock });
+    await untilBlocked(rig, time, next);
+    rig.setEvidence("working");
+    await time.fireNextSleep();
+    const result = await settledWithin(waiting);
+    expect(matchedOf(result.out)).toBe("working");
     rig.setEvidence("idle");
-    try {
-      const { code, out } = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: HANG_GUARD_MS });
-      expect(code).toBe(EXIT_CODE.ok);
-      expect(matchedOf(out)).toBe("idle");
-    } finally {
-      rig.stop();
-    }
-  });
-
-  test("an older daemon with no evidence is read by its legacy word", async () => {
-    const rig = startWaitDaemon();
-    rig.setState("working");
-    try {
-      const { code, out } = await runWaitAgainst(rig, { until: ["working"], timeoutMs: HANG_GUARD_MS });
-      expect(code).toBe(EXIT_CODE.ok);
-      expect(matchedOf(out)).toBe("working");
-    } finally {
-      rig.stop();
-    }
-  });
+    const assessed = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: HANG_GUARD_MS });
+    expect(assessed.code).toBe(EXIT_CODE.ok);
+    expect(matchedOf(assessed.out)).toBe("idle");
+  } finally {
+    rig.stop();
+  }
 });

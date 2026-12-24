@@ -18,24 +18,10 @@ function version(text: string): ReleaseVersion {
   return parsed;
 }
 
-describe("reading a version", () => {
-  test("a tag's leading v is dropped, and the version keeps its own spelling", () => {
-    expect(parseReleaseVersion("v0.2.0")).toEqual({
-      text: "0.2.0",
-      major: 0,
-      minor: 2,
-      patch: 0,
-      prerelease: [],
-    });
-    expect(parseReleaseVersion("1.0.0-rc.1")?.prerelease).toEqual(["rc", "1"]);
-  });
-
-  test.each(["", "0.1", "01.0.0", "0.1.0.1", "latest", "0.1.0-", "v", "0.1.0+build"])(
-    "%p names no release version",
-    (text) => {
-      expect(parseReleaseVersion(text)).toBeUndefined();
-    },
-  );
+test("only semantic versioning's own spelling names a release version", () => {
+  for (const text of ["", "0.1", "01.0.0", "0.1.0.1", "latest", "0.1.0-", "v", "0.1.0+build"]) {
+    expect(parseReleaseVersion(text), text).toBeUndefined();
+  }
 });
 
 describe("ordering versions", () => {

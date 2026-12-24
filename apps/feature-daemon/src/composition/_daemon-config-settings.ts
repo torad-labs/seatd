@@ -109,9 +109,9 @@ export const NAMED_SETTINGS: readonly NamedSetting[] = [
   {
     current: "SEATD_SCREEN_ENGINE_LIBRARY",
     former: "TORAD_SEATD_SCREEN_ENGINE_LIBRARY",
-    given: "/opt/lib/a.so",
-    other: "/opt/lib/b.so",
+    given: "/secret/one.so",
+    other: "/secret/two.so",
     seen: (config: DaemonConfig): string | undefined => config.screenEngineLibrary,
-    expected: "/opt/lib/a.so",
+    expected: "/secret/one.so",
   },
 ];

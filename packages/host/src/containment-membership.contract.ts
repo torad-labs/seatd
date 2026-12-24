@@ -40,48 +40,41 @@ async function inWorld(
   }
 }
 
+/**
+ * What a process proven to be no member may be answered: outside where the host keeps the grouping, and unknown too
+ * where a process can leave it, for one that names no scope.
+ */
+function answersOutside(membership: ContainmentMembership): readonly Membership[] {
+  if (membership.canLeave) {
+    return ["outside", "unknown"];
+  }
+  return ["outside"];
+}
+
 function memberTests(makeWorld: () => ContainmentWorld): void {
-  test("a sorted snapshot admits only its members and rejects the outsider as leader", () =>
+  test("one mark names the complete family within budget, never one that took the leader's number or the id", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
       const outsider = await world.outsider();
       const first = known(world.membership.members(made, roomy()));
       expect(first.pids).toEqual([made.leader, made.child].sort((left, right) => left - right));
+      const limited = world.membership.members(made, { processes: 1 });
+      expect(limited.kind === "unreadable" && limited.reason).toContain("more than its budget can read");
+      expect(known(world.membership.members(made, roomy()))).toEqual(first);
       expect(world.membership.membership(made, made.leader)).toBe("inside");
       expect(world.membership.membership(made, made.child)).toBe("inside");
       expect(world.membership.membership(made, outsider)).toBe("outside");
       expect(["unknown", "outside"]).toContain(world.membership.membership(made, world.absentPid()));
-      const read = world.membership.members({ id: made.id, leader: outsider }, roomy());
-      expect(read.kind).toBe("unreadable");
-      expect(read.kind === "unreadable" && read.reason.length > 0).toBe(true);
+      // A pid the leader had, reused outside: being where the leader's parent is does not make it the leader.
+      const reused = { id: made.id, leader: outsider };
+      expect(answersOutside(world.membership)).toContain(world.membership.membership(reused, outsider));
+      const refused = world.membership.members(reused, roomy());
+      expect(refused.kind === "unreadable" && refused.reason.length > 0).toBe(true);
       expect(known(world.membership.members(made, roomy()))).toEqual(first);
-    }));
-  test("asked of a process outside it as if it were its leader, never places it inside or on its way in", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
-      const outsider = await world.outsider();
-      // A pid the leader had, reused by another process: being where its parent is does not make it the leader. A host
-      // that keeps the grouping proves it outside; where a process can leave, one that names no scope may be unknown.
-      let answers: Membership[] = ["outside"];
-      if (world.membership.canLeave) {
-        answers = ["outside", "unknown"];
-      }
-      expect(answers).toContain(world.membership.membership({ id: made.id, leader: outsider }, outsider));
-    }));
-}
-
-function budgetTests(makeWorld: () => ContainmentWorld): void {
-  test("a failed budget leaves the snapshot intact; only recreating the scope changes its mark", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
-      const before = known(world.membership.members(made, roomy()));
-      const limited = world.membership.members(made, { processes: 1 });
-      expect(limited.kind === "unreadable" && limited.reason).toContain("more than its budget can read");
-      expect(known(world.membership.members(made, roomy()))).toEqual(before);
       await made.end();
       expect(world.membership.membership(made, made.leader)).toBe("outside");
       const again = await world.contain(made.id);
-      expect(known(world.membership.members(again, roomy())).mark).not.toBe(before.mark);
+      expect(known(world.membership.members(again, roomy())).mark).not.toBe(first.mark);
     }));
 }
 
@@ -98,7 +91,7 @@ async function lookUntilInside(look: () => Membership, until: number): Promise<M
 /** What the pipe launcher asks, its first caller: whether the process it started is in its containment yet. */
 function launchTests(makeWorld: () => ContainmentWorld): void {
   test(
-    "places a process started through its own launch inside within 20 s, at the first look with no wrapper, and never outside while it runs, from its first look on",
+    "places a process started through its own launch inside within 20 s, at the first look with no wrapper, and never outside while it runs and never inside after it ends",
     () =>
       inWorld(makeWorld, async (world: ContainmentWorld) => {
         const launched = await world.launch();
@@ -118,18 +111,6 @@ function launchTests(makeWorld: () => ContainmentWorld): void {
         expect(unwrappedFirstLook).toBe("inside");
         expect(await lookUntilInside(look, Date.now() + ARRIVAL_MS)).toBe("inside");
         expect(answers).not.toContain("outside");
-      }),
-    LAUNCH_TEST_MS,
-  );
-
-  test(
-    "never places a process that has ended inside",
-    () =>
-      inWorld(makeWorld, async (world: ContainmentWorld) => {
-        const launched = await world.launch();
-        const look = (): Membership =>
-          world.membership.membership({ id: launched.id, leader: launched.pid }, launched.pid);
-        await lookUntilInside(look, Date.now() + ARRIVAL_MS);
         await launched.end();
         expect(look()).not.toBe("inside");
       }),
@@ -139,20 +120,21 @@ function launchTests(makeWorld: () => ContainmentWorld): void {
 
 /** What a process that gets away from its leader is not: once a parent has exited, its descent proves nothing. */
 function strayTests(makeWorld: () => ContainmentWorld): void {
-  test("8. a child of a member that starts its own session and keeps its environment is inside", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.stray("ownSession");
-      expect(world.membership.membership(made, made.stray)).toBe("inside");
-    }));
-
-  test("9. a child whose parent has exited is still inside", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.stray("orphaned");
-      expect(world.membership.membership(made, made.stray)).toBe("inside");
-    }));
+  test("a child that loses its parent or session stays inside unless both grouping and the mark are lost", async () => {
+    for (const how of ["ownSession", "orphaned", "cleared"] as const) {
+      await inWorld(makeWorld, async (world: ContainmentWorld) => {
+        const made = await world.stray(how);
+        let allowed: readonly Membership[] = ["inside"];
+        if (how === "cleared" && world.membership.canLeave) {
+          allowed = answersOutside(world.membership);
+        }
+        expect(allowed, how).toContain(world.membership.membership(made, made.stray));
+      });
+    }
+  });
 
   test(
-    "10. a process started inside one containment through a second one's launch is inside the second, outside the first",
+    "a process started inside one containment through a second one's launch is inside the second, outside the first",
     () =>
       inWorld(makeWorld, async (world: ContainmentWorld) => {
         const { outer, inner } = await world.nest();
@@ -164,18 +146,6 @@ function strayTests(makeWorld: () => ContainmentWorld): void {
       }),
     LAUNCH_TEST_MS,
   );
-
-  test("11. a child in its own session with a cleared environment, which outlived its parent, is lost only where it can leave", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.stray("cleared");
-      // The loss a host that keeps no grouping states (milestone 10): never read as inside there, so nobody takes it
-      // for a bug fixed, and always inside where the host holds the grouping.
-      let allowed: readonly Membership[] = ["inside"];
-      if (world.membership.canLeave) {
-        allowed = ["outside", "unknown"];
-      }
-      expect(allowed).toContain(world.membership.membership(made, made.stray));
-    }));
 }
 
 /** How a process a containment's leader started gets away from the leader. */
@@ -246,7 +216,6 @@ export interface ContainmentWorld {
 export function containmentMembershipContract(name: string, makeWorld: () => ContainmentWorld): void {
   describe(`ContainmentMembership: ${name}`, () => {
     memberTests(makeWorld);
-    budgetTests(makeWorld);
     launchTests(makeWorld);
     strayTests(makeWorld);
   });

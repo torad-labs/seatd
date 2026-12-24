@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { err } from "#kernel/result.ts";
 import {
   answeredAtOnce,
@@ -6,7 +6,9 @@ import {
   CHOICE,
   exitsOnItsOwn,
   isAlive,
+  kindOf,
   launchesOf,
+  newestOf,
   runningAdHoc,
   storedBy,
   wasKilled,
@@ -15,229 +17,116 @@ import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 const Pinned = "11111111-1111-4111-8111-111111111111";
 
-describe("a declared --resume or -c is restarted by the one id", () => {
-  test("a seat declared with -c is restarted by the session it was recorded to run", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["-c"],
-      harnessSessionId: "recorded",
-    });
-    await runningAdHoc(world, "builder-a");
+/** What codex takes `-c` and `--resume` for is its own: neither is one of claude's session flags. */
+const CODEX_OWN = ["-c", "model=gpt", "--resume", "--session-id", "x"] as const;
+const REPEATED = [
+  "--verbose",
+  "--session-id=stale",
+  "-r",
+  "previous",
+  "--resume=old",
+  "--fork-session",
+  "--model",
+  "opus",
+  "-c",
+] as const;
 
-    const restarted = await world.drive(world.declarations.restart({ seat: "builder-a" }));
+/** Arguments a seat with a recorded session is declared with, and all its launches put in front of the one id. */
+const DECLARED_CHOICES = [
+  ["continue", "claude", ["-c"], [...CHOICE, "--resume"]],
+  ["resume", "claude", ["--resume", "recorded", "--verbose"], [...CHOICE, "--verbose", "--resume"]],
+  ["repeated", "claude", REPEATED, [...CHOICE, "--verbose", "--model", "opus", "--resume"]],
+  ["codex", "codex", CODEX_OWN, [...CODEX_OWN, "resume"]],
+] as const;
 
-    expect(restarted.ok).toBe(true);
-    expect(argsOf(world, "builder-a").slice(1)).toEqual([[...CHOICE, "--resume", "recorded"]]);
-    expect(storedBy(world, "builder-a")?.extraArgs).toEqual(["-c"]);
-  });
-
-  test("a seat declared with its own --resume is restarted by the one id, whether the call or the record names it", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["--resume", "declared", "--verbose"],
-      harnessSessionId: "declared",
-    });
-
-    await world.drive(world.declarations.restart({ seat: "builder-a" }));
-    await exitsOnItsOwn(world, "builder-a");
-    const resumed = await world.drive(world.declarations.resume({ seat: "builder-a", sessionId: "given" }));
-
-    expect(resumed.ok).toBe(true);
-    expect(argsOf(world, "builder-a")).toEqual([
-      [...CHOICE, "--verbose", "--resume", "declared"],
-      [...CHOICE, "--verbose", "--resume", "given"],
-    ]);
-  });
-});
-
-describe("a declared --session-id is started as declared, and a seat with no session gets one -c", () => {
-  test("a seat declared with its own --session-id is started as declared, and restart resumes it by --resume alone", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["--verbose", "--session-id", Pinned, "--model", "opus"],
-    });
-    await world.drive(world.declarations.start({ seat: "builder-a" }));
-
-    const restarted = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-
-    expect(restarted.ok).toBe(true);
-    expect(argsOf(world, "builder-a")).toEqual([
-      [...CHOICE, "--verbose", "--session-id", Pinned, "--model", "opus"],
-      [...CHOICE, "--verbose", "--model", "opus", "--resume", Pinned],
-    ]);
-    expect(isAlive(world, "builder-a")).toBe(true);
-    // What was declared stays declared.
-    expect(storedBy(world, "builder-a")?.extraArgs).toEqual([
-      "--verbose",
-      "--session-id",
-      Pinned,
-      "--model",
-      "opus",
-    ]);
-    expect(storedBy(world, "builder-a")?.harnessSessionId).toBe(Pinned);
-  });
-
-  test("a claude seat with no session to resume gets one -c, however many session flags it was declared with", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["-c", "--continue", "--verbose"],
-    });
-
-    await world.drive(world.declarations.resume({ seat: "builder-a" }));
-
-    expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--verbose", "-c"]]);
-  });
-});
-
-describe("a declared session choice is resumed and restarted with the one --resume", () => {
-  test("repeated choices collapse to one recorded session without altering the stored arguments", async () => {
-    const world = createMemoryFeatures();
-    const extraArgs = [
-      "--verbose",
-      "--session-id=stale",
-      "-r",
-      "previous",
-      "--resume=old",
-      "--fork-session",
-      "--model",
-      "opus",
-      "-c",
+test("whatever session a seat was declared with, it goes on by the one id recorded or given, and a refused restart leaves it running", async () => {
+  const world = createMemoryFeatures();
+  const { declarations } = world;
+  for (const [seat, provider, extraArgs, beforeId] of DECLARED_CHOICES) {
+    declarations.declare({ seat, provider, workDir: "/x", extraArgs, harnessSessionId: "recorded" });
+    const answers = [
+      await world.drive(declarations.restart({ seat })),
+      await world.drive(declarations.restart({ seat })),
     ];
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs,
-      harnessSessionId: "recorded",
-    });
-    const resumed = await world.drive(world.declarations.resume({ seat: "builder-a" }));
-    const restarted = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-    expect(resumed.ok && restarted.ok).toBe(true);
-    expect(launchesOf(world, "builder-a").map(wasKilled)).toEqual([true, false]);
-    const expected = [...CHOICE, "--verbose", "--model", "opus", "--resume", "recorded"];
-    expect(argsOf(world, "builder-a")).toEqual([expected, expected]);
-    expect(storedBy(world, "builder-a")?.extraArgs).toEqual(extraArgs);
-  });
+    await exitsOnItsOwn(world, seat);
+    answers.push(await world.drive(declarations.resume({ seat })));
+    await exitsOnItsOwn(world, seat);
+    const adHoc = await runningAdHoc(world, seat);
+    answers.push(await world.drive(declarations.restart({ seat })));
+    await exitsOnItsOwn(world, seat);
+    answers.push(await world.drive(declarations.resume({ seat, sessionId: "given" })));
 
-  test("a codex seat keeps its own -c and --resume arguments, which are not claude's session flags", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "codex",
-      workDir: "/x",
-      extraArgs: ["-c", "model=gpt", "--resume", "--session-id", "x"],
-      harnessSessionId: "s1",
-    });
-    await runningAdHoc(world, "builder-a");
+    expect(answers.map(kindOf), seat).toEqual(["ok", "ok", "ok", "ok", "ok"]);
+    const launches = launchesOf(world, seat);
+    expect(launches.map(wasKilled), seat).toEqual([true, false, false, true, false, false]);
+    expect(
+      launches.filter((launched) => launched !== adHoc).map((launched) => launched.spec.args),
+      seat,
+    ).toEqual(["recorded", "recorded", "recorded", "recorded", "given"].map((id) => [...beforeId, id]));
 
-    const restarted = await world.drive(world.declarations.restart({ seat: "builder-a" }));
+    const refused = await answeredAtOnce(declarations.restart({ seat, sessionId: "-x" }));
+    expect(refused, seat).toEqual(err({ kind: "malformed", reason: "session id must not start with -" }));
+    expect(newestOf(world, seat).signals, seat).toEqual([]);
+    expect(isAlive(world, seat), seat).toBe(true);
+    expect(storedBy(world, seat)?.extraArgs, seat).toEqual(extraArgs);
+  }
+});
 
-    expect(restarted.ok).toBe(true);
-    expect(argsOf(world, "builder-a").slice(1)).toEqual([
-      ["-c", "model=gpt", "--resume", "--session-id", "x", "resume", "s1"],
+test("a fresh start respects the declared conversation; restart uses only its recorded id", async () => {
+  const world = createMemoryFeatures();
+  for (const [seat, extraArgs, sessionId, kept] of [
+    [
+      "long",
+      ["--verbose", "--session-id", Pinned, "--model", "opus"],
+      Pinned,
+      ["--verbose", "--model", "opus"],
+    ],
+    ["short", ["-rchosen", "--verbose"], "chosen", ["--verbose"]],
+  ] as const) {
+    world.declarations.declare({ seat, provider: "claude", workDir: "/x", extraArgs });
+    expect((await world.drive(world.declarations.start({ seat }))).ok, seat).toBe(true);
+    expect(storedBy(world, seat)?.harnessSessionId, seat).toBe(sessionId);
+    expect((await world.drive(world.declarations.restart({ seat }))).ok, seat).toBe(true);
+    expect(argsOf(world, seat), seat).toEqual([
+      [...CHOICE, ...extraArgs],
+      [...CHOICE, ...kept, "--resume", sessionId],
     ]);
-  });
+    expect(isAlive(world, seat), seat).toBe(true);
+    expect(storedBy(world, seat)?.extraArgs, seat).toEqual(extraArgs);
+    expect(storedBy(world, seat)?.harnessSessionId, seat).toBe(sessionId);
+  }
 });
 
-describe("a claude seat declared with its own session id is resumed by that id", () => {
-  test("a claude seat declared with its own session id and never started resumes that id, not -c", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["--session-id", Pinned, "--verbose"],
-    });
-    world.declarations.declare({
-      seat: "builder-b",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["--resume=other", "--verbose"],
-    });
-
-    await world.drive(world.declarations.resume({ seat: "builder-a" }));
-    await world.drive(world.declarations.resume({ seat: "builder-b" }));
-
-    expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--verbose", "--resume", Pinned]]);
-    expect(argsOf(world, "builder-b")).toEqual([[...CHOICE, "--verbose", "--resume", "other"]]);
-  });
-
-  test("a declared session flag with an empty value is refused at resume rather than continuing the folder's newest", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["--session-id="],
-    });
-
-    const refused = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
-    const given = await world.drive(world.declarations.resume({ seat: "builder-a", sessionId: "named" }));
-
-    expect(refused).toEqual(
-      err({ kind: "malformed", reason: "the declared session flag names an empty session id" }),
-    );
-    // An id given on the call still wins, so the seat can be resumed.
-    expect(given.ok).toBe(true);
-    expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--resume", "named"]]);
-  });
+test("a never-started seat resumes the declared id or gets exactly one continuation flag", async () => {
+  const world = createMemoryFeatures();
+  for (const [seat, extraArgs, expected, session] of [
+    ["pinned", ["--session-id", Pinned, "--verbose"], ["--verbose", "--resume", Pinned], Pinned],
+    ["equals", ["--resume=other", "--verbose"], ["--verbose", "--resume", "other"], "other"],
+    ["attached", ["-rchosen"], ["--resume", "chosen"], "chosen"],
+    ["continues", ["-c", "--continue", "--verbose"], ["--verbose", "-c"], undefined],
+  ] as const) {
+    world.declarations.declare({ seat, provider: "claude", workDir: "/x", extraArgs });
+    expect((await world.drive(world.declarations.resume({ seat }))).ok, seat).toBe(true);
+    expect(argsOf(world, seat), seat).toEqual([[...CHOICE, ...expected]]);
+    expect(storedBy(world, seat)?.harnessSessionId, seat).toBe(session);
+  }
 });
-
-describe("a claude seat declared with -r and a restart refused before the kill", () => {
-  test("a claude seat declared with -r and its id attached starts on that id unpinned, and resumes it, not -c", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "fresh",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["-rchosen", "--verbose"],
-    });
-    world.declarations.declare({
-      seat: "never-started",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["-rchosen"],
-    });
-
-    const started = await world.drive(world.declarations.start({ seat: "fresh" }));
-    const resumed = await world.drive(world.declarations.resume({ seat: "never-started" }));
-
-    expect(started.ok && resumed.ok).toBe(true);
-    expect(argsOf(world, "fresh")).toEqual([[...CHOICE, "-rchosen", "--verbose"]]);
-    expect(argsOf(world, "never-started")).toEqual([[...CHOICE, "--resume", "chosen"]]);
-    expect(storedBy(world, "fresh")?.harnessSessionId).toBe("chosen");
-    expect(storedBy(world, "never-started")?.harnessSessionId).toBe("chosen");
+test("a declared session flag with an empty value is refused at resume rather than continuing the folder's newest", async () => {
+  const world = createMemoryFeatures();
+  world.declarations.declare({
+    seat: "builder-a",
+    provider: "claude",
+    workDir: "/x",
+    extraArgs: ["--session-id="],
   });
 
-  test("a restart refused before the kill leaves the declared session flags and the live seat as they were", async () => {
-    const world = createMemoryFeatures();
-    world.declarations.declare({
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "/x",
-      extraArgs: ["--session-id", Pinned],
-    });
-    const running = await runningAdHoc(world, "builder-a");
+  const refused = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
+  const given = await world.drive(world.declarations.resume({ seat: "builder-a", sessionId: "named" }));
 
-    const restarted = await answeredAtOnce(
-      world.declarations.restart({ seat: "builder-a", sessionId: "-x" }),
-    );
-
-    expect(restarted.ok).toBe(false);
-    expect(running.signals).toEqual([]);
-    expect(isAlive(world, "builder-a")).toBe(true);
-    expect(storedBy(world, "builder-a")?.extraArgs).toEqual(["--session-id", Pinned]);
-  });
+  expect(refused).toEqual(
+    err({ kind: "malformed", reason: "the declared session flag names an empty session id" }),
+  );
+  // An id given on the call still wins, so the seat can be resumed.
+  expect(given.ok).toBe(true);
+  expect(argsOf(world, "builder-a")).toEqual([[...CHOICE, "--resume", "named"]]);
 });

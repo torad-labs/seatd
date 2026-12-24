@@ -73,15 +73,22 @@ async function closeAfterTheTurn(world: SteerWorld): Promise<void> {
   await world.running;
 }
 
-test("a peer message agy read just before its turn failed, in a step the bridge had not yet looked at, is given once", async () => {
-  const { world, firstPrompt } = await peerSteer();
-  world.wakeup.write(readStepOf(world.agy, SECOND));
-  firstPrompt.resolve(FAILED);
-  await closeAfterTheTurn(world);
+test("a peer message agy read, in a step the bridge had looked at or not, is given once when its turn fails or agy is lost", async () => {
+  const unseen = (world: SteerWorld): void => world.wakeup.write(readStepOf(world.agy, SECOND));
+  const seen = (world: SteerWorld): void => agyReads(world, SECOND);
+  for (const [label, reads, end] of [
+    ["failed, the read not yet looked at", unseen, FAILED],
+    ["lost, the read looked at", seen, LOST],
+  ] as const) {
+    const { world, firstPrompt } = await peerSteer();
+    reads(world);
+    firstPrompt.resolve(end);
+    await closeAfterTheTurn(world);
 
-  expect(timesGiven(world.agy, "First peer")).toBe(1);
-  expect(failedTurns(world)).toBe(1);
-  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
+    expect(timesGiven(world.agy, "First peer"), label).toBe(1);
+    expect(failedTurns(world), label).toBe(1);
+    expect(countOf(world.harness.emitted, isReplayOf("t-1")), label).toBe(1);
+  }
 });
 
 test("of two peer messages in a turn that fails, only the one agy had not read is given again", async () => {
@@ -96,15 +103,6 @@ test("of two peer messages in a turn that fails, only the one agy had not read i
   expect(failedTurns(world)).toBe(1);
   expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
   expect(countOf(world.harness.emitted, isReplayOf("t-2"))).toBe(1);
-});
-
-test("a peer message agy read is not given again when agy is lost", async () => {
-  const { world, firstPrompt } = await peerSteer();
-  agyReads(world, SECOND);
-  firstPrompt.resolve(LOST);
-  await closeAfterTheTurn(world);
-
-  expect(timesGiven(world.agy, "First peer")).toBe(1);
 });
 
 test("a peer message agy had not read when the person pressed Stop is given again", async () => {

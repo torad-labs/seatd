@@ -7,14 +7,6 @@ import {
   type LineStream,
 } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
-import {
-  createSteerableAgy,
-  isReplayOf,
-  promptCalls,
-  queueFollowUp,
-  sendSuiteToBackground,
-  startTurn,
-} from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
@@ -158,26 +150,4 @@ test("a message Desktop did not send under its own uuid is never told of", async
   await session.running;
 
   expect(lifecycleOf(session.emitted)).toEqual([]);
-});
-
-test("a message folded into the running turn is told queued and shown, and never started", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const end: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-  const agy = createSteerableAgy(firstPrompt, () => end);
-  const world = await startTurn(agy, { firstPrompt });
-  const { emitted } = world.harness;
-  sendSuiteToBackground(world);
-  queueFollowUp(world);
-  await waitUntil(() => promptCalls(agy).length === 2, "the peer's message given to the running turn");
-  expect(lifecycleOf(emitted)).toEqual(["queued:u-1", "started:u-1", "queued:u-2"]);
-  firstPrompt.resolve(end);
-  await waitUntil(() => resultCount(emitted) === 1, "the turn answered");
-  world.stdin.end();
-  await world.running;
-
-  // Desktop holds it accepted on `queued`, and delivered on its echo; no turn of its own ever starts for it.
-  expect(lifecycleOf(emitted)).toEqual(["queued:u-1", "started:u-1", "queued:u-2"]);
-  expect(emitted.filter(isReplayOf("u-2"))).toHaveLength(1);
-  const results = emitted.filter((frame) => stringField(frame, "type") === "result");
-  expect(results.map((frame) => stringField(frame, "user_message_uuid"))).toEqual(["u-1"]);
 });

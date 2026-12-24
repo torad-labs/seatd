@@ -74,11 +74,27 @@ async function launchedThenRestarted(): Promise<{
 }
 
 describe("launch options across a daemon restart", () => {
-  test("the next daemon still retains the seat's exit and reports its diagnostic file", async () => {
-    const { second, holder, pid, log } = await launchedThenRestarted();
-    expect(await seatInfo(second)).toMatchObject({ state: "live", isRetainedOnExit: true, outputLog: log });
+  test("the adopted launch keeps its identity and log budget through the retained exit", async () => {
+    const { second, holder, pid, log, launch } = await launchedThenRestarted();
+    const adopted = await seatInfo(second);
+    expect(adopted).toMatchObject({ state: "live", isRetainedOnExit: true, outputLog: log });
+    expect(launch).toMatchObject({ isArgvCut: false, requester: "host" });
+    // The argv as executed: the caller's arguments, then the profile's naming of the session after the seat.
+    expect(launch?.argv?.slice(1)).toEqual(["--print", "question", "--name", SEAT]);
+    // The start comes from the holder, which keeps the terminal across the restart; this rig's daemons run on a
+    // clock of their own, so the first daemon's start and the holder's are not compared.
+    const taken = adopted.launch;
+    expect(taken?.startedAt).toBe(terminalOf(holder, pid).spawnedAt);
+    expect({ ...taken, startedAt: undefined }).toEqual({ ...launch, startedAt: undefined });
 
-    terminalOf(holder, pid).end({ code: EXIT_CODE, signal: undefined });
+    const terminal = terminalOf(holder, pid);
+    terminal.emit(encoder.encode(AFTER));
+    await hashShowing(second, "after restart");
+    terminal.emit(encoder.encode("past the budget\r\n"));
+    await hashShowing(second, "past the budget");
+    expect(await Bun.file(log).text()).toBe(BEFORE + AFTER);
+
+    terminal.end({ code: EXIT_CODE, signal: undefined });
     const exited = await awaitValue(
       second,
       async () => {
@@ -90,28 +106,6 @@ describe("launch options across a daemon restart", () => {
       { what: "the retained exit" },
     );
     expect(exited).toMatchObject({ exitCode: EXIT_CODE, isRetainedOnExit: true });
-  });
-
-  test("the next daemon still says what the seat runs, where, who started it and since when", async () => {
-    const { second, holder, pid, launch } = await launchedThenRestarted();
-    expect(launch).toMatchObject({ isArgvCut: false, requester: "host" });
-    // The argv as executed: the caller's arguments, then the profile's naming of the session after the seat.
-    expect(launch?.argv?.slice(1)).toEqual(["--print", "question", "--name", SEAT]);
-    // The start comes from the holder, which keeps the terminal across the restart; this rig's daemons run on a
-    // clock of their own, so the first daemon's start and the holder's are not compared.
-    const taken = (await seatInfo(second)).launch;
-    expect(taken?.startedAt).toBe(terminalOf(holder, pid).spawnedAt);
-    expect({ ...taken, startedAt: undefined }).toEqual({ ...launch, startedAt: undefined });
-  });
-
-  test("the diagnostic file keeps receiving output after the restart, inside the budget it was given", async () => {
-    const { second, holder, pid, log } = await launchedThenRestarted();
-    const terminal = terminalOf(holder, pid);
-    terminal.emit(encoder.encode(AFTER));
-    await hashShowing(second, "after restart");
-    terminal.emit(encoder.encode("past the budget\r\n"));
-    await hashShowing(second, "past the budget");
-    expect(await Bun.file(log).text()).toBe(BEFORE + AFTER);
   });
 
   test("a respawn that changes nothing starts the same program at the same grid", async () => {

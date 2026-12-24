@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SESSION_CAPABILITIES } from "#adapters/session-containment/seat-scopes.adapter.ts";
 import { launchOf } from "#features/seats/seat-pipe-launch.handler.ts";
+import { REFUSAL_LOG_WINDOW_MS } from "#features/seats/seat-refusal-log.service.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { CALLER_PID, SEAT, scopeNamed, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
@@ -73,23 +74,15 @@ describe("the refusals the log tells", () => {
     ]);
   });
 
-  test("a cap above the daemon's ceiling", async () => {
+  test("a cap above the daemon's ceiling, and any spawn while the daemon drains", async () => {
     const world = createSeatWorld({ isCapping: true });
     await world.seats.spawn(spawnRequest("eli-1", { limits: { memoryMax: ABOVE_EVERY_CEILING } }));
-    expect(fieldsOf(world)).toEqual([{ kind: "capAboveCeiling", requester: "gym" }]);
-  });
-
-  test("a spawn while the daemon drains", async () => {
-    const world = createSeatWorld();
     await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS });
-    await world.seats.spawn(spawnRequest("eli-1"));
-    expect(fieldsOf(world)).toEqual([{ kind: "shuttingDown", requester: "gym" }]);
-  });
-
-  test("a declared start of a provider that is not trusted, as the host", async () => {
-    const world = createSeatWorld();
-    await bridgeOf(world).start(startOf(SEAT, "missing-program"));
-    expect(fieldsOf(world)).toEqual([{ kind: "providerUntrusted", requester: "host" }]);
+    await world.seats.spawn(spawnRequest("eli-2"));
+    expect(fieldsOf(world)).toEqual([
+      { kind: "capAboveCeiling", requester: "gym" },
+      { kind: "shuttingDown", requester: "gym" },
+    ]);
   });
 
   test("a pipe launcher's registration again whose token another seat holds, and whose process is not in its scope", async () => {
@@ -105,32 +98,21 @@ describe("the refusals the log tells", () => {
   });
 });
 
-describe("a registration again the daemon answers", () => {
-  test("of the process it still runs as the seat, under its token and in its scope, writes no line", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await started(world);
-    const adopt = { pid: CALLER_PID, scope: seat.scope, token: seat.plan.token };
-    const args = {
-      seat: SEAT,
-      provider: "/usr/bin/claude",
-      workDir: "/srv/seatd",
-      extraArgs: [],
-      adopt,
-      hostSession: undefined,
-    };
-    const answered = await launchOf(world.seats.pipes, args, { seat: SEAT, requester: { kind: "host" } });
-    expect(answered.ok).toBe(true);
-    expect(fieldsOf(world)).toEqual([]);
-  });
-});
-
 describe("the occupancy a capacity refusal tells", () => {
-  test("counts the survivors of an earlier run, which hold slots against the ceiling", async () => {
+  test("unknown occupancy gives way to an exact count including survivors after a successful scan", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
     world.scopes.seedSurvivor(OLD_SCOPE);
+    world.scopes.failNextScans(2);
+    await world.seats.spawn(spawnRequest("eli-1"));
+    expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "unknown" }]);
+    await world.seats.scanForeignScopes();
     await world.spawned(spawnRequest("eli-1"));
+    world.clock.advance(REFUSAL_LOG_WINDOW_MS);
     await world.seats.spawn(spawnRequest("eli-2"));
-    expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "2/2" }]);
+    expect(fieldsOf(world)).toEqual([
+      { kind: "capacityExhausted", requester: "gym", occupancy: "unknown" },
+      { kind: "capacityExhausted", requester: "gym", occupancy: "2/2" },
+    ]);
   });
 
   test("leaves out the scope a launch would take over, which holds its slot already", async () => {
@@ -153,29 +135,15 @@ describe("the occupancy a capacity refusal tells", () => {
     await world.seats.spawn(spawnRequest(SEAT), adopted.value.external);
     expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "3/3" }]);
   });
-
-  test("says unknown while the scan of earlier scopes has not answered", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
-    world.scopes.seedSurvivor(OLD_SCOPE);
-    world.scopes.failNextScans(2);
-    await world.seats.spawn(spawnRequest("eli-1"));
-    expect(fieldsOf(world)).toEqual([{ kind: "capacityExhausted", requester: "gym", occupancy: "unknown" }]);
-  });
 });
 
 describe("the conflicts the log does not tell", () => {
-  test("a name that is held, and a label that is taken", async () => {
-    const world = createSeatWorld();
-    await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    await world.seats.spawn(spawnRequest("eli-1"));
-    await world.seats.spawn(spawnRequest("eli-2", { episodeLabel: "ep-1" }));
-    expect(fieldsOf(world)).toEqual([]);
-  });
-
-  test("a declared restart that finds the old seat still holding its name, and then succeeds", async () => {
+  test("a held name or label stays quiet, even when a declared restart retries after exit", async () => {
     const world = createSeatWorld();
     const bridge = bridgeOf(world);
-    const old = await world.spawned(spawnRequest(SEAT));
+    const old = await world.spawned(spawnRequest(SEAT, { episodeLabel: "ep-1" }));
+    expect((await world.seats.spawn(spawnRequest(SEAT))).ok).toBe(false);
+    expect((await world.seats.spawn(spawnRequest("eli-2", { episodeLabel: "ep-1" }))).ok).toBe(false);
     const held = await bridge.start(startOf(SEAT, "claude"));
     world.processOf(old).exit(NATURAL_EXIT);
     await until(() => !bridge.isAlive(SEAT));
@@ -184,10 +152,27 @@ describe("the conflicts the log does not tell", () => {
     expect(restarted.ok).toBe(true);
     expect(fieldsOf(world)).toEqual([]);
   });
+
+  test("a registration again of the process still run as the seat, under its token and in its scope", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const seat = await started(world);
+    const adopt = { pid: CALLER_PID, scope: seat.scope, token: seat.plan.token };
+    const args = {
+      seat: SEAT,
+      provider: "/usr/bin/claude",
+      workDir: "/srv/seatd",
+      extraArgs: [],
+      adopt,
+      hostSession: undefined,
+    };
+    const answered = await launchOf(world.seats.pipes, args, { seat: SEAT, requester: { kind: "host" } });
+    expect(answered.ok).toBe(true);
+    expect(fieldsOf(world)).toEqual([]);
+  });
 });
 
 describe("what a line holds", () => {
-  test("never the command, its arguments, its environment or its working directory", async () => {
+  test("untrusted ad-hoc and declared launches name their requester, not the private command", async () => {
     const workDir = parseAbsolutePath("/srv/secret-directory");
     if (!workDir.ok) {
       throw new Error("bad directory");
@@ -201,7 +186,12 @@ describe("what a line holds", () => {
         env: { secretVariable: "secret-value" },
       }),
     );
-    expect(fieldsOf(world)).toHaveLength(1);
+    expect(fieldsOf(world)).toEqual([{ kind: "providerUntrusted", requester: "gym" }]);
+    await bridgeOf(world).start(startOf(SEAT, "missing-program"));
+    expect(fieldsOf(world)).toEqual([
+      { kind: "providerUntrusted", requester: "gym" },
+      { kind: "providerUntrusted", requester: "host" },
+    ]);
     const logged = JSON.stringify(world.logger.lines());
     for (const secret of ["secret", "missing-program", "srv"]) {
       expect(logged).not.toContain(secret);

@@ -41,18 +41,15 @@ function pressed(atPress: Partial<PressQueue>, before: readonly TraceEvent[] = [
   return sendNowViolations(trace).map(({ subject }) => subject);
 }
 
-test("too_late is right behind a message that goes first only when a stopped one stands between them", () => {
+test("a stopped message blocks Send now only with another message ahead of it that will still run", () => {
   const queue = ["user-4", "user-3", "user-2"];
   expect(pressed({ queue, stopped: ["user-3"] })).toEqual([]);
   expect(pressed({ queue })).toEqual([TOO_LATE]);
   expect(pressed({ queue, withdrawn: ["user-3"] })).toEqual([TOO_LATE]);
-});
 
-test("too_late is wrong behind a stopped message when nothing that will run is ahead of it", () => {
+  // When user-4 is gone or stopped too, user-2 is next.
   expect(pressed({ queue: ["user-3", "user-2"], stopped: ["user-3"] })).toEqual([TOO_LATE]);
-  expect(pressed({ queue: ["user-4", "user-3", "user-2"], stopped: ["user-3", "user-4"] })).toEqual([
-    TOO_LATE,
-  ]);
+  expect(pressed({ queue, stopped: ["user-3", "user-4"] })).toEqual([TOO_LATE]);
 });
 
 test("too_late is right behind a message whose withdrawal was refused, which still runs, and wrong behind one withdrawn", () => {

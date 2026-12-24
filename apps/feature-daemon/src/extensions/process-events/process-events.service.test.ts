@@ -100,27 +100,23 @@ function readOk(value: JsonObject): {
   return { watch, next, there, coverage, pids: events.map(({ pid }) => pid) };
 }
 
-test("a new watch says at once what is there, and going on waits for what happens next", async () => {
+test("an empty deadline preserves the cursor for later delivery and replay", async () => {
   const host = new ScriptedEvents();
   host.there = [THERE];
   const { read } = scene(host);
   const first = await read();
   expect(first).toEqual({ watch: "watch-1", next: 1, there: 1, coverage: "complete", pids: [THERE] });
-  const later = read({ watch: first.watch, after: first.next });
-  host.start(NEXT);
-  expect(await later).toEqual({ watch: "watch-1", next: 2, there: 1, coverage: "complete", pids: [NEXT] });
-  // Asked again from before, as after an answer that was lost on the way.
-  expect((await read({ watch: first.watch, after: first.next })).pids).toEqual([NEXT]);
-});
-
-test("a wait that ends with no news keeps its place", async () => {
-  const { read } = scene(new ScriptedEvents());
-  const { watch, next } = await read();
+  const { watch, next } = first;
   expect(await read({ watch, after: next }, Promise.resolve("deadline"))).toMatchObject({
     watch,
     next,
     pids: [],
   });
+  const later = read({ watch: first.watch, after: first.next });
+  host.start(NEXT);
+  expect(await later).toEqual({ watch: "watch-1", next: 2, there: 1, coverage: "complete", pids: [NEXT] });
+  // Asked again from before, as after an answer that was lost on the way.
+  expect((await read({ watch: first.watch, after: first.next })).pids).toEqual([NEXT]);
 });
 
 test("a caller of another daemon, or too far behind, begins again with what is there now", async () => {

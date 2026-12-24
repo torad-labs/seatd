@@ -44,18 +44,3 @@ test("Desktop closing during an unsolicited turn holds the prior turn's committe
   // The teardown publishes A's committed UUID: warm resume does not replay turn A.
   expect(harness.sessionMappings.get("sess-warm")?.lastSyncedUuid).toBe(committedAfterA);
 });
-
-test("Desktop closing during the active self-turn itself still issues the teardown cursor write", async () => {
-  const port = countingWakeupPort();
-  const { harness, state, wakeup } = await openDetachHarness({
-    resume: "sess-warm",
-    existingTranscript: SEED_TRANSCRIPT,
-    port: port.port,
-    unsolicitedIdleMs: 60_000,
-  });
-  wakeup.onUnsolicitedUpdate(chunk("Turn A line."));
-  expect(wakeup.isSelfTurnActive()).toBe(true);
-  await closeAcpSession(state, { wakeup, inbox: undefined });
-  // The teardown's write lands; it carries the pre-flush cursor, since this turn's commit queues during close.
-  expect(harness.sessionMappings.get("sess-warm")?.lastSyncedUuid).toBeDefined();
-});

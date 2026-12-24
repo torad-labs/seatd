@@ -11,66 +11,6 @@ import { type FolderOwner, ownerOf, ownerTextOf } from "./acp-carried-records.po
 
 const WRITTEN: FolderOwner = owner();
 
-test.each([
-  { label: "the very record", read: WRITTEN, is: true },
-  {
-    label: "another connection's",
-    read: owner({ generation: "22222222222222222222222222222222.1" }),
-    is: false,
-  },
-  {
-    label: "one recorded on a boot given empty",
-    read: owner({ origin: { ...WRITTEN.origin, bootId: "" } }),
-    is: false,
-  },
-  {
-    label: "one recorded on a boot not named",
-    read: owner({ origin: { ...WRITTEN.origin, bootId: undefined } }),
-    is: false,
-  },
-  {
-    label: "one recorded in another pid space",
-    read: owner({ origin: { ...WRITTEN.origin, pidDomain: "pid:[2]" } }),
-    is: false,
-  },
-  {
-    label: "one of another session",
-    read: owner({ session: { ...WRITTEN.session, id: "session-b" } }),
-    is: false,
-  },
-  {
-    label: "one of no session",
-    read: owner({ session: { ...WRITTEN.session, id: undefined } }),
-    is: false,
-  },
-  {
-    label: "one of another launcher",
-    read: owner({ session: { ...WRITTEN.session, launcher: OTHER_LAUNCHER } }),
-    is: false,
-  },
-  {
-    label: "one of another life of the launcher's pid",
-    read: owner({ session: { ...WRITTEN.session, launcher: { ...LAUNCHER, start: "1" } } }),
-    is: false,
-  },
-  {
-    label: "one of no launcher",
-    read: owner({ session: { ...WRITTEN.session, launcher: undefined } }),
-    is: false,
-  },
-])("an owner record read as $label is the one its holder wrote: $is", ({ read, is }) => {
-  expect(isOwnerAsWritten({ kind: "owner", owner: read }, WRITTEN)).toBe(is);
-});
-
-test("an owner record read back from the text its holder wrote is the one its holder wrote", () => {
-  expect(ownerOf(ownerTextOf(WRITTEN))).toEqual(WRITTEN);
-});
-
-test("an owner record that is not there, or could not be read, is not the one its holder wrote", () => {
-  expect(isOwnerAsWritten({ kind: "absent" }, WRITTEN)).toBe(false);
-  expect(isOwnerAsWritten({ kind: "unknown" }, WRITTEN)).toBe(false);
-});
-
 /** The written record as text, with one of its fields put another way. */
 function textWith(find: string, put: string): string {
   const text = ownerTextOf(WRITTEN);
@@ -80,32 +20,39 @@ function textWith(find: string, put: string): string {
   return text.replace(find, put);
 }
 
-test.each([
-  { label: "no boot field", text: textWith(',"bootId":"boot-1"', "") },
-  { label: "no pid space field", text: textWith('"pidDomain":"pid:[1]",', "") },
-  { label: "no session id field", text: textWith('"id":"session-a",', "") },
-  { label: "no launcher field", text: textWith(',"launcher":{"pid":3131,"start":"48200000"}', "") },
-  { label: "a boot that is a number", text: textWith('"bootId":"boot-1"', '"bootId":1') },
-  { label: "a session id that is a list", text: textWith('"id":"session-a"', '"id":["session-a"]') },
-  { label: "a launcher with no start", text: textWith(',"start":"48200000"', "") },
-  {
-    label: "a launcher that is a word",
-    text: textWith('{"pid":3131,"start":"48200000"}', '"3131.48200000"'),
-  },
-  { label: "a launcher whose pid is no process's", text: textWith('"pid":3131', '"pid":1') },
-])(
-  "an owner record with $label is not one in full: it names no owner, and is not taken for one that left the field unset",
-  ({ text }) => {
-    expect(ownerOf(text)).toBeUndefined();
-  },
-);
+test("the exact owner record matches until any one identifying field changes", () => {
+  const read = ownerOf(ownerTextOf(WRITTEN));
+  expect(read).toEqual(WRITTEN);
+  expect(isOwnerAsWritten({ kind: "absent" }, WRITTEN)).toBe(false);
+  expect(isOwnerAsWritten({ kind: "unknown" }, WRITTEN)).toBe(false);
+  expect(isOwnerAsWritten({ kind: "owner", owner: WRITTEN }, WRITTEN)).toBe(true);
+  for (const changed of [
+    owner({ generation: "22222222222222222222222222222222.1" }),
+    owner({ origin: { ...WRITTEN.origin, bootId: "" } }),
+    owner({ origin: { ...WRITTEN.origin, bootId: undefined } }),
+    owner({ origin: { ...WRITTEN.origin, pidDomain: "pid:[2]" } }),
+    owner({ session: { ...WRITTEN.session, id: "session-b" } }),
+    owner({ session: { ...WRITTEN.session, id: undefined } }),
+    owner({ session: { ...WRITTEN.session, launcher: OTHER_LAUNCHER } }),
+    owner({ session: { ...WRITTEN.session, launcher: { ...LAUNCHER, start: "1" } } }),
+    owner({ session: { ...WRITTEN.session, launcher: undefined } }),
+  ]) {
+    expect(isOwnerAsWritten({ kind: "owner", owner: changed }, WRITTEN), ownerTextOf(changed)).toBe(false);
+  }
+});
 
-test("an owner record that says a field is unset says so in full, and reads as one", () => {
-  const unset: FolderOwner = {
-    generation: WRITTEN.generation,
-    origin: { pidDomain: undefined, bootId: undefined },
-    session: { id: undefined, launcher: undefined },
-  };
-  expect(ownerOf(ownerTextOf(unset))).toEqual(unset);
-  expect(isOwnerAsWritten({ kind: "owner", owner: unset }, WRITTEN)).toBe(false);
+test("an owner record with a field left out or of another kind names no owner: it is not one that left the field unset", () => {
+  for (const [damage, text] of [
+    ["no boot field", textWith(',"bootId":"boot-1"', "")],
+    ["no pid space field", textWith('"pidDomain":"pid:[1]",', "")],
+    ["no session id field", textWith('"id":"session-a",', "")],
+    ["no launcher field", textWith(',"launcher":{"pid":3131,"start":"48200000"}', "")],
+    ["a boot that is a number", textWith('"bootId":"boot-1"', '"bootId":1')],
+    ["a session id that is a list", textWith('"id":"session-a"', '"id":["session-a"]')],
+    ["a launcher with no start", textWith(',"start":"48200000"', "")],
+    ["a launcher that is a word", textWith('{"pid":3131,"start":"48200000"}', '"3131.48200000"')],
+    ["a launcher whose pid is no process's", textWith('"pid":3131', '"pid":1')],
+  ] as const) {
+    expect(ownerOf(text), damage).toBeUndefined();
+  }
 });

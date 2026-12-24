@@ -74,22 +74,11 @@ function seatsHeard(peer: Peer): string[] {
 }
 
 describe("subscribeEvents kinds", () => {
-  test("a subscriber hears only the kinds it named, and its acknowledgement names them", async () => {
+  test("only the narrow kinds filter omits output from the same lifecycle", async () => {
     const world = await startedWorld();
     const narrow = await subscribed(world, { scope: "all", kinds: ["spawned", "exit"] });
     expect(narrow.ack).toEqual({ subscribed: true, scope: "all", kinds: ["spawned", "exit"] });
 
-    const process = await launched(world, { name: "worker-1", group: "workers", requester: HOST });
-    await printed(process, "left-out");
-    process.exit({ code: 0, signal: undefined });
-    await settled();
-
-    expect(seatsHeard(narrow.peer)).toEqual(["spawned:worker-1", "exit:worker-1"]);
-    await world.server.close();
-  });
-
-  test("with no filter, or one naming every kind, the acknowledgement and events are what they were", async () => {
-    const world = await startedWorld();
     const plain = await subscribed(world, { scope: "all" });
     const every = await subscribed(world, { scope: "all", kinds: ["spawned", "activity", "exit", "output"] });
     expect(plain.ack).toEqual({ subscribed: true, scope: "all" });
@@ -99,6 +88,7 @@ describe("subscribeEvents kinds", () => {
     process.exit({ code: 0, signal: undefined });
     await settled();
 
+    expect(seatsHeard(narrow.peer)).toEqual(["spawned:worker-1", "exit:worker-1"]);
     const heard = eventsRead(plain.peer);
     expect(heard.map((event) => event.kind)).toEqual(["spawned", "output", "exit"]);
     // The requester a filter matches never reaches the wire: the frames keep their keys.
@@ -142,35 +132,32 @@ describe("subscribeEvents requester", () => {
   });
 });
 
-describe("subscribeEvents filter refusals", () => {
-  test("a filter widens nothing: an attach token is still refused", async () => {
-    const world = await startedWorld();
-    const { seat } = await liveSeat(world, "worker-1");
-    const peer = await tokenPeer(world, attachTokenFor(world, seat));
-    peer.verb("subscribeEvents", { scope: "all", kinds: ["exit"], requester: "seat:worker-1" });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("PRINCIPAL_DENIED");
-    expect(world.features.ports.events.scopedObserverCount()).toBe(0);
-    await world.server.close();
-  });
-
-  test("an empty, unknown or repeated kind, or an empty requester, is malformed", async () => {
-    const world = await startedWorld();
-    const peer = await hostPeer(world);
-    const refused: string[] = [];
-    const filters: JsonObject[] = [
-      { kinds: [] },
-      { kinds: ["screen"] },
-      { kinds: ["exit", "exit"] },
-      { requester: "" },
-    ];
-    for (const filter of filters) {
-      peer.verb("subscribeEvents", { scope: "all", ...filter });
-      await untilUnread(peer, 1);
-      refused.push(errorOf(onlyResponse(peer.messages())).error);
+test("subscribeEvents rejects malformed filters, but an attach grant never even reaches parsing", async () => {
+  const world = await startedWorld();
+  const { seat } = await liveSeat(world, "worker-1");
+  const attached = await tokenPeer(world, attachTokenFor(world, seat));
+  const host = await hostPeer(world);
+  const malformed: JsonObject[] = [
+    { scope: "all", kinds: [] },
+    { scope: "all", kinds: ["screen"] },
+    { scope: "all", kinds: ["exit", "exit"] },
+    { scope: "all", requester: "" },
+  ];
+  const valid: JsonObject[] = [
+    { scope: "all" },
+    { scope: "group", group: "workers" },
+    { scope: "all", kinds: ["exit"], requester: "seat:worker-1" },
+  ];
+  for (const [caller, filters, error] of [
+    [host, malformed, "MALFORMED"],
+    [attached, [...valid, ...malformed], "PRINCIPAL_DENIED"],
+  ] as const) {
+    for (const args of filters) {
+      caller.verb("subscribeEvents", args);
+      await untilUnread(caller, 1);
+      expect(errorOf(onlyResponse(caller.messages())).error, JSON.stringify(args)).toBe(error);
+      expect(world.features.ports.events.scopedObserverCount()).toBe(0);
     }
-    expect(refused).toEqual(["MALFORMED", "MALFORMED", "MALFORMED", "MALFORMED"]);
-    expect(world.features.ports.events.scopedObserverCount()).toBe(0);
-    await world.server.close();
-  });
+  }
+  await world.server.close();
 });

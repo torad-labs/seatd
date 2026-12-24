@@ -69,15 +69,15 @@ function saidSignalling(delivery: Delivery, run: ExactProcess | PidOnly): string
   }
   return said.join("");
 }
-
-test.each<Delivery>(["refused", "unknown"])("a stop the system %s is said, not lost", (delivery) => {
-  expect(saidSignalling(delivery, knownRun())).toBe(
-    `seatd-pipe: SIGTERM was not sent to pid ${RUN_PID}: the system answered ${delivery}\n`,
-  );
-});
-
-test.each<Delivery>(["sent", "gone"])("a stop answered %s leaves nothing to say", (delivery) => {
-  expect(saidSignalling(delivery, knownRun())).toBe("");
+test("a stop reports refusal or uncertainty, but not successful delivery or an already gone run", () => {
+  for (const delivery of ["refused", "unknown"] as const) {
+    expect(saidSignalling(delivery, knownRun()), delivery).toBe(
+      `seatd-pipe: SIGTERM was not sent to pid ${RUN_PID}: the system answered ${delivery}\n`,
+    );
+  }
+  for (const delivery of ["sent", "gone"] as const) {
+    expect(saidSignalling(delivery, knownRun()), delivery).toBe("");
+  }
 });
 
 test("a stop for an escaped run whose start is not known is not sent, and says why", () => {

@@ -15,7 +15,7 @@ import {
 } from "./_acp-wakeup-reports-scene.ts";
 
 /*
- * How a one-shot timer of `agy`'s own scheduler ends, as a table. The timer sends its prompt once, when it fires, and
+ * How a one-shot timer of `agy`'s own scheduler ends. The timer sends its prompt once, when it fires, and
  * has no banner for it, so the message is known by its sender: the task `agy` described as a timer when it began.
  * A recurring schedule and a command run beside it and send the same words, which end neither them nor the timer.
  */
@@ -29,95 +29,74 @@ const CANCELLED = `Task id "${TIMER.name}" was canceled.`;
 /** The steps before the messages: the two schedules beginning. */
 const SCHEDULED_STEPS = 2;
 
-type End = "completed" | "failed" | "stopped";
+type Scene = Awaited<ReturnType<typeof twoAlikeTasks>>;
 
-interface Row {
-  readonly name: string;
-  readonly messages: readonly Line[];
-  /** The ends Desktop is told of the timer, in order; a timer left scheduled has none. */
-  readonly timerEnds: readonly End[];
-  /** What the log is told of messages that changed no task: `kind result` of each. */
-  readonly logged?: readonly string[];
+function runningSchedules(scene: Scene): readonly string[] {
+  const rows = runningRows(scene.emitted);
+  return [TIMER.name, CRON.name, TASK_A].filter((name) => rows.includes(taskRowId(scene.emitted, name)));
 }
 
-const TABLE: readonly Row[] = [
-  {
-    name: "the timer's own message is its firing, which ends it as completed",
-    messages: [[TIMER.name, PROMPT]],
-    timerEnds: ["completed"],
-  },
-  {
-    name: "the firing read twice ends the timer once",
-    messages: [
-      [TIMER.name, PROMPT],
-      [TIMER.name, PROMPT],
-    ],
-    timerEnds: ["completed"],
-  },
-  {
-    name: "the same words from the recurring schedule and from a command end no one",
-    messages: [
+async function scheduled(): Promise<Scene> {
+  const scene = await twoAlikeTasks();
+  await scene.holdTurn();
+  scene.wake.emit(beganStep(FIRST_STEP, TIMER));
+  scene.wake.emit(beganStep(FIRST_STEP + 1, CRON));
+  return scene;
+}
+
+const FIRING_STEP: number = FIRST_STEP + SCHEDULED_STEPS;
+
+test("identical words from another sender do not fire the one-shot timer", async () => {
+  const scene = await scheduled();
+  try {
+    const before = scene.emitted.length;
+    const messages: readonly Line[] = [
       [CRON.name, `${PROMPT} (iteration 1)`],
       [CRON.name, PROMPT],
       [TASK_A, PROMPT],
-    ],
-    timerEnds: [],
-  },
-  {
-    name: "the same words from no one, or from a conversation, end no one",
-    messages: [
       [undefined, PROMPT],
       [STRANGER, PROMPT],
-    ],
-    timerEnds: [],
-    logged: ["unrecognized unrecognized", "report:completed unbound"],
-  },
-  {
-    name: "a timer cancelled before it fires is stopped, and a firing read after that draws nothing",
-    messages: [
-      [TIMER.name, CANCELLED],
-      [TIMER.name, PROMPT],
-    ],
-    timerEnds: ["stopped"],
-  },
-  {
-    name: "a timer that fired stays completed when a cancel is read after",
-    messages: [
-      [TIMER.name, PROMPT],
-      [TIMER.name, CANCELLED],
-    ],
-    timerEnds: ["completed"],
-  },
-];
-
-for (const row of TABLE) {
-  test(`a timer, a recurring schedule and two commands running: ${row.name}`, async () => {
-    const scene = await twoAlikeTasks();
-    try {
-      await scene.holdTurn();
-      scene.wake.emit(beganStep(FIRST_STEP, TIMER));
-      scene.wake.emit(beganStep(FIRST_STEP + 1, CRON));
-      const before = scene.emitted.length;
-      let stepIndex = FIRST_STEP + SCHEDULED_STEPS;
-      for (const line of row.messages) {
-        scene.wake.emit(messageStep(stepIndex, line));
-        stepIndex += 1;
-      }
+    ];
+    for (const [index, line] of messages.entries()) {
+      scene.wake.emit(messageStep(FIRING_STEP + index, line));
+      const label = JSON.stringify(line);
       const after = scene.emitted.slice(before);
-      expect(endsOf(after, TIMER.name)).toEqual([...row.timerEnds]);
-      expect(endsOf(after, CRON.name)).toEqual([]);
-      expect(endsOf(after, TASK_A)).toEqual([]);
-      const running = runningRows(scene.emitted);
-      expect(running.includes(taskRowId(scene.emitted, TIMER.name))).toBe(row.timerEnds.length === 0);
-      expect(running.includes(taskRowId(scene.emitted, CRON.name))).toBe(true);
-      expect(running.includes(taskRowId(scene.emitted, TASK_A))).toBe(true);
-      expect(loggedOf(scene.logs)).toEqual([...(row.logged ?? [])]);
-      expect(scene.logs.join("\n")).not.toContain(PROMPT);
+      expect(endsOf(after, TIMER.name), label).toEqual([]);
+      expect(endsOf(after, CRON.name), label).toEqual([]);
+      expect(endsOf(after, TASK_A), label).toEqual([]);
+      expect(runningSchedules(scene), label).toEqual([TIMER.name, CRON.name, TASK_A]);
+    }
+    expect(loggedOf(scene.logs)).toEqual(["unrecognized unrecognized", "report:completed unbound"]);
+    expect(scene.logs.join("\n")).not.toContain(PROMPT);
+  } finally {
+    await scene.end();
+  }
+});
+
+test.each([
+  ["firing", [PROMPT, PROMPT, CANCELLED], "completed"],
+  ["cancellation", [CANCELLED, PROMPT], "stopped"],
+] as const)(
+  "the timer's first %s is final, even after a replay or contrary message",
+  async (_first, messages, outcome) => {
+    const scene = await scheduled();
+    try {
+      const before = scene.emitted.length;
+      for (const [index, message] of messages.entries()) {
+        scene.wake.emit(messageStep(FIRING_STEP + index, [TIMER.name, message]));
+        const after = scene.emitted.slice(before);
+        const label = `step ${index}: ${message}`;
+        expect(endsOf(after, TIMER.name), label).toEqual([outcome]);
+        expect(endsOf(after, CRON.name), label).toEqual([]);
+        expect(endsOf(after, TASK_A), label).toEqual([]);
+        expect(runningSchedules(scene), label).toEqual([CRON.name, TASK_A]);
+        expect(scene.logs, label).toEqual([]);
+      }
     } finally {
       await scene.end();
     }
-  });
-}
+  },
+);
 
 test("a timer's firing tells Desktop what the timer was set to say", async () => {
   const scene = await twoAlikeTasks();

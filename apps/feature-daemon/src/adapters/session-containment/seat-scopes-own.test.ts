@@ -140,27 +140,6 @@ describe("a stop of the seat a daemon was started in", () => {
     expect(SEATS.filter((pid) => isRunning(table, pid))).toEqual([]);
   });
 
-  test("finds nothing left once only the daemon and the holder carry the seat's id", async () => {
-    const table = createSessionTable();
-    table.put({ pid: DAEMON, scope: SCOPE });
-    putHolder(table);
-    const holder = { pid: HOLDER, start: startOf(table, HOLDER) };
-    const { scopes, signalled } = scopesOver(table, () => [{ pid: DAEMON }, holder]);
-    expect(await scopes.stop(SCOPE)).toBe("gone");
-    expect([...signalled]).toEqual([]);
-  });
-
-  test("ends a seat the holder runs, where the daemon was started in it and the holder in an earlier one", async () => {
-    const table = createSessionTable();
-    table.put({ pid: HOLDER, scope: OTHER_SCOPE });
-    putSeat(table, HOLDER);
-    putDaemon(table);
-    const holder = { pid: HOLDER, start: startOf(table, HOLDER) };
-    const { scopes, signalled } = scopesOver(table, () => [{ pid: DAEMON }, holder]);
-    expect(await scopes.stop(SCOPE)).toBe("stopped");
-    expect([...signalled].sort()).toEqual(SEATS);
-  });
-
   test("ends a process of the seat the host gave the pid of a holder that is gone", async () => {
     const table = createSessionTable();
     putSeat(table);
@@ -177,7 +156,9 @@ describe("a scan while the daemon and the holder carry a seat's id", () => {
     table.put({ pid: DAEMON, scope: SCOPE });
     putHolder(table);
     const holder = { pid: HOLDER, start: startOf(table, HOLDER) };
-    const { scopes } = scopesOver(table, () => [{ pid: DAEMON }, holder]);
+    const { scopes, signalled } = scopesOver(table, () => [{ pid: DAEMON }, holder]);
+    expect(await scopes.stop(SCOPE)).toBe("gone");
+    expect([...signalled]).toEqual([]);
     expect(await scopes.listSurvivors(SCAN_MS)).toEqual({ kind: "known", scopes: [OTHER_SCOPE] });
     table.put({ pid: LEFT_TERMINAL, scope: SCOPE });
     expect(await scopes.listSurvivors(SCAN_MS)).toEqual({

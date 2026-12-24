@@ -8,22 +8,10 @@ import { afterSignal } from "./acp-command-signal.policy.ts";
  * A refusal leaves no record that the launch was signalled, so a later stop may still signal it.
  */
 
-test.each([
-  { delivery: "sent", mark: "sent", answer: "joined" },
-  { delivery: "gone", mark: "forget", answer: "none" },
-  { delivery: "refused", mark: "forget", answer: "unsignalled" },
-  { delivery: "unknown", mark: "forget", answer: "unsignalled" },
-] as const)(
-  "after a signal that was $delivery the stop's record is $mark and its answer is $answer",
-  ({ delivery, mark, answer }) => {
-    expect(afterSignal(delivery)).toEqual({ mark, answer });
-  },
-);
-
-test("only a signal the system took is recorded as sent or answered as a stop under way", () => {
-  for (const delivery of ["gone", "refused", "unknown"] as const) {
-    const next = afterSignal(delivery);
-    expect(next.mark).toBe("forget");
-    expect(next.answer).not.toBe("joined");
+test("only delivery commits a stop, and only a gone group needs no further check", () => {
+  expect(afterSignal("sent")).toEqual({ mark: "sent", answer: "joined" });
+  expect(afterSignal("gone")).toEqual({ mark: "forget", answer: "none" });
+  for (const delivery of ["refused", "unknown"] as const) {
+    expect(afterSignal(delivery), delivery).toEqual({ mark: "forget", answer: "unsignalled" });
   }
 });

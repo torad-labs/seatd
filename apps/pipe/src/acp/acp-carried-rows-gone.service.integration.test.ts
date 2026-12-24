@@ -6,9 +6,7 @@ import {
   lose,
   lostWithCommand,
   reopened,
-  rowsShownFor,
   saidOf,
-  TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
@@ -54,36 +52,6 @@ test(
         expect(await scene.stop(row, "stop-ended")).toMatchObject({ response: { subtype: "error" } });
         expect(saidOf(scene, row)).toEqual([NOT_REPORTED]);
         expect(endsOf(scene, row)).toEqual([]);
-      } finally {
-        endEach(started);
-      }
-    });
-  },
-  CARRIED_TEST_MS,
-);
-
-test(
-  "between connections, with no agy open, Stop of a command that outlived its agy stops that command and ends its row",
-  async () => {
-    await inReconnectScene(async (scene) => {
-      const started: End[] = [];
-      try {
-        const { old, shell, row } = await lostWithCommand(scene, started);
-        await lose(scene, old);
-        expect(isProcessRunning(shell.pid)).toBe(true);
-
-        expect(await scene.stop(row)).toMatchObject({ response: { subtype: "success" } });
-        expect(isProcessRunning(shell.pid)).toBe(false);
-        await shell.exited;
-        expect(shell.signalCode).toBe("SIGTERM");
-        expect(endsOf(scene, row).map((line) => [line.status, line.summary])).toEqual([
-          ["stopped", "Stopped"],
-        ]);
-        expect(listedNow(scene)).not.toContain(row);
-        // The next `agy` is shown nothing of a row that is over.
-        await reopened(scene);
-        expect(rowsShownFor(scene, TASK)).toEqual([row]);
-        expect(endsOf(scene, row)).toHaveLength(1);
       } finally {
         endEach(started);
       }

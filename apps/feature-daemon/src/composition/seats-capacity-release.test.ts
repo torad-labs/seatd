@@ -10,6 +10,7 @@ import {
 } from "./_seat-world.ts";
 import { CAPACITY_RECHECK_MS, type HeldWait, holdOne, look, released, startWait } from "./_seats-capacity.ts";
 import {
+  LONG_AFTER_RETRIES_MS,
   NATURAL_EXIT,
   OLD_SCOPE,
   runStopRetries,
@@ -39,48 +40,64 @@ async function answerThenSpawn(world: SeatWorld, held: HeldWait): Promise<Capaci
   return answer;
 }
 
-describe("a seat's process ending frees its slot", () => {
-  test("live to settled: a seat with no scope to wait on", async () => {
-    const world = createSeatWorld({ maxSeats: 1 });
+test("exitedAwaitingScope to settled and killing to settled both wait for scope stop proof", async () => {
+  for (const [transition, answer] of [
+    ["natural", undefined],
+    ["kill", { ok: true, value: undefined }],
+  ] as const) {
+    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     const seat = await world.spawned(spawnRequest("eli-1"));
     const held = await holdOne(world);
-    expect(held.answer()).toBeUndefined();
-    world.processOf(seat).exit(NATURAL_EXIT);
-    expect(await answerThenSpawn(world, held)).toEqual(released());
-  });
-
-  test("exitedAwaitingScope to settled: not while the scope is unproven, then once its stop lands", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     world.scopes.failNextStops(1);
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const held = await holdOne(world);
-    world.processOf(seat).exit(NATURAL_EXIT);
+    let killed: ReturnType<typeof world.seats.kill> | undefined;
+    if (transition === "natural") {
+      world.processOf(seat).exit(NATURAL_EXIT);
+    } else {
+      killed = world.seats.kill(seat.seat);
+    }
     await until(() => world.scopes.stops.length === 1);
-    expect((await look(world)).kind).toBe("full");
-    expect(held.answer()).toBeUndefined();
+    expect((await look(world)).kind, transition).toBe("full");
+    expect(held.answer(), transition).toBeUndefined();
     world.clock.advance(STOP_RETRY_DELAY_MS);
-    expect(await answerThenSpawn(world, held)).toEqual(released());
-  });
+    expect(await answerThenSpawn(world, held), transition).toEqual(released());
+    expect(await killed, transition).toEqual(answer);
+  }
+});
 
-  test("stuck to removed: a wedged scope the heal stops, though the last scan still listed it", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
-    world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    world.processOf(seat).exit(NATURAL_EXIT);
-    await until(() => world.scopes.stops.length === 1);
-    await runStopRetries(world, STOP_ATTEMPT_LIMIT);
-    await until(() => exitsHeard(watched).length === 1);
-    // Held a moment after the seat stuck, so no period of asking the host falls on the heal.
-    world.clock.advance(HOLD_AFTER_STUCK_MS);
-    const held = await holdOne(world);
-    // A look before the heal scans while the wedged scope runs, so the last scan lists it.
-    world.clock.advance(STUCK_SCOPE_HEAL_MS - HOLD_AFTER_STUCK_MS - 1);
-    expect((await look(world)).kind).toBe("full");
-    expect(held.answer()).toBeUndefined();
-    world.clock.advance(1);
-    expect(await answerThenSpawn(world, held)).toEqual(released());
+test("stuck to removed: a wedged scope the heal stops, though the last scan still listed it", async () => {
+  const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+  world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
+  const seat = await world.spawned(spawnRequest("eli-1"));
+  const watched = world.watch(seat.seat);
+  world.processOf(seat).exit(NATURAL_EXIT);
+  await until(() => world.scopes.stops.length === 1);
+  await runStopRetries(world, STOP_ATTEMPT_LIMIT);
+  await until(() => exitsHeard(watched).length === 1);
+  // Held a moment after the seat stuck, so no period of asking the host falls on the heal.
+  world.clock.advance(HOLD_AFTER_STUCK_MS);
+  const held = await holdOne(world);
+  // A look before the heal scans while the wedged scope runs, so the last scan lists it.
+  world.clock.advance(LONG_AFTER_RETRIES_MS - HOLD_AFTER_STUCK_MS);
+  expect(world.scopes.stops).toHaveLength(STOP_ATTEMPT_LIMIT);
+  expect(world.stampOf(seat.episode)?.reason).toBe("faultTruncated");
+  // A stuck seat keeps its name and its slot, never its terminal.
+  expect(world.processOf(seat).isDisposed).toBe(true);
+  expect(await world.seats.spawn(spawnRequest("eli-1"))).toEqual({
+    ok: false,
+    error: { kind: "alreadyLive", seat: seat.seat },
   });
+  expect(world.seats.liveCount()).toBe(1);
+  world.clock.advance(STUCK_SCOPE_HEAL_MS - LONG_AFTER_RETRIES_MS - 1);
+  expect((await look(world)).kind).toBe("full");
+  expect(held.answer()).toBeUndefined();
+  world.clock.advance(1);
+  expect(await held.done).toEqual(released());
+  await until(() => world.seats.liveCount() === 0);
+
+  expect(exitsHeard(watched)).toHaveLength(1);
+  expect(world.scopes.running).toEqual([]);
+  const replacement = await world.spawned(spawnRequest("eli-1"));
+  expect(replacement.pid).not.toBe(seat.pid);
 });
 
 describe("a scan already in flight when a slot frees", () => {
@@ -114,28 +131,6 @@ describe("a scan already in flight when a slot frees", () => {
 });
 
 describe("a kill or a failed launch frees its slot", () => {
-  test("killing to settled: a kill's SIGKILL ends a seat with no scope", async () => {
-    const world = createSeatWorld({ maxSeats: 1 });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const held = await holdOne(world);
-    expect(await world.seats.kill(seat.seat)).toEqual({ ok: true, value: undefined });
-    expect(await answerThenSpawn(world, held)).toEqual(released());
-  });
-
-  test("killing holds the slot and releases no one, until the kill's scope stop lands", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const held = await holdOne(world);
-    world.scopes.failNextStops(1);
-    const killed = world.seats.kill(seat.seat);
-    await until(() => world.scopes.stops.length === 1);
-    expect((await look(world)).kind).toBe("full");
-    expect(held.answer()).toBeUndefined();
-    world.clock.advance(STOP_RETRY_DELAY_MS);
-    expect(await answerThenSpawn(world, held)).toEqual(released());
-    expect((await killed).ok).toBe(true);
-  });
-
   test("spawning to removed: a launch that fails gives its slot back", async () => {
     const world = createSeatWorld({ maxSeats: 1 });
     const launch = world.launcher.holdNextSpawn();
@@ -161,19 +156,15 @@ describe("the openings only the host knows of, found by asking again while a cal
     expect(await answerThenSpawn(world, held)).toEqual(released());
   });
 
-  test("a previous run's scope that ends on the host is found on the next period", async () => {
+  test("each period releases a vanished scope's slot, whether inherited or lost by this daemon's seat", async () => {
     const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
     world.scopes.seedSurvivor(OLD_SCOPE);
     await world.seats.scanForeignScopes();
-    const held = await holdOne(world);
+    const inherited = await holdOne(world);
     await world.scopes.stop(OLD_SCOPE);
-    expect(held.answer()).toBeUndefined();
+    expect(inherited.answer()).toBeUndefined();
     world.clock.advance(CAPACITY_RECHECK_MS);
-    expect(await answerThenSpawn(world, held)).toEqual(released());
-  });
-
-  test("a seat whose leader left its scope is ended on the next period, and its slot released", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 1 });
+    expect(await inherited.done).toEqual(released());
     const seat = await world.spawned(spawnRequest("eli-1"));
     const held = await holdOne(world);
     world.scopes.loseLeader(scopeOf(world, seat));

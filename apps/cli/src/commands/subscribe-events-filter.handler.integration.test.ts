@@ -109,72 +109,47 @@ async function subscribeAgainst(
   }
 }
 
-describe("seatd subscribe --events and --requester", () => {
-  test("a daemon that applies filters is sent them, and its acknowledgement names them", async () => {
-    const result = await subscribeAgainst(
-      [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY],
+test("scoped events send and acknowledge exactly the requested filters and assessment", async () => {
+  for (const [extensions, flags, args] of [
+    [[], ["--group", "workers"], { scope: "group", group: "workers" }],
+    [
+      [SUBSCRIBE_EVENTS_FILTER_CAPABILITY],
       ["--all", "--events", "spawned,exit", "--requester", "seat:lead"],
-    );
-    expect(result.requests).toEqual([
-      { verb: "subscribeEvents", args: { scope: "all", kinds: ["spawned", "exit"], requester: "seat:lead" } },
-    ]);
-    expect(JSON.parse(result.out[0] ?? "null")).toEqual({
+      { scope: "all", kinds: ["spawned", "exit"], requester: "seat:lead" },
+    ],
+    [[SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY], ["--all", "--assessed"], { scope: "all", assessed: true }],
+    [
+      [SUBSCRIBE_EVENTS_FILTER_CAPABILITY, SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY],
+      ["--all", "--events", "activity", "--assessed"],
+      { scope: "all", kinds: ["activity"], assessed: true },
+    ],
+  ] as const) {
+    const label = flags.join(" ");
+    const result = await subscribeAgainst([SUBSCRIBE_EVENTS_CAPABILITY, ...extensions], [...flags]);
+    expect(result.requests, label).toEqual([{ verb: "subscribeEvents", args }]);
+    expect(JSON.parse(result.out[0] ?? "null"), label).toEqual({
       ok: true,
       command: "subscribe",
-      result: { subscribed: true, scope: "all", kinds: ["spawned", "exit"], requester: "seat:lead" },
+      result: { subscribed: true, ...args },
     });
-  });
-
-  test("an older daemon, which would ignore a filter and send everything, is sent nothing and refused", async () => {
-    const result = await subscribeAgainst(
-      [SUBSCRIBE_EVENTS_CAPABILITY],
-      ["--group", "workers", "--events", "exit"],
-    );
-    expect({ code: result.code, requests: result.requests }).toEqual({ code: REFUSED_EXIT, requests: [] });
-    expect(result.out.join("\n")).toContain("subscribe-events-filter");
-  });
-
-  test("an older daemon still serves a subscription that names no filter, as it did", async () => {
-    const result = await subscribeAgainst([SUBSCRIBE_EVENTS_CAPABILITY], ["--group", "workers"]);
-    expect(result.requests).toEqual([
-      { verb: "subscribeEvents", args: { scope: "group", group: "workers" } },
-    ]);
-  });
+  }
 });
 
-describe("seatd subscribe --assessed", () => {
-  test("a daemon that carries the assessed state is sent the ask, and its acknowledgement names it", async () => {
-    const result = await subscribeAgainst(
-      [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY, SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY],
-      ["--all", "--events", "activity", "--assessed"],
-    );
-    expect(result.requests).toEqual([
-      { verb: "subscribeEvents", args: { scope: "all", kinds: ["activity"], assessed: true } },
-    ]);
-    expect(JSON.parse(result.out[0] ?? "null")).toEqual({
-      ok: true,
-      command: "subscribe",
-      result: { subscribed: true, scope: "all", kinds: ["activity"], assessed: true },
+test("a missing capability refuses the subscription without asking for a silently different stream", async () => {
+  for (const [extensions, flags, missing] of [
+    [[], ["--group", "workers", "--events", "exit"], "subscribe-events-filter"],
+    [[SUBSCRIBE_EVENTS_FILTER_CAPABILITY], ["--all", "--assessed"], "subscribe-events-assessed"],
+  ] as const) {
+    const result = await subscribeAgainst([SUBSCRIBE_EVENTS_CAPABILITY, ...extensions], [...flags]);
+    expect({ code: result.code, requests: result.requests }, missing).toEqual({
+      code: REFUSED_EXIT,
+      requests: [],
     });
-  });
+    expect(result.out.join("\n"), missing).toContain(missing);
+  }
+});
 
-  test("a daemon that narrows but does not carry the assessed state is sent nothing and refused", async () => {
-    const result = await subscribeAgainst(
-      [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY],
-      ["--all", "--assessed"],
-    );
-    expect({ code: result.code, requests: result.requests }).toEqual({ code: REFUSED_EXIT, requests: [] });
-    expect(result.out.join("\n")).toContain("subscribe-events-assessed");
-  });
-
-  test("a daemon that carries the assessed state but narrows nothing serves an ask for it alone", async () => {
-    const result = await subscribeAgainst(
-      [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY],
-      ["--all", "--assessed"],
-    );
-    expect(result.requests).toEqual([{ verb: "subscribeEvents", args: { scope: "all", assessed: true } }]);
-  });
-
+describe("invalid scoped subscriptions", () => {
   test("a filter on one seat, or a kind the stream does not carry, is a usage error", async () => {
     const capabilities = [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY];
     const oneSeat = await subscribeAgainst(capabilities, ["worker-1", "--events", "exit"]);

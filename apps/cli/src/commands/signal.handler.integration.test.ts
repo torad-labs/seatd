@@ -130,40 +130,23 @@ describe("signal", () => {
   });
 });
 
-describe("signal's command line", () => {
-  test("a number, or a name that is not offered, is a usage failure and nothing is sent", () => {
-    for (const signal of [
-      "15",
-      "9",
-      "STOP",
-      "SIGSTOP",
-      "QUIT",
-      "CONT",
-      "TSTP",
-      "WINCH",
-      "bogus",
-      "SIG",
-      "",
-    ]) {
-      expect(parseCommandLine({ argv: ["signal", "builder-a", signal], cwd: "/" })).toMatchObject({
-        kind: "usage",
-        command: "signal",
+test("signal normalizes offered names with or without SIG and rejects numbers or unsupported names", () => {
+  for (const name of ["TERM", "INT", "HUP", "USR1", "USR2", "KILL"]) {
+    for (const spelled of [name, `SIG${name}`, name.toLowerCase()]) {
+      expect(parseCommandLine({ argv: ["signal", "builder-a", spelled], cwd: "/" })).toMatchObject({
+        kind: "run",
+        command: { name: "signal", seat: "builder-a", signal: `SIG${name}` },
       });
     }
-    expect(parseCommandLine({ argv: ["signal", "builder-a"], cwd: "/" })).toMatchObject({
+  }
+  for (const signal of ["15", "9", "STOP", "SIGSTOP", "QUIT", "CONT", "TSTP", "WINCH", "bogus", "SIG", ""]) {
+    expect(parseCommandLine({ argv: ["signal", "builder-a", signal], cwd: "/" })).toMatchObject({
       kind: "usage",
       command: "signal",
     });
-  });
-
-  test("every offered signal is accepted with or without SIG, in any case", () => {
-    for (const name of ["TERM", "INT", "HUP", "USR1", "USR2", "KILL"]) {
-      for (const spelled of [name, `SIG${name}`, name.toLowerCase()]) {
-        expect(parseCommandLine({ argv: ["signal", "builder-a", spelled], cwd: "/" })).toMatchObject({
-          kind: "run",
-          command: { name: "signal", seat: "builder-a", signal: `SIG${name}` },
-        });
-      }
-    }
+  }
+  expect(parseCommandLine({ argv: ["signal", "builder-a"], cwd: "/" })).toMatchObject({
+    kind: "usage",
+    command: "signal",
   });
 });

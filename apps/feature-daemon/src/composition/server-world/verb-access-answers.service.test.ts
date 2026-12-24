@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbAccess } from "@seatd/protocol/verb-spec";
@@ -245,17 +245,6 @@ function answersFor(verb: string): string {
   }).join("");
 }
 
-describe("who may call each verb, as the daemon answers before the call runs", () => {
-  test("every verb the daemon serves has a recorded answer, and no answer names a verb it does not serve", () => {
-    const extensionVerbs = features.ports.extensions.flatMap((extension) => [...extension.verbs.keys()]);
-    expect(new Set([...VERB_NAMES, ...extensionVerbs])).toEqual(new Set(Object.keys(ANSWERS)));
-  });
-
-  test.each(Object.entries(ANSWERS))("%s is answered, caller by caller, as %s", (verb, answers) => {
-    expect(answersFor(verb)).toBe(answers);
-  });
-});
-
 /** The access a served verb's row gives it: the protocol's table for a core verb, its extension for another. */
 function accessOf(verb: string): VerbAccess | ExtensionAccess {
   if (isVerbName(verb)) {
@@ -298,12 +287,13 @@ function accessPartOf(answers: string): string {
   return answers.replaceAll("+", "p").replaceAll("m", "p");
 }
 
-describe("the daemon decides who may call a verb by the verb's own row, and by nothing else", () => {
-  const served = [
-    ...VERB_NAMES,
-    ...features.ports.extensions.flatMap((extension) => [...extension.verbs.keys()]),
-  ];
-  test.each(served)("%s is answered as its row's access says", (verb) => {
-    expect(accessPartOf(answersFor(verb))).toBe(answersOf(accessOf(verb)));
-  });
+test("the daemon's caller matrix covers every served verb and matches its declared access", () => {
+  const extensions = features.ports.extensions.flatMap((extension) => [...extension.verbs.keys()]);
+  const served = [...VERB_NAMES, ...extensions];
+  expect(new Set(served)).toEqual(new Set(Object.keys(ANSWERS)));
+  for (const verb of served) {
+    const answers = answersFor(verb);
+    expect(ANSWERS[verb], `${verb}: precheck by caller`).toBe(answers);
+    expect(accessPartOf(answers), `${verb}: declared access`).toBe(answersOf(accessOf(verb)));
+  }
 });

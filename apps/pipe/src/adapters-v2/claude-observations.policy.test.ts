@@ -48,7 +48,7 @@ async function session(): Promise<{
   };
 }
 
-test("a program's message that starts a turn is not echoed, and its answer opens the turn under it", async () => {
+test("a program turn and the next queued pair each keep their own opener and contributors", async () => {
   const { told, send, hear } = await session();
   await send("ci");
   expect(await hear(answering(BEGUN, "ci"))).toMatchObject([
@@ -68,11 +68,8 @@ test("a program's message that starts a turn is not echoed, and its answer opens
     status: "succeeded",
     reply: "done",
   });
+  expect(ended.find(({ name }) => name === "toolEnded")).toMatchObject({ call: "c", result: "lost" });
   expect(verifyInterfaceConformance(told, ["conversation@1", "tool@1"])).toMatchObject({ ok: true });
-});
-
-test("messages that waited together are one turn, ended by the result that lists them", async () => {
-  const { told, send, hear } = await session();
   await send("first");
   await send("second");
   const both = ["first", "second"];
@@ -83,5 +80,5 @@ test("messages that waited together are one turn, ended by the result that lists
     { name: "input", input: "second", status: "absorbed" },
     { name: "turnEnded", opener: "first", contributors: ["second"], status: "succeeded" },
   ]);
-  expect(verifyInterfaceConformance(told, ["conversation@1"])).toMatchObject({ ok: true });
+  expect(verifyInterfaceConformance(told, ["conversation@1", "tool@1"])).toMatchObject({ ok: true });
 });

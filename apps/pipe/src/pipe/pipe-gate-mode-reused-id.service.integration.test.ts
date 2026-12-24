@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { inGateModeSeat } from "./_pipe-gate-mode-scene.ts";
 import { FABLE_LAUNCH } from "./_pipe-start-scene.ts";
@@ -32,8 +32,8 @@ const ROWS: readonly Row[] = [
   },
 ];
 
-describe("a bypass asked for, and then under its id", () => {
-  test.each(ROWS)("$name: the answers settle no bypass", async (row) => {
+test("success on a reused request id cannot accept a pending bypass, regardless of the second request", async () => {
+  for (const row of ROWS) {
     await inGateModeSeat(
       { model: FABLE_LAUNCH, mode: "acceptEdits", hasSwitches: row.hasSwitches ?? true },
       async (seat) => {
@@ -42,8 +42,8 @@ describe("a bypass asked for, and then under its id", () => {
         // The first answer is the second request's; the refusal that follows is the bypass's own.
         await seat.answer(ID, "success");
         await seat.answer(ID, "error");
-        expect(await seat.canApply()).toBe(false);
+        expect(await seat.canApply(), row.name).toBe(false);
       },
     );
-  });
+  }
 });

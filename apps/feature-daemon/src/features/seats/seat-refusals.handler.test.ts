@@ -10,6 +10,13 @@ import {
 } from "./seat-refusals.handler.ts";
 import { signalNumberOf } from "./seat-signal.policy.ts";
 
+/** signal(7) on x86-64 and arm64, in signal-number order. */
+const LINUX_SIGNALS =
+  "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 " +
+  "PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS";
+/** The last real-time signal. Those have no name, and the launcher spells each `SIG<n>`. */
+const LAST_SIGNAL = 64;
+
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
   if (!parsed.ok) {
@@ -18,124 +25,50 @@ function seatNamed(raw: string): SeatName {
   return parsed.value;
 }
 
-describe("spawn failures", () => {
-  test("a shutdown spawn is a backend refusal", () => {
-    expect(spawnFailureOf({ kind: "shuttingDown" })).toEqual({
-      code: "BACKEND_DENIED",
-      reason: "daemon shutting down",
-    });
-  });
-  test("a duplicate spawn names the seat", () => {
-    expect(spawnFailureOf({ kind: "alreadyLive", seat: seatNamed("operator") })).toEqual({
-      code: "SPAWN_FAILED",
-      reason: "seat already spawned: operator",
-    });
-  });
-  test("a taken label names the label", () => {
-    expect(spawnFailureOf({ kind: "labelTaken", label: "episode-7" })).toEqual({
-      code: "SPAWN_FAILED",
-      reason: "episode label already in use: episode-7",
-    });
-  });
-  test("an exhausted capacity carries the detail", () => {
-    expect(spawnFailureOf({ kind: "capacityExhausted", detail: "full" })).toEqual({
-      code: "BACKEND_DENIED",
-      reason: "full",
-    });
-  });
-  test("a cap above the daemon's ceiling is denied with the reason that names the ceiling", () => {
-    const reason = "memoryMax 2G is above this daemon's ceiling of 1G (SEATD_SEAT_MEMORY_MAX)";
-    expect(spawnFailureOf({ kind: "capAboveCeiling", reason })).toEqual({ code: "BACKEND_DENIED", reason });
-  });
-  test("an untrusted provider carries the detail", () => {
-    expect(spawnFailureOf({ kind: "providerUntrusted", detail: "nope" })).toEqual({
-      code: "SPAWN_FAILED",
-      reason: "nope",
-    });
-  });
-  test("a failed launch carries the reason", () => {
-    expect(spawnFailureOf({ kind: "launchFailed", reason: "boom" })).toEqual({
-      code: "SPAWN_FAILED",
-      reason: "boom",
-    });
-  });
-  test("a name past the bound is a failed spawn that counts its bytes rather than echoing it", () => {
-    expect(spawnFailureOf({ kind: "nameRefused", refusal: { kind: "tooLong", bytes: 300 } })).toEqual({
-      code: "SPAWN_FAILED",
-      reason: "seat name is 300 bytes, longer than the 64 a seat may have",
-    });
-  });
-  test("a name holding a lone surrogate is a failed spawn that places it rather than echoing the name", () => {
-    expect(spawnFailureOf({ kind: "nameRefused", refusal: { kind: "loneSurrogate", index: 4 } })).toEqual({
-      code: "SPAWN_FAILED",
-      reason: "seat name holds a lone UTF-16 surrogate at index 4, which a seat's environment cannot carry",
-    });
-  });
+test("spawn maps admission constraints to backend denial and invalid names or launches to precise spawn failures", () => {
+  const ceiling = "memoryMax 2G is above this daemon's ceiling of 1G (SEATD_SEAT_MEMORY_MAX)";
+  for (const [failure, code, reason] of [
+    [{ kind: "capAboveCeiling", reason: ceiling }, "BACKEND_DENIED", ceiling],
+    [{ kind: "shuttingDown" }, "BACKEND_DENIED", "daemon shutting down"],
+    [{ kind: "capacityExhausted", detail: "full" }, "BACKEND_DENIED", "full"],
+    [{ kind: "alreadyLive", seat: seatNamed("operator") }, "SPAWN_FAILED", "seat already spawned: operator"],
+    [{ kind: "labelTaken", label: "episode-7" }, "SPAWN_FAILED", "episode label already in use: episode-7"],
+    [{ kind: "providerUntrusted", detail: "nope" }, "SPAWN_FAILED", "nope"],
+    [{ kind: "launchFailed", reason: "boom" }, "SPAWN_FAILED", "boom"],
+    [
+      { kind: "nameRefused", refusal: { kind: "tooLong", bytes: 300 } },
+      "SPAWN_FAILED",
+      "seat name is 300 bytes, longer than the 64 a seat may have",
+    ],
+    [
+      { kind: "nameRefused", refusal: { kind: "loneSurrogate", index: 4 } },
+      "SPAWN_FAILED",
+      "seat name holds a lone UTF-16 surrogate at index 4, which a seat's environment cannot carry",
+    ],
+  ] as const) {
+    expect(spawnFailureOf(failure), JSON.stringify(failure)).toEqual({ code, reason });
+  }
 });
 
 describe("argument failures", () => {
-  test("a relative workDir is malformed", () => {
-    expect(workDirFailure().code).toBe("MALFORMED");
-  });
-  test("an unknown signal names itself", () => {
+  test("invalid work directories, signals and encodings are malformed", () => {
+    expect(workDirFailure()).toEqual({ code: "MALFORMED", reason: "workDir must be an absolute path" });
     expect(unknownSignalFailure("SIGBOGUS")).toEqual({
       code: "MALFORMED",
       reason: "unknown signal: SIGBOGUS",
     });
-  });
-  test("bad base64 is malformed", () => {
     expect(writeEncodingFailure().code).toBe("MALFORMED");
   });
 });
 
-describe("wire encodings", () => {
-  test("every Linux signal name, including crashes outside the verb's allowlist, has its wire number", () => {
-    // signal(7) on x86-64 and arm64, in signal-number order.
-    const names = [
-      "HUP",
-      "INT",
-      "QUIT",
-      "ILL",
-      "TRAP",
-      "ABRT",
-      "BUS",
-      "FPE",
-      "KILL",
-      "USR1",
-      "SEGV",
-      "USR2",
-      "PIPE",
-      "ALRM",
-      "TERM",
-      "STKFLT",
-      "CHLD",
-      "CONT",
-      "STOP",
-      "TSTP",
-      "TTIN",
-      "TTOU",
-      "URG",
-      "XCPU",
-      "XFSZ",
-      "VTALRM",
-      "PROF",
-      "WINCH",
-      "IO",
-      "PWR",
-      "SYS",
-    ];
-    expect(names.map((name) => signalNumberOf(`SIG${name}`))).toEqual(names.map((_, index) => index + 1));
-  });
-
-  test("only canonical numbers 1 through 64 reach the wire; unknown and absent signals are zero", () => {
-    const numbers = Array.from({ length: 64 }, (_, index) => index + 1);
-    expect(numbers.map((number) => signalNumberOf(`SIG${number}`))).toEqual(numbers);
-    expect(signalNumberOf("SIGBOGUS")).toBe(0);
-    expect(signalNumberOf("SIG65")).toBe(0);
-    expect(signalNumberOf("SIG0")).toBe(0);
-    expect(signalNumberOf("SIG01")).toBe(0);
-    expect(signalNumberOf(undefined)).toBe(0);
-  });
+test("every signal reaches the wire as its Linux number, and anything else as zero", () => {
+  const names = LINUX_SIGNALS.split(" ");
+  expect(names.map((name) => signalNumberOf(`SIG${name}`))).toEqual(names.map((_, index) => index + 1));
+  const numbers = Array.from({ length: LAST_SIGNAL }, (_, index) => index + 1);
+  expect(numbers.map((number) => signalNumberOf(`SIG${number}`))).toEqual(numbers);
+  for (const signal of ["SIGBOGUS", "SIG65", "SIG0", "SIG01", undefined]) {
+    expect(signalNumberOf(signal), String(signal)).toBe(0);
+  }
 });
 
 describe("input the terminal did not take", () => {
@@ -163,37 +96,20 @@ describe("input the terminal did not take", () => {
 });
 
 describe("the grid a spawn asks to be born at", () => {
-  test("none asked leaves the seat to the canonical grid", () => {
+  test("an initial grid is optional but must supply both dimensions if present", () => {
     expect(initialGridOf(undefined)).toEqual({ ok: true, value: undefined });
-  });
-
-  test("both axes, whole and in range, are the grid asked", () => {
     expect(initialGridOf({ cols: 100, rows: 30 })).toEqual({ ok: true, value: { cols: 100, rows: 30 } });
-  });
-
-  test("one axis without the other is refused, whichever it is", () => {
-    for (const raw of [
-      { cols: 100, rows: undefined },
-      { cols: undefined, rows: 30 },
-    ]) {
-      expect(initialGridOf(raw)).toEqual({
+    const missing = "An initial grid needs both cols and rows.";
+    for (const [raw, reason] of [
+      [{ cols: 100, rows: undefined }, missing],
+      [{ cols: undefined, rows: 30 }, missing],
+      [{ cols: 1, rows: 24 }, "The initial grid is refused: cols is outOfRange."],
+      [{ cols: 1000, rows: 500 }, "The initial grid is refused: the cell count is tooManyCells."],
+    ] as const) {
+      expect(initialGridOf(raw), JSON.stringify(raw)).toEqual({
         ok: false,
-        error: { code: "MALFORMED", reason: "An initial grid needs both cols and rows." },
+        error: { code: "MALFORMED", reason },
       });
     }
-  });
-
-  test("an axis the grid validator refuses is refused naming the axis and why", () => {
-    expect(initialGridOf({ cols: 1, rows: 24 })).toEqual({
-      ok: false,
-      error: { code: "MALFORMED", reason: "The initial grid is refused: cols is outOfRange." },
-    });
-  });
-
-  test("a grid of more cells than a screen may cost is refused naming the cell count", () => {
-    expect(initialGridOf({ cols: 1000, rows: 500 })).toEqual({
-      ok: false,
-      error: { code: "MALFORMED", reason: "The initial grid is refused: the cell count is tooManyCells." },
-    });
   });
 });

@@ -76,36 +76,53 @@ const SAME_NAME: readonly Unproven[] = [
   },
 ];
 
-/** A boot that reads as no boot's identity is not another boot, on the record's side or the host's, nor the same. */
-const NO_BOOT: readonly Unproven[] = NO_BOOTS.flatMap((text) => {
-  const none = at(MACHINE, text);
-  return [
-    { label: `on a boot its record names as '${text}'`, origin: none, host: REBOOTED },
-    { label: `on another boot, by a host whose own boot reads '${text}'`, origin: RECORDED, host: none },
-    { label: `on a boot that reads '${text}', as the host's own does`, origin: none, host: none },
-  ];
-});
+/** Exercise every host reading against the same recovered folder and the same live command. */
+interface Recovery {
+  readonly label: string;
+  readonly origin: FolderOrigin;
+  readonly hosts: readonly FolderOrigin[];
+}
+const UNCERTAIN_ORIGINS: readonly { readonly why: string; readonly records: readonly Recovery[] }[] = [
+  {
+    why: "a pid space or host without boot proof",
+    records: [
+      ...SAME_NAME.map(({ label, origin, host }) => ({ label, origin, hosts: [host] })),
+      { label: "host missing proof", origin: RECORDED, hosts: NO_BOOTS.map((boot) => at(MACHINE, boot)) },
+    ],
+  },
+  {
+    why: "an invalid boot in the record",
+    records: NO_BOOTS.map((boot) => {
+      const origin = at(MACHINE, boot);
+      return { label: `invalid boot id ${JSON.stringify(boot)}`, origin, hosts: [REBOOTED, origin] };
+    }),
+  },
+];
 
-test.each([...SAME_NAME, ...NO_BOOT])(
-  "a command recorded $label is not called gone: its folder is not swept, its row is unknown, and it is sent nothing",
-  async ({ origin, host }) => {
+test.each(UNCERTAIN_ORIGINS)("$why never proves reboot, even after another recovery", async ({ records }) => {
+  for (const { label, origin, hosts } of records) {
     await inCarriedWorld(async (world) => {
       const left = await leftRunning(world, { killer: process, origin });
       const before = await namesUnder(left.witness.dir);
-      expect(before).toContain(`rows/${ROW}.json`);
-      expect(await sweptOn(world, host, left.witness.dir)).toEqual(before);
-      // The translator that resumes its session is shown the row, and told nothing it cannot know.
-      const next = world.translator({ session: SESSION, host });
-      await taken(next, RESUMES, ROW);
-      const { carried } = next.witnesses;
-      expect(await carried.stateOf(ROW)).toEqual({ kind: "unresolved", words: UNVERIFIED });
-      expect(await carried.stop(ROW)).toEqual({ outcome: "unverified" });
-      expect(carried.watch(ROW)).toBeUndefined();
-      expect(rowsOf(next)).toEqual([ROW]);
-      expect(await left.hasRunUnsignalled()).toBe(true);
+      expect(before, label).toContain(`rows/${ROW}.json`);
+      for (const host of hosts) {
+        const reading = `${label}: ${JSON.stringify(host)}`;
+        expect(await sweptOn(world, host, left.witness.dir), reading).toEqual(before);
+        const next = world.translator({ session: SESSION, host });
+        const { swept } = await taken(next, RESUMES, ROW);
+        const { carried } = next.witnesses;
+        expect(await carried.stateOf(ROW), reading).toEqual({ kind: "unresolved", words: UNVERIFIED });
+        expect(await carried.stop(ROW), reading).toEqual({ outcome: "unverified" });
+        expect(carried.watch(ROW), reading).toBeUndefined();
+        expect(rowsOf(next), reading).toEqual([ROW]);
+        await swept;
+        next.witnesses.closeAll();
+        expect(await namesUnder(left.witness.dir), reading).toEqual(before);
+      }
+      expect(await left.hasRunUnsignalled(), label).toBe(true);
     });
-  },
-);
+  }
+});
 
 const ELSEWHERE: readonly Unproven[] = [
   { label: "on another machine", origin: at(OTHER_MACHINE, BEFORE), host: at(MACHINE, NOW) },
@@ -118,24 +135,23 @@ const ELSEWHERE: readonly Unproven[] = [
   { label: "in a pid space its record does not name", origin: at(undefined, BEFORE), host: at(MACHINE, NOW) },
 ];
 
-test.each(ELSEWHERE)(
-  "a folder recorded $label is nobody's here: it is not swept, not taken over, and its command is sent nothing",
-  async ({ origin, host }) => {
+test("a folder outside this pid space is never swept, taken over or signalled", async () => {
+  for (const { label, origin, host } of ELSEWHERE) {
     await inCarriedWorld(async (world) => {
       const left = await leftRunning(world, { killer: process, origin });
       const before = await namesUnder(left.witness.dir);
-      expect(before).toContain(`rows/${ROW}.json`);
-      expect(await sweptOn(world, host, left.witness.dir)).toEqual(before);
+      expect(before, label).toContain(`rows/${ROW}.json`);
+      expect(await sweptOn(world, host, left.witness.dir), label).toEqual(before);
       const next = world.translator({ session: SESSION, host });
       await next.witnesses.takeOver(RESUMES).swept;
       await next.witnesses.takeOver(RESUMES).swept;
-      expect(rowsOf(next)).toEqual([]);
-      expect(await next.witnesses.carried.stop(ROW)).toBeUndefined();
-      expect(await namesUnder(left.witness.dir)).toEqual(before);
-      expect(await left.hasRunUnsignalled()).toBe(true);
+      expect(rowsOf(next), label).toEqual([]);
+      expect(await next.witnesses.carried.stop(ROW), label).toBeUndefined();
+      expect(await namesUnder(left.witness.dir), label).toEqual(before);
+      expect(await left.hasRunUnsignalled(), label).toBe(true);
     });
-  },
-);
+  }
+});
 
 /** What another boot in this host's own pid space is: Linux names the machine by its id, and a Mac names none. */
 const ANOTHER_BOOT_HERE = ofThisPlatform<OriginScope>({ linux: "rebooted", darwin: "unknown" });

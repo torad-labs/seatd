@@ -1,78 +1,77 @@
 import { describe, expect, test } from "bun:test";
-import { type GridSizeFailure, parseGridSize, replayEndSize, VIEWPORT_GRID_LIMITS } from "./grid-size.ts";
+import {
+  type GridAxis,
+  type GridSizeFailure,
+  parseGridSize,
+  replayEndSize,
+  VIEWPORT_GRID_LIMITS,
+} from "./grid-size.ts";
 
 // The geometry validator, from legacy screen/Geometry.kt:113-185.
 const MIN_COLS = 2;
 const MAX_COLS = 1000;
 const MAX_ROWS = 500;
 const MAX_CELLS = 200_000;
+const INVALID_AXES = [
+  { value: "80", kind: "notANumber" },
+  { value: undefined, kind: "notANumber" },
+  { value: Number.NaN, kind: "notFinite" },
+  { value: Number.POSITIVE_INFINITY, kind: "notFinite" },
+  { value: 80.5, kind: "notWhole" },
+  { value: -1.5, kind: "notWhole" },
+] as const;
 
-test("both tiers reject non-numeric, non-finite and fractional values on either axis before range checks", () => {
-  const invalid = [
-    { value: "80", kind: "notANumber" },
-    { value: undefined, kind: "notANumber" },
-    { value: Number.NaN, kind: "notFinite" },
-    { value: Number.POSITIVE_INFINITY, kind: "notFinite" },
-    { value: 80.5, kind: "notWhole" },
-    { value: -1.5, kind: "notWhole" },
-  ] as const;
+interface Refused {
+  readonly ok: false;
+  readonly error: GridSizeFailure;
+}
+
+function outOfRange(axis: GridAxis, min: number, max: number): Refused {
+  return { ok: false, error: { kind: "outOfRange", axis, min, max } };
+}
+
+test("a grid needs whole finite axes inside its tier's range, and each width fits until rows or cells run out", () => {
   for (const axis of ["cols", "rows"] as const) {
-    for (const { value, kind } of invalid) {
+    for (const { value, kind } of INVALID_AXES) {
+      const label = `${axis} ${value} is ${kind}`;
       const raw = { cols: 80, rows: 24, [axis]: value };
       const refused = { ok: false, error: { kind, axis } } as const;
-      expect(parseGridSize(raw)).toEqual(refused);
-      expect(parseGridSize(raw, VIEWPORT_GRID_LIMITS)).toEqual(refused);
+      expect(parseGridSize(raw), label).toEqual(refused);
+      expect(parseGridSize(raw, VIEWPORT_GRID_LIMITS), label).toEqual(refused);
     }
   }
-});
-
-describe("grid size", () => {
-  test("both tiers have the same inclusive floor", () => {
-    const minimum = { cols: MIN_COLS, rows: 1 };
-    expect(parseGridSize(minimum)).toEqual({ ok: true, value: minimum });
-    expect(parseGridSize(minimum, VIEWPORT_GRID_LIMITS)).toEqual({ ok: true, value: minimum });
-    expect(parseGridSize({ cols: 1, rows: 1 })).toEqual({
-      ok: false,
-      error: { kind: "outOfRange", axis: "cols", min: MIN_COLS, max: MAX_COLS },
+  for (const fits of [
+    { cols: 80, rows: 24 },
+    { cols: MIN_COLS, rows: 1 },
+  ]) {
+    expect(parseGridSize(fits), JSON.stringify(fits)).toEqual({ ok: true, value: fits });
+    expect(parseGridSize(fits, VIEWPORT_GRID_LIMITS), JSON.stringify(fits)).toEqual({
+      ok: true,
+      value: fits,
     });
-    expect(parseGridSize({ cols: MIN_COLS, rows: 0 })).toEqual({
-      ok: false,
-      error: { kind: "outOfRange", axis: "rows", min: 1, max: MAX_ROWS },
-    });
-  });
-
-  test("every canonical width is bounded by whichever runs out first: rows or cells", () => {
-    for (let cols = MIN_COLS; cols <= MAX_COLS; cols += 1) {
-      const rows = Math.min(MAX_ROWS, Math.floor(MAX_CELLS / cols));
-      const fits = { cols, rows };
-      expect(parseGridSize(fits)).toEqual({ ok: true, value: fits });
-      let error: GridSizeFailure = { kind: "tooManyCells", maxCells: MAX_CELLS };
-      if (rows === MAX_ROWS) {
-        error = { kind: "outOfRange", axis: "rows", min: 1, max: MAX_ROWS };
-      }
-      expect({ cols, parsed: parseGridSize({ cols, rows: rows + 1 }) }).toEqual({
-        cols,
-        parsed: { ok: false, error },
-      });
+  }
+  expect(parseGridSize({ cols: 1, rows: 1 })).toEqual(outOfRange("cols", MIN_COLS, MAX_COLS));
+  expect(parseGridSize({ cols: MIN_COLS, rows: 0 })).toEqual(outOfRange("rows", 1, MAX_ROWS));
+  for (let cols = MIN_COLS; cols <= MAX_COLS; cols += 1) {
+    const label = `${cols} columns`;
+    const rows = Math.min(MAX_ROWS, Math.floor(MAX_CELLS / cols));
+    let refused: Refused = { ok: false, error: { kind: "tooManyCells", maxCells: MAX_CELLS } };
+    if (rows === MAX_ROWS) {
+      refused = outOfRange("rows", 1, MAX_ROWS);
     }
-    expect(parseGridSize({ cols: MAX_COLS + 1, rows: 1 })).toEqual({
-      ok: false,
-      error: { kind: "outOfRange", axis: "cols", min: MIN_COLS, max: MAX_COLS },
-    });
-  });
+    expect(parseGridSize({ cols, rows }), label).toEqual({ ok: true, value: { cols, rows } });
+    expect(parseGridSize({ cols, rows: rows + 1 }), label).toEqual(refused);
+  }
+  expect(parseGridSize({ cols: MAX_COLS + 1, rows: 1 })).toEqual(outOfRange("cols", MIN_COLS, MAX_COLS));
 
-  test("a full viewport fits but growing either axis exceeds its own bound", () => {
-    const maximum = { cols: 500, rows: 200 };
-    expect(parseGridSize(maximum, VIEWPORT_GRID_LIMITS)).toEqual({ ok: true, value: maximum });
-    expect(parseGridSize({ ...maximum, cols: 501 }, VIEWPORT_GRID_LIMITS)).toEqual({
-      ok: false,
-      error: { kind: "outOfRange", axis: "cols", min: 2, max: 500 },
-    });
-    expect(parseGridSize({ ...maximum, rows: 201 }, VIEWPORT_GRID_LIMITS)).toEqual({
-      ok: false,
-      error: { kind: "outOfRange", axis: "rows", min: 1, max: 200 },
-    });
-  });
+  const viewport = { cols: 500, rows: 200 };
+  expect(parseGridSize(viewport, VIEWPORT_GRID_LIMITS)).toEqual({ ok: true, value: viewport });
+  expect(parseGridSize({ ...viewport, cols: 501 }, VIEWPORT_GRID_LIMITS)).toEqual(
+    outOfRange("cols", MIN_COLS, viewport.cols),
+  );
+  expect(parseGridSize({ ...viewport, rows: 201 }, VIEWPORT_GRID_LIMITS)).toEqual(
+    outOfRange("rows", 1, viewport.rows),
+  );
 });
 
 describe("the size a replay ends at", () => {

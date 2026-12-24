@@ -86,28 +86,22 @@ async function subscribe(directory: string, served: Served): Promise<Seen> {
   return { code: await reader.exited, stdout, stderr: await stderr };
 }
 
-test("a subscriber reads a whole stream from this user's private directory", async () => {
+test("only a direct subscription in the owner's private directory releases the stream", async () => {
   const line = closedLine(1);
   using served = serve(PRIVATE_DIR, line);
   const seen = await subscribe(served.directory, served);
   expect(seen).toEqual({ code: 0, stdout: new TextDecoder().decode(line), stderr: "" });
-});
-
-test("a subscriber refuses a directory that other users can enter, and prints none of its stream", async () => {
-  using served = serve(SHARED_DIR, closedLine(1));
-  const seen = await subscribe(served.directory, served);
-  expect(seen.stdout).toBe("");
-  expect(seen.stderr).toContain("belong to this user alone");
-  expect(seen.code).toBe(EXIT_FAILED);
-});
-
-test("a subscriber refuses a directory reached through a symbolic link", async () => {
-  using served = serve(PRIVATE_DIR, closedLine(1));
   const link = `${served.root}/link`;
   symlinkSync(served.directory, link);
-  const seen = await subscribe(link, served);
-  expect(seen.stdout).toBe("");
-  expect(seen.code).toBe(EXIT_FAILED);
+  const alias = await subscribe(link, served);
+  expect(alias.stdout).toBe("");
+  expect(alias.code).toBe(EXIT_FAILED);
+
+  chmodSync(served.directory, SHARED_DIR);
+  const shared = await subscribe(served.directory, served);
+  expect(shared.stdout).toBe("");
+  expect(shared.stderr).toContain("belong to this user alone");
+  expect(shared.code).toBe(EXIT_FAILED);
 });
 
 test("an invalid stream ends the subscriber with status 1 and none of it is printed", async () => {

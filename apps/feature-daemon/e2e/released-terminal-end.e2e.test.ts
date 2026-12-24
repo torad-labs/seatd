@@ -69,8 +69,8 @@ async function sceneOverHolder(): Promise<Scene> {
 }
 
 /** The seat's run, read while it runs, with a cleanup that ends its process should the test leave it running. */
-function runOf(scene: Scene): SeatRun {
-  const run = seatRunOf(scene.home.rootDir, SEAT);
+function runOf(scene: Scene, seat = SEAT): SeatRun {
+  const run = seatRunOf(scene.home.rootDir, seat);
   cleanups.add((): void => killLife(run.life));
   return run;
 }
@@ -86,12 +86,6 @@ async function restarted(scene: Scene, meanwhile?: () => void): Promise<SeatdCli
   const next = await hostOf(scene.home.rootDir);
   cleanups.add((): void => next.close());
   return next;
-}
-
-/** The next daemon took the seat over: `list` shows it with the same process, and that process still runs. */
-async function expectTakenOver(next: SeatdClient, run: SeatRun): Promise<void> {
-  expect(await listedSeats(next)).toEqual([{ seat: SEAT, pid: run.life.pid }]);
-  expect(isLifeEnded(run.life)).toBe(false);
 }
 
 /** A released run, and the next daemon's host. */
@@ -191,17 +185,14 @@ async function releasedLeaving(
 const ENDED: RunEnd = { isLifeEnded: true, hasScope: true, listed: [] };
 
 describe("a terminal the next daemon releases, its seat's episode recorded ended", () => {
-  test("a program that ignores the hang-up is ended by its scope's stop, and nothing is listed", async () => {
-    const released = await releasedAtRestart({
-      provider: "/bin/sh",
-      argsIn: (): string[] => [...IGNORES_HANGUP],
-    });
-    expect(await endOf(released)).toEqual(ENDED);
-  });
-
-  test("a program that ends at the hang-up ends as it always did", async () => {
-    const released = await releasedAtRestart({ provider: "/bin/cat", argsIn: (): string[] => [] });
-    expect(await endOf(released)).toEqual(ENDED);
+  test("the scope ends every released process whether it honors or ignores the hang-up", async () => {
+    for (const [provider, args] of [
+      ["/bin/sh", IGNORES_HANGUP],
+      ["/bin/cat", []],
+    ] as const) {
+      const released = await releasedAtRestart({ provider, argsIn: (): string[] => [...args] });
+      expect(await endOf(released), provider).toEqual(ENDED);
+    }
   });
 
   test("a program that saves its work on the hang-up has saved it, and has ended", async () => {
@@ -225,46 +216,50 @@ describe("a terminal the next daemon releases, its seat's episode recorded ended
   });
 });
 
-describe("a seat whose episode is open is taken over by the next daemon, as before", () => {
-  test("a seat sent with `detached`, which changes nothing, whose caller closed its connection", async () => {
-    const scene = await sceneOverHolder();
-    const spawned = await scene.host.call("spawn", {
-      args: { seat: SEAT, provider: "/bin/cat", workDir: scene.home.dir, detached: true },
-      read: readSpawnResult,
-    });
-    expect(spawned.ok).toBe(true);
-    const run = runOf(scene);
-    await closedAfterItsRelease(scene.host, { root: scene.home.rootDir, seat: SEAT });
-    expect(isEpisodeOpen(scene.home.rootDir, SEAT)).toBe(true);
-    await expectTakenOver(await restarted(scene), run);
+test("the next daemon adopts open episodes started with detached, by CLI, and by a still connected caller", async () => {
+  const scene = await sceneOverHolder();
+  const spawned = await scene.host.call("spawn", {
+    args: { seat: SEAT, provider: "/bin/cat", workDir: scene.home.dir, detached: true },
+    read: readSpawnResult,
   });
+  expect(spawned.ok).toBe(true);
+  const detached = runOf(scene);
+  await closedAfterItsRelease(scene.host, { root: scene.home.rootDir, seat: SEAT });
+  expect(isEpisodeOpen(scene.home.rootDir, SEAT)).toBe(true);
 
-  test("a seat the seatd command started", async () => {
-    const scene = await sceneOverHolder();
-    const started = await seatdAt(scene.home.rootDir, [
-      "start",
-      SEAT,
-      "--provider",
-      "/bin/cat",
-      "--work-dir",
-      scene.home.dir,
-    ]);
-    expect(started.exitCode).toBe(0);
-    const run = runOf(scene);
-    // The command's connection closed as it exited, before this host attached to the seat.
-    await closedAfterItsRelease(scene.host, { root: scene.home.rootDir, seat: SEAT });
-    expect(isEpisodeOpen(scene.home.rootDir, SEAT)).toBe(true);
-    await expectTakenOver(await restarted(scene), run);
-  });
+  const started = await seatdAt(scene.home.rootDir, [
+    "start",
+    "cli",
+    "--provider",
+    "/bin/cat",
+    "--work-dir",
+    scene.home.dir,
+  ]);
+  expect(started.exitCode).toBe(0);
+  const command = runOf(scene, "cli");
+  // The command's connection closed as it exited, before this host attached to the seat.
+  const viewer = await hostOf(scene.home.rootDir);
+  await closedAfterItsRelease(viewer, { root: scene.home.rootDir, seat: "cli" });
+  expect(isEpisodeOpen(scene.home.rootDir, "cli")).toBe(true);
 
-  test("a seat whose caller is still connected when the daemon stops", async () => {
-    const scene = await sceneOverHolder();
-    const spawned = await scene.host.spawn({ seat: SEAT, provider: "/bin/cat", workDir: scene.home.dir });
-    expect(spawned.ok).toBe(true);
-    const run = runOf(scene);
-    // The host stays connected through the first daemon's stop, and closes only once the next one serves.
-    const next = await restarted(scene);
-    scene.host.close();
-    await expectTakenOver(next, run);
-  });
+  const caller = await hostOf(scene.home.rootDir);
+  expect((await caller.spawn({ seat: "connected", provider: "/bin/cat", workDir: scene.home.dir })).ok).toBe(
+    true,
+  );
+  const connected = runOf(scene, "connected");
+  // The host stays connected through the first daemon's stop, and closes only once the next one serves.
+  const next = await restarted(scene);
+  caller.close();
+
+  const expected = [
+    { seat: SEAT, pid: detached.life.pid },
+    { seat: "cli", pid: command.life.pid },
+    { seat: "connected", pid: connected.life.pid },
+  ];
+  const listed = await listedSeats(next);
+  expect(listed).toHaveLength(expected.length);
+  expect(listed).toEqual(expect.arrayContaining(expected));
+  for (const run of [detached, command, connected]) {
+    expect(isLifeEnded(run.life), String(run.life.pid)).toBe(false);
+  }
 });

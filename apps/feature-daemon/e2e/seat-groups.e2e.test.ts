@@ -103,8 +103,10 @@ afterAll(async () => {
 }, SETUP_MS);
 
 test(
-  "a seat in group a-b runs inside group a's slice, under the caps its group and its own spawn set",
+  "only a grouped spawn enters the nested group slices and receives both its seat and group caps",
   async () => {
+    const plain = await cgroupOf(await spawnSleeper("ungrouped"));
+    expect(plain).toMatch(UNGROUPED_SCOPE);
     const outer = `${RUN}-caps`;
     const inner = `${outer}-programs`;
     await succeeded(["groupSet", outer, ...capFlags(GROUP_CAPS_WRITTEN)]);
@@ -211,7 +213,7 @@ test(
 );
 
 test(
-  "a cap set to none is removed, so the group's slice has no cap of that kind and its default weight",
+  "clearing optional caps preserves memoryHigh, and the slice keeps a changed high after its last seat leaves",
   async () => {
     // This daemon bounds a group's MemoryHigh, so removing that one cap is refused; every other cap is removed here.
     const group = `${RUN}-uncapped`;
@@ -241,18 +243,9 @@ test(
       ioWeight: DEFAULT_WEIGHT,
     });
     expect<Caps>((await groupStatus(group)).caps).toEqual({ ...NO_CAPS, memoryHigh: THREE_GIBIBYTES });
-  },
-  TEST_MS,
-);
 
-test(
-  "a group whose seats have all ended keeps its slice and its caps, and reads no seats",
-  async () => {
-    const group = `${RUN}-emptied`;
     await succeeded(["groupSet", group, "--memory-high", "1G"]);
-    const cgroup = await cgroupOf(await spawnSleeper("leaving", { group }));
-    const folder = ancestorFolder(cgroup, `app-seatd-${group}.slice`);
-    await succeeded(["stop", "leaving"]);
+    await succeeded(["stop", "uncapped"]);
     const emptied = await until(async () => {
       const status = await groupStatus(group);
       if (status.seats.length === 0 && status.tasks === 0) {
@@ -269,15 +262,6 @@ test(
     const memoryAfter = Number(await cgroupFile(folder, "memory.current"));
     expect(status.memoryBytes).toBeGreaterThanOrEqual(Math.min(memoryBefore, memoryAfter));
     expect(status.memoryBytes).toBeLessThanOrEqual(Math.max(memoryBefore, memoryAfter));
-  },
-  TEST_MS,
-);
-
-test(
-  "a seat with no group runs where every seat ran before groups",
-  async () => {
-    const cgroup = await cgroupOf(await spawnSleeper("ungrouped"));
-    expect(cgroup).toMatch(UNGROUPED_SCOPE);
   },
   TEST_MS,
 );

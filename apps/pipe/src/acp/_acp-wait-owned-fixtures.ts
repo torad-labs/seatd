@@ -25,11 +25,13 @@ export const left: {
 function timesOut(here: string): string {
   return `
 import { test } from "bun:test";
-import { ownChild } from "${here}/_acp-owned-processes.ts";
+import { makeSharedFolder, ownChild, ownFolder } from "${here}/_acp-owned-processes.ts";
 import { waitUntil } from "${here}/_acp-wait.ts";
 import { left } from "./state.ts";
 
-test("a wait in a test the runner gives up on, with a process the scene started", async () => {
+test("a wait in a test the runner gives up on, with a process and folders the scene made", async () => {
+  ownFolder(process.cwd() + "/for-the-file");
+  makeSharedFolder(process.cwd() + "/shared");
   const child = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
   ownChild(child);
   left.child = child;
@@ -52,72 +54,23 @@ test("a test beside it", async () => {
 }
 
 const CHECKS = `
+import { existsSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { left } from "./state.ts";
 
-test("in the next file, the waits stopped, the process is gone and no note comes", async () => {
+test("in the next file, the waits stopped, the process and the file's folder are gone and no note comes", async () => {
   await left.unwound.promise;
   await left.child?.exited;
   expect(left.child?.signalCode).not.toBeNull();
+  while (existsSync(process.cwd() + "/for-the-file")) {
+    await Bun.sleep(1);
+  }
   const looksAtTheEnd = left.looks;
   await Bun.sleep(${LOOKS_WINDOW_MS});
   expect(left.looks).toBe(looksAtTheEnd);
   expect(left.said).toEqual([]);
+  expect(existsSync(process.cwd() + "/shared")).toBe(true);
 });
 `;
 
-function leavesWait(here: string): string {
-  return `
-import { expect, test } from "bun:test";
-import { waitUntil } from "${here}/_acp-wait.ts";
-
-test("a passing test that leaves a wait nobody awaits", () => {
-  waitUntil(() => false, "a thing nobody awaits");
-  expect(1).toBe(1);
-});
-`;
-}
-
-/** A next file that lives for `forMs`: the leftover wait is seen by it, or not, depending on how long it runs. */
-function nextFile(forMs: number): string {
-  return `
-import { expect, test } from "bun:test";
-
-test("the next file", async () => {
-  await Bun.sleep(${forMs});
-  expect(1).toBe(1);
-});
-`;
-}
-
-/** The first of two files: a folder for the file and a folder to be shared, made through the helpers. */
-function makesFolders(here: string): string {
-  return `
-import { expect, test } from "bun:test";
-import { ownFolder, makeSharedFolder } from "${here}/_acp-owned-processes.ts";
-
-test("a file makes a folder of its own and a folder to be shared", () => {
-  ownFolder(process.cwd() + "/for-the-file");
-  makeSharedFolder(process.cwd() + "/shared");
-  expect(1).toBe(1);
-});
-`;
-}
-
-/** The second file: what the first made for itself is gone, what it made for the process is not. */
-const FINDS_FOLDERS = `
-import { existsSync } from "node:fs";
-import { expect, test } from "bun:test";
-
-test("in the next file, the folder of the first file is gone and the shared folder is not", async () => {
-  const forTheFile = process.cwd() + "/for-the-file";
-  const forTheProcess = process.cwd() + "/shared";
-  while (existsSync(forTheFile)) {
-    await Bun.sleep(1);
-  }
-  await Bun.sleep(${LOOKS_WINDOW_MS});
-  expect(existsSync(forTheProcess)).toBe(true);
-});
-`;
-
-export { CHECKS, FINDS_FOLDERS, leavesWait, makesFolders, nextFile, STATE, timesOut };
+export { CHECKS, STATE, timesOut };

@@ -101,7 +101,7 @@ function spawnRequest(seat: string, workDir: string): string {
 
 describe("a caller at the ceiling", () => {
   test(
-    "is refused a spawn by its prefix, blocks, is released when the one seat ends, and the next spawn is admitted",
+    "a refused spawn can retry when the one seat exits: both a held waiter and a racing one see the slot",
     async () => {
       const { daemon, workDir } = await fullDaemon();
       const refused = await seatd(daemon, ["--json", "spawn"], { stdin: spawnRequest("job-2", workDir) });
@@ -109,27 +109,10 @@ describe("a caller at the ceiling", () => {
       expect(refused.stdout.trim()).toBe(
         '{"ok":false,"command":"spawn","error":"BACKEND_DENIED","reason":"SEAT_CAPACITY_EXHAUSTED: 1/1 seats occupied (1 live, 0 exited-with-pending-scope)"}',
       );
-      const waiting = startCli(daemon, WAIT_CAPACITY);
-      await untilHeld(daemon, 1);
-      await stopSeat(daemon, SEAT);
-      const released = await waiting.run;
-      expect({ code: released.exitCode, out: released.stdout.trim() }).toEqual({
-        code: 0,
-        out: RELEASED_LINE,
-      });
-      const admitted = await seatd(daemon, ["--json", "spawn"], { stdin: spawnRequest("job-2", workDir) });
-      expect(admitted.exitCode).toBe(0);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
 
-  test(
-    "two callers, one held and one started as the seat is stopped, are both told a slot is open",
-    async () => {
       // Two processes, so the second's arrival and the seat's end interleave as they happen to: this proves both
       // callers are answered, not which turn the end fell in. That a seat ending in any turn of an arrival is never
       // missed is proven turn by turn in `seats-capacity-wait.test.ts`, "a seat that ends while a caller arrives".
-      const { daemon } = await fullDaemon();
       const first = startCli(daemon, WAIT_CAPACITY);
       await untilHeld(daemon, 1);
       const second = startCli(daemon, WAIT_CAPACITY);
@@ -145,6 +128,9 @@ describe("a caller at the ceiling", () => {
         command: "wait",
         result: { capacity: { state: "available", occupied: 0, survivors: 0, maxSeats: 1 } },
       });
+
+      const admitted = await seatd(daemon, ["--json", "spawn"], { stdin: spawnRequest("job-2", workDir) });
+      expect(admitted.exitCode).toBe(0);
     },
     SLOW_TEST_TIMEOUT_MS,
   );

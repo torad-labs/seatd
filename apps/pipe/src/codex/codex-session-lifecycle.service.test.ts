@@ -237,31 +237,7 @@ test("an SDK MCP call codex was waiting on is answered when codex dies mid-turn"
   expect(isCallSettled).toBe(true);
 });
 
-test("a message its line says no person wrote is recorded as Claude Code records one", async () => {
-  const codex = codexServer((_input, self) => {
-    queueMicrotask(() => completeTurn(self, "turn-1"));
-    return { kind: "result", result: { turn: { id: "turn-1" } } };
-  });
-  const world = createCodexWorld({ argv: [], start: () => codex.connection });
-  const stdin = createLineStream();
-  const running = runCodexSession(world.deps, stdin.iterable);
-  stdin.push({
-    type: "user",
-    uuid: "u-1",
-    isSynthetic: true,
-    message: { role: "user", content: "The build passed" },
-  });
-  await waitUntil(() => resultsOf(world).length === 1);
-  stdin.end();
-  await running;
-
-  const recorded = world.transcriptLines
-    .map((line) => parsedRecord(line))
-    .find((line) => line?.type === "user");
-  expect(recorded).toMatchObject({ uuid: "u-1", origin: { kind: "unclassified" } });
-});
-
-test("a message queued mid-turn records its text from content blocks and its origin", async () => {
+test("the transcript distinguishes a synthetic message from a peer's queued content during its turn", async () => {
   const turnDone = Promise.withResolvers<undefined>();
   const codex = codexServer((_input, self) => {
     void turnDone.promise
@@ -274,7 +250,12 @@ test("a message queued mid-turn records its text from content blocks and its ori
   const world = createCodexWorld({ argv: [], start: () => codex.connection });
   const stdin = createLineStream();
   const running = runCodexSession(world.deps, stdin.iterable);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Long task" } });
+  stdin.push({
+    type: "user",
+    uuid: "u-1",
+    isSynthetic: true,
+    message: { role: "user", content: "The build passed" },
+  });
   await waitUntil(() => codex.calls.some((call) => call.method === "turn/start"));
   stdin.push({
     type: "user",
@@ -288,6 +269,10 @@ test("a message queued mid-turn records its text from content blocks and its ori
   stdin.end();
   await running;
 
+  const recorded = world.transcriptLines
+    .map((line) => parsedRecord(line))
+    .find((line) => line?.type === "user");
+  expect(recorded).toMatchObject({ uuid: "u-1", origin: { kind: "unclassified" } });
   const enqueue = world.transcriptLines
     .map((line) => parsedRecord(line))
     .find((line) => line?.operation === "enqueue");

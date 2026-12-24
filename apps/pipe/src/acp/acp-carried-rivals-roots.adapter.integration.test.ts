@@ -94,25 +94,24 @@ const NO_ROOTS: readonly { readonly label: string; make(root: string, world: Car
   },
 ];
 
-test.each(NO_ROOTS)(
-  "$label at a second runtime folder's recovery root's name holds no row: the row is stopped, and the root is said once to be passed over, by its path",
-  async ({ make }) => {
+test("a file or a link at a second runtime folder's recovery root's name holds no row: the row is stopped, and the root is said once to be passed over, by its path", async () => {
+  for (const { label, make } of NO_ROOTS) {
     await inCarriedWorld(async (world) => {
       await besideRoot(
         world,
         (root: string): void => make(root, world),
         async (held) => {
-          expect(await held.witnesses.carried.stop(ROW)).toEqual({ outcome: "stopped" });
+          expect(await held.witnesses.carried.stop(ROW), label).toEqual({ outcome: "stopped" });
           await held.shell.exited;
           expect(held.shell.signalCode).toBe("SIGTERM");
           // Asked more than once by then, and said once.
           const said = held.lines.filter((line) => line.includes(PASSED_OVER) && line.includes(held.root));
-          expect(said).toEqual([expect.stringContaining("it is not a directory")]);
+          expect(said, label).toEqual([expect.stringContaining("it is not a directory")]);
         },
       );
     });
-  },
-);
+  }
+});
 
 test("a directory of this user's own that others may enter, at a second runtime folder's recovery root's name, may hold what this user wrote: no row is acted on while it cannot be listed, and what is said names it", async () => {
   await inCarriedWorld(async (world) => {

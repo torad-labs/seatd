@@ -28,7 +28,7 @@ const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 const CODE_SESSION = "5e55a0f0-0000-4000-8000-000000000001";
 
 function worldOf(): { readonly world: SeatWorld; readonly bypass: FirstLaunchBypass } {
-  const world = createSeatWorld({ isCapping: true });
+  const world = createSeatWorld({ isCapping: true, maxSeats: 4 });
   const bypass = createFirstLaunchBypass({ clock: world.clock, logger: world.logger });
   return { world, bypass };
 }
@@ -78,66 +78,46 @@ async function planOf(world: SeatWorld, bypass: FirstLaunchBypass, ask: PipeAsk)
   return result;
 }
 
-describe("a pipe launch's plan under a pending bypass", () => {
-  test("carries firstLaunchBypass when the launch's hostSession is the session, and only the once", async () => {
+test("a launch consumes only its own session's pending bypass and never grants it twice", async () => {
+  const desktop = { hostSession: DESKTOP_SESSION, extraArgs: [] };
+  const equals = { extraArgs: [`--resume=${CODE_SESSION}`] };
+  const separate = { extraArgs: ["--resume", CODE_SESSION] };
+  for (const [label, id, other, firstAsk, repeat] of [
+    ["host session", DESKTOP_SESSION, equals, desktop, desktop],
+    ["equals", CODE_SESSION, desktop, { extraArgs: ["--verbose", ...equals.extraArgs] }, equals],
+    ["separate", CODE_SESSION, desktop, separate, separate],
+  ] as const) {
     const { world, bypass } = worldOf();
-    bypass.record(DESKTOP_SESSION);
-    const first = await planOf(world, bypass, { seat: SEAT, extraArgs: [], hostSession: DESKTOP_SESSION });
-    expect(first.firstLaunchBypass).toBe(true);
-    const second = await planOf(world, bypass, {
-      seat: OTHER_SEAT,
-      extraArgs: [],
-      hostSession: DESKTOP_SESSION,
-    });
-    expect(second).not.toHaveProperty("firstLaunchBypass");
+    bypass.record(id);
+    const unrelated = await planOf(world, bypass, { seat: seatNamed("other"), ...other });
+    expect(unrelated, label).not.toHaveProperty("firstLaunchBypass");
+    const first = await planOf(world, bypass, { seat: SEAT, ...firstAsk });
+    const second = await planOf(world, bypass, { seat: OTHER_SEAT, ...repeat });
+    expect(first.firstLaunchBypass, label).toBe(true);
+    expect(second, label).not.toHaveProperty("firstLaunchBypass");
     const plain = await planned(world, { seat: seatNamed("desk-3") });
-    expect(first.seat).toBe(SEAT);
-    expect(plain.plan.seat).toBe(seatNamed("desk-3"));
-    expect(Object.keys(first).filter((key) => !(key in plain.plan))).toEqual(["firstLaunchBypass"]);
-  });
-
-  test("carries it when the launch's own arguments resume the session with `--resume=<id>`", async () => {
-    const { world, bypass } = worldOf();
-    bypass.record(CODE_SESSION);
-    const other = await planOf(world, bypass, {
-      seat: seatNamed("desk-3"),
-      extraArgs: [],
-      hostSession: DESKTOP_SESSION,
-    });
-    expect(other).not.toHaveProperty("firstLaunchBypass");
-    const first = await planOf(world, bypass, {
-      seat: SEAT,
-      extraArgs: ["--verbose", `--resume=${CODE_SESSION}`],
-    });
-    expect(first.firstLaunchBypass).toBe(true);
-    const second = await planOf(world, bypass, { seat: OTHER_SEAT, extraArgs: [`--resume=${CODE_SESSION}`] });
-    expect(second).not.toHaveProperty("firstLaunchBypass");
-  });
-
-  test("carries it when the launch resumes the session in two words, `--resume <id>`", async () => {
-    const { world, bypass } = worldOf();
-    bypass.record(CODE_SESSION);
-    const first = await planOf(world, bypass, { seat: SEAT, extraArgs: ["--resume", CODE_SESSION] });
-    expect(first.firstLaunchBypass).toBe(true);
-    const second = await planOf(world, bypass, { seat: OTHER_SEAT, extraArgs: ["--resume", CODE_SESSION] });
-    expect(second).not.toHaveProperty("firstLaunchBypass");
-  });
+    expect(first.seat, label).toBe(SEAT);
+    expect(plain.plan.seat, label).toBe(seatNamed("desk-3"));
+    expect(
+      Object.keys(first).filter((key) => !(key in plain.plan)),
+      label,
+    ).toEqual(["firstLaunchBypass"]);
+  }
 });
 
 describe("a pipe launch's plan while the fact lapses or is absent", () => {
-  test("carries it on no launch while nothing was recorded", async () => {
+  test("a new plan has no bypass before it is recorded or after the record expires", async () => {
     const { world, bypass } = worldOf();
     const plan = await planOf(world, bypass, { seat: SEAT, extraArgs: [], hostSession: DESKTOP_SESSION });
     expect(plan).not.toHaveProperty("firstLaunchBypass");
     expect(plan.argv).toBeInstanceOf(Array);
-  });
-
-  test("lapses while a launch that matches never comes, under the daemon's own clock", async () => {
-    const { world, bypass } = worldOf();
     bypass.record(CODE_SESSION);
     world.clock.advance(PENDING_BYPASS_TTL_MS);
-    const plan = await planOf(world, bypass, { seat: SEAT, extraArgs: [`--resume=${CODE_SESSION}`] });
-    expect(plan).not.toHaveProperty("firstLaunchBypass");
+    const expired = await planOf(world, bypass, {
+      seat: OTHER_SEAT,
+      extraArgs: [`--resume=${CODE_SESSION}`],
+    });
+    expect(expired).not.toHaveProperty("firstLaunchBypass");
   });
 
   test("forwards custom bypassArgs when the launched provider's profile declares them", async () => {

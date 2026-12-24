@@ -40,24 +40,23 @@ function untilEndedUnseen(child: ReturnType<typeof program>): void {
     Bun.sleepSync(1);
   }
 }
-
-test.each(["exit 5", "kill -9 $$"])("a write to a program that has ended fails: %s", async (script) => {
-  const child = program(script);
-  await child.exited;
-
-  expect(await failureOf(child, LINE)).toBeInstanceOf(ProgramEnded);
+test("a write after observed exit or signal fails as ProgramEnded", async () => {
+  for (const script of ["exit 5", "kill -9 $$"]) {
+    const child = program(script);
+    await child.exited;
+    expect(await failureOf(child, LINE), script).toBeInstanceOf(ProgramEnded);
+  }
 });
 
-test.each([LINE, LONG])(
-  "a write to a program that ended a moment ago, unseen, fails as one that ended",
-  async (bytes) => {
+test("a write refused from its first byte detects an unseen exit regardless of message length", async () => {
+  for (const bytes of [LINE, LONG]) {
     const child = program("exit 5");
     untilEndedUnseen(child);
-    expect(child.exitCode).toBeNull();
-
-    expect(await failureOf(child, bytes)).toBeInstanceOf(ProgramEnded);
-  },
-);
+    const label = `${bytes.length} bytes`;
+    expect(child.exitCode, label).toBeNull();
+    expect(await failureOf(child, bytes), label).toBeInstanceOf(ProgramEnded);
+  }
+});
 
 test("a write to a program that closed its input and goes on fails as no ended one's does", async () => {
   const child = program("exec <&-; sleep 5");

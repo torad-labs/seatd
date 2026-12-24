@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readInboundFrame } from "./inbound-frame.ts";
 
 type Frame = Parameters<typeof readInboundFrame>[0];
@@ -19,7 +19,7 @@ function refusal(reason: string): unknown {
 
 const seat = "builder-a";
 
-const rows: readonly Row[] = [
+const exits: readonly Row[] = [
   {
     name: "a detailed exit that also carries a scoped field is malformed",
     frame: {
@@ -123,6 +123,9 @@ const rows: readonly Row[] = [
     frame: { type: "event", event: "exit", seat, io: "pipe", pid: null, activity: "dead" },
     expected: event({ kind: "exit", seat, io: "pipe", pid: null, activity: "dead" }),
   },
+];
+
+const live: readonly Row[] = [
   {
     name: "an output event with a well-formed group reads whole",
     frame: {
@@ -172,8 +175,14 @@ const rows: readonly Row[] = [
   },
 ];
 
-describe("reading scoped and exit frames with a wrong field is refusal, never a dropped field", () => {
-  test.each(rows)("$name", (row) => {
-    expect<unknown>(readInboundFrame(row.frame)).toEqual(row.expected);
-  });
+test("scoped and detailed exits require unambiguous discriminators and preserve exit evidence", () => {
+  for (const row of exits) {
+    expect<unknown>(readInboundFrame(row.frame), row.name).toEqual(row.expected);
+  }
+});
+
+test("live event scope fields are typed, including nullable ids and positive sequence numbers", () => {
+  for (const row of live) {
+    expect<unknown>(readInboundFrame(row.frame), row.name).toEqual(row.expected);
+  }
 });

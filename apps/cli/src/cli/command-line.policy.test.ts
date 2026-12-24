@@ -80,6 +80,14 @@ test("optional identifiers belong to the selected seat and are not synthesized w
   }
 });
 
+test("read-screen passes on the hash of the screen the caller last saw", () => {
+  expect(commandOf("read-screen", "b", "--since", "9f2c")).toEqual({
+    name: "readScreen",
+    seat: "b",
+    sinceHash: "9f2c",
+  });
+});
+
 test("subscribe supports single seat, --group, and --all and rejects conflicting targets", () => {
   expect(commandOf("subscribe", "b")).toEqual({
     name: "subscribe",

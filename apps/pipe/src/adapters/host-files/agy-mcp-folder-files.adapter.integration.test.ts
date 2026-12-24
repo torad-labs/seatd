@@ -31,25 +31,21 @@ function configFolder(): { readonly dir: string; readonly path: string } {
   return { dir, path: `${dir}/.agents/mcp_config.json` };
 }
 
-test("a link at the name an earlier write used is not written through, and does not become the config", () => {
-  const { dir, path } = configFolder();
-  writeFileSync(`${dir}/decoy`, "untouched");
-  symlinkSync(`${dir}/decoy`, `${path}.new`);
-
-  writeAgyMcpConfigSync(dir, CONFIG);
-
-  expect(readFileSync(`${dir}/decoy`, "utf8")).toBe("untouched");
-  expect(lstatSync(path).isFile()).toBe(true);
-  expect(readFileSync(path, "utf8")).toBe(CONFIG);
-});
-
-test("a write that stopped part way leaves its mode to nothing: the config is 0600", () => {
-  const { dir, path } = configFolder();
-  writeFileSync(`${path}.new`, "{", { mode: READABLE });
-  chmodSync(`${path}.new`, READABLE);
-
-  writeAgyMcpConfigSync(dir, CONFIG);
-
-  expect(lstatSync(path).mode % PERMISSION_BITS).toBe(OWNER_ONLY);
-  expect(readFileSync(path, "utf8")).toBe(CONFIG);
+test("a stale temporary entry never supplies the config, its permissions or a write target", () => {
+  for (const stale of ["readable file", "symbolic link"]) {
+    const { dir, path } = configFolder();
+    writeFileSync(`${dir}/decoy`, "untouched");
+    if (stale === "symbolic link") {
+      symlinkSync(`${dir}/decoy`, `${path}.new`);
+    } else {
+      writeFileSync(`${path}.new`, "{", { mode: READABLE });
+      chmodSync(`${path}.new`, READABLE);
+    }
+    writeAgyMcpConfigSync(dir, CONFIG);
+    expect(readFileSync(`${dir}/decoy`, "utf8"), stale).toBe("untouched");
+    const stored = lstatSync(path);
+    expect(stored.isFile(), stale).toBe(true);
+    expect(stored.mode % PERMISSION_BITS, stale).toBe(OWNER_ONLY);
+    expect(readFileSync(path, "utf8"), stale).toBe(CONFIG);
+  }
 });

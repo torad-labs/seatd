@@ -5,30 +5,32 @@ import { createMemoryPipeJournal } from "./pipe-journal.memory.ts";
 
 const THREE_OPENS = 3;
 
-test("adapter lifecycle facts project at their committed prefix", () => {
+test("snapshots close the right generation's task only at a committed end citing its start", () => {
   const journal = createMemoryPipeJournal({ source: "facts" });
-  const add = (fact: string, payload: Record<string, unknown>): void => {
-    const parents: string[] = [];
-    if (fact === "taskEnded") {
-      parents.push("taskStarted");
-    }
+  const add = (
+    name: string,
+    payload: Record<string, unknown>,
+    options: { id?: string; generation?: number; parents?: string[] } = {},
+  ): void => {
+    const { id = name, generation = 1, parents = [] } = options;
     const body = factBodyFromAdapterFact({
-      id: fact,
-      name: fact,
-      generation: 1,
+      id,
+      name,
+      generation,
       revision: "v1",
       evidence: "protocol",
       parents,
       payload,
     });
-    expect(journal.append(body, { child: 1 }).ok).toBe(true);
+    expect(journal.append(body, { child: 1 }).ok, id).toBe(true);
   };
   const prompt = { prompt: "ask", native: "request", call: "tool", kind: "question" };
   add("turnOpened", { turn: "turn", opener: null });
   add("promptOpened", { ...prompt, owner: "operator" });
-  add("taskStarted", { task: "job", kind: "background", parent: "turn", owner: "operator" });
+  const job = { task: "job", kind: "background", parent: "turn", owner: "operator" };
+  add("taskStarted", job);
   add("promptSettled", { ...prompt, outcome: "answered", actor: "operator" });
-  add("taskEnded", { task: "job", status: "stopped" });
+  add("taskEnded", { task: "job", status: "stopped" }, { parents: ["taskStarted"] });
   add("turnEnded", {
     turn: "turn",
     opener: null,
@@ -43,31 +45,15 @@ test("adapter lifecycle facts project at their committed prefix", () => {
     tasks: [{ id: "job" }],
   });
   expect(journal.snapshotAt()).toMatchObject({ turns: [], prompts: [], tasks: [] });
-});
 
-test("a later generation can close only the task whose start it cites", () => {
-  const journal = createMemoryPipeJournal({ source: "tasks" });
-  const common = { revision: "1", evidence: "protocol" } as const;
-  const start = factBodyFromAdapterFact({
-    ...common,
-    id: "started",
-    generation: 1,
-    parents: [],
-    name: "taskStarted",
-    payload: { task: "job", kind: "background", parent: "turn", owner: "operator" },
-  });
-  const end = factBodyFromAdapterFact({
-    ...common,
-    id: "finished",
-    generation: 2,
-    parents: ["started"],
-    name: "taskEnded",
-    payload: { task: "job", status: "succeeded" },
-  });
-  expect(journal.append(start).ok).toBe(true);
-  expect(journal.append({ ...end, factId: "other", parents: ["unrelated"] }).ok).toBe(true);
-  expect(journal.append(end).ok).toBe(true);
-  expect(journal.snapshotAt(2).tasks).toMatchObject([{ id: "job", generation: 1 }]);
+  // A new task using the same name is not closed by a late end of its predecessor.
+  add("taskStarted", job, { id: "started" });
+  const done = { task: "job", status: "succeeded" };
+  add("taskEnded", done, { id: "other", parents: ["unrelated"], generation: 2 });
+  add("taskEnded", done, { id: "stale", parents: ["taskStarted"], generation: 2 });
+  const before = journal.identity().lastSeq;
+  add("taskEnded", done, { id: "finished", parents: ["started"], generation: 2 });
+  expect(journal.snapshotAt(before).tasks).toMatchObject([{ id: "job", generation: 1 }]);
   expect(journal.snapshotAt().tasks).toEqual([]);
 });
 

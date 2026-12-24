@@ -71,76 +71,53 @@ function warnings(logger: MemoryLogger): readonly string[] {
 describe("a pipe seat's leader with no scope", () => {
   test("runs while the life it was bound to runs, and has ended once that life has gone", async () => {
     const world = leading();
-    world.pids.run(LEADER_PID);
-    const watch = world.watch();
-    expect(await isLeaderRunning(world.deps, watch)).toBe(true);
-    world.pids.end(LEADER_PID);
-    expect(await isLeaderRunning(world.deps, watch)).toBe(false);
-  });
-
-  test("has ended when another life has its pid", async () => {
-    const world = leading();
-    world.pids.run(LEADER_PID);
-    const watch = world.watch();
-    world.pids.end(LEADER_PID);
-    world.pids.run(LEADER_PID);
-    expect(await isLeaderRunning(world.deps, watch)).toBe(false);
-  });
-
-  test("is kept while the host cannot say whether it runs, never read as ended, and that is logged once", async () => {
-    const world = leading();
-    world.pids.run(LEADER_PID);
-    const watch = world.watch();
-    world.pids.obscure(LEADER_PID);
-    expect(await isLeaderRunning(world.deps, watch)).toBe(true);
-    expect(await isLeaderRunning(world.deps, watch)).toBe(true);
-    expect(warnings(world.logger)).toEqual([
-      "a pipe seat's leader is kept: the host cannot say whether it is still running",
-    ]);
-  });
-
-  test("bound while the host could not read its start, is kept while the host cannot say whether a process has its pid", async () => {
-    const world = leading();
-    world.pids.run(LEADER_PID);
-    world.pids.obscure(LEADER_PID);
-    const watch = world.watch();
-    expect(await isLeaderRunning(world.deps, watch)).toBe(true);
-    expect(warnings(world.logger)).toHaveLength(1);
-  });
-
-  test("whose pid no process had when it was bound has ended", async () => {
-    const world = leading();
-    const watch = world.watch();
-    expect(await isLeaderRunning(world.deps, watch)).toBe(false);
+    const missing = world.watch();
+    expect(await isLeaderRunning(world.deps, missing)).toBe(false);
     expect(warnings(world.logger)).toEqual([]);
-  });
-});
-
-describe("a signal for a pipe seat's leader", () => {
-  test("reaches the process the leader was bound to", async () => {
-    const world = leading();
     world.pids.run(LEADER_PID);
     const watch = world.watch();
-
+    expect(await isLeaderRunning(world.deps, watch)).toBe(true);
     signalLeader(world.deps, watch, "SIGTERM");
     await world.signalAsked;
-
     expect(world.pids.signals).toEqual([{ pid: LEADER_PID, signal: "SIGTERM" }]);
+    world.pids.end(LEADER_PID);
+    expect(await isLeaderRunning(world.deps, watch)).toBe(false);
   });
 
-  test("never reaches another process that took the pid after the leader ended", async () => {
+  test("a reused pid is neither a live leader nor a signal target for its predecessor", async () => {
     const world = leading();
     world.pids.run(LEADER_PID);
     const watch = world.watch();
     world.pids.end(LEADER_PID);
     world.pids.run(LEADER_PID);
-
+    expect(await isLeaderRunning(world.deps, watch)).toBe(false);
     signalLeader(world.deps, watch, "SIGKILL");
     await world.signalAsked;
 
     expect(world.pids.signals).toEqual([]);
   });
 
+  test("unreadable process identity keeps the watch live and logs once whether lost before or after binding", async () => {
+    for (const phase of ["before", "after"]) {
+      const world = leading();
+      world.pids.run(LEADER_PID);
+      if (phase === "before") {
+        world.pids.obscure(LEADER_PID);
+      }
+      const watch = world.watch();
+      if (phase === "after") {
+        world.pids.obscure(LEADER_PID);
+      }
+      expect(await isLeaderRunning(world.deps, watch), phase).toBe(true);
+      expect(await isLeaderRunning(world.deps, watch), phase).toBe(true);
+      expect(warnings(world.logger), phase).toEqual([
+        "a pipe seat's leader is kept: the host cannot say whether it is still running",
+      ]);
+    }
+  });
+});
+
+describe("signaling without a process observer", () => {
   test("is dropped, not failed, when the host cannot be asked about the leader at all", () => {
     const world = leading();
     world.pids.run(LEADER_PID);

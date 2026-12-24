@@ -140,14 +140,18 @@ test("with no PATH of its own from SessionStart, the shim runs the bash the tran
   expect(await readText(`${scene.root}/said`)).toBe("translator-bash");
 });
 
-test("a PATH SessionStart exports that holds a different bash is the one the shim runs", async () => {
-  const scene = sceneOf();
-  await shellLabelled(scene.translatorBin, "bash", "translator-bash");
-  await shellLabelled(scene.hookBin, "bash", "hook-bash");
-  const { binDir } = await startedWith(scene, scene.hookBin);
-
-  expect(await readText(`${scene.root}/found`)).toBe(`${binDir}/bash`);
-  expect(await readText(`${scene.root}/said`)).toBe("hook-bash");
+test("a bash on SessionStart's PATH is witnessed whether it overrides the translator's bash or supplies the only one", async () => {
+  for (const hasTranslatorBash of [false, true]) {
+    const scene = sceneOf();
+    if (hasTranslatorBash) {
+      await shellLabelled(scene.translatorBin, "bash", "translator-bash");
+    }
+    await shellLabelled(scene.hookBin, "bash", "hook-bash");
+    const { binDir } = await startedWith(scene, scene.hookBin);
+    const label = `translator bash: ${hasTranslatorBash}`;
+    expect(await readText(`${scene.root}/found`), label).toBe(`${binDir}/bash`);
+    expect(await readText(`${scene.root}/said`), label).toBe("hook-bash");
+  }
 });
 
 test("a PATH SessionStart exports that holds no bash leaves the agent none, not the translator's", async () => {
@@ -158,13 +162,4 @@ test("a PATH SessionStart exports that holds no bash leaves the agent none, not 
   expect(exists(`${binDir}/bash`)).toBe(false);
   expect(await readText(`${scene.root}/found`)).toBe("");
   expect(await readText(`${scene.root}/said`)).toBe("");
-});
-
-test("a bash only the PATH SessionStart exports holds is witnessed", async () => {
-  const scene = sceneOf();
-  await shellLabelled(scene.hookBin, "bash", "hook-bash");
-  const { binDir } = await startedWith(scene, scene.hookBin);
-
-  expect(await readText(`${scene.root}/found`)).toBe(`${binDir}/bash`);
-  expect(await readText(`${scene.root}/said`)).toBe("hook-bash");
 });

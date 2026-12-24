@@ -30,51 +30,43 @@ function noReply(): { text: string; source: "none" } {
 
 describe("status service: one execution per answer", () => {
   test("a process replaced while the status is read answers the new one, with none of the old one's transcript", async () => {
-    const harness = createHarness();
-    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: FIRST_PID });
-    harness.episodesMemory.set(builder, { label: "A", startedAt: FIRST_STARTED_AT });
-    harness.transcriptMemory.set(builder, "reply A");
-    const pending = harness.service.status(builder);
-    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: SECOND_PID });
-    harness.episodesMemory.set(builder, { label: "B", startedAt: SECOND_STARTED_AT });
-    harness.transcriptMemory.set(builder, "reply B");
-    const status = statusValue(await pending);
-    expect(status.process.pid).toBe(SECOND_PID);
-    expect(status.episode).toEqual({ label: "B", startedAt: SECOND_STARTED_AT });
-    expect(status.lastAssistant).toEqual(noReply());
+    for (const [before, after, episode] of [
+      [{ pid: FIRST_PID }, { pid: SECOND_PID }, { label: "B", startedAt: SECOND_STARTED_AT }],
+      [{ pid: FIRST_PID, id: "seat_a" }, { pid: FIRST_PID, id: "seat_b" }, undefined],
+    ] as const) {
+      const harness = createHarness();
+      harness.processMemory.set(builder, { ...LIVE_PROCESS, ...before });
+      if (episode) {
+        harness.episodesMemory.set(builder, { label: "A", startedAt: FIRST_STARTED_AT });
+      }
+      harness.transcriptMemory.set(builder, "reply A");
+      const pending = harness.service.status(builder);
+      harness.processMemory.set(builder, { ...LIVE_PROCESS, ...after });
+      if (episode) {
+        harness.episodesMemory.set(builder, episode);
+      }
+      harness.transcriptMemory.set(builder, "reply B");
+      const status = statusValue(await pending);
+      expect(status.process.pid, JSON.stringify(after)).toBe(after.pid);
+      expect(status.episode, JSON.stringify(after)).toEqual(episode);
+      expect(status.lastAssistant, JSON.stringify(after)).toEqual(noReply());
+    }
   });
+});
 
-  test("a new execution under a reused pid is told apart by the seat's id", async () => {
+describe("status service: an execution that ends while read", () => {
+  test("a transcript remains attributed to the same process when its exit lands during a later read", async () => {
     const harness = createHarness();
     harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: FIRST_PID, id: "seat_a" });
     harness.transcriptMemory.set(builder, "reply A");
-    const pending = harness.service.status(builder);
-    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: FIRST_PID, id: "seat_b" });
-    harness.transcriptMemory.set(builder, "reply B");
-    const status = statusValue(await pending);
-    expect(status.lastAssistant).toEqual(noReply());
-  });
-
-  test("an execution that is not replaced keeps its transcript, and the seat's id is not part of the answer", async () => {
-    const harness = createHarness();
-    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: FIRST_PID, id: "seat_a" });
-    harness.transcriptMemory.set(builder, "reply A");
-    const status = statusValue(await harness.service.status(builder));
-    expect(status.lastAssistant).toEqual({ text: "reply A", source: "transcript" });
-    expect(status.process).toEqual({
+    const live = statusValue(await harness.service.status(builder));
+    expect(live.lastAssistant).toEqual({ text: "reply A", source: "transcript" });
+    expect(live.process).toEqual({
       pid: FIRST_PID,
       hasExited: false,
       exitCode: undefined,
       signal: undefined,
     });
-  });
-});
-
-describe("status service: an execution that ends while read", () => {
-  test("an execution that exits while read keeps its transcript and reports the exit", async () => {
-    const harness = createHarness();
-    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: FIRST_PID, id: "seat_a" });
-    harness.transcriptMemory.set(builder, "reply A");
     const pending = harness.service.status(builder);
     harness.processMemory.set(builder, {
       pid: FIRST_PID,
@@ -175,28 +167,6 @@ test("readings keep the assessment and sample time, never a reused PID's stale e
   expect(readings.at(-1)).toEqual({ state: "idle", source: "process", at: clock.now() });
 });
 
-test("a roster never reuses a cached busy assessment for another episode with the same pid", async () => {
-  const clock = createManualClock();
-  const activity = createStatusActivityMemory(clock);
-  const process = createStatusProcessMemory();
-  const service = createStatusService({
-    process,
-    activity,
-    clock,
-    screen: createStatusScreenMemory(),
-    episodes: createStatusEpisodesMemory(),
-    declarations: createStatusDeclarationsMemory(),
-    transcript: createStatusTranscriptMemory(),
-  });
-  process.set(builder, { ...LIVE_PROCESS, id: "seat_1" });
-  activity.set(builder, "working");
-  expect(await service.activityStateOf(builder)).toBe("working");
-  process.set(builder, { ...LIVE_PROCESS, id: "seat_2" });
-  activity.set(builder, "idle");
-  expect(await service.listedActivitiesOf([builder])).toEqual([{ reported: "idle", assessed: "idle" }]);
-  expect(await service.activityStatesOf([builder])).toEqual(["idle"]);
-});
-
 test("a late roster must not substitute a successor's activity into the prior process row", async () => {
   const clock = createManualClock();
   const activity = createStatusActivityMemory(clock);
@@ -215,11 +185,12 @@ test("a late roster must not substitute a successor's activity into the prior pr
   activity.readsTake(slow, ACTIVITY_READ_MS);
   process.set(builder, { ...LIVE_PROCESS, id: "seat_1" });
   activity.set(builder, "working");
-  await service.activityStateOf(builder);
+  expect(await service.activityStateOf(builder)).toBe("working");
   const pending = service.listedActivitiesOf([builder, slow]);
   process.set(builder, { ...LIVE_PROCESS, id: "seat_2" });
   activity.set(builder, "idle");
-  await service.activityStateOf(builder);
+  expect(await service.listedActivitiesOf([builder])).toEqual([{ reported: "idle", assessed: "idle" }]);
+  expect(await service.activityStatesOf([builder])).toEqual(["idle"]);
   clock.advance(ACTIVITY_READ_MS);
   const [row] = await pending;
   expect(row).toEqual({ reported: "unknown", assessed: undefined });

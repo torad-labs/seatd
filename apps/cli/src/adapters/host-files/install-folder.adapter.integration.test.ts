@@ -26,7 +26,7 @@ function newFolder(): string {
 }
 
 describe("the folder the running seatd is in", () => {
-  test("is the real folder behind a link on the PATH and a linked folder, with seatd in it", () => {
+  test("the launcher and its applet resolve to the installed executable, not the runtime", () => {
     const home = newFolder();
     makeInstalled(`${home}/lib/seatd`, { executable: buildScript("1.0.0"), library: "library" });
     symlinkSync(`${home}/lib`, `${home}/linked-lib`);
@@ -39,13 +39,11 @@ describe("the folder the running seatd is in", () => {
       ok: true,
       value: { folder: `${real}/lib/seatd`, executable: `${real}/lib/seatd/seatd` },
     });
-  });
 
-  test("is the applet's folder when run through an applet, and no install when the program is not seatd, as bun running the source", () => {
-    const home = newFolder();
-    makeInstalled(`${home}/lib/seatd`, { executable: buildScript("1.0.0"), library: "library" });
-
-    expect(ownInstall(`${home}/lib/seatd/seat`)).toMatchObject({ ok: true });
+    expect(ownInstall(`${home}/lib/seatd/seat`)).toEqual({
+      ok: true,
+      value: { folder: `${real}/lib/seatd`, executable: `${real}/lib/seatd/seatd` },
+    });
     expect(ownInstall(process.execPath)).toMatchObject({ ok: false });
   });
 });

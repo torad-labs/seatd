@@ -36,7 +36,7 @@ function serversLine(): string {
   });
 }
 
-test("a line carrying a bearer, headers, environment and a token field is kept without any of them", () => {
+test("kept JSON hides credentials while preserving session details, prompts and token counts", () => {
   const kept = scrubbedLine(serversLine());
 
   expect(kept).not.toContain(CREDENTIAL);
@@ -65,18 +65,6 @@ test("a line carrying a bearer, headers, environment and a token field is kept w
       auth: { accessToken: "[scrubbed]", apiKey: "[scrubbed]" },
     },
   });
-});
-
-test("a credential in plain text is scrubbed, and the words around it are kept", () => {
-  expect(scrubbedText(`agent: Authorization: Bearer ${CREDENTIAL} refused`)).toBe(
-    "agent: Authorization: Bearer [scrubbed] refused",
-  );
-  expect(scrubbedLine(`GET /mcp?session=1&access_token=${CREDENTIAL}#top`)).toBe(
-    `GET /mcp?session=1&access_token=${SCRUBBED}#top`,
-  );
-});
-
-test("what the questions read is kept: the prompt, the reply, and token counts", () => {
   const prompt = JSON.stringify({
     event: "user",
     message: {
@@ -92,4 +80,13 @@ test("what the questions read is kept: the prompt, the reply, and token counts",
 
   expect(scrubbedLine(prompt)).toBe(prompt);
   expect(scrubbedLine(usage)).toBe(usage);
+});
+
+test("a credential in plain text is scrubbed, and the words around it are kept", () => {
+  expect(scrubbedText(`agent: Authorization: Bearer ${CREDENTIAL} refused`)).toBe(
+    "agent: Authorization: Bearer [scrubbed] refused",
+  );
+  expect(scrubbedLine(`GET /mcp?session=1&access_token=${CREDENTIAL}#top`)).toBe(
+    `GET /mcp?session=1&access_token=${SCRUBBED}#top`,
+  );
 });

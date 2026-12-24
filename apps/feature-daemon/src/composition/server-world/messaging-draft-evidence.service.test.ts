@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   DRAFT_IN_INPUT,
   DRAFT_WAIT_WINDOW_MS,
@@ -6,7 +6,7 @@ import {
 } from "#features/messaging/delivery.policy.ts";
 import type { MemoryLogLine } from "#kernel/logger.memory.ts";
 import { builderA } from "./_messaging-outbox.ts";
-import { accepted, createMessagingWorld, settle } from "./_messaging-world.ts";
+import { accepted, createMessagingWorld, type MessagingWorld, settle } from "./_messaging-world.ts";
 
 const DRAFT = "a draft the operator left";
 const SUBMIT_WAIT_MS = 2000;
@@ -30,108 +30,63 @@ function expectedRefusalLines(expected: {
   ];
 }
 
-describe("evidence recorded when a draft or unstyled input refuses delivery", () => {
-  test("unstyled screen reports no styles and records hasScreenStyles false without screen text", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.terminal("builder-a").holdDraft(DRAFT);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    await world.pumpThrough();
-    world.clock.advance(DRAFT_WAIT_WINDOW_MS);
-    await world.pumpThrough();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
-    expect(world.features.logger.lines().filter((line) => line.level === "warn")).toEqual(
-      expectedRefusalLines({ messageId: sent.messageId, hasScreenStyles: false }),
-    );
-    expect(JSON.stringify(world.features.logger.lines())).not.toContain(DRAFT);
-  });
-
-  test("styled screen reports a draft and records hasScreenStyles true without screen text", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.features.engines.styleAlternateCells();
-    world.terminal("builder-a").holdDraft(DRAFT);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    await world.pumpThrough();
-    world.clock.advance(DRAFT_WAIT_WINDOW_MS);
-    await world.pumpThrough();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
-    expect(world.features.logger.lines().filter((line) => line.level === "warn")).toEqual(
-      expectedRefusalLines({ messageId: sent.messageId, hasScreenStyles: true }),
-    );
-    expect(JSON.stringify(world.features.logger.lines())).not.toContain(DRAFT);
-  });
-
-  test("throwing cell read still refuses after the draft wait and logs hasScreenStyles null", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.terminal("builder-a").holdDraft(DRAFT);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    await world.pumpThrough();
-    world.clock.advance(DRAFT_WAIT_WINDOW_MS);
-    // holdsDraft reads cells once to confirm the box holds a draft; the next read is screenHasStyles.
-    world.features.engines.failCellReads({ count: 1, after: 1 });
-    await world.pumpThrough();
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
-    expect(world.features.logger.lines().filter((line) => line.level === "warn")).toEqual(
-      expectedRefusalLines({ messageId: sent.messageId, hasScreenStyles: null }),
-    );
-    expect(JSON.stringify(world.features.logger.lines())).not.toContain(DRAFT);
-  });
-});
-
-describe("evidence recorded when the closed loop returns inputNotEmpty", () => {
-  test("unstyled screen reports no styles and pastes nothing through the real closed loop", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    world.transcripts.beforeNextRead(() => {
-      world.terminal("builder-a").holdDraft(DRAFT);
-    });
-    await world.pumpThrough();
-    expect(world.pasted).toEqual([]);
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
-    expect(world.features.logger.lines().filter((line) => line.level === "warn")).toEqual(
-      expectedRefusalLines({ messageId: sent.messageId, hasScreenStyles: false }),
-    );
-    expect(JSON.stringify(world.features.logger.lines())).not.toContain(DRAFT);
-  });
-
-  test("styled screen reports a draft and pastes nothing through the real closed loop", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    world.features.engines.styleAlternateCells();
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    world.transcripts.beforeNextRead(() => {
-      world.terminal("builder-a").holdDraft(DRAFT);
-    });
-    await world.pumpThrough();
-    expect(world.pasted).toEqual([]);
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
-    expect(world.features.logger.lines().filter((line) => line.level === "warn")).toEqual(
-      expectedRefusalLines({ messageId: sent.messageId, hasScreenStyles: true }),
-    );
-    expect(JSON.stringify(world.features.logger.lines())).not.toContain(DRAFT);
-  });
-
-  test("throwing cell read still refuses inputNotEmpty and logs hasScreenStyles null", async () => {
-    const world = await createMessagingWorld(["builder-a"]);
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-    world.transcripts.beforeNextRead(() => {
-      world.terminal("builder-a").holdDraft(DRAFT);
-    });
+async function pumpToRefusal(
+  world: MessagingWorld,
+  { isUnreadable, isDuringSubmit }: { isUnreadable: boolean; isDuringSubmit: boolean },
+): Promise<void> {
+  if (isUnreadable && isDuringSubmit) {
+    // Lose the cell read only once the closed loop is waiting for the box to clear.
     const pumping = world.pump();
     await settle();
-    // Jumping past the submit wait triggers one deadline cell read; the next read is screenHasStyles.
     world.features.engines.failCellReads({ count: 1, after: 1 });
     world.clock.advance(SUBMIT_WAIT_MS);
     await pumping;
-    expect(world.pasted).toEqual([]);
-    expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
-    expect(world.features.logger.lines().filter((line) => line.level === "warn")).toEqual(
-      expectedRefusalLines({ messageId: sent.messageId, hasScreenStyles: null }),
-    );
-    expect(JSON.stringify(world.features.logger.lines())).not.toContain(DRAFT);
-  });
+    return;
+  }
+  if (isUnreadable) {
+    world.features.engines.failCellReads({ count: 1, after: 1 });
+  }
+  await world.pumpThrough();
+}
+
+const STYLE_EVIDENCE = [
+  [false, UNSTYLED_INPUT_BOX],
+  [true, DRAFT_IN_INPUT],
+  [null, DRAFT_IN_INPUT],
+] as const;
+
+test("draft refusal at the deadline or mid-submit records style evidence, never the operator's words", async () => {
+  for (const moment of ["already present", "during submit"]) {
+    for (const [hasScreenStyles, reason] of STYLE_EVIDENCE) {
+      const label = `${moment}, styles: ${hasScreenStyles}`;
+      const world = await createMessagingWorld(["builder-a"]);
+      const hold = (): void => world.terminal("builder-a").holdDraft(DRAFT);
+      if (hasScreenStyles) {
+        world.features.engines.styleAlternateCells();
+      }
+      if (moment === "already present") {
+        hold();
+      }
+      const { messageId } = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
+      if (moment === "already present") {
+        await world.pumpThrough();
+        world.clock.advance(DRAFT_WAIT_WINDOW_MS);
+      } else {
+        world.transcripts.beforeNextRead(hold);
+      }
+      await pumpToRefusal(world, {
+        isUnreadable: hasScreenStyles === null,
+        isDuringSubmit: moment === "during submit",
+      });
+      expect(world.pasted, label).toEqual([]);
+      expect(world.typed("builder-a"), label).toBe("");
+      expect(world.outbox.get(messageId), label).toMatchObject({ state: "failed", failureReason: reason });
+      const log = world.features.logger.lines();
+      expect(
+        log.filter((line) => line.level === "warn"),
+        label,
+      ).toEqual(expectedRefusalLines({ messageId, hasScreenStyles }));
+      expect(JSON.stringify(log), label).not.toContain(DRAFT);
+    }
+  }
 });

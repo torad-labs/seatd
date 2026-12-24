@@ -115,51 +115,35 @@ function approvalOf(card: string | undefined): JsonRecord {
   ]);
 }
 
-test("a call id's first use asks permission by that id, the id its card was drawn with", async () => {
-  const world = turnWhere([toolCall(CALL, "ls"), permissionRequest(CALL, "ls")]);
-  try {
-    const ask = await asked(world);
-    expect(cardsOf(world.emitted)).toEqual([CALL]);
-    expect(stringField(recordField(ask, "request"), "tool_use_id")).toBe(CALL);
-    world.stdin.push(reply(ask, approvalOf(CALL)));
-    await waitUntil(() => world.answers.length > 0, "agy answered");
-    expect(world.answers).toEqual([{ id: CALL, decision: "allow" }]);
-  } finally {
-    await finish(world);
-  }
-});
-
 /*
  * `call-x` runs and completes; then `agy` uses `call-x` again for a call that needs permission. Its question comes
  * after it announced the second call, or before: either way the second call's card is the one asked about.
  */
-test.each([
-  {
-    label: "announced before it asks",
-    second: [toolCall(CALL, "rm -rf build"), permissionRequest(CALL, "rm -rf build")],
-  },
-  { label: "first heard of in its question", second: [permissionRequest(CALL, "rm -rf build")] },
-])(
-  "a call id used again, $label, asks permission by its own card's id and never the earlier card's",
-  async ({ second }) => {
+test("a reused call id asks permission on the new card even if its question arrives first", async () => {
+  const question = permissionRequest(CALL, "rm -rf build");
+  const orders = [
+    ["announced first", [toolCall(CALL, "rm -rf build"), question]],
+    ["question first", [question]],
+  ] as const;
+  for (const [order, second] of orders) {
     const world = turnWhere([toolCall(CALL, "ls"), toolCallDone(CALL, "build"), ...second]);
     try {
       const ask = await asked(world);
       const [oldCard, newCard, ...others] = cardsOf(world.emitted);
-      expect(others).toEqual([]);
-      expect(oldCard).toBe(CALL);
-      expect(newCard).toBeDefined();
-      expect(newCard).not.toBe(oldCard);
-      expect(stringField(recordField(ask, "request"), "tool_use_id")).toBe(newCard);
+      expect(others, order).toEqual([]);
+      expect(oldCard, order).toBe(CALL);
+      expect(newCard, order).toBeDefined();
+      expect(newCard, order).not.toBe(oldCard);
+      expect(stringField(recordField(ask, "request"), "tool_use_id"), order).toBe(newCard);
       // Desktop answers for the card it was asked about, and `agy` is answered by the id it gave the call.
       world.stdin.push(reply(ask, approvalOf(newCard)));
       await waitUntil(() => world.answers.length > 0, "agy answered");
-      expect(world.answers).toEqual([{ id: CALL, decision: "allow" }]);
+      expect(world.answers, order).toEqual([{ id: CALL, decision: "allow" }]);
     } finally {
       await finish(world);
     }
-  },
-);
+  }
+});
 
 test("an approval that names the earlier call's card approves nothing of the call that asked", async () => {
   const world = turnWhere([

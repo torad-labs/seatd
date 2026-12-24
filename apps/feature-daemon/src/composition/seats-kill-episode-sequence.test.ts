@@ -19,52 +19,54 @@ const SEED_BASE = 48_611;
 const SEED_STRIDE = 1_299_709;
 const SEEDS = Array.from({ length: SEED_COUNT }, (_, index) => SEED_BASE + index * SEED_STRIDE);
 
-const BACKENDS: readonly Backend[] = [
-  {
-    name: "an owned scope",
-    isBinding: true,
-    isScoped: true,
-    world: () => createSeatWorld({ isCapping: true }),
-    prepare: (): void => undefined,
+const OWNED: Backend = {
+  name: "an owned scope",
+  isBinding: true,
+  isScoped: true,
+  world: () => createSeatWorld({ isCapping: true }),
+  prepare: (): void => undefined,
+};
+const CONFIRMED: Backend = {
+  name: "a process handle the holder confirms",
+  isBinding: true,
+  isScoped: false,
+  world: () => createSeatWorld(),
+  prepare: (): void => undefined,
+};
+const UNCONFIRMED: Backend = {
+  name: "a process handle that cannot confirm",
+  isBinding: false,
+  isScoped: false,
+  world: () => createSeatWorld(),
+  prepare: (process: MemoryProcess): void => {
+    process.stopExact = (): Promise<boolean> => Promise.resolve(false);
   },
-  {
-    name: "a process handle the holder confirms",
-    isBinding: true,
-    isScoped: false,
-    world: () => createSeatWorld(),
-    prepare: (): void => undefined,
-  },
-  {
-    name: "a process handle that cannot confirm",
-    isBinding: false,
-    isScoped: false,
-    world: () => createSeatWorld(),
-    prepare: (process: MemoryProcess): void => {
-      process.stopExact = (): Promise<boolean> => Promise.resolve(false);
-    },
-  },
-  {
-    name: "containment whose processes can leave",
-    isBinding: false,
-    isScoped: true,
-    world: () => createSeatWorld({ isCapping: true, capabilities: NO_CAP_HELD }),
-    prepare: (): void => undefined,
-  },
-];
+};
+const PLACEMENT: Backend = {
+  name: "containment whose processes can leave",
+  isBinding: false,
+  isScoped: true,
+  world: () => createSeatWorld({ isCapping: true, capabilities: NO_CAP_HELD }),
+  prepare: (): void => undefined,
+};
 
-for (const backend of BACKENDS) {
-  test(`over ${backend.name}, each Stop sends to the invocation it names or is refused, across ${SEEDS.length} generated sequences`, async () => {
-    const violations: string[] = [];
+for (const [scoped, byHandle] of [
+  [OWNED, CONFIRMED],
+  [PLACEMENT, UNCONFIRMED],
+] as const) {
+  test(`${scoped.name} and ${byHandle.name} agree on every Stop verdict for the same episode histories`, async () => {
     const total: Reached = { stoppedLive: 0, staleWhileReplaced: 0, neverIssued: 0 };
     for (const seed of SEEDS) {
-      const outcome = await runSequence(backend, seed);
-      violations.push(...outcome.violations.map((difference) => `seed ${seed}: ${difference}`));
-      total.stoppedLive += outcome.reached.stoppedLive;
-      total.staleWhileReplaced += outcome.reached.staleWhileReplaced;
-      total.neverIssued += outcome.reached.neverIssued;
+      const fromScope = await runSequence(scoped, seed);
+      const fromHandle = await runSequence(byHandle, seed);
+      expect(fromScope.violations, `${scoped.name}, seed ${seed}`).toEqual([]);
+      expect(fromHandle.violations, `${byHandle.name}, seed ${seed}`).toEqual([]);
+      expect(fromScope.verdicts, `seed ${seed}`).toEqual(fromHandle.verdicts);
+      expect(fromScope.reached, `seed ${seed}`).toEqual(fromHandle.reached);
+      total.stoppedLive += fromScope.reached.stoppedLive;
+      total.staleWhileReplaced += fromScope.reached.staleWhileReplaced;
+      total.neverIssued += fromScope.reached.neverIssued;
     }
-    expect(violations).toEqual([]);
-    // Sequences that never reached the cases would pass with nothing tested.
     expect(total.stoppedLive).toBeGreaterThan(0);
     expect(total.staleWhileReplaced).toBeGreaterThan(0);
     expect(total.neverIssued).toBeGreaterThan(0);

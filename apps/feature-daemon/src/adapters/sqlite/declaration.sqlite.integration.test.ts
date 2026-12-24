@@ -98,12 +98,12 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
 
     const invalidShape = "extra_args is not an array of strings";
     const listed = repository.list();
-    expect(listed).toMatchObject([
-      { ok: true, value: { seat: "builder-a", extraArgs: ["--a"] } },
-      { ok: false, error: { seat: "broken-json", reason: "extra_args is not valid JSON" } },
-      { ok: false, error: { seat: "object", reason: invalidShape } },
-      { ok: false, error: { seat: "mixed-array", reason: invalidShape } },
-      { ok: true, value: { seat: "builder-c", extraArgs: ["--c"] } },
+    expect(listed).toEqual([
+      { ok: true, value: expect.objectContaining({ seat: "builder-a", extraArgs: ["--a"] }) },
+      { ok: false, error: { seat: seatNamed("broken-json"), reason: "extra_args is not valid JSON" } },
+      { ok: false, error: { seat: seatNamed("object"), reason: invalidShape } },
+      { ok: false, error: { seat: seatNamed("mixed-array"), reason: invalidShape } },
+      { ok: true, value: expect.objectContaining({ seat: "builder-c", extraArgs: ["--c"] }) },
     ]);
     const names = ["builder-a", "broken-json", "object", "mixed-array", "builder-c"];
     expect(names.map((name) => repository.get(seatNamed(name)))).toEqual([...listed]);
@@ -126,10 +126,12 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
 });
 
 describe("create-only declarations", () => {
-  test("a damaged row remains occupied until explicitly removed", () => {
+  test("a damaged row remains occupied until explicitly removed, and its neighbors outlive it", () => {
     const database = openDeclarationsDatabase();
     const repository = createDeclarationRepositorySqlite({ database });
+    insertRow(database, "before", '["--before"]');
     insertRow(database, "builder-a", "{not json");
+    insertRow(database, "after", '["--after"]');
 
     const inserted = repository.insertIfAbsent({
       seat: seatNamed("builder-a"),
@@ -149,5 +151,9 @@ describe("create-only declarations", () => {
     expect(failureOf(repository.get(seatNamed("builder-a"))).reason).toBe("extra_args is not valid JSON");
     expect(repository.remove(seatNamed("builder-a"))).toBe(true);
     expect(repository.get(seatNamed("builder-a"))).toBeUndefined();
+    expect(repository.list()).toMatchObject([
+      { ok: true, value: { seat: "before", extraArgs: ["--before"] } },
+      { ok: true, value: { seat: "after", extraArgs: ["--after"] } },
+    ]);
   });
 });

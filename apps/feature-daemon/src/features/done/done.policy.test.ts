@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { type DoneFacts, decideDone, type RunFacts, readRun, refusalReason } from "./done.policy.ts";
-import type { DoneRecord, DoneRun, RunReading } from "./done.types.ts";
+import type { DoneRecord, DoneRun } from "./done.types.ts";
 
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -47,19 +47,9 @@ const BASE: DoneFacts = {
   undelivered: CLEAR,
 };
 
-/** Each row: the facts that differ from a live, idle seat with no work, and the decision's kind or refusal slug. */
-const DONE_TABLE: readonly (readonly [string, Partial<DoneFacts>, string])[] = [
+type DoneRow = readonly [string, Partial<DoneFacts>, string];
+const WORK_IDS: readonly DoneRow[] = [
   ["a live, idle seat with no work is accepted", {}, "accept"],
-  ["the host is refused", { caller: undefined, principal: "host" }, "not-a-seat"],
-  ["a seat with no live run is refused", { run: undefined }, "not-running"],
-  ["a run that recorded a Done answers its receipt", { recorded: RECORD, askedWork: "other" }, "repeat"],
-  [
-    "a repeat wins over undelivered work",
-    { recorded: RECORD, undelivered: { ...CLEAR, queued: 1 } },
-    "repeat",
-  ],
-  ["a pipe seat is refused", { run: { ...RUN, isPipe: true } }, "pipe-seat"],
-  ["a disposable seat is refused", { run: { ...RUN, isIsolated: true } }, "isolated-seat"],
   ["the current work named is accepted", { currentWork: "w2", askedWork: "w2" }, "accept"],
   ["another work id is refused", { currentWork: "w2", askedWork: "w1" }, "work-mismatch"],
   ["no work id while the run has one is refused", { currentWork: "w2" }, "work-mismatch"],
@@ -71,6 +61,8 @@ const DONE_TABLE: readonly (readonly [string, Partial<DoneFacts>, string])[] = [
   ],
   ["other work than the cleared one is a mismatch", { clearedWork: "w1", askedWork: "w2" }, "work-mismatch"],
   ["no work id once the work was cleared is accepted", { clearedWork: "w1" }, "accept"],
+];
+const PENDING: readonly DoneRow[] = [
   [
     "no work id once the work was cleared still waits for the later message",
     { clearedWork: "w1", undelivered: { ...CLEAR, queued: 1 } },
@@ -94,12 +86,23 @@ function outcomeOf(facts: DoneFacts): string {
 }
 
 describe("a seat's Done", () => {
-  test.each(DONE_TABLE)("%s", (_title, change, expected) => {
-    expect(outcomeOf({ ...BASE, ...change })).toBe(expected);
+  test("only a seat with a live ordinary run may declare Done", () => {
+    expect(outcomeOf({ ...BASE, caller: undefined, principal: "host" })).toBe("not-a-seat");
+    expect(outcomeOf({ ...BASE, run: undefined })).toBe("not-running");
+    expect(outcomeOf({ ...BASE, run: { ...RUN, isPipe: true } })).toBe("pipe-seat");
+    expect(outcomeOf({ ...BASE, run: { ...RUN, isIsolated: true } })).toBe("isolated-seat");
   });
 
-  test("a repeat answers the first record, not the repeat's text", () => {
-    expect(decideDone({ ...BASE, recorded: RECORD })).toEqual({ kind: "repeat", record: RECORD });
+  test("work identity and undelivered input govern first acceptance, but never supersede a receipt", () => {
+    for (const [why, change, expected] of [
+      ...WORK_IDS,
+      ...PENDING,
+      ["another requested id", { askedWork: "other" }, "work-mismatch"] as const,
+    ]) {
+      const facts = { ...BASE, ...change };
+      expect(outcomeOf(facts), why).toBe(expected);
+      expect(decideDone({ ...facts, recorded: RECORD }), why).toEqual({ kind: "repeat", record: RECORD });
+    }
   });
 
   test("an undelivered refusal names every count", () => {
@@ -123,32 +126,42 @@ const RUN_BASE: RunFacts = {
   lastRefusal: undefined,
 };
 
-const READ_TABLE: readonly (readonly [string, Partial<RunFacts>, RunReading["state"]])[] = [
-  ["a live run with no Done is running", {}, "running"],
-  ["a recorded Done is done while the run still lives", { record: RECORD }, "done"],
-  ["a recorded Done is done after the run ended", { isLive: false, end: ENDED, record: RECORD }, "done"],
-  ["an ended run with no Done is exited", { isLive: false, end: ENDED }, "exited"],
-  ["a run neither live nor stamped is unknown", { isLive: false }, "unknown"],
-  ["a seat with no run is unknown", { episode: undefined, episodeSeat: undefined }, "unknown"],
-  ["a run the store does not have is unknown", { episodeSeat: undefined }, "unknown"],
-  [
-    "another seat's run is unknown, even with a Done",
-    { episodeSeat: seatNamed("other"), record: RECORD },
-    "unknown",
-  ],
-];
-
 describe("reading one run", () => {
-  test.each(READ_TABLE)("%s", (_title, change, expected) => {
-    expect(readRun({ ...RUN_BASE, ...change }).state).toBe(expected);
-  });
-
-  test("an exited run carries the end the store stamped, and nothing more", () => {
-    expect(readRun({ ...RUN_BASE, isLive: false, end: ENDED })).toEqual({
-      state: "exited",
-      seat: SEAT,
-      episode: episode(THE_RUN),
-      end: ENDED,
-    });
+  test("only the matching episode supplies a result, which outlives its exit", () => {
+    const current = { seat: SEAT, episode: episode(THE_RUN) };
+    const ended = { isLive: false, end: ENDED };
+    const done = { state: "done", seat: SEAT, record: RECORD } as const;
+    for (const [why, change, expected] of [
+      ["live", {}, { state: "running", ...current, workId: undefined, lastRefusal: undefined }],
+      ["live with receipt", { record: RECORD }, done],
+      ["ended with receipt", { ...ended, record: RECORD }, done],
+      [
+        "missing episode",
+        { episode: undefined, episodeSeat: undefined },
+        { state: "unknown", ...current, episode: undefined, reason: "no run of seat builder-a is recorded" },
+      ],
+      [
+        "missing seat",
+        { episodeSeat: undefined },
+        { state: "unknown", ...current, reason: "no run seat_7 is recorded" },
+      ],
+      [
+        "other seat",
+        { episodeSeat: seatNamed("other"), record: RECORD },
+        {
+          state: "unknown",
+          ...current,
+          reason: "run seat_7 is not a run of seat builder-a; it is recorded under seat other",
+        },
+      ],
+      [
+        "missing end",
+        { isLive: false },
+        { state: "unknown", ...current, reason: "run seat_7 is not live and has no recorded end yet" },
+      ],
+      ["ended", ended, { state: "exited", seat: SEAT, episode: episode(THE_RUN), end: ENDED }],
+    ] as const) {
+      expect(readRun({ ...RUN_BASE, ...change }), why).toEqual(expected);
+    }
   });
 });

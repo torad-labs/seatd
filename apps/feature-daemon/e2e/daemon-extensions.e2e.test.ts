@@ -198,7 +198,7 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
     `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY])},` +
     '"writeEnc":["latin1","base64"]}}';
 
-  test("the default hello offers task signals after the core, but no claim-window-close", async () => {
+  test("neither hello nor a labeled spawn exposes claims or their extension fields by default", async () => {
     const daemon = await cleanups.startDaemon();
     const raw = await connectRaw(daemon.root.config.socketPath, daemon.hostToken);
     cleanups.add(() => {
@@ -206,6 +206,14 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
     });
     expect(raw.helloPayload).toBe(claimsOffHello);
     expect(daemon.host.hello.capabilities).not.toContain("claim-window-close");
+
+    raw.send({ verb: "spawn", args: { seat: "claim-off", provider: "claude", episodeLabel: "ep-off" } });
+    expect(await raw.nextPayload()).toMatch(CLAIM_OFF_SPAWN_REPLY);
+
+    const labeled = unwrap(
+      await daemon.host.spawn({ seat: "claim-lineage", provider: "claude", episodeLabel: "ep-lineage" }),
+    );
+    expect(labeled.extensionFields).toEqual([]);
   });
 });
 
@@ -240,20 +248,5 @@ describe("claims left seatd: the verbs", () => {
         expect(await raw.nextPayload()).toBe(unregisteredReply("closeClaimWindow"));
       }),
     );
-  });
-
-  test("a labeled spawn's reply carries the core's keys and no windowId", async () => {
-    const daemon = await cleanups.startDaemon();
-    const raw = await connectRaw(daemon.root.config.socketPath, daemon.hostToken);
-    cleanups.add(() => {
-      raw.close();
-    });
-    raw.send({ verb: "spawn", args: { seat: "claim-off", provider: "claude", episodeLabel: "ep-off" } });
-    expect(await raw.nextPayload()).toMatch(CLAIM_OFF_SPAWN_REPLY);
-
-    const labeled = unwrap(
-      await daemon.host.spawn({ seat: "claim-lineage", provider: "claude", episodeLabel: "ep-lineage" }),
-    );
-    expect(labeled.extensionFields).toEqual([]);
   });
 });

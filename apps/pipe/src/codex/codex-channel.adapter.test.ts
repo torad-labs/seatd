@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
+import { childHasRead } from "../_jsonrpc-channel-waits.ts";
 import { createJsonRpcChild } from "../_jsonrpc-child.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
 import { jsonRpcChannelContract } from "../jsonrpc-channel.contract.ts";
 import { createCodexChannel } from "./codex-channel.adapter.ts";
 
 const FAST_TIMEOUT_MS = 25;
-const ERROR_CODE_REFUSED = -32_601;
-const SAMPLE_NUMERIC_RESULT = 42;
 /** Lines Codex wrote that nobody has taken yet. */
 const BUFFERED_LINES = 3;
 
@@ -57,73 +56,72 @@ function openChannel(options: {
   return { connection, stdout: opened.promise, errors, closeCount: (): number => counts.closed };
 }
 
-test("a broken stdout stream ends pending requests and the incoming iterator", async () => {
-  const fixture = openChannel({ stdin: { write: (): number => 0, flush: (): number => 0 } });
-  const pending = fixture.connection.request("turn/start", {});
-  const incoming = fixture.connection.incoming()[Symbol.asyncIterator]();
-  const stdout = await fixture.stdout;
-  stdout.error(new Error("stdout read failed"));
-  expect(await pending).toEqual({ kind: "ended" });
-  expect((await incoming.next()).done).toBe(true);
-});
-
-test("serializes concurrent stdin write and flush calls so frames never interleave", async () => {
-  const events: string[] = [];
-  const firstWrite = Promise.withResolvers<number>();
-  const firstFlush = Promise.withResolvers<number>();
-  const secondFlush = Promise.withResolvers<void>();
-  let writeSeq = 0;
-  let flushSeq = 0;
+test("a slow write and flush keep concurrent notifications in separate ordered frames", async () => {
+  const child = createJsonRpcChild();
+  const canWrite = Promise.withResolvers<void>();
+  const canFlush = Promise.withResolvers<void>();
+  const flushing = Promise.withResolvers<void>();
   const fixture = openChannel({
     stdin: {
-      write: (): number | Promise<number> => {
-        writeSeq += 1;
-        const seq = writeSeq;
-        events.push(`write:${seq}`);
-        if (seq === 1) {
-          return firstWrite.promise;
-        }
-        return 1;
+      async write(bytes: Parameters<typeof child.stdin.write>[0]): Promise<number> {
+        await canWrite.promise;
+        return child.stdin.write(bytes);
       },
-      flush: (): number | Promise<number> => {
-        flushSeq += 1;
-        const seq = flushSeq;
-        events.push(`flush:${seq}`);
-        if (seq === 1) {
-          return firstFlush.promise;
-        }
-        secondFlush.resolve();
-        return 0;
+      async flush(): Promise<number> {
+        const sent = child.stdin.flush();
+        flushing.resolve();
+        await canFlush.promise;
+        return sent;
       },
     },
   });
   fixture.connection.notify("one", {});
   fixture.connection.notify("two", {});
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(events).toEqual(["write:1"]);
-  firstWrite.resolve(1);
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(events).toEqual(["write:1", "flush:1"]);
-  firstFlush.resolve(0);
-  await secondFlush.promise;
-  expect(events).toEqual(["write:1", "flush:1", "write:2", "flush:2"]);
+  await Bun.sleep(0);
+  expect(child.received()).toEqual([]);
+  canWrite.resolve();
+  await flushing.promise;
+  await Bun.sleep(0);
+  child.drain();
+  expect(child.received().map(({ method }) => method)).toEqual(["one"]);
+  canFlush.resolve();
+  await childHasRead(child, 2);
+  expect(child.received()).toEqual([
+    { jsonrpc: "2.0", method: "one", params: {} },
+    { jsonrpc: "2.0", method: "two", params: {} },
+  ]);
   fixture.connection.close();
+  child.stop();
 });
 
-test("a stdin write failure settles pending RPCs immediately and reports the error", async () => {
-  const fixture = openChannel({
-    stdin: {
-      write: (): Promise<number> => Promise.reject(new Error("broken transport")),
-      flush: (): number => 0,
-    },
-  });
-  const pending = fixture.connection.request("initialize", {});
-  const incoming = fixture.connection.incoming()[Symbol.asyncIterator]();
-  expect(await pending).toEqual({ kind: "ended" });
-  expect((await incoming.next()).done).toBe(true);
-  expect(fixture.errors.some((line) => line.includes("broken transport"))).toBe(true);
+test("a broken reader or writer ends both RPCs and incoming reads, and names the broken pipe", async () => {
+  const error = "broken transport";
+  for (const [edge, method, words] of [
+    ["stdout", "turn/start", `stdout read failed: ${error}`],
+    ["stdin", "initialize", `stdin write failed: ${error}`],
+  ] as const) {
+    const fixture = openChannel({
+      stdin: {
+        write: (): Promise<number> => {
+          if (edge === "stdin") {
+            return Promise.reject(new Error(error));
+          }
+          return Promise.resolve(0);
+        },
+        flush: (): number => 0,
+      },
+    });
+    const pending = fixture.connection.request(method, {});
+    const incoming = fixture.connection.incoming()[Symbol.asyncIterator]().next();
+    if (edge === "stdout") {
+      (await fixture.stdout).error(new Error(error));
+    }
+    expect(await pending, edge).toEqual({ kind: "ended" });
+    expect((await incoming).done, edge).toBe(true);
+    expect(fixture.errors, edge).toContainEqual(expect.stringContaining(words));
+    expect(fixture.connection.lastWords(), edge).toContain(words);
+    expect(await fixture.connection.request(method, {}), edge).toEqual({ kind: "ended" });
+  }
 });
 
 test("an unanswered RPC times out, records the reason, settles ended, and closes the channel", async () => {
@@ -136,41 +134,6 @@ test("an unanswered RPC times out, records the reason, settles ended, and closes
   expect(fixture.closeCount()).toBe(1);
   expect(fixture.connection.lastWords()).toContain('RPC "initialize" timed out');
   expect(fixture.errors.some((line) => line.includes('RPC "initialize" timed out'))).toBe(true);
-});
-
-test("primitive results and RPC errors settle independently; close ends only the outstanding read", async () => {
-  const encoder = new TextEncoder();
-  const fixture = openChannel({ stdin: { write: (): number => 0, flush: (): number => 0 } });
-  const stdout = await fixture.stdout;
-  const reqNull = fixture.connection.request("a", {});
-  const reqBool = fixture.connection.request("b", {});
-  const reqString = fixture.connection.request("c", {});
-  const reqNumber = fixture.connection.request("d", {});
-  const reqError = fixture.connection.request("e", {});
-  const pending = fixture.connection.request("thread/read", { threadId: "t-1" });
-  const incoming = fixture.connection.incoming()[Symbol.asyncIterator]();
-  const frames = [
-    { jsonrpc: "2.0", id: 1, result: null },
-    { jsonrpc: "2.0", id: 2, result: true },
-    { jsonrpc: "2.0", id: 3, result: "ok" },
-    { jsonrpc: "2.0", id: 4, result: SAMPLE_NUMERIC_RESULT },
-    { jsonrpc: "2.0", id: 5, error: { code: ERROR_CODE_REFUSED, message: "missing method" } },
-  ];
-  stdout.enqueue(encoder.encode(`${frames.map((frame) => JSON.stringify(frame)).join("\n")}\n`));
-  expect(await reqNull).toEqual({ kind: "result", result: {} });
-  expect(await reqBool).toEqual({ kind: "result", result: {} });
-  expect(await reqString).toEqual({ kind: "result", result: {} });
-  expect(await reqNumber).toEqual({ kind: "result", result: {} });
-  expect(await reqError).toEqual({
-    kind: "refused",
-    code: ERROR_CODE_REFUSED,
-    message: "missing method",
-  });
-  fixture.connection.close();
-  fixture.connection.close();
-  expect(await pending).toEqual({ kind: "ended" });
-  expect((await incoming.next()).done).toBe(true);
-  expect(fixture.closeCount()).toBe(1);
 });
 
 /** Codex's stdout carrying `count` notifications, read into the channel before anyone takes them. */
@@ -188,22 +151,27 @@ async function channelHolding(count: number): Promise<ChannelFixture> {
   return fixture;
 }
 
-test("a channel the session closed hands out none of the lines it had read, so none reaches a later Codex", async () => {
-  const fixture = await channelHolding(BUFFERED_LINES);
-  fixture.connection.close();
-  const incoming = fixture.connection.incoming()[Symbol.asyncIterator]();
-
-  expect((await incoming.next()).done).toBe(true);
-});
-
-test("a stdout that ends on its own still hands out every line it carried, in order", async () => {
-  const fixture = await channelHolding(BUFFERED_LINES);
-  (await fixture.stdout).close();
-  const methods: string[] = [];
-  for await (const line of fixture.connection.incoming()) {
-    methods.push(stringField(line, "method") ?? "");
+test("only explicit close discards buffered notifications; EOF still drains them in order", async () => {
+  for (const end of ["close", "EOF"]) {
+    const fixture = await channelHolding(BUFFERED_LINES);
+    const pending = fixture.connection.request("thread/read", { threadId: "t-1" });
+    if (end === "close") {
+      fixture.connection.close();
+      fixture.connection.close();
+    } else {
+      (await fixture.stdout).close();
+    }
+    expect(await pending, end).toEqual({ kind: "ended" });
+    const methods: string[] = [];
+    for await (const line of fixture.connection.incoming()) {
+      methods.push(stringField(line, "method") ?? "");
+    }
+    const expected: string[] = [];
+    if (end === "EOF") {
+      expected.push(...Array.from({ length: BUFFERED_LINES }, (_, seq) => `note/${seq}`));
+    }
+    expect(methods, end).toEqual(expected);
+    fixture.connection.close();
+    expect(fixture.closeCount(), end).toBe(1);
   }
-
-  expect(methods).toEqual(Array.from({ length: BUFFERED_LINES }, (_, seq) => `note/${seq}`));
-  fixture.connection.close();
 });

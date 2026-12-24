@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  type AcknowledgementReading,
   groupsOf,
   type HeldAcknowledgement,
   type JoinVerdict,
@@ -14,7 +13,7 @@ import {
 /*
  * Which row an acknowledged subagent conversation is attributed to: the join is made on its whole key (the parent
  * conversation, the connection, the step, and the id of the spawn's call) or not at all, and against the spawns the
- * acknowledgement could be of, ended ones among them. Each table below is the policy's own: every row is a case.
+ * acknowledgement could be of, ended ones among them.
  */
 
 const PARENT = "agy-parent-1";
@@ -22,81 +21,42 @@ const GENERATION = "00000000000000000000000000000000.2";
 const SCOPE: TranscriptScope = { parentConversationId: PARENT, generation: GENERATION };
 const SUB_A = "78f13b4c-28da-4c74-94c4-483b1a7c501c";
 const SUB_B = "89a24c5d-39eb-4d85-a5d5-594c2b8d612d";
-const SUB_C = "9ab35d6e-4afc-4e96-b6e6-6a5d3c9e723e";
 const STEP = 7;
 
 const OWN: SubagentAcknowledgement = { ...SCOPE, stepIndex: STEP, conversationId: SUB_A };
 
-/** An acknowledgement, the scope of the drawer it reached, and what it is to that drawer. */
-const READINGS: readonly (readonly [
-  name: string,
-  acknowledgement: SubagentAcknowledgement,
-  scope: TranscriptScope,
-  reading: AcknowledgementReading,
-])[] = [
-  [
-    "of the drawer's own conversation and connection, at a step",
-    OWN,
-    SCOPE,
-    { kind: "own", stepIndex: STEP },
-  ],
-  ["at the transcript's first step", { ...OWN, stepIndex: 0 }, SCOPE, { kind: "own", stepIndex: 0 }],
-  // Another conversation counts its steps from the start again: the same step there is another spawn's.
-  [
-    "read from another conversation's transcript",
-    { ...OWN, parentConversationId: "agy-other" },
-    SCOPE,
-    { kind: "foreign" },
-  ],
-  [
-    "read for another connection",
-    { ...OWN, generation: "00000000000000000000000000000000.1" },
-    SCOPE,
-    { kind: "foreign" },
-  ],
-  ["with no step", { ...OWN, stepIndex: undefined }, SCOPE, { kind: "incomplete" }],
-  ["with a step that is no count", { ...OWN, stepIndex: 1.5 }, SCOPE, { kind: "incomplete" }],
-  ["with a step before the first", { ...OWN, stepIndex: -1 }, SCOPE, { kind: "incomplete" }],
-  [
-    "with no conversation it was read from",
-    { ...OWN, parentConversationId: undefined },
-    SCOPE,
-    { kind: "incomplete" },
-  ],
-  ["with no connection it was read for", { ...OWN, generation: undefined }, SCOPE, { kind: "incomplete" }],
-  [
-    "reaching a drawer whose connection has no name",
-    OWN,
-    { ...SCOPE, generation: undefined },
-    { kind: "incomplete" },
-  ],
-  [
-    "reaching a drawer with no conversation",
-    OWN,
-    { ...SCOPE, parentConversationId: undefined },
-    { kind: "incomplete" },
-  ],
-  // Two missing halves are not a match.
-  [
-    "with no connection, reaching a drawer with none",
-    { ...OWN, generation: undefined },
-    { ...SCOPE, generation: undefined },
-    { kind: "incomplete" },
-  ],
-];
-
-for (const [name, acknowledgement, scope, reading] of READINGS) {
-  test(`an acknowledgement ${name} is ${reading.kind}`, () => {
-    expect(readAcknowledgement(acknowledgement, scope)).toEqual(reading);
-  });
-}
+test("only a nonnegative integral step with matching parent and generation has an owner", () => {
+  const fractionalStep = 1.5;
+  for (const stepIndex of [STEP, 0]) {
+    expect(readAcknowledgement({ ...OWN, stepIndex }, SCOPE), String(stepIndex)).toEqual({
+      kind: "own",
+      stepIndex,
+    });
+  }
+  for (const stepIndex of [undefined, fractionalStep, -1]) {
+    expect(readAcknowledgement({ ...OWN, stepIndex }, SCOPE), String(stepIndex)).toEqual({
+      kind: "incomplete",
+    });
+  }
+  for (const [key, foreign] of [
+    ["parentConversationId", "agy-other"],
+    ["generation", "00000000000000000000000000000000.1"],
+  ] as const) {
+    expect(readAcknowledgement({ ...OWN, [key]: foreign }, SCOPE), key).toEqual({ kind: "foreign" });
+    expect(readAcknowledgement(OWN, { ...SCOPE, [key]: foreign }), key).toEqual({ kind: "foreign" });
+    const acknowledgement = { ...OWN, [key]: undefined };
+    const scope = { ...SCOPE, [key]: undefined };
+    expect(readAcknowledgement(acknowledgement, SCOPE), key).toEqual({ kind: "incomplete" });
+    expect(readAcknowledgement(OWN, scope), key).toEqual({ kind: "incomplete" });
+    expect(readAcknowledgement(acknowledgement, scope), key).toEqual({ kind: "incomplete" });
+  }
+});
 
 const NEXT_STEP = 8;
 const LATER_STEP = 9;
 
 const ROW_A: SpawnCandidate = { taskId: "sub-a_r2", invocationId: "sub-a", hasEnded: false };
 const ROW_B: SpawnCandidate = { taskId: "sub-b", invocationId: "sub-b", hasEnded: false };
-const ROW_C: SpawnCandidate = { taskId: "sub-c", invocationId: "sub-c", hasEnded: false };
 /** A spawn whose row ended with no conversation proven for it. */
 const ENDED_A: SpawnCandidate = { taskId: "sub-a_r2", invocationId: undefined, hasEnded: true };
 const ENDED_B: SpawnCandidate = { taskId: "sub-b", invocationId: undefined, hasEnded: true };
@@ -124,139 +84,59 @@ const BOUND_A: JoinVerdict = {
   },
 };
 
-/** The acknowledgements held with the spawns each could be of, the drawer's scope, and what they come to. */
-const JOINS: readonly (readonly [
-  name: string,
-  options: Parameters<typeof joinOf>[0],
-  verdict: JoinVerdict,
-])[] = [
-  [
-    "one acknowledgement and the one spawn that could own it are bound, on the whole key",
-    { scope: SCOPE, held: [heldA(ROW_A)] },
-    BOUND_A,
-  ],
-  [
-    "an acknowledgement two spawns could own waits: for the other's, or for agy to name one on its stream",
-    { scope: SCOPE, held: [heldA(ROW_A, ROW_B)] },
-    { kind: "waiting" },
-  ],
-  // The row's end is no word on whose the acknowledgement was: the spawn that ended may be the one it is of.
-  [
-    "an acknowledgement two spawns could own still waits when one of them has ended unnamed",
-    { scope: SCOPE, held: [heldA(ROW_A, ENDED_B)] },
-    { kind: "waiting" },
-  ],
-  [
-    "an acknowledgement two spawns could own waits when both have ended unnamed: the other's may still be read",
-    { scope: SCOPE, held: [heldA(ENDED_A, ENDED_B)] },
-    { kind: "waiting" },
-  ],
-  [
-    "an acknowledgement read after a spawn ended unnamed is not the running row's for want of another",
-    { scope: SCOPE, held: [heldB(ENDED_A, ROW_B)] },
-    { kind: "waiting" },
-  ],
-  [
-    "the acknowledgement left to one spawn, once agy named the other on its stream, is bound to it",
-    { scope: SCOPE, held: [heldA(ROW_A)] },
-    BOUND_A,
-  ],
-  [
-    "one acknowledgement whose one spawn has ended is that spawn's, and binds no row",
-    { scope: SCOPE, held: [heldA(ENDED_A)] },
-    { kind: "unpaired" },
-  ],
-  [
-    "spawns made together, each acknowledged, cannot be paired",
-    { scope: SCOPE, held: [heldA(ROW_A, ROW_B), heldB(ROW_A, ROW_B)] },
-    { kind: "unpaired" },
-  ],
-  [
-    "spawns made together are not paired by the order their acknowledgements were written in",
-    { scope: SCOPE, held: [heldB(ROW_A, ROW_B), heldA(ROW_A, ROW_B)] },
-    { kind: "unpaired" },
-  ],
-  [
-    "two spawns each acknowledged cannot be paired when one has ended: the running one is not bound by what is left",
-    { scope: SCOPE, held: [heldA(ROW_A, ENDED_B), heldB(ROW_A, ENDED_B)] },
-    { kind: "unpaired" },
-  ],
-  [
-    "more acknowledgements than spawns cannot be paired",
-    { scope: SCOPE, held: [heldA(ROW_A), heldB(ROW_A)] },
-    { kind: "unpaired" },
-  ],
-  [
-    "acknowledgements fewer than the spawns any of them could be of wait, whichever each was held with",
-    {
-      scope: SCOPE,
-      held: [
-        heldA(ROW_A),
-        { stepIndex: LATER_STEP, conversationId: SUB_B, candidates: [ROW_A, ROW_B, ENDED_C] },
-      ],
-    },
-    { kind: "waiting" },
-  ],
-  [
-    "a row tied to no call of agy's has no key to be joined on",
-    { scope: SCOPE, held: [heldA({ taskId: "sub-a", invocationId: undefined, hasEnded: false })] },
-    { kind: "unpaired" },
-  ],
-  [
-    "a connection with no name has no key to join on",
-    { scope: { ...SCOPE, generation: undefined }, held: [heldA(ROW_A)] },
-    { kind: "unpaired" },
-  ],
-  [
-    "a drawer with no conversation has no key to join on",
-    { scope: { ...SCOPE, parentConversationId: undefined }, held: [heldA(ROW_A)] },
-    { kind: "unpaired" },
-  ],
-  [
-    "an acknowledgement with no spawn left that could own it is no one's",
-    { scope: SCOPE, held: [heldA()] },
-    { kind: "unowned" },
-  ],
-  [
-    "an acknowledgement no spawn could own does not count against the one a spawn could",
-    { scope: SCOPE, held: [heldB(), heldA(ROW_A)] },
-    BOUND_A,
-  ],
-  ["nothing held is no one's", { scope: SCOPE, held: [] }, { kind: "unowned" }],
-];
-
-test.each(JOINS)("%s", (_name, options, verdict) => {
-  expect(joinOf(options)).toEqual(verdict);
+test("only one complete live key binds; partial groups wait and ambiguous groups cannot pair by order", () => {
+  const untied = { taskId: "sub-a", invocationId: undefined, hasEnded: false };
+  const waiting = { kind: "waiting" } as const;
+  const unpaired = { kind: "unpaired" } as const;
+  const unowned = { kind: "unowned" } as const;
+  for (const [label, held, expected] of [
+    ["empty", [], unowned],
+    ["no candidate", [heldA()], unowned],
+    ["one live candidate", [heldA(ROW_A)], BOUND_A],
+    ["ownerless peer", [heldB(), heldA(ROW_A)], BOUND_A],
+    ["one missing answer", [heldA(ROW_A, ROW_B)], waiting],
+    ["ended peer", [heldA(ROW_A, ENDED_B)], waiting],
+    ["both ended", [heldA(ENDED_A, ENDED_B)], waiting],
+    ["earlier ended", [heldB(ENDED_A, ROW_B)], waiting],
+    [
+      "overlap",
+      [heldA(ROW_A), { stepIndex: LATER_STEP, conversationId: SUB_B, candidates: [ROW_A, ROW_B, ENDED_C] }],
+      waiting,
+    ],
+    ["simultaneous", [heldA(ROW_A, ROW_B), heldB(ROW_A, ROW_B)], unpaired],
+    ["simultaneous with ended peer", [heldA(ROW_A, ENDED_B), heldB(ROW_A, ENDED_B)], unpaired],
+    ["more answers than calls", [heldA(ROW_A), heldB(ROW_A)], unpaired],
+    ["lone ended candidate", [heldA(ENDED_A)], unpaired],
+    ["no invocation", [heldA(untied)], unpaired],
+  ] as const) {
+    const orders: (readonly HeldAcknowledgement[])[] = [held];
+    if (held.length > 1) {
+      orders.push(held.toReversed());
+    }
+    for (const order of orders) {
+      expect(joinOf({ scope: SCOPE, held: order }), `${label}: ${order.map((ack) => ack.stepIndex)}`).toEqual(
+        expected,
+      );
+    }
+  }
+  for (const key of ["generation", "parentConversationId"] as const) {
+    expect(joinOf({ scope: { ...SCOPE, [key]: undefined }, held: [heldA(ROW_A)] }), key).toEqual(unpaired);
+  }
 });
 
-const LATER_C: HeldAcknowledgement = { stepIndex: LATER_STEP, conversationId: SUB_C, candidates: [ROW_C] };
-
-/** The acknowledgements held, and the groups that share no spawn, by their steps. */
-const GROUPS: readonly (readonly [name: string, held: readonly HeldAcknowledgement[], groups: number[][]])[] =
-  [
-    ["nothing held is no group", [], []],
-    [
-      "acknowledgements one spawn could own are one group",
-      [heldA(ROW_A, ROW_B), heldB(ROW_B)],
-      [[STEP, NEXT_STEP]],
-    ],
-    [
-      "an acknowledgement of spawns no other shares is a group of its own",
-      [heldA(ENDED_A, ENDED_B), LATER_C],
-      [[STEP], [LATER_STEP]],
-    ],
-    [
-      "an acknowledgement that shares a spawn with each of two groups joins them",
-      [heldA(ROW_A), LATER_C, heldB(ROW_A, ROW_C)],
-      [[STEP, LATER_STEP, NEXT_STEP]],
-    ],
-    [
-      "acknowledgements no spawn could own share nothing: each is a group of its own",
-      [heldA(), heldB()],
-      [[STEP], [NEXT_STEP]],
-    ],
-  ];
-
-test.each(GROUPS)("%s", (_name, held, groups) => {
-  expect(groupsOf(held).map((group) => group.map((kept) => kept.stepIndex))).toEqual(groups);
+test("held acknowledgements group by the spawns they share, and one that shares two groups' spawns joins them", () => {
+  const rowC: SpawnCandidate = { taskId: "sub-c", invocationId: "sub-c", hasEnded: false };
+  const laterC: HeldAcknowledgement = { stepIndex: LATER_STEP, conversationId: SUB_B, candidates: [rowC] };
+  for (const [label, held, groups] of [
+    ["none held", [], []],
+    ["one spawn both could own", [heldA(ROW_A, ROW_B), heldB(ROW_B)], [[STEP, NEXT_STEP]]],
+    ["no spawn shared", [heldA(ENDED_A, ENDED_B), laterC], [[STEP], [LATER_STEP]]],
+    ["two groups joined", [heldA(ROW_A), laterC, heldB(ROW_A, rowC)], [[STEP, LATER_STEP, NEXT_STEP]]],
+    ["no spawn at all", [heldA(), heldB()], [[STEP], [NEXT_STEP]]],
+  ] as const) {
+    expect(
+      groupsOf(held).map((group) => group.map((kept) => kept.stepIndex)),
+      label,
+    ).toEqual(groups.map((group) => [...group]));
+  }
 });

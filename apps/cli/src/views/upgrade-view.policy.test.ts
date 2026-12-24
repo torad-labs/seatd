@@ -31,7 +31,7 @@ function textOf(done: UpgradeDone): readonly string[] {
 }
 
 describe("an upgrade, as a person reads it", () => {
-  test("names the move, the kept build, the copy made a link, each unit, and the holder left running", () => {
+  test("a completed upgrade names what changed and when each service will run the new build", () => {
     const lines = textOf({
       ...DONE,
       units: [
@@ -54,25 +54,19 @@ describe("an upgrade, as a person reads it", () => {
     expect(lines.at(-1)).toContain(
       "not restarted: it keeps the build it started with, as restarting it ends every seat",
     );
-  });
-
-  test("with no systemd, it says the daemon takes the new build at its next start", () => {
-    const lines = textOf({ ...DONE, replaced: [], units: undefined });
-    expect(lines.at(-1)).toContain(
+    const unmanaged = textOf({ ...DONE, replaced: [], units: undefined });
+    expect(unmanaged.at(-1)).toContain(
       "no systemd user manager here: the daemon runs the new build from its next start",
     );
   });
 
-  test("--check says whether to upgrade, and how", () => {
+  test("--check recommends upgrading only if the version or native platform would change", () => {
     expect(
       checkBlock({ current: "0.1.0", latest: "0.2.0", isNewer: true }, PLAIN_LOOK).map(plainText),
     ).toEqual(["✓ seatd 0.2.0 is published; this is 0.1.0. seatd upgrade installs it"]);
     expect(
       checkBlock({ current: "0.2.0", latest: "0.2.0", isNewer: false }, PLAIN_LOOK).map(plainText),
     ).toEqual(["✓ seatd 0.2.0 is up to date (latest 0.2.0)"]);
-  });
-
-  test("a build of another platform than the machine's is named, with seatd upgrade only where that moves it", () => {
     const move = { from: "darwin-x86_64", to: "darwin-arm64" };
     const upToDate =
       "✓ seatd 0.2.0 is up to date (latest 0.2.0), but it is the darwin-x86_64 build on a darwin-arm64 machine";

@@ -9,12 +9,9 @@ import { uuidOfUserLine } from "./pipe-open-turn.policy.ts";
 const OWN = "0d1e2f30-0000-4000-8000-0000000000a1";
 const NESTED = "0d1e2f30-0000-4000-8000-0000000000a2";
 
-test("a user message's uuid is its own field, not one nested earlier in its content", () => {
+test("a complete line or a streaming prefix identifies the user only by its top-level uuid", () => {
   const line = `{"type":"user","message":{"role":"user","content":[{"type":"text","uuid":"${NESTED}","text":"a \\"uuid\\":\\"x\\" said"}]},"uuid":"${OWN}"}`;
   expect(uuidOfUserLine(line)).toBe(OWN);
-});
-
-test("a user message's uuid is read from as much of it as has come, as Desktop writes it first", () => {
   const head = `{"type":"user","uuid":"${OWN}","message":{"role":"user","content":"a pasted image's first megab`;
   expect(uuidOfUserLine(head)).toBe(OWN);
   expect(uuidOfUserLine(`{"type":"user","message":{"content":"no uuid yet`)).toBeUndefined();

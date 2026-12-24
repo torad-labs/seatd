@@ -54,7 +54,7 @@ async function opened(): Promise<Scene> {
   await scene.read(result(2, { sessionId: SESSION }));
   return scene;
 }
-test("an ACP turn reports its tools, its questions and the reply after the last tool", async () => {
+test("after draining queued work a stop belongs only to the new turn, not a replayed reply", async () => {
   const scene = await opened();
   expect(methodOf(await scene.act("input", { text: "brief" }, "opener"))).toBe("session/prompt");
   await scene.read(chunk("first I look"), TOOL, DONE, chunk("the "), chunk("reply"), USAGE, ASK);
@@ -90,6 +90,17 @@ test("an ACP turn reports its tools, its questions and the reply after the last 
     provenance: "usage_update",
   });
   await scene.read(chunk("ok"), result(STEER, END));
+  expect((await scene.act("drain", { barrier: "settlement" })).outcome).toBe("accepted");
+  await scene.act("input", { text: "stop this" });
+  expect((await scene.read(result(STEER, END))).facts).toEqual([]);
+  await scene.read(TOOL, ASK);
+  await scene.answer();
+  const stop = await scene.act("interrupt", { turn: scene.turn });
+  expect(methodOf(stop)).toBe("session/cancel");
+  await scene.read(USAGE, result(SECOND, { stopReason: "cancelled" }));
+  expect(last(scene.facts, "interruptAcknowledged").turn).toBe(scene.turn);
+  expect(last(scene.facts, "toolEnded").result).toBe("lost");
+  expect(last(scene.facts, "turnEnded").status).toBe("interrupted");
   expect((await scene.act("drain", { barrier: "settlement" })).outcome).toBe("accepted");
   expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("refused");
   scene.exit();
@@ -174,25 +185,6 @@ rpcContract("ACP", {
   }),
   output: [TOOL, DONE, ASK, USAGE, chunk("hello"), result(START, END)].join(""),
   names: ["input", "toolStarted", "toolEnded", "promptOpened", "usage", "promptSettled", "turnEnded"],
-});
-
-test("a stopped ACP turn is acknowledged, and an answer to an earlier prompt changes nothing", async () => {
-  const scene = await opened();
-  await scene.act("input", { text: "first" });
-  await scene.read(chunk("reply"), result(START, END));
-  await scene.act("input", { text: "next" });
-  expect((await scene.read(result(START, END))).facts).toEqual([]);
-  await scene.read(TOOL, ASK);
-  await scene.answer();
-  const stop = await scene.act("interrupt", { turn: scene.turn });
-  expect(methodOf(stop)).toBe("session/cancel");
-  await scene.read(USAGE, result(STEER, { stopReason: "cancelled" }));
-  expect(last(scene.facts, "interruptAcknowledged").turn).toBe(scene.turn);
-  expect(last(scene.facts, "toolEnded").result).toBe("lost");
-  expect(last(scene.facts, "turnEnded").status).toBe("interrupted");
-  scene.exit();
-  await scene.act("drain", { barrier: "handover" });
-  expect(await scene.verify()).toEqual({ ok: true, unchecked: [] });
 });
 test("ACP retains each native refusal and never dispatches under rejected settings", async () => {
   const scene = await opened();

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { SEND_NOW_ORDERING_FLAGS, SEND_NOW_ORDERINGS } from "./_acp-send-now-orderings.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
-import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { REGRESSIONS, type Regression } from "./_acp-session-model-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 import { namingEvery } from "./acp-every-name.policy.ts";
 import { SEND_NOW_ROWS } from "./acp-send-now.policy.ts";
@@ -100,37 +100,35 @@ interface Witness {
   fails(rows: SendNowRows): Promise<boolean>;
 }
 
-/** The named sequences, Send now's orderings first, as they fail or hold under a table. */
+/** A regression with the exact same operations and launch flags as an ordering needs
+ * only one session. Check both the observed order and the model invariants on that trace. */
+function coveredByOrdering(regression: Regression): boolean {
+  return (
+    Bun.deepEquals(regression.flags, SEND_NOW_ORDERING_FLAGS) &&
+    SEND_NOW_ORDERINGS.some((ordering) => Bun.deepEquals(ordering.ops, regression.ops))
+  );
+}
+
 const WITNESSES: readonly Witness[] = [
   ...SEND_NOW_ORDERINGS.map(
     (ordering): Witness => ({
       name: ordering.name,
       fails: async (rows: SendNowRows): Promise<boolean> => {
-        const { trace } = await runModel(ordering.ops, SEND_NOW_ORDERING_FLAGS, rows);
-        return !Bun.deepEquals(ordering.seen(trace), ordering.expected);
+        const run = await runModel(ordering.ops, SEND_NOW_ORDERING_FLAGS, rows);
+        return !Bun.deepEquals(ordering.seen(run.trace), ordering.expected) || unexcused(run).length > 0;
       },
     }),
   ),
-  ...[...SEND_NOW_REGRESSIONS, ...REGRESSIONS].map(
-    (regression): Witness => ({
-      name: regression.name,
-      fails: async (rows: SendNowRows): Promise<boolean> =>
-        unexcused(await runModel(regression.ops, regression.flags, rows)).length > 0,
-    }),
-  ),
+  ...[...SEND_NOW_REGRESSIONS, ...REGRESSIONS]
+    .filter((regression) => !coveredByOrdering(regression))
+    .map(
+      (regression): Witness => ({
+        name: regression.name,
+        fails: async (rows: SendNowRows): Promise<boolean> =>
+          unexcused(await runModel(regression.ops, regression.flags, rows)).length > 0,
+      }),
+    ),
 ];
-
-/** The first named sequence from `at` on that fails under `rows`, or none; one at a time, as each owns a session. */
-async function firstFailing(rows: SendNowRows, at = 0): Promise<string | undefined> {
-  const witness = WITNESSES[at];
-  if (witness === undefined) {
-    return undefined;
-  }
-  if (await witness.fails(rows)) {
-    return witness.name;
-  }
-  return firstFailing(rows, at + 1);
-}
 
 /**
  * The decisions that act otherwise than `right` for `pair`. With no work in progress or about to run a stop stops
@@ -146,14 +144,27 @@ function wrongDecisionsOf(pair: SendNowPair, right: SendNowDecision): readonly S
   return ["too-late"];
 }
 
-const MUTANTS = SEND_NOW_ROWS.filter(([pair]) => HOLDING.get(pair)?.isHeld === true).flatMap(
-  ([pair, right]) =>
-    wrongDecisionsOf(pair, right).map((wrong) => [`${pair} decided ${wrong}`, pair, wrong] as const),
-);
-
-test.each(MUTANTS)(
-  "a held row is told from a wrong one: %s fails a named sequence",
-  async (_name, pair, wrong) => {
-    expect(await firstFailing(tableWith(pair, wrong))).toBeString();
-  },
-);
+test("each held Send now row rejects every different effect with a witness that passes on the real table", async () => {
+  const controls = new Set<Witness>();
+  const held = SEND_NOW_ROWS.filter(([pair]) => HOLDING.get(pair)?.isHeld === true);
+  expect(new Set(held.map(([pair]) => pair))).toEqual(
+    new Set(["idle:free", "idle:taken", "busy:free", "busy:behind-mode", "busy:behind-message"]),
+  );
+  for (const [pair, right] of held) {
+    for (const wrong of wrongDecisionsOf(pair, right)) {
+      const changed = tableWith(pair, wrong);
+      let detected: Witness | undefined;
+      for (const witness of WITNESSES) {
+        if (await witness.fails(changed)) {
+          detected = witness;
+          controls.add(witness);
+          break;
+        }
+      }
+      expect(detected?.name, `${pair}: ${right} replaced by ${wrong}`).toBeString();
+    }
+  }
+  for (const control of controls) {
+    expect(await control.fails(SEND_NOW_ROWS), control.name).toBe(false);
+  }
+});

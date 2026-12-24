@@ -101,7 +101,7 @@ test("a look at a draft leaves the run's work; Enter pressed on the draft clears
   ).toStartWith("work-superseded:");
 });
 
-test("a submit or draft press that sends no key restores the run's work when nothing else changed it", async () => {
+test("refused submits preserve current work until Done, which blocks presses but still allows inspecting the draft", async () => {
   const { daemon, program, asSeat } = await startWorking();
   expect(await currentWorkOf(daemon)).toBe("task-1");
 
@@ -122,10 +122,28 @@ test("a submit or draft press that sends no key restores the run's work when not
   expect(changed).toMatchObject({ outcome: "draftChanged", enterPresses: 0 });
   expect(await currentWorkOf(daemon)).toBe("task-1");
   expect(program.turns()).toHaveLength(1);
+  const seen = unwrap(await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT })));
+  if (seen.draft === undefined) {
+    throw new Error("the look reported no draft");
+  }
   expect(unwrap(await asSeat.done({ result: "the parser is built", workId: "task-1" }))).toMatchObject({
     workId: "task-1",
     isRepeated: false,
   });
+
+  const refusedSubmit = refusalOf(await drive(daemon.root, daemon.host.submit({ seat: SEAT, text: TYPED })));
+  expect(refusedSubmit.error).toBe("BACKEND_DENIED");
+  expect(refusedSubmit.reason).toStartWith("seat-closing:");
+
+  const refusedPress = refusalOf(
+    await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT, draft: seen.draft.id })),
+  );
+  expect(refusedPress.error).toBe("BACKEND_DENIED");
+  expect(refusedPress.reason).toStartWith("seat-closing:");
+
+  const stillLook = unwrap(await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT })));
+  expect(stillLook).toMatchObject({ outcome: "draft", enterPresses: 0, draft: { id: seen.draft.id } });
+  expect(program.turns()).toHaveLength(1);
 });
 
 test("a submit that sends no key does not restore work if another input arrived while it ran", async () => {
@@ -155,28 +173,4 @@ test("a submit that sends no key does not restore work if another input arrived 
   expect(
     refusalOf(await asSeat.done({ result: "the parser is built", workId: "task-1" })).reason,
   ).toStartWith("work-superseded:");
-});
-
-test("while a run is closing after Done, submit and submitDraft with a draft are refused seat-closing and a look still works", async () => {
-  const { daemon, program, asSeat } = await startWorking();
-  program.setBox(TYPED);
-  const seen = unwrap(await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT })));
-  if (seen.draft === undefined) {
-    throw new Error("the look reported no draft");
-  }
-  unwrap(await asSeat.done({ result: "the parser is built", workId: "task-1" }));
-
-  const refusedSubmit = refusalOf(await drive(daemon.root, daemon.host.submit({ seat: SEAT, text: TYPED })));
-  expect(refusedSubmit.error).toBe("BACKEND_DENIED");
-  expect(refusedSubmit.reason).toStartWith("seat-closing:");
-
-  const refusedPress = refusalOf(
-    await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT, draft: seen.draft.id })),
-  );
-  expect(refusedPress.error).toBe("BACKEND_DENIED");
-  expect(refusedPress.reason).toStartWith("seat-closing:");
-
-  const stillLook = unwrap(await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT })));
-  expect(stillLook).toMatchObject({ outcome: "draft", enterPresses: 0, draft: { id: seen.draft.id } });
-  expect(program.turns()).toHaveLength(1);
 });

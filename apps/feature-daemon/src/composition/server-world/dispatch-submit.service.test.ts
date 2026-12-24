@@ -39,23 +39,19 @@ describe("submit through the dispatcher", () => {
     expect(reply).toEqual({ submitted: true, attempts: 1, screenHash: renderScreenHash(frame.value.hash) });
   });
 
-  test("refuses a login shell seat, where Enter would execute the text, and types nothing into it", async () => {
+  test("submit refuses a missing screen and never executes text in a login shell, including wake text", async () => {
     const world = harness();
-    await world.run("declare", { seat: SHELL, provider: "shell", workDir: "/home/m/x" });
-    await world.run("start", { seat: SHELL });
+    const missing = refusalOf(await world.run("submit", { seat: "ghost", text: "hello" }));
 
+    expect(missing.code).toBe("UNKNOWN_SEAT");
+    await world.run("declare", { seat: SHELL, provider: "shell", workDir: "/home/m/x" });
+    const started = replyOf(await world.run("start", { seat: SHELL }));
+    expect(started.wakeSent).toBe(false);
+    expect(typedInto(world, seatNamed(SHELL))).toBe("");
     const refusal = refusalOf(await world.run("submit", { seat: SHELL, text: "rm -rf build" }));
 
     expect(refusal.code).toBe("BACKEND_DENIED");
     expect(refusal.reason).toContain("login shell");
     expect(typedInto(world, seatNamed(SHELL))).toBe("");
-  });
-
-  test("refuses a seat the daemon has no screen for as an unknown seat", async () => {
-    const world = harness();
-
-    const refusal = refusalOf(await world.run("submit", { seat: "ghost", text: "hello" }));
-
-    expect(refusal.code).toBe("UNKNOWN_SEAT");
   });
 });

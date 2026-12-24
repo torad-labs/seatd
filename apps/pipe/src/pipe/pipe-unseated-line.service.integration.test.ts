@@ -62,10 +62,11 @@ describe("a launcher that cannot reach seatd", () => {
 });
 
 describe("a launcher whose seatd does not answer within the deadline", () => {
-  test("says so once, and the program runs without a seat", async () => {
+  test("waits for the deadline, reports it once and runs the program without a seat", async () => {
     await inScene({ pipeSpawn: "never" }, async ({ daemon, host, deps, lines }) => {
       const running = runPipe(argvFor(daemon.root), deps);
       await until(() => daemon.sent("pipeSpawn").length === 1, "the admission asked for");
+      expect(host.started).toHaveLength(0);
       host.passDeadline();
       await until(() => host.started.length === 1, "the program started without a seat");
       const [unseated] = host.started;

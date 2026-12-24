@@ -49,44 +49,30 @@ const FIELDS = [
   { field: "boot", put: (text: string): FolderOwner => owner({ origin: { ...HERE, bootId: text } }) },
 ];
 
-test.each(FIELDS.flatMap((field) => BLANKS.map((blank) => ({ ...field, ...blank }))))(
-  "an owner record that names its $field in $label reads back as written, and that field names nothing",
-  ({ put, text }) => {
-    const said = put(text);
-    expect(ownerOf(ownerTextOf(said))).toEqual(said);
-    expect(namedBy(text)).toBeUndefined();
-    expect(isEveryFieldNamed(said)).toBe(false);
-  },
-);
-
-test("an owner record that names its session in words, or says it has none, reads as what it says", () => {
+test("an owner field reads as it was written, and is evidence of identity unless it is blank", () => {
   expect(ownerOf(namedAs("session-b"))?.session.id).toBe("session-b");
   expect(ownerOf(namedAs(" session b "))?.session.id).toBe(" session b ");
   expect(ownerOf(namedAs(null))).toEqual({ ...owner(), session: { id: undefined, launcher: LAUNCHER } });
   expect(isEveryFieldNamed(owner())).toBe(true);
   expect(isEveryFieldNamed(owner({ session: { id: undefined, launcher: LAUNCHER } }))).toBe(true);
+  for (const { text, label } of BLANKS) {
+    expect(namedBy(text), label).toBeUndefined();
+    for (const { field, put } of FIELDS) {
+      const said = put(text);
+      expect(ownerOf(ownerTextOf(said)), `${field}: ${label}`).toEqual(said);
+      expect(isEveryFieldNamed(said), `${field}: ${label}`).toBe(false);
+    }
+    const pidSpace = { pidDomain: text, bootId: HERE.bootId };
+    expect(originScopeOf(pidSpace, pidSpace), label).toBe("unknown");
+    expect(mayAdopt(owner({ origin: pidSpace }), { ...ASKED, pidDomain: text }), label).toBe(false);
+    const blank = owner({ session: { id: text, launcher: LAUNCHER } });
+    expect(mayAdopt(blank, { ...ASKED, resumeId: text, pidDomain: HERE.pidDomain }), label).toBe(false);
+    expect(mayAdopt(blank, { ...ASKED, pidDomain: HERE.pidDomain }), label).toBe(false);
+  }
 });
 
-test.each(BLANKS)(
-  "a blank pid space is no pid space: two records of one, and a host that read one, are not the same pid space ($label)",
-  ({ text }) => {
-    const blank = { pidDomain: text, bootId: HERE.bootId };
-    expect(originScopeOf(blank, blank)).toBe("unknown");
-    expect(mayAdopt(owner({ origin: blank }), { ...ASKED, pidDomain: text })).toBe(false);
-  },
-);
-
-test.each(BLANKS)(
-  "a blank session is no session: a resume of one, and of the session it was written over, does not take it over ($label)",
-  ({ text }) => {
-    const blank = owner({ session: { id: text, launcher: LAUNCHER } });
-    expect(mayAdopt(blank, { ...ASKED, resumeId: text, pidDomain: HERE.pidDomain })).toBe(false);
-    expect(mayAdopt(blank, { ...ASKED, pidDomain: HERE.pidDomain })).toBe(false);
-  },
-);
-
-/** A folder nothing runs from, made by one session, its owner record then naming its session as `text`. */
-async function doneFolderNaming(world: CarriedWorld, text: string): Promise<string> {
+/** A finished folder on which the owner record can be changed between sweeps. */
+async function doneFolder(world: CarriedWorld): Promise<string> {
   const first = world.translator({ session: SESSION });
   const done = first.connect();
   const ended = await world.serve(done, { callId: "call-done", rowId: ROW, command: "echo ready" });
@@ -94,28 +80,21 @@ async function doneFolderNaming(world: CarriedWorld, text: string): Promise<stri
     throw new Error("the folder's command did not end well");
   }
   first.witnesses.closeAll();
-  putSessionId(done.dir, text);
   return done.dir;
 }
 
-test.each(BLANKS)(
-  "a folder nothing runs from whose owner record names its session in $label is not swept by another session's start",
-  async ({ text }) => {
-    await inCarriedWorld(async (world) => {
-      const dir = await doneFolderNaming(world, text);
-      const before = await namesUnder(dir);
-      const other = world.translator({ session: { id: "session-z", launcher: OTHER_LAUNCHER } });
-      await other.witnesses.takeOver(UNRELATED).swept;
-      await other.witnesses.takeOver(UNRELATED).swept;
-      expect(await namesUnder(dir)).toEqual(before);
-    });
-  },
-);
-
-test("the same folder, its owner record naming its session in words, is swept by another session's start", async () => {
+test("an unrelated sweep keeps a finished folder until its session can be identified", async () => {
   await inCarriedWorld(async (world) => {
-    const dir = await doneFolderNaming(world, "session-q");
+    const dir = await doneFolder(world);
     const other = world.translator({ session: { id: "session-z", launcher: OTHER_LAUNCHER } });
+    for (const { label, text } of BLANKS) {
+      putSessionId(dir, text);
+      const before = await namesUnder(dir);
+      await other.witnesses.takeOver(UNRELATED).swept;
+      await other.witnesses.takeOver(UNRELATED).swept;
+      expect(await namesUnder(dir), label).toEqual(before);
+    }
+    putSessionId(dir, "session-q");
     // A lease just given back can be refused for a moment: the sweep is started again until it has removed it.
     await waitFor(
       async (): Promise<boolean> => {
@@ -144,32 +123,7 @@ const NOBODYS: readonly Named[] = [
   { label: "as none", id: null, isRowRefused: false },
 ];
 
-test.each(NOBODYS)(
-  "a row id that two folders of one session record is nobody's when the second's owner record names its session $label: its Stop is refused, and neither command is signalled",
-  async ({ id, isRowRefused }) => {
-    await inCarriedWorld(async (world) => {
-      const first = world.translator({ session: SESSION });
-      const one = first.connect();
-      const two = first.connect();
-      const shells = [
-        await world.serve(one, { callId: "call-one", rowId: ROW }),
-        await world.serve(two, { callId: "call-two", rowId: ROW }),
-      ];
-      first.witnesses.closeAll();
-      putSessionId(two.dir, id);
-      if (isRowRefused) {
-        run("chmod", "644", `${two.dir}/rows/${ROW}.json`);
-      }
-      const next = world.translator({ session: SESSION });
-      await taken(next, ASKED, ROW);
-      expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
-      await Bun.sleep(SETTLE_MS);
-      expect(shells.map((shell) => isProcessRunning(shell.pid))).toEqual([true, true]);
-    });
-  },
-);
-
-test("a row id that a folder of another session records too, named in words, is this session's own: its Stop ends its command, and the other runs on", async () => {
+test("a shared row refuses Stop until its second owner names a different session", async () => {
   await inCarriedWorld(async (world) => {
     const first = world.translator({ session: SESSION });
     const one = first.connect();
@@ -177,6 +131,24 @@ test("a row id that a folder of another session records too, named in words, is 
     const stopped = await world.serve(one, { callId: "call-one", rowId: ROW });
     const other = await world.serve(two, { callId: "call-two", rowId: ROW });
     first.witnesses.closeAll();
+    const record = `${two.dir}/rows/${ROW}.json`;
+    for (const { label, id, isRowRefused } of NOBODYS) {
+      putSessionId(two.dir, id);
+      if (isRowRefused) {
+        run("chmod", "644", record);
+      }
+      const next = world.translator({ session: SESSION });
+      const { swept } = await taken(next, ASKED, ROW);
+      expect(await next.witnesses.carried.stop(ROW), label).toEqual({ outcome: "ambiguous" });
+      await swept;
+      next.witnesses.closeAll();
+      await Bun.sleep(SETTLE_MS);
+      expect(isProcessRunning(stopped.pid), label).toBe(true);
+      expect(isProcessRunning(other.pid), label).toBe(true);
+      if (isRowRefused) {
+        run("chmod", "600", record);
+      }
+    }
     putSessionId(two.dir, "session-z");
     const next = world.translator({ session: SESSION });
     await taken(next, ASKED, ROW);

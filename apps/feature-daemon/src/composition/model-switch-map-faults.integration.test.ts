@@ -16,28 +16,35 @@ import {
 
 const AGY_ON = { family: "antigravity", harness: "antigravity", enabled: true };
 
-test.each([
-  [
-    "a newer version",
-    JSON.stringify({ version: 2, families: [] }),
-    "has version 2; this seatd reads version 1",
-  ],
-  ["text that is no JSON object", "[1, 2", "is not a JSON object"],
-  ["a map whose families is no list", JSON.stringify({ version: 1, families: {} }), "has no `families` list"],
-])("%s changes nothing and says why in one line", async (_name: string, text: string, reason: string) => {
+test("each rejected map refresh explains the fault once and retains the profile's switches", async () => {
   const home = await newHome();
   const source = await home.source();
-  await home.writeMap(text);
+  for (const [fault, text, reason] of [
+    [
+      "a newer version",
+      JSON.stringify({ version: 2, families: [] }),
+      "has version 2; this seatd reads version 1",
+    ],
+    ["text that is no JSON object", "[1, 2", "is not a JSON object"],
+    [
+      "a map whose families is no list",
+      JSON.stringify({ version: 1, families: {} }),
+      "has no `families` list",
+    ],
+  ] as const) {
+    await home.writeMap(text);
 
-  const changes = source.refresh();
+    const changes = source.refresh();
 
-  expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
-    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
-  ]);
-  expect(changes).toEqual([{ level: "warn", message: expect.stringContaining(reason) }]);
-  expect(source.describe().find((line) => line.includes("Splice's harness map"))).toContain(
-    "the profile's own switches are in force",
-  );
+    expect(source.planSwitchesOf(CLAUDE).modelSwitches, fault).toEqual([
+      seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
+    ]);
+    expect(changes, fault).toEqual([{ level: "warn", message: expect.stringContaining(reason) }]);
+    expect(
+      source.describe().find((line) => line.includes("Splice's harness map")),
+      fault,
+    ).toContain("the profile's own switches are in force");
+  }
 });
 
 test("a map that cannot be read, a folder in its place, changes nothing and says why", async () => {

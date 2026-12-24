@@ -25,15 +25,6 @@ import { unpinAgyConversation } from "./agy-pinned-servers.sqlite.ts";
  * How the store is read, beside `agy` and its WAL, is `agy-pinned-servers-reads.sqlite.integration.test.ts`'s.
  */
 
-test("a conversation's bridge servers are taken out of agy's own store, and a second run finds it clean", async () => {
-  await withStore([metadataWith(BRIDGE_SPEC)], async (home, path) => {
-    const kept = keptBy([]);
-    expect(await unpinAgyConversation(home, CONVERSATION, kept)).toEqual({ kind: "clean", removed: 1 });
-    expect(rowsOf(path)).toEqual([EMPTIED]);
-    expect(await unpinAgyConversation(home, CONVERSATION, kept)).toEqual({ kind: "clean", removed: 0 });
-  });
-});
-
 test("the one row is rewritten even when its id is NULL, which SQLite allows in a text primary key", async () => {
   await withStore(
     [metadataWith(BRIDGE_SPEC)],
@@ -48,21 +39,27 @@ test("the one row is rewritten even when its id is NULL, which SQLite allows in 
   );
 });
 
-test("the row's original is handed over byte for byte while the store still holds it, before the row changes", async () => {
+test("the original is kept before rewriting and a second unpin finds a clean store", async () => {
   const original = metadataWith(BRIDGE_SPEC);
   await withStore([original], async (home, path) => {
     const storeWhenKept: Uint8Array[][] = [];
     const originals: Uint8Array[] = [];
-    await unpinAgyConversation(home, CONVERSATION, {
+    const changed = await unpinAgyConversation(home, CONVERSATION, {
       keepOriginal: (bytesKept: Uint8Array): KeptOriginal => {
         storeWhenKept.push([...rowsOf(path)]);
         originals.push(Uint8Array.from(bytesKept));
         return { kind: "saved" };
       },
     });
+    expect(changed).toEqual({ kind: "clean", removed: 1 });
     expect(storeWhenKept).toEqual([[original]]);
     expect(originals).toEqual([original]);
     expect(rowsOf(path)).toEqual([EMPTIED]);
+    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
+      kind: "clean",
+      removed: 0,
+    });
+    expect(originals).toEqual([original]);
   });
 });
 

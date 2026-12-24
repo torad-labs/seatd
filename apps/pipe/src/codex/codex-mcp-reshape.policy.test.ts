@@ -63,15 +63,16 @@ test("makes scope required in ccd_turn update_plan before the list is compacted"
   expect(recordField(schema, "properties")).toBeDefined();
 });
 
-test("a Desktop server that says nothing of itself is described by its guide, under either of its names", () => {
-  const none = { toolsListResult: { tools: [{ name: "update_plan" }] }, extraNote: undefined };
-  const turn = withMcpServerInstructions("ccd_turn", { protocolVersion: "2025-11-25" }, none);
+test("only missing instructions use a built-in guide or synthesized tool list", () => {
+  const unidentified = { toolsListResult: { tools: [{ name: "update_plan" }] }, extraNote: undefined };
+  const turn = withMcpServerInstructions("ccd_turn", { protocolVersion: "2025-11-25" }, unidentified);
   expect(turn.instructions).toStartWith("Turn UI: `update_plan` for multi-step task checklists");
-  const browser = withMcpServerInstructions("Claude Browser", { protocolVersion: "2025-11-25" }, none);
+  const browser = withMcpServerInstructions(
+    "Claude Browser",
+    { protocolVersion: "2025-11-25" },
+    unidentified,
+  );
   expect(browser.instructions).toStartWith("Built-in browser & preview pane");
-});
-
-test("server instructions are synthesized when missing, and Desktop's own text is kept", () => {
   const none = { toolsListResult: undefined, extraNote: undefined };
   const custom = withMcpServerInstructions(
     "custom_desktop_tool",

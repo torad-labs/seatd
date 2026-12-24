@@ -27,10 +27,7 @@ const windows: readonly WorkspaceWindow[] = [
   { id: "logs", name: "logs", root: { kind: "pane", id: "p4", seat: "builder" } },
 ];
 
-test("a workspace shows every seat its panes name, each once, whichever side of a split the pane is on", () => {
+test("workspace seat membership is the distinct set of leaves, empty with no windows", () => {
   expect([...workspaceSeats(windows)].sort()).toEqual(["builder", "reviewer", "tester"]);
-});
-
-test("a workspace with no window shows no seat", () => {
   expect(workspaceSeats([])).toEqual([]);
 });

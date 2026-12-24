@@ -34,43 +34,50 @@ function pasted(world: BridgeWorld): string[] {
 }
 
 describe("an empty box takes a whole message", () => {
-  test("a 3,000-character, 30-line message goes in as pastes under the fold rule and answers entered", async () => {
-    const world = await bridgeWorld();
-    let before = -1;
-    const answer = await world.drive(
-      world.entry.enter(world.seat, {
-        text: LONG_TEXT,
-        resumeAt: 0,
-        signal: new AbortController().signal,
-        onTyping: (): void => {
-          before = world.program.received().length;
-        },
-        onEnter: (): void => undefined,
-      }),
-    );
+  test("a message goes in as pastes under the fold rule and one Enter, under a named top rule and past a mode prefix alike", async () => {
+    for (const [label, options, text] of [
+      ["a 3,000-character, 30-line message", {}, LONG_TEXT],
+      [
+        "a named session, whose box scrolls under a rule that ends in its name",
+        { sessionName: "eli-midday" },
+        LONG_TEXT,
+      ],
+      ["a leading ! the box does not show", {}, "!echo hi"],
+    ] as const) {
+      const world = await bridgeWorld(options);
+      world.program.enableShellMode();
+      let sentAtTyping: number | undefined;
+      const answer = await world.drive(
+        world.entry.enter(world.seat, {
+          text,
+          resumeAt: 0,
+          signal: new AbortController().signal,
+          onTyping: (): void => {
+            sentAtTyping = world.program.received().length;
+          },
+          onEnter: (): void => undefined,
+        }),
+      );
 
-    expect(before).toBe(0);
-    expect(answer).toEqual({ kind: "entered", isSeatIdle: true });
-    const pieces = pasted(world);
-    expect(pieces.join("")).toBe(LONG_TEXT);
-    expect(pieces.every((piece) => piece.length <= FOLD_CHARS)).toBe(true);
-    expect(pieces.every((piece) => piece.split("\n").length - 1 <= FOLD_NEWLINES)).toBe(true);
-    expect(world.program.turns()).toEqual([LONG_TEXT]);
-    expect(world.program.received().filter((keys) => keys === "\r")).toHaveLength(1);
-  });
-
-  test("a named session, whose box scrolls under a top rule that ends in its name, takes the message whole", async () => {
-    const world = await bridgeWorld({ sessionName: "eli-midday" });
-
-    const answer = await enterText(world, LONG_TEXT);
-
-    expect(answer).toEqual({ kind: "entered", isSeatIdle: true });
-    expect(world.program.turns()).toEqual([LONG_TEXT]);
+      expect(sentAtTyping, label).toBe(0);
+      expect(answer, label).toEqual({ kind: "entered", isSeatIdle: true });
+      const pieces = pasted(world);
+      expect(pieces.join(""), label).toBe(text);
+      expect(Math.max(...pieces.map((piece) => piece.length)), label).toBeLessThanOrEqual(FOLD_CHARS);
+      expect(Math.max(...pieces.map((piece) => piece.split("\n").length - 1)), label).toBeLessThanOrEqual(
+        FOLD_NEWLINES,
+      );
+      expect(world.program.turns(), label).toEqual([text]);
+      expect(
+        world.program.received().filter((keys) => keys === "\r"),
+        label,
+      ).toHaveLength(1);
+    }
   });
 });
 
 describe("what holds a message, with nothing typed", () => {
-  test("a held draft remains visible to look when the program starts working", async () => {
+  test("a held draft stays in the box and remains visible when the seat starts working", async () => {
     const world = await bridgeWorld();
     world.program.setBox("half a thought");
 
@@ -79,7 +86,6 @@ describe("what holds a message, with nothing typed", () => {
     expect(answer).toEqual({ kind: "held", reason: "draft-in-box", box: "half a thought" });
     expect(world.program.received()).toEqual([]);
     expect(world.program.box()).toBe("half a thought");
-
     world.program.setWorking(true);
 
     const seen = await world.drive(world.entry.look(world.seat));
@@ -106,36 +112,28 @@ describe("what holds a message, with nothing typed", () => {
     expect(world.program.received()).toEqual([]);
   });
 
-  test("a profile with no input box refuses no-input-box", async () => {
-    const world = await bridgeWorld({ hasInputBox: false });
-
-    const answer = await enterText(world, "hello");
-
-    expect(answer).toEqual({ kind: "refused", reason: "no-input-box" });
-  });
-
-  test("a message ending in a backslash is refused trailing-backslash before anything is typed", async () => {
-    const world = await bridgeWorld();
-
-    const answer = await enterText(world, "a line that ends with a slash\\");
-
-    expect(answer).toMatchObject({ kind: "refused", reason: "trailing-backslash" });
-    expect(world.program.received()).toEqual([]);
+  test("unsupported profiles and unsafe line endings are refused before the first key", async () => {
+    for (const [options, text, answer] of [
+      [{ hasInputBox: false }, "hello", { kind: "refused", reason: "no-input-box" }],
+      [
+        {},
+        "a line that ends with a slash\\",
+        {
+          kind: "refused",
+          reason: "trailing-backslash",
+          detail: "a message ending in \\ would make Enter add a line break, not send it",
+        },
+      ],
+    ] as const) {
+      const world = await bridgeWorld(options);
+      expect(await enterText(world, text), answer.reason).toEqual(answer);
+      expect(world.program.received(), answer.reason).toEqual([]);
+    }
   });
 });
 
-describe("entry past a dialog, a mode prefix and a failed Enter", () => {
-  test("a leading ! the program takes as a mode switch is expected without it", async () => {
-    const world = await bridgeWorld();
-    world.program.enableShellMode();
-
-    const answer = await enterText(world, "!echo hi");
-
-    expect(answer).toMatchObject({ kind: "entered" });
-    expect(world.program.turns()).toEqual(["!echo hi"]);
-  });
-
-  test("a dialog blocks all keys before typing but is heldAfterEnter if it opens on the single Enter", async () => {
+describe("entry past a dialog", () => {
+  test("an open dialog blocks all keys, but one opening on Enter holds the message after submission", async () => {
     const world = await bridgeWorld();
     world.program.showDialog(true);
 
@@ -144,7 +142,6 @@ describe("entry past a dialog, a mode prefix and a failed Enter", () => {
     expect(blocked).toMatchObject({ kind: "held", reason: "question-open" });
     expect(world.program.received()).toEqual([]);
     expect(world.program.keysIntoDialog()).toBe(0);
-
     world.program.showDialog(false);
     world.program.openDialogOnNextEnter();
 
@@ -153,16 +150,6 @@ describe("entry past a dialog, a mode prefix and a failed Enter", () => {
     expect(answer).toEqual({ kind: "heldAfterEnter", reason: "question-open" });
     expect(world.program.received().filter((keys) => keys === "\r")).toHaveLength(1);
     expect(world.program.turns()).toEqual([]);
-  });
-
-  test("seatWasIdle is false when the screen shows the program working", async () => {
-    const world = await bridgeWorld();
-    world.program.setWorking(true);
-
-    const answer = await enterText(world, "hello");
-
-    expect(answer).toEqual({ kind: "entered", isSeatIdle: false });
-    expect(world.program.queued()).toEqual(["hello"]);
   });
 });
 
@@ -180,65 +167,49 @@ test("a refusal as typing resumes does not claim the earlier pieces were never t
   expect(world.program.turns()).toEqual([]);
 });
 
-describe("a dialog that takes focus in the middle of an entry", () => {
-  test("stops the typing with nothing sent into it, and the same message resumes at its next piece once it closes", async () => {
+test("a dialog freezes the same prefix across retries; only a resumed turn submits, cancellation erases", async () => {
+  for (const action of ["resume", "cancel"] as const) {
     const world = await bridgeWorld();
     let pastesSeen = 0;
     world.program.afterInput((keys: string): void => {
       if (keys.startsWith("\u001b[200~")) {
         pastesSeen += 1;
-      }
-      if (pastesSeen === 2 && !world.program.keysIntoDialog()) {
-        world.program.showDialog(true);
-      }
-    });
-
-    const paused = await enterText(world, LONG_TEXT);
-    const sentWhenPaused = world.program.received().length;
-    const stillAsking = await enterText(world, LONG_TEXT, typedPiecesOf(paused));
-    expect(stillAsking).toEqual({ kind: "held", reason: "question-open", typedPieces: 2 });
-    expect(world.program.received()).toHaveLength(sentWhenPaused);
-
-    world.program.showDialog(false);
-    const resumed = await enterText(world, LONG_TEXT, typedPiecesOf(stillAsking));
-
-    expect(paused).toEqual({ kind: "held", reason: "question-open", typedPieces: 2 });
-    expect(world.program.keysIntoDialog()).toBe(0);
-    expect(resumed).toEqual({ kind: "entered", isSeatIdle: true });
-    expect(world.program.received().length).toBeGreaterThan(sentWhenPaused);
-    expect(world.program.turns()).toEqual([LONG_TEXT]);
-  });
-
-  test("cancelling the paused message erases what seatd typed of it, and nothing else", async () => {
-    const world = await bridgeWorld();
-    let pastesSeen = 0;
-    world.program.afterInput((keys: string): void => {
-      if (keys.startsWith("\u001b[200~")) {
-        pastesSeen += 1;
-      }
-      if (pastesSeen === 2) {
-        world.program.showDialog(true);
-        pastesSeen += 1;
+        if (pastesSeen === 2) {
+          world.program.showDialog(true);
+        }
       }
     });
     const paused = await enterText(world, LONG_TEXT);
+    expect(paused, action).toEqual({ kind: "held", reason: "question-open", typedPieces: 2 });
+    const count = typedPiecesOf(paused);
+    const received = [...world.program.received()];
+    expect(await enterText(world, LONG_TEXT, count), action).toEqual(paused);
+    expect(world.program.received(), action).toEqual(received);
     world.program.showDialog(false);
-
-    const erased = await world.drive(
-      world.entry.erase(world.seat, LONG_TEXT, { typedPieces: typedPiecesOf(paused) }),
-    );
-
-    expect(erased).toEqual({ kind: "erased" });
-    expect(world.program.box()).toBe("");
-    expect(world.program.turns()).toEqual([]);
-  });
+    let answer: unknown;
+    if (action === "resume") {
+      answer = await enterText(world, LONG_TEXT, count);
+    } else {
+      answer = await world.drive(world.entry.erase(world.seat, LONG_TEXT, { typedPieces: count }));
+    }
+    const expected = {
+      resume: { answer: { kind: "entered", isSeatIdle: true }, turns: [LONG_TEXT] },
+      cancel: { answer: { kind: "erased" }, turns: [] },
+    };
+    expect({ answer, turns: world.program.turns() }, action).toEqual(expected[action]);
+    expect(world.program.keysIntoDialog(), action).toBe(0);
+    expect(world.program.received().length, action).toBeGreaterThan(received.length);
+    expect(world.program.box(), action).toBe("");
+  }
 });
 
-describe("look, erase and interrupt", () => {
-  test("interrupt sends one Escape while the screen shows the program working, and nothing while idle or behind a dialog", async () => {
+describe("erase and interrupt", () => {
+  test("only working seats queue the turn and accept one interrupt, never behind a dialog", async () => {
     const world = await bridgeWorld();
     const idle = await world.drive(world.entry.interrupt(world.seat));
     world.program.setWorking(true);
+    expect(await enterText(world, "hello")).toEqual({ kind: "entered", isSeatIdle: false });
+    expect(world.program.queued()).toEqual(["hello"]);
     const sent = await world.drive(world.entry.interrupt(world.seat));
     world.program.setWorking(true);
     world.program.showDialog(true);

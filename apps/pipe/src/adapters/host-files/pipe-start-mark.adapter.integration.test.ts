@@ -59,17 +59,16 @@ testsOn("linux", () => {
       });
     });
 
-    test.each([{ refused: "/nonexistent/start-" }, { refused: "/tmp/no\0such/start-" }])(
-      "goes in the next folder where one cannot be made, for whatever reason",
-      ({ refused }) => {
+    test("a failed prefix is skipped, or prevents a mark when it is the only choice", () => {
+      for (const refused of ["/nonexistent/start-", "/tmp/no\0such/start-"]) {
         inFolder((folder) => {
           const mark = createStartMark({ flock: "flock", dirPrefixes: [refused, `${folder}/start-`] });
-          expect(mark?.read()).toBe("absent");
-          expect(readdirSync(folder)).toHaveLength(1);
+          expect(mark?.read(), refused).toBe("absent");
+          expect(readdirSync(folder), refused).toHaveLength(1);
           mark?.clear();
-          expect(createStartMark({ flock: "flock", dirPrefixes: [refused] })).toBeUndefined();
+          expect(createStartMark({ flock: "flock", dirPrefixes: [refused] }), refused).toBeUndefined();
         });
-      },
-    );
+      }
+    });
   });
 });

@@ -13,6 +13,7 @@ import {
   PERMISSION_ASK,
   typed,
 } from "./_pipe-clear-scene.ts";
+import type { FakeProcess } from "./_pipe-host.ts";
 import { identity, launch, PLAN } from "./_pipe-meter-scene.ts";
 import { askUserQuestionLine, createScene, desktopReplyLine } from "./_pipe-question-scene.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
@@ -45,7 +46,15 @@ test("a permission reusing a question id is never answerable as a question", asy
   expect(tracker.tryInterceptStdin(desktopReplyLine("q", "deny"))).toBe(false);
 });
 
-test("overlapping permissions and questions accrue one wall interval through adoption", async () => {
+function askForPermission(child: FakeProcess | undefined): void {
+  // Only the well-formed prompt counts, even if it is repeated.
+  child?.say(APPROVAL.replace("can_use_tool", "mcp_message").replace("ask-1", "mcp"));
+  child?.say(APPROVAL.replace('"Bash"', '""').replace("ask-1", "invalid"));
+  child?.say(APPROVAL);
+  child?.say(APPROVAL);
+}
+
+test("overlapping prompts accrue one wait across adoption; the gap before the next group is free", async () => {
   const pipeSpawn = switchPlan(PROGRAM, PLAIN_ARGS);
   const script = { pipeSpawn, fleetMeter: ACCEPTED };
   await inScene(script, async (scene) => {
@@ -56,19 +65,10 @@ test("overlapping permissions and questions accrue one wall interval through ado
     host.send(`${INITIALIZE}\n`);
     await until(() => latest()?.approvals === 0, "registered");
     const [child] = host.started;
-    child?.say(APPROVAL.replace("can_use_tool", "mcp_message").replace("ask-1", "mcp"));
-    child?.say(APPROVAL.replace('"Bash"', '""').replace("ask-1", "invalid"));
-    child?.say(APPROVAL);
-    child?.say(APPROVAL);
+    askForPermission(child);
     await until(() => latest()?.approvals === 1 && seen().includes(APPROVAL), "one permission");
-    expect(latest()).toEqual({
-      ...identity(child?.pid),
-      questions: 0,
-      approvals: 1,
-      results: 0,
-      isMetered: false,
-      isTurnOpen: true,
-    });
+    const open = { ...identity(child?.pid), results: 0, isMetered: false, isTurnOpen: true };
+    expect(latest()).toEqual({ ...open, questions: 0, approvals: 1 });
     now += STEP;
     child?.say(ASK);
     await until(() => latest()?.questions === 1, "a question too");
@@ -84,33 +84,13 @@ test("overlapping permissions and questions accrue one wall interval through ado
     child?.say('{"type":"control_cancel_request","request_id":"q"}');
     await until(() => latest()?.questions === 0, "question cancelled");
     expect(latest()?.humanWaitMs).toBe(now);
-    expect(JSON.stringify(daemon.sent("fleetMeter"))).not.toContain("private");
-    expect(child?.read?.join("")).toBe(`${INITIALIZE}\n${desktopReplyLine("ask-1", "deny")}\n`);
-    expect(await finish()).toBe(0);
-  });
-});
-
-test("a gap between prompt groups is not billed as wait, and a result ends the remaining wait", async () => {
-  const pipeSpawn = switchPlan(PROGRAM, PLAIN_ARGS);
-  await inScene({ pipeSpawn, fleetMeter: ACCEPTED }, async (scene) => {
-    const { host, daemon } = scene;
-    let now = 0;
-    const argv = cliArgv(daemon.root, PROGRAM, PLAIN_ARGS);
-    const { finish, latest } = launch(scene, argv, (): number => now);
-    host.send(`${INITIALIZE}\n`);
-    await until(() => latest()?.questions === 0, "registered");
-    const [child] = host.started;
-    child?.say(ASK);
-    await until(() => latest()?.questions === 1, "first wait");
-    now += STEP;
-    child?.say('{"type":"control_cancel_request","request_id":"q"}');
-    await until(() => latest()?.questions === 0, "first wait ended");
+    const firstWait = now;
     const idleMs = STEP;
     now += idleMs;
-    child?.say(APPROVAL);
     child?.say(APPROVAL.replace("ask-1", "ask-2"));
+    child?.say(APPROVAL.replace("ask-1", "ask-3"));
     await until(() => latest()?.approvals === 2, "two permissions");
-    expect(latest()?.humanWaitMs).toBe(STEP);
+    expect(latest()?.humanWaitMs).toBe(firstWait);
     now += STEP;
     child?.say('{"type":"control_cancel_request","request_id":"ask-2"}');
     await until(() => latest()?.approvals === 1, "only one permission withdrawn");
@@ -118,6 +98,8 @@ test("a gap between prompt groups is not billed as wait, and a result ends the r
     child?.say(RESULT);
     await until(() => latest()?.results === 1, "turn ended");
     expect(latest()).toMatchObject({ questions: 0, approvals: 0, humanWaitMs: now - idleMs });
+    expect(JSON.stringify(daemon.sent("fleetMeter"))).not.toContain("private");
+    expect(child?.read?.join("")).toBe(`${INITIALIZE}\n${desktopReplyLine("ask-1", "deny")}\n`);
     expect(await finish()).toBe(0);
   });
 });

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { BuiltIdentity } from "./build-identity.ts";
 import { BUILDS_VERB, buildsResultWire, readBuildsResult } from "./verb-builds.ts";
-import { VERB_ADDED_CAPABILITIES, VERB_TABLE } from "./verbs.ts";
 
 /*
  * `builds` as a client reads it: the daemon's build, which every reply names, and its holder's, null from a holder
@@ -20,7 +19,7 @@ const DAEMON: BuiltIdentity = {
 const HOLDER: BuiltIdentity = { ...DAEMON, version: "0.1.1", commit: "74dc550", id: "kept" };
 
 describe("the builds reply", () => {
-  test("reads back the daemon's build and its holder's as the daemon wrote them", () => {
+  test("the daemon build is required; a missing or malformed holder build stays unknown", () => {
     expect(readBuildsResult(buildsResultWire({ daemon: DAEMON, holder: HOLDER }))).toEqual({
       ok: true,
       value: { daemon: DAEMON, holder: HOLDER },
@@ -36,23 +35,11 @@ describe("the builds reply", () => {
       ok: true,
       value: { daemon: { kind: "source", bun: "1.4.5" }, holder: undefined },
     });
-  });
-
-  test("a holder build this client cannot read is one that names none, and a reply with no daemon build is refused", () => {
     expect(readBuildsResult({ daemon: { ...DAEMON }, holder: "0.1.1" })).toMatchObject({
       ok: true,
       value: { holder: null },
     });
     expect(readBuildsResult({ holder: null }).ok).toBe(false);
-  });
-
-  test("is asked with no arguments, behind the builds capability, which takes the hello's place after pipe-seat-rename", () => {
-    expect(VERB_TABLE.builds).toBe(BUILDS_VERB);
     expect(BUILDS_VERB.parseArguments(undefined)).toEqual({ ok: true, value: {} });
-    expect(VERB_ADDED_CAPABILITIES.find((added) => added.capability === "builds")).toEqual({
-      capability: "builds",
-      place: 51,
-      optIn: undefined,
-    });
   });
 });

@@ -15,18 +15,14 @@ const GONE_CODES = [
   "ERR_SOCKET_CLOSED",
 ];
 
-test.each(GONE_CODES)("a failure coded %s is a terminal that is gone", (code) => {
-  expect(isClosedIoError(Object.assign(new Error("closed"), { code }))).toBe(true);
-});
-
-test("a failure with no code is a terminal that is gone when its message opens with the code's name", () => {
+test("a closed stream requires a recognized error code or, if absent, an error beginning with that code", () => {
+  for (const code of GONE_CODES) {
+    expect(isClosedIoError(Object.assign(new Error("closed"), { code })), code).toBe(true);
+  }
+  expect(isClosedIoError(Object.assign(new Error("EPIPE: said in words"), { code: "EACCES" }))).toBe(false);
   expect(isClosedIoError(new Error("EPIPE: broken pipe, write"))).toBe(true);
   expect(isClosedIoError(new Error("ERR_SOCKET_CLOSED: the socket is closed"))).toBe(true);
   expect(isClosedIoError(new Error("write after EPIPE"))).toBe(false);
-});
-
-test("any other failure is not: a code it carries decides, and a thrown value that is no error is not", () => {
-  expect(isClosedIoError(Object.assign(new Error("EPIPE: said in words"), { code: "EACCES" }))).toBe(false);
   expect(isClosedIoError(new Error("the disk is full"))).toBe(false);
   expect(isClosedIoError("EPIPE")).toBe(false);
   expect(isClosedIoError(null)).toBe(false);

@@ -61,142 +61,66 @@ const ROW: fc.Arbitrary<CarriedRowRecord> = fc.record({
   isBackgrounded: fc.boolean(),
 });
 
-/** The names of the fields a record's text has. */
-function fieldsOf(text: string): ReadonlySet<string> {
-  return new Set(Object.keys(parseJsonRecordLine(text.trim()) ?? {}));
-}
-
-test("an owner record reads back as what was written, whoever holds the folder", () => {
-  fc.assert(
-    fc.property(OWNER, (owner) => {
-      expect(ownerOf(ownerTextOf(owner))).toEqual(owner);
-    }),
-  );
-});
-
-test("a row record reads back as what was written", () => {
-  fc.assert(
-    fc.property(ROW, (row) => {
-      expect(rowOf(rowTextOf(row))).toEqual(row);
-    }),
-  );
-});
-
-test("a record holds ids alone: an owner's and a row's fields are the ones named, and nothing more", () => {
-  fc.assert(
-    fc.property(OWNER, ROW, (owner, row) => {
-      expect(fieldsOf(ownerTextOf(owner))).toEqual(new Set(["format", "generation", "origin", "session"]));
-      expect(fieldsOf(rowTextOf(row))).toEqual(
-        new Set([
-          "format",
-          "generation",
-          "isBackgrounded",
-          "launch",
-          "launchName",
-          "rowId",
-          "taskType",
-          "toolUseId",
-        ]),
-      );
-    }),
-  );
-});
-
-/** The same record as another build would write it, or as a write cut short would leave it. */
-function altered(text: string, change: (record: Record<string, unknown>) => void): string {
-  const record: unknown = JSON.parse(text);
-  if (typeof record !== "object" || record === null) {
-    throw new Error("the record is not an object");
-  }
-  const fields: Record<string, unknown> = { ...record };
-  change(fields);
-  return JSON.stringify(fields);
-}
-
-test("an owner record of another format, or one that is not whole, names no owner", () => {
+test("only a complete, current owner record round-trips its ids and nothing else", () => {
+  expect(ownerOf(undefined)).toBeUndefined();
+  expect(ownerOf("")).toBeUndefined();
   fc.assert(
     fc.property(OWNER, (owner) => {
       const text = ownerTextOf(owner);
-      const without = (field: string): string =>
-        altered(text, (record) => {
-          delete record[field];
-        });
-      expect(ownerOf(undefined)).toBeUndefined();
-      expect(ownerOf("")).toBeUndefined();
+      const record = parseJsonRecordLine(text.trim());
+      expect<unknown>(record).toEqual({
+        format: 2,
+        generation: owner.generation,
+        origin: { bootId: owner.origin.bootId ?? null, pidDomain: owner.origin.pidDomain ?? null },
+        session: { id: owner.session.id ?? null, launcher: owner.session.launcher ?? null },
+      });
+      expect(ownerOf(text)).toEqual(owner);
       expect(ownerOf(text.slice(0, text.length / 2))).toBeUndefined();
-      expect(ownerOf(without("format"))).toBeUndefined();
-      expect(ownerOf(without("origin"))).toBeUndefined();
-      expect(ownerOf(without("session"))).toBeUndefined();
-      // The format before this one named a folder's holder by its pid: such a record is another build's.
-      expect(
-        ownerOf(
-          altered(text, (record) => {
-            record.format = 1;
-          }),
-        ),
-      ).toBeUndefined();
-      expect(
-        ownerOf(
-          altered(text, (record) => {
-            record.generation = "7";
-          }),
-        ),
-      ).toBeUndefined();
+      for (const patch of [
+        { format: undefined },
+        { origin: undefined },
+        { session: undefined },
+        // Format 1 named the folder's holder by pid.
+        { format: 1 },
+        { generation: "7" },
+      ]) {
+        expect(ownerOf(JSON.stringify({ ...record, ...patch })), Object.keys(patch).join()).toBeUndefined();
+      }
     }),
   );
 });
 
-test("a row record of another format, another kind of task, or an id that could not name its file is no row", () => {
+test("only an intact command row round-trips; it persists ids and state, never command text", () => {
+  expect(rowOf(undefined)).toBeUndefined();
   fc.assert(
     fc.property(ROW, (row) => {
       const text = rowTextOf(row);
-      const with_ = (field: string, value: unknown): string =>
-        altered(text, (record) => {
-          record[field] = value;
-        });
-      expect(rowOf(undefined)).toBeUndefined();
+      const record = parseJsonRecordLine(text.trim());
+      expect(record).toEqual({ format: 2, ...row, launch: row.launch ?? "pending" });
+      expect(rowOf(text)).toEqual(row);
+      expect(isRecordableRow(row)).toBe(true);
       expect(rowOf(text.slice(0, text.length / 2))).toBeUndefined();
-      expect(rowOf(with_("format", 0))).toBeUndefined();
-      expect(rowOf(with_("generation", "1"))).toBeUndefined();
-      expect(rowOf(with_("taskType", "local_agent"))).toBeUndefined();
-      expect(rowOf(with_("rowId", "../owner"))).toBeUndefined();
-      // What a row is known by is an id, never a line of a command or of a prompt.
-      expect(rowOf(with_("toolUseId", "sleep 600; echo done"))).toBeUndefined();
-      expect(rowOf(with_("launchName", "rm -rf /"))).toBeUndefined();
-      // Its launch is a token the hook minted, or one of the two words for none: never a name, or anything else.
-      expect(rowOf(with_("launch", "call-a"))).toBeUndefined();
-      expect(rowOf(with_("launch", "sleep 600"))).toBeUndefined();
-      expect(rowOf(with_("launch", null))).toBeUndefined();
-      expect(rowOf(with_("isBackgrounded", "yes"))).toBeUndefined();
+      for (const patch of [
+        { format: 0 },
+        { generation: "1" },
+        { taskType: "local_agent" },
+        { rowId: "../owner" },
+        { toolUseId: "sleep 600; echo done" },
+        { launchName: "rm -rf /" },
+        { launch: "call-a" },
+        { launch: "sleep 600" },
+        { launch: null },
+        { isBackgrounded: "yes" },
+        { invocation: 1 },
+        { task: 7 },
+      ]) {
+        expect(rowOf(JSON.stringify({ ...record, ...patch })), JSON.stringify(patch)).toBeUndefined();
+      }
     }),
   );
 });
 
 const TOKEN = "0a1b2c3d-0000-4000-8000-00000000000a";
-
-test.each([
-  { said: "pending", launch: undefined },
-  { said: "unnamed", launch: "unnamed" as const },
-  { said: "conflict", launch: "conflict" as const },
-  { said: TOKEN, launch: TOKEN },
-])(
-  "a row's record says $said of its launch and reads back as that alone: bound to none and to be looked up, bound to none and never looked up, disputed, or bound",
-  ({ said, launch }) => {
-    const row: CarriedRowRecord = {
-      generation: generationOf("0".repeat(EPOCH_DIGITS), 1),
-      rowId: "acp-task-00000000-0000-4000-8000-000000000001",
-      toolUseId: "call-a",
-      launchName: "call-a",
-      launch,
-      taskType: "local_bash",
-      isBackgrounded: true,
-    };
-    const text = rowTextOf(row);
-    expect(parseJsonRecordLine(text.trim())?.launch).toBe(said);
-    expect(rowOf(text)).toEqual(row);
-    expect(isRecordableRow(row)).toBe(true);
-  },
-);
 
 /** A row as its connection records it, apart from which invocation it is of. */
 const WAITING_ROW: CarriedRowRecord = {
@@ -209,85 +133,67 @@ const WAITING_ROW: CarriedRowRecord = {
   isBackgrounded: true,
 };
 
-test.each(["call-a#1", "call-a#27", "conversation-1/task-3#2"])(
-  "a row's record says it is of the invocation %j and reads back as that, and a record that does not say reads back as one that does not",
-  (invocation) => {
-    const row: CarriedRowRecord = { ...WAITING_ROW, invocation };
-    expect(parseJsonRecordLine(rowTextOf(row).trim())?.invocation).toBe(invocation);
-    expect(rowOf(rowTextOf(row))).toEqual(row);
-    expect(isRecordableRow(row)).toBe(true);
-
-    const unsaid = rowTextOf(WAITING_ROW);
-    expect(parseJsonRecordLine(unsaid.trim())).not.toHaveProperty("invocation");
-    expect(rowOf(unsaid)).toEqual(WAITING_ROW);
-  },
-);
-
-test.each(["call-a", "call-a#0", "call-a#", "#1", "sleep 600#1", "call;a#1", "../task-1#1", "call-a#1#x"])(
-  "a record that says its row is of the invocation %j, which names none, is no record, and no row is recorded so",
-  (invocation) => {
-    const written = { ...parseJsonRecordLine(rowTextOf(WAITING_ROW).trim()), invocation };
-    expect(rowOf(`${JSON.stringify(written)}\n`)).toBeUndefined();
-    expect(isRecordableRow({ ...WAITING_ROW, invocation })).toBe(false);
-  },
-);
-
-test("a record whose invocation is no text is no record", () => {
-  const written = { ...parseJsonRecordLine(rowTextOf(WAITING_ROW).trim()), invocation: 1 };
-  expect(rowOf(`${JSON.stringify(written)}\n`)).toBeUndefined();
-});
-
-test("a row's record says what agy named its invocation's task and reads back as that, beside its invocation or alone", () => {
+test("pending, unnamed, disputed and bound launches preserve optional task and invocation ids independently", () => {
   const task = "conversation-1/task-3";
-  for (const row of [
-    { ...WAITING_ROW, task },
-    { ...WAITING_ROW, invocation: "call-a#1", task },
-  ]) {
-    expect(parseJsonRecordLine(rowTextOf(row).trim())?.task).toBe(task);
-    expect(rowOf(rowTextOf(row))).toEqual(row);
-    expect(isRecordableRow(row)).toBe(true);
+  for (const [said, launch] of [
+    ["pending", undefined],
+    ["unnamed", "unnamed"],
+    ["conflict", "conflict"],
+    [TOKEN, TOKEN],
+  ] as const) {
+    for (const extra of [
+      {},
+      { invocation: "call-a#1" },
+      { invocation: "call-a#27" },
+      { invocation: `${task}#2` },
+      { task },
+      { task, invocation: "call-a#1" },
+    ]) {
+      const row = { ...WAITING_ROW, launch, ...extra };
+      const label = `${said} ${JSON.stringify(extra)}`;
+      const text = rowTextOf(row);
+      expect(isRecordableRow(row), label).toBe(true);
+      expect(parseJsonRecordLine(text.trim()), label).toStrictEqual({ format: 2, ...row, launch: said });
+      expect(rowOf(text), label).toStrictEqual(row);
+    }
   }
-  // A record that does not say reads back as one that does not: an earlier record is what it was.
-  const unsaid = rowTextOf({ ...WAITING_ROW, invocation: "call-a#1" });
-  expect(parseJsonRecordLine(unsaid.trim())).not.toHaveProperty("task");
-  expect(rowOf(unsaid)).not.toHaveProperty("task");
 });
 
-test.each(["sleep 600", "", "a b", "call;a", "conv/task-x", "../task-1"])(
-  "a record that says its row's task is %j, which names none, is no record, and no row is recorded so",
-  (task) => {
-    const written = { ...parseJsonRecordLine(rowTextOf(WAITING_ROW).trim()), task };
-    expect(rowOf(`${JSON.stringify(written)}\n`)).toBeUndefined();
-    expect(isRecordableRow({ ...WAITING_ROW, task })).toBe(false);
-  },
-);
+const INVALID_NAMES = ["sleep 600", "", "a b", "call;a", "conv/task-x", "../task-1"];
 
-test("a record whose task is no text is no record", () => {
-  const written = { ...parseJsonRecordLine(rowTextOf(WAITING_ROW).trim()), task: 7 };
-  expect(rowOf(`${JSON.stringify(written)}\n`)).toBeUndefined();
+test("unsafe ids are refused both before recording and when reading an altered record", () => {
+  const named = { ...WAITING_ROW, launchName: "conversation-1/task-3" };
+  expect(isRecordableRow(named)).toBe(true);
+  const invalidInvocations = [
+    "call-a",
+    "call-a#0",
+    "call-a#",
+    "#1",
+    "sleep 600#1",
+    "call;a#1",
+    "../task-1#1",
+    "call-a#1#x",
+  ];
+  const invalidIds = ["../owner", "a/b", "", "a b", "x".repeat(TOO_LONG), "row.json"];
+  for (const id of invalidIds) {
+    expect(isRowId(id), JSON.stringify(id)).toBe(false);
+  }
+  for (const [base, field, invalid] of [
+    [WAITING_ROW, "rowId", invalidIds],
+    [WAITING_ROW, "invocation", invalidInvocations],
+    [WAITING_ROW, "task", INVALID_NAMES],
+    [WAITING_ROW, "toolUseId", INVALID_NAMES],
+    [WAITING_ROW, "launchName", INVALID_NAMES],
+    [named, "launch", INVALID_NAMES],
+  ] as const) {
+    const record = parseJsonRecordLine(rowTextOf(base).trim());
+    for (const value of invalid) {
+      const label = `${field}=${JSON.stringify(value)}`;
+      expect(isRecordableRow({ ...base, [field]: value }), label).toBe(false);
+      expect(rowOf(`${JSON.stringify({ ...record, [field]: value })}\n`), label).toBeUndefined();
+    }
+  }
 });
-
-test.each(["../owner", "a/b", "", "a b", "x".repeat(TOO_LONG), "row.json"])(
-  "%j cannot name a row's record",
-  (rowId) => {
-    expect(isRowId(rowId)).toBe(false);
-    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: "call-a", launch: undefined })).toBe(
-      false,
-    );
-  },
-);
-
-test.each(["sleep 600", "", "a b", "call;a", "conv/task-x", "../task-1"])(
-  "a row known by %j, which is no id, is never recorded",
-  (name) => {
-    const rowId = "acp-task-00000000-0000-4000-8000-000000000001";
-    expect(isRecordableRow({ rowId, toolUseId: name, launchName: "call-a", launch: undefined })).toBe(false);
-    expect(isRecordableRow({ rowId, toolUseId: "call-a", launchName: name, launch: undefined })).toBe(false);
-    const named = { rowId, toolUseId: "call-a", launchName: "conversation-1/task-3" };
-    expect(isRecordableRow({ ...named, launch: undefined })).toBe(true);
-    expect(isRecordableRow({ ...named, launch: name })).toBe(false);
-  },
-);
 
 test("a generation is its translator's own random name and the count of its connections, so no two translators share one", () => {
   fc.assert(

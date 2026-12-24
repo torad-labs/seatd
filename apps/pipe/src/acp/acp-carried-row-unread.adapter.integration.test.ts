@@ -21,9 +21,9 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
  * Desktop is shown, and nothing of whose bytes lie under the row's id: a record that cannot be read, or reads as
  * another, is neither removed nor written over, and its folder is kept when the connection closes.
  *
- * The record a translator wrote itself is written over and removed as ever, on its first connection and on one it
- * opens after it took over what an earlier translator of its session left, at a resume or at a clear: the rows it
- * took over lie in the folder it took over, and are not the rows of its own connection.
+ * The record a translator wrote itself is written over and removed as ever, on a connection it opens after it took
+ * over what an earlier translator of its session left, at a resume or at a clear: the rows it took over lie in the
+ * folder it took over, and are not the rows of its own connection.
  */
 
 afterAll(endOwned);
@@ -72,49 +72,36 @@ const DAMAGES: readonly { readonly label: string; damage(dir: string): void }[] 
   },
 ];
 
-test.each(DAMAGES)(
-  "a row's record $label is not removed when the row ends on its own connection, and its folder is kept when the connection closes",
-  async ({ damage }) => {
-    await inCarriedWorld(async (world) => {
-      const { first, witness } = await recordedIn(world);
-      damage(witness.dir);
-      const damaged = rowAs(witness.dir, ROW);
-      witness.noteRowEnded?.(ROW);
-      expect(rowAs(witness.dir, ROW)).toBe(damaged);
-      expect(first.lines.filter((line) => line.includes(LEFT))).toHaveLength(1);
-      witness.close();
-      expect(rowAs(witness.dir, ROW)).toBe(damaged);
-      expect(await Bun.file(`${witness.dir}/owner.json`).exists()).toBe(true);
-    });
-  },
-);
+test("a changed or unreadable row survives its own end and the connection closing, whether or not an update came first", async () => {
+  for (const { label, damage } of DAMAGES) {
+    for (const updates of [[], [{ launch: "conflict", description: "changed" }]] as const) {
+      await inCarriedWorld(async (world) => {
+        const { first, witness, row } = await recordedIn(world);
+        const said = `${label}, updates: ${updates.length}`;
+        damage(witness.dir);
+        const damaged = rowAs(witness.dir, ROW);
+        for (const update of updates) {
+          witness.noteRow?.({ ...row, ...update });
+        }
+        expect(rowAs(witness.dir, ROW), said).toBe(damaged);
+        expect(
+          first.lines.filter((line) => line.includes(LEFT)),
+          said,
+        ).toHaveLength(updates.length);
 
-test.each(DAMAGES)(
-  "a row's record $label is not written over when the row changes on its own connection",
-  async ({ damage }) => {
-    await inCarriedWorld(async (world) => {
-      const { first, witness, row } = await recordedIn(world);
-      damage(witness.dir);
-      const damaged = rowAs(witness.dir, ROW);
-      witness.noteRow?.({ ...row, launch: "conflict", description: "changed" });
-      expect(rowAs(witness.dir, ROW)).toBe(damaged);
-      expect(first.lines.filter((line) => line.includes(LEFT))).toHaveLength(1);
-    });
-  },
-);
-
-test("a row's record that is the one its translator wrote is written over when the row changes, and removed when the row ends", async () => {
-  await inCarriedWorld(async (world) => {
-    const { first, witness, row } = await recordedIn(world);
-    const written = rowAs(witness.dir, ROW);
-    witness.noteRow?.({ ...row, launch: "conflict", description: "changed" });
-    const changed = rowAs(witness.dir, ROW);
-    expect(changed).toStartWith("record: ");
-    expect(changed).not.toBe(written);
-    witness.noteRowEnded?.(ROW);
-    expect(rowAs(witness.dir, ROW)).toBe("absent");
-    expect(first.lines.filter((line) => line.includes(LEFT))).toEqual([]);
-  });
+        const beforeEnd = first.lines.length;
+        witness.noteRowEnded?.(ROW);
+        expect(rowAs(witness.dir, ROW), said).toBe(damaged);
+        expect(
+          first.lines.slice(beforeEnd).filter((line) => line.includes(LEFT)),
+          said,
+        ).toHaveLength(1);
+        witness.close();
+        expect(rowAs(witness.dir, ROW), said).toBe(damaged);
+        expect(await Bun.file(`${witness.dir}/owner.json`).exists(), said).toBe(true);
+      });
+    }
+  }
 });
 
 /** How a later translator stands to the session whose translator left the row: what it runs, and what it was started with. */
@@ -135,30 +122,34 @@ const LATER: readonly {
   },
 ];
 
-test.each(LATER)(
-  "a translator that $label and takes over the row left to it writes, writes over and removes the record of a row of its own connection as ever, and its Stop of the row it took over ends that row's command",
-  async ({ session, asked }) => {
-    await inCarriedWorld(async (world) => {
-      const { first, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
-      first.witnesses.closeAll();
-      const next = world.translator({ session });
-      await taken(next, asked, ROW);
+test("a translator that takes over at a resume or a clear writes, writes over and removes the record of a row of its own connection as ever, and its Stop of the row it took over ends that row's command", async () => {
+  await Promise.all(
+    LATER.map(({ label, session, asked }) =>
+      inCarriedWorld(async (world) => {
+        const { first, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
+        first.witnesses.closeAll();
+        const next = world.translator({ session });
+        await taken(next, asked, ROW);
 
-      const own = next.connect();
-      await world.serve(own, { callId: "call-b", rowId: OWN_ROW });
-      const written = rowAs(own.dir, OWN_ROW);
-      expect(written).toStartWith("record: ");
-      own.noteRow?.({ ...rowRecordedIn(own.dir, OWN_ROW), launch: "conflict", description: "changed" });
-      const changed = rowAs(own.dir, OWN_ROW);
-      expect(changed).toStartWith("record: ");
-      expect(changed).not.toBe(written);
-      own.noteRowEnded?.(OWN_ROW);
-      expect(rowAs(own.dir, OWN_ROW)).toBe("absent");
-      expect(next.lines.filter((line) => line.includes(LEFT))).toEqual([]);
+        const own = next.connect();
+        await world.serve(own, { callId: "call-b", rowId: OWN_ROW });
+        const written = rowAs(own.dir, OWN_ROW);
+        expect(written, label).toStartWith("record: ");
+        own.noteRow?.({ ...rowRecordedIn(own.dir, OWN_ROW), launch: "conflict", description: "changed" });
+        const changed = rowAs(own.dir, OWN_ROW);
+        expect(changed, label).toStartWith("record: ");
+        expect(changed, label).not.toBe(written);
+        own.noteRowEnded?.(OWN_ROW);
+        expect(rowAs(own.dir, OWN_ROW), label).toBe("absent");
+        expect(
+          next.lines.filter((line) => line.includes(LEFT)),
+          label,
+        ).toEqual([]);
 
-      expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "stopped" });
-      await shell.exited;
-      expect(shell.signalCode).toBe("SIGTERM");
-    });
-  },
-);
+        expect(await next.witnesses.carried.stop(ROW), label).toEqual({ outcome: "stopped" });
+        await shell.exited;
+        expect(shell.signalCode, label).toBe("SIGTERM");
+      }),
+    ),
+  );
+});

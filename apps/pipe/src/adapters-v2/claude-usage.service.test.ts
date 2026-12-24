@@ -31,50 +31,23 @@ async function spendScopes(chunk: string): Promise<readonly unknown[]> {
   return facts.filter((fact: AdapterFact) => fact.name === "usage").map((fact) => fact.payload.scope);
 }
 
-test("totals are comparable, and share a scope, until something breaks their chain", async () => {
-  expect(await spendScopes(result(FIRST_USD) + result(NEXT_USD))).toEqual(["same", "same"]);
-  // Another session came between.
-  expect(await spendScopes(result(FIRST_USD) + result(1, { session: "b" }) + result(NEXT_USD))).toEqual([
-    "same",
-    "b:2",
-    "same:3",
-  ]);
-  // A result with no total, then one with no identity.
-  expect(await spendScopes(result(FIRST_USD) + result(null) + result(NEXT_USD))).toEqual(["same", "same:2"]);
-  const unnamed = result(NEXT_USD, { uuid: "" });
-  expect(await spendScopes(result(FIRST_USD) + unnamed + unnamed + result(LATER_USD))).toEqual([
-    "same",
-    "same:2",
-    "same:2",
-    "same:3",
-  ]);
-});
-
-test("a copy of a result breaks the chain only when it is ahead of the last total", async () => {
+test("cost totals share a scope only across comparable results, ignoring copies unless the total advanced", async () => {
+  const first = result(FIRST_USD);
+  const next = result(NEXT_USD);
   const uuid = crypto.randomUUID();
-  const first = result(FIRST_USD, { uuid });
-  expect(await spendScopes(first + result(NEXT_USD) + first + result(LATER_USD))).toEqual([
-    "same",
-    "same",
-    "same",
-  ]);
-  const ahead = result(AHEAD_USD, { uuid });
-  expect(await spendScopes(first + result(NEXT_USD) + ahead + result(LATER_USD))).toEqual([
-    "same",
-    "same",
-    "same:2",
-  ]);
-});
-
-test("a result with nothing open before it is a turn of its own", async () => {
-  const { driver } = claudeStreamAdapter("owner");
-  await driver.initialize(1);
-  const { facts } = await driver.receive({ generation: 1, chunk: result(FIRST_USD) });
-  expect(facts.map((fact) => [fact.name, fact.payload.opener])).toEqual([
-    ["turnOpened", null],
-    ["turnEnded", null],
-    ["usage", undefined],
-  ]);
+  const repeated = result(FIRST_USD, { uuid });
+  const later = result(LATER_USD);
+  const unnamed = result(NEXT_USD, { uuid: "" });
+  for (const [event, chunk, scopes] of [
+    ["same session", first + next, ["same", "same"]],
+    ["changed session", first + result(1, { session: "b" }) + next, ["same", "b:2", "same:3"]],
+    ["missing cost", first + result(null) + next, ["same", "same:2"]],
+    ["anonymous", first + unnamed + unnamed + later, ["same", "same:2", "same:2", "same:3"]],
+    ["old copy", repeated + next + repeated + later, ["same", "same", "same"]],
+    ["advanced copy", repeated + next + result(AHEAD_USD, { uuid }) + later, ["same", "same", "same:2"]],
+  ] as const) {
+    expect(await spendScopes(chunk), event).toEqual([...scopes]);
+  }
 });
 
 function owned(frame: string, owner: string | null): string {
@@ -83,9 +56,15 @@ function owned(frame: string, owner: string | null): string {
 
 const echoed = (uuid: string): string => `${JSON.stringify({ type: "user", uuid, isReplay: true })}\n`;
 
-test("a result of no message in the open turn neither ends it nor is measured as its own", async () => {
+test("an unowned result forms a turn only when idle and cannot end another input's turn", async () => {
   const { driver } = claudeStreamAdapter("owner");
   await driver.initialize(1);
+  const own = await driver.receive({ generation: 1, chunk: result(FIRST_USD) });
+  expect(own.facts.map(({ name, payload }) => [name, payload.opener])).toEqual([
+    ["turnOpened", null],
+    ["turnEnded", null],
+    ["usage", undefined],
+  ]);
   for (const id of ["first", "steer"]) {
     await driver.act({ generation: 1, id, actor: "owner", name: "input", payload: { text: id } });
   }

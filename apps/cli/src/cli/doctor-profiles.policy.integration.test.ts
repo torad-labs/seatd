@@ -43,19 +43,6 @@ test("the documented check override is a file the daemon takes, and the pipe rea
   expect(antigravityOf(read)?.bounds.givenMs).toBe(DOCUMENTED_GIVEN_MS);
 });
 
-test("an override entry with no provider is refused by the daemon and steers no check", () => {
-  const entry = { pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { givenMs: 1 } } } } } };
-  const text = JSON.stringify([entry]);
-
-  expect(parseConfiguredProfiles(text).ok).toBe(false);
-  expect(judgeProfiles({ env: {}, file: { path: "/root/harness-profiles.json", text } }).ok).toBe(false);
-  const read = readAgentChecks({ builtIn, profiles: [entry] });
-  expect(antigravityOf(read)?.bounds.givenMs).not.toBe(1);
-  expect(read.problems).toEqual([
-    'profile 1 has no executable and patches no profile declared before it (give it a provider, such as "claude"); the daemon refuses such a file, so none of its check overrides are used',
-  ]);
-});
-
 /** The names a file entry may patch a shipped profile by: each one's provider, and its executable's name. */
 function shippedNames(): readonly Readonly<Record<string, string>>[] {
   return shipped.flatMap((profile) => {
@@ -70,11 +57,20 @@ function shippedNames(): readonly Readonly<Record<string, string>>[] {
   });
 }
 
-test("the pipe reads a check override from an entry exactly when the daemon takes the entry", () => {
+test("the pipe applies a check override only to an entry that the daemon accepts, never to a nameless one", () => {
+  const override = { pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { givenMs: 1 } } } } } };
+  const text = JSON.stringify([override]);
+  expect(parseConfiguredProfiles(text).ok).toBe(false);
+  expect(judgeProfiles({ env: {}, file: { path: "/root/harness-profiles.json", text } }).ok).toBe(false);
+  const nameless = readAgentChecks({ builtIn, profiles: [override] });
+  expect(antigravityOf(nameless)?.bounds.givenMs).not.toBe(1);
+  expect(nameless.problems).toEqual([
+    'profile 1 has no executable and patches no profile declared before it (give it a provider, such as "claude"); the daemon refuses such a file, so none of its check overrides are used',
+  ]);
   for (const names of [...shippedNames(), { provider: "unshipped" }, { executable: "unshipped" }]) {
     const entry = {
       ...names,
-      pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { givenMs: 1 } } } } },
+      ...override,
     };
     const isTaken = parseConfiguredProfiles(JSON.stringify([entry])).ok;
     const read = readAgentChecks({ builtIn, profiles: [entry] });

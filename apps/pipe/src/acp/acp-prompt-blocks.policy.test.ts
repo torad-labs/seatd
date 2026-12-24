@@ -24,12 +24,10 @@ const NOTES = {
   ]),
 };
 
-test("a plain-text document reaches agy as its text, titled", () => {
+test("a plain-text document reaches agy as its text, titled, and does not run into the words around it", () => {
   const [, document] = promptBlocksOf([{ type: "text", text: "Summarize this" }, NOTES], saveImage);
   expect(stringField(document, "text")).toContain('[Attached document "notes.txt"]\na\nb');
-});
 
-test("a document's text does not run into the words around it", () => {
   const said = [{ type: "text", text: "Before" }, NOTES, { type: "text", text: "After" }];
   const read = promptBlocksOf(said, saveImage)
     .map((block) => stringField(block, "text"))

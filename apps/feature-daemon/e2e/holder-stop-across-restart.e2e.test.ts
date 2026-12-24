@@ -143,7 +143,7 @@ describe("a seatd stop across a restart of the feature daemon alone", () => {
     expect(await seatsLeft(next, target)).toEqual([]);
   });
 
-  test("a stop the quiesced daemon refuses ends its seat on the next daemon, and the other seat runs on", async () => {
+  test("a stop begun during quiesce or between daemons ends only the target on takeover", async () => {
     const { home, first, target, beside } = await twoHeldSeats();
     unwrap(await first.host.quiesce());
 
@@ -157,20 +157,16 @@ describe("a seatd stop across a restart of the feature daemon alone", () => {
     expect(JSON.parse(run.stdout.trim())).toMatchObject({ ok: true, result: { killed: true } });
     expect(await seatsLeft(next, target)).toEqual([{ seat: BESIDE, pid: beside }]);
     expect(await isRunning(beside)).toBe(true);
-  });
 
-  test("a stop that first finds the socket closed ends its seat on the next daemon, and the other seat runs on", async () => {
-    const { home, first, target, beside } = await twoHeldSeats();
-    await stopForRelease(first);
-
-    const stop = stopSeat(home, TARGET);
+    const replacement = unwrap(await next.host.spawn({ seat: TARGET, provider: "claude" })).pid;
+    await stopForRelease(next);
+    const between = stopSeat(home, TARGET);
     // No daemon listens now: the stop has to be still waiting when the next one starts.
     await Bun.sleep(WAITING_MS);
-    const next = await bootOver(home);
-
-    const run = await stopAnswered(next, stop);
-    expect(JSON.parse(run.stdout.trim())).toMatchObject({ ok: true, result: { killed: true } });
-    expect(await seatsLeft(next, target)).toEqual([{ seat: BESIDE, pid: beside }]);
+    const third = await bootOver(home);
+    const retried = await stopAnswered(third, between);
+    expect(JSON.parse(retried.stdout.trim())).toMatchObject({ ok: true, result: { killed: true } });
+    expect(await seatsLeft(third, replacement)).toEqual([{ seat: BESIDE, pid: beside }]);
     expect(await isRunning(beside)).toBe(true);
   });
 });

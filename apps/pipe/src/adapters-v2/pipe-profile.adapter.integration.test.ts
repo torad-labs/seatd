@@ -6,7 +6,7 @@ import { openAdapter } from "./pipe-profile.adapter.ts";
 
 const OWNER = { owner: "owner" };
 
-test("a profile names a built-in adapter, or defines one", async () => {
+test("profiles open known or declared adapters, leave raw pipes alone and explain invalid selections", async () => {
   const names = ["claude-stream", "acp", "agy", "codex"];
   const adapters = await Promise.all(names.map((name) => openAdapter(name, OWNER)));
   expect(adapters.map((adapter) => adapter?.catalog.adapter)).toEqual(names);
@@ -34,20 +34,13 @@ test("a profile names a built-in adapter, or defines one", async () => {
   }
   await defined.driver.initialize(1);
   expect((await observe(defined, "ok\n"))[0]).toMatchObject({ revision: "7", payload: { metric: "pass" } });
-});
-
-test("what a profile gets wrong is said", async () => {
-  const words = async (spec: unknown): Promise<string> => {
-    try {
-      await openAdapter(spec, OWNER);
-      return "opened";
-    } catch (error: unknown) {
-      return String(error);
-    }
-  };
-  expect(await words("claude")).toContain("no adapter is named claude");
-  expect(await words({ kind: "executable" })).toContain("needs its argv");
-  expect(await words({ kind: "executable", argv: ["true"], timeoutMs: -1 })).toContain("timeoutMs");
+  for (const [spec, reason] of [
+    ["claude", "no adapter is named claude"],
+    [{ kind: "executable" }, "needs its argv"],
+    [{ kind: "executable", argv: ["true"], timeoutMs: -1 }, "timeoutMs"],
+  ] as const) {
+    await expect(openAdapter(spec, OWNER), JSON.stringify(spec)).rejects.toThrow(reason);
+  }
 });
 
 test("an agent with a bridge runs behind it, with its own program and its own arguments", () => {

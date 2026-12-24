@@ -72,7 +72,20 @@ function subjectsOf(trace: Trace): readonly string[] {
   return sendNowViolations(trace).map((violation) => violation.subject);
 }
 
-test("an applied Send now whose turn ends unstopped is reported, unless the moved message's hooks still decide", () => {
+test("an applied Send now whose turn ends unstopped is reported, a joined opener or not, unless the moved message's hooks still decide", () => {
+  const joinedOpener: Trace = [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    LATER_2,
+    ...sendNow("applied"),
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2", joined: ["user-1"] },
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-1"),
+    SETTLED,
+  ];
+  expect(subjectsOf(joinedOpener)).toEqual(["the work it was pressed in was not stopped"]);
   expect(subjectsOf(unstopped([], []))).toEqual(["the work it was pressed in was not stopped"]);
   expect(subjectsOf(unstopped([hooks(true)], [hooks(false)]))).toEqual([]);
 });
@@ -247,22 +260,6 @@ test("a message joined to the running turn's prompt is given, and waits again on
     subjectsOf(joinedAfterLoss(sendNow("too_late"), [])),
     subjectsOf(joinedAfterLoss([], sendNow("too_late"))),
   ]).toEqual([[], ["it was answered too late while it was the next message to run"]]);
-});
-
-test("a joined opener does not stand for a stop", () => {
-  const live: Trace = [
-    OPENED,
-    USER_1,
-    PROMPT_1,
-    LATER_2,
-    ...sendNow("applied"),
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-2", joined: ["user-1"] },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: "done" },
-    result("user-1"),
-    SETTLED,
-  ];
-  expect(subjectsOf(live)).toEqual(["the work it was pressed in was not stopped"]);
 });
 
 test("a turn a second Send now finds over is judged on the first: it was not stopped, or it was", () => {

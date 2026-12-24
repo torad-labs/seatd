@@ -57,7 +57,7 @@ function withUpgradedRig(run: (rig: ReturnType<typeof world>, repository: Delive
   });
 }
 
-test("a pre-upgrade key cannot prove an episode, even when the timestamps appear to match", () => {
+test("only new keys distinguish a pinned episode from a name after upgrade", () => {
   withUpgradedRig((rig, repository) => {
     for (const [idempotencyKey, messageId] of [
       ["k-16", "reached-16"],
@@ -79,11 +79,6 @@ test("a pre-upgrade key cannot prove an episode, even when the timestamps appear
       });
     }
     expect(repository.listForRecipient(rig.seat)).toHaveLength(OLD_STORE.deliveries.length);
-  });
-});
-
-test("a key first sent by name after the upgrade is not the receipt of a pinned send of the same key", () => {
-  withUpgradedRig((rig) => {
     const named = rig.send("the brief", "k-new");
     const pinned = rig.messaging.sendMessage({
       recipient: rig.seat,

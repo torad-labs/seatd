@@ -26,23 +26,7 @@ describe("an inbox whose run recorded its Done", () => {
     expect(world.inbox.find(world.seat, "m1")).toBeUndefined();
   });
 
-  test("answers a message it took before the Done as it did, rather than refusing it", async () => {
-    const world = queueWorld();
-    const caller = world.listener();
-    await world.send(message("m1", "Ship it"), caller);
-    const before = caller.receiptsOf("m1");
-    world.setClosing(true);
-
-    const again = world.listener();
-    await world.send(message("m1", "Ship it"), again);
-
-    expect(again.receiptsOf("m1")).not.toContain("refused");
-    expect(again.receiptsOf("m1").at(-1)).toBe(before.at(-1));
-  });
-});
-
-describe("an inbox message and the run's current work", () => {
-  test("a new message is the run's latest input and clears its work; a replay or a refusal does not", async () => {
+  test("only an accepted new message supersedes work; a replay survives the closing gate", async () => {
     const world = queueWorld();
     const caller = world.listener();
     world.setWork("task-1");
@@ -54,7 +38,15 @@ describe("an inbox message and the run's current work", () => {
     await world.send(message("m1", "Ship it"), world.listener());
     expect(world.work()).toBe("task-2");
 
+    const before = caller.receiptsOf("m1");
     world.setClosing(true);
+
+    const again = world.listener();
+    await world.send(message("m1", "Ship it"), again);
+
+    expect(again.receiptsOf("m1")).not.toContain("refused");
+    expect(again.receiptsOf("m1").at(-1)).toBe(before.at(-1));
+    expect(world.work()).toBe("task-2");
     await world.send(message("m2", "one more thing"), world.listener());
     expect(world.work()).toBe("task-2");
   });

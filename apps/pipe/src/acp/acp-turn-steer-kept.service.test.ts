@@ -75,51 +75,31 @@ test("a message typed while agy works is given to agy as it arrives, recorded as
   expect(seen.agy.calls.map((call) => call.method)).not.toContain("stop");
 });
 
-test("Send now on a message agy was given answers too_late at once and sends agy nothing", async () => {
-  const scene = await steeredScene();
-  const seen = agyOf(scene);
-  const callsBefore = seen.agy.calls.length;
-  const reply = await scene.control(
-    "now-1",
-    wireObject([
-      ["subtype", "update_queued_message"],
-      ["message_uuid", "u-2"],
-      ["priority", "now"],
-    ]),
-  );
-  await scene.quiet();
-  const callsAfter = seen.agy.calls.length;
-  scene.read(0, 2);
-  seen.finish(2, END_TURN);
-  await waitUntil(() => resultCount(scene) === 1, "the turn's result");
-  await scene.end();
+test("Send now on a message agy was given, or its withdrawal, is answered at once as too late, sends agy nothing, and the message stays agy's", async () => {
+  for (const [subtype, fields, answer] of [
+    ["update_queued_message", [["priority", "now"]], { outcome: "too_late" }],
+    ["cancel_async_message", [], { cancelled: false }],
+  ] as const) {
+    const scene = await steeredScene();
+    const seen = agyOf(scene);
+    const callsBefore = seen.agy.calls.length;
+    const request = wireObject([["subtype", subtype], ["message_uuid", "u-2"], ...fields]);
+    const reply = await scene.control("late-1", request);
+    await scene.quiet();
+    const callsAfter = seen.agy.calls.length;
+    scene.read(0, 2);
+    seen.finish(2, END_TURN);
+    await waitUntil(() => resultCount(scene) === 1, "the turn's result");
+    await scene.end();
 
-  expect(answerOf(reply)).toEqual({ outcome: "too_late" });
-  expect(callsAfter).toBe(callsBefore);
+    expect(answerOf(reply), subtype).toEqual(answer);
+    expect(callsAfter, subtype).toBe(callsBefore);
+    expect(scene.harness.emitted.filter(isEchoOf("u-2")), subtype).toHaveLength(1);
+    expect(stopsOf(seen), subtype).toBe(0);
+  }
 });
 
-test("a withdrawal of a message agy was given is answered at once as not withdrawn, and the message stays agy's", async () => {
-  const scene = await steeredScene();
-  const seen = agyOf(scene);
-  const reply = await scene.control(
-    "cancel-1",
-    wireObject([
-      ["subtype", "cancel_async_message"],
-      ["message_uuid", "u-2"],
-    ]),
-  );
-  await scene.quiet();
-  scene.read(0, 2);
-  seen.finish(2, END_TURN);
-  await waitUntil(() => resultCount(scene) === 1, "the turn's result");
-  await scene.end();
-
-  expect(answerOf(reply)).toEqual({ cancelled: false });
-  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
-  expect(seen.agy.calls.map((call) => call.method)).not.toContain("stop");
-});
-
-test("a command's result is drawn before a message steered while it ran", async () => {
+test("a message steered while a command runs is shown after that command's result and agy's read, never between the call and its result", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Run the suite" });
   const seen = agyOf(scene);
   seen.agy.emit(
@@ -133,6 +113,7 @@ test("a command's result is drawn before a message steered while it ran", async 
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("cmd-1"), "the command drawn");
   scene.send("u-2", "Also check linux");
   await waitUntil(() => promptsOf(seen.agy).length === 2, "the message given to agy");
+  const shownWhileRunning = scene.harness.emitted.filter(isEchoOf("u-2"));
   seen.agy.emit(
     updateOf({
       sessionUpdate: "tool_call_update",
@@ -141,6 +122,11 @@ test("a command's result is drawn before a message steered while it ran", async 
       rawOutput: "ok",
     }),
   );
+  await waitUntil(
+    () => JSON.stringify(scene.harness.emitted).includes('"tool_use_id":"cmd-1"'),
+    "the command's result drawn",
+  );
+  const shownBeforeTheRead = scene.harness.emitted.filter(isEchoOf("u-2"));
   scene.read(0, 2);
   await waitUntil(() => scene.harness.emitted.some(isEchoOf("u-2")), "the message shown");
   seen.finish(2, END_TURN);
@@ -148,13 +134,18 @@ test("a command's result is drawn before a message steered while it ran", async 
   await scene.end();
 
   const records = scene.harness.transcriptLines.map((line) => parsedRecord(line));
-  const resultAt = records.findIndex((line) =>
+  const spoken = records.filter((line) => line?.type === "user" || line?.type === "assistant");
+  const callAt = spoken.findIndex((line) => JSON.stringify(line?.message ?? null).includes('"id":"cmd-1"'));
+  const resultAt = spoken.findIndex((line) =>
     JSON.stringify(line?.message ?? null).includes('"tool_use_id":"cmd-1"'),
   );
-  const messageAt = records.findIndex((line) => line?.type === "user" && line.uuid === "u-2");
-  expect(resultAt).toBeGreaterThanOrEqual(0);
+  const messageAt = spoken.findIndex((line) => line?.uuid === "u-2");
+  expect([...shownWhileRunning, ...shownBeforeTheRead]).toEqual([]);
+  expect(callAt).toBeGreaterThanOrEqual(0);
+  expect(resultAt).toBe(callAt + 1);
   expect(messageAt).toBeGreaterThan(resultAt);
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+  expect(stopsOf(seen)).toBe(0);
 });
 
 test("with a command in the background, the turn ends at agy's reply only once agy has read the typed message", async () => {

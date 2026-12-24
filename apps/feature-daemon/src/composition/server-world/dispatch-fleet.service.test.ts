@@ -13,42 +13,24 @@ import {
 } from "./_dispatch-world.ts";
 
 describe("declare and undeclare", () => {
-  test("the service's refusal of the declaration fields is MALFORMED with its reason, and nothing is declared", async () => {
+  test("updates preserve omitted fields, explicit lists replace them and undeclare removes the result once", async () => {
     const world = harness();
     const refusal = refusalOf(await world.run("declare", { ...DECLARE_ARGS, workDir: "relative/dir" }));
     expect(refusal).toEqual({ code: "MALFORMED", reason: "workDir must be an absolute path" });
-    const spawn = await world.run("spawn", {
-      seat: "builder-a",
-      provider: "claude",
-      workDir: "relative/dir",
-    });
-    expect(refusalOf(spawn)).toEqual(refusal);
+    const spawn = { seat: "builder-a", provider: "claude", workDir: "relative/dir" };
+    expect(refusalOf(await world.run("spawn", spawn))).toEqual(refusal);
     expect(world.features.launcher.processes).toEqual([]);
     expect(world.features.declarations.listDeclarations()).toEqual([]);
-  });
-
-  test("redeclaration preserves omitted fields, an empty list clears just that field, and undeclare removes the whole row", async () => {
-    const world = harness();
-    const first = await world.run("declare", { ...DECLARE_ARGS, effort: "low", extraArgs: ["--a"] });
-    expect(replyOf(first)).toEqual({ seat: "builder-a", updated: false });
-    expect(replyOf(await world.run("declare", DECLARE_ARGS))).toEqual({ seat: "builder-a", updated: true });
+    const first = replyOf(await world.run("declare", { ...DECLARE_ARGS, harnessSessionId: "sess-1" }));
+    expect(first).toEqual({ seat: "builder-a", updated: false });
+    const second = replyOf(
+      await world.run("declare", { ...DECLARE_ARGS, effort: "low", extraArgs: ["--a"] }),
+    );
+    expect(second).toEqual({ seat: "builder-a", updated: true });
+    await world.run("declare", DECLARE_ARGS);
     expect(declaredBuilder(world)).toMatchObject({ effort: "low", extraArgs: ["--a"] });
     await world.run("declare", { ...DECLARE_ARGS, extraArgs: [] });
     expect(declaredBuilder(world)).toMatchObject({ effort: "low", extraArgs: [] });
-
-    expect(replyOf(await world.run("undeclare", { seat: "builder-a" }))).toEqual({
-      seat: "builder-a",
-      removed: true,
-    });
-    expect(refusalOf(await world.run("undeclare", { seat: "builder-a" }))).toEqual({
-      code: "UNKNOWN_SEAT",
-      reason: "unknown seat: builder-a",
-    });
-  });
-
-  test("the harness session and a local seat's endpoint reach the declaration", async () => {
-    const world = harness();
-    await world.run("declare", { ...DECLARE_ARGS, harnessSessionId: "sess-1" });
     await world.run("declare", {
       seat: "reviewer-b",
       provider: "local",
@@ -59,6 +41,17 @@ describe("declare and undeclare", () => {
       { ok: true, value: { seat: builder, harnessSessionId: "sess-1", endpoint: undefined } },
       { ok: true, value: { seat: reviewer, provider: "local", endpoint: "http://127.0.0.1:8080/v1" } },
     ]);
+    expect(replyOf(await world.run("undeclare", { seat: "builder-a" }))).toEqual({
+      seat: "builder-a",
+      removed: true,
+    });
+    expect(refusalOf(await world.run("undeclare", { seat: "builder-a" }))).toEqual({
+      code: "UNKNOWN_SEAT",
+      reason: "unknown seat: builder-a",
+    });
+    expect(world.features.declarations.listDeclarations()).toMatchObject([
+      { ok: true, value: { seat: reviewer } },
+    ]);
   });
 });
 
@@ -66,7 +59,7 @@ describe("declare and undeclare", () => {
 const SEAT_EPISODE = /^seat_[1-9]\d*$/u;
 
 describe("what a start answers", () => {
-  test("a start answers the spawn shape: the seat's own pid and token, the wake typed into it, the run it started, and no other key", async () => {
+  test("start reports the new seat, its episode, any discarded session and the wake actually typed, which a shell gets none of", async () => {
     const world = harness();
     const reply = replyOf(
       await world.run("start", { seat: "builder-a", provider: "claude", workDir: "/home/m/x" }),
@@ -80,10 +73,7 @@ describe("what a start answers", () => {
     expect(reply.warnings).toEqual([]);
     expect(reply.episode).toMatch(SEAT_EPISODE);
     expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "wakeSent", "warnings", "episode"]);
-  });
-
-  test("the service's warnings reach the reply, and a shell seat is started without a wake", async () => {
-    const world = harness();
+    replyOf(await world.run("stop", { seat: "builder-a" }));
     await world.run("declare", DECLARE_ARGS);
     const fresh = replyOf(await world.run("start", { seat: "builder-a", resumeSessionId: "abc" }));
     expect(fresh.warnings).toEqual(["discardedSessionIdWarning"]);
@@ -121,23 +111,13 @@ describe("what a start, resume and restart keep", () => {
     expect(declaredBuilder(world)).toMatchObject({ model: "m1", effort: "low", extraArgs: [] });
     await world.run("stop", { seat: "builder-a" });
     replyOf(await world.run("resume", { seat: "builder-a", sessionId: "def" }));
-    expect(world.features.processOf(builder).spec.args).toEqual([
-      "--model",
-      "m1",
-      "--effort",
-      "low",
-      "--resume",
-      "def",
-    ]);
+    const resumed = ["--model", "m1", "--effort", "low", "--resume", "def"];
+    const before = world.features.processOf(builder);
+    expect(before.spec.args).toEqual(resumed);
     replyOf(await world.features.drive(world.run("restart", { seat: "builder-a" })));
-    expect(world.features.processOf(builder).spec.args).toEqual([
-      "--model",
-      "m1",
-      "--effort",
-      "low",
-      "--resume",
-      "def",
-    ]);
+    const after = world.features.processOf(builder);
+    expect(after.pid).not.toBe(before.pid);
+    expect(after.spec.args).toEqual(resumed);
   });
 });
 
@@ -160,11 +140,11 @@ describe("the refusals of a launch", () => {
       code: "BACKEND_DENIED",
       reason: "SEAT_CAPACITY_EXHAUSTED: 1/1 seats occupied (1 live, 0 exited-with-pending-scope)",
     });
-    await world.run("declare", { seat: "codex-c", provider: "codex", workDir: "/home/m/z" });
     expect(refusalOf(await world.run("restart", { seat: "never-declared" }))).toEqual({
       code: "MALFORMED",
       reason: "not declared and no --provider/--work-dir",
     });
+    await world.run("declare", { seat: "codex-c", provider: "codex", workDir: "/home/m/z" });
     expect(refusalOf(await world.run("resume", { seat: "codex-c" }))).toEqual({
       code: "SPAWN_FAILED",
       reason: "picker-only resume is not automatable",

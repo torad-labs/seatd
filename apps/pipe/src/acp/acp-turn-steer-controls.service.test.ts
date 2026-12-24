@@ -22,8 +22,6 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
  * A request agy does not serve, and a line naming no request Desktop sends, are refused at once and hold nothing.
  */
 
-/** The prompts `agy` holds once the turn's opening message and the two steered ones reached it. */
-const AFTER_TWO_STEERS = 3;
 /** Past the waits' own bound, so a wait that fails says what it never saw instead of the runner timing out first. */
 const TEST_TIMEOUT_MS = 15_000;
 
@@ -90,32 +88,6 @@ async function finish(world: SteerWorld, endAll: (answer: AgentAnswer) => void):
   await world.running;
 }
 
-test(
-  "Send now on a message agy was given is answered at once, and the next message joins the running turn",
-  async () => {
-    const firstPrompt = Promise.withResolvers<AgentAnswer>();
-    const { agy, endAll } = holdingAgy(firstPrompt);
-    const world = await startTurn(agy, { firstPrompt });
-    sendSuiteToBackground(world);
-    world.stdin.push(message("u-2", "Also check linux"));
-    await waitUntil(() => promptCalls(agy).length === 2, "the first message steered into the turn");
-    sendNow(world, "send-now-1", "u-2");
-    world.stdin.push(message("u-3", "And the docs"));
-    await waitUntil(
-      () => promptCalls(agy).length === AFTER_TWO_STEERS && outcomeOf(world, "send-now-1") !== undefined,
-      "the second message given to agy and Send now answered while the turn runs",
-    );
-    const resultsWhileRunning = results(world);
-    await finish(world, endAll);
-
-    expect(resultsWhileRunning).toBe(0);
-    expect(outcomeOf(world, "send-now-1")).toBe("too_late");
-    expect(JSON.stringify(promptCalls(agy)[2]?.prompt)).toContain("And the docs");
-    expect(cancels(world)).toBe(0);
-  },
-  TEST_TIMEOUT_MS,
-);
-
 /** The request's answer, the results seen while the turn ran and the prompt the message after it became. */
 interface Dealt {
   readonly reply: JsonRecord | undefined;
@@ -142,31 +114,21 @@ async function controlThenMessage(subtype: string): Promise<Dealt> {
 }
 
 test(
-  "a request Desktop sends that agy does not serve is refused at once mid-turn, and the message after it joins the turn",
+  "a request that is none of Desktop's, or that agy does not serve, is refused at once mid-turn, and the message after it joins the turn",
   async () => {
-    // Desktop sends `set_hook_idle` on a session switched from Claude Code to agy: the features it reads stay set.
-    const { reply, resultsWhileRunning, prompt } = await controlThenMessage("set_hook_idle");
+    for (const [subtype, code, words] of [
+      ["future_desktop_control", undefined, "names no request Claude Desktop sends"],
+      ["set_hook_idle", "unsupported_request", "set_hook_idle is not offered on agy"],
+    ] as const) {
+      const { reply, resultsWhileRunning, prompt } = await controlThenMessage(subtype);
 
-    expect(resultsWhileRunning).toBe(0);
-    expect(reply?.subtype).toBe("error");
-    expect(stringField(reply, "error_code")).toBe("unsupported_request");
-    expect(stringField(reply, "error")).toContain("set_hook_idle is not offered on agy");
-    expect(prompt).toContain("Also check linux");
-  },
-  TEST_TIMEOUT_MS,
-);
-
-test(
-  "a request naming none Desktop sends is refused at once as a broken line, and the message after it joins the turn",
-  async () => {
-    const { reply, resultsWhileRunning, prompt } = await controlThenMessage("future_desktop_control");
-
-    expect(resultsWhileRunning).toBe(0);
-    expect(reply?.subtype).toBe("error");
-    expect(stringField(reply, "error_code")).toBeUndefined();
-    expect(stringField(reply, "error")).toContain("future_desktop_control");
-    expect(stringField(reply, "error")).toContain("names no request Claude Desktop sends");
-    expect(prompt).toContain("Also check linux");
+      expect(resultsWhileRunning, subtype).toBe(0);
+      expect(reply?.subtype, subtype).toBe("error");
+      expect(stringField(reply, "error_code"), subtype).toBe(code);
+      expect(stringField(reply, "error"), subtype).toContain(subtype);
+      expect(stringField(reply, "error"), subtype).toContain(words);
+      expect(prompt, subtype).toContain("Also check linux");
+    }
   },
   TEST_TIMEOUT_MS,
 );

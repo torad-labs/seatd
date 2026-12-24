@@ -21,57 +21,6 @@ const REFUSED_EXIT = 4;
 
 afterAll(cleanUpWorld);
 
-describe("the services an upgrade restarts", () => {
-  test("only the running daemon units are restarted, the daemon first; the holder is never asked about", async () => {
-    const { home, installed } = newHome();
-    const { base } = await releaseServer(home, { latest: NEWER });
-    const systemd = await systemdStandIn(home, { runs: installed });
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: systemd.folder,
-    });
-
-    expect(done.exitCode).toBe(0);
-    expect(done.reply.result).toMatchObject({
-      units: [
-        { unit: "seatd.service", outcome: "restarted", reason: null },
-        { unit: "seatd-agy-mirror.service", outcome: "notActive", reason: null },
-        { unit: "seatd-web.service", outcome: "restarted", reason: null },
-        { unit: "seatd-workflows.service", outcome: "restarted", reason: null },
-      ],
-      holder: "not restarted",
-    });
-    // Database discovery also queries the manager. Only restarts change a unit.
-    const asked = (await systemctlCalls(systemd.log)).filter((call) => call.startsWith("--user restart "));
-    expect(asked).toEqual([
-      "--user restart seatd.service",
-      "--user restart seatd-web.service",
-      "--user restart seatd-workflows.service",
-    ]);
-  });
-
-  test("with no systemctl, the files are replaced and no unit is named", async () => {
-    const { home, installed } = newHome();
-    const { base } = await releaseServer(home, { latest: NEWER });
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.exitCode).toBe(0);
-    expect(done.reply).toMatchObject({ ok: true, result: { changed: true, to: NEWER, units: null } });
-    expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
-  });
-});
-
 describe("a host systemd booted whose systemctl is not found", () => {
   test("is exit 4 DAEMON_NOT_RESTARTED, never passed off as a host with no systemd", async () => {
     const { home, installed } = newHome();

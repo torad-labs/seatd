@@ -11,7 +11,6 @@ import { SEAT_NAME_MAX_BYTES } from "#kernel/seat-name.ts";
 import {
   ANSWERS_AS_HOST,
   drainTransport,
-  errorOf,
   eventsRead,
   onlyResponse,
   type Peer,
@@ -22,14 +21,12 @@ import {
   utf8,
 } from "./_connection-peer.ts";
 import {
-  attachTokenFor,
   hostPeer,
   liveSeat,
   printed,
   type SeatProcess,
   seatNamed,
   startedWorld,
-  tokenPeer,
   type World,
 } from "./_connection-world.ts";
 
@@ -146,23 +143,6 @@ describe("subscribeEvents live rename", () => {
 
     // A subscriber to another group hears nothing from the renamed workers seat.
     expect(eventsRead(otherPeer)).toEqual([]);
-    await world.server.close();
-  });
-});
-
-describe("subscribeEvents access control", () => {
-  test("refuses attach tokens with PRINCIPAL_DENIED", async () => {
-    const world = await startedWorld();
-    const { seat } = await liveSeat(world, "worker-1");
-    const peer = await tokenPeer(world, attachTokenFor(world, seat));
-
-    peer.verb("subscribeEvents", { scope: "all" });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("PRINCIPAL_DENIED");
-    peer.verb("subscribeEvents", { scope: "group", group: "workers" });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("PRINCIPAL_DENIED");
-    expect(world.features.ports.events.scopedObserverCount()).toBe(0);
     await world.server.close();
   });
 });

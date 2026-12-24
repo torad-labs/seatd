@@ -70,7 +70,7 @@ async function armedSeat(
 }
 
 describe("signalLeader over the socket", () => {
-  test("delivers the named signal to the seat's program, which then ends as it chose", async () => {
+  test("TERM reaches the live leader, then its exited seat and a missing seat both refuse further signals", async () => {
     const daemon = await realDaemon();
     await armedSeat(daemon, { signal: "TERM", after: "exit 0" });
 
@@ -80,13 +80,6 @@ describe("signalLeader over the socket", () => {
     expect(
       await awaitValue(daemon, () => markerOf(daemon, "caught"), { what: "the TERM handler's marker" }),
     ).toBe("TERM");
-    await awaitSeatGone(daemon, "sigseat", { what: "the seat ended by its own TERM handler" });
-  });
-
-  test("answers that a seat that ended, or never was, is unknown, and signals nothing", async () => {
-    const daemon = await realDaemon();
-    await armedSeat(daemon, { signal: "TERM", after: "exit 0" });
-    unwrap(await daemon.host.signalLeader("sigseat", "SIGTERM"));
     await awaitSeatGone(daemon, "sigseat", { what: "the seat ended by its own TERM handler" });
 
     expect(refusalOf(await daemon.host.signalLeader("sigseat", "SIGTERM")).error).toBe("UNKNOWN_SEAT");

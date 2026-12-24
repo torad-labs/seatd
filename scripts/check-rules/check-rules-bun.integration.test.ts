@@ -35,25 +35,17 @@ const CASES: readonly SourceLine[] = [
   { code: "export { built, native, source, ran, tool, named, linked, word };" },
 ];
 
-test("a build script never starts bun by name", async () => {
-  const files = ["scripts/build.ts", "scripts/build-step.ts", "scripts/bun-pin.ts"];
-  const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, sourceOf(CASES)])));
-
-  for (const file of files) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file })).toEqual(expectedLinesOf(CASES));
+test("only build scripts must go through the pinned Bun boundary", async () => {
+  const sample = sourceOf(CASES);
+  const covered = ["scripts/build.ts", "scripts/build-step.ts", "scripts/bun-pin.ts"];
+  const excluded = ["scripts/check-step.ts", "scripts/build-step.integration.test.ts"];
+  const findings = await astGrepFindings(
+    Object.fromEntries([...covered, ...excluded].map((file) => [file, sample])),
+  );
+  for (const file of covered) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual(expectedLinesOf(CASES));
   }
-});
-
-test("a script outside the build, as the check runner is until its own pin, is not held to it", async () => {
-  const file = "scripts/check-step.ts";
-  const findings = await astGrepFindings({ [file]: sourceOf(CASES) });
-
-  expect(linesReportedBy(findings, { ruleId: RULE, file })).toEqual([]);
-});
-
-test("a test file, whose children run with the running Bun first on PATH, may name it", async () => {
-  const file = "scripts/build-step.integration.test.ts";
-  const findings = await astGrepFindings({ [file]: sourceOf(CASES) });
-
-  expect(linesReportedBy(findings, { ruleId: RULE, file })).toEqual([]);
+  for (const file of excluded) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
+  }
 });

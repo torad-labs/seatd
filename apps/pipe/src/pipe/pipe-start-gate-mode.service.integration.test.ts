@@ -1,14 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
+import { answerLine, saidLine } from "./_pipe-mode-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   type AskerScene,
   desktopControl,
+  errorAnswer,
   inAskerScene,
   SESSION_SERVER,
   startCall,
 } from "./_pipe-start-gate-scene.ts";
 import { FABLE_LAUNCH, kept, NEON } from "./_pipe-start-scene.ts";
-import { callsOn } from "./_pipe-start-seen.ts";
+import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 
 /*
  * A session's `start_session` calls are applied at its word, without asking the user, only while the session is in
@@ -18,157 +20,93 @@ import { callsOn } from "./_pipe-start-seen.ts";
  * told to be its own (without an id, or under an id the program still owes another answer for) counts as refused.
  */
 
-type Answer = "success" | "error" | "none";
-type Step =
-  | { readonly ask: string; readonly answer: Answer; readonly id?: string }
-  | { readonly askedWithoutId: string }
-  | { readonly owed: string }
-  | { readonly said: string };
-
-interface Row {
-  readonly name: string;
-  readonly launched: string;
-  readonly steps: readonly Step[];
-  readonly canApply: boolean;
-}
-
-const ROWS: readonly Row[] = [
-  {
-    name: "launched in bypass",
-    launched: "bypassPermissions",
-    steps: [],
-    canApply: true,
-  },
-  {
-    name: "moved into bypass, and the program accepted",
-    launched: "acceptEdits",
-    steps: [{ ask: "bypassPermissions", answer: "success" }],
-    canApply: true,
-  },
-  {
-    name: "asked into bypass, and the program refused",
-    launched: "acceptEdits",
-    steps: [{ ask: "bypassPermissions", answer: "error" }],
-    canApply: false,
-  },
-  {
-    name: "asked into bypass, and the program has not answered",
-    launched: "acceptEdits",
-    steps: [{ ask: "bypassPermissions", answer: "none" }],
-    canApply: false,
-  },
-  {
-    name: "that says it is in bypass",
-    launched: "acceptEdits",
-    steps: [{ said: "bypassPermissions" }],
-    canApply: true,
-  },
-  {
-    name: "asked off bypass, and the program has not answered",
-    launched: "bypassPermissions",
-    steps: [{ ask: "default", answer: "none" }],
-    canApply: false,
-  },
-  {
-    name: "asked off bypass, and the program refused",
-    launched: "bypassPermissions",
-    steps: [{ ask: "default", answer: "error" }],
-    canApply: false,
-  },
-  {
-    name: "in an accepted bypass, asked into plan, and the program refused",
-    launched: "acceptEdits",
-    steps: [
-      { ask: "bypassPermissions", answer: "success" },
-      { ask: "plan", answer: "error" },
-    ],
-    canApply: false,
-  },
-  {
-    name: "refused bypass, that then says it is in bypass",
-    launched: "acceptEdits",
-    steps: [{ ask: "bypassPermissions", answer: "error" }, { said: "bypassPermissions" }],
-    canApply: true,
-  },
-  {
-    name: "launched in bypass, asked off it without an id",
-    launched: "bypassPermissions",
-    steps: [{ askedWithoutId: "default" }],
-    canApply: false,
-  },
-  {
-    name: "asked into bypass without an id",
-    launched: "acceptEdits",
-    steps: [{ askedWithoutId: "bypassPermissions" }],
-    canApply: false,
-  },
-  {
-    name: "asked into bypass under an id the program still owes another answer for, which it then gives",
-    launched: "acceptEdits",
-    steps: [{ owed: "shared-1" }, { ask: "bypassPermissions", answer: "success", id: "shared-1" }],
-    canApply: false,
-  },
-  {
-    name: "launched in bypass, asked off it under an id the program still owes another answer for",
-    launched: "bypassPermissions",
-    steps: [{ owed: "shared-1" }, { ask: "default", answer: "none", id: "shared-1" }],
-    canApply: false,
-  },
-];
-
-function answerLine(id: string, answer: Answer): string {
-  if (answer === "error") {
-    return `{"type":"control_response","response":{"subtype":"error","request_id":"${id}","error":"mode refused"}}`;
-  }
-  return `{"type":"control_response","response":{"subtype":"success","request_id":"${id}","response":{}}}`;
-}
-
-function saidLine(mode: string): string {
-  return `{"type":"system","subtype":"status","status":null,"permissionMode":"${mode}","session_id":"s-1"}`;
-}
+const BYPASS = "bypassPermissions";
 
 /** Desktop's `set_permission_mode` that names no request id. */
 function askedWithoutId(mode: string): string {
   return JSON.stringify({ type: "control_request", request: { subtype: "set_permission_mode", mode } });
 }
-
-async function play(scene: AskerScene, step: Step, id: string): Promise<void> {
-  const { program, host, seen } = scene;
-  const hasRead = (text: string) => (): boolean => program.read?.join("").includes(text) === true;
-  if ("said" in step) {
-    program.say(saidLine(step.said));
-    await until(() => seen().includes(saidLine(step.said)), "the program's mode reached Desktop");
-    return;
-  }
-  if ("owed" in step) {
-    host.send(`${desktopControl(step.owed, { subtype: "get_context_usage" })}\n`);
-    await until(hasRead(step.owed), "the program read what it owes an answer for");
-    return;
-  }
-  if ("askedWithoutId" in step) {
-    host.send(`${askedWithoutId(step.askedWithoutId)}\n`);
-    await until(hasRead(askedWithoutId(step.askedWithoutId)), "the program read the mode");
-    return;
-  }
-  const asked = step.id ?? id;
-  host.send(`${desktopControl(asked, { subtype: "set_permission_mode", mode: step.ask })}\n`);
-  await until(hasRead(`"mode":"${step.ask}"`), "the program read the mode");
-  if (step.answer !== "none") {
-    program.say(answerLine(asked, step.answer));
-    await until(() => seen().includes(answerLine(asked, step.answer)), "Desktop read the answer");
-  }
+async function send(scene: AskerScene, line: string): Promise<void> {
+  scene.host.send(`${line}\n`);
+  await until(() => scene.program.read?.join("").includes(line) === true, `program read ${line}`);
 }
 
-describe("whether a start is applied at the word of a session", () => {
-  test.each(ROWS)("$name", async (row) => {
-    await inAskerScene({ model: FABLE_LAUNCH, mode: row.launched }, async (scene) => {
-      for (const [at, step] of row.steps.entries()) {
-        await play(scene, step, `mode-${at + 1}`);
-      }
-      scene.program.say(startCall("ask-1", { model: NEON }));
-      await until(() => callsOn(scene.seen(), SESSION_SERVER).length === 1, "Desktop read the call");
+async function say(scene: AskerScene, line: string): Promise<void> {
+  scene.program.say(line);
+  await until(() => scene.seen().includes(line), `Desktop read ${line}`);
+}
 
-      expect(kept(scene.store, "n")).toMatchObject([{ canApply: row.canApply }]);
+function modeLine(id: string, mode: string): string {
+  return desktopControl(id, { subtype: "set_permission_mode", mode });
+}
+
+/** Read the authority on this call's own notice, then close it before the next change of mode. */
+async function authority(scene: AskerScene, id: string): Promise<readonly unknown[]> {
+  scene.program.say(startCall(id, { model: NEON }));
+  await until(
+    () => callsOn(scene.seen(), SESSION_SERVER).some((call) => call.requestId === id),
+    `Desktop read ${id}`,
+  );
+  const notices = kept(scene.store, "n").map((notice) => notice.canApply);
+  scene.host.send(`${errorAnswer(id, "not started")}\n`);
+  await until(() => answersRead(scene.program, id).length === 1, `Desktop answered ${id}`);
+  return notices;
+}
+
+test("only a program's own announcement or acceptance grants bypass; a refusal never does", async () => {
+  for (const [answer, first] of [
+    ["error", false],
+    ["success", true],
+  ] as const) {
+    await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async (scene) => {
+      await send(scene, modeLine("mode-1", BYPASS));
+      expect(await authority(scene, "pending"), answer).toEqual([false]);
+      await say(scene, answerLine("mode-1", answer));
+      expect(await authority(scene, "answered"), answer).toEqual([first]);
+      if (!first) {
+        await say(scene, saidLine(BYPASS));
+      }
+      expect(await authority(scene, "settled"), answer).toEqual([true]);
+      await send(scene, modeLine("mode-2", "plan"));
+      await say(scene, answerLine("mode-2", "error"));
+      expect(await authority(scene, "restricted"), answer).toEqual([false]);
     });
+  }
+});
+
+test("asking off a launch bypass withdraws authority before the answer, even on refusal", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH, mode: BYPASS }, async (scene) => {
+    expect(await authority(scene, "launched")).toEqual([true]);
+    await send(scene, modeLine("mode-1", "default"));
+    expect(await authority(scene, "pending")).toEqual([false]);
+    await say(scene, answerLine("mode-1", "error"));
+    expect(await authority(scene, "refused")).toEqual([false]);
   });
+});
+
+test("the program can announce bypass without a preceding request", async () => {
+  await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async (scene) => {
+    await say(scene, saidLine(BYPASS));
+    expect(await authority(scene, "announced")).toEqual([true]);
+  });
+});
+
+test.each([
+  { mode: BYPASS, asked: "default" },
+  { mode: "acceptEdits", asked: BYPASS },
+])("an unanswerable move from $mode to $asked leaves no bypass authority", async ({ mode, asked }) => {
+  for (const source of ["missing id", "occupied id"]) {
+    await inAskerScene({ model: FABLE_LAUNCH, mode }, async (scene) => {
+      if (source === "missing id") {
+        await send(scene, askedWithoutId(asked));
+      } else {
+        await send(scene, desktopControl("shared-1", { subtype: "get_context_usage" }));
+        await send(scene, modeLine("shared-1", asked));
+        if (asked === BYPASS) {
+          await say(scene, answerLine("shared-1", "success"));
+        }
+      }
+      expect(await authority(scene, "after-change"), source).toEqual([false]);
+    });
+  }
 });

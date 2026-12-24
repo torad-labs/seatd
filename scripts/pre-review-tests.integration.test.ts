@@ -65,16 +65,15 @@ test("one green file cannot cover for another selected file that reported nothin
   expect(run.output).toContain("apps/empty.test.ts");
 });
 
-test("a failing unit case refuses review and identifies the regression", async () => {
-  const run = await review('test("late reply settles twice", () => expect(2).toBe(1));');
-  expect(run.exit).not.toBe(0);
-  expect(run.output).toContain("late reply settles twice");
-});
-
-test("a skipped regression refuses review even when Bun exits zero", async () => {
-  const run = await review('test("works", () => {}); test.skip("replay after close", () => {});');
-  expect(run.exit).not.toBe(0);
-  expect(run.output).toContain("replay after close");
+test("the quick run rejects both failures and skips and names the exact offending case", async () => {
+  for (const [source, name] of [
+    ['test("late reply settles twice", () => expect(2).toBe(1));', "late reply settles twice"],
+    ['test("works", () => {}); test.skip("replay after close", () => {});', "replay after close"],
+  ] as const) {
+    const run = await review(source);
+    expect(run.exit, name).not.toBe(0);
+    expect(run.output, name).toContain(name);
+  }
 });
 
 test("an empty unit suite cannot authorize review", async () => {

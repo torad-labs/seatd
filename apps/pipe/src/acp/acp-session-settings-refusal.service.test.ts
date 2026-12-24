@@ -13,7 +13,7 @@ const LONG_NAME_LENGTH = 200;
 const ODD_KEY = `weird key\n${"x".repeat(LONG_NAME_LENGTH)}`;
 const MANY_KEYS = 30;
 const REPLY_LIMIT = 600;
-const MORE_LEFT_OUT = /and \d+ more/u;
+const OMITTED = /agy takes|high|key30/u;
 
 /** Which of the private strings the write carried appear in a reply; none may. */
 function leaksIn(text: string): readonly string[] {
@@ -21,97 +21,77 @@ function leaksIn(text: string): readonly string[] {
   return carried.filter((part) => text.includes(part));
 }
 
-test("a settings write of other keys is refused by name, and no value is repeated", async () => {
-  const answer = await answerTo({ model: SETTING_VALUE, autoMode: { rules: [RULE_TEXT] }, [ODD_KEY]: 1 });
-  expect(answer).toMatchObject({ subtype: "error", code: "unsupported_request" });
-  expect(answer.text).toStartWith("Unsupported settings; no settings changed.");
-  expect(answer.text).toContain("autoMode");
-  expect(answer.text).toContain("model");
-  expect(answer.text).toContain("weirdkey");
-  expect(answer.text.length).toBeLessThan(REPLY_LIMIT);
-  expect(leaksIn(answer.text)).toEqual([]);
-});
-
-test("a mixed write says nothing was applied, effort included", async () => {
-  const answer = await answerTo({ effortLevel: "high", autoMode: { rules: [RULE_TEXT] } });
-  expect(answer.text).toStartWith("Unsupported settings; no settings changed.");
-  expect(answer.text).toContain("autoMode");
-  expect(answer.text).toContain("effortLevel");
-  expect(answer.text).toContain("effortLevel included");
-  expect(answer.text).toContain("effortLevel is passed alone or with ultracode beside it");
-  expect(answer.text).not.toContain("agy takes");
-  expect(answer.text).not.toContain("high");
-  expect(leaksIn(answer.text)).toEqual([]);
-});
-
-test("an effort write whose value is not usable is named, not echoed", async () => {
-  const answer = await answerTo({ effortLevel: 7 });
-  expect(answer.text).toStartWith("Unsupported settings; no settings changed.");
-  expect(answer.text).toContain("effortLevel");
-});
-
-test.each([
-  ["a missing settings object", undefined, "no settings object"],
-  ["a settings value that is not an object", SETTING_VALUE, "not an object"],
-  ["an empty settings object", {}, "no keys"],
-] as const)("%s is named as such", async (_name, settings, words) => {
-  const answer = await answerTo(settings);
-  expect(answer.text).toStartWith("Unsupported settings; no settings changed.");
-  expect(answer.text).toContain(words);
-  expect(leaksIn(answer.text)).toEqual([]);
-});
-
-test("a long list of keys is capped, sorted and counted", async () => {
+test("a settings refusal lists only sanitized keys, distinguishing missing, malformed, empty and mixed writes", async () => {
   const settings = Object.fromEntries(
     Array.from({ length: MANY_KEYS }, (_, index) => [
       `key${String(MANY_KEYS - index).padStart(2, "0")}`,
       index,
     ]),
   );
-  const answer = await answerTo(settings);
-  expect(answer.text).toContain("key01, key02, key03");
-  expect(answer.text).not.toContain("key30");
-  expect(answer.text).toMatch(MORE_LEFT_OUT);
+
+  const writes = [
+    ["missing", undefined, ["no settings object"]],
+    ["malformed", SETTING_VALUE, ["not an object"]],
+    ["empty", {}, ["no keys"]],
+    ["bad effort", { effortLevel: 7 }, ["effortLevel"]],
+    [
+      "private values",
+      { model: SETTING_VALUE, autoMode: { rules: [RULE_TEXT] }, [ODD_KEY]: 1 },
+      ["autoMode", "model", "weirdkey"],
+    ],
+    [
+      "mixed effort",
+      { effortLevel: "high", autoMode: { rules: [RULE_TEXT] } },
+      ["autoMode", "effortLevel included", "effortLevel is passed alone or with ultracode beside it"],
+    ],
+    ["capped and sorted", settings, ["key01, key02, key03", "and 22 more"]],
+  ] as const;
+  for (const [label, write, words] of writes) {
+    const answer = await answerTo(write);
+    expect(answer, label).toMatchObject({ subtype: "error", code: "unsupported_request" });
+    expect(answer.text, label).toStartWith("Unsupported settings; no settings changed.");
+    for (const part of words) {
+      expect(answer.text, label).toContain(part);
+    }
+    expect(answer.text, label).not.toMatch(OMITTED);
+    expect(answer.text.length, label).toBeLessThan(REPLY_LIMIT);
+    expect(leaksIn(answer.text), label).toEqual([]);
+  }
 });
 
-test("a permission kind the session does not take is named by kind, with no rule or folder", async () => {
-  const answer = await answerTo({
-    permissions: { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH], defaultMode: SETTING_VALUE },
-  });
-  expect(answer).toMatchObject({ subtype: "error", code: "unsupported_request" });
-  expect(answer.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(answer.text).toContain("Permission kinds refused: defaultMode.");
-  expect(leaksIn(answer.text)).toEqual([]);
-});
+test("permission refusals distinguish the kind, its contents and adjacent keys without echoing private values", async () => {
+  const permissions = { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH] };
+  const accepted = await answerTo({ permissions });
+  expect(accepted.subtype).toBe("success");
+  expect(leaksIn(accepted.text)).toEqual([]);
 
-test("a rule or folder the session cannot honor is named by kind, not by rule or folder", async () => {
-  const answer = await answerTo({
-    permissions: { ask: ["Read(./zq-owner/zq-notes.txt)"], additionalDirectories: ["zq-owner/zq-folder"] },
-  });
-  expect(answer.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(answer.text).toContain("inside an accepted kind: additionalDirectories, ask");
-  expect(leaksIn(answer.text)).toEqual([]);
-});
-
-test("Desktop's rules and folder grants are taken whole, and nothing of them is repeated", async () => {
-  const answer = await answerTo({
-    permissions: { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH] },
-  });
-  expect(answer).toMatchObject({ subtype: "success" });
-});
-
-test("permissions beside other settings name the other keys and apply nothing", async () => {
-  const answer = await answerTo({ permissions: { deny: [] }, effortLevel: "high", [ODD_KEY]: 1 });
-  expect(answer.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(answer.text).toContain("effortLevel");
-  expect(answer.text).toContain("none applied");
-  expect(answer.text).not.toContain("high");
-  expect(leaksIn(answer.text)).toEqual([]);
-});
-
-test("permissions that are not an object are named as such", async () => {
-  const answer = await answerTo({ permissions: SETTING_VALUE });
-  expect(answer.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(answer.text).toContain("permissions was not an object");
-  expect(leaksIn(answer.text)).toEqual([]);
+  const writes = [
+    [
+      { permissions: { ...permissions, defaultMode: SETTING_VALUE } },
+      "Permission kinds refused: defaultMode.",
+    ],
+    [
+      {
+        permissions: {
+          ask: ["Read(./zq-owner/zq-notes.txt)"],
+          additionalDirectories: ["zq-owner/zq-folder"],
+        },
+      },
+      "inside an accepted kind: additionalDirectories, ask",
+    ],
+    [{ permissions: { deny: [] }, effortLevel: "high", [ODD_KEY]: 1 }, "none applied: effortLevel"],
+    [{ permissions: SETTING_VALUE }, "permissions was not an object"],
+  ] as const;
+  for (const [write, words] of writes) {
+    const answer = await answerTo(write);
+    expect(answer, words).toMatchObject({ subtype: "error", code: "unsupported_request" });
+    expect(answer.text, words).toStartWith("Unsupported permissions; no settings changed.");
+    expect(answer.text, words).toContain(words);
+    expect(answer.text, words).not.toContain("high");
+    expect(leaksIn(answer.text), words).toEqual([]);
+    expect(
+      answer.agyCalls.filter((call) => call.method === "configure"),
+      words,
+    ).toEqual([]);
+  }
 });

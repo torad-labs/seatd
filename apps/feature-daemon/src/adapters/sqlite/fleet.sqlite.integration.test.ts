@@ -7,17 +7,13 @@ function newPath(): string {
   return `/tmp/seatd-fleet-${crypto.randomUUID()}.db`;
 }
 
-test("constructing and disposing an unused fleet store creates no file", async () => {
+test("the fleet file appears only on use and retains the newest 64 observations in arrival order", async () => {
   const path = newPath();
   {
     using _store = openFleetStore(path);
     expect(await Bun.file(path).exists()).toBe(false);
   }
   expect(await Bun.file(path).exists()).toBe(false);
-});
-
-test("the newest 64 intervention observations survive reopen in arrival order even with tied clocks", async () => {
-  const path = newPath();
   const limit = 64;
   const entry = { at: 1, seat: "test", id: "seat_1", kind: "changed", approvals: 0 } as const;
   try {

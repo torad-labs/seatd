@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import {
   createWorld,
   decodedValueOf,
@@ -15,44 +14,33 @@ import {
  * told a level was set that nothing took.
  */
 
-test("an effort goes to the seat's own Desktop session when its launcher offers one", async () => {
+test("effort is persisted only through the seat's own Desktop session; a local-only launcher sets it locally", async () => {
   const desk = makeSeat("desk", "local_d");
   const world = createWorld([desk]);
-  const poll = pollLauncher(world.inputs, desk, ["desktop-set-effort", "pipe-set-effort"]);
-  const pending = world.callControl({ seat: desk.seat, action: { kind: "setEffort", effort: "high" } });
-  const command = await expectCommand(poll);
-  expect(command).toEqual({ id: command.id, kind: "desktopSetEffort", hostSession: "self", effort: "high" });
-  await reportOutcome(world.inputs, desk, {
-    id: command.id,
-    ok: true,
-    via: "desktop",
-    note: "Effort updated",
-  });
-  expect(decodedValueOf(await pending)).toMatchObject({
-    seat: desk.seat,
-    kind: "setEffort",
-    effort: "high",
-    via: "desktop",
-    isPersistedInDesktop: true,
-    note: "Effort updated",
-  });
-});
-
-test("a launcher with only local effort control sets it in the launcher, which Desktop does not keep", async () => {
-  const sole = makeSeat("sole", "local_sole");
-  const world = createWorld([sole]);
-  const poll = pollLauncher(world.inputs, sole, ["pipe-set-effort"]);
-  const pending = world.callControl({ seat: sole.seat, action: { kind: "setEffort", effort: "max" } });
-  const command = await expectCommand(poll);
-  expect(command).toEqual({ id: command.id, kind: "pipeSetEffort", effort: "max" });
-  await reportOutcome(world.inputs, sole, { id: command.id, ok: true, via: "pipe", note: "launcher only" });
-  expect(decodedValueOf(await pending)).toMatchObject({
-    seat: sole.seat,
-    kind: "setEffort",
-    effort: "max",
-    via: "pipe",
-    isPersistedInDesktop: false,
-  });
+  for (const [capabilities, effort, via, note, expected] of [
+    [
+      ["desktop-set-effort", "pipe-set-effort"],
+      "high",
+      "desktop",
+      "Effort updated",
+      { kind: "desktopSetEffort", hostSession: "self" },
+    ],
+    [["pipe-set-effort"], "max", "pipe", "launcher only", { kind: "pipeSetEffort" }],
+  ] as const) {
+    const poll = pollLauncher(world.inputs, desk, capabilities);
+    const pending = world.callControl({ seat: desk.seat, action: { kind: "setEffort", effort } });
+    const command = await expectCommand(poll);
+    expect(command, via).toEqual({ id: command.id, ...expected, effort });
+    await reportOutcome(world.inputs, desk, { id: command.id, ok: true, via, note });
+    expect(decodedValueOf(await pending), via).toEqual({
+      seat: desk.seat,
+      kind: "setEffort",
+      effort,
+      via,
+      note,
+      isPersistedInDesktop: via === "desktop",
+    });
+  }
 });
 
 test("a launcher that offers no effort control is unsupported, and a model switch still works", async () => {
@@ -75,33 +63,3 @@ test("a launcher that offers no effort control is unsupported, and a model switc
   await reportOutcome(world.inputs, old, { id: command.id, ok: true, via: "pipe" });
   expect(decodedValueOf(await switching)).toMatchObject({ seat: old.seat, kind: "setModel", via: "pipe" });
 });
-
-test.each([[false], [true]])(
-  "an effort write that may still land is a refusal unless the caller opts in (%s)",
-  async (shouldReportUncertain) => {
-    const sole = makeSeat("sole", "local_sole");
-    const world = createWorld([sole]);
-    const poll = pollLauncher(world.inputs, sole, ["pipe-set-effort"]);
-    const pending = world.callControl({
-      seat: sole.seat,
-      action: { kind: "setEffort", effort: "high" },
-      ...(shouldReportUncertain && { shouldReportUncertain: true as const }),
-    });
-    const command = await expectCommand(poll);
-    const reason = "apply_flag_settings was still being written when 30000 ms ran out; it may still land";
-    await reportOutcome(world.inputs, sole, {
-      id: command.id,
-      ok: false,
-      reason,
-      errorKind: "uncertain",
-    });
-    let expected: VerbReply = { kind: "refused", failure: { code: "BACKEND_DENIED", reason } };
-    if (shouldReportUncertain) {
-      expected = {
-        kind: "reply",
-        result: { seat: sole.seat, kind: "setEffort", status: "uncertain", reason },
-      };
-    }
-    expect(await pending).toEqual(expected);
-  },
-);

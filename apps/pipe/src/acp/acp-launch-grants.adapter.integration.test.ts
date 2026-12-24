@@ -154,68 +154,40 @@ test("a call approved twice funds one launch", async () => {
   }
 });
 
-test("an approval that lands after its call already ended funds no launch", async () => {
-  const world = await openWorld();
-  try {
-    askAcpStart(world);
-    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-    await failCall(world);
-    await approveCard(world, 0);
-    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
-  } finally {
-    await world.close();
-  }
-});
-
-test("a model change does not reopen a call that ended while its card was open", async () => {
-  const world = await openWorld();
-  try {
-    askAcpStart(world);
-    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-    await failCall(world);
-    expect(await changeModel(world)).toBe("success");
-    await approveCard(world, 0);
-    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
-  } finally {
-    await world.close();
-  }
-});
-
-test("a model change does not let a call it took the approval from be approved again", async () => {
-  const world = await openWorld();
-  try {
-    askAcpStart(world);
-    await approveCard(world, 0);
-    expect(await changeModel(world)).toBe("success");
-    askAcpStart(world);
-    await approveCard(world, 1);
-    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
-  } finally {
-    await world.close();
-  }
-});
-
-test("an approved launch whose call ended before reaching Desktop leaves no approval behind", async () => {
-  const world = await openWorld();
-  try {
-    askAcpStart(world);
-    await approveCard(world, 0);
-    await failCall(world);
-    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
-  } finally {
-    await world.close();
-  }
-});
-
-test("a model change drops the approval the earlier model was given", async () => {
-  const world = await openWorld();
-  try {
-    askAcpStart(world);
-    await approveCard(world, 0);
-    expect(await changeModel(world)).toBe("success");
-    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
-  } finally {
-    await world.close();
+test("neither an end nor a model change lets an earlier approval fund a launch, even on reapproval", async () => {
+  // In each ordering the first request reaches its card before anything can invalidate it.
+  const orders = [
+    ["approve", "end"],
+    ["end", "approve"],
+    ["end", "change", "approve"],
+    ["approve", "change", "reapprove"],
+    ["approve", "change"],
+  ];
+  for (const order of orders) {
+    const label = order.join(" then ");
+    const world = await openWorld();
+    try {
+      askAcpStart(world);
+      await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
+      const modelReplies: unknown[] = [];
+      for (const step of order) {
+        if (step === "end") {
+          await failCall(world);
+        } else if (step === "change") {
+          modelReplies.push(await changeModel(world));
+        } else if (step === "reapprove") {
+          askAcpStart(world);
+          await approveCard(world, 1);
+        } else {
+          await approveCard(world, 0);
+        }
+      }
+      expect(modelReplies, label).toEqual(order.filter((step) => step === "change").map(() => "success"));
+      expect(await launchAgain(world), label).toMatchObject(ASKED_AGAIN);
+      expect(requests(world.emitted, "mcp_message"), label).toEqual([]);
+    } finally {
+      await world.close();
+    }
   }
 });
 

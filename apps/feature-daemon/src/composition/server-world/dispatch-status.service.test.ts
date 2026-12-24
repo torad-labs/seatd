@@ -47,57 +47,72 @@ async function describedWorld(): Promise<{ readonly world: Harness; readonly pid
   return { world, pid: spawned.pid };
 }
 
-describe("status answers", () => {
-  test("answers every section beside its source, in the doc's shape", async () => {
-    const { world, pid } = await describedWorld();
-    const frame = world.features.screens.readFrame(builder);
-    if (!frame.ok) {
-      throw new Error("the seat has no screen");
-    }
-    const reply = replyOf(await world.run("status", { seat: "builder-a" }));
-    expect(reply).toEqual({
-      seat: "builder-a",
-      process: { pid, hasExited: false, exitCode: null, signal: null },
-      processSource: "process",
-      screen: { hash: expect.any(String) },
-      screenSource: "screen",
-      episode: { label: "ep-7", startedAt: STARTED_AT_MS },
-      episodeSource: "episode",
-      declaration: { provider: "claude", workDir: "/home/m/x", model: null, effort: "high" },
-      declarationSource: "declaration",
-      lastAssistant: { text: "ran the tests", source: "transcript" },
-      // Behind `work-label`, and null for a seat no caller labelled.
-      work: null,
-      // What the seat runs, where, who started it and since when.
-      launch: {
-        argv: ["/usr/bin/claude"],
-        isArgvCut: false,
-        workDir: "/srv/seatd",
-        requester: "host",
-        startedAt: STARTED_AT_MS,
-      },
-      kind: "interactive",
-      ephemeral: false,
-      tags: {},
-    });
-    const wire = JSON.stringify(reply);
-    expect(wire).not.toContain("session-secret");
-    expect(wire).not.toContain("--dangerously-skip-permissions");
-    expect(wire).not.toMatch(CLAIMED_STATE);
-    // The wire carries the screen's own hash, in hex.
-    const wireHash = stringAt(objectAt(reply, "screen"), "hash");
-    expect(Number.parseInt(wireHash, 16)).toBe(unsigned32(frame.value.hash));
-  });
+test("status reports the same process and sources as assistant text grows beyond its wire bound", async () => {
+  const { world, pid } = await describedWorld();
+  const frame = world.features.screens.readFrame(builder);
+  if (!frame.ok) {
+    throw new Error("the seat has no screen");
+  }
+  const reply = replyOf(await world.run("status", { seat: "builder-a" }));
+  const expected = {
+    seat: "builder-a",
+    process: { pid, hasExited: false, exitCode: null, signal: null },
+    processSource: "process",
+    screen: { hash: expect.any(String) },
+    screenSource: "screen",
+    episode: { label: "ep-7", startedAt: STARTED_AT_MS },
+    episodeSource: "episode",
+    declaration: { provider: "claude", workDir: "/home/m/x", model: null, effort: "high" },
+    declarationSource: "declaration",
+    lastAssistant: { text: "ran the tests", source: "transcript" },
+    // Behind `work-label`, and null for a seat no caller labelled.
+    work: null,
+    // Last: what the seat runs, where, who started it and since when.
+    launch: {
+      argv: ["/usr/bin/claude"],
+      isArgvCut: false,
+      workDir: "/srv/seatd",
+      requester: "host",
+      startedAt: STARTED_AT_MS,
+    },
+    kind: "interactive",
+    ephemeral: false,
+    tags: {},
+  };
+  expect(reply).toEqual(expected);
+  // The wire carries the screen's own hash, in hex.
+  const wireHash = stringAt(objectAt(reply, "screen"), "hash");
+  expect(Number.parseInt(wireHash, 16)).toBe(unsigned32(frame.value.hash));
+  expect(JSON.stringify(reply)).not.toContain("session-secret");
+  expect(JSON.stringify(reply)).not.toContain("--dangerously-skip-permissions");
+  expect(JSON.stringify(reply)).not.toMatch(CLAIMED_STATE);
+  const text = "z".repeat(ASSISTANT_TEXT_BOUND);
+  world.features.transcripts.set(builder, text);
+  const full = objectAt(replyOf(await world.run("status", { seat: "builder-a" })), "lastAssistant");
+  expect(full.text).toBe(text);
+  const newest = "the newest line of the turn";
+  world.features.transcripts.set(builder, `${"older output ".repeat(OLDER_OUTPUT_REPEATS)}${newest}`);
+  const updated = replyOf(await world.run("status", { seat: "builder-a" }));
+  expect(updated).toEqual({ ...expected, lastAssistant: { text: expect.any(String), source: "transcript" } });
+  const lastAssistant = objectAt(updated, "lastAssistant");
+  const kept = stringAt(lastAssistant, "text");
+  expect(kept.startsWith("[earlier text cut] ")).toBe(true);
+  expect(kept.endsWith(newest)).toBe(true);
+  expect(jsonStringBytes(kept)).toBeLessThanOrEqual(ASSISTANT_TEXT_BOUND);
+  expect(jsonStringBytes(kept)).toBeGreaterThan(ASSISTANT_TEXT_BOUND - ASSISTANT_FILL_SLACK_BYTES);
 });
 
 describe("status for a seat with nothing behind a section", () => {
   test("a section with nothing behind it is null and its source says none", async () => {
     const world = harness();
-    const exited = await world.features.spawnSeat("builder-a");
-    expect(replyOf(await world.run("status", { seat: "builder-a" }))).toMatchObject({
-      episode: null,
-      episodeSource: "none",
+    expect(refusalOf(await world.run("status", { seat: "builder-a" }))).toEqual({
+      code: "UNKNOWN_SEAT",
+      reason: "unknown seat: builder-a",
     });
+    const exited = await world.features.spawnSeat("builder-a");
+    const live = replyOf(await world.run("status", { seat: "builder-a" }));
+    expect(live.episode).toBeNull();
+    expect(live.episodeSource).toBe("none");
     exited.process.exit({ code: 1, signal: undefined });
     const killed = await world.features.spawnSeat("reviewer-b");
     killed.process.exit({ code: undefined, signal: "SIGKILL" });
@@ -129,29 +144,11 @@ describe("status for a seat with nothing behind a section", () => {
 });
 
 describe("status for a seat under pressure", () => {
-  test("names input refused now, counts what was refused and dropped this run, and puts the section last", async () => {
+  test("pressure reports only cumulative losses after recovery and names the active block last", async () => {
     const world = harness();
     const { process } = await world.features.spawnSeat("builder-a");
     expect(replyOf(await world.run("status", { seat: "builder-a" }))).not.toHaveProperty("pressure");
 
-    process.refuseInput("holderBacklogged");
-    expect(refusalOf(await world.run("write", { seat: "builder-a", bytes: "hi" })).code).toBe(
-      "BACKEND_DENIED",
-    );
-    process.dropOutput();
-    const pressed = replyOf(await world.run("status", { seat: "builder-a" }));
-
-    expect(pressed.pressure).toEqual({
-      inputBlocked: "holderBacklogged",
-      inputRefused: { holderBacklogged: 1 },
-      outputGaps: 1,
-    });
-    expect(Object.keys(pressed).at(-1)).toBe("pressure");
-  });
-
-  test("once input is taken again, only what the run lost stays", async () => {
-    const world = harness();
-    const { process } = await world.features.spawnSeat("builder-a");
     process.refuseInput("holderUnreachable");
     expect(refusalOf(await world.run("write", { seat: "builder-a", bytes: "hi" })).code).toBe(
       "BACKEND_DENIED",
@@ -161,84 +158,52 @@ describe("status for a seat under pressure", () => {
     expect(replyOf(await world.run("status", { seat: "builder-a" })).pressure).toEqual({
       inputRefused: { holderUnreachable: 1 },
     });
+    process.refuseInput("holderBacklogged");
+    expect(refusalOf(await world.run("write", { seat: "builder-a", bytes: "hi" })).code).toBe(
+      "BACKEND_DENIED",
+    );
+    process.dropOutput();
+    const pressed = replyOf(await world.run("status", { seat: "builder-a" }));
+
+    expect(pressed.pressure).toEqual({
+      inputBlocked: "holderBacklogged",
+      inputRefused: { holderUnreachable: 1, holderBacklogged: 1 },
+      outputGaps: 1,
+    });
+    expect(Object.keys(pressed).at(-1)).toBe("pressure");
   });
 });
 
-test("a seat the daemon does not know is UNKNOWN_SEAT", async () => {
+test("new seat names enforce the byte limit; malformed targets fail before any work", async () => {
   const world = harness();
-  expect(refusalOf(await world.run("status", { seat: "builder-a" }))).toEqual({
-    code: "UNKNOWN_SEAT",
-    reason: "unknown seat: builder-a",
-  });
-});
+  const seat = "x".repeat(OVERLONG_SEAT_NAME_LENGTH);
+  const reason = "seat name is 65 bytes, longer than the 64 a seat may have";
 
-describe("status's assistant text", () => {
-  test("64 KiB fits exactly; longer turns retain the newest complete suffix and a cut marker", async () => {
-    const { world } = await describedWorld();
-    const newest = "the newest line of the turn";
-    const text = newest.padStart(ASSISTANT_TEXT_BOUND, "z");
-    world.features.transcripts.set(builder, text);
-    expect(objectAt(replyOf(await world.run("status", { seat: "builder-a" })), "lastAssistant").text).toBe(
-      text,
-    );
-    world.features.transcripts.set(builder, `${"older output ".repeat(OLDER_OUTPUT_REPEATS)}${text}`);
-    const lastAssistant = objectAt(
-      replyOf(await world.run("status", { seat: "builder-a" })),
-      "lastAssistant",
-    );
-    const kept = stringAt(lastAssistant, "text");
-    expect(kept.startsWith("[earlier text cut] ")).toBe(true);
-    expect(kept.endsWith(newest)).toBe(true);
-    expect(jsonStringBytes(kept)).toBeLessThanOrEqual(ASSISTANT_TEXT_BOUND);
-    expect(jsonStringBytes(kept)).toBeGreaterThan(ASSISTANT_TEXT_BOUND - ASSISTANT_FILL_SLACK_BYTES);
-    expect(lastAssistant.source).toBe("transcript");
-  });
-});
-
-describe("a new seat's name past 64 UTF-8 bytes", () => {
-  test("is SPAWN_FAILED on spawn and MALFORMED on declare and start, with its length rather than the name, and nothing is stored or run", async () => {
-    const world = harness();
-    const seat = "x".repeat(OVERLONG_SEAT_NAME_LENGTH);
-    const reason = "seat name is 65 bytes, longer than the 64 a seat may have";
-
-    const spawned = await world.as(gym).run("spawn", { seat, provider: "claude" });
-    const declared = await world.run("declare", { ...DECLARE_ARGS, seat });
-    const started = await world.run("start", { ...DECLARE_ARGS, seat });
-
-    expect(refusalOf(spawned)).toEqual({ code: "SPAWN_FAILED", reason });
-    expect([refusalOf(declared), refusalOf(started)]).toEqual([
-      { code: "MALFORMED", reason },
-      { code: "MALFORMED", reason },
-    ]);
-    expect(world.features.declarations.listDeclarations()).toEqual([]);
-    expect(world.features.launcher.processes).toEqual([]);
-
-    // Addressing that name is a lookup, not another attempt to mint it.
-    const stopped = await world.run("stop", { seat });
-    expect(refusalOf(stopped).code).toBe("UNKNOWN_SEAT");
-  });
-});
-
-describe("a name that is not a canonical seat", () => {
-  test("is UNKNOWN_SEAT on every verb that addresses a seat, before anything runs", async () => {
-    const world = harness();
-    const seatVerbs = ["declare", "undeclare", "start", "stop", "resume", "restart", "sendMessage", "status"];
-    const outcomes = await Promise.all(
-      seatVerbs.map((verb) => {
-        const args: JsonObject = { ...DECLARE_ARGS, text: "hello there", seat: "bad:seat" };
-        return world.run(verb, args);
-      }),
-    );
-    for (const outcome of outcomes) {
-      expect(refusalOf(outcome).code).toBe("UNKNOWN_SEAT");
-    }
-    expect(world.features.declarations.listDeclarations()).toEqual([]);
-    expect(world.features.launcher.processes).toEqual([]);
-    expect(outbox(world)).toEqual([]);
-
-    // In contrast a stray seat field is irrelevant to verbs that address no seat.
-    expect(replyOf(await world.run("recover", { seat: "bad:seat" }))).toEqual({ recovered: [], failed: [] });
-    const refusal = refusalOf(await world.run("deliveryStatus", { messageId: "x", seat: "bad:seat" }));
-    expect(refusal).toEqual({ code: "BACKEND_DENIED", reason: "unknown message id" });
-  });
+  for (const [caller, verb, args, code] of [
+    [world.as(gym), "spawn", { seat, provider: "claude" }, "SPAWN_FAILED"],
+    [world, "declare", { ...DECLARE_ARGS, seat }, "MALFORMED"],
+    [world, "start", { ...DECLARE_ARGS, seat }, "MALFORMED"],
+  ] as const) {
+    const outcome = await caller.run(verb, args);
+    expect(refusalOf(outcome), verb).toEqual({ code, reason });
+  }
+  const stopped = await world.run("stop", { seat });
+  expect(refusalOf(stopped).code).toBe("UNKNOWN_SEAT");
+  const seatVerbs = ["declare", "undeclare", "start", "stop", "resume", "restart", "sendMessage", "status"];
+  const outcomes = await Promise.all(
+    seatVerbs.map((verb) => {
+      const args: JsonObject = { ...DECLARE_ARGS, text: "hello there", seat: "bad:seat" };
+      return world.run(verb, args);
+    }),
+  );
+  for (const [index, outcome] of outcomes.entries()) {
+    expect(refusalOf(outcome).code, seatVerbs[index]).toBe("UNKNOWN_SEAT");
+  }
+  expect(world.features.declarations.listDeclarations()).toEqual([]);
+  expect(world.features.launcher.processes).toEqual([]);
+  expect(outbox(world)).toEqual([]);
+  // In contrast a stray seat field is irrelevant to verbs that address no seat.
+  expect(replyOf(await world.run("recover", { seat: "bad:seat" }))).toEqual({ recovered: [], failed: [] });
+  const refusal = refusalOf(await world.run("deliveryStatus", { messageId: "x", seat: "bad:seat" }));
+  expect(refusal).toEqual({ code: "BACKEND_DENIED", reason: "unknown message id" });
 });

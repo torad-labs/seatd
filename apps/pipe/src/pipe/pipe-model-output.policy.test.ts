@@ -63,27 +63,13 @@ function stateAfter(state: ModelOutputState, step: Step): ModelOutputState {
   return state;
 }
 
-function play(steps: readonly Step[]): string[] {
-  let state = turnClosed();
-  let sent: ModelReport | undefined;
-  const reports: string[] = [];
-  for (const step of steps) {
-    state = stateAfter(state, step);
-    const due = reportDue(sent, { state, now: step.at, graceMs: GRACE_MS });
-    if (due !== undefined) {
-      sent = due;
-      reports.push(shown(step.at, due));
-    }
-  }
-  return reports;
-}
-
 const ROWS: readonly Row[] = [
   {
-    name: "a turn that keeps writing costs no report",
+    name: "a turn that keeps writing, including a tool that ends inside the grace, costs no report",
     steps: [
       { at: 0, open: true },
-      { at: 1000, line: output() },
+      { at: 1000, line: toolUse("t1") },
+      { at: 3000, line: toolResult("t1") },
       { at: 4000, line: output() },
       { at: 8000, line: output() },
       { at: 9000, line: programOwn },
@@ -92,46 +78,45 @@ const ROWS: readonly Row[] = [
     reports: [],
   },
   {
-    name: "a model that never answers the turn is quiet from the turn's opening",
+    name: "a turn that never answers goes quiet once at the grace and stays closed despite late output",
     steps: [
       { at: 0, open: true },
       { at: 4999, look: true },
       { at: 5000, look: true },
       { at: 60_000, look: true },
+      { at: 61_000, close: true },
+      { at: 62_000, line: output("background-agent") },
+      { at: 62_000, line: toolUse("late") },
+      { at: 70_000, look: true },
     ],
-    reports: ["5000:quiet:model:0:0"],
+    reports: ["5000:quiet:model:0:0", "61000:flowing"],
   },
   {
-    name: "output after a quiet clears it, once",
+    name: "program retries cannot end the model's silence; its first real output clears it once",
     steps: [
       { at: 0, open: true },
       { at: 2000, line: output() },
       { at: 7000, look: true },
-      { at: 9000, line: output() },
-      { at: 9500, line: output() },
+      { at: 8000, line: programOwn },
+      { at: 9000, line: programOwn },
+      { at: 600_000, look: true },
+      { at: 601_000, line: output() },
+      { at: 601_500, line: output() },
     ],
-    reports: ["7000:quiet:model:0:2000", "9000:flowing"],
+    reports: ["7000:quiet:model:0:2000", "601000:flowing"],
   },
   {
-    name: "a tool at work is reported as the tool, and its end moves the silence to the model at once",
+    name: "a live tool result, not a replay, moves a pending quiet from tool to model immediately",
     steps: [
       { at: 0, open: true },
       { at: 1000, line: toolUse("t1") },
       { at: 6000, look: true },
+      { at: 7000, line: history },
+      { at: 60_000, look: true },
       { at: 600_000, line: toolResult("t1") },
       { at: 605_000, look: true },
     ],
     reports: ["6000:quiet:tool:1:1000", "600000:quiet:model:0:600000"],
-  },
-  {
-    name: "a short tool's end inside the grace reports nothing",
-    steps: [
-      { at: 0, open: true },
-      { at: 1000, line: toolUse("t1") },
-      { at: 3000, line: toolResult("t1") },
-      { at: 4000, line: output() },
-    ],
-    reports: [],
   },
   {
     name: "a subagent writing under its tool is the model at work, and its silence is the model's",
@@ -146,14 +131,16 @@ const ROWS: readonly Row[] = [
     reports: ["9000:quiet:model:1:3000"],
   },
   {
-    name: "a subagent left at work by an earlier turn does not end this turn's silence",
+    name: "program lines, unmatched tool results and an earlier turn's subagent cannot delay the first quiet",
     steps: [
       { at: 0, open: true },
+      { at: 1000, line: programOwn },
+      { at: 2000, line: toolResult("never-opened") },
       { at: 2000, line: output("earlier-agent") },
       { at: 3000, line: toolUse("inner", "earlier-agent") },
-      { at: 6000, look: true },
+      { at: 5000, look: true },
     ],
-    reports: ["6000:quiet:model:0:0"],
+    reports: ["5000:quiet:model:0:0"],
   },
   {
     name: "a subagent's own tool results neither end the silence nor close the program's tools",
@@ -177,51 +164,6 @@ const ROWS: readonly Row[] = [
     reports: ["8000:quiet:tool:2:2000"],
   },
   {
-    name: "the program's own lines and a tool result nobody opened are not output",
-    steps: [
-      { at: 0, open: true },
-      { at: 1000, line: programOwn },
-      { at: 2000, line: toolResult("never-opened") },
-      { at: 5000, look: true },
-    ],
-    reports: ["5000:quiet:model:0:0"],
-  },
-  {
-    name: "a program retrying its request to the model stays quiet from the model's last output, and sends no flowing",
-    steps: [
-      { at: 0, open: true },
-      { at: 2000, line: output() },
-      { at: 7000, look: true },
-      { at: 8000, line: programOwn },
-      { at: 9000, line: programOwn },
-      { at: 600_000, look: true },
-    ],
-    reports: ["7000:quiet:model:0:2000"],
-  },
-  {
-    name: "history moves nothing: a replayed tool result neither ends the tool nor clears the quiet",
-    steps: [
-      { at: 0, open: true },
-      { at: 1000, line: toolUse("t1") },
-      { at: 6000, look: true },
-      { at: 7000, line: history },
-      { at: 60_000, look: true },
-    ],
-    reports: ["6000:quiet:tool:1:1000"],
-  },
-  {
-    name: "the turn's close clears a pending quiet, and lines after it open nothing",
-    steps: [
-      { at: 0, open: true },
-      { at: 5000, look: true },
-      { at: 6000, close: true },
-      { at: 7000, line: output("background-agent") },
-      { at: 7000, line: toolUse("late") },
-      { at: 60_000, look: true },
-    ],
-    reports: ["5000:quiet:model:0:0", "6000:flowing"],
-  },
-  {
     name: "a new turn after a quiet one moves the silence's start at once",
     steps: [
       { at: 0, open: true },
@@ -233,8 +175,24 @@ const ROWS: readonly Row[] = [
   },
 ];
 
-test.each(ROWS.map((row) => [row.name, row] as const))("a pipe seat's model output: %s", (_name, row) => {
-  expect(play(row.steps)).toEqual([...row.reports]);
+test("the silence clock reports each change of owner or activity exactly once", () => {
+  for (const { name, steps, reports } of ROWS) {
+    let state = turnClosed();
+    let sent: ModelReport | undefined;
+    const actual: string[] = [];
+    for (const step of steps) {
+      state = stateAfter(state, step);
+      const tick = { state, now: step.at, graceMs: GRACE_MS };
+      const due = reportDue(sent, tick);
+      if (due !== undefined) {
+        sent = due;
+        actual.push(shown(step.at, due));
+      }
+      // A repeat at the same timestamp cannot send a duplicate, even when the owner just changed.
+      expect(reportDue(sent, tick), `${name} at ${step.at}`).toBeUndefined();
+    }
+    expect(actual, name).toEqual([...reports]);
+  }
 });
 
 test("the launcher's one timer is due at the grace after the silence began, and never between turns", () => {

@@ -147,48 +147,32 @@ test("PipeLineFramer flushes unfinished trailing bytes as partial: true on close
   expect(frames).toEqual([{ kind: "output", descriptor: "stderr", text: "Continue? [y/N] ", partial: true }]);
 });
 
-test("PipeLineFramer splits oversize lines into partial: true pieces and keeps final LF piece non-partial", () => {
-  const timer = createManualFramerTimer();
-  const frames: PipeOutputFrameBody[] = [];
-  const framer = new PipeLineFramer({
-    descriptor: "stdout",
-    timer,
-    maxFrameBytes: SMALL_LIMIT,
-    quietFlushMs: QUIET_MS,
-    onFrame: (body: PipeOutputFrameBody): void => {
-      frames.push(body);
-    },
-  });
-  const raw = textEncoder.encode("abcdefghijk\n");
-  framer.push(raw);
-  framer.close();
-  expect(frames).toEqual([
-    { kind: "output", descriptor: "stdout", text: "abcdefgh", partial: true },
-    { kind: "output", descriptor: "stdout", text: "ijk\n" },
-  ]);
-  expect(reconstruct(frames)).toEqual(raw);
-});
-
-test("PipeLineFramer splits multi-byte UTF-8 on character boundaries when possible", () => {
-  const timer = createManualFramerTimer();
-  const frames: PipeOutputFrameBody[] = [];
-  const framer = new PipeLineFramer({
-    descriptor: "stdout",
-    timer,
-    maxFrameBytes: EMOJI_LIMIT,
-    quietFlushMs: QUIET_MS,
-    onFrame: (body: PipeOutputFrameBody): void => {
-      frames.push(body);
-    },
-  });
-  const raw = textEncoder.encode("😀😀😀\n");
-  framer.push(raw);
-  framer.close();
-  expect(frames).toEqual([
-    { kind: "output", descriptor: "stdout", text: "😀😀", partial: true },
-    { kind: "output", descriptor: "stdout", text: "😀\n" },
-  ]);
-  expect(reconstruct(frames)).toEqual(raw);
+test("the byte cap cuts at a complete character and reconstructs the line exactly", () => {
+  for (const [maxFrameBytes, first, last] of [
+    [SMALL_LIMIT, "abcdefgh", "ijk\n"],
+    [EMOJI_LIMIT, "😀😀", "😀\n"],
+  ] as const) {
+    const timer = createManualFramerTimer();
+    const frames: PipeOutputFrameBody[] = [];
+    const framer = new PipeLineFramer({
+      descriptor: "stdout",
+      timer,
+      maxFrameBytes,
+      quietFlushMs: QUIET_MS,
+      onFrame: (body: PipeOutputFrameBody): void => {
+        frames.push(body);
+      },
+    });
+    const raw = textEncoder.encode(first + last);
+    framer.push(raw);
+    framer.close();
+    expect(frames, first).toEqual([
+      { kind: "output", descriptor: "stdout", text: first, partial: true },
+      { kind: "output", descriptor: "stdout", text: last },
+    ]);
+    expect(reconstruct(frames), first).toEqual(raw);
+    expect(timer.pendingCount()).toBe(0);
+  }
 });
 
 test("PipeLineFramer preserves arbitrary non-UTF-8 binary bytes, BOM bytes, and heavy control bytes losslessly", () => {

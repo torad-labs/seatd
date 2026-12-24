@@ -35,7 +35,7 @@ function daemonOver(path: string): Daemon {
 }
 
 describe("a declared seat that is not running, renamed while the disk refuses part of the move", () => {
-  test("keeps its declaration under the old name alone, and a restart finds one seat", () => {
+  test("keeps only its old declaration until a retry commits the move", async () => {
     const path = newSeatdFile(cleanup);
     const daemon = daemonOver(path);
     daemon.declarations.put(declarationOf(LAUNCHED));
@@ -54,31 +54,13 @@ describe("a declared seat that is not running, renamed while the disk refuses pa
 
     expect(daemon.seatd.database.inTransaction).toBe(false);
     expect(declaredAfterRestart(path)).toEqual([LAUNCHED]);
-  });
-
-  test("renamed again once the disk takes the write, is declared under the new name alone", async () => {
-    const path = newSeatdFile(cleanup);
-    const daemon = daemonOver(path);
-    daemon.declarations.put(declarationOf(LAUNCHED));
-    const renames = createSeatRenames({
-      seats: daemon.world.seats,
-      declarations: daemon.declarations,
-      workspaces: createWorkspaceRepositoryMemory(),
-      logger: daemon.world.logger,
-      now: () => daemon.world.clock.now(),
-    });
-    {
-      using _refused = refuseWrites(daemon.seatd, { statement: "DELETE", table: "seat_declarations" });
-      expect(() => renames.rename(LAUNCHED, { to: RENAMED, cause: "caller" })).toThrow();
-    }
-
     expect((await renames.rename(LAUNCHED, { to: RENAMED, cause: "caller" })).ok).toBe(true);
     expect(declaredAfterRestart(path)).toEqual([RENAMED]);
   });
 });
 
 describe("a running seat renamed while another process holds the database's write lock", () => {
-  test("is refused, and keeps its old name in memory and on disk", async () => {
+  test("a locked write never changes the live name or the last committed rename", async () => {
     const path = newSeatdFile(cleanup);
     const daemon = daemonOver(path);
     await daemon.world.spawned(spawnRequest("eli-1"));
@@ -93,12 +75,9 @@ describe("a running seat renamed while another process holds the database's writ
     expect(daemon.world.seats.isNameHeld(RENAMED)).toBe(false);
     expect(daemon.world.journalKinds()).not.toContain("seat_renamed");
     expect(renamesAfterRestart(path)).toEqual([]);
-  });
 
-  test("renamed back to its launched name is refused, and keeps the name it was renamed to in memory and on disk", async () => {
-    const path = newSeatdFile(cleanup);
-    const daemon = daemonOver(path);
-    await renamedRunning(daemon);
+    daemon.declarations.put(declarationOf(LAUNCHED));
+    expect(daemon.world.seats.rename(LAUNCHED, RENAMED).ok).toBe(true);
 
     {
       using _locked = holdWriteLock(path);
@@ -112,7 +91,7 @@ describe("a running seat renamed while another process holds the database's writ
 });
 
 describe("a renamed seat whose process ends while the disk refuses part of its fold", () => {
-  test("a declaration move the disk refuses leaves the declaration, the episode and the stored rename as they were", async () => {
+  test("a failed declaration move leaves the entire rename for the next daemon to fold", async () => {
     const path = newSeatdFile(cleanup);
     const daemon = daemonOver(path);
     const episode = await renamedRunning(daemon);
@@ -127,16 +106,6 @@ describe("a renamed seat whose process ends while the disk refuses part of its f
     expect(daemon.world.episodes.get(episode)?.seat).toBe(LAUNCHED);
     expect(renamesAfterRestart(path)).toEqual([[LAUNCHED, RENAMED]]);
     expect(daemon.world.logger.lines().some((line) => line.level === "warn")).toBe(true);
-  });
-
-  test("the next daemon over the file folds it whole: declared and recorded under the new name", async () => {
-    const path = newSeatdFile(cleanup);
-    const first = daemonOver(path);
-    const episode = await renamedRunning(first);
-    {
-      using _refused = refuseWrites(first.seatd, { statement: "DELETE", table: "seat_declarations" });
-      await processEnds(first);
-    }
 
     const next = daemonOver(path);
     await next.world.seats.takeOver();

@@ -91,7 +91,7 @@ async function rpc(
   return parsed;
 }
 
-test("each server's tools/list is Desktop's own list, every tool whole, with nothing declared in their place", async () => {
+test("manifest tools are listed intact and their calls still obey Desktop's checks", async () => {
   const seen: Seen[] = [];
   const bridge = await startSharedBridge(seen);
   try {
@@ -100,34 +100,6 @@ test("each server's tools/list is Desktop's own list, every tool whole, with not
     const turn = await rpc(bridge, "ccd_turn", { jsonrpc: "2.0", id: 2, method: "tools/list" });
     expect(recordField(turn, "result")).toEqual(TURN_TOOLS);
     expect(seen).toEqual([]);
-  } finally {
-    bridge.close();
-  }
-});
-
-test("a server's own tool named call_tool is called as any other: the call goes to Desktop as it is", async () => {
-  const seen: Seen[] = [];
-  const bridge = await startSharedBridge(seen);
-  try {
-    await listTools(bridge, "own_server");
-    await rpc(bridge, "own_server", {
-      jsonrpc: "2.0",
-      id: 7,
-      method: "tools/call",
-      params: { name: "call_tool", arguments: { anything: 1 } },
-    });
-    expect(seen.map((entry) => recordField(entry.message, "params"))).toEqual([
-      { name: "call_tool", arguments: { anything: 1 } },
-    ]);
-  } finally {
-    bridge.close();
-  }
-});
-
-test("a call still gets Desktop's own checks: a step-only update_plan loses scope and a bare session id is refused", async () => {
-  const seen: Seen[] = [];
-  const bridge = await startSharedBridge(seen);
-  try {
     await rpc(bridge, "ccd_turn", {
       jsonrpc: "2.0",
       id: 21,
@@ -149,6 +121,25 @@ test("a call still gets Desktop's own checks: a step-only update_plan loses scop
     const [first] = arrayField(result, "content").filter(isJsonRecord);
     expect(stringField(first, "text")).toContain("local_<uuid>");
     expect(seen).toHaveLength(1);
+  } finally {
+    bridge.close();
+  }
+});
+
+test("a server's own tool named call_tool is called as any other: the call goes to Desktop as it is", async () => {
+  const seen: Seen[] = [];
+  const bridge = await startSharedBridge(seen);
+  try {
+    await listTools(bridge, "own_server");
+    await rpc(bridge, "own_server", {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: { name: "call_tool", arguments: { anything: 1 } },
+    });
+    expect(seen.map((entry) => recordField(entry.message, "params"))).toEqual([
+      { name: "call_tool", arguments: { anything: 1 } },
+    ]);
   } finally {
     bridge.close();
   }

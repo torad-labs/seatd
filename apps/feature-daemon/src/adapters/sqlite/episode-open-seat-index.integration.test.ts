@@ -64,11 +64,8 @@ function planOf(database: Database): string {
     .join("\n");
 }
 
-test("the index of open episodes by seat is the last migration, and the schema the build names", () => {
+test("the open-seat index preserves the upgraded rows and drops episodes as they end", () => {
   expect(SCHEMA_BEFORE_INDEX).toBe(SEATD_MIGRATIONS.length - 1);
-});
-
-test("a schema-31 database upgrades to read a seat's open episodes through the index, with the same rows", () => {
   using database = schema31Database();
   const before = { alpha: openIdsOf(database, "alpha"), beta: openIdsOf(database, "beta") };
   expect(planOf(database)).not.toContain("episodes_open_seat");
@@ -82,11 +79,8 @@ test("a schema-31 database upgrades to read a seat's open episodes through the i
   }
   const episodes = createEpisodeRepositorySqlite({ database, daemonRun: () => previous.id });
   expect(episodes.openOf(seatNamed("alpha")).map((episode) => Number(episode.id))).toEqual([...before.alpha]);
-});
-
-test("an episode that ends leaves the index, so the seat reads no open episode", () => {
-  using database = schema31Database();
-  migrate(database, SEATD_MIGRATIONS.slice(SCHEMA_BEFORE_INDEX), SEATD_MIGRATIONS.length);
   database.run("UPDATE episodes SET ended_at = 3000, end_reason = 'natural' WHERE seat = 'beta'");
   expect(openIdsOf(database, "beta")).toEqual([]);
+  expect(episodes.openOf(seatNamed("beta"))).toEqual([]);
+  expect(openIdsOf(database, "alpha")).toEqual(before.alpha);
 });

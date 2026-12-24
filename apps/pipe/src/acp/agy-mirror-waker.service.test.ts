@@ -14,15 +14,11 @@ async function settlesWithin(sleeping: Promise<void>, ms: number): Promise<boole
   return await Promise.race([sleeping.then((): boolean => true), late]);
 }
 
-test("a change cuts a sleep short", async () => {
+test("wake interrupts a sleep and repeated changes between sleeps pay for exactly one more", async () => {
   const waker = createWaker();
   const sleeping = waker.sleep(LONG_MS);
   waker.wake();
   expect(await settlesWithin(sleeping, SHORT_MS)).toBe(true);
-});
-
-test("a change while no sleep runs ends the next sleep at once, and only that one", async () => {
-  const waker = createWaker();
   waker.wake();
   waker.wake();
   expect(await settlesWithin(waker.sleep(LONG_MS), SHORT_MS)).toBe(true);
@@ -32,13 +28,9 @@ test("a change while no sleep runs ends the next sleep at once, and only that on
   await next;
 });
 
-test("a sleep with no change ends on its clock", async () => {
+test("after a normal clock tick, stop releases the current sleep and every later one", async () => {
   const waker = createWaker();
   expect(await settlesWithin(waker.sleep(1), SHORT_MS)).toBe(true);
-});
-
-test("stopping ends the sleep that runs and every later one", async () => {
-  const waker = createWaker();
   const sleeping = waker.sleep(LONG_MS);
   waker.stop();
   expect(await settlesWithin(sleeping, SHORT_MS)).toBe(true);

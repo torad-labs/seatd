@@ -4,7 +4,6 @@ import {
   COMMAND,
   endsOf,
   FIRST_STEP,
-  type Line,
   loggedOf,
   messageStep,
   runningRows,
@@ -19,139 +18,108 @@ import {
 import { stringField } from "./acp-json.policy.ts";
 
 /*
- * What `agy`'s `[Message]`s do to Desktop's task rows, as a table: two commands with the same words run in the
- * background, and each row of the table is the messages `agy` then writes and what Desktop is told of each task.
- * A message changes the task its names bind it to and no other, once; one that binds to none changes nothing and is
- * told to the log without a word of what it said.
+ * Two commands of the same words run beside each other. A message changes the row its names bind it to,
+ * once; one that binds to neither is diagnosed without exposing the command or task id.
  */
 
-type End = "completed" | "failed" | "stopped";
+const banner = (task: string, said: string): string => `Task id "${task}" ${said}`;
+const NUDGE = `Background command is still running after 600s: ${COMMAND}`;
 
-interface Row {
-  readonly name: string;
-  readonly messages: readonly Line[];
-  /** The ends Desktop is told of each task, in order; a task left running has none. */
-  readonly ends: { readonly a: readonly End[]; readonly b: readonly End[] };
-  /** The progress lines drawn for A after the messages began; none when left out. */
-  readonly progressOfA?: readonly string[];
-  /** What the log is told of messages that changed no task: `kind result` of each. */
-  readonly logged?: readonly string[];
+type Scene = Awaited<ReturnType<typeof twoAlikeTasks>>;
+
+function observed(
+  scene: Scene,
+  before: number,
+): {
+  readonly a: readonly unknown[];
+  readonly b: readonly unknown[];
+  readonly running: readonly string[];
+  readonly progress: readonly unknown[];
+} {
+  const after = scene.emitted.slice(before);
+  const running = runningRows(scene.emitted);
+  return {
+    a: endsOf(after, TASK_A),
+    b: endsOf(after, TASK_B),
+    running: [TASK_A, TASK_B].filter((name) => running.includes(taskRowId(scene.emitted, name))),
+    progress: taskFrames(after, "task_progress", TASK_A).map((line) => line.summary),
+  };
 }
 
-const banner = (task: string, said: string): string => `Task id "${task}" ${said}`;
+const BOTH: ReturnType<typeof observed> = { a: [], b: [], running: [TASK_A, TASK_B], progress: [] };
 
-const TABLE: readonly Row[] = [
-  {
-    name: "wording the bridge has never seen leaves its task running",
-    messages: [[TASK_A, "Process group moved to a new cgroup; output continues."]],
-    ends: { a: [], b: [] },
-    progressOfA: ["Process group moved to a new cgroup; output continues."],
-  },
-  {
-    name: "a still-running nudge is progress of the task that sent it",
-    messages: [[TASK_A, `Background command is still running after 600s: ${COMMAND}`]],
-    ends: { a: [], b: [] },
-    progressOfA: [`Background command is still running after 600s: ${COMMAND}`],
-  },
-  {
-    name: "a task's banner ends that task with exit code 0 as completed",
-    messages: [[TASK_A, banner(TASK_A, "finished with result:\nCommand exited with code 0.")]],
-    ends: { a: ["completed"], b: [] },
-  },
-  {
-    name: "a task's banner with a non-zero exit code is its failure",
-    messages: [[TASK_A, banner(TASK_A, "finished with result:\nCommand exited with code 3.")]],
-    ends: { a: ["failed"], b: [] },
-  },
-  {
-    name: "a task's cancel banner is its stop",
-    messages: [[TASK_A, banner(TASK_A, "was canceled.")]],
-    ends: { a: ["stopped"], b: [] },
-  },
-  {
-    name: "two tasks with the same words each end by their own banner, in the order agy wrote them",
-    messages: [
-      [TASK_B, banner(TASK_B, "failed with result:\nBoom")],
-      [TASK_A, banner(TASK_A, "finished.")],
-    ],
-    ends: { a: ["completed"], b: ["failed"] },
-  },
-  {
-    name: "a banner read twice ends its task once",
-    messages: [
-      [TASK_A, banner(TASK_A, "finished.")],
-      [TASK_A, banner(TASK_A, "finished.")],
-    ],
-    ends: { a: ["completed"], b: [] },
-  },
-  {
-    name: "a later banner of another outcome does not replace the end already drawn",
-    messages: [
-      [TASK_A, banner(TASK_A, "was canceled.")],
-      [TASK_A, banner(TASK_A, "finished with result:\nCommand exited with code 0.")],
-    ],
-    ends: { a: ["stopped"], b: [] },
-  },
-  {
-    name: "a nudge read after its task's end draws nothing more",
-    messages: [
-      [TASK_A, banner(TASK_A, "finished.")],
-      [TASK_A, `Background command is still running after 600s: ${COMMAND}`],
-    ],
-    ends: { a: ["completed"], b: [] },
-    progressOfA: [],
-  },
-  {
-    name: "a banner quoted by another task is that task's words, not the named task's end",
-    messages: [[TASK_B, banner(TASK_A, "finished.")]],
-    ends: { a: [], b: [] },
-    progressOfA: [],
-  },
-  {
-    name: "a banner for a task no row answers to changes no row and is kept for that task alone",
-    messages: [[UNKNOWN_TASK, banner(UNKNOWN_TASK, "finished.")]],
-    ends: { a: [], b: [] },
-    logged: ["exit:completed held"],
-  },
-  {
-    name: "a report from a conversation no row is bound to changes no row",
-    messages: [[STRANGER, `Finished reviewing ${COMMAND}.`]],
-    ends: { a: [], b: [] },
-    logged: ["report:completed unbound"],
-  },
-  {
-    name: "a message that names no one changes no row",
-    messages: [[undefined, `Nightly summary of ${COMMAND} is ready.`]],
-    ends: { a: [], b: [] },
-    logged: ["unrecognized unrecognized"],
-  },
-];
-for (const row of TABLE) {
-  test(`two alike tasks running: ${row.name}`, async () => {
+test("progress leaves both tasks running; only the named task ends, once, despite later messages", async () => {
+  const scene = await twoAlikeTasks();
+  try {
+    const before = scene.emitted.length;
+    const moved = "Process group moved to a new cgroup; output continues.";
+    scene.wake.emit(messageStep(FIRST_STEP, [TASK_A, moved]));
+    expect(observed(scene, before)).toEqual({ ...BOTH, progress: [moved] });
+    scene.wake.emit(messageStep(FIRST_STEP + 1, [TASK_A, NUDGE]));
+    expect(observed(scene, before)).toEqual({ ...BOTH, progress: [moved, NUDGE] });
+
+    const ending = scene.emitted.length;
+    let step = FIRST_STEP + 2;
+    const finished = banner(TASK_A, "finished.");
+    for (const message of [finished, finished, NUDGE]) {
+      scene.wake.emit(messageStep(step, [TASK_A, message]));
+      expect(observed(scene, ending), `step ${step}: ${message}`).toEqual({
+        a: ["completed"],
+        b: [],
+        running: [TASK_B],
+        progress: [],
+      });
+      step += 1;
+    }
+    expect(scene.logs).toEqual([]);
+  } finally {
+    await scene.end();
+  }
+});
+
+test("the first terminal banner fixes the outcome of its own task", async () => {
+  const exits = [
+    ["finished with result:\nCommand exited with code 0.", "completed"],
+    ["finished with result:\nCommand exited with code 3.", "failed"],
+    ["was canceled.", "stopped"],
+  ] as const;
+  for (const [message, outcome] of exits) {
     const scene = await twoAlikeTasks();
     try {
       const before = scene.emitted.length;
-      let stepIndex = FIRST_STEP;
-      for (const line of row.messages) {
-        scene.wake.emit(messageStep(stepIndex, line));
-        stepIndex += 1;
-      }
-      const after = scene.emitted.slice(before);
-      expect(endsOf(after, TASK_A)).toEqual([...row.ends.a]);
-      expect(endsOf(after, TASK_B)).toEqual([...row.ends.b]);
-      const running = runningRows(scene.emitted);
-      expect(running.includes(taskRowId(scene.emitted, TASK_A))).toBe(row.ends.a.length === 0);
-      expect(running.includes(taskRowId(scene.emitted, TASK_B))).toBe(row.ends.b.length === 0);
-      const drawn = taskFrames(after, "task_progress", TASK_A).map((line) => line.summary);
-      expect(drawn).toEqual([...(row.progressOfA ?? [])]);
-      expect(loggedOf(scene.logs)).toEqual([...(row.logged ?? [])]);
-      expect(scene.logs.join("\n")).not.toContain(COMMAND);
-      expect(scene.logs.join("\n")).not.toContain("task-");
+      const expected = { a: [outcome], b: [], running: [TASK_B], progress: [] };
+      scene.wake.emit(messageStep(FIRST_STEP, [TASK_A, banner(TASK_A, message)]));
+      expect(observed(scene, before), message).toEqual(expected);
+      const later = banner(TASK_A, "finished with result:\nCommand exited with code 0.");
+      scene.wake.emit(messageStep(FIRST_STEP + 1, [TASK_A, later]));
+      expect(observed(scene, before), message).toEqual(expected);
+      expect(scene.logs, message).toEqual([]);
     } finally {
       await scene.end();
     }
-  });
-}
+  }
+});
+
+test("unbound messages leave both rows unchanged and log only the disposition", async () => {
+  const messages = [
+    [UNKNOWN_TASK, banner(UNKNOWN_TASK, "finished."), "exit:completed held"],
+    [STRANGER, `Finished reviewing ${COMMAND}.`, "report:completed unbound"],
+    [undefined, `Nightly summary of ${COMMAND} is ready.`, "unrecognized unrecognized"],
+  ] as const;
+  for (const [sender, content, disposition] of messages) {
+    const scene = await twoAlikeTasks();
+    try {
+      const before = scene.emitted.length;
+      scene.wake.emit(messageStep(FIRST_STEP, [sender, content]));
+      expect(observed(scene, before), disposition).toEqual(BOTH);
+      expect(loggedOf(scene.logs), disposition).toEqual([disposition]);
+      expect(scene.logs.join("\n"), disposition).not.toContain(COMMAND);
+      expect(scene.logs.join("\n"), disposition).not.toContain("task-");
+    } finally {
+      await scene.end();
+    }
+  }
+});
 
 test("an end read before its task is known is drawn for that task when it appears, and for no other", async () => {
   const scene = await twoAlikeTasks();

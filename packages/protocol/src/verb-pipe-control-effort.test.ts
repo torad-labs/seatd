@@ -17,7 +17,7 @@ import { pipeControlResultOf, readPipeControlResult } from "./verb-pipe-control-
 const OVER_LONGEST_EFFORT = 65;
 
 describe("pipeControl setEffort arguments", () => {
-  test("round-trips setEffort with a trimmed level", () => {
+  test("an effort is the program's own word for it, trimmed: one printable line, held to no list of levels", () => {
     const args: PipeControlArguments = {
       seat: "local_11111111-2222-4333-8444-555555555555",
       action: { kind: "setEffort", effort: "max" },
@@ -27,15 +27,9 @@ describe("pipeControl setEffort arguments", () => {
       ok: true,
       value: { seat: "eli", action: { kind: "setEffort", effort: "high" } },
     });
-  });
-
-  test("takes a level seatd knows nothing about, because the program names the levels", () => {
     expect(
       parsePipeControl({ seat: "eli", action: { kind: "setEffort", effort: "a-level-no-seatd-knows" } }).ok,
     ).toBe(true);
-  });
-
-  test("refuses an effort that is empty, over-long, or carries control characters", () => {
     const refusals = [
       { kind: "setEffort", effort: "" },
       { kind: "setEffort", effort: "   " },
@@ -51,41 +45,20 @@ describe("pipeControl setEffort arguments", () => {
 });
 
 describe("pipeControl setEffort results", () => {
-  test("round-trips a level set through Desktop and one set in the launcher alone", () => {
-    const throughDesktop: PipeControlResult = {
-      seat: "eli",
-      kind: "setEffort",
-      effort: "high",
-      via: "desktop",
-      isPersistedInDesktop: true,
-      note: "Effort updated",
-    };
-    expect(readPipeControlResult(pipeControlResultOf(throughDesktop))).toEqual({
-      ok: true,
-      value: throughDesktop,
-    });
-
-    const launcherOnly: PipeControlResult = {
-      seat: "eli",
-      kind: "setEffort",
-      effort: "max",
-      via: "pipe",
-      isPersistedInDesktop: false,
-    };
-    expect(pipeControlResultOf(launcherOnly)).toEqual({
+  test("a reply says how an effort was set and whether Desktop keeps it, and one not set carries status and reason alone", () => {
+    const kept = { seat: "eli", kind: "setEffort", effort: "high", via: "desktop" } as const;
+    const desktop: PipeControlResult = { ...kept, isPersistedInDesktop: true, note: "Effort updated" };
+    const launcher: PipeControlResult = { ...kept, effort: "max", via: "pipe", isPersistedInDesktop: false };
+    for (const set of [desktop, launcher]) {
+      expect(readPipeControlResult(pipeControlResultOf(set))).toEqual({ ok: true, value: set });
+    }
+    expect(pipeControlResultOf(launcher)).toEqual({
       seat: "eli",
       kind: "setEffort",
       effort: "max",
       via: "pipe",
       persistedInDesktop: false,
     });
-    expect(readPipeControlResult(pipeControlResultOf(launcherOnly))).toEqual({
-      ok: true,
-      value: launcherOnly,
-    });
-  });
-
-  test("an effort that was not set carries status and reason alone", () => {
     const unset: PipeControlResult = {
       seat: "eli",
       kind: "setEffort",

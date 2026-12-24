@@ -10,25 +10,19 @@ import { forgetArgsOf, heldBackBy, isForgetCommand } from "./check-conversation.
 const ID = "0f3c9a2e-5b71-4d08-9e64-7a1c2b3d4e5f";
 const CLEAN = ["conversations", "clean", "--yes", "{session}"];
 
-test("the agent's own delete command is asked for the conversation by its id, as one argument", () => {
+test("only a single, standalone session argument carrying a plain id permits deletion", () => {
   expect(forgetArgsOf(CLEAN, ID)).toEqual(["conversations", "clean", "--yes", ID]);
-});
-
-test("a command that names the conversation inside another argument, twice, or not at all asks nothing", () => {
   for (const args of [
     ["conversations", "clean", "--id={session}"],
     ["conversations", "clean", "{session}", "{session}"],
     ["conversations", "clean", "--yes"],
     [],
   ]) {
-    expect(isForgetCommand(args) && args.length > 0).toBe(false);
-    expect(forgetArgsOf(args, ID)).toBeUndefined();
+    expect(isForgetCommand(args) && args.length > 0, JSON.stringify(args)).toBe(false);
+    expect(forgetArgsOf(args, ID), JSON.stringify(args)).toBeUndefined();
   }
-});
-
-test("an id that is not a plain one asks nothing", () => {
   for (const id of ["..", "../brain", "a/b-c-d-e-f", "*", "", "--all"]) {
-    expect(forgetArgsOf(CLEAN, id)).toBeUndefined();
+    expect(forgetArgsOf(CLEAN, id), JSON.stringify(id)).toBeUndefined();
   }
 });
 

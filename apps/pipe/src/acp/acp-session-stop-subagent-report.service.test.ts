@@ -19,44 +19,44 @@ import { waitUntil } from "./_acp-wait.ts";
  * own call ends. With no stop made, a report ends the row as it always did.
  */
 
-test.each(["completed", "failed"] as const)(
-  "a report the cancelled subagent writes (%s) confirms no stop and ends no row: it may ask for guidance, and it works on",
-  async (marked) => {
-    const scene = await namedSubagent(UNTIL_TOLD_MS);
-    try {
-      scene.press("stop-1");
-      await waitUntil(() => scene.cancels().length > 0, "the cancel");
+test("contradictory reports after a cancel remain progress until ACP confirms the stop", async () => {
+  const scene = await namedSubagent(UNTIL_TOLD_MS);
+  try {
+    scene.press("stop-1");
+    await waitUntil(() => scene.cancels().length > 0, "the cancel");
 
+    for (const marked of ["completed", "failed"] as const) {
+      const before = scene.progress().length;
       scene.report(marked, GUIDANCE);
       scene.works(STILL_WORKING);
-      await waitUntil(() => scene.progress().includes(STILL_WORKING), "the subagent working on");
-      scene.press("after", "nothing-here");
-      await replyTo(scene, "after");
+      await waitUntil(() => scene.progress().slice(before).includes(STILL_WORKING), `work after ${marked}`);
+      scene.press(`after-${marked}`, "nothing-here");
+      await replyTo(scene, `after-${marked}`);
       // The cancel was dispatched and a message came from the right conversation: neither is the subagent's end.
-      expect(findControlReply(scene.emitted, "stop-1")).toBeUndefined();
-      expect(scene.ends()).toEqual([]);
-      expect(listedNow(scene)).toEqual([scene.row]);
+      expect(findControlReply(scene.emitted, "stop-1"), marked).toBeUndefined();
+      expect(scene.ends(), marked).toEqual([]);
+      expect(listedNow(scene), marked).toEqual([scene.row]);
       // What it asked is drawn as the row's own word, and the log is told the message ended nothing.
-      expect(scene.progress()).toContain(GUIDANCE);
+      expect(scene.progress().slice(before), marked).toContain(GUIDANCE);
       expect(scene.logs).toContain(
         `seatd-pipe: an agy message changed no task (request=unnumbered generation=unknown kind=report:${marked} result=unconfirmed)`,
       );
-
-      scene.confirm();
-      expect(await replyTo(scene, "stop-1")).toEqual({
-        subtype: "success",
-        response: {},
-        ...requestIdOf("stop-1"),
-      });
-      expect(scene.ends()).toEqual(["stopped"]);
-      expect(scene.cancels()).toEqual([CONVERSATION]);
-      // What the subagent wrote is in no line of the log.
-      expect(scene.logs.join("\n")).not.toContain(GUIDANCE);
-    } finally {
-      await scene.finish();
     }
-  },
-);
+
+    scene.confirm();
+    expect(await replyTo(scene, "stop-1")).toEqual({
+      subtype: "success",
+      response: {},
+      ...requestIdOf("stop-1"),
+    });
+    expect(scene.ends()).toEqual(["stopped"]);
+    expect(scene.cancels()).toEqual([CONVERSATION]);
+    // What the subagent wrote is in no line of the log.
+    expect(scene.logs.join("\n")).not.toContain(GUIDANCE);
+  } finally {
+    await scene.finish();
+  }
+});
 
 test("a report read before any stop is made still ends the row as agy marked it, and a stop then finds nothing running", async () => {
   const scene = await namedSubagent(UNTIL_TOLD_MS);

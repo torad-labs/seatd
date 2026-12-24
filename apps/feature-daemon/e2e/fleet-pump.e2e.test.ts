@@ -82,70 +82,49 @@ async function startBuilderWithQueuedMessage(options: QueuedBuilderOptions): Pro
   return { daemon, scene, queuedId: queued.messageId };
 }
 
-describe("a delivery whose pinned transcript is never written", () => {
-  test(
-    "a pinned transcript never written: the delivery reaches the seat, keeps a baseline of 0 and ends unverifiable, never confirmed",
-    async () => {
-      const scene = await world.newScene();
-      // Declared with no harness session id, the seat's fresh start is pinned to a new session, so the
-      // daemon names its transcript file. The sim never writes it.
-      const { daemon, actuated, typed } = await deliverToSeatWithNoTranscript(scene, []);
-      expect(actuated.state).toBe("actuated");
-      expect(typed).toContain("host: hello builder");
-      const { beforeEnd, afterEnd, windowEnd } = await acrossConfirmWindow(daemon, actuated);
-      const pinned = pinnedSessionOf(lastSpecOf(daemon.recording, "builder-a"));
-      expect(pinned).toMatch(UUID_SHAPE);
-      const { transcriptHome, workDir } = scene;
-      const transcript = claudeTranscriptPath({ transcriptHome, workDir, sessionId: pinned });
-      expect(await Bun.file(transcript).exists()).toBe(false);
+async function withoutEvidence(
+  extraArgs: readonly string[],
+  baseline: number | undefined,
+): Promise<Actuated & { scene: FleetScene }> {
+  const scene = await world.newScene();
+  const delivery = await deliverToSeatWithNoTranscript(scene, extraArgs);
+  const { daemon, actuated, typed } = delivery;
+  expect(actuated.state).toBe("actuated");
+  expect(typed).toContain("host: hello builder");
+  const { beforeEnd, afterEnd, windowEnd } = await acrossConfirmWindow(daemon, actuated);
+  expect(actuated.baselineBytes).toBe(baseline);
+  expect(beforeEnd.state).toBe("actuated");
+  expect(afterEnd.state).toBe("unverifiable");
+  expect(afterEnd.updatedAt).toBeGreaterThanOrEqual(windowEnd);
+  expect(afterEnd.attempts).toBe(1);
+  expect(afterEnd.baselineBytes).toBe(baseline);
+  return { ...delivery, scene };
+}
 
-      // A known file with nothing written is a true baseline of 0: no copy of the message can be in it.
-      expect(actuated.baselineBytes).toBe(0);
-      expect(actuated.priorMatches).toBe(0);
+test(
+  "a send without transcript evidence times out unverifiable with a zero baseline only for a pinned path",
+  async () => {
+    const { daemon, scene, actuated } = await withoutEvidence([], 0);
+    const pinned = pinnedSessionOf(lastSpecOf(daemon.recording, "builder-a"));
+    expect(pinned).toMatch(UUID_SHAPE);
+    const { transcriptHome, workDir } = scene;
+    const transcript = claudeTranscriptPath({ transcriptHome, workDir, sessionId: pinned });
+    expect(await Bun.file(transcript).exists()).toBe(false);
+    expect(actuated.priorMatches).toBe(0);
 
-      // Nothing can confirm it, yet it stays actuated for the whole confirm window, and turns
-      // unverifiable only when the window ends.
-      expect(beforeEnd.state).toBe("actuated");
-      expect(afterEnd.state).toBe("unverifiable");
-      expect(afterEnd.updatedAt).toBeGreaterThanOrEqual(windowEnd);
-      expect(afterEnd.attempts).toBe(1);
-      expect(afterEnd.baselineBytes).toBe(0);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("a delivery to a seat that no transcript is attributed to", () => {
-  test(
-    "no transcript attributed to the seat: the delivery reaches the seat, its baseline stays unknown and it ends unverifiable",
-    async () => {
-      const scene = await world.newScene();
-      // Declared to continue the newest conversation, the seat chooses its own session, so the daemon
-      // pins none and nothing names the seat's transcript.
-      const { daemon, actuated, typed } = await deliverToSeatWithNoTranscript(scene, ["--continue"]);
-      expect(actuated.state).toBe("actuated");
-      expect(typed).toContain("host: hello builder");
-      const { beforeEnd, afterEnd, windowEnd } = await acrossConfirmWindow(daemon, actuated);
-      expect(lastSpecOf(daemon.recording, "builder-a").args).toEqual([
-        "--effort",
-        "high",
-        "--continue",
-        "--name",
-        "builder-a",
-      ]);
-
-      // An unknown baseline is never an empty one.
-      expect(actuated.baselineBytes).toBeUndefined();
-
-      expect(beforeEnd.state).toBe("actuated");
-      expect(afterEnd.state).toBe("unverifiable");
-      expect(afterEnd.updatedAt).toBeGreaterThanOrEqual(windowEnd);
-      expect(afterEnd.attempts).toBe(1);
-      expect(afterEnd.baselineBytes).toBeUndefined();
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
+    // Declared to continue the newest conversation, the seat chooses its own session, so the daemon
+    // pins none and nothing names the seat's transcript.
+    const continued = await withoutEvidence(["--continue"], undefined);
+    expect(lastSpecOf(continued.daemon.recording, "builder-a").args).toEqual([
+      "--effort",
+      "high",
+      "--continue",
+      "--name",
+      "builder-a",
+    ]);
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
 
 describe("a pump that waits for the daemon to be ready", () => {
   test(

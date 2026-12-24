@@ -40,35 +40,16 @@ function rows(world: SeatWorld): readonly (readonly [string, string])[] {
   return world.seats.list().map((row) => [row.seat, row.name] as const);
 }
 
-describe("a running pipe seat renamed", () => {
-  test("is listed by its new name and reached by both, its process keeping the name it was launched under", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await renamedPipe(world);
-    expect(rows(world)).toEqual([[SEAT, RENAMED]]);
-    expect(world.seats.seatOf(RENAMED)).toBe(SEAT);
-    expect(world.seats.seatOf(SEAT)).toBe(SEAT);
-    expect(seat.plan.env.SEATD_SEAT).toBe(SEAT);
-    expect(world.seatNames.list()).toMatchObject([{ seat: SEAT, name: RENAMED, isPipe: true }]);
-    expect(world.seatNames.list()[0]?.episode).toBe(seat.spawned.episode);
-  });
-
-  test("is refused a name another seat holds, and the refusal changes nothing", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await started(world);
-    await world.spawned(spawnRequest("eli-2"));
-    expect(world.seats.rename(SEAT, seatNamed("eli-2"))).toEqual({
-      ok: false,
-      error: { kind: "nameTaken", name: seatNamed("eli-2") },
-    });
-    expect(rows(world)).toContainEqual([SEAT, SEAT]);
-    expect(world.seatNames.list()).toEqual([]);
-  });
-});
-
 describe("a renamed pipe seat across a restart of the daemon", () => {
   test("is called by its new name again once its caller registers the same process, through each restart", async () => {
     const first = createSeatWorld({ isCapping: true, holding: HOLDING });
     const seat = await renamedPipe(first);
+    expect(rows(first)).toEqual([[SEAT, RENAMED]]);
+    expect(first.seats.seatOf(RENAMED)).toBe(SEAT);
+    expect(first.seats.seatOf(SEAT)).toBe(SEAT);
+    expect(seat.plan.env.SEATD_SEAT).toBe(SEAT);
+    expect(first.seatNames.list()).toMatchObject([{ seat: SEAT, name: RENAMED, isPipe: true }]);
+    expect(first.seatNames.list()[0]?.episode).toBe(seat.spawned.episode);
     const again = await registerAgain(first, seat, RESTART);
     expect(rows(again.next)).toEqual([[SEAT, RENAMED]]);
     expect(again.next.seats.seatOf(RENAMED)).toBe(SEAT);
@@ -143,21 +124,24 @@ describe("a pipe seat's rename through the daemon's renaming", () => {
       now: () => NOW_MS,
     });
 
-  test("a caller's rename takes, and names no session: the session is its caller's", async () => {
+  test("only its caller may rename the pipe seat, without renaming the session", async () => {
     const world = createSeatWorld({ isCapping: true });
     await started(world);
-    const renamed = await renamesOf(world).rename(SEAT, { to: RENAMED, cause: "caller" });
+    const renames = renamesOf(world);
+    const followed = await renames.rename(SEAT, { to: RENAMED, cause: "session" });
+    expect(followed).toEqual({ ok: false, error: { kind: "pipeSeat", seat: SEAT } });
+    expect(rows(world)).toEqual([[SEAT, SEAT]]);
+    await world.spawned(spawnRequest("eli-2"));
+    expect(world.seats.rename(SEAT, seatNamed("eli-2"))).toEqual({
+      ok: false,
+      error: { kind: "nameTaken", name: seatNamed("eli-2") },
+    });
+    expect(rows(world)).toContainEqual([SEAT, SEAT]);
+    expect(world.seatNames.list()).toEqual([]);
+    const renamed = await renames.rename(SEAT, { to: RENAMED, cause: "caller" });
     expect(renamed).toEqual({
       ok: true,
       value: { seat: SEAT, from: SEAT, to: RENAMED, isSessionNamed: false },
     });
-  });
-
-  test("a name its caller's session took moves no pipe seat", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await started(world);
-    const followed = await renamesOf(world).rename(SEAT, { to: RENAMED, cause: "session" });
-    expect(followed).toEqual({ ok: false, error: { kind: "pipeSeat", seat: SEAT } });
-    expect(rows(world)).toEqual([[SEAT, SEAT]]);
   });
 });

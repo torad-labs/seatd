@@ -41,96 +41,48 @@ const RECORD: CheckRecord = {
   conversation: undefined,
 };
 
-test("an install of a build never checked with this agent is due", () => {
-  const due = dueAt("install", {
-    check: CHECK,
-    records: [RECORD],
-    attempted: undefined,
-    build: NEW_BUILD,
-    agentFile: AGY,
-  });
+const checked: Parameters<typeof dueAt>[1] = {
+  check: CHECK,
+  records: [RECORD],
+  attempted: undefined,
+  build: BUILD,
+  agentFile: AGY,
+};
 
-  expect(due).toEqual({ isDue: true, why: "" });
+test("install checks an enabled, previously unchecked build and agent pair", () => {
+  expect(dueAt("install", checked)).toEqual({
+    isDue: false,
+    why: "this build was already checked with this agent",
+  });
+  expect(dueAt("install", { ...checked, build: NEW_BUILD })).toEqual({ isDue: true, why: "" });
+  expect(dueAt("install", { ...checked, check: checkWith({ onInstall: false }), records: [] })).toEqual({
+    isDue: false,
+    why: "onInstall is off in its profile",
+  });
 });
 
-test("an install of a build already checked with this agent is not due", () => {
-  const due = dueAt("install", {
-    check: CHECK,
-    records: [RECORD],
-    attempted: undefined,
-    build: BUILD,
-    agentFile: AGY,
+test("a session starts one check after a previously checked agent changes", () => {
+  expect(dueAt("agentChange", { ...checked, records: [] })).toEqual({
+    isDue: false,
+    why: "it was never checked here, which is the install's or the person's to start",
   });
-
-  expect(due).toEqual({ isDue: false, why: "this build was already checked with this agent" });
-});
-
-test("onInstall off stops the install start", () => {
-  const due = dueAt("install", {
-    check: checkWith({ onInstall: false }),
-    records: [],
-    attempted: undefined,
-    build: BUILD,
-    agentFile: AGY,
+  expect(dueAt("agentChange", checked)).toEqual({
+    isDue: false,
+    why: "the agent has not changed since its latest check",
   });
-
-  expect(due.isDue).toBe(false);
-});
-
-test("an agent replaced since its latest check is due once", () => {
-  const input = { check: CHECK, records: [RECORD], build: BUILD, agentFile: NEW_AGY };
-
-  expect(dueAt("agentChange", { ...input, attempted: undefined }).isDue).toBe(true);
-  expect(dueAt("agentChange", { ...input, attempted: NEW_AGY })).toEqual({
+  const changed = { ...checked, agentFile: NEW_AGY };
+  expect(dueAt("agentChange", changed)).toEqual({ isDue: true, why: "" });
+  expect(dueAt("agentChange", { ...changed, attempted: NEW_AGY })).toEqual({
     isDue: false,
     why: "a check of this agent was already started",
   });
+  expect(dueAt("agentChange", { ...changed, check: checkWith({ onAgentChange: false }) })).toEqual({
+    isDue: false,
+    why: "onAgentChange is off in its profile",
+  });
 });
 
-test("a session never starts the first check on a root", () => {
-  const due = dueAt("agentChange", {
-    check: CHECK,
-    records: [],
-    attempted: undefined,
-    build: BUILD,
-    agentFile: AGY,
-  });
-
-  expect(due.isDue).toBe(false);
-});
-
-test("an unchanged agent is not due at a session start", () => {
-  const due = dueAt("agentChange", {
-    check: CHECK,
-    records: [RECORD],
-    attempted: undefined,
-    build: BUILD,
-    agentFile: AGY,
-  });
-
-  expect(due).toEqual({ isDue: false, why: "the agent has not changed since its latest check" });
-});
-
-test("onAgentChange off stops the session-start check", () => {
-  const due = dueAt("agentChange", {
-    check: checkWith({ onAgentChange: false }),
-    records: [RECORD],
-    attempted: undefined,
-    build: BUILD,
-    agentFile: NEW_AGY,
-  });
-
-  expect(due.isDue).toBe(false);
-});
-
-test("a person's own command always runs", () => {
-  const due = dueAt("command", {
-    check: checkWith({ onInstall: false, onAgentChange: false }),
-    records: [RECORD],
-    attempted: undefined,
-    build: BUILD,
-    agentFile: AGY,
-  });
-
-  expect(due.isDue).toBe(true);
+test("a person's explicit command runs even with both automatic triggers off", () => {
+  const check = checkWith({ onInstall: false, onAgentChange: false });
+  expect(dueAt("command", { ...checked, check })).toEqual({ isDue: true, why: "" });
 });

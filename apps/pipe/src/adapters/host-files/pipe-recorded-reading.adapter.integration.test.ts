@@ -6,7 +6,9 @@ import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
 /* What can be done with a journal once its program is gone. */
 
-const BEYOND = "50";
+const DESKTOP_CORPUS = Bun.fileURLToPath(
+  new URL("../../../../../fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl", import.meta.url),
+);
 
 /** The same journal as it would be had its files been small. */
 function inSmallFiles(from: string, directory: string): void {
@@ -21,7 +23,7 @@ function inSmallFiles(from: string, directory: string): void {
   opened.close();
 }
 
-test("a recording in several files is tested like one in a single file", async () => {
+test("after exit, a recording replays as one stream and only cursors past its end are refused", async () => {
   await inFolder(async (root) => {
     const profile = `${root}/profile.json`;
     await Bun.write(profile, JSON.stringify({ pipeAdapter: RUNNER, pipeTranslator: "filter" }));
@@ -37,17 +39,19 @@ test("a recording in several files is tested like one in a single file", async (
     const translated = await pipe(["translator", "test", profile, `${root}/small`]);
     expect(translated.code).toBe(0);
     expect(translated.said).toContainEqual(expect.objectContaining({ kind: "fact" }));
-  });
-});
-
-test("reading on after more than there ever was says so", async () => {
-  await inFolder(async (root) => {
-    expect((await pipe(["--stream-v2", `${root}/run`, "--", "/bin/sh", "-c", ":"])).code).toBe(0);
-    const last = String(framesOf(`${root}/run`).length);
+    const count = framesOf(`${root}/run`).length;
+    const last = String(count);
     const atEnd = await pipe(["--read-v2", `${root}/run`, "--after", last]);
     expect(atEnd).toEqual({ code: 0, said: [], stderr: "" });
-    const beyond = await pipe(["--read-v2", `${root}/run`, "--after", BEYOND]);
+    const beyond = await pipe(["--read-v2", `${root}/run`, "--after", String(count + 1)]);
     expect(beyond.code).toBe(2);
     expect(beyond.stderr).toContain(`ends at ${last}`);
   });
+});
+
+test("the saved Desktop corpus replays without divergence in either native mode", async () => {
+  for (const name of ["desktop", "passthrough"]) {
+    const replayed = await pipe(["translator", "test", name, DESKTOP_CORPUS]);
+    expect(replayed, name).toMatchObject({ code: 0, said: [{ divergences: 0 }] });
+  }
 });

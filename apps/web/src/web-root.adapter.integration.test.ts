@@ -21,16 +21,13 @@ async function homeWith(config: string): Promise<Record<string, string>> {
   return Object.fromEntries([["HOME", home]]);
 }
 
-test("a client.json root, an environment root and --root win in the CLI's order", async () => {
-  const env = await homeWith(JSON.stringify({ root: "/installed/seatd" }));
-  expect(await webRoot(undefined, env)).toBe("/installed/seatd");
-  expect(await webRoot(undefined, { ...env, ...Object.fromEntries([["SEATD_ROOT", "/from-env"]]) })).toBe(
-    "/from-env",
-  );
-  expect(await webRoot("/flag", env)).toBe("/flag");
-});
-
-test("a client.json that cannot be used is refused in the words the CLI's placement gives", async () => {
+test("a placed root yields to the environment and flags; an invalid placement reports the original refusal", async () => {
+  const installed = await homeWith(JSON.stringify({ root: "/installed/seatd" }));
+  expect(await webRoot(undefined, installed)).toBe("/installed/seatd");
+  expect(
+    await webRoot(undefined, { ...installed, ...Object.fromEntries([["SEATD_ROOT", "/from-env"]]) }),
+  ).toBe("/from-env");
+  expect(await webRoot("/flag", installed)).toBe("/flag");
   for (const config of ['{"root":"relative"}', '{"root":7}', "{not json"]) {
     const env = await homeWith(config);
     const placed = await placeRoot({ rootFlag: undefined, env });

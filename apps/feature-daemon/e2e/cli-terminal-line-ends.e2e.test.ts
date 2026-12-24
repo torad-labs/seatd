@@ -14,18 +14,16 @@ const AROUND_THE_QUEUES_END: readonly number[] = [QUEUE_BYTES - 2, QUEUE_BYTES -
 const NEXT_LINE = "y".repeat(60);
 const WIDE = { cols: 200 };
 
-test.each(AROUND_THE_QUEUES_END)(
-  "a line whose newline comes after %i bytes of one write reads on a terminal as the program wrote it",
-  async (before) => {
+test("a newline straddling the terminal queue boundary survives a single write unchanged", async () => {
+  for (const before of AROUND_THE_QUEUES_END) {
     const text = `${"x".repeat(before)}\n${NEXT_LINE}\n`;
     const program = `process.stdout.write(${JSON.stringify(text)})`;
 
     const run = await ptyRun([process.execPath, "-e", program], envOf("TERM=xterm-256color"), WIDE);
-
-    expect(run.code).toBe(0);
-    expect(run.out).toBe(text);
-  },
-);
+    expect(run.code, `newline after ${before} bytes`).toBe(0);
+    expect(run.out, `newline after ${before} bytes`).toBe(text);
+  }
+});
 
 test("a line the program itself ended with a carriage return and a newline reads as one line", async () => {
   // Any terminal answers this with two carriage returns before the newline, so this one needs no queue to fill.

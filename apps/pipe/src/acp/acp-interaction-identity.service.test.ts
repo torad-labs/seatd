@@ -163,7 +163,7 @@ function wholeTrace(N: string): readonly string[] {
   ];
 }
 
-test("one whole interaction is told in one order, each input, turn, prompt and connection once, and nothing more", async () => {
+test("the ordered interaction trace accounts for each input, turn, prompt and connection once without changing Desktop frames", async () => {
   const scene = await wholeInteraction(true);
   const anonymous = facts(scene).find(
     (fact): fact is InputFact => fact.kind === "input" && fact.isAnonymous === true,
@@ -190,11 +190,7 @@ test("one whole interaction is told in one order, each input, turn, prompt and c
     `${C} false ""`,
   ]);
   expect(JSON.stringify(frames(scene))).not.toContain("Late words");
-});
 
-test("Desktop is shown the same whole interaction with the trace observed or not", async () => {
-  const observed = await wholeInteraction(true);
   const unobserved = await wholeInteraction(false);
-
-  expect(frames(unobserved)).toEqual(frames(observed));
+  expect(frames(unobserved)).toEqual(frames(scene));
 });

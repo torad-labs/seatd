@@ -1,15 +1,13 @@
 import { expect, test } from "bun:test";
 import { ASKER, CHILD, FABLE, NEON, NOW_MS, OPUS } from "./_pipe-start-scene.ts";
 import { CLAIM_TTL_MS, type StartClaim } from "./pipe-start-intent.policy.ts";
-import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.ts";
+import { cardNoteOf, startNoteOf } from "./pipe-start-note.policy.ts";
 
 /*
  * The notes the asking program is told with Desktop's answer to its `start_session` call (32-pipe-seats.md section
  * 2.1): what the new session started on, or plainly why it is not on what was asked, and what a proposal's card will
  * do with it.
  */
-
-const TWO_RIVALS = 2;
 
 function claimWith(more: Partial<StartClaim> = {}): StartClaim {
   return {
@@ -28,222 +26,96 @@ function claimWith(more: Partial<StartClaim> = {}): StartClaim {
   };
 }
 
-test("a note for a session whose launcher has not said what it started on says it is not confirmed on what was asked", () => {
-  const note = startNoteOf({ model: OPUS, effort: "high" }, { claim: undefined });
+test("a missing claim is pending until the first-launch mark, then reports Desktop's choice", () => {
+  const asked = { model: OPUS, effort: "high" };
+  const pending = startNoteOf(asked, { claim: undefined });
+  expect(pending).toContain("has not said what it started on yet");
+  expect(pending).toContain("not confirmed");
+  expect(pending).toContain(`"${OPUS}" at high effort`);
+  expect(pending).toContain("get_session");
 
-  expect(note).toContain("has not said what it started on yet");
-  expect(note).toContain("not confirmed");
-  expect(note).toContain(`"${OPUS}" at high effort`);
-  expect(note).toContain("get_session");
-});
-
-test("a note for a session whose first launch is over with no claim says it was left on what Desktop chose", () => {
-  const note = startNoteOf({ model: OPUS, effort: "high" }, { claim: undefined, hasStarted: true });
-
+  const started = { claim: undefined, hasStarted: true };
+  const note = startNoteOf(asked, started);
   expect(note).toContain("left on what Desktop chose");
   expect(note).toContain(`not "${OPUS}" at high effort`);
   expect(note).toContain("had started before");
   expect(note).not.toContain("not confirmed");
+  const named = startNoteOf(asked, { ...started, ranOn: { model: FABLE, effort: "high" } });
+  expect(named).toContain(`left on what Desktop chose ("${FABLE}" at high effort), not "${OPUS}"`);
 });
 
-test("a note for a session that started before it could be told names what it started on, when its launcher said", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: undefined },
-    { claim: undefined, hasStarted: true, ranOn: { model: FABLE, effort: "high" } },
-  );
-
-  expect(note).toContain(`left on what Desktop chose ("${FABLE}" at high effort), not "${OPUS}"`);
+test("confirmed claims name just what was asked, even across dates or after the start mark", () => {
+  for (const [model, effort, claim, words] of [
+    [OPUS, undefined, claimWith(), `"${OPUS}"`],
+    // A launch outside bypass mode that already ran on what was asked needed nothing applied.
+    [OPUS, undefined, claimWith({ canApply: false, setModel: undefined }), `"${OPUS}"`],
+    ["claude-opus-5-5-20261101", undefined, claimWith(), '"claude-opus-5-5-20261101"'],
+    [NEON, "high", claimWith({ runsOn: NEON, setModel: NEON }), `"${NEON}" at high effort`],
+    [undefined, "low", claimWith({ runsAt: "low" }), "low effort"],
+  ] as const) {
+    const note = startNoteOf({ model, effort }, { claim, hasStarted: true });
+    expect(note, words).toBe(
+      `[seatd-pipe: the new session started on ${words} before its first turn, as asked.]`,
+    );
+  }
 });
 
-test("a note for what could not be left for the new session says so, and where to see what it runs on", () => {
-  const note = unkeptNoteOf({ model: OPUS, effort: "high" });
-
-  expect(note).toContain(`"${OPUS}" at high effort could not be left for the new session`);
-  expect(note).toContain("get_session shows what it runs on");
-  expect(note.startsWith("[seatd-pipe: ")).toBe(true);
+test("a capped claim distinguishes the actual effort, even a default, from the requested level", () => {
+  for (const runsAt of ["high", undefined]) {
+    const claim = claimWith({ runsOn: NEON, setModel: NEON, setEffort: runsAt, runsAt });
+    const note = startNoteOf({ model: NEON, effort: "max" }, { claim });
+    const shown = runsAt ?? "Desktop's default";
+    expect(note, shown).toContain(`"${NEON}"`);
+    expect(note, shown).toContain(`at ${shown} effort, not max`);
+    expect(note, shown).toContain("the most Desktop allows the model");
+    expect(note, shown).not.toContain("as asked");
+  }
 });
 
-test("a claim outweighs the mark that the first launch is over", () => {
-  const note = startNoteOf({ model: OPUS, effort: undefined }, { claim: claimWith(), hasStarted: true });
-
-  expect(note).toContain("as asked");
-  expect(note).not.toContain("left on what Desktop chose");
+test("outside bypass, any mismatch names both what was run and what was refused", () => {
+  for (const [model, effort, runsOn, runsWindow, shown] of [
+    [OPUS, undefined, FABLE, undefined, FABLE],
+    [OPUS, "max", OPUS, undefined, OPUS],
+    [OPUS, undefined, "Claude-Opus-5-5", undefined, "Claude-Opus-5-5"],
+    [`${OPUS}[1m]`, undefined, OPUS, undefined, OPUS],
+    [`${OPUS}[200k]`, undefined, OPUS, "[1m]", `${OPUS}[1m]`],
+  ] as const) {
+    const claim = claimWith({ canApply: false, setModel: undefined, runsOn, runsWindow });
+    const note = startNoteOf({ model, effort }, { claim });
+    let refused = `"${model}"`;
+    if (effort !== undefined) {
+      refused += ` at ${effort} effort`;
+    }
+    const context = `${shown} instead of ${refused}`;
+    expect(note, context).toContain("bypass permissions");
+    expect(note, context).toContain(`"${shown}"`);
+    expect(note, context).toContain(`not ${refused}`);
+    expect(note, context).not.toContain("as asked");
+  }
 });
 
-test("a note for a claim on the model asked says it started on it as asked, naming what was asked", () => {
-  const note = startNoteOf({ model: OPUS, effort: undefined }, { claim: claimWith() });
-
-  expect(note).toContain("started on");
-  expect(note).toContain(`"${OPUS}"`);
-  expect(note).toContain("as asked");
-  expect(note).not.toContain("not updated");
+test("a failed model change names what actually runs, including Desktop's default", () => {
+  for (const runsOn of [FABLE, undefined]) {
+    const claim = claimWith({ runsOn, setModel: undefined });
+    const note = startNoteOf({ model: OPUS, effort: undefined }, { claim });
+    const shown = runsOn ?? "Desktop's default";
+    expect(note, shown).toContain(`runs on "${shown}", not "${OPUS}"`);
+    expect(note, shown).toContain("could not put that model on its launch");
+    expect(note, shown).not.toContain("bypass permissions");
+    expect(note, shown).not.toContain("as asked");
+  }
 });
 
-test("a note counts a model asked in another form as the model it runs on", () => {
-  const note = startNoteOf(
-    { model: "claude-opus-5-5-20261101", effort: undefined },
-    { claim: claimWith({ runsOn: OPUS }) },
-  );
-
-  expect(note).toContain("as asked");
-});
-
-test("a note for a claim that runs at the effort asked says it started as asked", () => {
-  const note = startNoteOf(
-    { model: NEON, effort: "high" },
-    { claim: claimWith({ runsOn: NEON, setModel: NEON, runsAt: "high" }) },
-  );
-
-  expect(note).toContain("as asked");
-  expect(note).toContain("high effort");
-});
-
-test("a note for a claim whose effort is below the one asked says the effort it runs at and that it is not what was asked", () => {
-  const note = startNoteOf(
-    { model: NEON, effort: "max" },
-    { claim: claimWith({ runsOn: NEON, setModel: NEON, setEffort: "high", runsAt: "high" }) },
-  );
-
-  expect(note).toContain(`"${NEON}"`);
-  expect(note).toContain("at high effort");
-  expect(note).toContain("not max");
-  expect(note).toContain("the most Desktop allows the model");
-  expect(note).not.toContain("as asked");
-});
-
-test("a note for a claim with no effort of its own says the effort it started at is Desktop's default", () => {
-  const note = startNoteOf({ model: OPUS, effort: "max" }, { claim: claimWith({ runsAt: undefined }) });
-
-  expect(note).toContain("Desktop's default");
-  expect(note).toContain("not max");
-});
-
-test("a note for a claim that could not be applied says the session was not in bypass permissions mode", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: undefined },
-    { claim: claimWith({ canApply: false, runsOn: FABLE, setModel: undefined }) },
-  );
-
-  expect(note).toContain("bypass permissions");
-  expect(note).toContain(`"${FABLE}"`);
-  expect(note).toContain(`"${OPUS}"`);
-  expect(note).not.toContain("as asked");
-});
-
-test("a note for a claim that could not be applied says so too when only the effort asked was not reached", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: "max" },
-    { claim: claimWith({ canApply: false, setModel: undefined, runsAt: "high" }) },
-  );
-
-  expect(note).toContain("bypass permissions");
-  expect(note).toContain("max effort");
-});
-
-test("a claim that could not be applied but already ran on what was asked is told as asked", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: undefined },
-    { claim: claimWith({ canApply: false, runsOn: OPUS, setModel: undefined }) },
-  );
-
-  expect(note).toContain("as asked");
-  expect(note).not.toContain("bypass permissions");
-});
-
-test("a claim outside bypass mode left on a wrong-case model is not told as asked", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: undefined },
-    { claim: claimWith({ canApply: false, runsOn: "Claude-Opus-5-5", setModel: undefined }) },
-  );
-
-  expect(note).toContain("bypass permissions");
-  expect(note).toContain('"Claude-Opus-5-5"');
-  expect(note).toContain(`not "${OPUS}"`);
-  expect(note).not.toContain("as asked");
-});
-
-test("a claim outside bypass mode left without the window asked is not told as asked", () => {
-  const note = startNoteOf(
-    { model: `${OPUS}[1m]`, effort: undefined },
-    { claim: claimWith({ canApply: false, runsOn: OPUS, setModel: undefined }) },
-  );
-
-  expect(note).toContain("bypass permissions");
-  expect(note).toContain(`not "${OPUS}[1m]"`);
-  expect(note).not.toContain("as asked");
-});
-
-test("a claim outside bypass mode left on a different window names the window it runs on", () => {
-  const note = startNoteOf(
-    { model: `${OPUS}[200k]`, effort: undefined },
-    { claim: claimWith({ canApply: false, runsOn: OPUS, runsWindow: "[1m]", setModel: undefined }) },
-  );
-
-  expect(note).toContain("bypass permissions");
-  expect(note).toContain(`"${OPUS}[1m]"`);
-  expect(note).toContain(`not "${OPUS}[200k]"`);
-  expect(note).not.toContain("as asked");
-});
-
-test("a claim for a card whose context window was kept says the card rule, not that the launcher could not put the model", () => {
-  const note = startNoteOf(
-    { model: `${OPUS}[1m]`, effort: undefined },
-    { claim: claimWith({ runsOn: OPUS, setModel: undefined }), isFromCard: true },
-  );
-
-  expect(note).toContain(`runs on "${OPUS}"`);
-  expect(note).toContain(`not "${OPUS}[1m]"`);
-  expect(note).toContain("a card's session keeps the context window Desktop launched it with");
-  expect(note).not.toContain("could not put that model");
-});
-
-test("a note for a claim on another model says which model the session runs on and that the launcher could not change it", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: undefined },
-    { claim: claimWith({ runsOn: FABLE, setModel: undefined }) },
-  );
-
-  expect(note).toContain(`runs on "${FABLE}"`);
-  expect(note).toContain(`not "${OPUS}"`);
-  expect(note).toContain("could not put that model on its launch");
-  expect(note).not.toContain("bypass permissions");
-  expect(note).not.toContain("as asked");
-});
-
-test("a note for a claim with no model says the session runs on Desktop's default", () => {
-  const note = startNoteOf({ model: OPUS, effort: undefined }, { claim: claimWith({ runsOn: undefined }) });
-
-  expect(note).toContain(`runs on "Desktop's default"`);
-});
-
-test("a note for a claim on the model asked says Desktop's own record was not updated when it was not", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: undefined },
-    { claim: claimWith(), unrecorded: "Unknown model" },
-  );
-
-  expect(note).toContain("as asked");
-  expect(note).toContain("Desktop's own record");
-  expect(note).toContain("not updated");
-  expect(note).toContain("Unknown model");
-  expect(note).toContain("get_session");
-});
-
-test("a note for a lower effort says Desktop's own record was not updated when it was not", () => {
-  const note = startNoteOf(
-    { model: OPUS, effort: "max" },
-    { claim: claimWith({ runsAt: "high" }), unrecorded: "No such session" },
-  );
-
-  expect(note).toContain("not max");
-  expect(note).toContain("No such session");
-});
-
-test("a call that asked for an effort alone is told what it asked in effort alone", () => {
-  const note = startNoteOf({ model: undefined, effort: "low" }, { claim: claimWith({ runsAt: "low" }) });
-
-  expect(note).toContain("low effort");
-  expect(note).toContain("as asked");
+test("a recording failure is reported alongside, not instead of, the actual launch outcome", () => {
+  for (const [effort, unrecorded, outcome] of [
+    [undefined, "Unknown model", "as asked"],
+    ["max", "No such session", "not max"],
+  ] as const) {
+    const note = startNoteOf({ model: OPUS, effort }, { claim: claimWith(), unrecorded });
+    expect(note, unrecorded).toContain(outcome);
+    expect(note, unrecorded).toContain(`Desktop's own record of it was not updated (${unrecorded})`);
+    expect(note, unrecorded).toContain("get_session");
+  }
 });
 
 test("a note is one sentence in square brackets, so a program reads it as the launcher's and not Desktop's", () => {
@@ -254,42 +126,36 @@ test("a note is one sentence in square brackets, so a program reads it as the la
   ];
 
   for (const note of notes) {
-    expect(note.startsWith("[seatd-pipe: ")).toBe(true);
-    expect(note.endsWith("]")).toBe(true);
+    expect(note.startsWith("[seatd-pipe: "), note).toBe(true);
+    expect(note.endsWith("]"), note).toBe(true);
   }
 });
-
-test("a card's note says a session not in bypass mode starts on what the card shows, and the user may pick on it", () => {
-  const note = cardNoteOf({ model: OPUS, effort: "high" }, { canApply: false, isKept: true, rivals: 0 });
-
-  expect(note).toContain("bypass permissions");
-  expect(note).toContain(`"${OPUS}" at high effort`);
-  expect(note).toContain("pick the model on the card");
+test("a card can promise a selection only when authorized, retained and unambiguous", () => {
+  const asked = { model: OPUS, effort: "high" };
+  const kept = { canApply: true, isKept: true, rivals: 0 };
+  const authorized = cardNoteOf(asked, kept);
+  expect(authorized).toContain(`the card may not show "${OPUS}"`);
+  expect(authorized).toContain("its session starts on that when the card is started");
+  expect(authorized).toContain("when the user picks another model there");
+  const manual = cardNoteOf(asked, { ...kept, canApply: false });
+  expect(manual).toContain("bypass permissions");
+  expect(manual).toContain(`"${OPUS}" at high effort`);
+  expect(manual).toContain("pick the model on the card");
+  const lost = cardNoteOf(asked, { ...kept, isKept: false });
+  expect(lost).toContain("could not be kept");
+  expect(lost).toContain(`"${OPUS}"`);
+  expect(lost).not.toContain("bypass permissions");
+  const shared = cardNoteOf(asked, { ...kept, rivals: 1 });
+  expect(shared).toContain("another waiting card has this title");
+  expect(shared).toContain("neither session will be put on what was asked");
+  expect(shared).toContain("under a title of its own");
 });
 
-test("a card's note says when what was asked could not be kept for the card's session", () => {
-  const note = cardNoteOf({ model: OPUS, effort: undefined }, { canApply: true, isKept: false, rivals: 0 });
-
-  expect(note).toContain("could not be kept");
-  expect(note).toContain(`"${OPUS}"`);
-  expect(note).not.toContain("bypass permissions");
-});
-
-test("a card's note says neither session is put on what was asked when another waiting card shares its title", () => {
-  const note = cardNoteOf(
-    { model: OPUS, effort: undefined },
-    { canApply: true, isKept: true, rivals: TWO_RIVALS },
-  );
-
-  expect(note).toContain("another waiting card has this title");
-  expect(note).toContain("neither session will be put on what was asked");
-  expect(note).toContain("under a title of its own");
-});
-
-test("a card's note says its session starts on what was asked when the card is started, unless the user picks another", () => {
-  const note = cardNoteOf({ model: OPUS, effort: undefined }, { canApply: true, isKept: true, rivals: 0 });
-
-  expect(note).toContain(`the card may not show "${OPUS}"`);
-  expect(note).toContain("its session starts on that when the card is started");
-  expect(note).toContain("when the user picks another model there");
+test("a card retains Desktop's context window without misreporting a launcher failure", () => {
+  const claim = claimWith({ runsOn: OPUS, setModel: undefined });
+  const note = startNoteOf({ model: `${OPUS}[1m]`, effort: undefined }, { claim, isFromCard: true });
+  expect(note).toContain(`runs on "${OPUS}"`);
+  expect(note).toContain(`not "${OPUS}[1m]"`);
+  expect(note).toContain("a card's session keeps the context window Desktop launched it with");
+  expect(note).not.toContain("could not put that model");
 });

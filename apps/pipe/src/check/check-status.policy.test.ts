@@ -54,15 +54,7 @@ function lineFor(
   });
 }
 
-test("an agent that passed on this build with the agent installed now is ok, with the day", () => {
-  expect(lineFor([record({})])).toMatchObject({
-    name: "agent-check",
-    status: "ok",
-    detail: "agy 1.5.32 passed on this build on 2026-12-17",
-  });
-});
-
-test("a failed check names the questions that failed", () => {
+test("doctor reports the most recent check on the installed agent and build, naming only failed questions", () => {
   const failed = record({
     outcome: "failed",
     questions: [
@@ -76,34 +68,30 @@ test("a failed check names the questions that failed", () => {
     status: "warn",
     detail: "agy 1.5.32 failed send-now, parallel-commands on this build on 2026-12-17",
   });
-});
-
-test("a pass on an earlier build does not count for this one", () => {
-  const earlier = record({ build: { ...BUILD, version: "0.1.0", file: OLD_PIPE } });
-
-  expect(lineFor([earlier]).detail).toBe(
-    "agy has never been checked on this build, seatd-pipe 0.1.1 (abc1234)",
-  );
-});
-
-test("an agent replaced since its check on this build is said to be unchecked", () => {
-  const line = lineFor([record({})], { agentFile: NEW_AGY });
-
-  expect(line.status).toBe("warn");
-  expect(line.detail).toBe(
-    "agy changed since it was checked on this build (agy 1.5.32 on 2026-12-17); the installed one was never checked",
-  );
-});
-
-test("the latest record for this agent and build is the one shown", () => {
-  const failed = record({ outcome: "failed", questions: [{ id: "send-now", verdict: "failed" }] });
   const passed = record({ checkedAt: "2026-12-18T09:00:00.000Z" });
 
   expect(lineFor([failed, passed]).detail).toBe("agy 1.5.32 passed on this build on 2026-12-18");
 });
 
-test("an agent not on PATH is an ordinary line, not a warning, with no claim about its check", () => {
-  expect(lineFor([record({})], { agentFile: undefined })).toMatchObject({
+test("a successful check no longer applies after the pipe or the agent is replaced or removed", () => {
+  const current = record({});
+  expect(lineFor([current])).toMatchObject({
+    name: "agent-check",
+    status: "ok",
+    detail: "agy 1.5.32 passed on this build on 2026-12-17",
+  });
+  const earlier = record({ build: { ...BUILD, version: "0.1.0", file: OLD_PIPE } });
+
+  expect(lineFor([earlier]).detail).toBe(
+    "agy has never been checked on this build, seatd-pipe 0.1.1 (abc1234)",
+  );
+  const line = lineFor([current], { agentFile: NEW_AGY });
+
+  expect(line.status).toBe("warn");
+  expect(line.detail).toBe(
+    "agy changed since it was checked on this build (agy 1.5.32 on 2026-12-17); the installed one was never checked",
+  );
+  expect(lineFor([current], { agentFile: undefined })).toMatchObject({
     status: "ok",
     detail: "agy is not installed here, so there are no antigravity sessions to check",
     remediation: undefined,
@@ -128,7 +116,7 @@ test("errors a check a session started wrote after its latest run began are name
 
 const INSTALLED = "/opt/seatd/seatd-pipe";
 
-test("running pipes on the installed file as it was before it was replaced are named by pid", () => {
+test("only a replaced executable warns; other paths, and builds that cannot be read, are told as such", () => {
   const line = pipeBuildsLine({
     installed: INSTALLED,
     running: [
@@ -141,10 +129,7 @@ test("running pipes on the installed file as it was before it was replaced are n
   expect(line.detail).toBe(
     "1 running seatd-pipe process(es) run the installed file as it was before it was replaced on disk (pids 42); 1 run the installed build",
   );
-});
-
-test("another user's pipe and a pipe of another install are said as such, never called replaced", () => {
-  const line = pipeBuildsLine({
+  const others = pipeBuildsLine({
     installed: INSTALLED,
     running: [
       { pid: 41, exe: INSTALLED },
@@ -153,14 +138,12 @@ test("another user's pipe and a pipe of another install are said as such, never 
     ],
   });
 
-  expect(line).toMatchObject({
+  expect(others).toMatchObject({
     status: "ok",
     detail:
       "3 running seatd-pipe process(es): 1 run the installed build; 1 run a seatd-pipe installed at another path; 1 cannot be read here (another user's)",
   });
-});
 
-test("a system where running builds cannot be read says so rather than guessing", () => {
   expect(pipeBuildsLine({ installed: INSTALLED, running: undefined }).detail).toBe(
     "which build each running pipe session runs cannot be read on this system",
   );

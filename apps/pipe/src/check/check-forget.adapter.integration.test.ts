@@ -51,41 +51,22 @@ async function inFolder(body: (folder: string) => Promise<void>): Promise<void> 
 
 /** A scripted agent that notes its arguments, one per line, and exits with `code`. */
 function scriptedAgent(folder: string, code: number): string {
-  const agent = `${folder}/agy`;
-  writeExecutableSync(agent, `#!/bin/sh\nprintf '%s\\n' "$@" > "${folder}/asked"\nexit ${String(code)}\n`);
+  const agent = `${folder}/agy-${code}`;
+  writeExecutableSync(agent, `#!/bin/sh\nprintf '%s\\n' "$@" > "${agent}.asked"\nexit ${String(code)}\n`);
   return agent;
 }
 
-test("the agent is asked with its own delete command and the conversation's id as one argument", () =>
+test("only a successful agent delete with the exact conversation id counts as removed", () =>
   inFolder(async (folder) => {
-    const notRemovedBecause = await forgetConversation(CHECK, {
-      agent: scriptedAgent(folder, 0),
-      id: ID,
-      env: NO_VARIABLES,
-      stop: GOING,
-    });
-
-    expect(notRemovedBecause).toBeUndefined();
-    expect(readTextSync(`${folder}/asked`)).toBe(`conversations\nclean\n--yes\n${ID}\n`);
-  }));
-
-test("a delete that fails, or an agent that cannot start, is answered as not removed, saying why", () =>
-  inFolder(async (folder) => {
-    const failing = await forgetConversation(CHECK, {
-      agent: scriptedAgent(folder, 1),
-      id: ID,
-      env: NO_VARIABLES,
-      stop: GOING,
-    });
-    const missing = await forgetConversation(CHECK, {
-      agent: `${folder}/no-such-agent`,
-      id: ID,
-      env: NO_VARIABLES,
-      stop: GOING,
-    });
-
-    expect(failing).toBe(`${folder}/agy conversations clean --yes ${ID} exited 1`);
+    const forget = (agent: string): ReturnType<typeof forgetConversation> =>
+      forgetConversation(CHECK, { agent, id: ID, env: NO_VARIABLES, stop: GOING });
+    const missing = await forget(`${folder}/no-such-agent`);
     expect(missing).toStartWith(`${folder}/no-such-agent conversations clean --yes ${ID} `);
+    const failed = await forget(scriptedAgent(folder, 1));
+    expect(failed).toBe(`${folder}/agy-1 conversations clean --yes ${ID} exited 1`);
+    const working = scriptedAgent(folder, 0);
+    expect(await forget(working)).toBeUndefined();
+    expect(readTextSync(`${working}.asked`)).toBe(`conversations\nclean\n--yes\n${ID}\n`);
   }));
 
 /**

@@ -13,15 +13,32 @@ const EXIT_STATUS_TWO = 2;
 const SLOW_REPLY_MS = 180;
 const TIMEOUT_TEST_MS = 35;
 
-test("returns matched dead with full status when subscribe refuses a tombstone seat", async () => {
+test("a screenless seat is not dead until its retained status says so, and only --until dead checks it", async () => {
   const rig = startWaitDaemon();
-  rig.setState("dead");
-  rig.setSubscribeRefusal({
+  const livePipe = {
     error: "UNKNOWN_SEAT",
-    reason: "no screen for seat: worker (exited 1s ago, exit 0)",
-    ended: { exitCode: 0, end: "natural", endedAt: ENDED_AT_MS },
-  });
+    reason: "no screen for seat: worker (pipe seat is live and has no terminal screen; use status)",
+  };
+  rig.setState("working");
+  rig.setSubscribeRefusal(livePipe);
   try {
+    const pipe = await runWaitAgainst(rig, { until: ["dead"], timeoutMs: HANG_GUARD_MS });
+    expect(pipe.code).toBe(EXIT_CODE.unknown);
+    expect(JSON.parse(pipe.out[0] ?? "{}")).toMatchObject({
+      ok: false,
+      error: "UNKNOWN_SEAT",
+      reason: livePipe.reason,
+    });
+    const reads = rig.statusReads();
+    rig.setState("dead");
+    rig.setSubscribeRefusal({
+      error: "UNKNOWN_SEAT",
+      reason: "no screen for seat: worker (exited 1s ago, exit 0)",
+      ended: { exitCode: 0, end: "natural", endedAt: ENDED_AT_MS },
+    });
+    const wantIdle = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: HANG_GUARD_MS });
+    expect(wantIdle.code).toBe(EXIT_CODE.unknown);
+    expect(rig.statusReads()).toBe(reads);
     const { code, out } = await runWaitAgainst(rig, { until: ["dead"], timeoutMs: HANG_GUARD_MS });
     expect(code).toBe(EXIT_CODE.ok);
     expect(JSON.parse(out[0] ?? "{}")).toMatchObject({
@@ -96,58 +113,6 @@ test("returns matched dead with ended fields when a subscribed seat is reaped be
   }
 });
 
-test("still exits 3 with UNKNOWN_SEAT for a seat that never ran", async () => {
-  const rig = startWaitDaemon();
-  const ghost = { error: "UNKNOWN_SEAT", reason: "unknown seat: worker" };
-  rig.setSubscribeRefusal(ghost);
-  rig.setStatusRefusal(ghost);
-  try {
-    const neverRan = await runWaitAgainst(rig, { until: ["dead"], timeoutMs: HANG_GUARD_MS });
-    expect(neverRan.code).toBe(EXIT_CODE.unknown);
-    expect(JSON.parse(neverRan.out[0] ?? "{}")).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
-  } finally {
-    rig.stop();
-  }
-});
-
-test("still exits 3 with the subscribe refusal for a live pipe seat", async () => {
-  const rig = startWaitDaemon();
-  const livePipe = {
-    error: "UNKNOWN_SEAT",
-    reason: "no screen for seat: worker (pipe seat is live and has no terminal screen; use status)",
-  };
-  rig.setState("working");
-  rig.setSubscribeRefusal(livePipe);
-  try {
-    const pipe = await runWaitAgainst(rig, { until: ["dead"], timeoutMs: HANG_GUARD_MS });
-    expect(pipe.code).toBe(EXIT_CODE.unknown);
-    expect(JSON.parse(pipe.out[0] ?? "{}")).toMatchObject({
-      ok: false,
-      error: "UNKNOWN_SEAT",
-      reason: livePipe.reason,
-    });
-  } finally {
-    rig.stop();
-  }
-});
-
-test("still exits 3 without reading status when dead is not requested", async () => {
-  const rig = startWaitDaemon();
-  rig.setState("dead");
-  rig.setSubscribeRefusal({
-    error: "UNKNOWN_SEAT",
-    reason: "no screen for seat: worker (exited 1s ago, exit 0)",
-    ended: { exitCode: 0, end: "natural", endedAt: ENDED_AT_MS },
-  });
-  try {
-    const wantIdle = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: HANG_GUARD_MS });
-    expect(wantIdle.code).toBe(EXIT_CODE.unknown);
-    expect(rig.statusReads()).toBe(0);
-  } finally {
-    rig.stop();
-  }
-});
-
 test("bounds the fallback status read after UNKNOWN_SEAT by the wait deadline", async () => {
   const rig = startWaitDaemon();
   rig.setState("dead");
@@ -163,20 +128,26 @@ test("bounds the fallback status read after UNKNOWN_SEAT by the wait deadline", 
   }
 });
 
-test("exits 3 on interruption-only ended stamps without exit code or signal during daemon handover", async () => {
-  for (const end of ["faultTruncated", "daemonShutdown"] as const) {
-    const rig = startWaitDaemon();
-    const interruption = {
-      error: "UNKNOWN_SEAT",
+test("an unknown seat is not proof of death with either an interrupted history or no history", async () => {
+  const ghost = { error: "UNKNOWN_SEAT", reason: "unknown seat: worker" };
+  for (const refusal of [
+    ghost,
+    ...["faultTruncated", "daemonShutdown"].map((end) => ({
+      ...ghost,
       reason: `unknown seat: worker (${end})`,
       ended: { end, endedAt: ENDED_AT_MS },
-    };
-    rig.setSubscribeRefusal(interruption);
-    rig.setStatusRefusal(interruption);
+    })),
+  ]) {
+    const rig = startWaitDaemon();
+    rig.setSubscribeRefusal(refusal);
+    rig.setStatusRefusal(refusal);
     try {
       const result = await runWaitAgainst(rig, { until: ["dead"], timeoutMs: HANG_GUARD_MS });
-      expect(result.code).toBe(EXIT_CODE.unknown);
-      expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
+      expect(result.code, refusal.reason).toBe(EXIT_CODE.unknown);
+      expect(JSON.parse(result.out[0] ?? "{}"), refusal.reason).toMatchObject({
+        ok: false,
+        error: "UNKNOWN_SEAT",
+      });
     } finally {
       rig.stop();
     }

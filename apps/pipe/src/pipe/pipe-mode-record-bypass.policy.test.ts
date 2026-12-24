@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   isBypassSettled,
-  type ModeRecord,
   modeAnswered,
+  modeCarried,
   modeRequested,
   modeSaid,
   newModeRecord,
@@ -17,65 +17,26 @@ import {
 const BYPASS = "bypassPermissions";
 const ASKED = "a";
 
-interface Row {
-  readonly name: string;
-  readonly launched: string;
-  record(record: ModeRecord): ModeRecord;
-  readonly isSettled: boolean;
-}
+test("requesting bypass grants nothing until the program accepts or announces it", () => {
+  const start = newModeRecord("default");
+  const pending = modeRequested(start, ASKED, BYPASS);
+  expect(isBypassSettled(pending)).toBe(false);
+  expect(isBypassSettled(modeAnswered(pending, ASKED, false))).toBe(false);
+  expect(isBypassSettled(modeAnswered(pending, ASKED, true))).toBe(true);
+  expect(isBypassSettled(modeSaid(start, BYPASS))).toBe(true);
+});
 
-const asked =
-  (mode: string) =>
-  (record: ModeRecord): ModeRecord =>
-    modeRequested(record, ASKED, mode);
-const answered =
-  (mode: string, isAccepted: boolean) =>
-  (record: ModeRecord): ModeRecord =>
-    modeAnswered(modeRequested(record, ASKED, mode), ASKED, isAccepted);
-
-const ROWS: readonly Row[] = [
-  {
-    name: "launched in it, with nothing asked since",
-    launched: BYPASS,
-    record: (record: ModeRecord): ModeRecord => record,
-    isSettled: true,
-  },
-  {
-    name: "moved into it with the program's acceptance",
-    launched: "default",
-    record: answered(BYPASS, true),
-    isSettled: true,
-  },
-  {
-    name: "said to be in it by the program",
-    launched: "default",
-    record: (record: ModeRecord): ModeRecord => modeSaid(record, BYPASS),
-    isSettled: true,
-  },
-  { name: "only asked for", launched: "default", record: asked(BYPASS), isSettled: false },
-  { name: "asked for and refused", launched: "default", record: answered(BYPASS, false), isSettled: false },
-  {
-    name: "launched in it and asked off it, with no answer yet",
-    launched: BYPASS,
-    record: asked("default"),
-    isSettled: false,
-  },
-  {
-    name: "launched in it and asked off it, refused: the restriction is still kept",
-    launched: BYPASS,
-    record: answered("default", false),
-    isSettled: false,
-  },
-  {
-    name: "launched in it and asked off it, accepted",
-    launched: BYPASS,
-    record: answered("default", true),
-    isSettled: false,
-  },
-];
-
-describe("a session is settled in bypass permissions mode when it was", () => {
-  test.each(ROWS)("$name", (row) => {
-    expect(isBypassSettled(row.record(newModeRecord(row.launched)))).toBe(row.isSettled);
-  });
+test("asking off a launched or accepted bypass immediately withdraws authority even on refusal", () => {
+  const asked = modeRequested(newModeRecord("default"), ASKED, BYPASS);
+  const accepted = modeAnswered(asked, ASKED, true);
+  for (const start of [newModeRecord(BYPASS), accepted]) {
+    const label = `launched in ${start.launched}`;
+    expect(isBypassSettled(start), label).toBe(true);
+    const pending = modeRequested(start, "off", "default");
+    expect(isBypassSettled(pending), label).toBe(false);
+    const refused = modeAnswered(pending, "off", false);
+    expect(isBypassSettled(refused), label).toBe(false);
+    expect(modeCarried(refused).carried, label).toBe("default");
+    expect(isBypassSettled(modeAnswered(pending, "off", true)), label).toBe(false);
+  }
 });

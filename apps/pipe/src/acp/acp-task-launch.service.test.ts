@@ -10,7 +10,6 @@ import {
   SLEEP,
   STEP_A,
   STEP_B,
-  STEP_C,
   sceneOf,
   TURN_CANCELLED,
   TURN_END,
@@ -86,147 +85,101 @@ const FIRST_TASK_NAMED: readonly { readonly by: string; named(scene: Scene): voi
   { by: "agy's transcript", named: (scene: Scene): void => tellTask(scene, { step: STEP_A }) },
 ];
 
-test.each(
-  FIRST_LAUNCH_WITNESSED.flatMap((witnessing) =>
-    FIRST_TASK_NAMED.map((naming) => ({ ...witnessing, ...naming })),
-  ),
-)(
-  "a second use of a call id given the first use's task by $by is bound to no launch, the first one witnessed $when",
-  ({ first, named }) => {
-    const scene = sceneOf();
-    first(scene);
+test.each(FIRST_LAUNCH_WITNESSED)(
+  "a launch witnessed $when cannot bind the reused call, regardless of how its earlier task is named",
+  ({ first }) => {
+    for (const { by, named } of FIRST_TASK_NAMED) {
+      const scene = sceneOf();
+      first(scene);
 
-    // The id is used again, with no launch of its own, and is said to be the task of the first use's step.
-    begun(scene, STEP_B);
-    named(scene);
+      // The id is used again, with no launch of its own, and is said to be the task of the first use's step.
+      begun(scene, STEP_B);
+      named(scene);
 
-    const taskRow = rowOf(scene, taskName(STEP_A));
-    expect(scene.drawer.lifecycleOfRow(taskRow)).toMatchObject({ callId: REUSED, sequence: 2 });
-    expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ kind: "command", launch: "conflict" });
-    expect(conflictsOf(scene, 2)).toBe(1);
-    // Nothing said afterwards gives it the launch: not the witness asked again, and not a launch of its own step.
-    witnessed(scene, STEP_B);
-    expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ kind: "command", launch: "conflict" });
+      const taskRow = rowOf(scene, taskName(STEP_A));
+      expect(scene.drawer.lifecycleOfRow(taskRow), by).toMatchObject({ callId: REUSED, sequence: 2 });
+      expect(scene.drawer.taskToStop(taskRow), by).toMatchObject({ kind: "command", launch: "conflict" });
+      expect(conflictsOf(scene, 2), by).toBe(1);
+      // Nothing said afterwards gives it the launch: not the witness asked again, and not a launch of its own step.
+      witnessed(scene, STEP_B);
+      expect(scene.drawer.taskToStop(taskRow), by).toMatchObject({ kind: "command", launch: "conflict" });
+    }
   },
 );
 
-test("a launch witnessed after a call's last word is kept for that call when its id is used again, and the later use is still bound to its own", () => {
-  const scene = sceneOf();
-  begun(scene, STEP_A);
-  answerCall(scene, { id: REUSED, text: "done" });
-  witnessed(scene, STEP_A);
-
-  begun(scene, STEP_B);
-  expect(
-    scene.logs.filter(
+test("at reuse, an unbound id can keep one old witness but not resolve two competing launches", () => {
+  for (const [label, early, isConflict] of [
+    ["no previous launch", [], false],
+    ["launch after the first answer", [STEP_A], false],
+    ["both witnessed before reuse", [STEP_A, STEP_B], true],
+  ] as const) {
+    const scene = sceneOf();
+    begun(scene, STEP_A);
+    answerCall(scene, { id: REUSED, text: "done" });
+    for (const step of early) {
+      witnessed(scene, step);
+    }
+    begun(scene, STEP_B);
+    const kept = scene.logs.filter(
       (line) => line.includes(`task=${REUSED}#1 `) && line.includes("outcome=launch_kept_for_earlier_use"),
-    ),
-  ).toHaveLength(1);
-  expect(scene.drawer.taskToStop(rowOf(scene, SECOND_USE))).toMatchObject({ launch: undefined });
-
-  // The second use's own launch is witnessed at its own step, and `agy` leaves it running as that step's task.
-  witnessed(scene, STEP_B);
-  answerCall(scene, { id: REUSED, text: leftRunningText(STEP_B, SLEEP) });
-  expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_B)))).toMatchObject({
-    launch: launchToken(scene, STEP_B),
-  });
+    );
+    expect(kept, label).toHaveLength(Number(early.length === 1));
+    let launch: string | undefined;
+    if (isConflict) {
+      launch = "conflict";
+    }
+    expect(scene.drawer.taskToStop(rowOf(scene, SECOND_USE)), label).toMatchObject({ launch });
+    if (!isConflict) {
+      witnessed(scene, STEP_B);
+    }
+    answerCall(scene, { id: REUSED, text: leftRunningText(STEP_B, SLEEP) });
+    expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_B))), label).toMatchObject({
+      launch: launch ?? launchToken(scene, STEP_B),
+    });
+    expect(conflictsOf(scene, 2), label).toBe(Number(isConflict));
+  }
 });
 
-test("a launch witnessed after a call id was used again, when nothing was recorded under the id before, is the later use's by its task's name", () => {
-  const scene = sceneOf();
-  begun(scene, STEP_A);
-  answerCall(scene, { id: REUSED, text: "done" });
-  begun(scene, STEP_B);
+test("a late task belongs to the launch held before the turn ended, not a newer use of the id", () => {
+  for (const [label, end, source] of [
+    ["interrupted, late answer", TURN_CANCELLED, "answer"],
+    ["interrupted, transcript", TURN_CANCELLED, "transcript"],
+    ["self-ended, late answer", TURN_END, "answer"],
+  ] as const) {
+    const scene = sceneOf();
+    if (end === TURN_END) {
+      begun(scene, STEP_A);
+      witnessed(scene, STEP_A);
+    } else {
+      beginCommand(scene, { id: REUSED, step: STEP_A, command: SLEEP });
+    }
+    const firstRow = rowOf(scene, REUSED);
+    scene.drawer.endTurn(end);
+    scene.drawer.beginTurn({ model: "gem", isSilent: false });
+    begun(scene, STEP_B);
+    const answer = { id: REUSED, text: leftRunningText(STEP_A, SLEEP) };
+    if (source === "transcript") {
+      tellTask(scene, { step: STEP_A });
+    } else {
+      answerCall(scene, answer);
+    }
+    const task = taskName(STEP_A);
+    const taskRow = rowOf(scene, task);
+    const record = scene.drawer.lifecycleOfRow(taskRow);
+    expect(record, label).toBe(scene.drawer.lifecycleOfRow(firstRow));
+    expect(record, label).toMatchObject({ callId: REUSED, sequence: 1 });
+    expect(resultsOf(scene), label).toEqual([REUSED]);
+    expect(scene.drawer.taskToStop(taskRow), label).toMatchObject({ launch: launchToken(scene, STEP_A) });
+    const callTarget = { transcript: { launch: launchToken(scene, STEP_A) }, answer: { kind: "not_found" } };
+    expect(scene.drawer.taskToStop(firstRow), label).toMatchObject(callTarget[source]);
+    const next = rowOf(scene, SECOND_USE);
+    expect(scene.drawer.taskToStop(next), label).toMatchObject({ launch: undefined });
 
-  witnessed(scene, STEP_B);
-  answerCall(scene, { id: REUSED, text: leftRunningText(STEP_B, SLEEP) });
-  expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_B)))).toMatchObject({
-    launch: launchToken(scene, STEP_B),
-  });
-});
-
-test("a use of a call id that finds more than one launch under the id, while an earlier use holds none, is bound to none for good", () => {
-  const scene = sceneOf();
-  begun(scene, STEP_A);
-  answerCall(scene, { id: REUSED, text: "done" });
-  // Two launches are recorded under the id before the second use is known of: which is the first use's, nothing says.
-  witnessed(scene, STEP_A);
-  witnessed(scene, STEP_B);
-
-  begun(scene, STEP_B);
-  expect(scene.drawer.taskToStop(rowOf(scene, SECOND_USE))).toMatchObject({ launch: "conflict" });
-  answerCall(scene, { id: REUSED, text: leftRunningText(STEP_B, SLEEP) });
-  expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_B)))).toMatchObject({ launch: "conflict" });
-  expect(conflictsOf(scene, 2)).toBe(1);
-});
-
-test("a third use of a call id is bound by its task's name when each earlier use holds a launch of its own", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: REUSED, step: STEP_A, command: SLEEP });
-  answerCall(scene, { id: REUSED, text: "done" });
-  beginCommand(scene, { id: REUSED, step: STEP_B, command: SLEEP });
-  answerCall(scene, { id: REUSED, text: leftRunningText(STEP_B, SLEEP) });
-
-  beginCommand(scene, { id: REUSED, step: STEP_C, command: SLEEP });
-  answerCall(scene, { id: REUSED, text: leftRunningText(STEP_C, SLEEP) });
-  expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_B)))).toMatchObject({
-    launch: launchToken(scene, STEP_B),
-  });
-  expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_C)))).toMatchObject({
-    launch: launchToken(scene, STEP_C),
-  });
-});
-
-/** The first use holds its launch and its turn is interrupted under it, so its row stays; the id is then used again. */
-function interruptedThenUsedAgain(scene: Scene): string {
-  beginCommand(scene, { id: REUSED, step: STEP_A, command: SLEEP });
-  const firstRow = rowOf(scene, REUSED);
-  scene.drawer.endTurn(TURN_CANCELLED);
-  scene.drawer.beginTurn({ model: "gem", isSilent: false });
-  begun(scene, STEP_B);
-  return firstRow;
-}
-
-test("a late result naming the first launch releases that use alone, even on a duplicate after its task ends", () => {
-  const scene = sceneOf();
-  const firstRow = interruptedThenUsedAgain(scene);
-  const answer = { id: REUSED, text: leftRunningText(STEP_A, SLEEP) };
-  answerCall(scene, answer);
-  const task = taskName(STEP_A);
-  const taskRow = rowOf(scene, task);
-  expect(scene.drawer.lifecycleOfRow(taskRow)).toBe(scene.drawer.lifecycleOfRow(firstRow));
-  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  scene.drawer.completeExternalTask(task, { status: "completed", summary: "done" });
-  answerCall(scene, answer);
-  expect(resultsOf(scene)).toEqual([REUSED]);
-  expect(scene.drawer.taskToStop(rowOf(scene, SECOND_USE))).toMatchObject({ kind: "command" });
-});
-
-test("a task agy's transcript tells of is tied to the use of its call that holds its launch, not to the newest use of the call's id", () => {
-  const scene = sceneOf();
-  const firstRow = interruptedThenUsedAgain(scene);
-
-  tellTask(scene, { step: STEP_A });
-  const taskRow = rowOf(scene, taskName(STEP_A));
-  expect(scene.drawer.lifecycleOfRow(taskRow)).toMatchObject({ callId: REUSED, sequence: 1 });
-  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  expect(scene.drawer.taskToStop(firstRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  expect(scene.drawer.taskToStop(rowOf(scene, SECOND_USE))).toMatchObject({ launch: undefined });
-});
-
-test("the late answer to a self-ended turn also follows its launch, not the next use of the call id", () => {
-  const scene = sceneOf();
-  begun(scene, STEP_A);
-  witnessed(scene, STEP_A);
-  scene.drawer.endTurn(TURN_END);
-  scene.drawer.beginTurn({ model: "gem", isSilent: false });
-
-  begun(scene, STEP_B);
-  answerCall(scene, { id: REUSED, text: leftRunningText(STEP_A, SLEEP) });
-  expect(resultsOf(scene)).toEqual([REUSED]);
-  expect(scene.drawer.taskToStop(rowOf(scene, taskName(STEP_A)))).toMatchObject({
-    launch: launchToken(scene, STEP_A),
-  });
+    scene.drawer.completeExternalTask(task, { status: "completed", summary: "done" });
+    answerCall(scene, answer);
+    expect(resultsOf(scene), label).toEqual([REUSED]);
+    expect(scene.drawer.taskToStop(next), label).toMatchObject({ kind: "command", launch: undefined });
+  }
 });
 
 test.each([

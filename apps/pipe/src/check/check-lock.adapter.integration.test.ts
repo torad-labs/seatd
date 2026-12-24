@@ -103,16 +103,19 @@ test("a live run's lock refuses a second run, naming its pid, and is given back 
     expect(readTextSync(`${root}/agent-checks/${HARNESS}.lock`)).toBeUndefined();
   }));
 
-test("a lock whose holder died is taken over", () =>
+test("a dead or unnamed holder no longer prevents the next run from taking the lock", () =>
   inRoot(async (root) => {
-    await Bun.write(`${root}/agent-checks/${HARNESS}.lock`, `${String(await deadPid())} dead-run`);
-    const me = { pid: process.pid, token: "new-run" };
-
-    expect(takeLock(root, { harness: HARNESS, me })).toBeUndefined();
-    expect(readTextSync(`${root}/agent-checks/${HARNESS}.lock`)).toBe(`${String(process.pid)} new-run`);
+    const lock = `${root}/agent-checks/${HARNESS}.lock`;
+    for (const stale of [`${String(await deadPid())} dead-run`, ""]) {
+      await Bun.write(lock, stale);
+      const me = { pid: process.pid, token: "new-run" };
+      expect(takeLock(root, { harness: HARNESS, me }), JSON.stringify(stale)).toBeUndefined();
+      expect(readTextSync(lock), JSON.stringify(stale)).toBe(`${String(process.pid)} new-run`);
+      releaseLock(root, { harness: HARNESS, me });
+    }
   }));
 
-test("while another run takes over a dead holder's lock, this one refuses and leaves it to that run", () =>
+test("a takeover is exclusive until its taker dies, then the next run takes over and cleans up", () =>
   inRoot(async (root) => {
     const lock = `${root}/agent-checks/${HARNESS}.lock`;
     const dead = `${String(await deadPid())} dead-run`;
@@ -123,26 +126,11 @@ test("while another run takes over a dead holder's lock, this one refuses and le
       "a check of antigravity is already running, or another run is taking over a lock its holder left",
     );
     expect(readTextSync(lock)).toBe(dead);
-  }));
-
-test("a taker that died part way through a takeover is itself taken over, and leaves nothing behind", () =>
-  inRoot(async (root) => {
-    const lock = `${root}/agent-checks/${HARNESS}.lock`;
-    await Bun.write(lock, `${String(await deadPid())} dead-run`);
     await Bun.write(`${lock}.taking-dead-run`, `${String(await deadPid())} crashed-taker`);
 
     expect(takeLock(root, { harness: HARNESS, me: { pid: process.pid, token: "next-run" } })).toBeUndefined();
     expect(readTextSync(lock)).toBe(`${String(process.pid)} next-run`);
     expect(folderNamesSync(`${root}/agent-checks`)).toEqual([`${HARNESS}.lock`]);
-  }));
-
-test("a lock that holds no holder is taken over as one whose holder died", () =>
-  inRoot(async (root) => {
-    const lock = `${root}/agent-checks/${HARNESS}.lock`;
-    await Bun.write(lock, "");
-
-    expect(takeLock(root, { harness: HARNESS, me: { pid: process.pid, token: "next-run" } })).toBeUndefined();
-    expect(readTextSync(lock)).toBe(`${String(process.pid)} next-run`);
   }));
 
 test("a killed writer's unlinked temporary is removed by the next run, and a live writer's draft is left", () =>

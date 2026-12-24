@@ -58,8 +58,8 @@ const cases: readonly {
   },
 ];
 
-for (const scenario of cases) {
-  test(`a tool permission card is open and ${scenario.name}`, async () => {
+test("only a typed message for this turn replaces an open permission card and reaches agy", async () => {
+  for (const scenario of cases) {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(firstPrompt, () => END);
     const world = await startTurn(agy, { firstPrompt });
@@ -71,7 +71,7 @@ for (const scenario of cases) {
       message: { role: "user", content: WORDS },
       ...scenario.line,
     });
-    await waitUntil(() => promptCalls(agy).length === scenario.expected.prompts);
+    await waitUntil(() => promptCalls(agy).length === scenario.expected.prompts, scenario.name);
     await Bun.sleep(UNSTEERED_WAIT_MS);
     const observed = {
       answer: agy.replies.find((reply) => reply.id === CALL)?.decision,
@@ -83,7 +83,7 @@ for (const scenario of cases) {
     world.stdin.end();
     await world.running;
 
-    expect(observed).toEqual(scenario.expected);
-    expect(lastPrompt.includes(WORDS)).toBe(scenario.expected.prompts === 2);
-  });
-}
+    expect(observed, scenario.name).toEqual(scenario.expected);
+    expect(lastPrompt.includes(WORDS), scenario.name).toBe(scenario.expected.prompts === 2);
+  }
+});

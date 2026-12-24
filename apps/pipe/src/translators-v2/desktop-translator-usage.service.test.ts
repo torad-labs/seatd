@@ -60,32 +60,22 @@ test("a session's running total gives each turn what it added, and none what nob
   ).toBe(ADDED);
 });
 
-test("amounts told one by one add up", async () => {
+test("incremental totals add only compatible units; session spend survives the turn", async () => {
   const session = await openDesktop();
   const mode = "incremental";
-  expect(
-    tokens(
-      await resultOf(session, TURN, [
-        { mode, quantity: 10 },
-        { mode, quantity: 25 },
-      ]),
-    ),
-  ).toBe(ADDED_UP);
+  const result = await resultOf(session, TURN, [
+    { mode, quantity: 10 },
+    { mode, quantity: 25 },
+    { ...TIME, mode, quantity: 2, unit: "s" },
+    { ...TIME, mode, quantity: 40, unit: "ms" },
+    { ...TIME, mode, quantity: 3, unit: "fortnights" },
+  ]);
+  expect(tokens(result)).toBe(ADDED_UP);
+  expect(result.duration_ms).toBe(TOOK_MS);
   const spent = { mode, measurement: "spend", unit: "USD" };
   await resultOf(session, NEXT, [
     { ...spent, quantity: 1 },
     { ...spent, quantity: 2 },
   ]);
   expect((await resultOf(session, "1:t3", [])).total_cost_usd).toBe(SPENT);
-});
-
-test("a time is told in milliseconds whatever unit it came in, and not at all in one nobody knows", async () => {
-  const session = await openDesktop();
-  const mode = "incremental";
-  const uses = [
-    { ...TIME, mode, quantity: 2, unit: "s" },
-    { ...TIME, mode, quantity: 40, unit: "ms" },
-    { ...TIME, mode, quantity: 3, unit: "fortnights" },
-  ];
-  expect((await resultOf(session, TURN, uses)).duration_ms).toBe(TOOK_MS);
 });

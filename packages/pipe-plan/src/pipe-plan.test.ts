@@ -25,7 +25,7 @@ function layersOver(families: readonly unknown[]): SwitchLayers {
 }
 
 describe("model switches from Splice's map", () => {
-  test("a harness id that only an object's prototype knows is no translator", () => {
+  test("only an unknown harness explains its missing switch; the default needs no translation", () => {
     const composed = composeModelSwitches(
       layersOver([{ family: "constructor", harness: "toString", enabled: true }]),
     );
@@ -34,13 +34,10 @@ describe("model switches from Splice's map", () => {
     expect(composed.notes).toEqual([
       "family 'constructor' runs on 'toString', which pipeHarnessMap.harnesses has no translator for, so it has no switch",
     ]);
-  });
-
-  test("a family on the program itself needs no translator and says nothing", () => {
-    const composed = composeModelSwitches(
+    const native = composeModelSwitches(
       layersOver([{ family: "antigravity", harness: "claude-code", enabled: true }]),
     );
 
-    expect(composed).toEqual({ switches: [], notes: [] });
+    expect(native).toEqual({ switches: [], notes: [] });
   });
 });

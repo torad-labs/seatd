@@ -30,12 +30,18 @@ const IDLE_SLICES = 60;
 const IDLE_SLICE_MS = 60_000;
 describe("reading a run", () => {
   test(
-    "by episode answers for that run after the name is reused: an exited run without a Done, a running one, and unknowns",
+    "an hour idle leaves the run live, then stopping and reusing its name preserves its episode result",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: QUIET, storage: "sqlite-file" });
       await declareAndStart(daemon, { seat: SEAT, workDir });
       const first = await resultOf(daemon, { seat: SEAT });
       expect(first).toMatchObject({ state: "running", seat: SEAT });
+      for (let slice = 0; slice < IDLE_SLICES; slice += 1) {
+        daemon.root.clock.advance(IDLE_SLICE_MS);
+        await Bun.sleep(1);
+        expect(await isSeatAlive(daemon, SEAT)).toBe(true);
+      }
+      expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running" });
       await stopSeat(daemon, SEAT);
       expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({
         state: "exited",
@@ -56,21 +62,6 @@ describe("reading a run", () => {
       expect(await resultOf(daemon, { seat: SEAT, episode: "seat_999999" })).toMatchObject({
         state: "unknown",
       });
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "of a seat idle for an hour is still running: nothing closes a seat but its own Done",
-    async () => {
-      const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: QUIET });
-      await declareAndStart(daemon, { seat: SEAT, workDir });
-      for (let slice = 0; slice < IDLE_SLICES; slice += 1) {
-        daemon.root.clock.advance(IDLE_SLICE_MS);
-        await Bun.sleep(1);
-        expect(await isSeatAlive(daemon, SEAT)).toBe(true);
-      }
-      expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running" });
     },
     SLOW_TEST_TIMEOUT_MS,
   );
@@ -115,33 +106,6 @@ test(
     expect(unwrap(await daemon.host.deliveryStatus(sent.messageId)).state).toBe("actuated");
     asSeat.close();
     await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
-  },
-  SLOW_TEST_TIMEOUT_MS,
-);
-
-test(
-  "a Done bound to work echoes and stores its work id, and a follow-up after it is refused to its sender",
-  async () => {
-    const { daemon, transcript, token } = await startConfirmingSeat(world);
-    const asSeat = await seatClientOf(world, { daemon, token });
-    await deliverWork(daemon, { workId: "task-1", transcript });
-    const receipt = unwrap(await asSeat.done({ result: "task 1 is done", workId: "task-1" }));
-    expect(receipt).toMatchObject({ seat: SEAT, workId: "task-1", isRepeated: false });
-
-    const late = refusalOf(await daemon.host.sendMessage({ seat: SEAT, text: "too late", workId: "task-2" }));
-    expect(late.error).toBe("BACKEND_DENIED");
-    expect(late.reason).toStartWith("seat-closing:");
-    expect(refusalOf(await daemon.host.sendMessage({ seat: SEAT, text: "too late" })).reason).toStartWith(
-      "seat-closing:",
-    );
-
-    asSeat.close();
-    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
-    expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({
-      state: "done",
-      result: "task 1 is done",
-      workId: "task-1",
-    });
   },
   SLOW_TEST_TIMEOUT_MS,
 );

@@ -1,7 +1,7 @@
 import { awaitValue } from "./_awaits.ts";
 import { childEnvironment } from "./_cli.ts";
 import type { FleetDaemon } from "./_fleet.ts";
-import { claudeTranscriptPath } from "./_harness.ts";
+import { claudeTranscriptPath, unwrap } from "./_harness.ts";
 
 /*
  * Claude Desktop's side of a pipe seat, for the e2e tests: `seatd-pipe` runs the Claude Code stand-in
@@ -95,6 +95,16 @@ async function desktopSession(
   };
 }
 
+/** The inbox the daemon has opened for this Desktop launch, not a prior terminal of the same name. */
+function desktopInbox(daemon: Parameters<typeof awaitValue>[0]): Promise<string> {
+  return awaitValue(
+    daemon,
+    async () =>
+      unwrap(await daemon.host.list()).seats.find((row) => row.seat === "desk" && row.isPipe)?.inbox,
+    { what: "the inbox of the pipe seat" },
+  );
+}
+
 /** The records the stand-in wrote to its transcript, parsed. */
 async function transcriptRecords(path: string): Promise<readonly Readonly<Record<string, unknown>>[]> {
   const file = Bun.file(path);
@@ -149,4 +159,12 @@ function linesReadAt(
 }
 
 export type { DesktopSession };
-export { DESKTOP_FIRST, desktopSession, linesRead, linesReadAt, startDesktopTurn, transcriptRecords };
+export {
+  DESKTOP_FIRST,
+  desktopInbox,
+  desktopSession,
+  linesRead,
+  linesReadAt,
+  startDesktopTurn,
+  transcriptRecords,
+};

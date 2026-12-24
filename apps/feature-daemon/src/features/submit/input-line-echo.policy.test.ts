@@ -1,46 +1,76 @@
 import { describe, expect, test } from "bun:test";
 import { hasEchoed, INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 
-describe("seeing the pasted text on the input line", () => {
-  test("the complete text survives a wrap at any character, including inside a word", () => {
-    const text = "hello world\nsecond row";
-    for (let split = 0; split <= text.length; split += 1) {
-      const line = `> ${text.slice(0, split)}\n${text.slice(split)}`;
-      expect({ line, echoed: hasEchoed(line, { text }) }).toEqual({ line, echoed: true });
+interface Echo {
+  readonly line: string;
+  readonly text: string;
+  readonly isEcho: boolean;
+}
+
+const LONG_LINE = "a long line wrapped where the TUI chose";
+
+/** The whole text behind the prompt, wrapped once at each of its characters, inside a word among them. */
+function everyWrapOf(text: string): Echo[] {
+  return Array.from({ length: text.length + 1 }, (_, split) => ({
+    line: `> ${text.slice(0, split)}\n${text.slice(split)}`,
+    text,
+    isEcho: true,
+  }));
+}
+
+/** Every run of a box's rows: only two or more that reach the text's end are an echo, clipped mid-word or not. */
+function everyWindowOf(text: string, rows: readonly string[]): Echo[] {
+  const windows: Echo[] = [];
+  for (let start = 0; start < rows.length; start += 1) {
+    for (let end = start + 1; end <= rows.length; end += 1) {
+      const isEcho = end === rows.length && end - start > 1;
+      windows.push({ line: rows.slice(start, end).join("\n"), text, isEcho });
     }
-    expect(hasEchoed("> hello world", { text: "hello world" })).toBe(true);
-    expect(hasEchoed("> hello", { text: "hello world" })).toBe(false);
-  });
+  }
+  return windows;
+}
 
-  test("only visible text in an available input can confirm a paste, never a dialog choice", () => {
-    const dialog = "Allow Bash?\n1. Yes\n2. No";
-    expect(hasEchoed("", { text: "x" })).toBe(false);
-    expect(hasEchoed("> hello", { text: "   " })).toBe(false);
-    expect(hasEchoed(dialog, { text: "1" })).toBe(false);
-    expect(hasEchoed(dialog, { text: "Yes" })).toBe(false);
-    expect(hasEchoed(INPUT_UNAVAILABLE, { text: INPUT_UNAVAILABLE })).toBe(false);
-  });
+const whole: readonly Echo[] = [
+  ...everyWrapOf("hello world\nsecond row"),
+  { line: "> hello world", text: "hello world", isEcho: true },
+  { line: "> hello", text: "hello world", isEcho: false },
+  { line: "", text: "x", isEcho: false },
+  { line: "> hello", text: "   ", isEcho: false },
+];
+const scrolled: readonly Echo[] = [
+  ...everyWindowOf(LONG_LINE, ["a long li", "ne wrap", "ped where", "the TUI chose"]),
+  { line: "e", text: LONG_LINE, isEcho: false },
+  { line: "another line\nthe TUI chose", text: LONG_LINE, isEcho: false },
+  { line: "wrapped where\nthe TUI chose\nand typed after", text: LONG_LINE, isEcho: false },
+  // Rows that end the text and also stand earlier in it are no echo: a paste cut short shows the same rows.
+  { line: "second\nthird", text: "first\nsecond\nthird", isEcho: true },
+  { line: "second\nthird", text: "second third\nsecond\nthird", isEcho: false },
+  { line: "repeat\nrepeat", text: "repeat\nrepeat\nrepeat", isEcho: false },
+  {
+    line: "this line keep\nthis line",
+    text: "keep this line keep this line keep this line",
+    isEcho: false,
+  },
+  {
+    line: "this line keep\nthis line. End",
+    text: "keep this line keep this line keep this line. End",
+    isEcho: true,
+  },
+];
+const unavailable: readonly Echo[] = [
+  // Whole-screen dialogs never match text embedded earlier in the screen, nor does INPUT_UNAVAILABLE.
+  { line: "Allow Bash?\n1. Yes\n2. No", text: "1", isEcho: false },
+  { line: "Allow Bash?\n1. Yes\n2. No", text: "Yes", isEcho: false },
+  { line: INPUT_UNAVAILABLE, text: "Yes", isEcho: false },
+  { line: INPUT_UNAVAILABLE, text: INPUT_UNAVAILABLE, isEcho: false },
+];
 
-  test("a scrolled box must show multiple rows through the end, even when clipped mid-word", () => {
-    const text = "a long line wrapped where the TUI chose";
-    const rows = ["a long li", "ne wrap", "ped where", "the TUI chose"];
-    // Every contiguous window: only windows spanning at least two rows and reaching the end qualify.
-    for (let start = 0; start < rows.length; start += 1) {
-      for (let end = start + 1; end <= rows.length; end += 1) {
-        const line = rows.slice(start, end).join("\n");
-        const echoed = end === rows.length && end - start > 1;
-        expect({ line, echoed: hasEchoed(line, { text }) }).toEqual({ line, echoed });
-      }
-    }
-    expect(hasEchoed("another line\nthe TUI chose", { text })).toBe(false);
-    expect(hasEchoed("wrapped where\nthe TUI chose\nand typed after", { text })).toBe(false);
-  });
-
-  test("a multi-line suffix must not also be a possible partial paste", () => {
-    const line = "second\nthird";
-    expect(hasEchoed(line, { text: "first\nsecond\nthird" })).toBe(true);
-    expect(hasEchoed(line, { text: "second third\nsecond\nthird" })).toBe(false);
-  });
+test("only a whole paste or a distinctive multiline suffix echoes; unavailable input and dialog selections never do", () => {
+  for (const { line, text, isEcho } of [...whole, ...scrolled, ...unavailable]) {
+    const label = JSON.stringify({ line, text });
+    expect(hasEchoed(line, { text }), label).toBe(isEcho);
+    expect(hasEchoed(line, { text: `${text} missing` }), label).toBe(false);
+  }
 });
 
 const BOX_COLUMNS = 78;

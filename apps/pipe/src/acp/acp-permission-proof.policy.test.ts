@@ -40,51 +40,24 @@ function verdict(permissions: JsonRecord, facts: CallFacts, mode = "default"): R
   return ruleVerdictOf(facts, { scope, mode, cwd: CWD, folders, realPlaceOf });
 }
 
-const titledRead = callFactsOf("Read", {
-  toolCallId: "t",
-  kind: "other",
-  title: "Read",
-  rawInput: { path: "/work/proj/a" },
-});
-
-test("a card named only from its title is never allowed, and is still denied", () => {
-  expect(titledRead.ownTool).toBeUndefined();
-  expect(verdict({ allow: ["Read"] }, titledRead)).toBeUndefined();
-  expect(verdict({}, titledRead, "plan")).toBeUndefined();
-  expect(verdict({ deny: ["Read"] }, titledRead)).toBe("deny");
-  expect(verdict({ ask: ["Read"] }, titledRead)).toBe("ask");
-});
-
-test("a deny names the tool agy names the call as, when its card names another", () => {
-  const card = callFactsOf("Read", {
-    toolCallId: "t",
-    kind: "edit",
-    title: "Read",
-    rawInput: { path: "/work/proj/a" },
-  });
-  expect(card.ownTool).toBe("Edit");
-  expect(verdict({ deny: ["Edit"] }, card)).toBe("deny");
-  expect(verdict({ allow: ["Read", "Edit"] }, card)).toBeUndefined();
-});
-
-test("an MCP card is allowed only when agy named the call as an MCP call", () => {
-  const relayed = wireObject([
-    ["ServerName", "files"],
-    ["ToolName", "read"],
-  ]);
-  const mcp = callFactsOf(
-    "mcp__files__read",
-    { toolCallId: "t", name: "call_mcp_tool", rawInput: relayed },
-    "files",
-  );
-  const shell = callFactsOf(
-    "mcp__files__read",
-    { toolCallId: "t", name: "run_command", rawInput: relayed },
-    "files",
-  );
-  expect(verdict({ allow: ["mcp__files"] }, mcp)).toBe("allow");
-  expect(verdict({ allow: ["mcp__files"] }, shell)).toBeUndefined();
-  expect(verdict({ deny: ["mcp__files"] }, shell)).toBe("deny");
+test("only agy's own tool can justify an allow; either name can trigger a restriction", () => {
+  for (const [kind, ownTool, deny] of [
+    ["other", undefined, "Read"],
+    ["edit", "Edit", "Edit"],
+  ] as const) {
+    const facts = callFactsOf("Read", {
+      toolCallId: "t",
+      kind,
+      title: "Read",
+      rawInput: { path: "/work/proj/a" },
+    });
+    expect(facts.ownTool, kind).toBe(ownTool);
+    expect(verdict({ allow: ["Read"] }, facts), kind).toBeUndefined();
+    expect(verdict({ allow: ["Read", "Edit"] }, facts), kind).toBeUndefined();
+    expect(verdict({}, facts, "plan"), kind).toBeUndefined();
+    expect(verdict({ deny: [deny] }, facts), kind).toBe("deny");
+    expect(verdict({ ask: ["Read"] }, facts), kind).toBe("ask");
+  }
 });
 
 test("a place named inside a structured argument must be allowed too", () => {
@@ -105,47 +78,49 @@ const read = (path: string): CallFacts => ({
   url: undefined,
 });
 
-test.each([
-  [
-    "a deny's globstar names no folder too",
-    { deny: ["Read(//work/proj/**/notes.txt)"] },
-    "/work/proj/notes.txt",
-    "deny",
-  ],
-  [
-    "a deny's globstar names any folders",
-    { deny: ["Read(//work/proj/**/notes.txt)"] },
-    "/work/proj/a/b/notes.txt",
-    "deny",
-  ],
-  ["an allow's globstar names no folder too", { allow: ["Read(//data/**/x.md)"] }, "/data/x.md", "allow"],
-  ["a globstar does not name a longer word", { allow: ["Read(//data/**/x.md)"] }, "/data/ax.md", undefined],
-  [
-    "** inside a part is one part's *",
-    { allow: ["Read(//data/logs**/n.txt)"] },
-    "/data/logs-old/n.txt",
-    "allow",
-  ],
-  [
-    "** inside a part keeps its slash",
-    { allow: ["Read(//data/logs**/n.txt)"] },
-    "/data/logsn.txt",
-    undefined,
-  ],
-  [
-    "** inside a part does not cross a slash",
-    { allow: ["Read(//data/logs**/n.txt)"] },
-    "/data/logs/a/n.txt",
-    undefined,
-  ],
-  [
-    "a deny's ** inside a part keeps its slash",
-    { deny: ["Read(//work/proj/logs**/n.txt)"] },
-    "/work/proj/logsn.txt",
-    "allow",
-  ],
-] as const)("%s", (_name, permissions, path, expected) => {
-  expect(verdict(permissions, read(path))).toBe(expected);
+test("a globstar matches zero or more directories only when it occupies a whole path segment", () => {
+  for (const [name, permissions, path, expected] of [
+    [
+      "a deny's globstar names no folder too",
+      { deny: ["Read(//work/proj/**/notes.txt)"] },
+      "/work/proj/notes.txt",
+      "deny",
+    ],
+    [
+      "a deny's globstar names any folders",
+      { deny: ["Read(//work/proj/**/notes.txt)"] },
+      "/work/proj/a/b/notes.txt",
+      "deny",
+    ],
+    ["an allow's globstar names no folder too", { allow: ["Read(//data/**/x.md)"] }, "/data/x.md", "allow"],
+    ["a globstar does not name a longer word", { allow: ["Read(//data/**/x.md)"] }, "/data/ax.md", undefined],
+    [
+      "** inside a part is one part's *",
+      { allow: ["Read(//data/logs**/n.txt)"] },
+      "/data/logs-old/n.txt",
+      "allow",
+    ],
+    [
+      "** inside a part keeps its slash",
+      { allow: ["Read(//data/logs**/n.txt)"] },
+      "/data/logsn.txt",
+      undefined,
+    ],
+    [
+      "** inside a part does not cross a slash",
+      { allow: ["Read(//data/logs**/n.txt)"] },
+      "/data/logs/a/n.txt",
+      undefined,
+    ],
+    [
+      "a deny's ** inside a part keeps its slash",
+      { deny: ["Read(//work/proj/logs**/n.txt)"] },
+      "/work/proj/logsn.txt",
+      "allow",
+    ],
+  ] as const) {
+    expect(verdict(permissions, read(path)), name).toBe(expected);
+  }
 });
 
 test("a granted folder is bound when the rules are accepted: a link retargeted later grants nothing", () => {
@@ -172,18 +147,18 @@ const bash = (command: string): CallFacts => ({
   command,
 });
 
-test.each([
-  ["doubled spacing", "git  status"],
-  ["a quoted word", '"git" status'],
-  ["sudo with an option", "sudo -E git status"],
-])("a Bash deny catches %s", (_name, command) => {
-  expect(verdict({ allow: ["Bash"], deny: ["Bash(git status:*)"] }, bash(command))).toBe("deny");
-});
-
-test("a command the shell would rewrite is asked where a deny names commands, and allowed where none does", () => {
-  for (const command of ["$CMD status", 'eval "git status"', "sh -c 'git status'"]) {
-    expect(verdict({ allow: ["Bash"], deny: ["Bash(git status:*)"] }, bash(command))).toBe("ask");
-    expect(verdict({ allow: ["Bash"], deny: ["WebFetch"] }, bash(command))).toBe("allow");
+test("a Bash allow cannot override a matching deny or unprovable command under a command rule", () => {
+  for (const [command, expected] of [
+    ["git  status", "deny"],
+    ['"git" status', "deny"],
+    ["sudo -E git status", "deny"],
+    ["$CMD status", "ask"],
+    ['eval "git status"', "ask"],
+    ["sh -c 'git status'", "ask"],
+  ] as const) {
+    const facts = bash(command);
+    expect(verdict({ allow: ["Bash"], deny: ["Bash(git status:*)"] }, facts), command).toBe(expected);
+    expect(verdict({ allow: ["Bash"], deny: ["WebFetch"] }, facts), command).toBe("allow");
   }
   expect(verdict({ allow: ["Bash"], ask: ["Bash(rm:*)"] }, { ...bash(""), command: undefined })).toBe("ask");
 });
@@ -198,68 +173,43 @@ test("without a way to read real places, no path or folder is proven", () => {
   expect(ruleVerdictOf(read("/work/proj/a"), known)).toBe("allow");
 });
 
-test.each([
-  ["a tool of the server", ["mcp__files"], { tool: "mcp__files__read", mcpServer: "files" }, "allow"],
-  ["a tool of the server by *", ["mcp__files__*"], { tool: "mcp__files__read", mcpServer: "files" }, "allow"],
-  ["an exact tool", ["mcp__files__read"], { tool: "mcp__files__read", mcpServer: "files" }, "allow"],
-  [
-    "another tool of the server",
-    ["mcp__files__read"],
-    { tool: "mcp__files__write", mcpServer: "files" },
-    undefined,
-  ],
-  [
-    "a server sharing the name's start",
-    ["mcp__files"],
-    { tool: "mcp__filesystem__read", mcpServer: "filesystem" },
-    undefined,
-  ],
-  [
-    "another server spelled alike",
-    ["mcp__files"],
-    { tool: "mcp__files___read", mcpServer: "files_" },
-    undefined,
-  ],
-  [
-    "a spelled-alike name by its server's rule",
-    ["mcp__files_"],
-    { tool: "mcp__files___read", mcpServer: "files_" },
-    undefined,
-  ],
-  [
-    "a spelled-alike name by its exact rule",
-    ["mcp__files___read"],
-    { tool: "mcp__files___read", mcpServer: "files_" },
-    undefined,
-  ],
-  [
-    "a spelled-alike name by its exact rule, other server",
-    ["mcp__files___read"],
-    { tool: "mcp__files___read", mcpServer: "files" },
-    undefined,
-  ],
-  [
-    "a server named with a separator",
-    ["mcp__a__b__read"],
-    { tool: "mcp__a__b__read", mcpServer: "a__b" },
-    undefined,
-  ],
-  [
-    "a tool no server was named for",
-    ["mcp__files"],
-    { tool: "mcp__files__read", mcpServer: undefined },
-    undefined,
-  ],
-] as const)("MCP allow: %s", (_name, allow, facts, expected) => {
-  expect(verdict({ allow: [...allow] }, { ...read(""), paths: [], ownTool: facts.tool, ...facts })).toBe(
-    expected,
-  );
+test("an MCP rule allows only a matching tool with an unambiguous server identity", () => {
+  for (const [rule, tool, mcpServer, expected] of [
+    ["mcp__files__*", "mcp__files__read", "files", "allow"],
+    ["mcp__files__read", "mcp__files__read", "files", "allow"],
+    ["mcp__files__read", "mcp__files__write", "files", undefined],
+    ["mcp__files", "mcp__filesystem__read", "filesystem", undefined],
+    // A trailing underscore on the server is indistinguishable from one on the tool.
+    ["mcp__files", "mcp__files___read", "files_", undefined],
+    ["mcp__files_", "mcp__files___read", "files_", undefined],
+    ["mcp__files___read", "mcp__files___read", "files_", undefined],
+    ["mcp__files___read", "mcp__files___read", "files", undefined],
+    ["mcp__a__b__read", "mcp__a__b__read", "a__b", undefined],
+    ["mcp__files", "mcp__files__read", undefined, undefined],
+  ] as const) {
+    const facts = { ...read(""), paths: [], ownTool: tool, tool, mcpServer };
+    expect(verdict({ allow: [rule] }, facts), JSON.stringify({ rule, tool, mcpServer })).toBe(expected);
+  }
 });
 
-test("an MCP server deny catches every name that may be its server's", () => {
-  expect(
-    verdict({ deny: ["mcp__files"] }, { ...read(""), tool: "mcp__files__x__y", ownTool: undefined }),
-  ).toBe("deny");
-  const spelledAlike = { ...read(""), tool: "mcp__files___read", ownTool: undefined, mcpServer: "files_" };
-  expect(verdict({ deny: ["mcp__files"] }, spelledAlike)).toBe("deny");
+test("the same MCP server rule allows only a proven call but denies any plausible spelling", () => {
+  const relayed = wireObject([
+    ["ServerName", "files"],
+    ["ToolName", "read"],
+  ]);
+  const call = (name: string): CallFacts =>
+    callFactsOf("mcp__files__read", { toolCallId: "t", name, rawInput: relayed }, "files");
+  for (const [label, facts, allowed] of [
+    ["relayed", call("call_mcp_tool"), "allow"],
+    ["shell", call("run_command"), undefined],
+    ["extra separator", { ...read(""), tool: "mcp__files__x__y", ownTool: undefined }, undefined],
+    [
+      "trailing underscore",
+      { ...read(""), tool: "mcp__files___read", ownTool: undefined, mcpServer: "files_" },
+      undefined,
+    ],
+  ] as const) {
+    expect(verdict({ allow: ["mcp__files"] }, facts), label).toBe(allowed);
+    expect(verdict({ deny: ["mcp__files"] }, facts), label).toBe("deny");
+  }
 });

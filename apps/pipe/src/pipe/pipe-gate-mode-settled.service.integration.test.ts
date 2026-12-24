@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { inGateModeSeat } from "./_pipe-gate-mode-scene.ts";
+import { toldOf } from "./_pipe-mode-scene.ts";
 import { FABLE_LAUNCH, NEON } from "./_pipe-start-scene.ts";
 
 /*
@@ -14,68 +15,63 @@ const USAGE = { subtype: "get_context_usage" } as const;
 const SWITCH = "sw-1";
 const PROFILE_BYPASS = "--dangerously-skip-permissions";
 
-describe("a bypass the program took", () => {
-  test("counts when its id was reused only after the request before it was answered", async () => {
-    await inGateModeSeat({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async (seat) => {
+test("a settled id may be reused for bypass both before and after replacement", async () => {
+  for (const [mode, settledBy] of [
+    ["acceptEdits", "answer"],
+    ["default", "replacement"],
+  ] as const) {
+    await inGateModeSeat({ model: FABLE_LAUNCH, mode }, async (seat) => {
       await seat.other("reuse-1", USAGE);
-      await seat.answer("reuse-1", "success");
+      if (settledBy === "answer") {
+        await seat.answer("reuse-1", "success");
+      } else {
+        await seat.switchTo(SWITCH, NEON);
+        await seat.accepts(SWITCH);
+      }
+      const prior = toldOf(seat.seen(), "reuse-1");
       await seat.ask("reuse-1", BYPASS);
       await seat.answer("reuse-1", "success");
-      expect(await seat.canApply()).toBe(true);
+      expect(prior, settledBy).toHaveLength(1);
+      expect(toldOf(seat.seen(), "reuse-1"), settledBy).toEqual([...prior, "success"]);
+      expect(await seat.canApply(), settledBy).toBe(true);
     });
-  });
+  }
+});
 
-  test("counts when accepted after a move to plan that is refused only afterwards", async () => {
-    await inGateModeSeat({ model: FABLE_LAUNCH, mode: "default" }, async (seat) => {
-      await seat.ask("p1", "plan");
-      await seat.ask("b1", BYPASS);
-      await seat.answer("b1", "success");
-      await seat.answer("p1", "error");
-      expect(await seat.canApply()).toBe(true);
-    });
-  });
-
-  test("counts under an id the replacement reuses, once the request before it was settled", async () => {
-    await inGateModeSeat({ model: FABLE_LAUNCH, mode: "default" }, async (seat) => {
-      // Left unanswered on the program being replaced: Desktop is told that request failed as the switch settles it.
-      await seat.other("reuse-1", USAGE);
-      await seat.switchTo(SWITCH, NEON);
-      await seat.accepts(SWITCH);
-      await seat.ask("reuse-1", BYPASS);
-      await seat.answer("reuse-1", "success");
-      expect(await seat.canApply()).toBe(true);
-    });
-  });
-
-  test("is carried to its replacement", async () => {
-    await inGateModeSeat({ model: FABLE_LAUNCH, mode: "default" }, async (seat) => {
-      await seat.ask("b1", BYPASS);
-      await seat.answer("b1", "success");
-      await seat.switchTo(SWITCH, NEON);
-      await seat.accepts(SWITCH);
-      expect(seat.startedIn()).toEqual([BYPASS]);
-      expect(await seat.canApply()).toBe(true);
-    });
+test("bypass counts when accepted after a move to plan that is refused only afterwards", async () => {
+  await inGateModeSeat({ model: FABLE_LAUNCH, mode: "default" }, async (seat) => {
+    await seat.ask("p1", "plan");
+    await seat.ask("b1", BYPASS);
+    await seat.answer("b1", "success");
+    await seat.answer("p1", "error");
+    expect(await seat.canApply()).toBe(true);
   });
 });
 
-describe("a bypass the program did not take", () => {
-  test("is not taken when it was left unanswered and the program was replaced", async () => {
+test("only an accepted bypass authorizes the replacement and reaches its argv", async () => {
+  for (const [answer, seed] of [
+    ["success", BYPASS],
+    ["error", "default"],
+    [undefined, "default"],
+  ] as const) {
     await inGateModeSeat({ model: FABLE_LAUNCH, mode: "default" }, async (seat) => {
       await seat.ask("b1", BYPASS);
+      if (answer !== undefined) {
+        await seat.answer("b1", answer);
+      }
       await seat.switchTo(SWITCH, NEON);
       await seat.accepts(SWITCH);
-      expect(seat.startedIn()).toEqual(["default"]);
-      expect(await seat.canApply()).toBe(false);
+      expect(seat.startedIn(), answer ?? "unanswered").toEqual([seed]);
+      expect(await seat.canApply(), answer ?? "unanswered").toBe(seed === BYPASS);
     });
-  });
+  }
+});
 
-  test("leaves a session asked off bypass out of it while the program has not answered", async () => {
-    await inGateModeSeat({ model: FABLE_LAUNCH, mode: BYPASS }, async (seat) => {
-      await seat.ask("m1", "default");
-      await seat.says(BYPASS);
-      expect(await seat.canApply()).toBe(false);
-    });
+test("a bypass status leaves a session asked off bypass out of it while the program has not answered", async () => {
+  await inGateModeSeat({ model: FABLE_LAUNCH, mode: BYPASS }, async (seat) => {
+    await seat.ask("m1", "default");
+    await seat.says(BYPASS);
+    expect(await seat.canApply()).toBe(false);
   });
 });
 

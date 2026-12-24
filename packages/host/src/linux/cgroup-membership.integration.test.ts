@@ -1,11 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { testsOn } from "../_platform-tests.ts";
+import type {
+  ContainmentWorld,
+  NestedContainments,
+  StrayContainment,
+  WorldContainment,
+  WorldLaunch,
+} from "../containment-membership.contract.ts";
 import { containmentMembershipContract } from "../containment-membership.contract.ts";
 import type { Membership } from "../containment-membership.port.ts";
 import { hasUserManager, scopeWorld } from "./_cgroup-scope-world.ts";
 import { createCgroupMembership } from "./cgroup-membership.adapter.ts";
 
-const CHILD = 7101;
+/*
+ * Linux's ContainmentMembership passes the contract twice: over a /proc and a cgroup tree of files this test writes,
+ * which hold no real process and run anywhere, and over real systemd scopes, where a user manager can start them.
+ */
+
+/** Pids the written tree gives its processes; no live process need have them, as nothing reads their stat. */
+const FIRST_WRITTEN_PID = 7000;
+/** Above Linux's largest pid (2^22), so no process has it. */
+const NO_SUCH_PID = 4_206_649;
 const SLICE = "user.slice";
 /** The scope and leader whose own record the leader's cases write. */
 const OWN_SCOPE = "seatd-spawn-own-1.scope";
@@ -20,28 +35,128 @@ async function run(command: readonly string[]): Promise<void> {
   await Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
 }
 
-test("a nested cgroup in a mixed hierarchy counts towards the scope and its scan budget", async () => {
+/** Writes scope `scope` holding these processes, each with its record naming the scope. */
+async function writeScope(
+  roots: { readonly procRoot: string; readonly cgroupRoot: string },
+  request: { readonly scope: string; readonly pids: readonly number[] },
+): Promise<void> {
+  const group = `${SLICE}/${request.scope}`;
+  await Bun.write(
+    `${roots.cgroupRoot}/${group}/cgroup.procs`,
+    request.pids.map((pid) => `${pid}\n`).join(""),
+  );
+  await Promise.all(
+    request.pids.map((pid) => Bun.write(`${roots.procRoot}/${pid}/cgroup`, `12:pids:/x\n0::/${group}\n`)),
+  );
+}
+
+/** The written tree's straying and nested containments: a cgroup keeps whatever its members start, however they stray. */
+function writtenStrays(
+  roots: { readonly procRoot: string; readonly cgroupRoot: string },
+  next: { pid(): number; scope(role: string): string },
+): Pick<ContainmentWorld, "stray" | "nest"> {
+  return {
+    stray: async (): Promise<StrayContainment> => {
+      const strayed = { id: next.scope("strayed"), leader: next.pid(), stray: next.pid() };
+      await writeScope(roots, { scope: strayed.id, pids: [strayed.leader, strayed.stray] });
+      return strayed;
+    },
+    nest: async (): Promise<NestedContainments> => {
+      const outer = { id: next.scope("outer"), leader: next.pid() };
+      const inner = { id: next.scope("inner"), pid: next.pid() };
+      await writeScope(roots, { scope: outer.id, pids: [outer.leader] });
+      await writeScope(roots, { scope: inner.id, pids: [inner.pid] });
+      return { outer, inner };
+    },
+  };
+}
+
+/**
+ * A /proc and a cgroup tree written as files: each containment is a scope folder holding its leader, and a folder
+ * nested in it holding the leader's child, so a read walks the nesting. An ended containment's folder is moved
+ * aside, never removed, so the one made after it cannot be given the same inode.
+ */
+function writtenWorld(): ContainmentWorld {
   const folder = `/tmp/seatd-cgroup-world-${crypto.randomUUID()}`;
   const procRoot = `${folder}/proc`;
   const cgroupRoot = `${folder}/cgroup`;
-  const scope = `/${SLICE}/${OWN_SCOPE}`;
+  const pids = { last: FIRST_WRITTEN_PID };
+  let made = 0;
+  const pid = (): number => {
+    pids.last += 1;
+    return pids.last;
+  };
+  const place = (process: number, group: string): Promise<number> =>
+    Bun.write(`${procRoot}/${process}/cgroup`, `12:pids:/x\n0::/${group}\n`);
+  const scopeOf = (role: string): string => {
+    made += 1;
+    return `seatd-spawn-${role}-${made}.scope`;
+  };
+  return {
+    membership: createCgroupMembership({ procRoot, cgroupRoot }),
+    contain: async (id?: string): Promise<WorldContainment> => {
+      made += 1;
+      const scope = id ?? `seatd-spawn-world-${made}.scope`;
+      const leader = pid();
+      const child = pid();
+      const scopeFolder = `${cgroupRoot}/${SLICE}/${scope}`;
+      await Bun.write(`${scopeFolder}/cgroup.procs`, `${leader}\n`);
+      await Bun.write(`${scopeFolder}/inner/cgroup.procs`, `${child}\n`);
+      await place(leader, `${SLICE}/${scope}`);
+      await place(child, `${SLICE}/${scope}/inner`);
+      return {
+        id: scope,
+        leader,
+        child,
+        end: async (): Promise<void> => {
+          await run(["mv", "--", scopeFolder, `${folder}/ended-${made}`]);
+          await run(["rm", "-rf", "--", `${procRoot}/${leader}`, `${procRoot}/${child}`]);
+        },
+      };
+    },
+    // A written tree has its process's record before it is handed back: a launch with no wrapper.
+    launch: async (): Promise<WorldLaunch> => {
+      made += 1;
+      const launched = { id: `seatd-spawn-launched-${made}.scope`, pid: pid() };
+      await writeScope({ procRoot, cgroupRoot }, { scope: launched.id, pids: [launched.pid] });
+      return {
+        ...launched,
+        hasWrapper: false,
+        end: () => run(["rm", "-rf", "--", `${procRoot}/${launched.pid}`]),
+      };
+    },
+    ...writtenStrays({ procRoot, cgroupRoot }, { pid, scope: scopeOf }),
+    outsider: async (): Promise<number> => {
+      const outsider = pid();
+      await place(outsider, `${SLICE}/seatd-world-elsewhere.scope`);
+      return outsider;
+    },
+    absentPid: (): number => NO_SUCH_PID,
+    end: () => run(["rm", "-rf", "--", folder]),
+  };
+}
+
+containmentMembershipContract("Linux, over a written cgroup tree", writtenWorld);
+
+test("a scope whose own group is empty counts the processes of the groups nested in it", async () => {
+  const folder = `/tmp/seatd-cgroup-nested-${crypto.randomUUID()}`;
+  const roots = { procRoot: `${folder}/proc`, cgroupRoot: `${folder}/cgroup` };
+  const child = OWN_LEADER + 1;
+  await writeScope(roots, { scope: OWN_SCOPE, pids: [] });
+  // The two groups' pids interleave, so neither order of reading them is already sorted.
+  await writeScope(roots, { scope: `${OWN_SCOPE}/inner`, pids: [child] });
+  await writeScope(roots, { scope: `${OWN_SCOPE}/leader`, pids: [OWN_LEADER, child + 1] });
+  const membership = createCgroupMembership(roots);
   const key = { id: OWN_SCOPE, leader: OWN_LEADER };
-  try {
-    await Bun.write(`${procRoot}/${OWN_LEADER}/cgroup`, `12:pids:/x\n0::${scope}/leader\n`);
-    await Bun.write(`${procRoot}/${CHILD}/cgroup`, `12:pids:/x\n0::${scope}/inner\n`);
-    await Bun.write(`${cgroupRoot}${scope}/cgroup.procs`, "");
-    await Bun.write(`${cgroupRoot}${scope}/leader/cgroup.procs`, `${OWN_LEADER}\n`);
-    await Bun.write(`${cgroupRoot}${scope}/inner/cgroup.procs`, `${CHILD}\n`);
-    const membership = createCgroupMembership({ procRoot, cgroupRoot });
-    expect(membership.membership(key, CHILD)).toBe("inside");
-    expect(membership.members(key, { processes: 1 }).kind).toBe("unreadable");
-    expect(membership.members(key, { processes: 2 })).toMatchObject({
-      kind: "known",
-      value: { pids: [OWN_LEADER, CHILD] },
-    });
-  } finally {
-    await run(["rm", "-rf", "--", folder]);
-  }
+  const inside = membership.membership(key, child);
+  const pids = [OWN_LEADER, child, child + 1];
+  const [cut, whole] = [pids.length - 1, pids.length].map((processes) =>
+    membership.members(key, { processes }),
+  );
+  await run(["rm", "-rf", "--", folder]);
+  expect(inside).toBe("inside");
+  expect(cut?.kind).toBe("unreadable");
+  expect(whole).toMatchObject({ kind: "known", value: { pids } });
 });
 
 describe("Linux's membership of a leader, read from the leader's own record", () => {
@@ -50,20 +165,20 @@ describe("Linux's membership of a leader, read from the leader's own record", ()
     const procRoot = `${folder}/proc`;
     const record = `${procRoot}/${OWN_LEADER}/cgroup`;
     const membership = createCgroupMembership({ procRoot, cgroupRoot: `${folder}/cgroup` });
+    const key = { id: OWN_SCOPE, leader: OWN_LEADER };
     for (const pid of [0, -1]) {
-      expect(membership.membership({ id: OWN_SCOPE, leader: pid }, pid)).toBe("unknown");
+      expect(membership.membership({ id: OWN_SCOPE, leader: pid }, pid), String(pid)).toBe("unknown");
     }
-    const placement = (): Membership =>
-      membership.membership({ id: OWN_SCOPE, leader: OWN_LEADER }, OWN_LEADER);
     try {
-      await Bun.write(record, `0::/${SLICE}/${OWN_SCOPE}\n`);
-      expect(placement()).toBe("inside");
-      await Bun.write(record, "12:pids:/x\n");
-      expect(placement()).toBe("unknown");
-      await Bun.write(record, `0::/${SLICE}/../elsewhere\n`);
-      expect(placement()).toBe("unknown");
-      await Bun.write(record, `0::/${SLICE}/app.slice/elsewhere.scope\n`);
-      expect(placement()).toBe("outside");
+      for (const [line, placement] of [
+        [`0::/${SLICE}/${OWN_SCOPE}\n`, "inside"],
+        ["12:pids:/x\n", "unknown"],
+        [`0::/${SLICE}/../elsewhere\n`, "unknown"],
+        [`0::/${SLICE}/app.slice/elsewhere.scope\n`, "outside"],
+      ] as const) {
+        await Bun.write(record, line);
+        expect(membership.membership(key, OWN_LEADER), line).toBe(placement);
+      }
     } finally {
       await run(["rm", "-rf", "--", folder]);
     }
@@ -139,58 +254,35 @@ async function answerAsItMoves(moves: "first" | "after", startsAs: string = WRAP
 }
 
 describe("Linux's membership of a leader not yet moved into its scope", () => {
-  test("a leader moved into its scope and running its program while it is read is entering or inside, never outside", async () => {
-    // Moved as its record is read: the record names the scope. Moved just after: the wrapper it still was is entering.
-    expect([await answerAsItMoves("first"), await answerAsItMoves("after")]).toEqual(["inside", "entering"]);
+  test("a move during the read never puts a fork or its wrapper outside", async () => {
+    for (const executable of [LAUNCHER_PROGRAM, WRAPPER]) {
+      const atRead = await answerAsItMoves("first", executable);
+      const afterRead = await answerAsItMoves("after", executable);
+      expect([atRead, afterRead], executable).toEqual(["inside", "entering"]);
+    }
   });
 
-  test("a launch read before it runs the wrapper, then moved and running its program while it is read, is entering or inside, never outside", async () => {
-    const answers = [
-      await answerAsItMoves("first", LAUNCHER_PROGRAM),
-      await answerAsItMoves("after", LAUNCHER_PROGRAM),
-    ];
-    expect(answers).toEqual(["inside", "entering"]);
+  test("only a fresh fork or its wrapper can still be entering from the launcher's group", async () => {
+    // The wrapper can already have been replaced on disk during an upgrade.
+    for (const executable of [LAUNCHER_PROGRAM, WRAPPER, `${WRAPPER} (deleted)`]) {
+      const read = await startedLeaderOver(LAUNCHER_GROUP, executable);
+      await read.end();
+      expect(read.answer, executable).toBe("entering");
+      expect(read.members, executable).toBe("unreadable");
+    }
+    for (const executable of ["/usr/bin/sleep", undefined]) {
+      const read = await startedLeaderOver(LAUNCHER_GROUP, executable);
+      await read.end();
+      expect(read.answer, executable).toBe("outside");
+    }
   });
 
-  test("a fork that has not run the wrapper yet, still its launcher's program in its launcher's group, is entering", async () => {
-    // What a launch is between its fork and its running `systemd-run`, which a spawn may answer before.
-    const read = await startedLeaderOver(LAUNCHER_GROUP, LAUNCHER_PROGRAM);
-    await read.end();
-    expect(read.answer).toBe("entering");
-  });
-
-  test("a process running its launcher's program in a group its launcher is not in has left, and is outside", async () => {
-    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/elsewhere.scope\n`, LAUNCHER_PROGRAM);
-    await read.end();
-    expect(read.answer).toBe("outside");
-  });
-
-  test("a leader still systemd-run in the group of the process that started it is entering, never outside, and its scope lists no one", async () => {
-    // What `systemd-run --scope` is until systemd has made the scope and moved it in.
-    const read = await startedLeaderOver(LAUNCHER_GROUP, WRAPPER);
-    await read.end();
-    expect(read.answer).toBe("entering");
-    expect(read.members).toBe("unreadable");
-  });
-
-  test("a leader still systemd-run after its file was replaced, as an upgrade does, is entering", async () => {
-    const read = await startedLeaderOver(LAUNCHER_GROUP, `${WRAPPER} (deleted)`);
-    await read.end();
-    expect(read.answer).toBe("entering");
-  });
-
-  test("a process in the group of the process that started it that is not systemd-run is outside, as almost every process is where its parent is", async () => {
-    // A pid reused by another program, or a seat's program that wrote itself back into its launcher's group.
-    const other = await startedLeaderOver(LAUNCHER_GROUP, "/usr/bin/sleep");
-    const unreadable = await startedLeaderOver(LAUNCHER_GROUP);
-    await Promise.all([other.end(), unreadable.end()]);
-    expect([other.answer, unreadable.answer]).toEqual(["outside", "outside"]);
-  });
-
-  test("a leader in a group neither its scope nor the process that started it is in has left, and is outside", async () => {
-    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/elsewhere.scope\n`, WRAPPER);
-    await read.end();
-    expect(read.answer).toBe("outside");
+  test("another group rules out entry even for the launcher and wrapper programs", async () => {
+    for (const executable of [LAUNCHER_PROGRAM, WRAPPER]) {
+      const read = await startedLeaderOver(`0::/${SLICE}/app.slice/elsewhere.scope\n`, executable);
+      await read.end();
+      expect(read.answer, executable).toBe("outside");
+    }
   });
 
   test("a leader moved into its scope is inside, whatever group the process that started it is in", async () => {

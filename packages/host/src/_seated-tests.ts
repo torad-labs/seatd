@@ -15,7 +15,6 @@ export const describe: Registrars["describe"] = seated.describe;
 export const test: Registrars["test"] = seated.test;
 export const beforeAll: Registrars["beforeAll"] = seated.beforeAll;
 export const afterAll: Registrars["afterAll"] = seated.afterAll;
-export const beforeEach: Registrars["beforeEach"] = seated.beforeEach;
 export const afterEach: Registrars["afterEach"] = seated.afterEach;
 // What a test file takes from bun:test beside them, so one import gives it all it declares and checks with.
 export const expect: typeof bunExpect = bunExpect;

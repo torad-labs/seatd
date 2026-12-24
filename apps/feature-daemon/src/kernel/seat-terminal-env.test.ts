@@ -14,13 +14,11 @@ const ROWS: readonly (readonly [string, Record<string, string>, readonly [string
   ["an empty name is no terminal either", envOf(["TERM", ""]), ["xterm-256color", "truecolor"]],
 ];
 
-test.each(ROWS)("%s", (_name, env, [term, colorterm]) => {
-  const seat = seatTerminalEnv(env);
-
-  expect([seat.TERM, seat.COLORTERM]).toEqual([term, colorterm]);
-});
-
-test("everything else the caller gave is kept as it was", () => {
+test("the terminal defaults fill missing or unusable names, respect explicit colour depth and keep all else", () => {
+  for (const [name, env, [term, colorterm]] of ROWS) {
+    const seat = seatTerminalEnv(env);
+    expect([seat.TERM, seat.COLORTERM], name).toEqual([term, colorterm]);
+  }
   expect(seatTerminalEnv(envOf(["HOME", "/home/tester"], ["TERM", "dumb"], ["NO_COLOR", "1"]))).toEqual(
     envOf(
       ["TERM", "xterm-256color"],

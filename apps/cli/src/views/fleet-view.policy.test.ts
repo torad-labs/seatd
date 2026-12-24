@@ -82,7 +82,7 @@ test("attention puts actual questions first and ranks decisions before progress 
   expect(text).toContain("boot:9");
 });
 
-test("waiting alone and missing usage do not imply a question, a stall or a budget breach", () => {
+test("waiting without a question needs no attention; an old observation is a hint to inspect, not evidence the seat stopped", () => {
   const reply = snapshot([{ ...TASK, budgetTokens: 100 }]);
   expect(render(reply, true)).toContain("No items need attention");
   const list = render(reply);
@@ -92,16 +92,13 @@ test("waiting alone and missing usage do not imply a question, a stall or a budg
   expect(list).toContain("context ?");
   expect(list).toContain("?/100");
   expect(list).toContain("$/checked ?");
-});
-
-test("an old observation is a hint to inspect, not evidence the seat stopped", () => {
   const text = render(snapshot([], { ...WORKER, observedAt: 1 }), true);
   expect(text).toContain("stale observation");
   expect(text).not.toContain("failed");
   expect(text).not.toContain("seatd answer");
 });
 
-test("complete task costs include failed work but never double count seat totals", () => {
+test("cost per checked task uses all priced work but excludes manual attestations from the count", () => {
   const check = { commit: "a".repeat(SHA1_LENGTH), digest: "b".repeat(SHA256_LENGTH) };
   const verified = { ...TASK, state: "verified", costUsd: 2, verifier: "reviewer", check } as const;
   const failed = { ...TASK, id: "test", state: "failed", costUsd: 1 } as const;
@@ -114,21 +111,18 @@ test("complete task costs include failed work but never double count seat totals
   expect(text).toContain("work 1m  blocked 3s");
   expect(text).toContain("corrections 2");
   expect(render(snapshot([verified, { ...TASK, id: "other" }]))).toContain("$/checked ?");
-});
-
-test("a manual sign-off cannot inflate the checked count by imitating Git evidence", () => {
   const commit = "e".repeat(SHA1_LENGTH);
   const digest = "d".repeat(SHA256_LENGTH);
   const verifier = `git:${commit} exit:0 sha256:${digest}`;
   const manual = { ...TASK, state: "verified", costUsd: 1, verifier, artifact: commit } as const;
   const checked = { ...manual, id: "tested", check: { commit, digest } };
-  const text = render(snapshot([manual, checked]));
-  expect(text).toContain("1 checked  1 attested");
-  expect(text).toContain("$/checked 2");
+  const mixed = render(snapshot([manual, checked]));
+  expect(mixed).toContain("1 checked  1 attested");
+  expect(mixed).toContain("$/checked 2");
   expect(render(snapshot([manual]))).toContain("$/checked ?");
 });
 
-test("history is not a new request and only live prompts point to the exact Desktop session", () => {
+test("attention follows the current seat's questions and approvals, not its decision history", () => {
   const hostSession = "local_2c9c7404-6835-4311-8fff-b11ab2550f01";
   const entry = { at: NOW, seat: "past", id: "seat_1", kind: "closed", questions: 0, approvals: 0 } as const;
   const reply = {
@@ -141,19 +135,17 @@ test("history is not a new request and only live prompts point to the exact Desk
   expect(text).toContain(hostSession);
   expect(text).toContain("seatd status seat_2");
   expect(text).toContain("seatd answer seat_2 --tool-use ID --answers JSON");
-});
-
-test("a reset is visible, labels cannot draw another row, and a retry shows its actual state", () => {
-  const text = render({
-    ...snapshot([], { ...WORKER, activity: `idle\n${String.fromCharCode(ESCAPE)}[2J` }),
-    isReset: true,
-  });
-  expect(text).toContain("reset");
-  expect(text).not.toContain("\u001b");
-  expect(text).not.toContain("idle\n");
-  const result = render({ task: { ...TASK, state: "assigned" } });
-  expect(result).toContain("assigned");
-  expect(result).not.toContain("verified");
+  const seat = { ...WORKER, approvals: 2, humanWaitMs: 65_000 };
+  const approvals = render(snapshot([], seat), true);
+  expect(approvals).toContain("approvals 2  worker  human wait 1m");
+  expect(approvals).toContain("Review permissions in Desktop");
+  expect(approvals).not.toContain("seatd answer");
+  expect(render(snapshot([], { ...seat, approvals: 0, humanWaitMs: 0 }))).toContain(
+    "approvals 0  human wait 0s",
+  );
+  expect(render(snapshot([], { ...seat, approvals: null, humanWaitMs: null }))).toContain(
+    "approvals ?  human wait ?",
+  );
 });
 
 test("a reviewed overrun stays visible and switch gaps never show as live usage", () => {
@@ -174,7 +166,7 @@ test("a reviewed overrun stays visible and switch gaps never show as live usage"
   expect(text).not.toContain("000004");
 });
 
-test("pending work names only prerequisites still awaiting verification, not a stalled worker", () => {
+test("pending work names only outstanding prerequisites; assignment is not verification", () => {
   const task: FleetTask = {
     ...TASK,
     state: "pending",
@@ -189,17 +181,26 @@ test("pending work names only prerequisites still awaiting verification, not a s
   expect(text).not.toContain("no update");
   expect(text).not.toContain("retry");
   expect(render({ task })).toContain("awaiting verification: lint, test");
+  const assigned = render({ task: { ...task, state: "assigned", pendingOn: [] } });
+  expect(assigned).toContain("assigned");
+  expect(assigned).not.toContain("verified");
+  expect(assigned).not.toContain("awaiting verification");
 });
 
-test("spending the last token requires an increase for that attempt before retry", () => {
+test("budget exhaustion and lost ownership each add only their own recovery action", () => {
   const task = { ...TASK, tokens: 500, budgetTokens: 500 };
   const text = render(snapshot([task]), true);
   expect(text).toContain("budget exhausted");
   expect(text).toContain("seatd fleet approve-budget build 2 TOKENS");
+  expect(text).not.toContain("retry");
   const lost = render(snapshot([{ ...task, seatId: "previous" }]), true);
   expect(lost).toContain("owner lost");
   expect(lost).toContain("approve-budget build 2 TOKENS\n  seatd fleet retry build 2 SEAT");
   expect(render(snapshot([{ ...task, budgetTokens: 501 }]), true)).toContain("No items need attention");
+  const blocked = render(snapshot([{ ...TASK, state: "blocked", seatId: "previous" }]), true);
+  expect(blocked).toContain("blocked / owner lost");
+  expect(blocked).toContain("seatd fleet retry build 2 SEAT");
+  expect(blocked).not.toContain("seatd status worker");
 });
 
 test("a report offers review without substituting its artifact as a command or a repository", () => {
@@ -211,20 +212,6 @@ test("a report offers review without substituting its artifact as a command or a
   expect(text).not.toContain("seatd fleet verify");
   const commit = { ...task, artifact: "abc1234" };
   expect(render({ task: commit })).toContain("seatd fleet review build 2 --repo PATH");
-});
-
-test("permissions require Desktop, not a question answer; measured zero differs from unknown", () => {
-  const seat = { ...WORKER, approvals: 2, humanWaitMs: 65_000 };
-  const text = render(snapshot([], seat), true);
-  expect(text).toContain("approvals 2  worker  human wait 1m");
-  expect(text).toContain("Review permissions in Desktop");
-  expect(text).not.toContain("seatd answer");
-  expect(render(snapshot([], { ...seat, approvals: 0, humanWaitMs: 0 }))).toContain(
-    "approvals 0  human wait 0s",
-  );
-  expect(render(snapshot([], { ...seat, approvals: null, humanWaitMs: null }))).toContain(
-    "approvals ?  human wait ?",
-  );
 });
 
 test("coverage counts current running seats and distinguishes stale from missing observations", () => {
@@ -268,33 +255,26 @@ test("an uncertain delivery points at the original receipt and never suggests re
   expect(render(confirmed)).toContain("delivery confirmed  msg-1");
 });
 
-test("command arguments stay shell words and new telemetry cannot write another terminal row", () => {
+test("reset and attention output escapes controls and quotes untrusted identifiers in commands", () => {
   const seat = {
     ...WORKER,
     seat: "a'b; $HOME",
+    activity: `idle\n${String.fromCharCode(ESCAPE)}[2J`,
     id: "seat_17",
     questions: 1,
     source: "screen\nnext",
     uncertainty: "\u001b[2J",
   };
   const task = { ...TASK, messageId: "x; echo y", deliveryState: "failed" };
-  const text = render(snapshot([task], seat));
+  const text = render({ ...snapshot([task], seat), isReset: true });
+  expect(text).toContain("reset");
+  expect(text).not.toContain("idle\n");
   expect(text).toContain("seatd answer seat_17 --answers JSON");
   expect(text).toContain("seatd delivery-status 'x; echo y'");
   expect(text).not.toContain("\u001b");
   expect(text).not.toContain("screen\nnext");
-});
-
-test("a replacement with the same name is not the worker to inspect for a blocked attempt", () => {
-  const text = render(snapshot([{ ...TASK, state: "blocked", seatId: "previous" }]), true);
-  expect(text).toContain("blocked / owner lost");
-  expect(text).toContain("seatd fleet retry build 2 SEAT");
-  expect(text).not.toContain("seatd status worker");
-});
-
-test("a seat name that looks like a global option never becomes one in a suggested command", () => {
-  const seat = { ...WORKER, seat: "--json", questions: 1, observedAt: 1 };
-  const text = render(snapshot([], seat), true);
-  expect(text).toContain("seatd status run");
-  expect(text).not.toContain("seatd answer --json");
+  const flagName = { ...WORKER, seat: "--json", questions: 1, observedAt: 1 };
+  const attention = render(snapshot([], flagName), true);
+  expect(attention).toContain("seatd status run");
+  expect(attention).not.toContain("seatd answer --json");
 });

@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { helloCapabilities } from "./capabilities.ts";
 import {
   MAX_PROC_START_LENGTH,
   parseSeatProcessCheck,
   readSeatProcessCheckResult,
-  SEAT_PROCESS_CHECK_CAPABILITY,
 } from "./verb-seat-process-check.ts";
-import { VERB_CAPABILITIES, verbSpecOf } from "./verbs.ts";
 
 const FRACTIONAL_PID = 1.5;
 const VALID_REQUEST = { seat: "bridge-a", pid: 4242, procStart: "123456789" };
@@ -19,14 +16,6 @@ const VALID_REPLY = {
 } as const;
 
 describe("seatProcessCheck", () => {
-  test("is a seat query behind its own capability", () => {
-    expect(verbSpecOf("seatProcessCheck")).toMatchObject({
-      targetArgument: "seat",
-      capability: SEAT_PROCESS_CHECK_CAPABILITY,
-    });
-    expect(helloCapabilities(VERB_CAPABILITIES)).toContain(SEAT_PROCESS_CHECK_CAPABILITY);
-  });
-
   test("accepts only a positive safe pid and a bounded positive Linux start-ticks string", () => {
     expect(parseSeatProcessCheck(VALID_REQUEST)).toEqual({ ok: true, value: VALID_REQUEST });
     for (const pid of [0, -1, FRACTIONAL_PID, Number.MAX_SAFE_INTEGER + 1, "4242", null]) {

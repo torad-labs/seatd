@@ -214,8 +214,8 @@ describe("a codex seat beside one the host's spawn verb started with image words
 });
 
 describe("a codex seat beside one the host's spawn verb started with arguments of its own, read as codex reads them", () => {
-  for (const forms of SHARED_FORMS) {
-    test(`two live seats resuming one session in forms the daemon never makes, ${forms.named}, are both refused its rollout, and the one left running has it once the other exits`, async () => {
+  test("competing resume forms withhold the shared rollout until the other seat exits", async () => {
+    for (const forms of SHARED_FORMS) {
       await using daemon = await bootCodexDaemon();
       const { declared } = daemon.folders;
       await writeRollout(daemon, { sessionId: OLDER_SESSION, cwd: declared });
@@ -247,9 +247,9 @@ describe("a codex seat beside one the host's spawn verb started with arguments o
       const earlierAlone = await replyOf(daemon, SEAT);
 
       // Neither seat has a transcript, and neither spawned process was woken, so neither screen holds a reply.
-      expect(earlierWhileShared.source).toBe("none");
-      expect(laterWhileShared.source).toBe("none");
-      expect(earlierAlone).toEqual({ text: replyIn(OLDER_SESSION), source: "transcript" });
-    });
-  }
+      expect(earlierWhileShared.source, forms.named).toBe("none");
+      expect(laterWhileShared.source, forms.named).toBe("none");
+      expect(earlierAlone, forms.named).toEqual({ text: replyIn(OLDER_SESSION), source: "transcript" });
+    }
+  });
 });

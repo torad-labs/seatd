@@ -54,24 +54,17 @@ const perPlatform = (platforms: Readonly<Record<string, readonly string[]>>): st
   return `        include:\n${entries.join("\n")}`;
 };
 
-test("one list of parts run on both platforms covers the suite when it is the whole of 1/n to n/n", () => {
-  expect(ciShardFindings(workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])))).toEqual([]);
+test("complete shard lists work with or without a separate static leg", () => {
   expect(ciShardFindings(workflowWith(bothPlatforms(["static", "1/1"])))).toEqual([]);
+  expect(ciShardFindings(workflowWith(perPlatform({ "macos-latest": ["1/2", "2/2"] })))).toEqual([]);
 });
 
-test("each platform is held on its own, so one cut in eight and another in five both pass", () => {
-  const matrix = perPlatform({
-    "ubuntu-latest": ["static", "1/5", "2/5", "3/5", "4/5", "5/5"],
-    "macos-latest": ["static", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"],
-  });
-  expect(ciShardFindings(workflowWith(matrix))).toEqual([]);
-});
-
-test("a shard missing from one platform is reported for that platform alone", () => {
-  const matrix = perPlatform({
-    "ubuntu-latest": ["static", "1/5", "2/5", "3/5", "4/5", "5/5"],
-    "macos-latest": ["static", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8"],
-  });
+test("removing one macOS leg from a complete asymmetric matrix identifies only that gap", () => {
+  const linux = ["static", "1/5", "2/5", "3/5", "4/5", "5/5"];
+  const mac = ["static", "1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"];
+  const both = (parts: string[]): string => perPlatform({ "ubuntu-latest": linux, "macos-latest": parts });
+  expect(ciShardFindings(workflowWith(both(mac)))).toEqual([]);
+  const matrix = both(mac.slice(0, -1));
   const findings = ciShardFindings(workflowWith(matrix));
   expect(findings).toHaveLength(1);
   expect(findings[0]).toContain("macos-latest");
@@ -98,11 +91,21 @@ test("an exclude that drops a platform's shard is reported: the list still names
   expect(findings[0]).toContain("4/4");
 });
 
-test("one platform cut into two counts at once is reported", () => {
-  const matrix = perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/3"] });
-  const findings = ciShardFindings(workflowWith(matrix));
-  expect(findings).toHaveLength(1);
-  expect(findings[0]).toContain("4 and 3");
+test("a single inconsistent, implausible or empty shard count identifies the actual gap", () => {
+  for (const [matrix, details] of [
+    [perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/3"] }), ["4 and 3"]],
+    [perPlatform({ "ubuntu-latest": ["static", "1/99"] }), ["the count itself looks wrong"]],
+    [
+      perPlatform({ "ubuntu-latest": ["static", "1/2", "2/2"], "macos-latest": ["static"] }),
+      ["macos-latest", "no test shard"],
+    ],
+  ] as const) {
+    const findings = ciShardFindings(workflowWith(matrix));
+    expect(findings, matrix).toHaveLength(1);
+    for (const detail of details) {
+      expect(findings[0], matrix).toContain(detail);
+    }
+  }
 });
 
 test("the same shard twice is reported, named in a list or in `include`", () => {
@@ -145,31 +148,44 @@ test("an `include` that only adds a field to a leg leaves that platform whole", 
   expect(ciShardFindings(workflowWith(matrix))).toEqual([]);
 });
 
-test("a `bun test` given a shard outright is reported, since every leg would run that one", () => {
-  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"]), "1/4");
-  expect(ciShardFindings(workflow).some((finding) => finding.includes("outright"))).toBe(true);
+test("a green shard requires an unconditional whole-suite run of its own matrix part", () => {
+  const matrix = bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"]);
+  const valid = workflowWith(matrix);
+  expect(ciShardFindings(valid)).toEqual([]);
+  const invalid = [
+    [workflowWith(matrix, "1/4"), "outright"],
+    [
+      valid.replace(
+        "      - name: Tests\n",
+        `      - name: Tests\n        if: ${expression("matrix.part != '4/4'")}\n`,
+      ),
+      "in its `if`",
+    ],
+    [
+      valid.replace(
+        "    steps:\n      - name: Tests",
+        "    continue-on-error: true\n    steps:\n      - name: Tests",
+      ),
+      "continue-on-error",
+    ],
+    [
+      valid.replace(
+        `SHARD: ${expression("matrix.part")}`,
+        `SHARD: 1/4\n          PART: ${expression("matrix.part")}`,
+      ),
+      "the leg's own",
+    ],
+    [
+      valid.replace("--timings=scripts/test-timings.json", "--timings=scripts/test-timings.json apps/pipe"),
+      "apps/pipe",
+    ],
+  ] as const;
+  for (const [workflow, reason] of invalid) {
+    expect(ciShardFindings(workflow), reason).toContainEqual(expect.stringContaining(reason));
+  }
 });
 
-test("a shard named in a step's `if` is reported, since a step that does not run leaves its leg green", () => {
-  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])).replace(
-    "      - name: Tests\n",
-    `      - name: Tests\n        if: ${expression("matrix.part != '4/4'")}\n`,
-  );
-  expect(ciShardFindings(workflow).some((finding) => finding.includes("in its `if`"))).toBe(true);
-});
-
-test("`continue-on-error` is reported, since a leg that failed would read as one that passed", () => {
-  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])).replace(
-    "    steps:\n      - name: Tests",
-    "    continue-on-error: true\n    steps:\n      - name: Tests",
-  );
-  expect(ciShardFindings(workflow).some((finding) => finding.includes("continue-on-error"))).toBe(true);
-});
-
-test("a leg that carries no `os` is its own platform, not folded into the ones it may not run on", () => {
-  // `runs-on` reads `matrix.os`, so `os` says which machine a leg lands on. Grouping instead by the keys the legs
-  // happen to share let one entry with no `os` take `os` out of the grouping and run every platform together, where
-  // a shard excluded on one platform was covered by the other's.
+test("label syntax does not change per-platform holes, even with an unlabelled leg", () => {
   const matrix = `        os: [ubuntu-latest, macos-latest]
         part: [static, 1/2, 2/2]
         exclude:
@@ -179,51 +195,17 @@ test("a leg that carries no `os` is its own platform, not folded into the ones i
             part: 1/2
         include:
           - part: lint`;
-  const findings = ciShardFindings(workflowWith(matrix));
-  expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2"))).toBe(true);
-  expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2"))).toBe(true);
-});
-
-test("a `--shard=` reading a variable set to a fixed shard is reported, whatever else the step mentions", () => {
-  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])).replace(
-    `SHARD: ${expression("matrix.part")}`,
-    `SHARD: 1/4\n          PART: ${expression("matrix.part")}`,
-  );
-  expect(ciShardFindings(workflow).some((finding) => finding.includes("the leg's own"))).toBe(true);
-});
-
-test("a `runs-on` mapping still says which machine a leg lands on", () => {
-  // `runs-on` takes a label, a list of them, or a mapping of `group` and `labels`. Read as a plain string, a mapping
-  // says only `[object Object]`, and the grouping fell back to the keys the legs share -- the rule the test above
-  // shows is wrong.
-  const matrix = `        os: [ubuntu-latest, macos-latest]
-        part: [static, 1/2, 2/2]
-        exclude:
-          - os: ubuntu-latest
-            part: 2/2
-          - os: macos-latest
-            part: 1/2
-        include:
-          - part: lint`;
-  const findings = ciShardFindings(workflowWith(matrix, THE_LEG_S_PART, A_LABEL_MAPPING));
-  expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2"))).toBe(true);
-  expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2"))).toBe(true);
-});
-
-test("a platform key is read in bracket syntax too, and from whichever leg carries it", () => {
-  // `matrix['os']` is as valid as `matrix.os`, and the leg that carries `os` may not be the first one.
-  const matrix = `        os: [ubuntu-latest, macos-latest]
-        part: [static, 1/2, 2/2]
-        exclude:
-          - os: ubuntu-latest
-            part: 2/2
-          - os: macos-latest
-            part: 1/2
-        include:
-          - part: lint`;
-  const findings = ciShardFindings(workflowWith(matrix, THE_LEG_S_PART, A_BRACKET_READ));
-  expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2"))).toBe(true);
-  expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2"))).toBe(true);
+  for (const runsOn of [ONE_LABEL, A_LABEL_MAPPING, A_BRACKET_READ]) {
+    const findings = ciShardFindings(workflowWith(matrix, THE_LEG_S_PART, runsOn));
+    expect(
+      findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2")),
+      runsOn,
+    ).toBe(true);
+    expect(
+      findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2")),
+      runsOn,
+    ).toBe(true);
+  }
 });
 
 test("a `runs-on` that reads the matrix but names no key this can follow is reported, not guessed at", () => {
@@ -272,34 +254,16 @@ test("an `exclude` of an object value drops its leg however its keys are ordered
   expect(findings.some((finding) => finding.includes("2/2") && finding.includes("not run"))).toBe(true);
 });
 
-test("a part that is no shard of the count is reported, whatever else the platform runs", () => {
-  const matrix = perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/4", "4/4", "5/4"] });
-  const findings = ciShardFindings(workflowWith(matrix));
-  expect(findings.some((finding) => finding.includes("5/4") && finding.includes("no shard of 4"))).toBe(true);
-  expect(findings.some((finding) => finding.includes("not run"))).toBe(false);
-});
-
-test("a zero shard is reported, since Bun counts its shards from one", () => {
-  const matrix = perPlatform({ "ubuntu-latest": ["static", "0/2", "1/2", "2/2"] });
-  expect(ciShardFindings(workflowWith(matrix)).some((finding) => finding.includes("0/2"))).toBe(true);
-});
-
-test("a count far past the shards run is reported as the count being wrong, not as shards missing", () => {
-  const findings = ciShardFindings(workflowWith(perPlatform({ "ubuntu-latest": ["static", "1/99"] })));
-  expect(findings).toHaveLength(1);
-  expect(findings[0]).toContain("the count itself looks wrong");
-});
-
-test("a platform that runs no shard at all is reported, since its files would run nowhere", () => {
-  const matrix = perPlatform({ "ubuntu-latest": ["static", "1/2", "2/2"], "macos-latest": ["static"] });
-  const findings = ciShardFindings(workflowWith(matrix));
-  expect(findings).toHaveLength(1);
-  expect(findings[0]).toContain("macos-latest");
-  expect(findings[0]).toContain("no test shard");
-});
-
-test("a platform's shards alone are left alone: where the static checks live is not this rule's business", () => {
-  expect(ciShardFindings(workflowWith(perPlatform({ "macos-latest": ["1/2", "2/2"] })))).toEqual([]);
+test("a complete shard set still rejects extra zero or past-the-end positions", () => {
+  for (const extra of ["0/4", "5/4"]) {
+    const matrix = perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/4", "4/4", extra] });
+    const findings = ciShardFindings(workflowWith(matrix));
+    expect(
+      findings.some((finding) => finding.includes(extra) && finding.includes("no shard of 4")),
+      extra,
+    ).toBe(true);
+    expect(findings.some((finding) => finding.includes("not run"))).toBe(false);
+  }
 });
 
 test("a part that never reaches bun's --shard is reported", () => {
@@ -325,35 +289,20 @@ jobs:
   expect(ciShardFindings(detached).some((finding) => finding.includes("matrix.part"))).toBe(true);
 });
 
-test("a sharded run narrowed to paths is reported, since a shard of those is not a shard of the suite", () => {
-  const narrowed = workflowWith(bothPlatforms(["static", "1/2", "2/2"])).replace(
-    "--timings=scripts/test-timings.json",
-    "--timings=scripts/test-timings.json apps/pipe",
-  );
-  expect(ciShardFindings(narrowed).some((finding) => finding.includes("apps/pipe"))).toBe(true);
-});
-
-test("an aggregator that stops reading the matrix's result is reported", () => {
-  const blind = workflowWith(bothPlatforms(["static", "1/2", "2/2"])).replace(
-    `          RESULT: ${expression("needs.parts.result")}\n        run: test "$RESULT" = success`,
-    "        run: echo done",
-  );
+test("a matrix needs a consumer of its result, in the step or its condition", () => {
+  const workflow = workflowWith(bothPlatforms(["static", "1/2", "2/2"]));
+  const check = `          RESULT: ${expression("needs.parts.result")}\n        run: test "$RESULT" = success`;
+  const blind = workflow.replace(check, "        run: echo done");
   expect(ciShardFindings(blind)).toEqual([
     "`check` needs `parts` but no step of it reads `needs.parts.result`",
   ]);
-});
-
-test("an aggregator that reads the matrix's result in its own condition is accepted", () => {
-  const inCondition = workflowWith(bothPlatforms(["static", "1/2", "2/2"])).replace(
-    `          RESULT: ${expression("needs.parts.result")}\n        run: test "$RESULT" = success`,
+  const inCondition = workflow.replace(
+    check,
     `        if: ${expression("needs.parts.result == 'success'")}\n        run: echo done`,
   );
   expect(ciShardFindings(inCondition)).toEqual([]);
-});
 
-test("a matrix nothing waits on is reported", () => {
-  const alone = workflowWith(bothPlatforms(["static", "1/2", "2/2"]));
-  expect(ciShardFindings(alone.slice(0, alone.indexOf("  check:")))).toEqual([
+  expect(ciShardFindings(workflow.slice(0, workflow.indexOf("  check:")))).toEqual([
     "no job needs `parts`, so nothing reads whether its jobs passed",
   ]);
 });

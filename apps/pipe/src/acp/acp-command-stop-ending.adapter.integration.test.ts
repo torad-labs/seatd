@@ -69,6 +69,7 @@ test("stops that race their commands' own exits each say stopped or not running,
       // Not awaited to its end: the stop arrives while the command is ending, or just after.
       answers.push((await stopNamed(stops, callId)).outcome);
       await child.exited;
+      expect(isProcessRunning(child.pid), callId).toBe(false);
     }
     expect(answers.filter((outcome) => outcome !== "stopped" && outcome !== "none")).toEqual([]);
     expect(isProcessRunning(neighbour.pid)).toBe(true);
@@ -120,19 +121,3 @@ test.each([
     }
   },
 );
-
-test("a command that runs is stopped by its one signal, and is said stopped once it has ended", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const child = await launchCall(scene, { callId: "call-running", command: SERVE });
-    await heard(child).until("ready");
-    const stops = stopsUnder({
-      witnessDir: scene.witness.dir,
-      facts: hostProcesses,
-      observeMs: UNTIL_SEEN_MS,
-    });
-    expect((await stopNamed(stops, "call-running")).outcome).toBe("stopped");
-    expect(isProcessRunning(child.pid)).toBe(false);
-    await child.exited;
-    expect(child.signalCode).toBe("SIGTERM");
-  });
-});

@@ -34,19 +34,19 @@ function pendingScene(): {
   return { deps, state: minimalSessionState(deps), emitted };
 }
 
-test("the close fallback answers a pending request once and drops the handler's later reply", () => {
+test("close answers only unanswered controls and ignores a late handler reply", () => {
   const { deps, state, emitted } = pendingScene();
-  noteControlRequest(state, "req-1");
-  answerPendingControls(state);
-  expect(emitted).toEqual([controlError("req-1", "session closed before the request was answered")]);
-  deps.writeLine(controlOk("req-1"));
-  expect(emitted).toHaveLength(1);
-});
+  noteControlRequest(state, "pending");
+  noteControlRequest(state, "answered");
+  deps.writeLine(controlOk("answered"));
+  expect(emitted).toEqual([controlOk("answered")]);
 
-test("a reply written before the close leaves nothing for the fallback to answer", () => {
-  const { deps, state, emitted } = pendingScene();
-  noteControlRequest(state, "req-1");
-  deps.writeLine(controlOk("req-1"));
   answerPendingControls(state);
-  expect(emitted).toEqual([controlOk("req-1")]);
+  const expected = [
+    controlOk("answered"),
+    controlError("pending", "session closed before the request was answered"),
+  ];
+  expect(emitted).toEqual(expected);
+  deps.writeLine(controlOk("pending"));
+  expect(emitted).toEqual(expected);
 });

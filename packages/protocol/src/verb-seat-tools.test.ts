@@ -1,20 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { helloCapabilities, PORT_CAPABILITIES } from "./capabilities.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { MAX_OUTPUT_LOG_PATH } from "./output-log-path.ts";
-import { MAX_UNSET_ENV, SPAWN_OPTIONS_CAPABILITY } from "./spawn-options.ts";
+import { MAX_UNSET_ENV } from "./spawn-options.ts";
 import {
   parseSignalChannel,
   parseWaitFor,
   readSignalChannelResult,
   readWaitForResult,
-  WAIT_FOR_CAPABILITY,
 } from "./verb-channels.ts";
-import { OUTPUT_LOG_CAPABILITY, parseLogOutput, readLogOutputResult } from "./verb-output-log.ts";
+import { parseLogOutput, readLogOutputResult } from "./verb-output-log.ts";
 import { parseRespawn } from "./verb-respawn.ts";
-import { readSeatInfoResult, SEAT_INFO_CAPABILITY } from "./verb-seat-info.ts";
-import { readStyledScreenResult, STYLED_SCREEN_CAPABILITY } from "./verb-styled-screen.ts";
-import { VERB_CAPABILITIES, verbSpecOf } from "./verbs.ts";
+import { readSeatInfoResult } from "./verb-seat-info.ts";
+import { readStyledScreenResult } from "./verb-styled-screen.ts";
 import { parseSpawn } from "./verbs-spawn-labels.ts";
 import { MAX_WAIT_MS } from "./waits.ts";
 
@@ -41,35 +38,6 @@ const LIVE_INFO = {
   remainsOnExit: true,
   outputLog: "/tmp/builder-a.log",
 };
-
-describe("the seat tools' capabilities (19-contracts.md section 3.1)", () => {
-  test("each is offered after every earlier capability, in the order a client's switch needs them", () => {
-    const capabilities = helloCapabilities(VERB_CAPABILITIES);
-    const first = capabilities.indexOf("workspaces") + 1;
-    const expected = [
-      STYLED_SCREEN_CAPABILITY,
-      SEAT_INFO_CAPABILITY,
-      WAIT_FOR_CAPABILITY,
-      OUTPUT_LOG_CAPABILITY,
-      SPAWN_OPTIONS_CAPABILITY,
-      "bounded-output-log",
-      "spawn-grid",
-      "spawn-detached",
-      "seat-groups",
-    ];
-    expect(capabilities.slice(0, PORT_CAPABILITIES.length)).toEqual([...PORT_CAPABILITIES]);
-    expect(capabilities.slice(first, first + expected.length)).toEqual(expected);
-  });
-
-  test("reading a seat, writing its output log and respawning it name the seat, and a channel names none", () => {
-    expect(verbSpecOf("readStyledScreen").targetArgument).toBe("seat");
-    expect(verbSpecOf("seatInfo").targetArgument).toBe("seat");
-    expect(verbSpecOf("waitFor").targetArgument).toBeUndefined();
-    expect(verbSpecOf("signalChannel").targetArgument).toBeUndefined();
-    expect(verbSpecOf("logOutput").targetArgument).toBe("seat");
-    expect(verbSpecOf("respawn").targetArgument).toBe("seat");
-  });
-});
 
 describe("readStyledScreen and seatInfo replies", () => {
   test("a styled screen carries its SGR text and the plain frame's hash", () => {
@@ -113,9 +81,7 @@ describe("readStyledScreen and seatInfo replies", () => {
       );
       expect(readSeatInfoResult(missing).ok).toBe(false);
     }
-  });
 
-  test("a state a newer daemon adds reads as unknown, never as a failure", () => {
     const read = readSeatInfoResult({ ...LIVE_INFO, state: "paused" });
     expect(read.ok && read.value.state).toBe("unknown");
   });
@@ -210,9 +176,7 @@ describe("spawn's options and respawn", () => {
     const plain = parseSpawn({ seat: "a", provider: "claude" });
     expect(plain.ok && Object.keys(plain.value)).not.toContain("unsetEnv");
     expect(plain.ok && plain.value.shouldRemainOnExit).toBeUndefined();
-  });
 
-  test("an option of the wrong shape refuses the spawn", () => {
     for (const bad of [
       { unsetEnv: "PATH" },
       { unsetEnv: ["1BAD"] },

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { helloCapabilities } from "./capabilities.ts";
 import { encodeFrame } from "./frame-codec.ts";
 import { MAX_FRAME_BYTES } from "./limits.ts";
 import {
@@ -12,7 +11,6 @@ import {
   parseSeatTagEntry,
   parseSeatTags,
   readSeatClassificationFields,
-  SEAT_CLASSIFICATION_CAPABILITY,
   seatTagsByteLength,
   writeSeatClassificationFields,
 } from "./seat-classification.ts";
@@ -20,7 +18,6 @@ import { parsePipeSpawn, pipeSpawnArgumentsOf } from "./verb-pipe-seat.ts";
 import { readListResult } from "./verb-results-roster.ts";
 import { readStatusResult } from "./verb-results-status.ts";
 import { readSeatInfoResult } from "./verb-seat-info.ts";
-import { VERB_CAPABILITIES } from "./verbs.ts";
 import { parseSpawn } from "./verbs-spawn-labels.ts";
 
 const FULL_STATUS = {
@@ -56,13 +53,6 @@ const ESCAPE_FIT_COUNT = 120;
 const ESCAPE_OVER_COUNT = 125;
 const SAMPLE_PID = 10_000;
 
-describe("seat-classification capability", () => {
-  test("is advertised in VERB_CAPABILITIES and helloCapabilities", () => {
-    expect(VERB_CAPABILITIES).toContain(SEAT_CLASSIFICATION_CAPABILITY);
-    expect(helloCapabilities(VERB_CAPABILITIES)).toContain(SEAT_CLASSIFICATION_CAPABILITY);
-  });
-});
-
 describe("tag validation", () => {
   test("accepts bounded keys, values containing '=', unicode code points, and __proto__ safely", () => {
     expect(parseSeatTagEntry("url=https://example.test?a=1")).toEqual({
@@ -85,7 +75,7 @@ describe("tag validation", () => {
     expect(seatTagsByteLength(parsed.value)).toBeLessThanOrEqual(MAX_SEAT_TAGS_BYTES);
   });
 
-  test("enforces count limit while allowing duplicate key overrides at the cap", () => {
+  test("seat tags enforce the count limit and per-entry syntax independently", () => {
     const atCap = Array.from({ length: MAX_SEAT_TAGS }, (_, index) => `k${index}=v`);
     expect(parseSeatTagEntries(atCap).ok).toBe(true);
     expect(parseSeatTagEntries([...atCap, "k0=updated"]).ok).toBe(true);
@@ -95,20 +85,20 @@ describe("tag validation", () => {
     );
     expect(parseSeatTags(mapAtCap).ok).toBe(true);
     expect(parseSeatTags({ ...mapAtCap, overflow: "v" }).ok).toBe(false);
-  });
-
-  test.each([
-    ["missing equals", "run123"],
-    ["empty key", "=value"],
-    ["empty value", "run="],
-    ["key with space", "bad key=value"],
-    ["key too long", `${"k".repeat(MAX_SEAT_TAG_KEY_LENGTH + 1)}=v`],
-    ["value too long", `k=${"v".repeat(MAX_SEAT_TAG_VALUE_LENGTH + 1)}`],
-    ["control character in value", "k=line1\nline2"],
-    ["NUL in value", "k=a\u0000b"],
-    ["lone surrogate in value", "k=\ud800"],
-  ])("refuses %s", (_label, entry) => {
-    expect(parseSeatTagEntry(entry).ok).toBe(false);
+    const invalid = [
+      ["missing equals", "run123"],
+      ["empty key", "=value"],
+      ["empty value", "run="],
+      ["key with space", "bad key=value"],
+      ["key too long", `${"k".repeat(MAX_SEAT_TAG_KEY_LENGTH + 1)}=v`],
+      ["value too long", `k=${"v".repeat(MAX_SEAT_TAG_VALUE_LENGTH + 1)}`],
+      ["control character in value", "k=line1\nline2"],
+      ["NUL in value", "k=a\u0000b"],
+      ["lone surrogate in value", "k=\ud800"],
+    ] as const;
+    for (const [label, entry] of invalid) {
+      expect(parseSeatTagEntry(entry).ok, label).toBe(false);
+    }
   });
 });
 

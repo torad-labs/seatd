@@ -61,12 +61,11 @@ function results(scene: ReadScene, count: number): Promise<void> {
   );
 }
 
-test.each([
-  ["stopped", CANCELLED, "cancelled"],
-  ["failed", FAILED, "error"],
-] as const)(
-  "a message joined to one agy was never given, its turn %s, is the next turn",
-  async (_how, end, shown) => {
+test("a message joined to one agy was never given is the next turn, whether its turn is stopped or fails", async () => {
+  for (const [end, shown] of [
+    [CANCELLED, "cancelled"],
+    [FAILED, "error"],
+  ] as const) {
     const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" });
     const seen = agyAt(scene, 0);
     scene.send("u-2", "First aside");
@@ -83,8 +82,8 @@ test.each([
     await results(scene, ALONE - 2);
     await scene.end();
 
-    expect(promptTextOf(seen.agy, AGAIN)).toContain("Second aside");
-    expect(promptTextOf(seen.agy, ALONE)).toBe("Second aside");
+    expect(promptTextOf(seen.agy, AGAIN), shown).toContain("Second aside");
+    expect(promptTextOf(seen.agy, ALONE), shown).toBe("Second aside");
     expect(shownOf(scene)).toEqual([
       "echo u-1",
       "result u-1 cancelled",
@@ -92,8 +91,8 @@ test.each([
       "echo u-3",
       "result u-3 end_turn",
     ]);
-  },
-);
+  }
+});
 
 test("messages agy was never given run next, in the order sent, though no read of agy's can be seen", async () => {
   const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" }, false);

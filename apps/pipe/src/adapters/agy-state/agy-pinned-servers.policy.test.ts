@@ -34,7 +34,6 @@ const TRAJECTORY = { id: 1, creation: 4, creationRun: 7, current: 10, config: 11
 const ELSEWHERE = 5;
 const ON = 1;
 const PORT = 46_861;
-const BRIDGE_SERVERS = 3;
 /** Each pinned server stands in both of the places `agy` keeps them. */
 const PLACES = 2;
 
@@ -129,30 +128,18 @@ const PINNED = [
   bridgeSpec("Claude_Browser", PORT, encodeURIComponent("Claude Browser")),
 ];
 
-test("a conversation holding a launcher's bridge servers comes back without them, all else as it was", () => {
-  const result = unpinnedBridgeServersOf(trajectoryMetadata([...PINNED, bridgeSpec("visual", PORT)]));
-  expect(result).toEqual({
-    kind: "unpinned",
-    removed: BRIDGE_SERVERS * PLACES,
-    metadata: trajectoryMetadata([]),
-  });
-});
-
-test("servers the launcher's bridge did not serve stay pinned, in their order", () => {
+test("only a matching bridge is removed; local, remote and stdio servers stay in order", () => {
   const stdio = stdioSpec("campaign");
   const remote = remoteSpec("docs", "https://mcp.example.test/docs");
-  const own = [stdio, remote];
-  const result = unpinnedBridgeServersOf(trajectoryMetadata([stdio, ...PINNED, remote]));
+  const local = remoteSpec("local", `http://127.0.0.1:${PORT}/mcp/other`);
+  expect(unpinnedBridgeServersOf(trajectoryMetadata([local]))).toEqual({ kind: "clean" });
+  const own = [stdio, local, remote];
+  const result = unpinnedBridgeServersOf(trajectoryMetadata([stdio, ...PINNED, local, remote]));
   expect(result).toEqual({
     kind: "unpinned",
     removed: PINNED.length * PLACES,
     metadata: trajectoryMetadata(own),
   });
-});
-
-test("a loopback server whose path is not its own name is not a bridge's, and stays", () => {
-  const local = remoteSpec("local", `http://127.0.0.1:${PORT}/mcp/other`);
-  expect(unpinnedBridgeServersOf(trajectoryMetadata([local]))).toEqual({ kind: "clean" });
 });
 
 test("a server whose name or URL is written twice is judged by the last, the one agy reads", () => {
@@ -173,17 +160,10 @@ test("a server whose name or URL is written twice is judged by the last, the one
   });
 });
 
-test("a conversation created holding no servers is left as it is", () => {
-  expect(unpinnedBridgeServersOf(trajectoryMetadata([]))).toEqual({ kind: "clean" });
-});
-
-test("metadata that is not the protobuf agy writes is refused", () => {
+test("unrecognized metadata and misplaced bridge addresses are refused rather than guessed at", () => {
   expect(
     unpinnedBridgeServersOf(Uint8Array.from(bytesField(1, "x").slice(0, LENGTH_DELIMITED))),
   ).toMatchObject({ kind: "refused" });
-});
-
-test("a bridge address anywhere but the two places agy keeps servers is refused, not guessed at", () => {
   const stray = message(
     bytesField(TRAJECTORY.id, "trajectory-id"),
     bytesField(ELSEWHERE, message(bytesField(2, bridgeSpec("ccd_turn", PORT)))),

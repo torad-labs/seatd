@@ -4,7 +4,6 @@ import {
   type CarriedClass,
   carriedClassOf,
   maySweep,
-  type OriginScope,
   refusalOf,
   unresolvedWordsOf,
 } from "./acp-carried-launches.policy.ts";
@@ -33,250 +32,72 @@ function unknown(reason: "olderBuild" | "unidentified" | "ambiguous" | "unverifi
   return { kind: "unresolved", reason };
 }
 
-interface ClassRow {
-  readonly label: string;
-  readonly scope: OriginScope;
-  readonly launch: LaunchIdentity | undefined;
-  readonly group: WitnessedGroup | undefined;
-  readonly isGroupEmpty: boolean | undefined;
-  readonly found: CarriedClass;
-}
-
-const CLASSES: readonly ClassRow[] = [
-  {
-    label: "its shell leads its group",
-    scope: "same",
-    launch: ONE,
-    group: LIVE,
-    isGroupEmpty: undefined,
-    found: RESTORED,
-  },
-  {
-    label: "its shell exited and its group is empty",
-    scope: "same",
-    launch: ONE,
-    group: LEADERLESS,
-    isGroupEmpty: true,
-    found: GONE,
-  },
-  {
-    label: "its shell exited and something of its group runs",
-    scope: "same",
-    launch: ONE,
-    group: LEADERLESS,
-    isGroupEmpty: false,
-    found: unknown("unverified"),
-  },
-  {
-    label: "its shell exited and its group was not read",
-    scope: "same",
-    launch: ONE,
-    group: LEADERLESS,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-  {
-    label: "another life has its pid and its group is empty",
-    scope: "same",
-    launch: ONE,
-    group: ANOTHER_LIFE,
-    isGroupEmpty: true,
-    found: GONE,
-  },
-  // A pid that names another process proves nothing of what the recorded shell left behind.
-  {
-    label: "another life has its pid and a group of that number runs",
-    scope: "same",
-    launch: ONE,
-    group: ANOTHER_LIFE,
-    isGroupEmpty: false,
-    found: unknown("unverified"),
-  },
-  {
-    label: "another life has its pid and its group was not read",
-    scope: "same",
-    launch: ONE,
-    group: ANOTHER_LIFE,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-  {
-    label: "its process could not be read",
-    scope: "same",
-    launch: ONE,
-    group: UNVERIFIED,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-  {
-    label: "no process was read at all",
-    scope: "same",
-    launch: ONE,
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-  {
-    label: "its launch was not recorded",
-    scope: "same",
-    launch: undefined,
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unidentified"),
-  },
-  {
-    label: "its launch names no one shell",
-    scope: "same",
-    launch: { kind: "unidentified" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unidentified"),
-  },
-  {
-    label: "two launches claim it",
-    scope: "same",
-    launch: { kind: "ambiguous" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("ambiguous"),
-  },
-  // Never "no longer running": an older build's record says nothing of which process it is.
-  {
-    label: "an older build recorded it",
-    scope: "same",
-    launch: { kind: "unversioned" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("olderBuild"),
-  },
-  // Where its pid and start cannot be compared with this host's, a process that matches them proves nothing.
-  {
-    label: "it was recorded somewhere unknown and a process matches it",
-    scope: "unknown",
-    launch: ONE,
-    group: LIVE,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-  {
-    label: "it was recorded somewhere unknown and no process matches it",
-    scope: "unknown",
-    launch: ONE,
-    group: LEADERLESS,
-    isGroupEmpty: true,
-    found: unknown("unverified"),
-  },
-  // No process outlives its machine's boot, whatever shares its pid and start now.
-  {
-    label: "the machine rebooted and a process matches it",
-    scope: "rebooted",
-    launch: ONE,
-    group: LIVE,
-    isGroupEmpty: undefined,
-    found: GONE,
-  },
-  {
-    label: "the machine rebooted and no process was read",
-    scope: "rebooted",
-    launch: ONE,
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: GONE,
-  },
-  // A reboot says nothing of a record that names no one process: what it is evidence of stays unknown.
-  {
-    label: "the machine rebooted and an older build recorded it",
-    scope: "rebooted",
-    launch: { kind: "unversioned" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("olderBuild"),
-  },
-  {
-    label: "the machine rebooted and its launch was not recorded",
-    scope: "rebooted",
-    launch: undefined,
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unidentified"),
-  },
-  {
-    label: "the machine rebooted and its launch names no one shell",
-    scope: "rebooted",
-    launch: { kind: "unidentified" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unidentified"),
-  },
-  {
-    label: "the machine rebooted and two launches claim it",
-    scope: "rebooted",
-    launch: { kind: "ambiguous" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("ambiguous"),
-  },
-  // Nor of a start that is not in the form the proven machine writes: no process of this machine is known by it.
-  {
-    label: "the machine rebooted and its start was recorded to the second",
-    scope: "rebooted",
-    launch: { kind: "one", pid: PID, start: "Tue Dec 15 00:00:00 2026", form: "ctime" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-  {
-    label: "the machine rebooted and its start is in the form a Mac writes",
-    scope: "rebooted",
-    launch: { kind: "one", pid: PID, start: START, form: "micros" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-  // Where it was recorded is asked first: an older build's record from somewhere unknown is no more than unverified.
-  {
-    label: "it was recorded somewhere unknown by an older build",
-    scope: "unknown",
-    launch: { kind: "unversioned" },
-    group: undefined,
-    isGroupEmpty: undefined,
-    found: unknown("unverified"),
-  },
-];
-
-test.each(CLASSES)("a carried command is $found.kind when $label", (row) => {
-  expect(carriedClassOf(row)).toEqual(row.found);
+test("leader evidence restores a live group only on the same boot; only an empty leaderless group proves exit", () => {
+  const unsure = unknown("unverified");
+  for (const [label, group, isGroupEmpty, same] of [
+    ["live", LIVE, undefined, RESTORED],
+    ["unverified", UNVERIFIED, undefined, unsure],
+    ["missing", undefined, undefined, unsure],
+    ["gone, empty", LEADERLESS, true, GONE],
+    ["gone, occupied", LEADERLESS, false, unsure],
+    ["gone, unread", LEADERLESS, undefined, unsure],
+    ["replaced, empty", ANOTHER_LIFE, true, GONE],
+    ["replaced, occupied", ANOTHER_LIFE, false, unsure],
+    ["replaced, unread", ANOTHER_LIFE, undefined, unsure],
+  ] as const) {
+    const evidence = { launch: ONE, group, isGroupEmpty };
+    expect(carriedClassOf({ ...evidence, scope: "same" }), label).toEqual(same);
+    expect(carriedClassOf({ ...evidence, scope: "rebooted" }), label).toEqual(GONE);
+    expect(carriedClassOf({ ...evidence, scope: "unknown" }), label).toEqual(unsure);
+  }
 });
 
-test("only a command restored is ever signalled: every other finding has a refusal that signals nothing", () => {
+test("a reboot can settle only a positively identified, machine-specific launch", () => {
+  for (const [launch, reason] of [
+    [undefined, "unidentified"],
+    [{ kind: "unidentified" }, "unidentified"],
+    [{ kind: "ambiguous" }, "ambiguous"],
+    [{ kind: "unversioned" }, "olderBuild"],
+    [{ kind: "one", pid: PID, start: "Tue Dec 15 00:00:00 2026", form: "ctime" }, "unverified"],
+    [{ kind: "one", pid: PID, start: START, form: "micros" }, "unverified"],
+  ] as const) {
+    const evidence = { launch, group: undefined, isGroupEmpty: undefined };
+    const label = JSON.stringify({ launch });
+    expect(carriedClassOf({ ...evidence, scope: "same" }), label).toEqual(unknown(reason));
+    expect(carriedClassOf({ ...evidence, scope: "rebooted" }), label).toEqual(unknown(reason));
+    expect(carriedClassOf({ ...evidence, scope: "unknown" }), label).toEqual(unknown("unverified"));
+  }
+});
+
+test("a command not restored refuses Stop and an unresolved state is never described as ended", () => {
   expect(refusalOf(GONE)).toBe("none");
-  expect(refusalOf({ kind: "unresolved", reason: "olderBuild" })).toBe("unversioned");
-  expect(refusalOf({ kind: "unresolved", reason: "unidentified" })).toBe("unidentified");
-  expect(refusalOf({ kind: "unresolved", reason: "ambiguous" })).toBe("ambiguous");
-  expect(refusalOf({ kind: "unresolved", reason: "unverified" })).toBe("unverified");
+  for (const [reason, refusal] of [
+    ["olderBuild", "unversioned"],
+    ["unidentified", "unidentified"],
+    ["ambiguous", "ambiguous"],
+    ["unverified", "unverified"],
+  ] as const) {
+    expect(refusalOf({ kind: "unresolved", reason }), reason).toBe(refusal);
+    const words = unresolvedWordsOf(reason);
+    expect(words, reason).toStartWith("State unknown: ");
+    expect(words, reason).toContain("could not be verified");
+    expect(words, reason).not.toMatch(AN_END);
+  }
 });
 
-test.each(["olderBuild", "unidentified", "ambiguous", "unverified"] as const)(
-  "a command unresolved as %s is said to be unknown, never ended",
-  (reason) => {
-    const words = unresolvedWordsOf(reason);
-    expect(words).toStartWith("State unknown: ");
-    expect(words).toContain("could not be verified");
-    expect(words).not.toMatch(AN_END);
-  },
-);
-
-test.each([
-  { label: "every command verified gone", commands: [GONE, GONE], may: true },
-  { label: "no command at all", commands: [], may: true },
-  { label: "one command still running", commands: [GONE, RESTORED], may: false },
-  { label: "one command not verified", commands: [GONE, unknown("unverified")], may: false },
-  {
-    label: "one launch that never said which process it is",
-    commands: [unknown("unidentified")],
-    may: false,
-  },
-  { label: "one record of an older build", commands: [unknown("olderBuild")], may: false },
-] as const)("a folder nobody holds that records $label may be swept: $may", (given) => {
-  expect(maySweep(given.commands)).toBe(given.may);
+test("only an empty folder or one whose commands are all verified gone may be swept", () => {
+  for (const { label, commands, may } of [
+    { label: "every command verified gone", commands: [GONE, GONE], may: true },
+    { label: "no command at all", commands: [], may: true },
+    { label: "one command still running", commands: [GONE, RESTORED], may: false },
+    { label: "one command not verified", commands: [GONE, unknown("unverified")], may: false },
+    {
+      label: "one launch that never said which process it is",
+      commands: [unknown("unidentified")],
+      may: false,
+    },
+    { label: "one record of an older build", commands: [unknown("olderBuild")], may: false },
+  ] as const) {
+    expect(maySweep(commands), label).toBe(may);
+  }
 });

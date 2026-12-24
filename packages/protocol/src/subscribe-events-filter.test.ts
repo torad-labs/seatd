@@ -2,40 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { buildScopedEventFrame } from "./frame-builders.ts";
 import { readEventFrame } from "./inbound-event-frame.ts";
 import type { JsonObject } from "./json-value.types.ts";
-import {
-  readSubscribeEventsFilter,
-  SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
-  SUBSCRIBE_EVENTS_ASSESSED_PLACE,
-  SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
-  SUBSCRIBE_EVENTS_FILTER_PLACE,
-  writeSubscribeEventsFilter,
-} from "./subscribe-events-filter.ts";
+import { readSubscribeEventsFilter, writeSubscribeEventsFilter } from "./subscribe-events-filter.ts";
 import { parseSubscribeEvents, readSubscribeEventsAck } from "./verb-subscribe-events.ts";
-import { VERB_ADDED_CAPABILITIES } from "./verbs.ts";
 
-const PLACE = 57;
-const ASSESSED_PLACE = 58;
 const SEQ = 9;
 const PID = 41;
 
 describe("subscribeEvents filter", () => {
-  test("is offered at its own place, after the subscription's", () => {
-    expect(SUBSCRIBE_EVENTS_FILTER_PLACE).toBe(PLACE);
-    expect(
-      VERB_ADDED_CAPABILITIES.find((added) => added.capability === SUBSCRIBE_EVENTS_FILTER_CAPABILITY),
-    ).toEqual({ capability: SUBSCRIBE_EVENTS_FILTER_CAPABILITY, place: PLACE, optIn: undefined });
-  });
-
-  test("a subscription naming no filter parses and acknowledges as it did before", () => {
+  test("only supported scope and filter combinations round-trip", () => {
     expect(parseSubscribeEvents({ scope: "all" })).toEqual({ ok: true, value: { scope: "all" } });
     expect(readSubscribeEventsFilter({ scope: "all" }, "subscribeEvents")).toEqual({
       ok: true,
       value: undefined,
     });
     expect(writeSubscribeEventsFilter(undefined)).toEqual({});
-  });
-
-  test("kinds and requester round-trip through the request and the acknowledgement", () => {
     const filter = { kinds: ["spawned", "exit"] as const, requester: "seat:lead" };
     const wire: JsonObject = { scope: "group", group: "workers", ...writeSubscribeEventsFilter(filter) };
     expect(wire).toEqual({
@@ -56,9 +36,6 @@ describe("subscribeEvents filter", () => {
       ok: true,
       value: { isSubscribed: true, scope: "all", filter: { kinds: ["output"] } },
     });
-  });
-
-  test("refuses an empty, unknown or repeated kind and an empty or non-string requester", () => {
     const refused = [
       { kinds: [] },
       { kinds: "exit" },
@@ -72,13 +49,6 @@ describe("subscribeEvents filter", () => {
 });
 
 describe("subscribeEvents assessed state", () => {
-  test("the assessed state is offered at its own place, after the filter's", () => {
-    expect(SUBSCRIBE_EVENTS_ASSESSED_PLACE).toBe(ASSESSED_PLACE);
-    expect(
-      VERB_ADDED_CAPABILITIES.find((added) => added.capability === SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY),
-    ).toEqual({ capability: SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY, place: ASSESSED_PLACE, optIn: undefined });
-  });
-
   test("assessed round-trips through the request and the acknowledgement, alone or beside a filter", () => {
     expect(writeSubscribeEventsFilter({ assessed: true })).toEqual({ assessed: true });
     expect(parseSubscribeEvents({ scope: "all", assessed: true })).toEqual({

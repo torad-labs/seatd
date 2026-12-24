@@ -27,6 +27,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 /** The call `agy` asks about, whose id it may use again for a later one. */
 const ASK = "call-1";
+/** Which ask of its test comes after the turn ended. */
+const AFTER_THE_TURN = 3;
 const ANSWERS: JsonRecord = Object.fromEntries([["Which way?", "Left"]]);
 
 /** The ids Desktop was asked permissions by, in order. */
@@ -98,16 +100,32 @@ test("a permission is opened before Desktop is asked, in its turn, and Desktop's
     "prompt allowed turn-1 g1",
   ]);
   const [opened] = openedPrompts(scene);
-  expect(opened).toMatchObject({ native: ASK, prompt: questionIds(scene)[0] });
+  const input = Object.fromEntries([
+    ["file_path", "notes.md"],
+    ["old_string", ""],
+    ["new_string", ""],
+  ]);
+  const started = scene.seen.find((seen) => seen.kind === "work" && seen.fact.kind === "tool");
+  expect(started).toMatchObject({ kind: "work", fact: { call: "call-1", tool: "Edit", input } });
+  expect(opened).toMatchObject({
+    native: ASK,
+    prompt: questionIds(scene)[0],
+    ask: "permission",
+    call: "call-1",
+    tool: "Edit",
+    title: "Write notes.md",
+    input,
+  });
   expect(agy?.replies).toEqual([{ id: ASK, decision: "allow" }]);
   const openedAt = scene.seen.findIndex((seen) => seen.kind === "fact" && seen.fact.kind === "prompt");
   const askedAt = scene.seen.findIndex(
     (seen) => seen.kind === "frame" && recordField(seen.line, "request")?.subtype === "can_use_tool",
   );
+  expect(openedAt).toBeGreaterThanOrEqual(0);
   expect(askedAt).toBeGreaterThan(openedAt);
 });
 
-test("a denial, a withdrawal by agy, and agy's id used again for a new ask are each told apart", async () => {
+test("a denial, a withdrawal by agy, its id used again and an ask between turns, which belongs to none, are told apart", async () => {
   const scene = await interactionScene();
   const [agy] = scene.agys;
   try {
@@ -122,6 +140,9 @@ test("a denial, a withdrawal by agy, and agy's id used again for a new ask are e
     await waitUntil(() => factLines(scene).includes("prompt withdrawn turn-1 g1"), "the ask withdrawn");
     scene.prompts[0]?.resolve(END_TURN);
     await waitUntil(() => results(scene).length === 1, "A's result");
+    askPermission(agy, ASK);
+    answer(scene, await asked(scene, AFTER_THE_TURN), { behavior: "allow" });
+    await waitUntil(() => agy?.replies.some((reply) => reply.decision === "allow") === true, "agy answered");
   } finally {
     await closeScene(scene);
   }
@@ -131,6 +152,8 @@ test("a denial, a withdrawal by agy, and agy's id used again for a new ask are e
     "prompt denied turn-1 g1",
     "prompt opened turn-1 g1",
     "prompt withdrawn turn-1 g1",
+    "prompt opened - g1",
+    "prompt allowed - g1",
   ]);
   const [first, second] = openedPrompts(scene);
   expect(first?.native).toBe(second?.native);
@@ -173,23 +196,6 @@ test("a permission open when its connection is lost closes with its turn, and an
   // The allow given on the second connection reaches only the `agy` that asked it there.
   expect(first?.replies.filter((reply) => reply.decision === "allow")).toEqual([]);
   expect(second?.replies).toEqual([{ id: ASK, decision: "allow" }]);
-});
-
-test("a permission agy asks between turns belongs to no turn", async () => {
-  const scene = await interactionScene();
-  const [agy] = scene.agys;
-  try {
-    askPermission(agy, ASK);
-    answer(scene, await asked(scene, 1), { behavior: "allow" });
-    await waitUntil(() => agy?.replies.some((reply) => reply.id === ASK) === true, "agy answered");
-  } finally {
-    await closeScene(scene);
-  }
-
-  expect(factLines(scene).filter((line) => line.startsWith("prompt"))).toEqual([
-    "prompt opened - g1",
-    "prompt allowed - g1",
-  ]);
 });
 
 test("a question about a call id agy uses again is asked, and answered, about the call it was drawn with", async () => {

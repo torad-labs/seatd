@@ -55,25 +55,9 @@ async function whileRunning(
   return emitted;
 }
 
-test("a workflow run is a task that its turn's end does not end", async () => {
-  const emitted = await whileRunning(({ emitted: soFar }) => {
-    expect(soFar.some((line) => line.subtype === "task_notification")).toBe(false);
-    return Promise.resolve();
-  });
-  const rows = emitted.filter((line) => String(line.subtype).startsWith("task_"));
-  expect(rows[0]).toMatchObject(
-    wireObject([
-      ["subtype", "task_started"],
-      ["task_type", "local_workflow"],
-      ["description", "Sleep check"],
-      ["is_backgrounded", false],
-    ]),
-  );
-  expect(rows.at(-1)).toMatchObject({ subtype: "task_notification", status: "completed" });
-});
-
-test("a stop of one workflow run is refused with why, and the run goes on", async () => {
-  await whileRunning(async ({ emitted, ask }) => {
+test("a workflow outlives its turn and a refused Stop until agy reports completion", async () => {
+  const stream = await whileRunning(async ({ emitted, ask }) => {
+    expect(emitted.some((line) => line.subtype === "task_notification")).toBe(false);
     const row = emitted.find((line) => line.subtype === "task_started")?.task_id ?? "";
     ask(
       controlLine(
@@ -88,5 +72,16 @@ test("a stop of one workflow run is refused with why, and the run goes on", asyn
     const reply = JSON.stringify(findControlReply(emitted, "stop-1"));
     expect(reply).toContain("unsupported_request");
     expect(reply).toContain("cannot stop workflow run");
+    expect(emitted.some((line) => line.subtype === "task_notification")).toBe(false);
   });
+  const rows = stream.filter((line) => String(line.subtype).startsWith("task_"));
+  expect(rows[0]).toMatchObject(
+    wireObject([
+      ["subtype", "task_started"],
+      ["task_type", "local_workflow"],
+      ["description", "Sleep check"],
+      ["is_backgrounded", false],
+    ]),
+  );
+  expect(rows.at(-1)).toMatchObject({ subtype: "task_notification", status: "completed" });
 });

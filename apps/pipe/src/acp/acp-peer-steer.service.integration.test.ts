@@ -130,21 +130,15 @@ const DELIVERED = wireObject([
   ["orig_msg_id", "steer-busy"],
 ]);
 
-test("a peer steers immediately but stays behind the foreground tool result on Desktop and disk", async () => {
-  const seen = await steerPeerDuringTool(false);
-
-  expect(seen.receipt).toMatchObject(DELIVERED);
-  expect([seen.prompts, ...seen.isShownWhileTool]).toEqual([2, false, false]);
-  expect([seen.shown, seen.onDisk]).toEqual([TOOL_ORDER, TOOL_ORDER]);
-});
-
-test("with agy's reads watched, a peer steered during a foreground tool stays behind its result and agy's read, on Desktop and disk", async () => {
-  const seen = await steerPeerDuringTool(true);
-
-  expect(seen.receipt).toMatchObject(DELIVERED);
-  expect([seen.prompts, ...seen.isShownWhileTool]).toEqual([2, false, false]);
-  expect(seen.atToolResult).not.toContain("peer");
-  expect([seen.shown, seen.onDisk]).toEqual([TOOL_ORDER, TOOL_ORDER]);
+test("a steering peer gets its receipt immediately but its echo waits for the foreground result and any watched read", async () => {
+  const unwatched = await steerPeerDuringTool(false);
+  const watched = await steerPeerDuringTool(true);
+  expect(watched.atToolResult).not.toContain("peer");
+  for (const [label, seen] of Object.entries({ unwatched, watched })) {
+    expect(seen.receipt, label).toMatchObject(DELIVERED);
+    expect([seen.prompts, ...seen.isShownWhileTool], label).toEqual([2, false, false]);
+    expect([seen.shown, seen.onDisk], label).toEqual([TOOL_ORDER, TOOL_ORDER]);
+  }
 });
 
 test("a peer steered during a foreground tool whose line cannot be saved is dropped and never reaches agy", async () => {

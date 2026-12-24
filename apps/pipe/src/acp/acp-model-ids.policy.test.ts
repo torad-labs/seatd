@@ -17,13 +17,10 @@ const SETTINGS = JSON.stringify({
   enforceAvailableModels: true,
 });
 
-test("Desktop's availableModels are read from --managed-settings in either flag form, once each", () => {
+test("both managed-settings forms list each available model string verbatim once, or none without a list", () => {
   const ids = ["claude-fable-5-2", "claude-opus-5-5", "claude-antigravity--gemini-4-neon"];
   expect(desktopModelIdsOf(["--model", "x", "--managed-settings", SETTINGS, "--verbose"])).toEqual(ids);
   expect(desktopModelIdsOf([`--managed-settings=${SETTINGS}`])).toEqual(ids);
-});
-
-test("settings without a list give no ids, and every id Desktop lists is kept as written", () => {
   expect(desktopModelIdsOf([])).toEqual([]);
   expect(desktopModelIdsOf(["--managed-settings", "{ not json"])).toEqual([]);
   expect(desktopModelIdsOf(["--managed-settings", '{"availableModels": "claude-opus-5-5"}'])).toEqual([]);

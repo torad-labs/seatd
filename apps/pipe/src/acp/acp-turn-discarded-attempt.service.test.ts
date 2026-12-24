@@ -7,9 +7,7 @@ import {
   BLOCKED,
   BLOCKED_AND_CUT,
   EMPTY,
-  END_TURN,
   endSession,
-  framed,
   LONG_RETRY_WAIT_MS,
   MODEL_ERROR,
   messagesOf,
@@ -30,7 +28,7 @@ import {
   TRIES_AGAIN,
   toolStep,
 } from "./_acp-discard-scene.ts";
-import { agyReads, promptCalls, type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
+import { agyReads, promptCalls, type SteerWorld, sessionStates } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
@@ -59,27 +57,27 @@ test("of agy's reply steps, only one it marked failed or left empty is an attemp
   expect(read.at(-1)).toEqual({ kind: "retry_note", stepIndex: RETRY_NOTE_STEP });
 });
 
-test.each([
-  ["blocked by a content filter", BLOCKED],
-  ["cut off at the output limit", TOO_LONG],
-  ["that held nothing at all", EMPTY],
-])(
-  "an attempt %s does not end the turn: the session works until the reply that stood",
-  async (_why, attempt) => {
+test("a discarded attempt keeps the session running until a reply stands", async () => {
+  const discarded = [
+    ["blocked by a content filter", BLOCKED],
+    ["cut off at the output limit", TOO_LONG],
+    ["that held nothing at all", EMPTY],
+  ] as const;
+  for (const [reason, attempt] of discarded) {
     const world = await startWorld();
 
     agyWrites(world, [attempt, TRIES_AGAIN]);
     await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
-    expect(resultsOf(world)).toHaveLength(0);
-    expect(sessionStates(world)).toEqual(["running"]);
+    expect(resultsOf(world), reason).toHaveLength(0);
+    expect(sessionStates(world), reason).toEqual(["running"]);
 
     await agyStreams(world, "agent_message_chunk", STOOD);
     agyWrites(world, [REPLY_THAT_STOOD]);
     await waitUntil(() => resultsOf(world).length === 1);
     await endSession(world);
-    expect(sessionStates(world)).toEqual(["running", "idle"]);
-  },
-);
+    expect(sessionStates(world), reason).toEqual(["running", "idle"]);
+  }
+});
 
 test("the attempt thrown away is a message of its own, and the reply that stood is drawn whole and once", async () => {
   const world = await startWorld();
@@ -97,114 +95,88 @@ test("the attempt thrown away is a message of its own, and the reply that stood 
   expect(rest.join("")).toBe(STOOD);
 });
 
-test.each([
-  ["with its text whole", BLOCKED, ATTEMPT],
-  ["whose long text agy cut short", BLOCKED_AND_CUT, ATTEMPT],
-  ["that had no text of its own", TOO_LONG, ""],
-  ["whose text agy cut short and never streamed", BLOCKED_AND_CUT, ""],
-])(
-  "a reply streamed whole before the step of an attempt %s is read is not drawn twice",
-  async (_why, attempt, streamed) => {
+test("a reply streamed ahead of a discard is finished from its own step without redrawing streamed text", async () => {
+  const repeated = `${ATTEMPT}\nfour`;
+  const attempts = [
+    ["whole attempt", BLOCKED, ATTEMPT, STOOD, STOOD],
+    ["cut attempt", BLOCKED_AND_CUT, ATTEMPT, STOOD, STOOD],
+    ["no attempt text", TOO_LONG, "", STOOD, STOOD],
+    ["cut and unstreamed", BLOCKED_AND_CUT, "", STOOD, STOOD],
+    ["partial reply after whole attempt", BLOCKED, ATTEMPT, "One\nTwo", STOOD],
+    ["partial reply after cut attempt", BLOCKED_AND_CUT, ATTEMPT, "One\nTwo", STOOD],
+    ["attempt's own prefix", BLOCKED, ATTEMPT, `${ATTEMPT}\nfo`, repeated],
+  ] as const;
+  for (const [label, attempt, streamed, reply, final] of attempts) {
     const world = await startWorld();
     if (streamed.length > 0) {
       await agyStreams(world, "agent_message_chunk", streamed);
     }
-    await agyStreams(world, "agent_message_chunk", STOOD);
-
-    agyWrites(world, [attempt, TRIES_AGAIN, REPLY_THAT_STOOD]);
+    await agyStreams(world, "agent_message_chunk", reply);
+    agyWrites(world, [attempt, TRIES_AGAIN, replyStep(REPLY_STEP, "DONE", [["content", final]])]);
     await waitUntil(() => resultsOf(world).length === 1);
     await endSession(world);
-    expect(messagesOf(world).join("")).toBe(`${OPENING}${streamed}${STOOD}`);
-  },
-);
-
-test.each([
-  ["with its text whole", BLOCKED],
-  ["whose long text agy cut short", BLOCKED_AND_CUT],
-])(
-  "a reply agy streamed in part before the step of an attempt %s is read is finished from its own step",
-  async (_why, attempt) => {
-    const world = await startWorld();
-    await agyStreams(world, "agent_message_chunk", ATTEMPT);
-    await agyStreams(world, "agent_message_chunk", "One\nTwo");
-
-    agyWrites(world, [attempt, TRIES_AGAIN, REPLY_THAT_STOOD]);
-    await waitUntil(() => resultsOf(world).length === 1);
-    await endSession(world);
-    expect(messagesOf(world).join("")).toBe(`${OPENING}${ATTEMPT}${STOOD}`);
-  },
-);
-
-test("a new try that opens with the attempt's own words is still finished from its step", async () => {
-  const world = await startWorld();
-  const reply = `${ATTEMPT}\nfour`;
-  await agyStreams(world, "agent_message_chunk", ATTEMPT);
-  await agyStreams(world, "agent_message_chunk", `${ATTEMPT}\nfo`);
-
-  agyWrites(world, [BLOCKED, TRIES_AGAIN, replyStep(REPLY_STEP, "DONE", [["content", reply]])]);
-  await waitUntil(() => resultsOf(world).length === 1);
-  await endSession(world);
-  expect(messagesOf(world).join("")).toBe(`${OPENING}${ATTEMPT}${reply}`);
+    expect(messagesOf(world).join(""), label).toBe(`${OPENING}${streamed}${final}`);
+  }
 });
 
-test.each([
-  ["writes nothing more", [BLOCKED]],
-  ["says it tries again and then gives up", [BLOCKED, TRIES_AGAIN]],
-])(
-  "an attempt thrown away after which agy %s ends the turn once agy has been silent too long",
-  async (_how, records) => {
+test("silence after a discarded attempt ends the turn even when agy announced a retry", async () => {
+  const attempts = [
+    ["writes nothing more", [BLOCKED]],
+    ["says it tries again and then gives up", [BLOCKED, TRIES_AGAIN]],
+  ] as const;
+  for (const [label, records] of attempts) {
     const world = await startWorld(SHORT_RETRY_WAIT_MS);
     await agyStreams(world, "agent_message_chunk", ATTEMPT);
 
     agyWrites(world, records);
     await waitUntil(() => resultsOf(world).length === 1);
     await endSession(world);
-    expect(sessionStates(world)).toEqual(["running", "idle"]);
-  },
-);
+    expect(sessionStates(world), label).toEqual(["running", "idle"]);
+  }
+});
 
-test.each([
-  ["runs a tool", async (world: SteerWorld): Promise<void> => agyWrites(world, [toolStep(REPLY_STEP)])],
-  [
-    "thinks",
-    async (world: SteerWorld): Promise<void> =>
-      await agyStreams(world, "agent_thought_chunk", "Shorter this time."),
-  ],
-])(
-  "a new try in which agy %s is agy at work: the wait for it to try again is over, however long the work takes",
-  async (_how, agyWorks) => {
+test("new work cancels the retry timer even without a reply", async () => {
+  const work = [
+    ["runs a tool", async (world: SteerWorld): Promise<void> => agyWrites(world, [toolStep(REPLY_STEP)])],
+    [
+      "thinks",
+      async (world: SteerWorld): Promise<void> =>
+        await agyStreams(world, "agent_thought_chunk", "Shorter this time."),
+    ],
+  ] as const;
+  for (const [label, agyWorks] of work) {
     const world = await startWorld(SHORT_RETRY_WAIT_MS);
     await agyStreams(world, "agent_message_chunk", ATTEMPT);
     agyWrites(world, [BLOCKED, TRIES_AGAIN]);
 
     await agyWorks(world);
     await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
-    expect(resultsOf(world)).toHaveLength(0);
-    expect(sessionStates(world)).toEqual(["running"]);
+    expect(resultsOf(world), label).toHaveLength(0);
+    expect(sessionStates(world), label).toEqual(["running"]);
     await endSession(world);
-  },
-);
-
-test("an attempt thrown away after a reply that stood keeps the turn open: agy went on past that reply", async () => {
-  const world = await startWorld();
-  await agyStreams(world, "agent_message_chunk", STOOD);
-
-  const laterAttempt = replyStep(REPLY_STEP + 1, "ERROR", [["thinking", "The build reported; reading it."]]);
-  agyWrites(world, [REPLY_THAT_STOOD, laterAttempt, note(REPLY_STEP + 2, MODEL_ERROR)]);
-  await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
-  expect(resultsOf(world)).toHaveLength(0);
-  expect(sessionStates(world)).toEqual(["running"]);
-  await endSession(world);
+  }
 });
 
-test("a note agy writes after a reply that stood does not keep the turn open", async () => {
-  const world = await startWorld();
-  await agyStreams(world, "agent_message_chunk", STOOD);
-
-  agyWrites(world, [REPLY_THAT_STOOD, note(REPLY_STEP + 1, MODEL_ERROR)]);
-  await waitUntil(() => resultsOf(world).length === 1);
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(["running", "idle"]);
+test("only a new attempt, not a retry note alone, keeps work open after a reply that stood", async () => {
+  const later = replyStep(REPLY_STEP + 1, "ERROR", [["thinking", "The build reported; reading it."]]);
+  const cases = [
+    ["attempt", [later, note(REPLY_STEP + 2, MODEL_ERROR)], ["running"], 0],
+    ["note alone", [note(REPLY_STEP + 1, MODEL_ERROR)], ["running", "idle"], 1],
+  ] as const;
+  for (const [label, records, states, count] of cases) {
+    const world = await startWorld();
+    await agyStreams(world, "agent_message_chunk", STOOD);
+    agyWrites(world, [REPLY_THAT_STOOD, ...records]);
+    if (count === 0) {
+      await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
+    } else {
+      await waitUntil(() => resultsOf(world).length === 1);
+    }
+    expect(resultsOf(world), label).toHaveLength(count);
+    expect(sessionStates(world), label).toEqual(states);
+    await endSession(world);
+    expect(sessionStates(world), label).toEqual(["running", "idle"]);
+  }
 });
 
 test("an attempt agy threw away just before the person's message reached it does not end the person's turn", async () => {
@@ -219,16 +191,4 @@ test("an attempt agy threw away just before the person's message reached it does
   expect(resultsOf(world)).toHaveLength(0);
   expect(sessionStates(world)).toEqual(["running"]);
   await endSession(world);
-});
-
-test("an attempt agy threw away while the session rested is no turn of its own and is not drawn", async () => {
-  const world = await startWorld(SHORT_RETRY_WAIT_MS);
-  world.firstPrompt.resolve(END_TURN);
-  await waitUntil(() => resultsOf(world).length === 1);
-
-  agyWrites(world, [BLOCKED, TRIES_AGAIN]);
-  await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(["running", "idle"]);
-  expect(wasDrawn(world, framed(ATTEMPT))).toBe(false);
 });

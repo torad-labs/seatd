@@ -22,7 +22,7 @@ test("a launch needs a complete workspace and argv; caller credentials are never
   }
   expect(parseManagedRequest({ ...valid, owner: "other" }).ok).toBe(false);
 });
-test("a launch names its group and nothing else of a placement, and a null group is none", () => {
+test("launch-only group and restore fields are typed and cannot leak into unrelated operations", () => {
   const template = {
     id: "script",
     workspace: "shared",
@@ -42,16 +42,6 @@ test("a launch names its group and nothing else of a placement, and a null group
     expect(parseManagedRequest({ ...grouped, ...field }).ok).toBe(false);
   }
   expect(parseManagedRequest({ op: "inspect", launchKey: "key", group: "batch" }).ok).toBe(false);
-});
-test("a launch asks to come back with true alone, and says how that stands", () => {
-  const template = {
-    id: "script",
-    workspace: "shared",
-    cwd: "/tmp",
-    adapter: "raw",
-    argv: ["tool"],
-  } as const;
-  const launch = { op: "launch", seat: "writer", session: "run", launchKey: "key", template } as const;
   const restored = { ...launch, restore: true } as const;
   expect(parseManagedRequest(restored)).toEqual({ ok: true, value: restored });
   for (const restore of [false, null, "true", {}]) {

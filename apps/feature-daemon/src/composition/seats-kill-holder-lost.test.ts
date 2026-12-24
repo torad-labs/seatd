@@ -9,9 +9,9 @@ import { scopeOf } from "./_seats-fixtures.ts";
  * A seat whose terminal holder stops answering, so its process's exit can no longer be reported as it happens, over
  * the real seat service wired as the daemon root wires it (`_seat-world.ts`), on a memory host where each process the
  * launcher starts is a life of its pid. A kill is settled without that report only on proof that this very process is
- * dead: its leader's recorded life has ended. Each condition of that has its own test here, and where the leader is
- * placed is never such proof. Which exit such an end publishes, and so whether its resources are released, is the
- * lifecycle table's (`_seat-lifecycle-kill-rows.ts`).
+ * dead: its leader's recorded life has ended. Where the leader is placed is never such proof, and a seat nobody is
+ * stopping waits for its holder even then. Which exit such an end publishes, and so whether its resources are
+ * released, is the lifecycle table's (`_seat-lifecycle-kill-rows.ts`).
  */
 
 /** A seat started on a memory host, and that host. */
@@ -48,45 +48,49 @@ async function settled(): Promise<void> {
   }
 }
 
-describe("a seat not being stopped when its holder stops answering", () => {
-  test("is left as it is, though its leader's life has ended", async () => {
-    const held = await heldSeat();
-    held.lives.end(held.seat.pid);
-    held.world.processOf(held.seat).loseReports();
-
-    expect(isLeftToItsExit(held)).toBe(true);
-  });
-});
-
 describe("a kill of a seat whose holder stopped answering, settled on its leader's death", () => {
-  test("whose program had already ended with the holder ends at once, with the holder's end as its cause", async () => {
-    const held = await heldSeat();
-    const { world, lives, seat } = held;
-    world.processOf(seat).loseReports();
-    lives.end(seat.pid);
-    // systemd collected the scope its ended program emptied, so the stop finds no unit.
-    await world.scopes.stop(scopeOf(world, seat));
-
-    await world.seats.kill(seat.seat);
-
-    expect(isListed(held)).toBe(false);
-    expect(world.stampOf(seat.episode)).toMatchObject({
-      reason: "faultTruncated",
-      cause: HOLDER_ENDED_CAUSE,
-    });
+  test("a successful scope stop keeps waiting until both the process is gone and the holder cannot report", async () => {
+    for (const order of ["kill first", "death first"]) {
+      const held = await heldSeat();
+      const { world, lives, seat } = held;
+      if (order === "death first") {
+        lives.end(seat.pid);
+      }
+      await world.seats.kill(seat.seat);
+      expect(isLeftToItsExit(held), order).toBe(true);
+      if (order === "kill first") {
+        lives.end(seat.pid);
+      }
+      expect(isLeftToItsExit(held), order).toBe(true);
+      world.processOf(seat).loseReports();
+      expect(isListed(held), order).toBe(false);
+      expect(world.stampOf(seat.episode)?.reason, order).toBe("killed");
+    }
   });
 
-  test("lost after its scope's stop emptied the scope, once its leader's life has ended, ends as killed", async () => {
-    const held = await heldSeat();
-    const { world, lives, seat } = held;
-    await world.seats.kill(seat.seat);
-    expect(isLeftToItsExit(held)).toBe(true);
+  test("a program that ended with its holder is left to its exit until a kill, which ends it at once with the holder's end as its cause", async () => {
+    for (const order of ["holder first", "program first"]) {
+      const held = await heldSeat();
+      const { world, lives, seat } = held;
+      const ends = [(): void => world.processOf(seat).loseReports(), (): void => lives.end(seat.pid)];
+      if (order === "program first") {
+        ends.reverse();
+      }
+      for (const end of ends) {
+        end();
+      }
+      expect(isLeftToItsExit(held), order).toBe(true);
+      // systemd collected the scope its ended program emptied, so the stop finds no unit.
+      await world.scopes.stop(scopeOf(world, seat));
 
-    lives.end(seat.pid);
-    world.processOf(seat).loseReports();
+      await world.seats.kill(seat.seat);
 
-    expect(isListed(held)).toBe(false);
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
+      expect(isListed(held), order).toBe(false);
+      expect(world.stampOf(seat.episode), order).toMatchObject({
+        reason: "faultTruncated",
+        cause: HOLDER_ENDED_CAUSE,
+      });
+    }
   });
 });
 
@@ -105,51 +109,26 @@ describe("a kill of a seat whose holder stopped answering, left to its exit whil
 
     expect(isLeftToItsExit(held)).toBe(true);
   });
-
-  test("whose exit is still reported is left to it, though its leader's life has ended", async () => {
-    const held = await heldSeat();
-    const { world, lives, seat } = held;
-    lives.end(seat.pid);
-
-    await world.seats.kill(seat.seat);
-
-    expect(isLeftToItsExit(held)).toBe(true);
-  });
 });
 
 describe("a kill of a seat whose holder stopped answering, left to its exit while its leader is not proven dead", () => {
-  test("whose leader's life still runs is left to its exit, though it reads outside its scope", async () => {
-    const held = await heldSeat();
-    const { world, seat } = held;
-    await world.seats.kill(seat.seat);
-
-    world.scopes.loseLeader(scopeOf(world, seat));
-    world.processOf(seat).loseReports();
-
-    expect(isLeftToItsExit(held)).toBe(true);
-  });
-
-  test("whose leader's life the host will not answer for is left to its exit", async () => {
-    const held = await heldSeat();
-    const { world, lives, seat } = held;
-    await world.seats.kill(seat.seat);
-
-    lives.obscure(seat.pid);
-    world.scopes.loseLeader(scopeOf(world, seat));
-    world.processOf(seat).loseReports();
-
-    expect(isLeftToItsExit(held)).toBe(true);
-  });
-
-  test("whose leader's life was never read is left to its exit", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    await world.seats.kill(seat.seat);
-
-    world.scopes.loseLeader(scopeOf(world, seat));
-    world.processOf(seat).loseReports();
-
-    expect(world.seats.list().map((row) => row.seat)).toEqual([seat.seat]);
+  test("live, unreadable and never-recorded lives hold the seat even after loss of membership and reports", async () => {
+    for (const state of ["live", "unreadable", "unrecorded"]) {
+      const lives = createProcessSignalsMemory();
+      const world = createSeatWorld({ isCapping: true, ...(state !== "unrecorded" && { lives }) });
+      const seat = await world.spawned(spawnRequest("eli-1"));
+      await world.seats.kill(seat.seat);
+      if (state === "unreadable") {
+        lives.obscure(seat.pid);
+      }
+      world.scopes.loseLeader(scopeOf(world, seat));
+      world.processOf(seat).loseReports();
+      expect(
+        world.seats.list().map((row) => row.seat),
+        state,
+      ).toEqual([seat.seat]);
+      expect(world.seats.summary(seat.seat)?.exit, state).toBeUndefined();
+    }
   });
 });
 

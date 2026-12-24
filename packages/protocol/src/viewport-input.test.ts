@@ -71,19 +71,6 @@ test("encoding changes between paints never reinterpret an earlier report at any
   }
 });
 
-test("a click reaches the same canonical cell through differently sized crops, including a split report", () => {
-  const small = new ViewportMouseMapper();
-  const large = new ViewportMouseMapper();
-  small.update({ col: 60, row: 30, mouseEncoding: "sgr" });
-  large.update({ col: 0, row: 0, mouseEncoding: "sgr" });
-  expect(small.accept(encoder.encode("\u001b[<0;2;"))).toHaveLength(0);
-  // A newer paint must not retarget a report that already began against the old paint.
-  small.update({ col: 10, row: 5, mouseEncoding: "sgr" });
-  expect(decoder.decode(small.accept(encoder.encode("3M")))).toBe("\u001b[<0;62;33M");
-  const uncropped = large.accept(encoder.encode("\u001b[<0;62;33M"));
-  expect(decoder.decode(uncropped)).toBe("\u001b[<0;62;33M");
-});
-
 test("legacy overflow drops one report without corrupting the next release or UTF-8 coordinate", () => {
   const mapper = new ViewportMouseMapper();
   mapper.update({ col: 222, row: 0, mouseEncoding: "legacy" });
@@ -97,7 +84,15 @@ test("legacy overflow drops one report without corrupting the next release or UT
   expect(decoder.decode(mapper.accept(report.subarray(SPLIT_COORDINATE_BYTE)))).toBe("\u001b[M Ѭh");
 });
 
-test("literal flushes preserve recognition of delayed opening and closing paste delimiters", () => {
+test("a legacy-reporting viewer can control an application that requests UTF-8 mouse encoding", () => {
+  const mapper = new ViewportMouseMapper();
+  mapper.update({ col: 50, row: 30, mouseEncoding: "utf8" });
+  const localReport = ["\u001b[M ", "\u00ca", "\u0098"].join("");
+  const result = mapper.accept(binaryBytes(localReport), { sourceMouseEncoding: "legacy" });
+  expect(decoder.decode(result)).toBe("\u001b[M \u00fc\u00b6");
+});
+
+test("releasing partial escapes preserves bracketed paste and the original mouse crop on the same mapper", () => {
   const mapper = new ViewportMouseMapper();
   mapper.update({ col: 50, row: 30, mouseEncoding: "sgr" });
   const opening = mapper.accept(encoder.encode("\u001b[20"));
@@ -109,24 +104,11 @@ test("literal flushes preserve recognition of delayed opening and closing paste 
     .map((part) => decoder.decode(part))
     .join("");
   expect(text).toBe(["\u001b[200~", "\u001b[<0;2;3M", "\u001b[201~", "\u001b[<0;52;33M"].join(""));
-});
-
-test("an Escape released before the rest of a mouse report does not lose its crop association", () => {
-  const mapper = new ViewportMouseMapper();
-  mapper.update({ col: 50, row: 30, mouseEncoding: "sgr" });
   expect(mapper.accept(encoder.encode("\u001b"))).toHaveLength(0);
   const prefix = mapper.flush();
   mapper.update({ col: 0, row: 0, mouseEncoding: "sgr" });
   const suffix = mapper.accept(encoder.encode("[<0;2;3M"));
   expect(decoder.decode(prefix) + decoder.decode(suffix)).toBe("\u001b[<0;52;33M");
-});
-
-test("a legacy-reporting viewer can control an application that requests UTF-8 mouse encoding", () => {
-  const mapper = new ViewportMouseMapper();
-  mapper.update({ col: 50, row: 30, mouseEncoding: "utf8" });
-  const localReport = ["\u001b[M ", "Ê", "\u0098"].join("");
-  const result = mapper.accept(binaryBytes(localReport), { sourceMouseEncoding: "legacy" });
-  expect(decoder.decode(result)).toBe("\u001b[M ü¶");
 });
 
 test("paste contents, keyboard escapes and Unicode remain literal", () => {

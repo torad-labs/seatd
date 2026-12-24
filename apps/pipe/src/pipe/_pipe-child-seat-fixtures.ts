@@ -22,7 +22,7 @@ function makeRow(overrides: Partial<SeatRow> & { readonly seat: string }): SeatR
   };
 }
 
-function stopTaskLine(requestId: string, taskId: string): string {
+function stopTaskLine(requestId: string | number, taskId: string): string {
   return JSON.stringify(
     Object.fromEntries([
       ["type", "control_request"],

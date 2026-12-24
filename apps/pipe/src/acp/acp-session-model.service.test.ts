@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import { ECHO_REGRESSIONS } from "./_acp-session-echo-regressions.ts";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
@@ -12,7 +13,7 @@ import { OPENER_REGRESSIONS } from "./_acp-session-model-opener-regressions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 import { PASSED_SEND_NOW_REGRESSIONS } from "./_acp-session-model-passed-send-now-regressions.ts";
 import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.ts";
-import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { REGRESSIONS, type Regression } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
 import {
   EXCUSED_RETURNED_SEND_NOW_REGRESSIONS,
@@ -143,45 +144,62 @@ test("each named exception still happens, so the table never outlives the behavi
   expect(shown).toEqual(EXCEPTIONS.map(nameOf));
 });
 
-test.each(
-  [
-    ...REGRESSIONS,
-    ...SWEEP_REGRESSIONS,
-    ...RESENT_REGRESSIONS,
-    ...CHANGE_REGRESSIONS,
-    ...QUESTION_REGRESSIONS,
-    ...READ_REGRESSIONS,
-    ...JOINED_REGRESSIONS,
-    ...CLOSE_REGRESSIONS,
-    ...ECHO_REGRESSIONS,
-    ...RETURNED_SEND_NOW_REGRESSIONS,
-  ].map((regression) => [regression.name, regression] as const),
-)("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
-  // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
-  const { violations } = await runModel(regression.ops, regression.flags);
-  expect(violations.map(nameOf)).toEqual([]);
-});
-
-test.each(
-  [
-    ...SEND_NOW_REGRESSIONS,
-    ...SWEEP_EXCUSED_REGRESSIONS,
-    ...TWICE_REGRESSIONS,
-    ...UNGIVEN_REGRESSIONS,
-    ...PASSED_SEND_NOW_REGRESSIONS,
-    ...EXCUSED_RETURNED_SEND_NOW_REGRESSIONS,
-    ...EXCUSED_RESENT_REGRESSIONS,
-    ...OPENER_REGRESSIONS,
-    ...HELD_REGRESSIONS,
-    ...REGIVEN_READ_REGRESSIONS,
-    ...GIVE_BACK_REGRESSIONS,
-  ].map((regression) => [regression.name, regression] as const),
-)(
-  "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
-  async (_name, regression) => {
-    expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);
+// These two collections span unrelated failures; each trace has its own witness.
+test.each([...REGRESSIONS, ...SWEEP_REGRESSIONS].map((row) => [row.name, row] as const))(
+  "%s: the sequence that showed it holds every invariant",
+  async (_name, row) => {
+    expect((await runModel(row.ops, row.flags)).violations).toEqual([]);
   },
 );
+
+test.each(SWEEP_EXCUSED_REGRESSIONS.map((row) => [row.name, row] as const))(
+  "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
+  async (_name, row) => {
+    expect(unexcused(await runModel(row.ops, row.flags))).toEqual([]);
+  },
+);
+
+// A family exercises one regression at different interleavings, and a failure names its exact ordering.
+type OrderingsOfOneRule = readonly (readonly [string, readonly Regression[]])[];
+
+const STRICT: OrderingsOfOneRule = [
+  ["a resend of a change cannot strand the following message", RESENT_REGRESSIONS],
+  ["a change keeps its place ahead of later messages", CHANGE_REGRESSIONS],
+  ["an unread question does not lose the message it held back", QUESTION_REGRESSIONS],
+  ["reads across agent loss belong to the prompt that carried the message", READ_REGRESSIONS],
+  ["a joined message shares the prompt's read", JOINED_REGRESSIONS],
+  ["closing input leaves no outstanding card or change holding the queue", CLOSE_REGRESSIONS],
+  ["a steer is never echoed before it is read", ECHO_REGRESSIONS],
+  ["Send now respects messages returned to the queue", RETURNED_SEND_NOW_REGRESSIONS],
+];
+
+test.each(STRICT)("%s, with no exception", async (_rule, rows) => {
+  for (const row of rows) {
+    expect((await runModel(row.ops, row.flags)).violations, row.name).toEqual([]);
+  }
+});
+
+const WITH_EXCEPTIONS: OrderingsOfOneRule = [
+  ["the Send now answer agrees with the order actually delivered", SEND_NOW_REGRESSIONS],
+  ["a second Send now cannot promise the same place twice", TWICE_REGRESSIONS],
+  ["waiting work does not pass a message moved by Send now", PASSED_SEND_NOW_REGRESSIONS],
+  [
+    "a message answered behind the one Send now moved is no longer waiting",
+    EXCUSED_RETURNED_SEND_NOW_REGRESSIONS,
+  ],
+  ["a resent change cannot hold a message after a drain", EXCUSED_RESENT_REGRESSIONS],
+  ["a refused opener is not silently lost behind a steer", OPENER_REGRESSIONS],
+  ["a message held past cancellation is accounted for on read", HELD_REGRESSIONS],
+  ["a message given again is read once, and by the agent it was given to", REGIVEN_READ_REGRESSIONS],
+  ["an unread message is never given back a third time without evidence", GIVE_BACK_REGRESSIONS],
+  ["a message the agent was never given is still to give", UNGIVEN_REGRESSIONS],
+];
+
+test.each(WITH_EXCEPTIONS)("%s, allowing only named exceptions", async (_rule, rows) => {
+  for (const row of rows) {
+    expect(unexcused(await runModel(row.ops, row.flags)), row.name).toEqual([]);
+  }
+});
 
 test(
   "over a fixed draw, the generator reaches every interleaving the model names",
@@ -201,3 +219,29 @@ test(
   },
   COVERAGE_TIMEOUT_MS,
 );
+
+test("a replacement prompt carries both unread steers in order and echoes each only once", async () => {
+  const ops: readonly ModelOp[] = [
+    { kind: "user" },
+    { kind: "read", isCut: false },
+    { kind: "user" },
+    { kind: "user" },
+    { kind: "interrupt" },
+    { kind: "finish", end: "cancelled" },
+    { kind: "exit" },
+  ];
+  const found = await runModel(ops, DEFAULT_FLAGS);
+  const prompts = found.trace.filter((event) => event.kind === "prompt");
+  const echoes = found.trace.flatMap((event) => {
+    if (event.kind === "frame" && event.line.type === "user") {
+      return [event.line.uuid];
+    }
+    return [];
+  });
+  expect(unexcused(found)).toEqual([]);
+  expect(prompts.slice(-2)).toMatchObject([
+    { launch: 0, message: "user-2", joined: ["user-3"] },
+    { launch: 1, message: "user-2", joined: ["user-3"] },
+  ]);
+  expect(echoes).toEqual(["user-1", "user-2", "user-3"]);
+});

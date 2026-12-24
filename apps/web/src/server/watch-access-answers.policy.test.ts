@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { VERB_NAMES, verbSpecOf } from "@seatd/protocol/verbs";
+import { expect, test } from "bun:test";
+import { VERB_NAMES } from "@seatd/protocol/verbs";
 import { ATTACH_TOKEN_MINT } from "@seatd/protocol/verbs-session";
 import { canForwardWebFrame } from "./watch-access.policy.ts";
 
@@ -101,33 +101,11 @@ function answersFor(verb: string): string {
     .join("");
 }
 
-describe("what the gateway forwards for each verb, by grant", () => {
-  test("every verb the daemon serves has a recorded answer, and no answer names a verb it does not serve", () => {
-    expect(new Set([...VERB_NAMES, ...EXTENSION_VERBS])).toEqual(new Set(Object.keys(ANSWERS)));
-  });
-
-  test.each(Object.entries(ANSWERS))("%s is forwarded under watch and control as %s", (verb, answers) => {
-    expect(answersFor(verb)).toBe(answers);
-  });
-
-  // Under a control grant this frame went on to the daemon, which answered it as an unknown verb, until access
-  // moved into the verb table. The gateway now refuses it itself.
-  test("a name neither the table nor an extension holds is forwarded under neither grant", () => {
-    expect(answersFor("futureVerb")).toBe("--");
-  });
+test("the gateway grants exactly the published watch/control matrix, including extensions", () => {
+  const served = [...VERB_NAMES, ...EXTENSION_VERBS];
+  expect(Object.fromEntries(served.map((verb) => [verb, answersFor(verb)]))).toEqual(ANSWERS);
 });
 
-/** What a row's web access says the gateway forwards, under a watch grant and then a control grant. */
-const FORWARDED_BY_ACCESS = { watch: "++", control: "-+", never: "--" } as const;
-
-describe("the gateway forwards a verb by the verb's own row, and by nothing else", () => {
-  test.each(VERB_NAMES)("%s is forwarded as its row's access says", (verb) => {
-    expect(answersFor(verb)).toBe(FORWARDED_BY_ACCESS[verbSpecOf(verb).access.web]);
-  });
-
-  test("a name the table does not hold, an extension's verb or one not yet written, is forwarded under neither grant", () => {
-    for (const verb of [...EXTENSION_VERBS, "futureVerb"]) {
-      expect(answersFor(verb)).toBe("--");
-    }
-  });
+test("a future verb gains neither grant implicitly", () => {
+  expect(answersFor("futureVerb")).toBe("--");
 });

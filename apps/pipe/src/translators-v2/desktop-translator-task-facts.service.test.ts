@@ -14,15 +14,15 @@ const ENDS = [
   { status: "lost", said: ["task_progress", undefined] },
 ] as const;
 
-for (const { status, said } of ENDS) {
-  test(`a task that ${status} is told so, and runs no more`, async () => {
+test("every terminal task status removes the task once, with no duplicate notification", async () => {
+  for (const { status, said } of ENDS) {
     const session = await openDesktop();
     await told(session, [makeFact("s", "taskStarted", { payload: TASK })]);
     const over = makeFact("e", "taskEnded", { payload: { task: TASK.task, status } });
     const [end, running, ...more] = await told(session, [over]);
-    expect([end?.subtype, end?.status]).toEqual([...said]);
-    expect(running).toMatchObject({ subtype: "background_tasks_changed", tasks: [] });
-    expect(more).toEqual([]);
-    expect(await told(session, [over])).toEqual([]);
-  });
-}
+    expect([end?.subtype, end?.status], status).toEqual([...said]);
+    expect(running, status).toMatchObject({ subtype: "background_tasks_changed", tasks: [] });
+    expect(more, status).toEqual([]);
+    expect(await told(session, [over]), status).toEqual([]);
+  }
+});

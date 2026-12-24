@@ -20,6 +20,8 @@ function fixture(prefix = "\u0001"): {
   readonly writes: Array<{ readonly pane: string | undefined; readonly text: string }>;
   readonly received: Map<string | undefined, number[]>;
   readonly actions: string[];
+  /** The pane each action was given, in the actions' order. */
+  readonly owners: Array<string | undefined>;
   focus(pane: WorkspaceInputTarget): void;
 } {
   const left = target("left");
@@ -28,6 +30,7 @@ function fixture(prefix = "\u0001"): {
   const writes: Array<{ readonly pane: string | undefined; readonly text: string }> = [];
   const received = new Map<string | undefined, number[]>();
   const actions: string[] = [];
+  const owners: Array<string | undefined> = [];
   const input = new WorkspaceInput({
     prefix,
     snapshot: (): WorkspaceInputSnapshot => ({ focused, panes: [left, right] }),
@@ -35,8 +38,9 @@ function fixture(prefix = "\u0001"): {
       writes.push({ pane: pane?.paneId, text: new TextDecoder().decode(bytes) });
       received.set(pane?.paneId, [...(received.get(pane?.paneId) ?? []), ...bytes]);
     },
-    action: (key: string): "continue" => {
+    action: (key: string, owner: WorkspaceInputTarget | undefined): "continue" => {
       actions.push(key);
+      owners.push(owner?.paneId);
       if (key === "o") {
         focused = right;
       }
@@ -51,6 +55,7 @@ function fixture(prefix = "\u0001"): {
     writes,
     received,
     actions,
+    owners,
     focus: (pane: WorkspaceInputTarget): void => {
       focused = pane;
     },

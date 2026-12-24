@@ -21,36 +21,31 @@ function controls(): { readonly settled: unknown[]; readonly waiting: DriverCont
   return { settled, waiting };
 }
 
-function refusal(action: string): Parameters<DriverControls["stopRefused"]>[0] {
-  const payload = { task: "t", action, detail: "still running" };
+function refusal(action: string, task = "t"): Parameters<DriverControls["stopRefused"]>[0] {
+  const payload = { task, action, detail: "still running" };
   return { id: "f", generation: 1, revision: "2", parents: [], evidence: "protocol", name: "x", payload };
 }
 
-test("a stop is applied when its task stops, and refused when the task had ended by itself", () => {
+test("a stop settles only for its own request and task; a lost task can still refuse it", () => {
   const { settled, waiting } = controls();
+  expect(waiting.track(ending("stop_task", "first", { task: "t" }))).toBe(true);
   expect(waiting.track(ending("stop_task", "a", { task: "t" }))).toBe(true);
   expect(waiting.track(ending("stop_task", "b", { task: "u" }))).toBe(true);
   expect(waiting.track(ending("stop_task", "c", { task: "v" }))).toBe(true);
+  waiting.stopRefused(refusal("first"));
+  expect(settled).toEqual([["first", "refused", "still running"]]);
   waiting.taskEnded("t", "stopped");
   waiting.taskEnded("u", "succeeded");
   waiting.taskEnded("v", "lost");
   waiting.taskEnded("t", "stopped");
-  expect(settled).toEqual([
+  const known = [
+    ["first", "refused", "still running"],
     ["a", "applied", undefined],
     ["b", "refused", "the task ended by itself: succeeded"],
-  ]);
-});
-
-test("the program's refusal settles that stop alone", () => {
-  const { settled, waiting } = controls();
-  waiting.track(ending("stop_task", "a", { task: "t" }));
-  waiting.track(ending("stop_task", "b", { task: "t" }));
-  waiting.stopRefused(refusal("a"));
-  waiting.taskEnded("t", "stopped");
-  expect(settled).toEqual([
-    ["a", "refused", "still running"],
-    ["b", "applied", undefined],
-  ]);
+  ];
+  expect(settled).toEqual(known);
+  waiting.stopRefused(refusal("c", "v"));
+  expect(settled).toEqual([...known, ["c", "refused", "still running"]]);
 });
 
 test("an interrupt is applied only by its turn ending interrupted", () => {
@@ -87,13 +82,4 @@ test("only an adapter that can add to a running turn is given an input for one",
   expect(canJoin(steer, claudeStreamAdapter("owner", "codex").catalog)).toBe(false);
   expect(canJoin(steer, ACP_CATALOG)).toBe(false);
   expect(canJoin(given({ text: "next" }), ACP_CATALOG)).toBe(true);
-});
-
-test("a stop whose task was lost is still settled by the program's refusal", () => {
-  const { settled, waiting } = controls();
-  waiting.track(ending("stop_task", "a", { task: "t" }));
-  waiting.taskEnded("t", "lost");
-  expect(settled).toEqual([]);
-  waiting.stopRefused(refusal("a"));
-  expect(settled).toEqual([["a", "refused", "still running"]]);
 });
