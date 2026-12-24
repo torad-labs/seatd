@@ -27,7 +27,7 @@ interface Reading {
 class AdapterReader {
   readonly #reader: PipeReader;
   readonly #stream: ReadStream;
-  /** The last program that ended, and whether the outputs of all were read whole. */
+  /** The program that started last, once it has ended, and whether the outputs of all were read whole. */
   #last: { readonly program: ReadProgram; readonly generation: number } | undefined;
   #isComplete = true;
 
@@ -66,7 +66,10 @@ class AdapterReader {
       exited: (at: number, code: number): void => {
         const isComplete = [...ends.values()].every((cut) => cut === undefined);
         this.#record(program.ended({ at, code, isComplete }), generation);
-        this.#last = { program, generation };
+        // A program that ended before the next one started can still be told of after it, when its output was held.
+        if (this.#last === undefined || this.#last.generation < generation) {
+          this.#last = { program, generation };
+        }
         this.#isComplete &&= isComplete;
       },
     };

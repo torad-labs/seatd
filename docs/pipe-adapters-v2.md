@@ -310,7 +310,7 @@ all, and the wait then lasts until its deadline.
 
 A declarative adapter can add facts of its own there, with `atEnd` beside `rules`: a list of `name`, `evidence` and
 `payload`, filled in from `{process}`, `{code}` and `{elapsedMs}`, the time from the start until the journal has the
-exit, with the last of the output read. They are about the program that ended last, come right before `launcherClosed`,
+exit, with the last of the output read. They are about the program that started last, come right before `launcherClosed`,
 and only when both its outputs were read to their end. One that its interface does not allow is left out, and an
 `unreadable` gap says why.
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { testsOn } from "@seatd/host/_platform-tests";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { SEAT, SEAT_TOKEN } from "../../pipe/_pipe-scene.ts";
@@ -127,10 +127,16 @@ test("a program whose output was cut is told to have ended, and nothing more is 
   });
 });
 
-/** Launches the program through a daemon whose scope cannot be made, so that it is started again by itself. */
+const RUNNABLE = 0o700;
+/**
+ * Launches the program through a daemon whose scope cannot be made, so that it is started again by itself. What was to
+ * make the scope leaves its output open for a while, and so is told to have ended after the program.
+ */
 async function launchTwice(root: string, script: string): Promise<number> {
   const program = ["--", "/bin/sh", "-c", script];
-  const argv = ["/usr/bin/false", ...program];
+  const wrapper = `${root}/wrapper`;
+  writeFileSync(wrapper, "#!/bin/sh\nsleep 1 &\nexit 1\n", { mode: RUNNABLE });
+  const argv = [wrapper, ...program];
   const plan = { seat: SEAT, token: SEAT_TOKEN, argv, env: {}, scope: "seatd-spawn-none.scope" };
   const daemon = await standIn({ pipeSpawn: { ok: true, result: plan } });
   try {
@@ -153,14 +159,19 @@ testsOn("linux", () => {
     await inFolder(async (root) => {
       expect(await launchTwice(root, `echo '3 pass'; exit ${EXIT}`)).toBe(EXIT);
       const facts = framesOf(`${root}/run`).filter((frame) => frame.kind === "fact");
-      expect(facts.map(({ child, fact }) => `${child} ${fact}`)).toEqual([
-        ...["1 processStarted", "1 processExited", "1 outputClosed"],
-        ...["2 processStarted", "2 progress", "2 processExited", "2 outputClosed"],
-        ...["2 usage", "2 progress", "2 drain", "2 launcherClosed"],
+      const ended = facts.filter(({ fact }) => fact === "processExited");
+      expect(ended.map(({ child, payload }) => [child, payload.code])).toEqual([
+        [2, EXIT],
+        [1, 1],
       ]);
-      expect(facts.filter(({ fact }) => fact === "processExited").map(({ payload }) => payload.code)).toEqual(
-        [1, EXIT],
-      );
+      const last = facts.slice(facts.findLastIndex(({ fact }) => fact === "outputClosed") + 1);
+      expect(last.map(({ child, fact, payload }) => [child, fact, payload.value])).toEqual([
+        [2, "usage", undefined],
+        [2, "progress", EXIT],
+        [2, "drain", undefined],
+        [2, "launcherClosed", undefined],
+      ]);
+      expect(facts.filter(({ fact }) => fact === "launcherClosed")).toHaveLength(1);
     });
   });
 });

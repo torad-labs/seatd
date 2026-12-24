@@ -21,7 +21,7 @@ interface ReadProgram {
   receiveNow(output: ProgramOutput): DriverResult;
   /** Told once both outputs have ended. */
   ended(end: ProgramEnd): readonly AdapterFact[];
-  /** Told when the launch is over, of the last program that ended: a launch that is tried again has more than one. */
+  /** Told when the launch is over, of the program that started last: a launch that is tried again has more than one. */
   closed(isComplete: boolean): Ending;
 }
 /** Reads programs for an adapter that takes no action. It never writes to one. */
