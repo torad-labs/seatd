@@ -1,6 +1,7 @@
 import { PLACEMENT_VARIABLES, placedScopeOf } from "@seatd/host/scope-variables";
 import { type BuildIdentity, ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { ROOT_VARIABLE } from "@seatd/protocol/root-folder";
+import { DATABASE_CHECKPOINT_FLAG } from "#adapters/sqlite/database-checkpoint-child.adapter.ts";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ChildLaunch } from "#kernel/child-launch.ts";
@@ -39,6 +40,13 @@ interface OwnProgram {
   /** The daemon's variables it is not given. */
   readonly without: readonly string[];
 }
+
+/** The daemon's own executable, which a flag makes one of its helpers. */
+const OWN_DAEMON: Pick<OwnProgram, "executable" | "multicallSubcommand" | "sourceEntry"> = {
+  executable: undefined,
+  multicallSubcommand: "daemon",
+  sourceEntry: "feature-daemon/src/main.ts",
+};
 
 interface OwnBuildRuntime {
   readonly execPath: string;
@@ -116,15 +124,28 @@ function holderLaunch(rootDir: AbsolutePath, withheld: readonly string[]): Child
  * placement the daemon has, since session containment spares what the daemon started and it ends with the daemon.
  */
 function seatReaderLaunch(managerVariables: readonly string[]): ChildLaunch {
-  const launch = launchOf({
-    executable: undefined,
-    multicallSubcommand: "daemon",
-    sourceEntry: "feature-daemon/src/main.ts",
-    args: [SEAT_READER_FLAG],
-    without: managerVariables,
-  });
+  const launch = launchOf({ ...OWN_DAEMON, args: [SEAT_READER_FLAG], without: managerVariables });
   const [variable, build] = starterBuildEntry(DAEMON_BUILD);
   return { command: launch.command, env: { ...launch.env, [variable]: build } };
 }
 
-export { DAEMON_BUILD, holderLaunch, ownCommandOf, placementWithheld, seatReaderLaunch };
+/** A checkpoint of the daemon's database: the daemon's own executable with DATABASE_CHECKPOINT_FLAG and its path. */
+function databaseCheckpointLaunch(
+  databasePath: AbsolutePath,
+  managerVariables: readonly string[],
+): ChildLaunch {
+  return launchOf({
+    ...OWN_DAEMON,
+    args: [DATABASE_CHECKPOINT_FLAG, databasePath],
+    without: managerVariables,
+  });
+}
+
+export {
+  DAEMON_BUILD,
+  databaseCheckpointLaunch,
+  holderLaunch,
+  ownCommandOf,
+  placementWithheld,
+  seatReaderLaunch,
+};

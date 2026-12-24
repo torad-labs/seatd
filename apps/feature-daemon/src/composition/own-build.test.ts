@@ -2,10 +2,16 @@ import { afterEach, expect, test } from "bun:test";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { ScopeRoot } from "#kernel/scope-name.ts";
-import { holderLaunch, ownCommandOf, placementWithheld, seatReaderLaunch } from "./own-build.ts";
+import {
+  databaseCheckpointLaunch,
+  holderLaunch,
+  ownCommandOf,
+  placementWithheld,
+  seatReaderLaunch,
+} from "./own-build.ts";
 
 /*
- * The daemon's own programs, the holder and the seat reader, start with its environment less the service manager's
+ * The daemon's own programs, the holder, the seat reader and a checkpoint, start with its environment less the manager's
  * variables (.dev/plans/macos-support, milestone 05): they speak for the daemon alone, and a holder that inherited
  * them would tell the manager it is ready in the daemon's name. Nor does the holder get the placement of a
  * seat of the daemon's own root the daemon was started in, by which a stop of that seat would end it.
@@ -40,11 +46,15 @@ function testRoot(): AbsolutePath {
   return root.value;
 }
 
-test("no variable of the service manager's reaches the holder or the seat reader; the rest of the daemon's does", () => {
+test("no variable of the service manager's reaches the daemon's own programs; the rest of the daemon's does", () => {
   for (const name of [...MANAGER_VARIABLES, KEPT]) {
     Bun.env[name] = "set";
   }
-  for (const launch of [holderLaunch(testRoot(), MANAGER_VARIABLES), seatReaderLaunch(MANAGER_VARIABLES)]) {
+  for (const launch of [
+    holderLaunch(testRoot(), MANAGER_VARIABLES),
+    seatReaderLaunch(MANAGER_VARIABLES),
+    databaseCheckpointLaunch(testRoot(), MANAGER_VARIABLES),
+  ]) {
     expect(MANAGER_VARIABLES.filter((name) => name in launch.env)).toEqual([]);
     expect(launch.env[KEPT]).toBe("set");
   }

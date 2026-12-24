@@ -1,8 +1,13 @@
 import { socketPathBytesOf } from "@seatd/host/host-platform";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { isVersionAsked, starterMismatch, versionText } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { findLegacyProof } from "#adapters/host-files/root-folder.adapter.ts";
 import { findUserRuntimeDir } from "#adapters/host-files/user-runtime-dir.adapter.ts";
+import {
+  DATABASE_CHECKPOINT_FLAG,
+  runDatabaseCheckpoint,
+} from "#adapters/sqlite/database-checkpoint-child.adapter.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import { runSeatReader, SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { loadDaemonConfig } from "#composition/daemon-config.ts";
@@ -108,6 +113,11 @@ async function runDaemonEntry(words: readonly string[], parts: EntryParts = {}):
       console.error(`seatd: ${mismatch}`);
     }
     runSeatReader((containment) => createProcessObserver(seatReaderHost(containment)));
+    return;
+  }
+  const [flag, databasePath] = words;
+  if (flag === DATABASE_CHECKPOINT_FLAG && databasePath !== undefined) {
+    runDatabaseCheckpoint(databasePath, createProcessSignals({ facts: platformHost().facts }));
     return;
   }
   if (words.length === 0) {
