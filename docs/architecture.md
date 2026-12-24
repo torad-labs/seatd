@@ -531,9 +531,9 @@ task signals), who read the seat again. No fact is merged into another, so a lea
 of its generation. A reader or watcher that throws is logged; the seat service and the readers after it go
 on. Each subscriber and watcher is disposed on its own. Facts are in-process and volatile; durable answers
 come from the stores that hold them. Watchers still read the registry and the screen when told, so a
-subscriber that changes a seat while the fact is fanned out can move what a later watcher reads, and a wait
-re-reading a failed launch's `killing` row sees its leader's pid as the list shows it, until waits judge the
-fact they are given rather than reread the views.
+subscriber that changes a seat while the fact is fanned out can move what a later watcher reads, until waits
+judge the fact they are given rather than reread the views. A wait sees a seat as `starting` until its launch
+answers, and as `absent` once that launch has failed, even while its process is still being reaped.
 
 ### Readers
 

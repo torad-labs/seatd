@@ -13,7 +13,11 @@ const episode = "487d29fc-3979-4022-926b-ba35cc9ca1c4";
 const host = { kind: "host" } as const;
 const waits: ExtensionWaits = {
   ended: () => new Promise(() => undefined),
-  seat: () => Promise.reject(new Error("no seat view")),
+  seat: (seat: SeatName) =>
+    Promise.resolve({
+      kind: "met",
+      view: { seat, state: "running", pid: 1, episodeLabel: undefined, exit: undefined },
+    }),
   screen: () => Promise.reject(new Error("no screen view")),
 };
 
@@ -27,11 +31,11 @@ interface Scene {
   exit(facts: Pick<ExitedSeatFacts, "exit" | "endReason">): void;
 }
 
-function controls(
+async function controls(
   verb: ExtensionVerb,
   seat: SeatName,
   options: JsonObject,
-): Pick<Scene, "task" | "cursor" | "change" | "events"> {
+): Promise<Pick<Scene, "task" | "cursor" | "change" | "events">> {
   function change(args: JsonObject): ParseResult<JsonObject> {
     const call = verb.parse({ ...args, seat });
     if (!(call.ok && "run" in call.value)) {
@@ -39,7 +43,17 @@ function controls(
     }
     return call.value.run(host);
   }
-  const opening = change({ action: "enable", [TASK_KEYS.episode]: episode, role: "worker", ...options });
+  const enabling = verb.parse({
+    seat,
+    action: "enable",
+    [TASK_KEYS.episode]: episode,
+    role: "worker",
+    ...options,
+  });
+  if (!(enabling.ok && "wait" in enabling.value)) {
+    throw new Error("invalid fixture enable");
+  }
+  const opening = await enabling.value.wait(host, waits);
   if (
     !opening.ok ||
     typeof opening.value.task_id !== "string" ||
@@ -67,7 +81,7 @@ function controls(
   };
 }
 
-function scene(options: JsonObject = {}): Scene {
+async function scene(options: JsonObject = {}): Promise<Scene> {
   const name = parseSeatName("private-worker");
   if (!name.ok) {
     throw new Error("invalid fixture seat");
@@ -106,7 +120,7 @@ function scene(options: JsonObject = {}): Scene {
     throw new Error("missing task signals verb");
   }
   return {
-    ...controls(verb, seat, options),
+    ...(await controls(verb, seat, options)),
     seat,
     sink,
     exit(ending: Pick<ExitedSeatFacts, "exit" | "endReason">): void {
@@ -118,7 +132,7 @@ function scene(options: JsonObject = {}): Scene {
 }
 
 test("default v1 omits waits, stalls, budget crossings and abnormal exit details", async () => {
-  const { sink, seat, events, cursor, exit } = scene();
+  const { sink, seat, events, cursor, exit } = await scene();
   sink.onActivityReading(seat, { state: "waiting", at: 101 });
   sink.onActivityReading(seat, { state: "idle", at: 102 });
   sink.onActivityReading(seat, { state: "idle", at: 112 });
@@ -131,7 +145,7 @@ test("default v1 omits waits, stalls, budget crossings and abnormal exit details
 });
 
 test("activity and each kind of pipe prompt re-arm independently and ignore stale readings", async () => {
-  const { sink, seat, events } = scene({ extended: true });
+  const { sink, seat, events } = await scene({ extended: true });
   sink.onActivityReading(seat, { state: "waiting", at: 99 });
   sink.onActivityReading(seat, { state: "waiting", at: 101 });
   sink.onActivityReading(seat, { state: "working", at: 100 });
@@ -160,7 +174,7 @@ test("activity and each kind of pipe prompt re-arm independently and ignore stal
 });
 
 test("quiet time starts at the first idle sample, crosses once, and resets only on work", async () => {
-  const { sink, seat, events } = scene({ extended: true });
+  const { sink, seat, events } = await scene({ extended: true });
   const beforeWork = [{ at: 80 }, { at: 100 }, { at: 109 }, { at: 110 }, { at: 112 }];
   for (const { at } of beforeWork) {
     sink.onActivityReading(seat, { state: "idle", at });
@@ -182,7 +196,7 @@ test("quiet time starts at the first idle sample, crosses once, and resets only 
 });
 
 test("a budget crossing and repeated refusals share a cap, not its successor", async () => {
-  const { sink, seat, events } = scene({ extended: true });
+  const { sink, seat, events } = await scene({ extended: true });
   const first = 5;
   const raised = 8;
   const caps = [first, first, raised, first, raised];
@@ -208,7 +222,7 @@ test("a budget crossing and repeated refusals share a cap, not its successor", a
 });
 
 test("manual and fleet completion share one latch per attempt, and disable forgets the task", async () => {
-  const { sink, seat, events, task, change } = scene({ extended: true });
+  const { sink, seat, events, task, change } = await scene({ extended: true });
   const report = { action: "report", [TASK_KEYS.task]: task, kind: "completion" };
   sink.onFleetOutcome(seat, { kind: "intervention" });
   sink.onFleetOutcome(seat, { kind: "completion" });
@@ -248,7 +262,7 @@ test("each waiting reader gets the entire terminal batch before the window disap
     ["faultTruncated", undefined, undefined, { termination: "fault" }],
   ] as const;
   for (const [endReason, code, signal, status] of endings) {
-    const { events, cursor, exit } = scene({ extended: true });
+    const { events, cursor, exit } = await scene({ extended: true });
     const first = events(cursor);
     const second = events(cursor);
     exit({ endReason, exit: { code, signal } });

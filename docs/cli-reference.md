@@ -1187,7 +1187,7 @@ See [attempt evidence and fence enforcement](agent-integration.md#attempt-leases
 
 ### task-signals
 
-Local, off by default. From an owner shell, explicitly enable **one already running** terminal or pipe seat. Use
+Local, off by default. From an owner shell, explicitly enable **one running** terminal or pipe seat. Use
 a new random lowercase UUIDv4 for the episode, not a name, existing session ID, personal identifier or secret.
 Use a seat name or its current `seat_<episode>` ID. This local seat identifier is not the shared episode ID.
 
@@ -1210,6 +1210,8 @@ into additional observations and verifier check metadata. Choose it only if ever
 
 1. Choose `lead`, `worker`, `reviewer` or `verifier` as the task role. Enable returns a `seat_live` observation
    (`result` with `--json`) with a fresh random `task_id`. It records that the seat is live **now**, not when it started.
+   For a seat that is still starting (`list` shows it with pid 0), enable answers once its launch has: with
+   `seat_live`, or with `UNKNOWN_SEAT` when the launch fails.
    To link a delegated task, enable its seat separately with the same episode and its active parent's
    `task_id`. Only the child's opening event carries `parent_task_id`. The link is the owner's annotation,
    not an inferred process relationship.
