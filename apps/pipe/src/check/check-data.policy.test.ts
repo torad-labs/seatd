@@ -89,15 +89,13 @@ test("a bound that is not a whole number of milliseconds is refused, naming wher
   ]);
 });
 
-test("what the agent is only told may be left out, and is refused when it names no record", () => {
-  const { notice: _notice, ...unnamed } = builtIn.antigravity;
-  const without = readAgentChecks({ builtIn: { antigravity: unnamed }, profiles: undefined });
-  const wrong = readAgentChecks({ builtIn, profiles: overriding({ notice: "SYSTEM_MESSAGE" }) });
+test("a check that does not say which records are the agent's own steps is refused", () => {
+  const { step: _step, ...unnamed } = builtIn.antigravity;
 
-  expect(without.problems).toEqual([]);
-  expect(readCheck(without.checks.antigravity).notice).toBeUndefined();
-  expect(wrong.checks.antigravity).toBeUndefined();
-  expect(wrong.problems).toEqual(["pipeHarnessMap.harnesses.antigravity.check.notice must be an object"]);
+  const { checks, problems } = readAgentChecks({ builtIn: { antigravity: unnamed }, profiles: undefined });
+
+  expect(checks.antigravity).toBeUndefined();
+  expect(problems).toEqual(["pipeHarnessMap.harnesses.antigravity.check.step must be an object"]);
 });
 
 test("a transcript path that cannot name the conversation is refused", () => {

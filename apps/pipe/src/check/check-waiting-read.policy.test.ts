@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { given } from "./_check-agy-records.ts";
+import { given, toldOf } from "./_check-agy-records.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
@@ -61,6 +61,7 @@ function step(
     "transcript",
     wireObject([
       ["step_index", input.index],
+      ["source", "MODEL"],
       ["type", input.type],
       ["created_at", createdAt(input.startedAt)],
     ]),
@@ -74,6 +75,7 @@ function read(at: number, index: number = STEP.read): Observation {
     "transcript",
     wireObject([
       ["step_index", index],
+      ["source", "SYSTEM_SDK"],
       ["type", "USER_INPUT"],
       ["created_at", createdAt(AT.given)],
       ["content", `<USER_REQUEST>\nSeatd check ${LATER.marker}.\n</USER_REQUEST>`],
@@ -169,15 +171,13 @@ test("an agent that went on to a step it started after the handover, and read th
 });
 
 /** The agent's record that a background command ended, written with all else that waited for its step to end. */
-function notice(index: number): Observation {
-  return step(AT.read - 1, { index, type: "SYSTEM_MESSAGE", startedAt: AT.read });
-}
+const WORD: Observation = toldOf("SYSTEM_MESSAGE", { index: STEP.read, at: T0 + AT.read - 1 });
 
 test("a message written after the word that an earlier background command ended, at the same boundary, passes", () => {
   const answer = answerOf([
     ...handedOver(),
     thoughtUntil(AT.lastThought),
-    notice(STEP.read),
+    WORD,
     read(AT.read, STEP.next),
     echo(AT.echo),
   ]);
@@ -191,7 +191,7 @@ test("an agent that answered such word before it read the message went on withou
   const answer = answerOf([
     ...handedOver(),
     thoughtUntil(AT.lastThought),
-    notice(STEP.read),
+    WORD,
     step(answered, { index: STEP.next, type: "PLANNER_RESPONSE", startedAt: AT.read }),
     read(answered + 1, STEP.next + 1),
     echo(answered + 1),
@@ -204,10 +204,22 @@ test("an agent that answered such word before it read the message went on withou
 });
 
 test("an agent that was given such word and never read the message fails", () => {
-  const answer = answerOf([...handedOver(), thoughtUntil(AT.lastThought), notice(STEP.read)]);
+  const answer = answerOf([...handedOver(), thoughtUntil(AT.lastThought), WORD]);
 
   expect(answer.verdict).toBe("failed");
   expect(verdicts(answer)[2]).toEqual(["read after the agent's step ended", "failed"]);
+});
+
+test("a message read after the error the agent meets when its thought came back empty passes", () => {
+  const answer = answerOf([
+    ...handedOver(),
+    thoughtUntil(AT.lastThought),
+    toldOf("ERROR_MESSAGE", { index: STEP.read, at: T0 + AT.lastThought }),
+    read(AT.read, STEP.next),
+    echo(AT.echo),
+  ]);
+
+  expect(answer.verdict).toBe("passed");
 });
 
 test("a read that comes later than its bound after the agent's step ended fails", () => {

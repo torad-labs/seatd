@@ -13,9 +13,9 @@ import { seconds } from "./check-waiting.policy.ts";
  * judged. What is judged is the order:
  * - (a) the translator gives the message within `bounds.givenMs` of Desktop's send;
  * - (b) the agent's transcript shows the read as the step after the one it was in: no step it started after the
- *   handover comes before the read. A notice (`check.notice`) is no step of the agent's: what reaches it while it
- *   thinks waits in one queue, so word that a background command ended, come before the message, is written ahead of
- *   it at the same boundary;
+ *   handover comes before the read. Its steps are the records `check.step` names. What reaches it while it thinks
+ *   waits in one queue, so word that a background command ended, come before the message, is written ahead of it at
+ *   the same boundary, and is no step;
  * - (c) the read comes within `bounds.readAfterUpdateMs` of the last step the agent wrote before it, the end of the
  *   step it waited behind;
  * - (d) Desktop's echo of the message, the `isReplay` user line with its uuid, comes no earlier than the read and

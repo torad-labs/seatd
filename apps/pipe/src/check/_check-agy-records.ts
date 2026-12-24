@@ -18,10 +18,17 @@ function callOf({ command }: Step): JsonRecord {
   return { name: "run_command", args: wireObject([["CommandLine", JSON.stringify(command)]]) };
 }
 
+/** Where in the transcript, and when, agy was told something. */
+interface ToldAt {
+  readonly index: number;
+  readonly at: number;
+}
+
 /** The planner's record that chose `step`, and those it started `together` with it, written as they start. */
 function stepStarted(at: number, step: Step, ...together: readonly Step[]): Observation {
   const record = wireObject([
     ["step_index", step.index - 1],
+    ["source", "MODEL"],
     ["type", "PLANNER_RESPONSE"],
     ["status", "DONE"],
     ["created_at", new Date(at).toISOString()],
@@ -34,6 +41,7 @@ function stepStarted(at: number, step: Step, ...together: readonly Step[]): Obse
 function stepEnded(at: number, step: Step): Observation {
   const record = wireObject([
     ["step_index", step.index],
+    ["source", "MODEL"],
     ["type", "GENERIC"],
     ["created_at", new Date(at).toISOString()],
   ]);
@@ -44,17 +52,22 @@ function stepEnded(at: number, step: Step): Observation {
 function thought(index: number, time: { readonly startAt: number; readonly endAt: number }): Observation {
   const record = wireObject([
     ["step_index", index],
+    ["source", "MODEL"],
     ["type", "PLANNER_RESPONSE"],
     ["created_at", new Date(time.startAt).toISOString()],
   ]);
   return { at: time.endAt, source: "transcript", record };
 }
 
-/** Word from outside the agent, such as that a background command ended, recorded with the step it waited for. */
-function notice(index: number, at: number): Observation {
+/**
+ * What agy records at a step's end that is no step of its own: word that a background command ended, or the error it
+ * meets when its model step came back empty.
+ */
+function toldOf(type: "SYSTEM_MESSAGE" | "ERROR_MESSAGE", { index, at }: ToldAt): Observation {
   const record = wireObject([
     ["step_index", index],
-    ["type", "SYSTEM_MESSAGE"],
+    ["source", "SYSTEM"],
+    ["type", type],
     ["created_at", new Date(at).toISOString()],
   ]);
   return { at, source: "transcript", record };
@@ -67,6 +80,7 @@ function readStep(
 ): Observation {
   const record = wireObject([
     ["step_index", READ_INDEX],
+    ["source", "SYSTEM_SDK"],
     ["type", "USER_INPUT"],
     ["created_at", new Date(input.datedAt).toISOString()],
     ["content", `<USER_REQUEST>\nSeatd check ${input.message.marker}.\n</USER_REQUEST>`],
@@ -92,4 +106,4 @@ function pipeOpened(at: number): Observation {
 }
 
 export type { Step };
-export { given, notice, pipeOpened, readStep, stepEnded, stepStarted, thought };
+export { given, pipeOpened, readStep, stepEnded, stepStarted, thought, toldOf };

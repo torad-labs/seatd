@@ -101,23 +101,15 @@ function transcriptStepOf(seen: Observation): TranscriptStep | undefined {
   };
 }
 
-/** The steps the agent took, by its transcript: what it was only told is none of them. */
+/** The steps the agent took, by its transcript: what it read or was told, and an error it met, are none of them. */
 function transcriptSteps(
   timeline: readonly Observation[],
-  { notice }: Pick<AgentCheck, "notice">,
+  { step }: Pick<AgentCheck, "step">,
 ): readonly TranscriptStep[] {
   return timeline
-    .filter((seen) => notice === undefined || !isRuleRecord(seen.record, notice))
+    .filter((seen) => isRuleRecord(seen.record, step))
     .map(transcriptStepOf)
-    .filter((step): step is TranscriptStep => step !== undefined);
-}
-
-/** The steps the agent took by itself: a read is none of them. */
-function ownSteps(timeline: readonly Observation[], check: AgentCheck): readonly TranscriptStep[] {
-  return transcriptSteps(
-    timeline.filter((seen) => !isRuleRecord(seen.record, check.read)),
-    check,
-  );
+    .filter((one): one is TranscriptStep => one !== undefined);
 }
 
 /** A model step that chose no call, as a step of the agent's. */
@@ -137,7 +129,9 @@ function thoughtAt(
   input: { readonly given: number; readonly check: AgentCheck },
 ): AgentStep | undefined {
   const { given, check } = input;
-  const step = ownSteps(timeline, check).find((one) => one.startedAt <= given && one.writtenAt > given);
+  const step = transcriptSteps(timeline, check).find(
+    (one) => one.startedAt <= given && one.writtenAt > given,
+  );
   if (step === undefined || step.hasCalls) {
     return undefined;
   }
@@ -150,7 +144,7 @@ function stepAfter(
   input: { readonly step: AgentStep; readonly check: AgentCheck },
 ): AgentStep | undefined {
   const calls = stepsOf(timeline);
-  const next = ownSteps(timeline, input.check).find(
+  const next = transcriptSteps(timeline, input.check).find(
     (one) => one.index > input.step.index && !calls.some((call) => call.index === one.index),
   );
   if (next === undefined) {

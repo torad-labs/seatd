@@ -108,10 +108,10 @@ interface AgentCheck {
   readonly forget: readonly string[];
   readonly read: RecordRule;
   /**
-   * What the agent's transcript records when the agent is told something no person sent, such as that a background
-   * command ended. Such a record is no step the agent took. Undefined when the agent's transcript holds none.
+   * The transcript's records of steps the agent took: its model steps and its calls. What it read or was told, such as
+   * that a background command ended, and an error it met are none.
    */
-  readonly notice: RecordRule | undefined;
+  readonly step: RecordRule;
   readonly backgroundCommand: string;
   readonly backgroundMs: number;
   readonly times: CheckTimes;

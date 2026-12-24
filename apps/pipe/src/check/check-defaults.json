@@ -25,7 +25,7 @@
     "profileNames": ["claude"],
     "forget": ["conversations", "clean", "--yes", "{session}"],
     "read": { "match": { "type": "USER_INPUT" }, "textField": "content" },
-    "notice": { "match": { "type": "SYSTEM_MESSAGE" } },
+    "step": { "match": { "source": "MODEL" } },
     "backgroundCommand": "sleep 45",
     "backgroundMs": 45000,
     "times": {

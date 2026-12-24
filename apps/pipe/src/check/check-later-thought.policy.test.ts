@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { given, notice, readStep, type Step, stepEnded, stepStarted, thought } from "./_check-agy-records.ts";
+import { given, readStep, type Step, stepEnded, stepStarted, thought, toldOf } from "./_check-agy-records.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
@@ -96,14 +96,20 @@ test("a message held back after the thought ended, when the agent had nothing le
   expect(answer.measures[1]).toMatchObject({ name: READ_NAME, ms: HELD_MS });
 });
 
-test("word that the background command ended, recorded between the thought and the read, is no step", () => {
-  const answer = answerOf(AT.given, [
-    notice(NEXT_THOUGHT_INDEX, AT.thoughtEnd),
-    readStep(AT.read, { message: LATER, datedAt: AT.read }),
-  ]);
+test.each([
+  ["word that the background command ended", "SYSTEM_MESSAGE"],
+  ["the error agy meets when its thought came back empty", "ERROR_MESSAGE"],
+] as const)(
+  "%s, recorded between the thought and the read, is no step the agent went on to",
+  (_what, type) => {
+    const answer = answerOf(AT.given, [
+      toldOf(type, { index: NEXT_THOUGHT_INDEX, at: AT.thoughtEnd }),
+      readStep(AT.read, { message: LATER, datedAt: AT.read }),
+    ]);
 
-  expect(answer.verdict).toBe("passed");
-});
+    expect(answer.verdict).toBe("passed");
+  },
+);
 
 test("an agent that took another model step without the message, choosing no call, and then read it, fails", () => {
   const answer = answerOf(AT.given, [
