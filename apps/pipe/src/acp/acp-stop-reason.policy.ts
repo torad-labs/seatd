@@ -9,9 +9,10 @@
  * `aborted_tools` when a tool call was cut and `aborted_streaming` otherwise (recorded from Claude Code 2.1.355).
  * Claude Desktop reads both. By `terminal_reason`, a side session's ending is "stopped" rather than "finished", and the
  * messages queued behind a stopped turn are not held back as they are behind a failed one. By `errors`, the session is
- * not marked as failed: only an error that starts with `[ede_diagnostic]` is taken for a stop, and any other beside it
- * for a failure. A success result told Desktop the stopped turn had finished (#90). `stop_reason` keeps `agy`'s own
- * `cancelled`, which Desktop does not read and which says, in the result itself, why the turn ended.
+ * not marked as failed: an error that starts with `[ede_diagnostic]` stands for the stop, and a program's own error
+ * beside it still counts as a failure, but for a few texts Desktop knows to be harmless. A success result told Desktop
+ * the stopped turn had finished (#90). `stop_reason` keeps `agy`'s own `cancelled`, which Desktop does not read and
+ * which says, in the result itself, why the turn ended.
  */
 
 /** `agy`'s stop reason for a turn it stopped, and the one a stopped turn's result carries. */
