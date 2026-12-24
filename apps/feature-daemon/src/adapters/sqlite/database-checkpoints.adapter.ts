@@ -25,8 +25,23 @@ function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
   let copiedBytes = 0;
   let timer: TimerId = clock.setTimer(LOOK_MS, look);
 
+  function end(ended: Bun.Subprocess): void {
+    if (running !== ended) {
+      return;
+    }
+    running = undefined;
+    if (ended.exitCode === 0) {
+      copiedBytes = logBytes(path);
+    } else {
+      logger.error("a database checkpoint failed; the next one starts within a minute", {
+        exitCode: ended.exitCode,
+        signal: ended.signalCode,
+      });
+    }
+  }
+
   function start(): void {
-    running = Bun.spawn([...launch.command], {
+    const checkpoint = Bun.spawn([...launch.command], {
       cwd: "/",
       env: { ...launch.env },
       stdin: "ignore",
@@ -34,21 +49,11 @@ function createDatabaseCheckpoints(deps: DatabaseCheckpointsDeps): Disposable {
       stderr: "inherit",
       // It says nothing; the channel's closing tells it that this daemon has ended.
       ipc: (): void => undefined,
-      onExit: (ended: Bun.Subprocess, exitCode: number | null, signal: number | null): void => {
-        if (running !== ended) {
-          return;
-        }
-        running = undefined;
-        if (exitCode === 0) {
-          copiedBytes = logBytes(path);
-        } else {
-          logger.error("a database checkpoint failed; the next one starts within a minute", {
-            exitCode,
-            signal,
-          });
-        }
-      },
     });
+    running = checkpoint;
+    // On macOS, Bun can call an `onExit` before `Bun.spawn` returns, when `running` is not this one yet.
+    const onEnd = (): void => end(checkpoint);
+    checkpoint.exited.then(onEnd, onEnd);
   }
 
   function look(): void {
