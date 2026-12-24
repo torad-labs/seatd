@@ -54,6 +54,30 @@ test("during drain a paid turn stays history until actual work follows the echo"
   }
 });
 
+test("the program that took its place shows that finished turn again and is left idle too", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  const third = createProgram(THIRD);
+  seat.attach(first);
+  seat.admit(SENT);
+  first.say(ECHO);
+  first.say(EARLIER);
+  await settle();
+  first.stop();
+  seat.attach(second);
+  await settle();
+  // A resumed conversation hands its history over: the message it took long ago, and that turn's result.
+  second.say(ECHO);
+  second.say(EARLIER);
+  await settle();
+  second.stop();
+  seat.attach(third);
+  third.say(INIT_LINE);
+  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([ECHO, EARLIER, ECHO, EARLIER, INIT_LINE]);
+  third.stop();
+});
+
 test("only a known echo with no new work can be taken back by a duplicate result", async () => {
   for (const [name, echo, after, open, settled] of [
     ["known", ECHO, [], false, []],
@@ -90,6 +114,7 @@ test("only a known echo with no new work can be taken back by a duplicate result
     second.stop();
   }
 });
+
 test("a result first seen while its program drains is one the program after it cannot end a turn with", async () => {
   const seat = createSeat();
   const first = createProgram(1);

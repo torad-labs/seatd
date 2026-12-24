@@ -72,49 +72,35 @@ const DAMAGES: readonly { readonly label: string; damage(dir: string): void }[] 
   },
 ];
 
-test("a changed or unreadable row survives an update, its own end and the connection closing", async () => {
+test("a changed or unreadable row survives its own end and the connection closing, whether or not an update came first", async () => {
   for (const { label, damage } of DAMAGES) {
-    await inCarriedWorld(async (world) => {
-      const { first, witness, row } = await recordedIn(world);
-      damage(witness.dir);
-      const damaged = rowAs(witness.dir, ROW);
-      witness.noteRow?.({ ...row, launch: "conflict", description: "changed" });
-      expect(rowAs(witness.dir, ROW), label).toBe(damaged);
-      expect(
-        first.lines.filter((line) => line.includes(LEFT)),
-        label,
-      ).toHaveLength(1);
+    for (const updates of [[], [{ launch: "conflict", description: "changed" }]] as const) {
+      await inCarriedWorld(async (world) => {
+        const { first, witness, row } = await recordedIn(world);
+        const said = `${label}, updates: ${updates.length}`;
+        damage(witness.dir);
+        const damaged = rowAs(witness.dir, ROW);
+        for (const update of updates) {
+          witness.noteRow?.({ ...row, ...update });
+        }
+        expect(rowAs(witness.dir, ROW), said).toBe(damaged);
+        expect(
+          first.lines.filter((line) => line.includes(LEFT)),
+          said,
+        ).toHaveLength(updates.length);
 
-      const beforeEnd = first.lines.length;
-      witness.noteRowEnded?.(ROW);
-      expect(rowAs(witness.dir, ROW), label).toBe(damaged);
-      expect(
-        first.lines.slice(beforeEnd).filter((line) => line.includes(LEFT)),
-        label,
-      ).toHaveLength(1);
-      witness.close();
-      expect(rowAs(witness.dir, ROW), label).toBe(damaged);
-      expect(await Bun.file(`${witness.dir}/owner.json`).exists(), label).toBe(true);
-    });
-  }
-});
-
-test("a changed or unreadable row that ends with no update refused before it is kept, and so is its folder", async () => {
-  for (const { label, damage } of DAMAGES) {
-    await inCarriedWorld(async (world) => {
-      const { first, witness } = await recordedIn(world);
-      damage(witness.dir);
-      const damaged = rowAs(witness.dir, ROW);
-      witness.noteRowEnded?.(ROW);
-      expect(rowAs(witness.dir, ROW), label).toBe(damaged);
-      expect(
-        first.lines.filter((line) => line.includes(LEFT)),
-        label,
-      ).toHaveLength(1);
-      witness.close();
-      expect(rowAs(witness.dir, ROW), label).toBe(damaged);
-      expect(await Bun.file(`${witness.dir}/owner.json`).exists(), label).toBe(true);
-    });
+        const beforeEnd = first.lines.length;
+        witness.noteRowEnded?.(ROW);
+        expect(rowAs(witness.dir, ROW), said).toBe(damaged);
+        expect(
+          first.lines.slice(beforeEnd).filter((line) => line.includes(LEFT)),
+          said,
+        ).toHaveLength(1);
+        witness.close();
+        expect(rowAs(witness.dir, ROW), said).toBe(damaged);
+        expect(await Bun.file(`${witness.dir}/owner.json`).exists(), said).toBe(true);
+      });
+    }
   }
 });
 

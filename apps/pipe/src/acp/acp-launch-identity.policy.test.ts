@@ -20,6 +20,13 @@ const STARTS: readonly { readonly form: ArrivalForm; readonly start: string }[] 
 const START = fc.constantFrom(...STARTS);
 
 test("an invocation identifies a process only when exactly one whole arrival was published", () => {
+  // The blanks `ps` pads a start with are not part of it.
+  expect(launchIdentityOf("v1 7 ctime Sat Nov 21 16:22:33 2026 \n")).toEqual({
+    kind: "one",
+    pid: 7,
+    start: "Sat Nov 21 16:22:33 2026",
+    form: "ctime",
+  });
   fc.assert(
     fc.property(PID, START, fc.array(PID, { minLength: 1 }), (pid, { form, start }, others) => {
       const first = arrivalLineOf({ pid, form, start });
@@ -33,15 +40,6 @@ test("an invocation identifies a process only when exactly one whole arrival was
       expect(launchIdentityOf(first + more).kind).toBe("ambiguous");
     }),
   );
-});
-
-test("the blanks `ps` pads a start with are not part of it", () => {
-  expect(launchIdentityOf("v1 7 ctime Sat Nov 21 16:22:33 2026 \n")).toEqual({
-    kind: "one",
-    pid: 7,
-    start: "Sat Nov 21 16:22:33 2026",
-    form: "ctime",
-  });
 });
 
 test("only the host's high-resolution start form can identify a process", () => {

@@ -174,6 +174,25 @@ test("an immediate exit is final for both a marked and an unwrapped program, but
   }
 });
 
+test("a wrapper that a signal ended just after it had failed by itself has its program not run at all", async () => {
+  await inScene({}, async ({ daemon, host, deps }) => {
+    let stop: ((signal: string) => void) | undefined;
+    const onSignal = (forward: (signal: string) => void): (() => void) => {
+      stop = forward;
+      return (): void => undefined;
+    };
+    const { startMark } = fakeStartMark("absent");
+    host.holdLooks();
+    const running = runPipe(argvFor(daemon.root), { ...deps, startMark, onSignal });
+    await until(() => host.started.length === 1, "the wrapper started");
+    host.started[0]?.end({ code: SCOPE_FAILED_EXIT, signal: undefined });
+    stop?.("SIGTERM");
+    host.releaseLooks();
+    expect(await running).toBe(SIGNAL_EXIT_BASE + SIGTERM_NUMBER);
+    expect(host.started).toHaveLength(1);
+  });
+});
+
 describe("a host that cannot say where the program is", () => {
   test("has it reported started after a few looks, for seatd to judge by its own", async () => {
     await inScene({}, async ({ daemon, host, deps }) => {
@@ -187,25 +206,6 @@ describe("a host that cannot say where the program is", () => {
       expect(host.started).toHaveLength(1);
       seated?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
-    });
-  });
-
-  test("has its program not run at all either when it had failed by itself just before", async () => {
-    await inScene({}, async ({ daemon, host, deps }) => {
-      let stop: ((signal: string) => void) | undefined;
-      const onSignal = (forward: (signal: string) => void): (() => void) => {
-        stop = forward;
-        return (): void => undefined;
-      };
-      const { startMark } = fakeStartMark("absent");
-      host.holdLooks();
-      const running = runPipe(argvFor(daemon.root), { ...deps, startMark, onSignal });
-      await until(() => host.started.length === 1, "the wrapper started");
-      host.started[0]?.end({ code: SCOPE_FAILED_EXIT, signal: undefined });
-      stop?.("SIGTERM");
-      host.releaseLooks();
-      expect(await running).toBe(SIGNAL_EXIT_BASE + SIGTERM_NUMBER);
-      expect(host.started).toHaveLength(1);
     });
   });
 });
