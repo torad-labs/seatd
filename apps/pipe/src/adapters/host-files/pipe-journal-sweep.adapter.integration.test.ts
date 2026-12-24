@@ -199,23 +199,19 @@ test(
       const budget = halfOf(endedJournals(root, pathLease));
       const retention = retentionOf(directory, pathLease, budget);
       let full: { readonly reason: string; readonly isPersistent: boolean } | undefined;
-      const looked = Promise.withResolvers<number>();
       const opened = openPipeJournalFiles({
         directory,
         source,
         isRequired: false,
         failAppend: () => full,
-        keptBytes: async (isAfterLoss: boolean): Promise<number> => {
-          const kept = await retention.sweep(isAfterLoss);
-          looked.resolve(kept);
-          return kept;
-        },
+        keptBytes: (isAfterLoss: boolean): Promise<number> => retention.sweep(isAfterLoss),
       });
       await retentionOf(directory, pathLease, budget).sweep();
       const added = endedJournals(root, pathLease);
       full = { reason: "ENOSPC", isPersistent: true };
       opened.journal.append({ kind: "output", descriptor: "stdout", text: TEXT }, { child: 1 });
-      await looked.promise;
+      // As a launcher asks when it closes: the look the failed write started is over once it has its answer.
+      await retention.sweep();
       expect(added.every((journal) => existsSync(journal))).toBe(false);
       opened.close();
     });

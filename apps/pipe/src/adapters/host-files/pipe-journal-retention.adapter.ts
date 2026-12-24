@@ -256,14 +256,14 @@ class JournalRetention {
   /**
    * Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. A recent
    * answer serves in place of a look, except after a write failed: then what takes the space goes now. Asked again
-   * while a look is under way, it gives both the one answer.
+   * while a look is under way, it gives both the one answer, so that a launcher that closes waits for it.
    */
   sweep(isAfterLoss = false): Promise<number> {
     const names = this.#names;
     if (names === undefined) {
       return Promise.resolve(this.#budget(this.#storedAt(this.#options.directory)?.bytes ?? 0));
     }
-    if (!isAfterLoss) {
+    if (!isAfterLoss && this.#sweeping === undefined) {
       const recent = this.#recentAnswer();
       if (recent !== undefined) {
         return Promise.resolve(recent);
