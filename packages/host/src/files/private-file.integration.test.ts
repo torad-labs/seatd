@@ -70,13 +70,16 @@ describe("writePrivateFile", () => {
 
     const shim = writePrivateFile(`${dir}/shim`, encoder.encode("#!/bin/sh\n"), { ...OWN, mode: OWNER_RUNS });
     const hooks = writePrivateFile(`${dir}/hooks.json`, encoder.encode("{}"), OWN);
+    const usage = writePrivateFile(`${dir}/usage.json`, encoder.encode("1"), { ...OWN, isSynced: false });
 
     const confirmed = { ok: true, value: { folderSync: "confirmed" } } as const;
     expect([shim, hooks]).toEqual([confirmed, confirmed]);
+    expect(usage).toEqual({ ok: true, value: { folderSync: "unasked" } });
+    expect(readFileSync(`${dir}/usage.json`, "utf8")).toBe("1");
     expect(readFileSync(`${dir}/shim`, "utf8")).toBe("#!/bin/sh\n");
     expect(modeOf(`${dir}/shim`)).toBe(OWNER_RUNS);
     expect(modeOf(`${dir}/hooks.json`)).toBe(OWNER_ONLY);
-    expect(readdirSync(dir).sort()).toEqual(["hooks.json", "shim"]);
+    expect(readdirSync(dir).sort()).toEqual(["hooks.json", "shim", "usage.json"]);
   });
 
   test("never opens what is already there: a file is left as it was, and a link is not followed", () => {

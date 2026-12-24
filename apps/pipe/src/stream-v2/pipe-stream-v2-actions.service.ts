@@ -14,6 +14,7 @@ import {
   launchJournal,
   writeActionOwnerToken,
 } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
+import { writingFor } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
 import type { Insertion } from "../pipe/pipe-relay.types.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
@@ -115,8 +116,8 @@ class StreamV2ManagedActions {
   connect(registration: Registration): Receiver {
     const { options, driver, owner, source } = this;
     const { directory, cwd, argv, journal, pathLease } = options;
-    let launches = launchJournal(directory);
-    let ledger = actionJournal(directory);
+    let launches = launchJournal(directory, writingFor(options.isManaged === true));
+    let ledger = actionJournal(directory, writingFor(options.isManaged === true));
     if (options.isManaged !== true) {
       const say = (error: Error): void =>
         options.err(`seatd-pipe: actions are no longer saved: ${error.message}`);
@@ -206,7 +207,7 @@ class StreamV2ManagedActions {
   saveToken(token: string, isReplacement: boolean): void {
     const { directory, isManaged } = this.options;
     try {
-      writeActionOwnerToken(directory, token);
+      writeActionOwnerToken(directory, token, writingFor(this.options.isManaged === true));
     } catch (error: unknown) {
       if (isReplacement || isManaged === true || !(error instanceof Error)) {
         throw error;

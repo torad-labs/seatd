@@ -19,8 +19,10 @@ import type {
 import type { JournalBroker } from "../../stream-v2/pipe-journal-broker.memory.ts";
 import {
   type JournalPaths,
+  type RecordWriting,
   writeIdentityReceiptSync,
   writeWatermarksReceiptSync,
+  writingFor,
 } from "./pipe-journal-dir.adapter.ts";
 import type { JournalFrames } from "./pipe-journal-frames.adapter.ts";
 import { journalSnapshot } from "./pipe-journal-reader.adapter.ts";
@@ -33,7 +35,10 @@ interface FileJournalOptions {
   readonly catalogRev?: number;
   readonly isExisting?: boolean;
   now?(): number;
-  /** False when the program matters more than its record: frames that cannot be written still go to live readers. */
+  /**
+   * False when the program matters more than its record: frames that cannot be written still go to live readers, and
+   * no frame waits for the disk to have it. The files do at once, and the system puts them on the disk.
+   */
   readonly isRequired?: boolean;
   /** How large one file grows before the next is started. */
   readonly segmentBytes?: number;
@@ -77,6 +82,7 @@ interface LiveJournalStore {
 
 interface JournalFacadeHooks {
   readonly paths: JournalPaths;
+  readonly writing: RecordWriting;
   readonly frames: JournalFrames;
   readonly watermarks: Map<string, PipeConsumerWatermark>;
   readonly broker: JournalBroker;
@@ -115,7 +121,11 @@ function buildFileJournalFacade(hooks: JournalFacadeHooks): PipeJournal {
       at: ackOptions?.at ?? hooks.clock(),
     });
     hooks.watermarks.set(consumer, updated);
-    writeWatermarksReceiptSync(hooks.paths.watermarksFile, Object.fromEntries(hooks.watermarks));
+    writeWatermarksReceiptSync(
+      hooks.paths.watermarksFile,
+      Object.fromEntries(hooks.watermarks),
+      hooks.writing,
+    );
     return updated;
   };
   return {
@@ -178,7 +188,11 @@ function syncStoreIdentity(
   });
   if (options.isPersisted) {
     try {
-      writeIdentityReceiptSync(store.paths.identityFile, store.identity);
+      writeIdentityReceiptSync(
+        store.paths.identityFile,
+        store.identity,
+        writingFor(store.options.isRequired !== false),
+      );
       store.isReceiptStale = false;
     } catch (error: unknown) {
       if (error instanceof Error && !store.isReceiptStale) {

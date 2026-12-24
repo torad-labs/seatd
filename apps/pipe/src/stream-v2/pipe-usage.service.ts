@@ -2,7 +2,10 @@ import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
-import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
+import {
+  type RecordWriting,
+  writePrivateJsonAtomic,
+} from "../adapters/host-files/pipe-journal-dir.adapter.ts";
 import { isMetered } from "../metering-v2/fleet-meter.policy.ts";
 import { createFleetMeterConsumer } from "../metering-v2/fleet-meter.service.ts";
 import type { SeatOwnerBinding } from "../metering-v2/fleet-meter.types.ts";
@@ -14,6 +17,12 @@ interface Metered {
   readonly journal: PipeJournal;
   /** The driver whose facts are counted, and the inputs it has handed to its program. Without one all facts are. */
   readonly driver?: { readonly generation: number; readonly dispatched: ReadonlyMap<string, PipeAction> };
+}
+
+/** Where the count is saved, and how. */
+interface Saved {
+  readonly directory: string;
+  readonly writing: RecordWriting;
 }
 
 function binding(action: PipeAction | undefined): SeatOwnerBinding | undefined {
@@ -28,7 +37,7 @@ function binding(action: PipeAction | undefined): SeatOwnerBinding | undefined {
 // dispatched input. Neither admission nor a same-ID control establishes ownership.
 function followUsage(
   { catalog, journal, driver }: Metered,
-  directory: string,
+  { directory, writing }: Saved,
   err: (line: string) => void,
 ): void {
   const meter = createFleetMeterConsumer({ catalog });
@@ -36,7 +45,7 @@ function followUsage(
   /** Each count replaces the one before, so one the disk does not take is made up for by the next. */
   function save(at: number): void {
     try {
-      writePrivateJsonAtomic(`${directory}/usage.json`, meter.snapshot(at));
+      writePrivateJsonAtomic(`${directory}/usage.json`, meter.snapshot(at), writing);
       isBehind = false;
     } catch (error: unknown) {
       if (!isBehind) {

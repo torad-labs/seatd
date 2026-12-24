@@ -227,11 +227,12 @@ class JournalRetention {
 
   #record(kept: number): void {
     const record = { at: this.#options.now(), kept, budget: this.#options.budget };
-    // One that cannot be written, as on a full disk, only has the next launcher look for itself.
+    // One that is lost, or cannot be written as on a full disk, only has the next launcher look for itself.
     replacePrivateFile(`${this.#root}/sweep.json`, new TextEncoder().encode(JSON.stringify(record)), {
       mode: PRIVATE_FILE_MODE,
       unique: crypto.randomUUID(),
       isHidden: true,
+      isSynced: false,
     });
   }
 

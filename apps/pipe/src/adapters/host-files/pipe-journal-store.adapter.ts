@@ -8,7 +8,7 @@ import type {
 } from "../../stream-v2/pipe-journal.types.ts";
 import { createJournalBroker } from "../../stream-v2/pipe-journal-broker.memory.ts";
 import { appendToStore, sealStore } from "./pipe-journal-append.adapter.ts";
-import { writeIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
+import { writeIdentityReceiptSync, writingFor } from "./pipe-journal-dir.adapter.ts";
 import {
   applyStoreTransition,
   buildFileJournalFacade,
@@ -107,7 +107,7 @@ function beginStore(
     isReceiptStale: false,
   };
   try {
-    writeIdentityReceiptSync(paths.identityFile, store.identity);
+    writeIdentityReceiptSync(paths.identityFile, store.identity, writingFor(options.isRequired !== false));
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -138,6 +138,7 @@ function openPipeJournalFiles(options: FileJournalOptions): OpenedFileJournal {
   }
   const journal = buildFileJournalFacade({
     paths: store.paths,
+    writing: writingFor(options.isRequired !== false),
     frames: store.frames,
     watermarks: store.watermarks,
     broker: store.broker,
