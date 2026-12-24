@@ -11,7 +11,7 @@ function defineMarkTests(create: CreateRepository): void {
     repository.put(declarationFor("builder-b", { workDir: "/b2", updatedAt: 2000 }));
     repository.move(seatNamed("builder-a"), declarationFor("builder-d", { workDir: "/a", updatedAt: 3000 }));
     repository.remove(seatNamed("builder-c"));
-    // They come in no order to rely on.
+    // Each store has an order of its own.
     const marks = [...repository.marks()].sort((left, right) => left.seat.localeCompare(right.seat));
     expect(marks).toEqual([
       { seat: seatNamed("builder-b"), workDir: "/b2", updatedAt: 2000 },

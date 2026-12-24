@@ -127,14 +127,22 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
 });
 
 /* The name watch asks for them every two seconds, and the rows, with their environments, are thousands of pages. */
-test("the marks are read from the index that holds them, and none of the rows with them", () => {
+test("the marks are read from the index that holds them and from none of the rows, whatever an old ANALYZE counted", () => {
   using seatd = openSeatdDatabase({ path: ":memory:" });
-  const steps = seatd.database
-    .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${String(selectMarks(seatd.database))}`)
-    .all();
-  expect(steps.map((step) => step.detail)).toEqual([
-    "SCAN seat_declarations USING COVERING INDEX seat_declarations_marks",
-  ]);
+  const steps = (): readonly string[] =>
+    seatd.database
+      .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${String(selectMarks(seatd.database))}`)
+      .all()
+      .map((step) => step.detail);
+  const fromTheirIndex = ["SCAN seat_declarations USING COVERING INDEX seat_declarations_marks"];
+  expect(steps()).toEqual(fromTheirIndex);
+
+  // Run by hand while there were few declarations, and before there was an index of their marks.
+  seatd.database.run("ANALYZE");
+  const counted = "'seat_declarations', 'sqlite_autoindex_seat_declarations_1', '300 1'";
+  seatd.database.run(`INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (${counted})`);
+  seatd.database.run("ANALYZE sqlite_schema");
+  expect(steps()).toEqual(fromTheirIndex);
 });
 
 describe("create-only declarations", () => {

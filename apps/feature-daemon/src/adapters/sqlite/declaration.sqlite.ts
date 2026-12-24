@@ -206,12 +206,15 @@ function cleanStoredEnvs(database: Database): void {
   })();
 }
 
-/** Every declaration's mark, in the order of the index that holds them, so that none of the rows is read. */
+/**
+ * Every declaration's mark, from the index that holds them, so that none of the rows is read. The index is named, since
+ * SQLite takes the other one by seat, and with it every row, where an old `ANALYZE` counted few declarations.
+ */
 export function selectMarks(
   database: Database,
 ): Statement<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []> {
   return database.query(
-    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations ORDER BY seat ASC",
+    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations INDEXED BY seat_declarations_marks ORDER BY seat ASC",
   );
 }
 
