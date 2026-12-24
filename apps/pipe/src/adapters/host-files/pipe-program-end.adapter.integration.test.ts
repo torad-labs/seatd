@@ -135,7 +135,7 @@ const RUNNABLE = 0o700;
 async function launchTwice(root: string, script: string): Promise<number> {
   const program = ["--", "/bin/sh", "-c", script];
   const wrapper = `${root}/wrapper`;
-  writeFileSync(wrapper, "#!/bin/sh\nsleep 1 &\nexit 1\n", { mode: RUNNABLE });
+  writeFileSync(wrapper, "#!/bin/sh\nsleep 1.5 &\nexit 1\n", { mode: RUNNABLE });
   const argv = [wrapper, ...program];
   const plan = { seat: SEAT, token: SEAT_TOKEN, argv, env: {}, scope: "seatd-spawn-none.scope" };
   const daemon = await standIn({ pipeSpawn: { ok: true, result: plan } });

@@ -165,7 +165,7 @@ The output contains `source`, `seq`, `child`, `at`, `fact`, `evidence` and `payl
 A process exit is evidence of that process exiting, **not** proof that every process
 exited or the build passed. Check the child, PID, code and coverage. To wait for the end of a program whose adapter
 takes no action and has all four facts of `process@1`, observe `launcherClosed`, which comes once and last
-([adapters](pipe-adapters-v2.md)): the program's own `processExited` fact before it has its code. The wait fails when an
+([adapters](pipe-adapters-v2.md)): the program's own `processExited` fact before it, the one with the same `child`, has its code. The wait fails when an
 output was cut, as when something the program started still holds it, and lasts until its deadline when the launcher
 was killed. An observer never
 reserves a worker, writes input, answers a prompt, drains, stops or archives the pipe.
