@@ -3,7 +3,6 @@ import {
   type DeferredStamp,
   LEADER_VANISHED_CAUSE,
   PROVEN_UNSEEN_EXIT,
-  type ScopeStopLimits,
   type SeatEffect,
   type SeatExit,
   type SeatLifecycleEvent,
@@ -12,6 +11,10 @@ import {
   UNOBSERVED_EXIT,
 } from "./seat.types.ts";
 import { classifySeatExit } from "./seat-exit.policy.ts";
+import type { ScopeStopLimits } from "./seat-scope-stop.types.ts";
+
+/** What a stop that did not fail says of a seat's scope. */
+type ScopeStopAnswer = Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>["outcome"];
 
 /** The stamp a kill whose delivery is proved writes. */
 const KILLED_STAMP: SeatEffect = Object.freeze({ kind: "stampEpisode", reason: "killed", cause: undefined });
@@ -106,31 +109,39 @@ function exitFromKilling(
       deferredStamp: end,
       isKillUnconfirmed: end !== undefined,
       scopeStopAttempts: state.scopeStopAttempts,
+      isScopeStopOutdated: state.isScopeStopOutdated,
       scopeStops: state.scopeStops,
     },
     effects: [],
   };
 }
 
+/** The stop of a seat's scope, started over for a program the last one was not asked of. */
+function firstStopOf(scope: ScopeName): SeatEffect {
+  return { kind: "stopScope", scope, attempt: 1 };
+}
+
 /**
  * A stop answered for a kill. One that ended the scope proves the kill landed, so `killed` is stamped now, since the
  * exit may never be observed. One that found nothing to stop (`gone`) delivered nothing, and the exit's own evidence
- * decides when it comes.
+ * decides when it comes. The stop starts over where the seat's program was replaced since it was asked.
  */
 function stopAnsweredFor(
   state: StateOf<"killing">,
-  event: Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>,
+  stop: { readonly scope: ScopeName; readonly outcome: ScopeStopAnswer },
 ): SeatTransition {
-  const isProved = event.outcome === "stopped" && !state.isStamped;
-  const confirmed: StateOf<"killing"> = {
-    ...state,
-    isScopeStopConfirmed: true,
-    isStamped: state.isStamped || isProved,
-  };
-  if (isProved) {
-    return { state: confirmed, effects: [KILLED_STAMP] };
+  const effects: SeatEffect[] = [];
+  if (stop.outcome === "stopped" && !state.isStamped) {
+    effects.push(KILLED_STAMP);
   }
-  return { state: confirmed, effects: [] };
+  const isStamped = state.isStamped || stop.outcome === "stopped";
+  if (state.isScopeStopOutdated) {
+    return {
+      state: { ...state, isStamped, scopeStopAttempts: 1, isScopeStopOutdated: false },
+      effects: [...effects, firstStopOf(stop.scope)],
+    };
+  }
+  return { state: { ...state, isStamped, isScopeStopConfirmed: true }, effects };
 }
 
 /**
@@ -151,9 +162,34 @@ function deferredStampEffects(
 }
 
 /**
+ * The scope of an ended seat was stopped, so the seat settles. Where its program was replaced since that stop was asked
+ * the stop starts over first, for what the next program started, and a kill it proved is stamped now.
+ */
+function stopAnsweredForEnded(
+  state: StateOf<"exitedAwaitingScope">,
+  event: Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>,
+): SeatTransition {
+  if (!state.isScopeStopOutdated) {
+    const settled = settle(state, state.exit);
+    return {
+      state: settled.state,
+      effects: [...deferredStampEffects(state, event), ...settled.effects],
+    };
+  }
+  const startedOver = { ...state, scopeStopAttempts: 1, isScopeStopOutdated: false };
+  if (state.isKillUnconfirmed && event.outcome === "stopped") {
+    return {
+      state: { ...startedOver, deferredStamp: undefined, isKillUnconfirmed: false },
+      effects: [KILLED_STAMP, firstStopOf(state.scope)],
+    };
+  }
+  return { state: startedOver, effects: [firstStopOf(state.scope)] };
+}
+
+/**
  * A pipe seat's program was replaced after the seat was killed: its caller was between two programs as the kill landed,
- * or went back to the one before. The kill ends that program too, so the seat ends only once it has. A stop still to
- * answer answers for the program the seat has by then, and one that answered already is asked again.
+ * or went back to the one before. The kill ends that program too, so the seat ends only once it has: a stop that
+ * answered already starts over, and one yet to answer does once it has.
  */
 function replacedInKilling(
   state: StateOf<"killing">,
@@ -165,11 +201,11 @@ function replacedInKilling(
     return { state: moved, effects: [move, { kind: "killProcess" }] };
   }
   if (!state.isScopeStopConfirmed) {
-    return { state: moved, effects: [move] };
+    return { state: { ...moved, isScopeStopOutdated: true }, effects: [move] };
   }
   return {
     state: { ...moved, scopeStopAttempts: 1, isScopeStopConfirmed: false },
-    effects: [move, { kind: "stopScope", scope: state.scope, attempt: 1 }],
+    effects: [move, firstStopOf(state.scope)],
   };
 }
 
@@ -198,7 +234,7 @@ export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent
     return rejected(state, event);
   }
   if (event.kind === "scopeStopped") {
-    return stopAnsweredFor(state, event);
+    return stopAnsweredFor(state, { scope: state.scope, outcome: event.outcome });
   }
   if (event.kind !== "scopeStopFailed") {
     return rejected(state, event);
@@ -208,7 +244,8 @@ export function fromKilling(state: StateOf<"killing">, event: SeatLifecycleEvent
   }
   const attempt = state.scopeStopAttempts + 1;
   return {
-    state: { ...state, scopeStopAttempts: attempt },
+    // The retry is asked of the program the seat has by then.
+    state: { ...state, scopeStopAttempts: attempt, isScopeStopOutdated: false },
     // The leader is signaled as damage control while the stop is retried (`pty/Lifecycle.kt:1207-1217`).
     effects: [
       { kind: "killProcess" },
@@ -222,20 +259,15 @@ export function fromExitedAwaitingScope(
   event: SeatLifecycleEvent,
 ): SeatTransition {
   switch (event.kind) {
-    case "scopeStopped": {
-      const settled = settle(state, state.exit);
-      return {
-        state: settled.state,
-        effects: [...deferredStampEffects(state, event), ...settled.effects],
-      };
-    }
+    case "scopeStopped":
+      return stopAnsweredForEnded(state, event);
     case "scopeStopFailed": {
       if (!hasAttemptsLeft(state.scopeStopAttempts, state.scopeStops)) {
         return toStuck(state, { pid: undefined, scope: state.scope, exit: state.exit });
       }
       const attempt = state.scopeStopAttempts + 1;
       return {
-        state: { ...state, scopeStopAttempts: attempt },
+        state: { ...state, scopeStopAttempts: attempt, isScopeStopOutdated: false },
         effects: [
           { kind: "scheduleScopeStop", scope: state.scope, attempt, delayMs: state.scopeStops.retryDelayMs },
         ],
@@ -243,14 +275,8 @@ export function fromExitedAwaitingScope(
     }
     case "leaderReplaced":
       // The end stands. The program started since is killed wherever it is, as it may still be entering the scope, and
-      // one more stop of the scope ends what it started there.
-      return {
-        state,
-        effects: [
-          { kind: "killProcess" },
-          { kind: "stopScope", scope: state.scope, attempt: state.scopeStopAttempts },
-        ],
-      };
+      // the stop starts over once it has answered, for what that program started there.
+      return { state: { ...state, isScopeStopOutdated: true }, effects: [{ kind: "killProcess" }] };
     default:
       return rejected(state, event);
   }

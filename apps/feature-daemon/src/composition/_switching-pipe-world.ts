@@ -98,18 +98,28 @@ async function betweenPrograms(): Promise<Switching> {
   };
 }
 
-/** Holds back the answer of the `nth` stop of a scope asked from here until `answer` is called, as a slow host does. */
-function holdStop({ scopes }: SeatWorld, nth = 1): { answer(): Promise<void> } {
+/**
+ * Holds back the answer of a stop of a scope, the `nth` asked from here, until `answer` is called, as a slow host does.
+ * Given `finds`, the stop looks into the scope only then, as one by signals may, and ends that program with the rest.
+ */
+function holdStop(
+  { scopes }: SeatWorld,
+  { nth = 1, finds }: { readonly nth?: number; readonly finds?: number | undefined } = {},
+): { answer(): Promise<void> } {
   const held = Promise.withResolvers<void>();
   const { stop } = scopes;
   let asked = 0;
   scopes.stop = async (scope: ScopeName, leader?: number): Promise<ScopeStopOutcome> => {
     asked += 1;
-    const isHeld = asked === nth;
-    const outcome = await stop(scope, leader);
-    if (isHeld) {
-      await held.promise;
+    if (asked !== nth) {
+      return await stop(scope, leader);
     }
+    if (finds !== undefined) {
+      await held.promise;
+      return await stop(scope, finds);
+    }
+    const outcome = await stop(scope, leader);
+    await held.promise;
     return outcome;
   };
   return {

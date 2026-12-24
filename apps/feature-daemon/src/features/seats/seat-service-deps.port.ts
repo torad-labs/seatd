@@ -21,7 +21,7 @@ import type { EpisodeExtensions, ReplyFields } from "./episode-extensions.port.t
 import type { ExecutableLookup } from "./executable-lookup.port.ts";
 import type { ProviderTrustSettings } from "./provider-trust.policy.ts";
 import type { SeatRepository } from "./seat.repository.ts";
-import type { EpisodeEnd, ScopeStopLimits, SeatExit } from "./seat.types.ts";
+import type { EpisodeEnd, SeatExit } from "./seat.types.ts";
 import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { SeatFacts } from "./seat-facts.port.ts";
 import type { SeatForeground } from "./seat-foreground.port.ts";
@@ -32,6 +32,7 @@ import type { SeatNotices } from "./seat-notices.port.ts";
 import type { SeatOutputLogs } from "./seat-output-log.port.ts";
 import type { PidControl, TreeStop } from "./seat-pipe.port.ts";
 import type { SeatProcessInspector } from "./seat-process-inspection.port.ts";
+import type { ScopeStopLimits } from "./seat-scope-stop.types.ts";
 import type { ScopeLimits, SeatScopes } from "./seat-scopes.port.ts";
 import type { SeatScreens } from "./seat-screens.port.ts";
 import type { SeatStorage } from "./seat-storage.port.ts";

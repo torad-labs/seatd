@@ -38,6 +38,11 @@ function waitOf(presence: Presence | undefined, now: () => number): number | nul
   return Math.min(Number.MAX_SAFE_INTEGER, meter.humanWaitMs + elapsed);
 }
 
+/** Whether a presence is of the row's seat and program. The program a killed seat is given since is no fact, so not told. */
+function isOf(presence: Presence, row: SeatSummary): boolean {
+  return presence.id === (row.id ?? row.seat) && (presence.phase === "killing" || presence.pid === row.pid);
+}
+
 function phaseOf(row: SeatSummary, presence: Presence | undefined): FleetSeat["process"] {
   if (row.hasExited) {
     return "exited";
@@ -197,7 +202,7 @@ export function createFleetObserver(
     },
     describe(row: SeatSummary): FleetSeat {
       const current = entries.get(row.seat);
-      if (current?.id !== (row.id ?? row.seat) || current.pid !== row.pid) {
+      if (current === undefined || !isOf(current, row)) {
         return observationOf(row, undefined, now);
       }
       return observationOf(row, current, now);

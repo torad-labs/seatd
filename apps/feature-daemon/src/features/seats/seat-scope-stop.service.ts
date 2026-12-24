@@ -88,13 +88,7 @@ export function runScopeStop(
   options: { readonly stop: ScopeStop; onEvent(event: SeatLifecycleEvent): void },
 ): Promise<ScopeStopOutcome> {
   const { stop } = options;
-  const asked = runningLeaderOf(generation);
-  const answer = (outcome: ScopeStopOutcome): ScopeStopOutcome | Promise<ScopeStopOutcome> => {
-    const leader = runningLeaderOf(generation);
-    // The launcher of a pipe seat started another program since this was asked, which says nothing of that one.
-    if (outcome !== "failed" && leader !== undefined && leader !== asked) {
-      return runScopeStop(generation, options);
-    }
+  const answer = (outcome: ScopeStopOutcome): ScopeStopOutcome => {
     options.onEvent(scopeStopEvent(outcome, stop));
     endUnreportedKill(generation, options.onEvent);
     return outcome;
@@ -124,7 +118,7 @@ export function runScopeStop(
       return threw(error);
     }
   };
-  return invokeScopeStop(generation, stop.scope, asked).then(settle, threw);
+  return invokeScopeStop(generation, stop.scope, runningLeaderOf(generation)).then(settle, threw);
 }
 
 export function scheduleScopeStop(

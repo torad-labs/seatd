@@ -123,11 +123,10 @@ function awaitScope(
   return {
     kind: "exitedAwaitingScope",
     seat: state.seat,
-    scope: options.scope,
-    exit: options.exit,
-    deferredStamp: options.deferredStamp,
+    ...options,
     isKillUnconfirmed: false,
     scopeStopAttempts: 1,
+    isScopeStopOutdated: false,
     scopeStops: state.scopeStops,
   };
 }
@@ -225,6 +224,7 @@ function killFromLive(
       scope: state.scope,
       scopeStopAttempts: firstStopAttempts(state.scope),
       isScopeStopConfirmed: false,
+      isScopeStopOutdated: false,
       isStamped: options.stamp !== undefined,
       scopeStops: state.scopeStops,
     },

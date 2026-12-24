@@ -50,6 +50,7 @@ const KILLING: Extract<SeatState, { readonly kind: "killing" }> = {
   scope: undefined,
   scopeStopAttempts: 0,
   isScopeStopConfirmed: false,
+  isScopeStopOutdated: false,
   isStamped: false,
   scopeStops: STOPS,
 };

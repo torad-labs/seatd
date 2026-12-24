@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { PIPE_REPLACE_GRACE_MS } from "#features/seats/seat-pipe-process.service.ts";
+import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import { CALLER_PID, looks, SEAT, settle } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest } from "./_seat-world.ts";
-import { runStopRetries, STOP_ATTEMPT_LIMIT, STUCK_SCOPE_HEAL_MS } from "./_seats-fixtures.ts";
+import { episodeOf, runStopRetries, STOP_ATTEMPT_LIMIT, STUCK_SCOPE_HEAL_MS } from "./_seats-fixtures.ts";
 import { BACK_PID, betweenPrograms, holdStop, NEXT_PID, type Switching } from "./_switching-pipe-world.ts";
 
 /*
@@ -19,6 +20,13 @@ const HUNG_UP = { code: undefined, signal: "SIGHUP" };
 async function killedAndTaken({ world }: Switching): Promise<void> {
   await world.seats.kill(SEAT);
   await world.spawned(spawnRequest(SEAT));
+}
+
+/** How the seat's end is recorded once its launcher has reported that its last program hung up. */
+async function recordedEnd(seat: Switching): Promise<string | undefined> {
+  seat.report({ kind: "exited", exit: HUNG_UP });
+  await settle();
+  return seat.world.stampOf(seat.pipe.spawned.episode)?.reason;
 }
 
 /** The warnings the log has of programs that may run on. */
@@ -88,13 +96,14 @@ describe("a pipe seat killed while its launcher switches its program", () => {
 });
 
 describe("a killed pipe seat whose name another seat has by the time its launcher starts a program", () => {
-  test("has that program ended and its report refused, and the next seat runs on", async () => {
+  test("has that program ended with all in its scope and its report refused, and the next seat runs on", async () => {
     const seat = await betweenPrograms();
-    const { world } = seat;
+    const { world, pipe } = seat;
     await killedAndTaken(seat);
     const taken = world.seats.summary(SEAT);
     expect((await seat.starts(NEXT_PID)).ok).toBe(false);
     expect(seat.isRunning(NEXT_PID)).toBe(false);
+    expect(world.scopes.running).not.toContain(pipe.scope);
     // Reported once more, with the program ended by now.
     expect(seat.report({ kind: "replaced", pid: NEXT_PID }).ok).toBe(false);
     await settle();
@@ -149,26 +158,50 @@ test("a killed pipe seat in no scope has the program its launcher starts next ki
   expect(lives.lifeOf(NEXT_PID).kind).toBe("absent");
 });
 
+test("a killed pipe seat is told as stopping to the fleet while its launcher's next program has yet to end", async () => {
+  const seat = await betweenPrograms();
+  const { clock, seatChanges, seats } = seat.world;
+  const observer = createFleetObserver("epoch-1", { now: () => clock.now(), ledger: () => undefined });
+  seatChanges.subscribe(observer.fact);
+  await seats.kill(SEAT);
+  await seat.startsUnendable(NEXT_PID);
+  const row = seats.summary(SEAT);
+  expect(row?.pid).toBe(NEXT_PID);
+  expect(row && observer.describe(row).process).toBe("stopping");
+});
+
 describe("a killed pipe seat whose launcher starts a program before the kill's own stop has answered", () => {
-  test("ends that program", async () => {
-    const seat = await betweenPrograms();
-    const stop = holdStop(seat.world);
-    const killed = seat.world.seats.kill(SEAT);
-    await seat.starts(NEXT_PID);
-    await stop.answer();
-    expect((await killed).ok).toBe(true);
-    expect(seat.isRunning(NEXT_PID)).toBe(false);
+  test("ends that program, and ends as killed whether that stop ended it or the one after", async () => {
+    for (const finds of [undefined, NEXT_PID]) {
+      const seat = await betweenPrograms();
+      const { world, pipe } = seat;
+      const stop = holdStop(world, { finds });
+      const stopping = world.seats.killEpisode(episodeOf(pipe.spawned));
+      await seat.starts(NEXT_PID);
+      await stop.answer();
+      expect((await stopping).isStopped, String(finds)).toBe(true);
+      expect(seat.isRunning(NEXT_PID), String(finds)).toBe(false);
+      expect(await recordedEnd(seat), String(finds)).toBe("killed");
+    }
   });
 
-  test("ends it too where a spawn at the ceiling has found the program before it ended", async () => {
+  test("ends it too, with all it started, where a spawn at the ceiling has found the program before it ended", async () => {
     const seat = await betweenPrograms();
-    const stop = holdStop(seat.world);
-    const killed = seat.world.seats.kill(SEAT);
-    expect((await seat.world.seats.spawn(spawnRequest("eli-2"))).ok).toBe(false);
+    const { world, pipe } = seat;
+    const stop = holdStop(world);
+    const killed = world.seats.kill(SEAT);
+    expect((await world.seats.spawn(spawnRequest("eli-2"))).ok).toBe(false);
     await seat.starts(NEXT_PID);
+    expect(seat.isRunning(NEXT_PID)).toBe(false);
+    // What it started runs on in the scope, whose next stop fails.
+    world.scopes.failNextStops(1);
     await stop.answer();
     await killed;
-    expect(seat.isRunning(NEXT_PID)).toBe(false);
+    expect((await world.seats.spawn(spawnRequest(SEAT))).ok).toBe(false);
+    await runStopRetries(world, 2);
+    expect(world.scopes.running).toEqual([]);
+    expect(world.stampOf(pipe.spawned.episode)?.reason).toBe("killed");
+    await world.spawned(spawnRequest(SEAT));
   });
 
   test("ends it too where that stop is still at the program before, which had left the scope", async () => {
@@ -178,7 +211,7 @@ describe("a killed pipe seat whose launcher starts a program before the kill's o
     world.scopes.loseLeader(seat.pipe.scope);
     seat.report({ kind: "replacing" });
     // The scope's stop leaves that program, which is ended by itself, and the scope is then stopped once more.
-    const stop = holdStop(world, 2);
+    const stop = holdStop(world, { nth: 2 });
     const killed = world.seats.kill(SEAT);
     await settle();
     expect(seat.isRunning(NEXT_PID)).toBe(false);
