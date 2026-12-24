@@ -1,3 +1,4 @@
+import { signalOwnGroup } from "@seatd/host/_own-group";
 import { translatorProcessIn } from "./_acp-carried-process-scene.ts";
 import { isRunning } from "./_acp-launch-witness-scene.ts";
 import { loseAgent, restartTranslator } from "./_acp-ownership-agent-ops.ts";
@@ -188,7 +189,7 @@ async function exitCommand(run: Run, index: number): Promise<void> {
     return;
   }
   shell.isEndedByRun = true;
-  run.host.kill(-shell.child.pid, "SIGKILL");
+  signalOwnGroup(run.host, shell.child.pid, "SIGKILL");
   await shell.child.exited;
   await Bun.sleep(LISTEN_MS);
 }

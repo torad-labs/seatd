@@ -1,6 +1,6 @@
 /*
  * The JSON the stand-in `agy` reads and writes (`_acp-fake-agy.adapter.ts`), with the narrowing it needs. The
- * stand-in is the provider edge of the product check and imports nothing of seatd's, so it keeps its own.
+ * stand-in is the provider edge of the product check and imports none of the code under test, so it keeps its own.
  */
 
 type Json = null | boolean | number | string | readonly Json[] | JsonObject;

@@ -9,7 +9,6 @@ import { errorCode } from "./acp-error.policy.ts";
  */
 
 const EXITED_STATE = /^Z/u;
-const BLANKS = /\s+/u;
 
 /**
  * A program that starts one child in a process group of the child's own, waits for that child to have exited, says
@@ -43,27 +42,6 @@ function stateOf(pid: number): string {
 /** Whether the process of this pid has exited and waits to be reaped, as the system says. */
 function isExitedUnreaped(pid: number): boolean {
   return EXITED_STATE.test(stateOf(pid));
-}
-
-/**
- * Whether the system's process table, read whole, shows no process of the group that still runs: every process it
- * lists for the group has exited and waits to be reaped, or it lists none. A table that could not be read shows
- * nothing, and is no answer.
- */
-function hasNoneRunning(pgid: number): boolean {
-  const listed = Bun.spawnSync(["ps", "-A", "-o", "pgid=", "-o", "stat="], {
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  if (listed.exitCode !== 0) {
-    return false;
-  }
-  return listed.stdout
-    .toString()
-    .split("\n")
-    .map((line) => line.trim().split(BLANKS))
-    .filter(([group]) => group === String(pgid))
-    .every(([, state]) => EXITED_STATE.test(state ?? ""));
 }
 
 /**
@@ -123,12 +101,4 @@ async function pidSaidBy(child: Saying): Promise<number> {
   return pid;
 }
 
-export {
-  hasNoneRunning,
-  isExitedUnreaped,
-  isOver,
-  KEEPS_AN_EXITED_CHILD,
-  pidSaidBy,
-  stateOf,
-  untilGroupGone,
-};
+export { isExitedUnreaped, isOver, KEEPS_AN_EXITED_CHILD, pidSaidBy, stateOf, untilGroupGone };

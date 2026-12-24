@@ -1,3 +1,4 @@
+import { isEndedState } from "@seatd/host/_own-group";
 import { listenForHooks } from "../adapters/host-files/agy-hook-socket.adapter.ts";
 import { endGroup, type Leader, startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
@@ -183,7 +184,7 @@ function isRunning(child: Pick<Leader, "exitCode" | "signalCode">): boolean {
 
 /**
  * Whether the process of this pid still runs, asked of the system and of nothing under test: a pid no process has, or
- * one whose process has exited and only waits to be reaped (state `Z`), does not. For a pid the test's own job named.
+ * one whose process has ended (`isEndedState`), does not. For a pid the test's own job named.
  */
 function isProcessRunning(pid: number): boolean {
   const listed = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], {
@@ -191,7 +192,7 @@ function isProcessRunning(pid: number): boolean {
     stderr: "ignore",
   });
   const state = listed.stdout.toString().trim();
-  return state.length > 0 && !state.startsWith("Z");
+  return state.length > 0 && !isEndedState(state);
 }
 
 /**

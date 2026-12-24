@@ -1,3 +1,4 @@
+import { signalOwnGroup } from "@seatd/host/_own-group";
 import { SHUTDOWN_DEADLINE_MS } from "../../feature-daemon/src/features/daemon/daemon.types.ts";
 import { HOLDER_STOP_BUDGET_MS } from "../../terminal-holder/src/server/holder-stop.service.ts";
 import { builtPrograms } from "./_browser-build.adapter.ts";
@@ -68,15 +69,6 @@ async function collect(stream: ReadableStream<Uint8Array>, child: { log: string 
     child.log = `${child.log}${decoder.decode(chunk, { stream: true })}`.slice(-LOG_LIMIT);
   }
 }
-function signalGroup(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
-  try {
-    process.kill(-pid, signal);
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-      throw error;
-    }
-  }
-}
 function startChild(options: CommandOptions): Child {
   const child = Bun.spawn([...options.command], {
     cwd: options.cwd,
@@ -87,7 +79,10 @@ function startChild(options: CommandOptions): Child {
     stderr: "pipe",
   });
   const output = { log: "" };
-  const timer = setTimeout(() => signalGroup(child.pid, "SIGKILL"), options.timeout ?? BUILD_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => signalOwnGroup(process, child.pid, "SIGKILL"),
+    options.timeout ?? BUILD_TIMEOUT_MS,
+  );
   return {
     process: child,
     exited: child.exited.finally(() => clearTimeout(timer)),
@@ -100,7 +95,7 @@ function startChild(options: CommandOptions): Child {
   };
 }
 async function endGroup(child: Child, program: string): Promise<void> {
-  signalGroup(child.process.pid, "SIGKILL");
+  signalOwnGroup(process, child.process.pid, "SIGKILL");
   const description = `the output of ${program} (pid ${child.process.pid}) to close after its process group was killed, so a process outside the group still holds it open`;
   await withinDeadline(child.drained, { limitMs: DRAIN_AFTER_KILL_TIMEOUT_MS, description });
 }
@@ -196,8 +191,8 @@ async function waitForGateway(origin: string, child: Child): Promise<void> {
 async function stopService({ child, name, stopTimeoutMs }: Service): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (child.process.exitCode === null) {
-    signalGroup(child.process.pid, "SIGTERM");
-    timer = setTimeout(() => signalGroup(child.process.pid, "SIGKILL"), stopTimeoutMs);
+    signalOwnGroup(process, child.process.pid, "SIGTERM");
+    timer = setTimeout(() => signalOwnGroup(process, child.process.pid, "SIGKILL"), stopTimeoutMs);
   }
   const exitCode = await child.exited.finally(() => clearTimeout(timer));
   await endGroup(child, name);

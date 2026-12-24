@@ -1,11 +1,11 @@
+import { isEndedState, signalOwnGroup } from "@seatd/host/_own-group";
 import { type End, endOwned, own } from "./_acp-owned-processes.ts";
 
 /*
  * What the operating system says of the shell jobs a product test started, and their end. Nothing here reads a
- * protocol frame: a job is alive when the process table lists a member of its group that is not a zombie, and gone
- * when it lists none. `ps -A -o pid=,pgid=,stat=` reads the same on Linux and macOS; a zombie (`Z`) has exited and
- * only waits to be reaped, so it counts as gone, and signal 0 is asked as a second witness that can only ever
- * confirm an end (a group with nobody in it answers ESRCH).
+ * protocol frame: a job is alive when the process table lists a member of its group that has not ended
+ * (`isEndedState`), and gone when it lists none. `ps -A -o pid=,pgid=,stat=` reads the same on Linux and macOS, and
+ * signal 0 is asked as a second witness that can only ever confirm an end (a group with nobody in it answers ESRCH).
  *
  * Every group a test registers is killed when its end runs, whatever the test's outcome (`_acp-owned-processes.ts`),
  * and `leftBehind` names the groups still alive for the suite's last look. A group is the test's own only while one
@@ -42,7 +42,7 @@ function processTable(): readonly ProcessRow[] {
 }
 
 function isLive(row: ProcessRow): boolean {
-  return !row.state.startsWith("Z");
+  return !isEndedState(row.state);
 }
 
 function errorCodeOf(error: unknown): string | undefined {
@@ -125,15 +125,8 @@ function isOwnGroup(pgid: number, mark: string): boolean {
 
 /** Ends a whole group the test started; a group already gone, or no longer the test's, is left alone. */
 function killGroup(pgid: number, mark: string): void {
-  if (!isOwnGroup(pgid, mark)) {
-    return;
-  }
-  try {
-    process.kill(-pgid, "SIGKILL");
-  } catch (error: unknown) {
-    if (errorCodeOf(error) !== NO_SUCH_PROCESS) {
-      throw error;
-    }
+  if (isOwnGroup(pgid, mark)) {
+    signalOwnGroup(process, pgid, "SIGKILL");
   }
 }
 
@@ -142,7 +135,7 @@ const started = new Map<number, string>();
 
 /**
  * Registers a group as the test's own, by the tree its command lines name: its end kills the group and waits for
- * the system to take it down, and the suite's last look counts it.
+ * the system to take it down, and the suite's last look counts it unless that end saw it gone.
  */
 function ownGroup(pgid: number, mark: string): End {
   started.set(pgid, mark);
@@ -151,9 +144,13 @@ function ownGroup(pgid: number, mark: string): End {
     // What was registered before the group, as its tree's removal, ends after it: only once nobody of the group is
     // left to write there again.
     const deadline = Date.now() + SETTLE_MS;
-    while (isGroupAlive(pgid) && isOwnGroup(pgid, mark) && Date.now() < deadline) {
+    while (isGroupAlive(pgid) && isOwnGroup(pgid, mark)) {
+      if (Date.now() >= deadline) {
+        return;
+      }
       Bun.sleepSync(SETTLE_STEP_MS);
     }
+    started.delete(pgid);
   });
 }
 

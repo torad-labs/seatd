@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { signalOwnGroup } from "@seatd/host/_own-group";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { hasAgyDone, layFakeAgy, removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
@@ -172,7 +173,7 @@ test.each([
       expect(await isGroupGoneWithin(pid, REAP_BOUND_MS)).toBe(true);
     } finally {
       if (pid > 0 && isGroupAlive(pid)) {
-        process.kill(-pid, "SIGKILL");
+        signalOwnGroup(process, pid, "SIGKILL");
       }
       await stopped(child, root);
     }
