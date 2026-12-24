@@ -40,6 +40,10 @@ export function openSeatdDatabase(options: { readonly path: string }): SeatdData
     // `:memory:` answers "memory" to WAL, which is what it can do; a file answers "wal".
     database.run("PRAGMA journal_mode = WAL");
     database.run("PRAGMA synchronous = NORMAL");
+    // This connection never copies its log into the database: a process of its own does (database-checkpoints.adapter.ts).
+    database.run("PRAGMA wal_autocheckpoint = 0");
+    // A log started again is cut to what it holds, so the file's length says when the next copy is due.
+    database.run("PRAGMA journal_size_limit = 0");
     database.run("PRAGMA foreign_keys = ON");
     applyMigrations(database);
   } catch (error) {

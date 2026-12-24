@@ -10,6 +10,7 @@ import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.a
 import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
+import { createDatabaseCheckpoints } from "#adapters/sqlite/database-checkpoints.adapter.ts";
 import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import {
@@ -35,7 +36,8 @@ import { scopeRootOf } from "./containment.ts";
 import { createDaemonAccess, createRevocationPost, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
-import { holderLaunch, placementWithheld } from "./own-build.ts";
+import { adoptStep } from "./disposal-steps.ts";
+import { databaseCheckpointLaunch, holderLaunch, placementWithheld } from "./own-build.ts";
 import { leaseRoot } from "./root-lease.ts";
 import { droppedEnvironmentDenylistDefaultsOf } from "./runtime-settings.ts";
 import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts";
@@ -134,6 +136,24 @@ function announceStart(config: DaemonConfig, edges: BaseEdges, logger: Logger): 
       dropped,
     });
   }
+}
+
+/** The storage, with the processes that copy its database's log while the daemon runs. */
+function storageOf(
+  config: DaemonConfig,
+  edges: BaseEdges,
+  parts: { readonly clock: Clock; readonly logger: Logger; readonly stack: AsyncDisposableStack },
+): Storage {
+  const { clock, logger, stack } = parts;
+  const { databasePath } = config;
+  const storage = openStorage({ kind: edges.storage, databasePath, logger, now: () => clock.now() }, stack);
+  const launch = databaseCheckpointLaunch(databasePath, config.managerVariables);
+  adoptStep(
+    stack,
+    "the database checkpoints",
+    createDatabaseCheckpoints({ path: databasePath, launch, clock, logger }),
+  );
+  return storage;
 }
 
 /**
@@ -253,7 +273,7 @@ export async function buildBase(
   }
   const lease = leased.value;
   const now = (): number => clock.now();
-  const storage = openStorage({ kind: edges.storage, databasePath: config.databasePath, logger, now }, stack);
+  const storage = storageOf(config, edges, { clock, logger, stack });
   const terminals = seatTerminalsOf(config, edges, { clock, logger });
   // Every seat process is launched, and its episode opened, through this log, so the transcript lookup
   // knows each seat process this run started, where it works as its harness profile reads its launch,
