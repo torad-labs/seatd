@@ -148,6 +148,22 @@ test(
   TIMEOUT_MS,
 );
 
+/** A launcher of its own of this folder, whose clock the test sets. */
+function retentionOf(
+  directory: string,
+  lease: PathLease,
+  budget: number | undefined,
+  now: () => number = Date.now,
+): JournalRetention {
+  return new JournalRetention({
+    directory,
+    folder: "sources",
+    lease,
+    budget: budget?.toString(),
+    now,
+  });
+}
+
 test(
   "what one launcher found answers for the others, until it is old",
   async () => {
@@ -157,14 +173,7 @@ test(
       const own = journals.at(-1) ?? "";
       const budget = halfOf(journals);
       let now = Date.now();
-      const sweep = async (): Promise<number> =>
-        await new JournalRetention({
-          directory: own,
-          folder: "sources",
-          lease: pathLease,
-          budget: String(budget),
-          now: (): number => now,
-        }).sweep();
+      const sweep = async (): Promise<number> => await retentionOf(own, pathLease, budget, () => now).sweep();
       const kept = await sweep();
       const left = journals.filter((directory) => existsSync(directory));
       // More than the folder may hold again, all of it younger than what was left.
@@ -180,20 +189,50 @@ test(
   TIMEOUT_MS,
 );
 
-test("while another launcher looks through the folder, this one removes nothing and has its answer", async () => {
+test(
+  "a journal that can take no more has old ones removed, however lately the folder was looked through",
+  async () => {
+    await inFolder(async (root) => {
+      const pathLease = hostLease();
+      const source = crypto.randomUUID();
+      const directory = `${root}/${source}`;
+      const budget = halfOf(endedJournals(root, pathLease));
+      const retention = retentionOf(directory, pathLease, budget);
+      let full: { readonly reason: string; readonly isPersistent: boolean } | undefined;
+      const looked = Promise.withResolvers<number>();
+      const opened = openPipeJournalFiles({
+        directory,
+        source,
+        isRequired: false,
+        failAppend: () => full,
+        keptBytes: async (isAfterLoss: boolean): Promise<number> => {
+          const kept = await retention.sweep(isAfterLoss);
+          looked.resolve(kept);
+          return kept;
+        },
+      });
+      await retentionOf(directory, pathLease, budget).sweep();
+      const added = endedJournals(root, pathLease);
+      full = { reason: "ENOSPC", isPersistent: true };
+      opened.journal.append({ kind: "output", descriptor: "stdout", text: TEXT }, { child: 1 });
+      await looked.promise;
+      expect(added.every((journal) => existsSync(journal))).toBe(false);
+      opened.close();
+    });
+  },
+  TIMEOUT_MS,
+);
+
+test("while another launcher looks through the folder, this one gives up nothing it cannot judge", async () => {
   await inFolder(async (root) => {
     const pathLease = hostLease();
     const journals = endedJournals(root, pathLease);
+    const own = journals.at(-1) ?? "";
     const other = pathLease.begin(`${root}/sweep`);
-    const retention = new JournalRetention({
-      directory: journals.at(-1) ?? "",
-      folder: "sources",
-      lease: pathLease,
-      budget: "1",
-      now: (): number => Date.now(),
-    });
-    expect(await retention.sweep()).toBe(1);
-    expect(journals.every((directory) => existsSync(directory))).toBe(true);
     expect(other.ok).toBe(true);
+    // Its share is not known without the look, so it is told to keep all it has.
+    expect(await retentionOf(own, pathLease, undefined).sweep()).toBe(Number.MAX_SAFE_INTEGER);
+    expect(await retentionOf(own, pathLease, 1).sweep()).toBe(1);
+    expect(journals.every((directory) => existsSync(directory))).toBe(true);
   });
 });

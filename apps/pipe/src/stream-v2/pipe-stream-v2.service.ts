@@ -116,7 +116,7 @@ function openResources(options: PipeStreamV2Options, retention: JournalRetention
     directory: options.directory,
     // A workflow acts on what is recorded, so it stops where the record does. Any other program outlives its record.
     isRequired: options.isManaged === true,
-    keptBytes: (): Promise<number> => retention.sweep(),
+    keptBytes: (isAfterLoss: boolean): Promise<number> => retention.sweep(isAfterLoss),
     ...(options.source !== undefined && { source: options.source }),
     ...(options.seat !== undefined && { seat: options.seat }),
     ...(options.episode !== undefined && { episode: options.episode }),

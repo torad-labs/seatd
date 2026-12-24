@@ -38,7 +38,7 @@ interface FileJournalOptions {
   /** How large one file grows before the next is started. */
   readonly segmentBytes?: number;
   /** The bytes this journal may keep, asked when a file is full. Nothing is deleted without it. */
-  keptBytes?(): Promise<number>;
+  keptBytes?(isAfterLoss: boolean): Promise<number>;
   failAppend?(): { readonly reason: string; readonly isPersistent: boolean } | undefined;
   onUnhealthy?(reason: string): void;
 }

@@ -127,10 +127,19 @@ class JournalRetention {
     return isDaemonKept(directory);
   }
 
-  #budget(held: number): number {
+  /** The budget the user set, if any. */
+  #fixedBudget(): number | undefined {
     const { budget } = this.#options;
     if (budget !== undefined && WHOLE.test(budget)) {
       return Number(budget);
+    }
+    return undefined;
+  }
+
+  #budget(held: number): number {
+    const fixed = this.#fixedBudget();
+    if (fixed !== undefined) {
+      return fixed;
     }
     const { bavail, bsize } = statfsSync(this.#options.directory);
     return Math.floor((bavail * bsize + held) / DISK_SHARE);
@@ -180,11 +189,6 @@ class JournalRetention {
     return isRemoved;
   }
 
-  /** How much this one may keep when nothing is known of its siblings. */
-  #ownBudget(): number {
-    return this.#budget(this.#storedAt(this.#options.directory)?.bytes ?? 0);
-  }
-
   /** The lease of looking through the folder. It is made by whoever looks first, and only given back after. */
   #takeFolder(): Result<HeldPathLease, PathLeaseRefused> {
     const path = `${this.#root}/sweep`;
@@ -231,17 +235,16 @@ class JournalRetention {
     });
   }
 
-  /** One launcher at a time looks through a folder. While another does, or has lately, this one does not. */
+  /**
+   * One launcher at a time looks through a folder. While another does, a recent answer serves. Without one this
+   * journal's share cannot be known, and nothing of it is given up beyond a budget that was fixed.
+   */
   async #sweepShared(names: RegExp): Promise<number> {
     const held = this.#takeFolder();
     if (!held.ok) {
-      return this.#recentAnswer() ?? this.#ownBudget();
+      return this.#recentAnswer() ?? this.#fixedBudget() ?? Number.MAX_SAFE_INTEGER;
     }
     try {
-      const recent = this.#recentAnswer();
-      if (recent !== undefined) {
-        return recent;
-      }
       const kept = await this.#sweepFolder(names);
       this.#record(kept);
       return kept;
@@ -251,13 +254,20 @@ class JournalRetention {
   }
 
   /**
-   * Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. Asked again
-   * before it has answered, it gives both the one answer.
+   * Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. A recent
+   * answer serves in place of a look, except after a write failed: then what takes the space goes now. Asked again
+   * while a look is under way, it gives both the one answer.
    */
-  sweep(): Promise<number> {
+  sweep(isAfterLoss = false): Promise<number> {
     const names = this.#names;
     if (names === undefined) {
-      return Promise.resolve(this.#ownBudget());
+      return Promise.resolve(this.#budget(this.#storedAt(this.#options.directory)?.bytes ?? 0));
+    }
+    if (!isAfterLoss) {
+      const recent = this.#recentAnswer();
+      if (recent !== undefined) {
+        return Promise.resolve(recent);
+      }
     }
     this.#sweeping ??= this.#sweepShared(names).finally(() => {
       this.#sweeping = undefined;
