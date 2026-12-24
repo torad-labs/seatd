@@ -269,8 +269,10 @@ describe("which committed record changes are facts", () => {
     expect(heard).toHaveLength(SECOND);
   });
 
-  test("replacing a live program names both leaders under the same episode", () => {
+  test("replacing a live program names both leaders under the same episode, and a killed seat's is no fact", () => {
     const { heard, outbox } = recording();
+    outbox.changed(recordOf(KILLING, LEADER), recordOf({ ...KILLING, pid: SUCCESSOR }, SUCCESSOR));
+    expect(heard).toEqual([]);
     outbox.changed(recordOf(LIVE, LEADER), recordOf({ ...LIVE, pid: SUCCESSOR }, SUCCESSOR));
     expect(heard).toEqual([
       {
