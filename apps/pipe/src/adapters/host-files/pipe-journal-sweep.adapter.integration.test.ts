@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { inFolder, TEXT } from "../adapters/host-files/_journal-scene.ts";
-import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.adapter.ts";
-import { pipeHost } from "../composition/platform.ts";
-import { type PipeTimer, SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
-import { openPipeStreamV2 } from "./pipe-stream-v2.service.ts";
+import { ofThisPlatform } from "@seatd/host/_platform-tests";
+import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
+import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
+import type { PathLease } from "@seatd/host/path-lease.port";
+import { type PipeTimer, SYSTEM_TIMER } from "../../pipe/pipe-timer.service.ts";
+import { openPipeStreamV2 } from "../../stream-v2/pipe-stream-v2.service.ts";
+import { inFolder, TEXT } from "./_journal-scene.ts";
+import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
 const JOURNALS = 300;
 const EXIT = 3;
@@ -43,13 +46,17 @@ test(
         },
       };
       const source = crypto.randomUUID();
+      const pathLease = ofThisPlatform({
+        darwin: createFlockPathLease,
+        linux: (): PathLease => createAbstractPathLease({ prefix: "sweep-test-" }),
+      })();
       const session = openPipeStreamV2({
         directory: `${root}/${source}`,
         folder: "sources",
         source,
         cwd: root,
         argv: ["/bin/sh"],
-        pathLease: pipeHost().pathLease,
+        pathLease,
         signals: new Map(),
         timer,
         journalBytes: "1",
