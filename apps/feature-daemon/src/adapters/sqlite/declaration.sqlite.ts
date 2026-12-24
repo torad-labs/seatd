@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database, Statement } from "bun:sqlite";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
 import type {
   DeclarationMark,
@@ -206,30 +206,13 @@ function cleanStoredEnvs(database: Database): void {
   })();
 }
 
-interface KeptMarks {
-  list(): readonly DeclarationMark[];
-  /** For each write of a declaration, after which they are read again. */
-  forget(): void;
-}
-
-/**
- * The marks of the declarations, kept from one read of them to the next write of one. The name watch asks for them every
- * two seconds, and the rows lie on hundreds of pages of the file, with their environments between them.
- */
-function keptMarks(database: Database): KeptMarks {
-  const select = database.query<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []>(
-    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
+/** Every declaration's mark, in the order of the index that holds them, so that none of the rows is read. */
+export function selectMarks(
+  database: Database,
+): Statement<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []> {
+  return database.query(
+    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations ORDER BY seat ASC",
   );
-  let kept: readonly DeclarationMark[] | undefined;
-  return {
-    list: (): readonly DeclarationMark[] => {
-      kept ??= select.all().map((row) => ({ ...row, seat: readSeatName(row.seat) }));
-      return kept;
-    },
-    forget: (): void => {
-      kept = undefined;
-    },
-  };
 }
 
 /**
@@ -248,6 +231,7 @@ export function createDeclarationRepositorySqlite(options: {
   const selectAll = database.query<DeclarationRow, []>(
     "SELECT seat, provider, work_dir AS workDir, model, effort, extra_args AS extraArgs, env, seat_group AS seatGroup, work_label AS workLabel, harness_session_id AS harnessSessionId, endpoint, declared_at AS declaredAt, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
   );
+  const marks = selectMarks(database);
   const selectExists = database.query<{ present: number }, [string]>(
     "SELECT 1 AS present FROM seat_declarations WHERE seat = ? LIMIT 1",
   );
@@ -258,7 +242,6 @@ export function createDeclarationRepositorySqlite(options: {
     "INSERT INTO seat_declarations (seat, provider, work_dir, model, effort, extra_args, harness_session_id, endpoint, declared_at, updated_at, env, seat_group, work_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(seat) DO NOTHING",
   );
   const del = database.query<Record<string, never>, [string]>("DELETE FROM seat_declarations WHERE seat = ?");
-  const marks = keptMarks(database);
   // A throw from either statement rolls both back; inside a caller's transaction this is a savepoint of it.
   const moveRow = database.transaction((from: string, params: DeclarationParams): boolean => {
     if (insertOnly.run(...params).changes !== 1) {
@@ -277,23 +260,16 @@ export function createDeclarationRepositorySqlite(options: {
       return rowToDeclaration(row);
     },
     list: (): readonly DeclarationRead[] => selectAll.all().map(rowToDeclaration),
-    marks: (): readonly DeclarationMark[] => marks.list(),
+    marks: (): readonly DeclarationMark[] =>
+      marks.all().map((row) => ({ ...row, seat: readSeatName(row.seat) })),
     put: (declaration: StoredDeclaration): void => {
-      marks.forget();
       upsert.run(...declarationParams(declaration));
     },
-    insertIfAbsent: (declaration: StoredDeclaration): boolean => {
-      marks.forget();
-      return insertOnly.run(...declarationParams(declaration)).changes === 1;
-    },
-    move: (from: SeatName, declaration: StoredDeclaration): boolean => {
-      marks.forget();
-      return moveRow(from, declarationParams(declaration));
-    },
-    remove: (seat: SeatName): boolean => {
-      marks.forget();
-      return del.run(seat).changes === 1;
-    },
+    insertIfAbsent: (declaration: StoredDeclaration): boolean =>
+      insertOnly.run(...declarationParams(declaration)).changes === 1,
+    move: (from: SeatName, declaration: StoredDeclaration): boolean =>
+      moveRow(from, declarationParams(declaration)),
+    remove: (seat: SeatName): boolean => del.run(seat).changes === 1,
     has: (seat: SeatName): boolean => selectExists.get(seat) !== null,
   };
 }

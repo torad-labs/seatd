@@ -213,6 +213,20 @@ describe("a Claude Code seat's session name", () => {
   });
 });
 
+test("a person's /rename to a name another seat is declared under is counted past it", async () => {
+  const { daemon, scene, transcript } = await resumedClaudeSeat();
+  unwrap(
+    await daemon.host.declare({ seat: "work-composer-fix", provider: "claude", workDir: scene.workDir }),
+  );
+  await appendTo(transcript, customTitle("Composer fix"));
+  const renamed = await awaitValue(
+    daemon,
+    async () => (await listedRows(daemon.host)).find((row) => row.seat !== "builder-a"),
+    { what: "the seat named after its session" },
+  );
+  expect(renamed.seat).toBe("work-composer-fix-2");
+});
+
 describe("the name a launch's own arguments set", () => {
   test("the launch's own title leaves the seat alone until a person changes it", async () => {
     const { daemon, transcript } = await resumedClaudeSeat(customTitle("eli"), ["-n", "eli"]);

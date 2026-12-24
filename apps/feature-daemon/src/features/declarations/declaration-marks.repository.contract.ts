@@ -2,21 +2,21 @@ import { expect, test } from "bun:test";
 import { type CreateRepository, declarationFor, seatNamed } from "./_declaration-contract-fixtures.ts";
 
 function defineMarkTests(create: CreateRepository): void {
-  test("marks tell each row's folder and last change in insertion order, as each put, move and removal leaves them", () => {
+  test("marks tell each row's folder and last change, as puts, moves and removals leave them", () => {
     const repository = create();
-    const told = (): readonly string[] =>
-      repository.marks().map(({ seat, workDir, updatedAt }) => `${seat} ${workDir} ${updatedAt}`);
-    expect(told()).toEqual([]);
+    expect(repository.marks()).toEqual([]);
     repository.put(declarationFor("builder-b", { workDir: "/b" }));
-    expect(told()).toEqual(["builder-b /b 1000"]);
-    repository.insertIfAbsent(declarationFor("builder-a", { workDir: "/a" }));
-    expect(told()).toEqual(["builder-b /b 1000", "builder-a /a 1000"]);
+    repository.put(declarationFor("builder-a", { workDir: "/a" }));
+    repository.put(declarationFor("builder-c", { workDir: "/c" }));
     repository.put(declarationFor("builder-b", { workDir: "/b2", updatedAt: 2000 }));
-    expect(told()).toEqual(["builder-b /b2 2000", "builder-a /a 1000"]);
-    repository.move(seatNamed("builder-a"), declarationFor("builder-c", { workDir: "/a", updatedAt: 3000 }));
-    expect(told()).toEqual(["builder-b /b2 2000", "builder-c /a 3000"]);
-    repository.remove(seatNamed("builder-b"));
-    expect(told()).toEqual(["builder-c /a 3000"]);
+    repository.move(seatNamed("builder-a"), declarationFor("builder-d", { workDir: "/a", updatedAt: 3000 }));
+    repository.remove(seatNamed("builder-c"));
+    // They come in no order to rely on.
+    const marks = [...repository.marks()].sort((left, right) => left.seat.localeCompare(right.seat));
+    expect(marks).toEqual([
+      { seat: seatNamed("builder-b"), workDir: "/b2", updatedAt: 2000 },
+      { seat: seatNamed("builder-d"), workDir: "/a", updatedAt: 3000 },
+    ]);
   });
 }
 

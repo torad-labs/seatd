@@ -28,3 +28,11 @@ export const DECLARATION_GROUP_MIGRATION_SQL = "ALTER TABLE seat_declarations AD
  * build from before this migration refuses a store at its schema.
  */
 export const DECLARATION_WORK_MIGRATION_SQL = "ALTER TABLE seat_declarations ADD COLUMN work_label TEXT";
+
+/**
+ * Migration 35: the marks of the declarations, in an index that holds all of each. The name watch reads them every two
+ * seconds, on the daemon's main loop, and the rows lie on thousands of the file's pages, with their environments
+ * between them.
+ */
+export const DECLARATION_MARKS_MIGRATION_SQL =
+  "CREATE INDEX seat_declarations_marks ON seat_declarations(seat, work_dir, updated_at)";

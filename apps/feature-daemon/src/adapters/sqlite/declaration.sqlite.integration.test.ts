@@ -3,8 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { runDeclarationRepositoryContract } from "#features/declarations/declaration.repository.contract.ts";
 import type { CorruptDeclaration, DeclarationRead } from "#features/declarations/declaration.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
-import { createDeclarationRepositorySqlite } from "./declaration.sqlite.ts";
+import { createDeclarationRepositorySqlite, selectMarks } from "./declaration.sqlite.ts";
 import { DECLARATIONS_MIGRATION_SQL } from "./declaration-schema.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
@@ -13,10 +12,6 @@ import { openSeatdDatabase } from "./seatd-database.ts";
 // declarations migration appended to SEATD_MIGRATIONS by the lead. Until that
 // lands, we apply DECLARATIONS_MIGRATION_SQL manually on the in-memory database
 // (wiringNeeds lists the migrations.ts append).
-
-/** With arguments of this length in each, more than the 2 MB of a file that SQLite keeps in memory. */
-const MORE_ROWS_THAN_SQLITE_KEEPS = 1000;
-const ROW_CHARACTERS = 6000;
 
 // Each test opens a database of its own, and they all stay open until the file's tests are done.
 const openDatabases = new DisposableStack();
@@ -131,39 +126,15 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
   });
 });
 
-describe("the marks of declarations nobody writes to", () => {
-  test("are told without reading the file again, so a slow disk holds no one up who asks for them often", async () => {
-    const path = ownDatabasePath("marks");
-    try {
-      using seatd = openSeatdDatabase({ path });
-      const repository = createDeclarationRepositorySqlite({ database: seatd.database });
-      const cell = JSON.stringify(["x".repeat(ROW_CHARACTERS)]);
-      for (let row = 0; row < MORE_ROWS_THAN_SQLITE_KEEPS; row += 1) {
-        insertRow(seatd.database, `builder-${row}`, cell);
-      }
-      const told = repository.marks();
-      expect(told).toHaveLength(MORE_ROWS_THAN_SQLITE_KEEPS);
-      // Both files are cut to nothing, so whatever is read from them now fails.
-      await Promise.all([Bun.write(path, ""), Bun.write(`${path}-wal`, "")]);
-      expect(() => repository.list()).toThrow();
-      expect(repository.marks()).toEqual(told);
-    } finally {
-      removeOwnDatabase(path);
-    }
-  });
-
-  test("are what they were once a write of them was rolled back", () => {
-    const database = openDeclarationsDatabase();
-    const repository = createDeclarationRepositorySqlite({ database });
-    insertRow(database, "builder-a", "[]");
-    const told = repository.marks();
-    const failing = database.transaction(() => {
-      repository.remove(seatNamed("builder-a"));
-      throw new Error("the caller's own");
-    });
-    expect(failing).toThrow("the caller's own");
-    expect(repository.marks()).toEqual(told);
-  });
+/* The name watch asks for them every two seconds, and the rows, with their environments, are thousands of pages. */
+test("the marks are read from the index that holds them, and none of the rows with them", () => {
+  using seatd = openSeatdDatabase({ path: ":memory:" });
+  const steps = seatd.database
+    .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${String(selectMarks(seatd.database))}`)
+    .all();
+  expect(steps.map((step) => step.detail)).toEqual([
+    "SCAN seat_declarations USING COVERING INDEX seat_declarations_marks",
+  ]);
 });
 
 describe("create-only declarations", () => {

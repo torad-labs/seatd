@@ -13,8 +13,8 @@ export interface DeclarationRepository {
   /** Every row in insertion order, a damaged one as a failed read so the rest stay reachable. */
   list(): readonly DeclarationRead[];
   /**
-   * Every row's mark in insertion order, a damaged row's too: nothing else of a row is read, so nothing else of it is
-   * judged. It costs a small part of what `list` does, whose rows carry their environments.
+   * Every row's mark, a damaged row's too, in no order to rely on: nothing else of a row is read, so nothing else of it
+   * is judged. It costs a small part of what `list` does, whose rows carry their environments.
    */
   marks(): readonly DeclarationMark[];
   /**
