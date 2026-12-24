@@ -90,15 +90,19 @@ function writeFrameBytes(
   }
 }
 
+/** Drops this journal's oldest files once it is known how many it may keep. It is written to meanwhile. */
 function trimToBudget(store: LiveJournalStore): void {
-  try {
-    const keptBytes = store.options.keptBytes?.();
-    if (keptBytes !== undefined) {
-      store.frames.trim(keptBytes);
-    }
-  } catch (error: unknown) {
-    process.stderr.write(`seatd-pipe: old journal files could not be removed: ${messageOf(error)}\n`);
-  }
+  store.options
+    .keptBytes?.()
+    .then((keptBytes) => {
+      // A closed journal is an ended one, which goes as a whole.
+      if (!store.isClosed) {
+        store.frames.trim(keptBytes);
+      }
+    })
+    .catch((error: unknown) => {
+      process.stderr.write(`seatd-pipe: old journal files could not be removed: ${messageOf(error)}\n`);
+    });
 }
 
 /** Goes on in a new file once this one is full. A file that cannot be made leaves this one in use. */

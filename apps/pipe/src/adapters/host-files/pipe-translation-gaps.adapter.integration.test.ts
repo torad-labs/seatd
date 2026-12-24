@@ -51,7 +51,7 @@ async function heardLate(
     directory: `${root}/journal`,
     segmentBytes: SEGMENT_BYTES,
     isRequired: false,
-    ...(options.keptBytes !== undefined && { keptBytes: () => options.keptBytes ?? 0 }),
+    ...(options.keptBytes !== undefined && { keptBytes: async () => options.keptBytes ?? 0 }),
     failAppend: () => {
       if (options.isDiskFull === true) {
         return { reason: "ENOSPC", isPersistent: true };
@@ -81,6 +81,7 @@ async function heardLate(
   for (let index = 0; index < MANY; index += 1) {
     journal.append({ kind: "output", descriptor: options.descriptor, text: `${index} ${TEXT}\n` }, CHILD);
   }
+  await Bun.sleep(0);
   journal.seal(0);
   await translation.close();
   opened.close();

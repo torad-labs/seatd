@@ -76,14 +76,6 @@ interface PipeStreamV2Session {
 
 const SWEEP_DELAY_MS = 5000;
 
-function sweepNow(retention: JournalRetention, options: PipeStreamV2Options): void {
-  try {
-    retention.sweep();
-  } catch (error: unknown) {
-    options.err(`seatd-pipe: old journals could not be removed: ${describeError(error)}`);
-  }
-}
-
 const DEFAULT_RAW_CATALOG: PipeCatalogFrameBody = {
   kind: "catalog",
   catalogRev: 1,
@@ -124,7 +116,7 @@ function openResources(options: PipeStreamV2Options, retention: JournalRetention
     directory: options.directory,
     // A workflow acts on what is recorded, so it stops where the record does. Any other program outlives its record.
     isRequired: options.isManaged === true,
-    keptBytes: (): number => retention.sweep(),
+    keptBytes: (): Promise<number> => retention.sweep(),
     ...(options.source !== undefined && { source: options.source }),
     ...(options.seat !== undefined && { seat: options.seat }),
     ...(options.episode !== undefined && { episode: options.episode }),
@@ -244,8 +236,13 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   });
   const resources = openResources(options, retention);
   const { opened, socketServer, managedActions } = resources;
+  const sweepFailed = (error: unknown): void => {
+    options.err(`seatd-pipe: old journals could not be removed: ${describeError(error)}`);
+  };
   // After the program is up: it does not wait for old journals to go.
-  const stopSweep = options.timer.after(SWEEP_DELAY_MS, () => sweepNow(retention, options));
+  const stopSweep = options.timer.after(SWEEP_DELAY_MS, () => {
+    retention.sweep().catch(sweepFailed);
+  });
   const published = publishers(opened.journal, options);
   let reader: AdapterReader | undefined;
   if (options.reader !== undefined) {
@@ -275,7 +272,11 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
         reader?.close();
         (await options.processEvents)?.close();
       } finally {
-        await closeResources(resources, options, exitCode).finally(() => sweepNow(retention, options));
+        try {
+          await closeResources(resources, options, exitCode);
+        } finally {
+          await retention.sweep().catch(sweepFailed);
+        }
       }
     },
   };

@@ -86,19 +86,22 @@ test("a reader that stopped halfway goes on where it was, though all it wants ha
 });
 
 test("a reader whose place was deleted goes on with what is left, in order", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const { journal, close } = openPipeJournalFiles({
       directory: `${root}/journal`,
       segmentBytes: SEGMENT_BYTES,
-      keptBytes: () => KEPT_BYTES,
+      keptBytes: async () => KEPT_BYTES,
     });
     journal.append(CATALOG);
     sayMany(journal);
+    await Bun.sleep(0);
     const seen: number[] = [];
     let last = "";
     for (const frame of journal.from(1)) {
       if (seen.length === 0) {
         sayMany(journal, MANY);
+        // The reader is between two frames while the old files go.
+        await Bun.sleep(0);
       }
       seen.push(frame.seq);
       last = outputs([frame]).at(0) ?? last;
@@ -110,16 +113,17 @@ test("a reader whose place was deleted goes on with what is left, in order", asy
 });
 
 test("a journal that lost its beginning is read whole from its disk too", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const directory = `${root}/journal`;
     const opened = openPipeJournalFiles({
       directory,
       segmentBytes: SEGMENT_BYTES,
-      keptBytes: () => 2 * MANY * TEXT.length,
+      keptBytes: async () => 2 * MANY * TEXT.length,
     });
     opened.journal.append(CATALOG);
     sayMany(opened.journal);
     sayMany(opened.journal, MANY);
+    await Bun.sleep(0);
     const kept = opened.journal.after(0);
     opened.journal.seal(0);
     opened.close();

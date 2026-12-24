@@ -36,12 +36,12 @@ test("a journal goes on in new files and reads as one, from any place in it", as
 });
 
 test("a journal over its budget loses its oldest files, and what is left can still be read", async () => {
-  await inFolder((root) => {
+  await inFolder(async (root) => {
     const directory = `${root}/journal`;
     const opened = openPipeJournalFiles({
       directory,
       segmentBytes: SEGMENT_BYTES,
-      keptBytes: () => KEPT_BYTES,
+      keptBytes: async () => KEPT_BYTES,
     });
     opened.journal.append(CATALOG);
     opened.journal.append(
@@ -58,6 +58,8 @@ test("a journal over its budget loses its oldest files, and what is left can sti
     for (let index = 0; index < LINES; index += 1) {
       opened.journal.append({ kind: "output", descriptor: "stdout", text: `${index} ${TEXT}\n` }, CHILD);
     }
+    // The old files go once the launcher has a turn.
+    await Bun.sleep(0);
     // Still open, and said long before what is kept.
     expect(opened.journal.snapshotAt().processes).toHaveLength(1);
     opened.journal.seal(0);
