@@ -7,6 +7,7 @@ import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { type FrozenHold, holdFrozen, releaseGone } from "./frozen-hold.ts";
+import { lookFacts } from "./look-facts.ts";
 import { type OwnProcesses, sparedOf } from "./own-processes.ts";
 
 /*
@@ -70,40 +71,6 @@ function nextTurn(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);
   });
-}
-
-/** `read`'s answer for `key`, read once and kept in `memo` after. */
-function once<Key, Value extends object>(
-  memo: Map<Key, Value>,
-  entry: { readonly key: Key; read(): Value },
-): Value {
-  const kept = memo.get(entry.key);
-  if (kept !== undefined) {
-    return kept;
-  }
-  const value = entry.read();
-  memo.set(entry.key, value);
-  return value;
-}
-
-/**
- * The host's facts as one look reads them: each process's fact, children and environment asked of the host once,
- * however many walks of the look ask again, so a look costs one read of each process and a tree walked twice is walked
- * in memory. Identity is read afresh, since a walk up a process's parents reads each step twice to compare.
- */
-function lookFacts(facts: ProcessFacts): ProcessFacts {
-  const factsRead = new Map<number, ReturnType<ProcessFacts["fact"]>>();
-  const childrenRead = new Map<number, Read<readonly number[]>>();
-  const environmentsRead = new Map<string, ReturnType<ProcessFacts["environment"]>>();
-  return {
-    ...facts,
-    fact: (pid: number): ReturnType<ProcessFacts["fact"]> =>
-      once(factsRead, { key: pid, read: () => facts.fact(pid) }),
-    children: (pid: number): Read<readonly number[]> =>
-      once(childrenRead, { key: pid, read: () => facts.children(pid) }),
-    environment: (pid: number, names: readonly string[]): ReturnType<ProcessFacts["environment"]> =>
-      once(environmentsRead, { key: `${pid} ${names.join(" ")}`, read: () => facts.environment(pid, names) }),
-  };
 }
 
 /** Each of `pids` with the start it was found with. */
@@ -239,12 +206,13 @@ async function freeze(
   return await freeze(stop, { left: looks.left - 1, before: seen });
 }
 
-/** Waits until none of `pids` is the process found under it any more, up to `until`. */
+/** Waits until none of `pids` is the process found under it any more but what refuses its signals, up to `until`. */
 async function goneBy(
   stop: Stop,
   request: { readonly pids: readonly number[]; readonly until: number },
 ): Promise<void> {
-  if (!request.pids.some((pid) => isStillFound(stop, pid)) || performance.now() >= request.until) {
+  const isAwaited = (pid: number): boolean => !stop.refused.has(pid) && isStillFound(stop, pid);
+  if (!request.pids.some(isAwaited) || performance.now() >= request.until) {
     return;
   }
   await Bun.sleep(LOOK_MS);
@@ -257,34 +225,39 @@ function releaseFoundGone(stop: Stop): void {
   releaseGone(stop.deps.hold, identitiesOf(stop, gone));
 }
 
-/** One round: freeze, kill each, and wait for each it killed to be gone. Whether it killed any. */
+/** One round: freeze, kill each, and wait for each to be gone. Whether anything was left to kill. */
 async function killRound(stop: Stop): Promise<Read<boolean>> {
   const frozen = await freeze(stop, { left: FREEZE_LOOKS, before: "" });
   if (frozen.kind !== "known") {
     return frozen;
   }
+  if (frozen.value.length === 0) {
+    return { kind: "known", value: false };
+  }
   await signalAll(stop, { pids: frozen.value, signals: ["SIGKILL"] });
-  const killed = frozen.value.filter((pid) => !stop.refused.has(pid));
-  await goneBy(stop, { pids: killed, until: performance.now() + KILL_WAIT_MS });
+  await goneBy(stop, { pids: frozen.value, until: performance.now() + KILL_WAIT_MS });
   releaseFoundGone(stop);
-  return { kind: "known", value: killed.length > 0 };
+  return { kind: "known", value: true };
 }
 
-/** Freeze-and-kill rounds until one has nothing to kill, `left` at most: what the stop answers. */
+/** Freeze-and-kill rounds until nothing is left, `left` more at most: what the stop answers. */
 async function killRounds(stop: Stop, left: number): Promise<ScopeStopOutcome> {
+  if (left === 0) {
+    if (await emptiedBy(stop, performance.now())) {
+      return "stopped";
+    }
+    stop.deps.logger.warn("a stop failed: processes outlived every round", namesOf(stop));
+    return "failed";
+  }
   const killed = await killRound(stop);
   if (killed.kind !== "known") {
     stop.deps.logger.warn("a stop failed: its processes could not be listed", namesOf(stop));
     return "failed";
   }
-  if (killed.value && left > 1) {
-    return await killRounds(stop, left - 1);
-  }
-  if (await emptiedBy(stop, performance.now())) {
+  if (!killed.value) {
     return "stopped";
   }
-  stop.deps.logger.warn("a stop failed: some of its processes still run", namesOf(stop));
-  return "failed";
+  return await killRounds(stop, left - 1);
 }
 
 /** Hangs up on everything of the stop's scope, waits, then freezes and kills what is left: what the stop answers. */
@@ -320,10 +293,7 @@ function stopScope(
   return run({ deps, ...request, found: new Map(), refused: new Set() });
 }
 
-/**
- * Ends `root` and everything it started, wherever they run: `gone` when the process table does not show that life, as
- * once it has ended.
- */
+/** Ends `root` and all it started, wherever they run: `gone` when the process table no longer shows that life. */
 function stopTree(deps: StopDeps, root: PidIdentity): Promise<ScopeStopOutcome> {
   const found = new Map([[root.pid, root.start]]);
   return run({ deps, scope: undefined, leader: root.pid, found, refused: new Set() });
