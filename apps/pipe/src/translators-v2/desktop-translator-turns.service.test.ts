@@ -112,7 +112,7 @@ const LEFT: readonly {
   readonly errors: readonly string[];
   readonly reason?: string;
 }[] = [
-  { status: "withdrawn", errors: ["interrupted"], reason: "stopped" },
+  { status: "withdrawn", errors: ["[ede_diagnostic] interrupted"], reason: "stopped" },
   { status: "dropped", errors: ["The message was dropped before a turn ran it: no agy"], reason: "no agy" },
   { status: "uncertain", errors: ["The program was lost before it said whether it took this message."] },
 ];

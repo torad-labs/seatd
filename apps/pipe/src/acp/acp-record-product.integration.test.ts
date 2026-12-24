@@ -64,7 +64,7 @@ test("a message is streamed, answered and followed by another, and Desktop's Sto
     await turnEnd(session, 1);
     expect(results(session).at(-1)).toMatchObject({
       subtype: "error_during_execution",
-      errors: ["interrupted"],
+      errors: ["[ede_diagnostic] interrupted"],
     });
     // Nothing ran in the background, so the message ended with the `agy` it was given to.
     expect(await agysIn(session.world.root)).toEqual([]);
