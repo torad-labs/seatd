@@ -17,6 +17,7 @@ interface ProcessRecord {
 
 /** The seats' processes in memory, each in its seat's scope until a test moves it. */
 export interface StatusProcessMemory extends StatusProcessPort {
+  /** The seat's process from now on, in its seat's scope. */
   set(seat: SeatName, record: ProcessRecord): void;
   /** The seat's program moves to another scope, as `systemd-run --user --scope` moves the program it becomes. */
   changeScope(seat: SeatName): void;
@@ -44,6 +45,7 @@ export function createStatusProcessMemory(): StatusProcessMemory {
     },
     set: (seat: SeatName, record: ProcessRecord): void => {
       entries.set(seat, record);
+      moved.delete(seat);
     },
     setPressure: (seat: SeatName, pressure: StatusPressureSnapshot): void => {
       pressures.set(seat, pressure);
@@ -51,6 +53,7 @@ export function createStatusProcessMemory(): StatusProcessMemory {
     remove: (seat: SeatName): void => {
       entries.delete(seat);
       pressures.delete(seat);
+      moved.delete(seat);
     },
   };
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { LIVE_PROCESS, seatNamed } from "./_status-world.ts";
 import { createStatusService, type StatusService } from "./status.service.ts";
 import type { StatusActivityState } from "./status.types.ts";
@@ -37,8 +38,9 @@ const STARTS_AT_MS = 4000;
 const WORKING_WITHIN_MS = 2000;
 /** When the printer starts working while a list waits for the slow seat's first reading. */
 const MIDWAY_MS = 500;
-/** The age at which a reading is taken again. */
-const FRESH_MS = 1000;
+/** An age at which a reading is still fresh, and one at which it no longer is: a reading is fresh for about a second. */
+const FRESH_MS = 300;
+const STALE_MS = 3000;
 /** Enough turns of the microtask queue for a call that waits on nothing to answer. */
 const SETTLE_TURNS = 20;
 
@@ -157,17 +159,32 @@ test("a list row carries what the daemon assessed beside the word protocol 1 rep
   expect(await service.activityStatesOf(seats)).toEqual(["working", "unknown", "working"]);
 });
 
+/** Whether each seat's program changed scope, as a list of `seats` says it now. */
+async function changedScopes(
+  service: StatusService,
+  seats: readonly SeatName[],
+): Promise<readonly boolean[]> {
+  return (await service.listedActivitiesOf(seats)).map((listed) => listed.hasChangedScope);
+}
+
 test("a list says a program changed scope from the seat's reading, which it takes again only once it is not fresh", async () => {
   const { service, process, clock } = world();
-  const said = async (): Promise<readonly boolean[]> =>
-    (await service.listedActivitiesOf([printer, slow])).map((listed) => listed.hasChangedScope);
-  expect(await said()).toEqual([false, false]);
+  const seats = [printer, slow];
+  expect(await changedScopes(service, seats)).toEqual([false, false]);
   process.changeScope(printer);
-  clock.advance(FRESH_MS - 1);
-  expect(await said()).toEqual([false, false]);
-  clock.advance(1);
+  clock.advance(FRESH_MS);
+  expect(await changedScopes(service, seats)).toEqual([false, false]);
+  clock.advance(STALE_MS);
   // The list that finds a reading not fresh answers it, and has a new one taken.
-  await said();
+  await changedScopes(service, seats);
   await settled();
-  expect(await said()).toEqual([true, false]);
+  expect(await changedScopes(service, seats)).toEqual([true, false]);
+});
+
+test("a list never says of a seat's next program that it changed scope because the one before it had", async () => {
+  const { service, process } = world();
+  process.changeScope(printer);
+  expect(await changedScopes(service, [printer])).toEqual([true]);
+  process.set(printer, { ...LIVE_PROCESS, pid: 4 });
+  expect(await changedScopes(service, [printer])).toEqual([false]);
 });
