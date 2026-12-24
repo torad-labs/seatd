@@ -1,6 +1,6 @@
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { PipeStreamV2Body, PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream-v2.types";
-import type { PipeReader } from "../adapters-v2/pipe-adapter.port.ts";
+import type { PipeReader, ReadProgram } from "../adapters-v2/pipe-adapter.port.ts";
 import { textReader } from "../adapters-v2/pipe-lines.policy.ts";
 import type { OutputCut } from "../pipe/pipe-child-capture.adapter.ts";
 
@@ -27,6 +27,9 @@ interface Reading {
 class AdapterReader {
   readonly #reader: PipeReader;
   readonly #stream: ReadStream;
+  /** The last program that ended, and whether the outputs of all were read whole. */
+  #last: { readonly program: ReadProgram; readonly generation: number } | undefined;
+  #isComplete = true;
 
   constructor(reader: PipeReader, stream: ReadStream) {
     this.#reader = reader;
@@ -62,11 +65,22 @@ class AdapterReader {
       },
       exited: (at: number, code: number): void => {
         const isComplete = [...ends.values()].every((cut) => cut === undefined);
-        const { facts, unread } = program.ended({ at, code, isComplete });
-        this.#lack(unread, generation);
-        this.#record(facts, generation);
+        this.#record(program.ended({ at, code, isComplete }), generation);
+        this.#last = { program, generation };
+        this.#isComplete &&= isComplete;
       },
     };
+  }
+
+  /** The launch is over, with all its programs. */
+  close(): void {
+    if (this.#last === undefined) {
+      return;
+    }
+    const { program, generation } = this.#last;
+    const { facts, unread } = program.closed(this.#isComplete);
+    this.#lack(unread, generation);
+    this.#record(facts, generation);
   }
 
   /** Records what the adapter could not make sense of. */

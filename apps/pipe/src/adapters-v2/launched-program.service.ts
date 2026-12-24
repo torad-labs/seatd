@@ -13,10 +13,10 @@ interface ProgramEnd {
   readonly isComplete: boolean;
 }
 type AtEnd = (fields: Fields) => readonly Match[];
-/** What is said of a program's end, and what the adapter's own facts of it could not say. */
+/** What is said once a launch is over, and why some of the adapter's own facts of it could not be. */
 interface Ending {
   readonly facts: readonly AdapterFact[];
-  readonly unread?: string;
+  readonly unread: string | undefined;
 }
 
 /** The facts of a program's life, each as the launcher gives it. */
@@ -37,6 +37,7 @@ class LaunchedProgram {
   readonly #isTold: boolean;
   readonly #processes = new Processes();
   #start: { readonly process: string; readonly at: number } | undefined;
+  #end: (ProgramEnd & { readonly parents: readonly string[] }) | undefined;
 
   constructor(source: Evidence, catalog: AdapterCatalog, atEnd: AtEnd) {
     this.#source = source;
@@ -51,32 +52,49 @@ class LaunchedProgram {
     return this.#tell([{ kind: "start", process, parent: null }]);
   }
 
-  ended({ at, code, isComplete }: ProgramEnd): Ending {
+  ended(end: ProgramEnd): readonly AdapterFact[] {
     if (this.#start === undefined) {
-      return { facts: [] };
+      return [];
+    }
+    const { process } = this.#start;
+    const facts = this.#tell([
+      { kind: "exit", process, code: end.code },
+      { kind: "output", process, isComplete: end.isComplete },
+    ]);
+    this.#end = { ...end, parents: facts.map(({ id }) => id) };
+    return facts;
+  }
+
+  /** The launch is over, and this was its last program. `isComplete` is of all it ran. */
+  closed(isComplete: boolean): Ending {
+    const { facts, unread } = this.#ending();
+    if (!this.#isTold) {
+      return { facts, unread };
+    }
+    const closed = this.#source.fact("launcherClosed", { isComplete }, { evidence: "process" });
+    return { facts: [...facts, closed], unread };
+  }
+
+  /** What the adapter itself says of the end, where the output was read whole. */
+  #ending(): Ending {
+    if (this.#start === undefined || this.#end?.isComplete !== true) {
+      return { facts: [], unread: undefined };
     }
     const { process, at: startedAt } = this.#start;
-    const known = this.#tell([
-      { kind: "exit", process, code },
-      { kind: "output", process, isComplete },
-    ]);
-    const own: AdapterFact[] = [];
-    const unread: string[] = [];
-    if (isComplete) {
-      const parents = known.map(({ id }) => id);
-      // The host's clock may have been set back while the program ran.
-      const elapsedMs = Math.max(0, at - startedAt);
-      for (const { name, payload, evidence } of this.#atEnd({ process, code, elapsedMs })) {
-        // One the profile has wrong costs that one alone: the program has ended all the same.
-        try {
-          own.push(this.#source.fact(name, payload, { evidence, parents }));
-        } catch (error) {
-          unread.push(describeError(error));
-        }
+    const { code, at, parents } = this.#end;
+    // The host's clock may have been set back while the program ran.
+    const elapsedMs = Math.max(0, at - startedAt);
+    const facts: AdapterFact[] = [];
+    const wrong: string[] = [];
+    for (const { name, payload, evidence } of this.#atEnd({ process, code, elapsedMs })) {
+      // One the profile has wrong costs that one alone: the program has ended all the same.
+      try {
+        facts.push(this.#source.fact(name, payload, { evidence, parents }));
+      } catch (error) {
+        wrong.push(describeError(error));
       }
     }
-    const facts = [...known, ...own, ...this.#tell([{ kind: "close" }])];
-    return { facts, ...(unread.length > 0 && { unread: unread.join("; ") }) };
+    return { facts, unread: wrong.join("; ") || undefined };
   }
 
   #tell(events: readonly Parameters<Processes["record"]>[1][]): readonly AdapterFact[] {

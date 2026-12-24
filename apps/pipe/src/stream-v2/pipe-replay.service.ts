@@ -112,7 +112,7 @@ class Replay {
       }
       await this.receive("stdout");
       // Only a whole recording is replayed.
-      this.facts.push(...(program?.ended({ at: frame.at, code, isComplete: true }).facts ?? []));
+      this.facts.push(...(program?.ended({ at: frame.at, code, isComplete: true }) ?? []));
     }
     if (!("process" in adapter && typeof adapter.process === "function")) {
       return;
@@ -144,6 +144,8 @@ class Replay {
       this.expected.push(adapterFactFromFrame(frame));
     } else if (frame.kind === "process") {
       await this.process(frame);
+    } else if (frame.kind === "closed") {
+      this.facts.push(...(this.program?.closed(true).facts ?? []));
     }
   }
   async replay(frames: readonly Frame[]): Promise<readonly AdapterFact[]> {

@@ -166,7 +166,8 @@ A process exit is evidence of that process exiting, **not** proof that every pro
 exited or the build passed. Check the child, PID, code and coverage. To wait for the end of a program whose adapter
 takes no action and has all four facts of `process@1`, observe `launcherClosed`, which comes once and last
 ([adapters](pipe-adapters-v2.md)): the program's own `processExited` fact before it has its code. The wait fails when an
-output was cut, as when something the program started still holds it. An observer never
+output was cut, as when something the program started still holds it, and lasts until its deadline when the launcher
+was killed. An observer never
 reserves a worker, writes input, answers a prompt, drains, stops or archives the pipe.
 An incomplete capture, wrong binding or closure before a match fails the attempt. The
 normal deadline, retry and intervention rules apply. Cancellation stops only the read.

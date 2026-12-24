@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { testsOn } from "@seatd/host/_platform-tests";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { SEAT, SEAT_TOKEN } from "../../pipe/_pipe-scene.ts";
+import { standIn } from "../../pipe/_pipe-stand-in.ts";
 import { inFolder } from "./_driven-scene.ts";
-import { framesOf } from "./_managed-launch.ts";
+import { ENTRY, env, framesOf } from "./_managed-launch.ts";
 import { CATALOG, measured, replayed, start, TESTS } from "./_read-program.ts";
 
 /* What its launcher knows of a program's life, as facts for an adapter that only reads the program. */
@@ -121,5 +124,43 @@ test("a program whose output was cut is told to have ended, and nothing more is 
       { process: expect.any(String), isComplete: false },
       { isComplete: false },
     ]);
+  });
+});
+
+/** Launches the program through a daemon whose scope cannot be made, so that it is started again by itself. */
+async function launchTwice(root: string, script: string): Promise<number> {
+  const program = ["--", "/bin/sh", "-c", script];
+  const argv = ["/usr/bin/false", ...program];
+  const plan = { seat: SEAT, token: SEAT_TOKEN, argv, env: {}, scope: "seatd-spawn-none.scope" };
+  const daemon = await standIn({ pipeSpawn: { ok: true, result: plan } });
+  try {
+    const asked = ["--root", daemon.root, "--name", SEAT, "--stream-v2", `${root}/run`];
+    const reading = ["--adapter", JSON.stringify(LIFE), "--translator", "passthrough"];
+    const launched = Bun.spawn([process.execPath, ENTRY, ...asked, ...reading, ...program], {
+      env,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    return await launched.exited;
+  } finally {
+    daemon.end();
+  }
+}
+
+testsOn("linux", () => {
+  test("a launch that had to start its program twice is over once, after the second", async () => {
+    await inFolder(async (root) => {
+      expect(await launchTwice(root, `echo '3 pass'; exit ${EXIT}`)).toBe(EXIT);
+      const facts = framesOf(`${root}/run`).filter((frame) => frame.kind === "fact");
+      expect(facts.map(({ child, fact }) => `${child} ${fact}`)).toEqual([
+        ...["1 processStarted", "1 processExited", "1 outputClosed"],
+        ...["2 processStarted", "2 progress", "2 processExited", "2 outputClosed"],
+        ...["2 usage", "2 progress", "2 drain", "2 launcherClosed"],
+      ]);
+      expect(facts.filter(({ fact }) => fact === "processExited").map(({ payload }) => payload.code)).toEqual(
+        [1, EXIT],
+      );
+    });
   });
 });

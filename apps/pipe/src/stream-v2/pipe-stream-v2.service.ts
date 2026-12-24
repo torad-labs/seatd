@@ -272,6 +272,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
       stopSweep();
       try {
         await drain();
+        reader?.close();
         (await options.processEvents)?.close();
       } finally {
         await closeResources(resources, options, exitCode).finally(() => sweepNow(retention, options));

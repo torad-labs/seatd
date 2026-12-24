@@ -186,7 +186,8 @@ function lineAdapter(
       return {
         started: (process: string, at: number): readonly AdapterFact[] => program.started(process, at),
         receiveNow: (output: ProgramOutput): DriverResult => one.receiveNow(output),
-        ended: (end: ProgramEnd): Ending => program.ended(end),
+        ended: (end: ProgramEnd): readonly AdapterFact[] => program.ended(end),
+        closed: (isComplete: boolean): Ending => program.closed(isComplete),
       };
     },
   };
