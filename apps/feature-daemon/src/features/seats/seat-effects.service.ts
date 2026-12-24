@@ -2,6 +2,7 @@ import { isLabelMapEmpty } from "#kernel/label-map.ts";
 import type { NewEpisode } from "./episode.repository.ts";
 import type { SeatExit, SeatRecord } from "./seat.types.ts";
 import { appendJournal, type SeatGeneration } from "./seat-core.service.ts";
+import { leaderLifeOf } from "./seat-leader-life.service.ts";
 import { foldSeatName } from "./seat-names.service.ts";
 import { resumePipeSeatName } from "./seat-pipe-names.service.ts";
 import { takeWinningEnd } from "./seat-stamps.service.ts";
@@ -51,6 +52,7 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
       label: record.episodeLabel,
       provider: record.executable,
       pid,
+      leaderStart: leaderLifeOf(runtime, pid)?.start,
       scope,
       ...start,
       labels,
@@ -65,6 +67,19 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
   });
   resumePipeSeatName(core, { seat, episode, pipeOrigin: start.pipeOrigin });
   return { ...record, pid, episode, run: start.startedAt };
+}
+
+/** Records the seat's episode under the process that took its leader's place. */
+export function replaceEpisodeProcess(
+  generation: SeatGeneration,
+  record: SeatRecord,
+  { pid }: { readonly pid: number },
+): SeatRecord {
+  if (record.episode !== undefined) {
+    const leaderStart = leaderLifeOf(generation.runtime, pid)?.start;
+    generation.core.deps.episodes.replaceProcess(record.episode, { pid, leaderStart });
+  }
+  return { ...record, pid };
 }
 
 export function extendEpisode(generation: SeatGeneration, record: SeatRecord): void {

@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { STRAY_PROGRAM } from "@seatd/host/_stray-world";
+import type { ExactProcess } from "@seatd/host/process-signals.port";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidIdentity, TreeStop } from "#features/seats/seat-pipe.port.ts";
 import type { ScopeLaunch } from "#features/seats/seat-scopes.port.ts";
@@ -18,13 +19,16 @@ import { createTreeStop } from "./tree-stop.adapter.ts";
 
 /*
  * The stop of a seat's program that its scope no longer holds, over real processes on this host: it ends that program
- * and all it started, by their descent alone, and touches nothing once that very program has ended.
+ * and all below it but what it is told to spare, by their descent alone, and touches nothing once that very program has
+ * ended.
  */
 
 /** Programs started, stopped and killed on a loaded host. */
 const TREE_STOP_TEST_MS = 60_000;
 /** How long a program has to end by its hangup before it is killed. */
 const STOP_TIMEOUT_MS = 300;
+/** How often a program is looked at for what it starts. */
+const CHILD_LOOK_MS = 10;
 
 setDefaultTimeout(TREE_STOP_TEST_MS);
 
@@ -57,7 +61,7 @@ function launchOf(raw: string): ScopeLaunch {
   return launch;
 }
 
-function identityOf(pid: number): PidIdentity {
+function identityOf(pid: number): ExactProcess {
   const fact = hostFacts.fact(pid);
   if (fact.kind !== "known") {
     throw new Error(`the program ${pid} is not running`);
@@ -67,6 +71,18 @@ function identityOf(pid: number): PidIdentity {
 
 function isRunning(pid: number): boolean {
   return hostFacts.fact(pid).kind === "known";
+}
+
+const noneSpared = (): readonly [] => [];
+
+/** The first process `pid` starts, once it has. */
+async function firstChildOf(pid: number): Promise<number> {
+  const children = hostFacts.children(pid);
+  if (children.kind === "known" && children.value[0] !== undefined) {
+    return children.value[0];
+  }
+  await Bun.sleep(CHILD_LOOK_MS);
+  return await firstChildOf(pid);
 }
 
 describe("the stop of a program and what it started", () => {
@@ -81,7 +97,7 @@ describe("the stop of a program and what it started", () => {
       ] as const) {
         const { leader, child } = await startIn(started, { launch: launchOf("tree"), argv });
         expect([leader, child].map(isRunning), how).toEqual([true, true]);
-        expect(await treeStop().trees.stopTree(identityOf(leader)), how).toBe("stopped");
+        expect(await treeStop().trees.stopTree(identityOf(leader), noneSpared), how).toBe("stopped");
         expect([leader, child].map(isRunning), how).toEqual([false, false]);
       }
     } finally {
@@ -89,26 +105,11 @@ describe("the stop of a program and what it started", () => {
     }
   });
 
-  test("leaves alone another process that has the program's pid, and answers that the program is gone", async () => {
-    const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
-    try {
-      const { leader, child } = await startIn(started, {
-        launch: launchOf("tree-reused"),
-        argv: [...STRAY_PROGRAM, "idle"],
-      });
-      const { start } = identityOf(leader);
-      expect(await treeStop().trees.stopTree({ pid: leader, start: `1${start}` })).toBe("gone");
-      expect([leader, child].map(isRunning)).toEqual([true, true]);
-    } finally {
-      await endAll(started);
-    }
-  });
-
-  test("goes on to the kill when the system refuses it a signal, which it logs", async () => {
+  test("goes on to the kill when the system refuses it a signal, which it logs once for each process", async () => {
     const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
     const { signal } = pidsOver(hostFacts);
     const refusingHangup = (target: PidIdentity, sent: SeatSignal): Promise<void> => {
-      if (sent === "SIGHUP") {
+      if (sent === "SIGHUP" || sent === "SIGCONT") {
         return Promise.reject(new Error("the system refused it"));
       }
       return signal(target, sent);
@@ -119,10 +120,45 @@ describe("the stop of a program and what it started", () => {
         argv: [...STRAY_PROGRAM, "idle"],
       });
       const { trees, logger } = treeStop(refusingHangup);
-      expect(await trees.stopTree(identityOf(leader))).toBe("stopped");
+      expect(await trees.stopTree(identityOf(leader), noneSpared)).toBe("stopped");
       expect([leader, child].map(isRunning)).toEqual([false, false]);
       const refused = logger.lines().filter((line) => line.message === "a stop could not signal a process");
       expect(new Set(refused.map(({ fields }) => fields?.pid))).toEqual(new Set([leader, child]));
+      expect(refused).toHaveLength(2);
+    } finally {
+      await endAll(started);
+    }
+  });
+});
+
+describe("the stop of a program leaves alone", () => {
+  test("a program it is told to spare, and what that one started, though both are below it", async () => {
+    const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
+    try {
+      const { leader, child } = await startIn(started, {
+        launch: launchOf("tree-outer"),
+        argv: [...STRAY_PROGRAM, "nested", "/bin/sh", "-c", '"$@" & wait', "sh"],
+      });
+      const below = await firstChildOf(child);
+      started.pids.push(below);
+      const { trees } = treeStop();
+      expect(await trees.stopTree(identityOf(leader), () => [identityOf(child)])).toBe("stopped");
+      expect([leader, child, below].map(isRunning)).toEqual([false, true, true]);
+    } finally {
+      await endAll(started);
+    }
+  });
+
+  test("another process that has the program's pid, and answers that the program is gone", async () => {
+    const started: Started = { subprocesses: [], pids: [], scopes: new Set() };
+    try {
+      const { leader, child } = await startIn(started, {
+        launch: launchOf("tree-reused"),
+        argv: [...STRAY_PROGRAM, "idle"],
+      });
+      const { start } = identityOf(leader);
+      expect(await treeStop().trees.stopTree({ pid: leader, start: `1${start}` }, noneSpared)).toBe("gone");
+      expect([leader, child].map(isRunning)).toEqual([true, true]);
     } finally {
       await endAll(started);
     }

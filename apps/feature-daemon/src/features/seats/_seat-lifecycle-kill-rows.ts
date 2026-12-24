@@ -6,6 +6,7 @@ import {
   HUNG_UP_EXIT,
   KILLED_STAMP,
   killing,
+  LEADER_PID,
   liveBare,
   type Row,
   SCOPE,
@@ -216,10 +217,10 @@ export const killRows: readonly Row[] = [
     ],
   },
   {
-    name: "killing, scopeStopFailed at the limit: stuck, and faultTruncated is the first stamp since the kill never proved it landed, publish no exit code or signal",
+    name: "killing, scopeStopFailed at the limit: stuck with the leader it still has, and faultTruncated is the first stamp since the kill never proved it landed, publish no exit code or signal",
     from: killing({ scope: SCOPE, attempts: 5, isConfirmed: false }),
     event: { kind: "scopeStopFailed", reason: "timeout" },
-    to: { kind: "stuck", seat: SEAT, scope: SCOPE, exit: UNOBSERVED_EXIT },
+    to: { kind: "stuck", seat: SEAT, pid: LEADER_PID, scope: SCOPE, exit: UNOBSERVED_EXIT },
     effects: [
       { kind: "stampEpisode", reason: "faultTruncated", cause: undefined },
       { kind: "publishExit", exit: UNOBSERVED_EXIT },
@@ -273,7 +274,7 @@ export const killRows: readonly Row[] = [
     effects: [{ kind: "publishExit", exit: HUNG_UP_EXIT }, { kind: "closeScreen" }],
   },
   {
-    name: "exitedAwaitingScope after a kill, scopeStopFailed at the limit: stuck, and the unwritten candidate gives way to faultTruncated, the first stamp",
+    name: "exitedAwaitingScope after a kill, scopeStopFailed at the limit: stuck with no leader, and the unwritten candidate gives way to faultTruncated, the first stamp",
     from: awaiting({
       exit: HUNG_UP_EXIT,
       deferredStamp: { reason: "signaled", cause: undefined },
@@ -281,7 +282,7 @@ export const killRows: readonly Row[] = [
       isKillUnconfirmed: true,
     }),
     event: { kind: "scopeStopFailed", reason: "timeout" },
-    to: { kind: "stuck", seat: SEAT, scope: SCOPE, exit: HUNG_UP_EXIT },
+    to: { kind: "stuck", seat: SEAT, pid: undefined, scope: SCOPE, exit: HUNG_UP_EXIT },
     effects: [
       { kind: "stampEpisode", reason: "faultTruncated", cause: undefined },
       { kind: "publishExit", exit: HUNG_UP_EXIT },

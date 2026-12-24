@@ -4,7 +4,7 @@ import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { type ScopeStopLimits, type SeatState, UNOBSERVED_EXIT } from "./seat.types.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 
-/** Which leader a scope's stop names: the seat's pid while its process may run, none once it has exited. */
+/** Which leader a scope's stop names: the seat's pid until its process has exited, a stuck seat's included. */
 
 const PID = 4242;
 const LIMITS: ScopeStopLimits = { attemptLimit: 3, retryDelayMs: 100 };
@@ -18,7 +18,7 @@ function named(): { readonly seat: SeatName; readonly scope: ScopeName } {
   return { seat: seat.value, scope: scope.value };
 }
 
-test("the scope names its live leader through killing but never after process exit", () => {
+test("a stop names the leader through a kill and once stuck, but never after its process exited", () => {
   const { seat, scope } = named();
   const live: SeatState = { kind: "live", seat, pid: PID, scope, spawnedAt: 0, scopeStops: LIMITS };
   const killing: SeatState = {
@@ -41,10 +41,8 @@ test("the scope names its live leader through killing but never after process ex
     scopeStopAttempts: 1,
     scopeStops: LIMITS,
   };
-  expect([liveLeaderOf(undefined), liveLeaderOf(live), liveLeaderOf(killing), liveLeaderOf(exited)]).toEqual([
-    undefined,
-    PID,
-    PID,
-    undefined,
-  ]);
+  const stuck = { kind: "stuck", seat, scope, exit: UNOBSERVED_EXIT } as const;
+  const stuckAfterExit = { ...stuck, pid: undefined };
+  const states = [undefined, live, killing, { ...stuck, pid: PID }, exited, stuckAfterExit];
+  expect(states.map(liveLeaderOf)).toEqual([undefined, PID, PID, PID, undefined, undefined]);
 });

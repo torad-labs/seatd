@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { processScopeFixture } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import {
   claudeTranscriptPath,
@@ -9,6 +10,7 @@ import {
 import { holdRollouts } from "#adapters/transcripts/_transcript-rollouts.ts";
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import type { ProcessRecordsLayout } from "#adapters/transcripts/transcript-locator.adapter.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
 import { HOLDING, SEAT, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { createSeatProcessReader } from "./fleet-bridges.ts";
@@ -51,6 +53,8 @@ interface Scene {
   /** The leader dated as the daemon dates it: the host's facts for that one process, in the seat's scope. */
   readonly hostStart: LeaderStart;
   readonly pid: number;
+  /** The scope the seat's process was started in. */
+  readonly scope: ScopeName;
   /** The wall clock read just before the process was spawned. */
   readonly spawnedAtMs: number;
   readonly livePath: string;
@@ -88,13 +92,19 @@ function lookupOf(
   });
 }
 
+/** Runs `run` on the seat, whose service knows its process as a life on `lives`, where one is given, and by its pid else. */
 async function withScene(
   recordedStartOffsetMs: number,
   run: (scene: Scene, homeDir: string) => void,
+  lives?: ProcessSignalsMemory,
 ): Promise<void> {
   await withAsyncHome(async (homeDir: string): Promise<void> => {
     await using held = await holdRollouts([]);
-    const world = createSeatWorld({ isCapping: true, holding: HOLDING });
+    const world = createSeatWorld({
+      isCapping: true,
+      holding: HOLDING,
+      ...(lives !== undefined && { lives }),
+    });
     world.clock.advance(held.process.startedAtMs + REGISTERED_LATER_MS - world.clock.now());
     const seat = await started(world, { pid: held.process.pid });
     const fixture = processScopeFixture([held.process], { scope: seat.scope });
@@ -104,7 +114,15 @@ async function withScene(
       startedAtMs: held.process.startedAtMs + recordedStartOffsetMs,
     });
     run(
-      { world, fixture, hostStart, pid: held.process.pid, spawnedAtMs: held.process.startedAtMs, livePath },
+      {
+        world,
+        fixture,
+        hostStart,
+        pid: held.process.pid,
+        scope: seat.scope,
+        spawnedAtMs: held.process.startedAtMs,
+        livePath,
+      },
       homeDir,
     );
   });
@@ -155,4 +173,15 @@ test("a record an earlier process with the pid left, dated before the kernel's s
   await withScene(-EARLIER_LIFE_MS, (scene, homeDir) => {
     expect(lookupOf(scene, homeDir, scene.hostStart).locate(SEAT)).not.toEqual({ path: scene.livePath });
   });
+});
+
+test("a seat whose program moved to another scope still finds its transcript, by that program's own process", async () => {
+  const run = (scene: Scene, homeDir: string): void => {
+    scene.world.scopes.loseLeader(scene.scope);
+    scene.fixture.setMembers([]);
+    expect(scene.world.seats.hasChangedScope(SEAT)).toBe(true);
+    const leaderStart = leaderStartOfObserver(scene.fixture.observer);
+    expect(lookupOf(scene, homeDir, leaderStart).locate(SEAT)).toEqual({ path: scene.livePath });
+  };
+  await withScene(0, run, createProcessSignalsMemory());
 });

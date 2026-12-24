@@ -4,6 +4,7 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatSignal } from "./seat.types.ts";
 import type { PidControl, PidIdentity, TreeStop } from "./seat-pipe.port.ts";
+import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
 
 /*
  * Leader observation and signalling for pipe seats (`seat-pipe-process.service.ts`): binds a pid to its process
@@ -34,14 +35,14 @@ interface LeaderWatch {
 interface NamedLeader {
   readonly pid: number;
   readonly scope: ScopeName | undefined;
-  /** When the store says the seat's process of this pid and scope began; undefined where it knows of none. */
-  readonly beganAt: number | undefined;
+  /** The start the store has for the seat's process of this pid and scope; undefined where it has none. */
+  readonly leaderStart?: string | undefined;
 }
 
 /**
  * What the host's placement of a named process says of whether it is the seat's: one in the scope it names is, and one
  * the host cannot place is taken for it. One still entering the scope is not in it yet. One outside is the seat's only
- * where its own start proves it (`isSameProcess`).
+ * where it still has the start the store has for the seat's.
  */
 const NAMES_LEADER: Readonly<Record<Membership, boolean | "byStart">> = {
   inside: true,
@@ -88,24 +89,18 @@ async function isStillRunning(deps: LeaderObservationDeps, watch: LeaderWatch): 
   return true;
 }
 
-/** Whether the pid's process now is the one that had it at `beganAt`: a later one was given the pid after that. */
-async function isSameProcess(pids: PidControl | undefined, named: NamedLeader): Promise<boolean> {
-  const startedAt = await pids?.startedAtMs(named.pid);
-  return startedAt !== undefined && named.beganAt !== undefined && startedAt <= named.beganAt;
-}
-
 /** Whether the process named runs as the seat's: in the scope it was started in, or moved out of it since. */
 async function isLeaderThere(
   deps: { readonly membership: ContainmentMembership; readonly pids: PidControl | undefined },
   named: NamedLeader,
 ): Promise<boolean> {
-  const { pid, scope } = named;
+  const { pid, scope, leaderStart: start } = named;
   if (scope === undefined) {
     return deps.pids === undefined || (await deps.pids.startOf(pid)) !== undefined;
   }
   const answer = NAMES_LEADER[deps.membership.membership({ id: scope, leader: pid }, pid)];
   if (answer === "byStart") {
-    return await isSameProcess(deps.pids, named);
+    return start !== undefined && (await deps.pids?.presenceOf({ pid, start })) === "alive";
   }
   return answer;
 }
@@ -136,13 +131,20 @@ function signalLeader(deps: LeaderObservationDeps, watch: LeaderWatch, signal: S
     });
 }
 
-/** Ends the leader and everything it started, wherever they run. True only where this stop is what ended them. */
-async function stopLeader(deps: LeaderObservationDeps, watch: LeaderWatch): Promise<boolean> {
+/**
+ * Ends the leader and what it started, wherever they run, but the spared. One whose start was never read is sent
+ * nothing, since its pid may be another process's by now, so its stop has failed.
+ */
+async function stopLeader(
+  deps: LeaderObservationDeps,
+  watch: LeaderWatch,
+  spared: SparedProcesses,
+): Promise<ScopeStopOutcome> {
   const identity = await watch.identity;
   if (deps.pids === undefined || identity === undefined) {
-    return false;
+    return "failed";
   }
-  return (await deps.pids.stopTree(identity)) === "stopped";
+  return await deps.pids.stopTree(identity, spared);
 }
 
 function watchOf(deps: Pick<LeaderObservationDeps, "pids">, leader: PipeLeader): LeaderWatch {

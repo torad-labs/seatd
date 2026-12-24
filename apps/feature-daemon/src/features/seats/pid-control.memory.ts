@@ -3,7 +3,7 @@ import type { Delivery } from "@seatd/host/process-signals.port";
 import { parseProcessStart } from "@seatd/host/process-start";
 import type { SeatSignal } from "./seat.types.ts";
 import type { PidControl, PidIdentity, PidOnly, PidPresence, TreeStop } from "./seat-pipe.port.ts";
-import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
+import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
 
 /** The start a process is named by, which this table always gave. */
 function startNamed(target: PidIdentity): NonNullable<ReturnType<typeof parseProcessStart>> {
@@ -14,10 +14,21 @@ function startNamed(target: PidIdentity): NonNullable<ReturnType<typeof parsePro
   return start;
 }
 
+/** The outcome of a stop that sent each process of a tree its hang-up, from what became of each, the root's first. */
+function treeOutcome([root, ...below]: readonly Delivery[]): ScopeStopOutcome {
+  if (root === "gone") {
+    return "gone";
+  }
+  if ([root, ...below].every((delivery) => delivery === "sent" || delivery === "gone")) {
+    return "stopped";
+  }
+  return "failed";
+}
+
 /** The host's processes in memory, by pid, each with the start the host gave it. */
 export interface PidControlMemory extends PidControl, TreeStop {
-  /** A process starts with the pid, after any other that had it. */
-  run(pid: number): void;
+  /** A process starts with the pid, after any other that had it, started by `parent` where one is named. */
+  run(pid: number, parent?: number): void;
   /** The process with the pid ends. */
   end(pid: number): void;
   /** The host stops answering for the pid: whether a process has it, and which, cannot be read. */
@@ -27,14 +38,13 @@ export interface PidControlMemory extends PidControl, TreeStop {
 }
 
 /**
- * Process control over the memory host's processes, which a test may share with whatever else reads them. Each process
- * started here is dated by `now`. A process started nothing, so the stop of its tree is the hang-up it ends by.
+ * Process control over the memory host's processes, which a test may share with whatever else reads them. Every process
+ * ends by a hang-up it is sent, so the stop of a tree is the hang-up of each process in it.
  */
 export function createPidControlMemory(
-  host: { readonly lives?: ProcessSignalsMemory | undefined; now?(): number } = {},
+  lives: ProcessSignalsMemory = createProcessSignalsMemory(),
 ): PidControlMemory {
-  const lives = host.lives ?? createProcessSignalsMemory();
-  const startedAt = new Map<string, number>();
+  const parents = new Map<number, number>();
   const signals: { readonly pid: number; readonly signal: string }[] = [];
   const lifeOf = (pid: number): string | undefined => {
     const life = lives.lifeOf(pid);
@@ -50,16 +60,23 @@ export function createPidControlMemory(
     }
     return delivery;
   };
+  /** The processes `parent` started and what those started, without the spared and anything below one. */
+  const below = (parent: number, spared: ReadonlySet<number>): readonly PidIdentity[] =>
+    [...parents]
+      .filter(([pid, starter]) => starter === parent && !spared.has(pid))
+      .flatMap(([pid]) => [{ pid, start: lifeOf(pid) ?? "" }, ...below(pid, spared)]);
   return {
     signals,
-    run: (pid: number): void => {
-      startedAt.set(lives.run(pid).start, host.now?.() ?? 0);
+    run: (pid: number, parent?: number): void => {
+      lives.run(pid);
+      parents.delete(pid);
+      if (parent !== undefined) {
+        parents.set(pid, parent);
+      }
     },
     end: (pid: number): void => lives.end(pid),
     obscure: (pid: number): void => lives.obscure(pid),
     startOf: (pid: number): Promise<string | undefined> => Promise.resolve(lifeOf(pid)),
-    startedAtMs: (pid: number): Promise<number | undefined> =>
-      Promise.resolve(startedAt.get(lifeOf(pid) ?? "")),
     presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> => {
       if (target.start === undefined) {
         return Promise.resolve(lives.presenceOf({ pid: target.pid }));
@@ -70,15 +87,9 @@ export function createPidControlMemory(
       deliver(target, signal);
       return Promise.resolve();
     },
-    stopTree: (root: PidIdentity): Promise<ScopeStopOutcome> => {
-      const delivery = deliver(root, "SIGHUP");
-      if (delivery === "sent") {
-        return Promise.resolve("stopped");
-      }
-      if (delivery === "gone") {
-        return Promise.resolve("gone");
-      }
-      return Promise.resolve("failed");
+    stopTree: (root: PidIdentity, spared: SparedProcesses): Promise<ScopeStopOutcome> => {
+      const tree = [root, ...below(root.pid, new Set(spared().map(({ pid }) => pid)))];
+      return Promise.resolve(treeOutcome(tree.map((each) => deliver(each, "SIGHUP"))));
     },
   };
 }

@@ -1,8 +1,8 @@
 import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import { type ProcessStart, wallClockMsOf } from "@seatd/host/process-start";
+import type { ProcessStart } from "@seatd/host/process-start";
 import type { ProcessObserver, ProcessOwner } from "#adapters/transcripts/process-observation.types.ts";
-import { startedAtMsOf } from "#adapters/transcripts/process-reads.policy.ts";
+import { startedAtMsOf, wallClockMsOf } from "#adapters/transcripts/process-reads.policy.ts";
 import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 

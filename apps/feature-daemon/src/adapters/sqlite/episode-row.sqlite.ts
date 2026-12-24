@@ -1,3 +1,4 @@
+import { type ProcessStart, parseProcessStart } from "@seatd/host/process-start";
 import type { OpenEpisode, StoredEpisode, TerminalStamp } from "#features/seats/episode.repository.ts";
 import type { EpisodeEnd, SeatExit } from "#features/seats/seat.types.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
@@ -19,7 +20,7 @@ const END_REASON_ENDS: ReadonlyMap<string, EpisodeEnd> = new Map([
 ]);
 
 const EPISODE_COLUMNS =
-  "id, seat, label, provider, pid, scope, started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason, exit_code AS exitCode, exit_signal AS exitSignal, truncation_cause AS truncationCause, labels, pipe_origin AS pipeOrigin, seat_kind AS seatKind, is_ephemeral AS isEphemeral, seat_tags AS seatTags";
+  "id, seat, label, provider, pid, leader_start AS leaderStart, scope, started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason, exit_code AS exitCode, exit_signal AS exitSignal, truncation_cause AS truncationCause, labels, pipe_origin AS pipeOrigin, seat_kind AS seatKind, is_ephemeral AS isEphemeral, seat_tags AS seatTags";
 
 interface EpisodeRow {
   readonly pipeOrigin: number | null;
@@ -28,6 +29,7 @@ interface EpisodeRow {
   readonly label: string | null;
   readonly provider: string;
   readonly pid: number | null;
+  readonly leaderStart: string | null;
   readonly scope: string | null;
   readonly startedAt: number;
   readonly endedAt: number | null;
@@ -91,6 +93,17 @@ function readPid(row: EpisodeRow): number {
   return row.pid;
 }
 
+function readLeaderStart(row: EpisodeRow): ProcessStart | undefined {
+  if (row.leaderStart === null) {
+    return undefined;
+  }
+  const start = parseProcessStart(row.leaderStart);
+  if (start === undefined) {
+    throw new Error(`episode ${row.id} has a leader_start that is not a process start: ${row.leaderStart}`);
+  }
+  return start;
+}
+
 function readScope(row: EpisodeRow): ScopeName | undefined {
   if (row.scope === null) {
     return undefined;
@@ -136,6 +149,7 @@ function toStoredEpisode(row: EpisodeRow): StoredEpisode {
     provider: row.provider,
     ...(row.pipeOrigin !== null && { pipeOrigin: mintEpisodeId(row.pipeOrigin) }),
     pid: readPid(row),
+    leaderStart: readLeaderStart(row),
     scope: readScope(row),
     startedAt: row.startedAt,
     labels: readLabels(row),

@@ -113,9 +113,8 @@ function seatNamingOf(
  * and which life each seat's leader is.
  */
 function processControlsOf(base: RootBase, trees: TreeStop): Pick<SeatServiceDeps, "pids" | "lives"> {
-  const facts = base.processFacts;
-  const signals = createProcessSignals({ facts });
-  return { pids: { ...createPidControl({ signals, facts }), ...trees }, lives: signals };
+  const signals = createProcessSignals({ facts: base.processFacts });
+  return { pids: { ...createPidControl({ signals }), ...trees }, lives: signals };
 }
 
 function createSeats(parts: SeatServiceParts): SeatService {

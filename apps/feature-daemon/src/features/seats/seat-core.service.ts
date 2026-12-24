@@ -40,7 +40,7 @@ export interface SeatRuntime {
   process: SeatProcess | undefined;
   /**
    * The life of the process that became this generation's leader, read when it did, while its pid was still its own.
-   * Undefined until then, and where the host could not read it.
+   * Undefined until then, and where neither the host nor an earlier daemon's store names it.
    */
   leader?: ExactProcess | undefined;
   token: string | undefined;

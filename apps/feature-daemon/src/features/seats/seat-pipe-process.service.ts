@@ -12,6 +12,7 @@ import {
   stopLeader,
   watchOf,
 } from "./seat-pipe-leader.service.ts";
+import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
 
 /*
  * A pipe seat's process (32-pipe-seats.md): its caller started it and keeps its standard streams, so the daemon
@@ -244,7 +245,7 @@ function startPipeProcess(
       },
       resize: (): void => undefined,
       signal: (signal: SeatSignal): void => signalLeader(deps, slot.watch, signal),
-      stopTree: (): Promise<boolean> => stopLeader(deps, slot.watch),
+      stopTree: (spared: SparedProcesses): Promise<ScopeStopOutcome> => stopLeader(deps, slot.watch, spared),
       onData: (): void => undefined,
       exited: latch.exited,
       [Symbol.dispose]: (): void => {

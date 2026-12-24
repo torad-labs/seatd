@@ -78,7 +78,7 @@ function checkpointEpisodes(
 function updateEpisode(
   episodes: Map<EpisodeId, StoredEpisode>,
   id: EpisodeId,
-  patch: Partial<Pick<StoredEpisode, "seat" | "pid">>,
+  patch: Partial<Pick<StoredEpisode, "seat" | "pid" | "leaderStart">>,
 ): void {
   const episode = episodes.get(id);
   if (episode !== undefined) {
@@ -153,7 +153,10 @@ export function createEpisodeRepositoryMemory(): EpisodeRepository & MemoryCheck
         .filter((episode) => isRebootableSince(episode.terminal, at))
         .map((episode) => episode.seat),
     renameSeat: (id: EpisodeId, seat: SeatName): void => updateEpisode(episodes, id, { seat }),
-    replacePid: (id: EpisodeId, pid: number): void => updateEpisode(episodes, id, { pid }),
+    replaceProcess: (
+      id: EpisodeId,
+      { pid, leaderStart }: Parameters<EpisodeRepository["replaceProcess"]>[1],
+    ): void => updateEpisode(episodes, id, { pid, leaderStart }),
     checkpoint: () => checkpointEpisodes(episodes, counter),
   };
 }

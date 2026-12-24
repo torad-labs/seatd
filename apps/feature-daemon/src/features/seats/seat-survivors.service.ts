@@ -2,15 +2,21 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import { releaseCapacityWaiters } from "./seat-capacity.service.ts";
 import type { SeatCore } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
+import { leaderLeftBy } from "./seat-leader-stop.service.ts";
 import type { SurvivorScan } from "./seat-scopes.port.ts";
 
+/**
+ * Frees each stuck seat whose scope the scan no longer lists. That says what a stop finding no unit says, and no more of
+ * the seat's leader, which may run on in another scope.
+ */
 function reclaimClearedStuckScopes(core: SeatCore, liveScopes: readonly ScopeName[]): void {
   const active = new Set<ScopeName>(liveScopes);
-  for (const record of [...core.deps.registry.live()]) {
-    if (record.state.kind === "stuck" && !active.has(record.state.scope)) {
-      const runtime = core.runtimes.get(record.seat);
-      if (runtime !== undefined) {
-        dispatch({ core, seat: record.seat, runtime }, { kind: "scopeStopped", outcome: "gone" });
+  for (const { seat, state } of [...core.deps.registry.live()]) {
+    const runtime = core.runtimes.get(seat);
+    if (state.kind === "stuck" && !active.has(state.scope) && runtime !== undefined) {
+      const generation = { core, seat, runtime };
+      if (leaderLeftBy(generation, { scope: state.scope, outcome: "gone" }) === undefined) {
+        dispatch(generation, { kind: "scopeStopped", outcome: "gone" });
       }
     }
   }

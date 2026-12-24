@@ -3,6 +3,7 @@ import type { SeatExit } from "#features/seats/seat.types.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { settle } from "./_pipe-seat-world.ts";
 import { exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 
 /*
@@ -39,6 +40,9 @@ export const STOP_ATTEMPT_LIMIT = 5;
 
 /** More scope-stop failures than the attempt limit allows, so no stop ever succeeds. */
 export const STOP_FAILURES_WITHOUT_END = 100;
+
+/** How long a stuck seat waits between background tries to end what it left. */
+export const STUCK_SCOPE_HEAL_MS = 30_000;
 
 /** A wait far past the last retry, to show that nothing more happens. */
 export const LONG_AFTER_RETRIES_MS = 10_000;
@@ -135,13 +139,15 @@ export async function exitNaturally(
 }
 
 /**
- * Runs the scope stop's retries on the clock, after its first attempt and up to `lastAttempt`: each
- * waits out the retry delay, then for the stop it triggers. Each attempt is what the clock's next
- * step waits for, so they are awaited in order.
+ * Runs the scope stop's retries on the clock, after its first attempt, the last stop asked for so far, and up to
+ * `lastAttempt`: each waits out the retry delay, then for the stop it triggers to answer. Each answer is what the
+ * clock's next step waits for, so they are awaited in order.
  */
 export async function runStopRetries(world: SeatWorld, lastAttempt: number): Promise<void> {
+  const before = world.scopes.stops.length - 1;
   for (let attempt = 2; attempt <= lastAttempt; attempt += 1) {
     world.clock.advance(STOP_RETRY_DELAY_MS);
-    await until(() => world.scopes.stops.length === attempt);
+    await until(() => world.scopes.stops.length === before + attempt);
+    await settle();
   }
 }

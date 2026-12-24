@@ -153,10 +153,10 @@ function createMemoryStores(options: MemoryDoublesOptions | undefined): MemorySt
   };
 }
 
-function createMemoryMachine(options: MemoryDoublesOptions | undefined, clock: ManualClock): MemoryMachine {
+function createMemoryMachine(options: MemoryDoublesOptions | undefined): MemoryMachine {
   const engines = createMemoryEngines();
   const launcher = createMemoryLauncher(createSeatLauncherMemory({ firstPid: 4000 }));
-  const pids = createPidControlMemory({ lives: options?.lives, now: () => clock.now() });
+  const pids = createPidControlMemory(options?.lives);
   const scopes = createMemoryScopes({
     isCapping: options?.isCapping ?? false,
     endLeader: (pid: number): void => pids.end(pid),
@@ -182,6 +182,6 @@ export type MemoryDoubles = MemoryStores & MemoryMachine;
 /** Every edge the memory world stands on, built in the order the daemon meets them. */
 export function createMemoryDoubles(options: MemoryDoublesOptions | undefined): MemoryDoubles {
   const stores = createMemoryStores(options);
-  const machine = createMemoryMachine(options, stores.clock);
+  const machine = createMemoryMachine(options);
   return { ...stores, ...machine };
 }

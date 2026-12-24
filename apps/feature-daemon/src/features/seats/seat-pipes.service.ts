@@ -42,8 +42,8 @@ interface PipeLaunchesDeps extends PipeProfileLookups {
   readonly pipeGeneration: string;
   /** The episode the seat's process began in, which its registrations again continue; undefined before one opens. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
-  /** When the store says the seat's process of this pid and scope began; undefined where it knows of none. */
-  beganAt(adoption: PipeAdoption): number | undefined;
+  /** The start the store has for the seat's process of this pid and scope; undefined where it has none. */
+  storedStartOf(adoption: PipeAdoption): string | undefined;
   /** Whether the daemon is stopping, which waits for the seats it ends. */
   isDraining(): boolean;
   readonly clock: Clock;
@@ -161,7 +161,7 @@ function launchNew(pipes: Pipes): PipeLaunch {
 
 /** Whether the process a caller registers again runs as the seat's. */
 function isRegisteredThere(pipes: Pipes, adoption: PipeAdoption): Promise<boolean> {
-  return isLeaderThere(pipes.deps, { ...adoption, beganAt: pipes.deps.beganAt(adoption) });
+  return isLeaderThere(pipes.deps, { ...adoption, leaderStart: pipes.deps.storedStartOf(adoption) });
 }
 
 /** The launch of a process its caller already runs: the spawn takes it at once, in the scope it was started in. */

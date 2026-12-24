@@ -1,6 +1,6 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
-import { parseProcessStart, type StartForm, wallClockMsOf } from "@seatd/host/process-start";
+import { parseProcessStart, type StartForm } from "@seatd/host/process-start";
 import type { ProcessOwner } from "./process-observation.types.ts";
 
 /** Entrypoints Claude Code writes for a session another program drives over stream-json: Desktop's and the SDK's. */
@@ -72,6 +72,18 @@ export function startedAtMsOf(
   startAs: (identity: string, form: StartForm) => string | undefined,
 ): number | undefined {
   return wallClockMsOf(startAs(identity, "utc-ctime-seconds"));
+}
+
+/** A start the host wrote in UTC ctime (`startAs`'s `utc-ctime-seconds`), in ms; undefined for none or no date. */
+export function wallClockMsOf(written: string | undefined): number | undefined {
+  if (written === undefined) {
+    return undefined;
+  }
+  const startedAtMs = Date.parse(`${written} UTC`);
+  if (!Number.isFinite(startedAtMs)) {
+    return undefined;
+  }
+  return startedAtMs;
 }
 
 /**

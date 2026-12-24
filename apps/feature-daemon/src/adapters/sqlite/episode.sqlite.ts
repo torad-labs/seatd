@@ -40,6 +40,7 @@ type InsertEpisodeParams = [
   string,
   number,
   string | null,
+  string | null,
   number,
   string,
   number | null,
@@ -63,11 +64,11 @@ interface EpisodeStatements extends RecoveryQueries {
   readonly selectLatest: Statement<EpisodeRow & { readonly bootId: string | null }, [string]>;
   readonly selectProcessStart: Statement<{ startedAt: number | null }, [string, number, string | null]>;
   readonly renameSeat: Statement<Record<string, never>, [string, number]>;
-  readonly replacePid: Statement<Record<string, never>, [number, number]>;
+  readonly replaceProcess: Statement<Record<string, never>, [number, string | null, number]>;
 }
 
 const INSERT_SQL =
-  "INSERT INTO episodes (daemon_run_id, seat, label, provider, pid, scope, started_at, labels, pipe_origin, seat_kind, is_ephemeral, seat_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+  "INSERT INTO episodes (daemon_run_id, seat, label, provider, pid, leader_start, scope, started_at, labels, pipe_origin, seat_kind, is_ephemeral, seat_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const STAMP_SQL =
   "UPDATE episodes SET ended_at = ?, end_reason = ?, exit_code = ?, exit_signal = ?, truncation_cause = ? WHERE id = ? AND end_reason IS NULL";
 const PROCESS_START_SQL =
@@ -97,7 +98,7 @@ function prepareStatements(database: Database): EpisodeStatements {
     ),
     selectProcessStart: database.query(PROCESS_START_SQL),
     renameSeat: database.query("UPDATE episodes SET seat = ? WHERE id = ?"),
-    replacePid: database.query("UPDATE episodes SET pid = ? WHERE id = ?"),
+    replaceProcess: database.query("UPDATE episodes SET pid = ?, leader_start = ? WHERE id = ?"),
   };
 }
 
@@ -109,6 +110,7 @@ function openIn(sql: EpisodeStatements, daemonRun: DaemonRunId, episode: NewEpis
     episode.label ?? null,
     episode.provider,
     episode.pid,
+    episode.leaderStart ?? null,
     episode.scope ?? null,
     episode.startedAt,
     JSON.stringify(episode.labels),
@@ -165,8 +167,11 @@ export function createEpisodeRepositorySqlite(options: {
     renameSeat: (id: EpisodeId, seat: SeatName): void => {
       sql.renameSeat.run(seat, id);
     },
-    replacePid: (id: EpisodeId, pid: number): void => {
-      sql.replacePid.run(pid, id);
+    replaceProcess: (
+      id: EpisodeId,
+      { pid, leaderStart }: Parameters<EpisodeRepository["replaceProcess"]>[1],
+    ): void => {
+      sql.replaceProcess.run(pid, leaderStart ?? null, id);
     },
   };
 }

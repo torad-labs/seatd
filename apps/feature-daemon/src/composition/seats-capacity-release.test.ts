@@ -17,6 +17,7 @@ import {
   runStopRetries,
   STOP_ATTEMPT_LIMIT,
   STOP_RETRY_DELAY_MS,
+  STUCK_SCOPE_HEAL_MS,
 } from "./_seats-fixtures.ts";
 
 /*
@@ -28,8 +29,6 @@ import {
  * the caller answered and the next spawn let in.
  */
 
-/** How long a stuck seat waits between background attempts to heal its wedged scope. */
-const STUCK_SCOPE_HEAL_MS = 30_000;
 /** How long after a seat sticks its caller is held: off every period of asking the host, as the heal is. */
 const HOLD_AFTER_STUCK_MS = 1000;
 

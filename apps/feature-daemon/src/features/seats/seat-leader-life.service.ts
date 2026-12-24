@@ -2,7 +2,8 @@ import type { Membership } from "@seatd/host/containment-membership.port";
 import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatCore, SeatRuntime } from "./seat-core.service.ts";
+import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.ts";
+import { scopeOf } from "./seat-state-view.policy.ts";
 
 /*
  * A seat's leader is one life of its pid, never the number alone. Its life is read as it becomes the seat's, while
@@ -27,15 +28,32 @@ interface AskedLeader {
   readonly pid: number;
 }
 
+/** The life of `pid` the seat's latest episode was stored with, while it still runs. */
+function storedLifeOf({ core, seat }: SeatGeneration, pid: number): ExactProcess | undefined {
+  const { episodes, lives } = core.deps;
+  const latest = episodes.latestOf(seat);
+  if (latest?.pid !== pid || latest.leaderStart === undefined) {
+    return undefined;
+  }
+  const life = { pid, start: latest.leaderStart };
+  if (lives?.presenceOf(life) !== "alive") {
+    return undefined;
+  }
+  return life;
+}
+
 /**
- * Records the life `pid` names now as the generation's leader, which has just become the seat's: nothing ended
- * it yet, so the number is still its own. Where the host cannot read it, none is recorded.
+ * Records the life `pid` names now as the generation's leader, which has just become the seat's: nothing ended it yet,
+ * so the number is still its own. The host names no life of another user, as a program under sudo is, so that one is
+ * known by what an earlier daemon stored of it. A leader neither names is recorded as none.
  */
-function recordLeader(owner: LeaderOwner, pid: number): void {
-  const life = owner.core.deps.lives?.lifeOf(pid);
-  owner.runtime.leader = undefined;
+function recordLeader(generation: SeatGeneration, pid: number): void {
+  const { core, runtime } = generation;
+  const life = core.deps.lives?.lifeOf(pid);
   if (life?.kind === "known") {
-    owner.runtime.leader = life.value;
+    runtime.leader = life.value;
+  } else {
+    runtime.leader = storedLifeOf(generation, pid);
   }
 }
 
@@ -93,6 +111,29 @@ function hasChangedScope(core: SeatCore, seat: SeatName): boolean {
 }
 
 /**
+ * The scope the seat's program is found in: its own, or undefined for a seat in none, and for one whose program changed
+ * scope. That program is read as its own tree, since the scope it moved to may hold other programs too.
+ */
+function programScopeOf(core: SeatCore, seat: SeatName): ScopeName | undefined {
+  const state = core.deps.registry.get(seat)?.state;
+  if (state === undefined || hasChangedScope(core, seat)) {
+    return undefined;
+  }
+  return scopeOf(state);
+}
+
+/** Where the program of a seat of `core` runs, as the seat service answers it. */
+function programPlaces(core: SeatCore): {
+  hasChangedScope(seat: SeatName): boolean;
+  programScopeOf(seat: SeatName): ScopeName | undefined;
+} {
+  return {
+    hasChangedScope: (seat: SeatName) => hasChangedScope(core, seat),
+    programScopeOf: (seat: SeatName) => programScopeOf(core, seat),
+  };
+}
+
+/**
  * Whether the seat's leader is proven dead: its recorded life has ended. Where it is placed proves nothing of that,
  * and a leader whose life was never read, or one the host will not answer for, is never proven dead.
  */
@@ -123,7 +164,6 @@ function killLeaderLife(owner: LeaderOwner, pid: number): boolean {
   return signalLeaderLife(owner, { pid, signal: "SIGKILL" }) === "sent";
 }
 
-export type { LeaderPlace };
 export {
   hasChangedScope,
   isLeaderLifeEnded,
@@ -131,6 +171,8 @@ export {
   leaderLifeOf,
   placeOfLeader,
   placeOfScopedLeader,
+  programPlaces,
+  programScopeOf,
   recordLeader,
   signalLeaderLife,
 };

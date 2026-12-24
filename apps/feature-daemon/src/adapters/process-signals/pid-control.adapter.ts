@@ -1,32 +1,15 @@
-import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { ProcessSignals } from "@seatd/host/process-signals.port";
-import { type ProcessStart, parseProcessStart, wallClockMsOf } from "@seatd/host/process-start";
+import { parseProcessStart } from "@seatd/host/process-start";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity, PidOnly, PidPresence } from "#features/seats/seat-pipe.port.ts";
 
-/** What a pipe seat's process is asked of the host through. */
-interface PidControlDeps {
-  readonly signals: ProcessSignals;
-  /** How the host writes a start on the wall clock. */
-  readonly facts: Pick<ProcessFacts, "startAs">;
-}
-
 /** The start of the life `pid` names now, when that is a life this user may signal. */
-function startOf(signals: ProcessSignals, pid: number): ProcessStart | undefined {
+function startOf(signals: ProcessSignals, pid: number): string | undefined {
   const life = signals.lifeOf(pid);
   if (life.kind !== "known") {
     return undefined;
   }
   return life.value.start;
-}
-
-/** When the life `pid` names now started on the wall clock, by the second the host dates it to. */
-function startedAtMs(deps: PidControlDeps, pid: number): number | undefined {
-  const start = startOf(deps.signals, pid);
-  if (start === undefined) {
-    return undefined;
-  }
-  return wallClockMsOf(deps.facts.startAs(start, "utc-ctime-seconds"));
 }
 
 /** Whether that life is still there; a start that is not one the host gives names no life it can answer for. */
@@ -60,10 +43,9 @@ function signalLife(signals: ProcessSignals, target: PidIdentity, signal: SeatSi
  * gave another process once the seat's ended is never signalled. A pid that is gone is not an error: the seat's
  * exit reaches it another way.
  */
-export function createPidControl(deps: PidControlDeps): PidControl {
+export function createPidControl(deps: { readonly signals: ProcessSignals }): PidControl {
   return {
     startOf: (pid: number): Promise<string | undefined> => Promise.resolve(startOf(deps.signals, pid)),
-    startedAtMs: (pid: number): Promise<number | undefined> => Promise.resolve(startedAtMs(deps, pid)),
     presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> =>
       Promise.resolve(presenceOf(deps.signals, target)),
     signal: (target: PidIdentity, signal: SeatSignal): Promise<void> =>

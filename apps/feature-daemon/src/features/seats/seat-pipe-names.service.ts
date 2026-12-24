@@ -69,7 +69,7 @@ export async function forgetEndedPipeSeatNames(core: SeatCore): Promise<void> {
       if (episode === undefined) {
         return false;
       }
-      return await isLeaderThere({ membership, pids }, { ...episode, beganAt: episode.startedAt });
+      return await isLeaderThere({ membership, pids }, episode);
     }),
   );
   for (const [index, entry] of stored.entries()) {

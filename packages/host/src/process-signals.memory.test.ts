@@ -122,3 +122,13 @@ describe("what only the memory host can stage", () => {
     expect(host.sent).toEqual([]);
   });
 });
+
+test("a process that takes another user's credentials is the same life, which this user may no longer signal", () => {
+  const host = createProcessSignalsMemory();
+  const life = host.run(FIRST_PID);
+  host.disown(FIRST_PID);
+  expect(host.presenceOf(life)).toBe("alive");
+  expect(host.lifeOf(FIRST_PID).kind).toBe("unreadable");
+  expect(host.signal(life, "SIGKILL")).toBe("refused");
+  expect(host.sent).toEqual([]);
+});

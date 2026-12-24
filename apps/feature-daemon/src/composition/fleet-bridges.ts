@@ -277,7 +277,7 @@ export function createStatusTranscriptBridge(transcripts: TranscriptReads): Stat
  * exited seat has none, so no transcript is ever found from a process that is gone (15-fleet-commands.md §8).
  */
 export function createSeatProcessReader(deps: {
-  readonly seats: Pick<SeatService, "summary">;
+  readonly seats: Pick<SeatService, "summary" | "programScopeOf">;
   readonly episodes: Pick<EpisodeRepository, "openOf">;
   /** How the kernel dates a seat's leader; without it a process is dated by its episode. */
   readonly leaderStart?: LeaderStart | undefined;
@@ -303,7 +303,7 @@ export function createSeatProcessReader(deps: {
       pid,
       startedAtMs: opened.startedAt,
       leaderStart: row.leaderStart,
-      scope: opened.scope,
+      scope: seats.programScopeOf(seat),
       episode: String(opened.id),
     });
   };

@@ -31,6 +31,8 @@ const REQUESTED_BEFORE_SPAWN_MS = 5;
 
 export const SEAT = seatNamed("eli-7");
 export const SCOPE = scopeNamed("seatd-spawn-eli-7-0a1b2c3d.scope");
+/** The pid of the seat's process. */
+export const LEADER_PID = 4242;
 export const SPAWNED_AT = 1_000_000;
 export const LATER: number = SPAWNED_AT + MINUTE_MS;
 export const CLEAN_EXIT = { code: 0, signal: undefined };
@@ -49,7 +51,7 @@ export const spawning: SeatState = {
 export const liveScoped: SeatState = {
   kind: "live",
   seat: SEAT,
-  pid: 4242,
+  pid: LEADER_PID,
   scope: SCOPE,
   spawnedAt: SPAWNED_AT,
   scopeStops: LIMITS,
@@ -75,7 +77,7 @@ export function killing(options: {
   return {
     kind: "killing",
     seat: SEAT,
-    pid: 4242,
+    pid: LEADER_PID,
     scope: options.scope,
     scopeStopAttempts: options.attempts,
     isScopeStopConfirmed: options.isConfirmed,
@@ -112,7 +114,13 @@ export function awaiting(options: {
 }
 
 export const settled: SeatState = { kind: "settled", seat: SEAT, exit: CLEAN_EXIT };
-export const stuck: SeatState = { kind: "stuck", seat: SEAT, scope: SCOPE, exit: CLEAN_EXIT };
+export const stuck: SeatState = {
+  kind: "stuck",
+  seat: SEAT,
+  pid: undefined,
+  scope: SCOPE,
+  exit: CLEAN_EXIT,
+};
 export const removed: SeatState = { kind: "removed", seat: SEAT };
 
 export function spawnRequested(verdicts: {
@@ -137,7 +145,7 @@ export function exited(
 
 /** The terminal holder handed this daemon a seat's process that an earlier daemon spawned. */
 export function adopted(scope: ScopeName | undefined, isIsolated = false): SeatLifecycleEvent {
-  return { kind: "adopted", isIsolated, pid: 4242, scope, spawnedAt: SPAWNED_AT, scopeStops: LIMITS };
+  return { kind: "adopted", isIsolated, pid: LEADER_PID, scope, spawnedAt: SPAWNED_AT, scopeStops: LIMITS };
 }
 
 export interface Row {

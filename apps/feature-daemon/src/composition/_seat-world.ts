@@ -154,6 +154,8 @@ export type { FaultyEngines } from "./_seat-world-engines.ts";
 
 export interface SeatWorld extends SeatServices, WorldProbes {
   readonly clock: ManualClock;
+  /** The seat ceiling the world was asked for; undefined for its default. */
+  readonly maxSeats: number | undefined;
   /** The renames of running seats the seat service stores, and those it folded once their processes ended. */
   readonly seatNames: SeatNameRepository;
   readonly folds: readonly SeatNameFold[];
@@ -241,7 +243,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
   const journal = createRefusingJournal(stores.journal);
   const launcher = createSeatLauncherMemory({ firstPid: FIRST_SEAT_PID });
   const { lives } = options;
-  const pids = options.pids ?? createPidControlMemory({ lives, now: () => clock.now() });
+  const pids = options.pids ?? createPidControlMemory(lives);
   const scopes = worldScopes(options, (pid: number): void => pids.end(pid));
   const engines = createFaultyEngines();
   const seatNames = options.seatNames ?? createSeatNameRepositoryMemory();
@@ -275,6 +277,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
   return {
     ...services,
     clock,
+    maxSeats: options.maxSeats,
     lives,
     seatNames,
     folds,

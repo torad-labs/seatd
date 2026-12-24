@@ -1,18 +1,12 @@
+import type { Membership } from "@seatd/host/containment-membership.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatLifecycleEvent } from "./seat.types.ts";
 import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
-import type { SeatProcess } from "./seat-launcher.port.ts";
-import {
-  isLeaderLifeEnded,
-  killLeaderLife,
-  type LeaderPlace,
-  placeOfLeader,
-} from "./seat-leader-life.service.ts";
-import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
+import { endedByHandle, killStuckLeader, leaderLeftBy, runningLeaderOf } from "./seat-leader-stop.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { endUnreportedKill } from "./seat-unreported-kill.service.ts";
 
-/** How often a stuck seat retries stopping its wedged scope in the background once fast retries give up. */
+/** How often a stuck seat tries again in the background to end what it left, once fast retries give up. */
 const STUCK_SCOPE_HEAL_MS = 30_000;
 
 /** A scope stop the machine asked for: which scope, and which attempt it is. */
@@ -44,136 +38,45 @@ function invokeScopeStop(
 }
 
 /**
- * The seat's leader while it may still run: undefined once its exit has been dispatched, or once this generation is no
- * longer the seat's, either of which proves it ended.
+ * Ends a leader a stop of its scope left, and answers for both. One now inside its scope had it made since, so that
+ * scope's stop is asked again, and may leave the leader once more. Any other, still entering, outside, or one the host
+ * cannot place, is ended through its own handle: where it is placed proves nothing of its death, as one the holder's end
+ * reparented reads outside its scope and may still enter it. Then the scope is stopped a last time, for whatever the
+ * leader made meanwhile, and its having none leaves the answer to how the leader ended.
  */
-function runningLeaderOf(generation: SeatGeneration): number | undefined {
-  if (!isCurrent(generation)) {
-    return undefined;
-  }
-  return liveLeaderOf(generation.core.deps.registry.get(generation.seat)?.state);
-}
-
-/**
- * Settles once the leader is proven ended: its handle reports its exit; the seat's state no longer has it running, as
- * when another path read its end first; or its handle can no longer report it, the holder having stopped answering,
- * and its recorded life has ended. Each of those is an event this waits on, the holder's each failed reconnect
- * among them, at which the life is read again; nothing is polled.
- */
-function leaderEnded(generation: SeatGeneration, process: SeatProcess): Promise<void> {
-  const isProven = (): boolean => {
-    const leader = runningLeaderOf(generation);
-    return (
-      leader === undefined || (process.isReportable?.() === false && isLeaderLifeEnded(generation, leader))
-    );
-  };
-  if (isProven()) {
-    return Promise.resolve();
-  }
-  const { promise, resolve } = Promise.withResolvers<void>();
-  const { settleWaiters } = generation.core;
-  const check = (): void => {
-    if (isProven()) {
-      finish();
-    }
-  };
-  const stopHearing = process.onUnreportable?.(check);
-  const finish = (): void => {
-    settleWaiters.delete(check);
-    stopHearing?.();
-    resolve();
-  };
-  settleWaiters.add(check);
-  process.exited.then(finish, finish);
-  return promise;
-}
-
-/**
- * Ends the process through its own handle: true where that is confirmed. A process no terminal holds is ended with
- * everything it started, which nothing hangs up on when it dies; one on a terminal is sent SIGKILL. A handle whose
- * holder stopped answering delivers nothing, so the kill goes to the leader's recorded life itself, and to nothing else.
- */
-async function killedByHandle(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
-  if (process.stopTree !== undefined) {
-    return await process.stopTree();
-  }
-  let isDelivered = false;
-  if (process.stopExact === undefined) {
-    process.signal("SIGKILL");
-  } else {
-    isDelivered = await process.stopExact(generation.core.deps.clock);
-  }
-  const leader = runningLeaderOf(generation);
-  if (isDelivered === true || process.isReportable?.() !== false || leader === undefined) {
-    return isDelivered;
-  }
-  return killLeaderLife(generation, leader);
-}
-
-/**
- * The one kill of the leader through its own handle: a kill already asking it, by this stop, another, or a Stop by
- * episode, is the same kill, and its answer is this one's. Its exit is classified once the delivery is known.
- */
-async function sharedHandleKill(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
-  const { runtime } = generation;
-  if (runtime.exactStop !== undefined) {
-    return await runtime.exactStop;
-  }
-  const delivery = killedByHandle(generation, process);
-  runtime.exactStop = delivery;
-  try {
-    return await delivery;
-  } finally {
-    if (runtime.exactStop === delivery) {
-      runtime.exactStop = undefined;
+async function endLeaderLeft(
+  generation: SeatGeneration,
+  scope: ScopeName,
+  placed: Membership,
+): Promise<ScopeStopOutcome> {
+  if (placed === "inside") {
+    const outcome = await invokeScopeStop(generation, scope, runningLeaderOf(generation));
+    if (leaderLeftBy(generation, { scope, outcome }) === undefined) {
+      return outcome;
     }
   }
-}
-
-/**
- * Ends the leader through its own handle and answers at its exit: by the scope's stop asked again, for whatever the
- * wrapper made meanwhile, whose "gone" counts as stopped where the handle confirmed the kill.
- */
-async function endedThroughHandle(generation: SeatGeneration, scope: ScopeName): Promise<ScopeStopOutcome> {
-  const { process } = generation.runtime;
-  if (process === undefined) {
-    return "gone";
+  const ended = await endedByHandle(generation);
+  if (ended === "failed") {
+    return ended;
   }
-  const isDelivered = await sharedHandleKill(generation, process);
-  await leaderEnded(generation, process);
   const after = await invokeScopeStop(generation, scope, undefined);
-  if (after === "gone" && isDelivered) {
-    return "stopped";
+  if (after === "gone") {
+    return ended;
   }
   return after;
 }
 
-/**
- * What a "gone" from the scope's stop comes to while the seat's leader may still run. systemd having no unit says
- * only that none was there when it looked: `systemd-run` asks for the scope after it starts, and makes it even after
- * such a stop, and a program that moved to another scope runs on there. So the "gone" counts only once the leader is
- * proven dead, and each step follows the answer before it, the leader's life read after the stop answered. A leader
- * whose recorded life has ended leaves the "gone" as it is. Where a live leader is placed proves nothing of its death:
- * one the holder's end reparented reads outside its scope and may still enter it. A leader now inside its scope had it
- * made since, so the scope's stop is asked again. Any other, still entering, outside, or one the host cannot place, or
- * one a second stop still finds no unit for, is ended through its own handle, and the stop is answered at its end,
- * asked again, which also stops a scope it entered.
- */
-async function answerOfGone(
-  generation: SeatGeneration,
-  scope: ScopeName,
-  leader: { readonly pid: number; readonly placed: LeaderPlace },
-): Promise<ScopeStopOutcome> {
-  if (leader.placed === "ended") {
-    return "gone";
+/** One try to end what a stuck seat left: its scope, and its leader where that stop leaves it. `failed` until both have. */
+async function endedStuck(generation: SeatGeneration, scope: ScopeName): Promise<ScopeStopOutcome> {
+  const outcome = await invokeScopeStop(generation, scope, runningLeaderOf(generation));
+  if (leaderLeftBy(generation, { scope, outcome }) === undefined) {
+    return outcome;
   }
-  if (leader.placed === "inside") {
-    const again = await invokeScopeStop(generation, scope, leader.pid);
-    if (again !== "gone") {
-      return again;
-    }
+  await killStuckLeader(generation);
+  if (leaderLeftBy(generation, { scope, outcome }) === undefined) {
+    return outcome;
   }
-  return await endedThroughHandle(generation, scope);
+  return "failed";
 }
 
 export function runScopeStop(
@@ -199,20 +102,14 @@ export function runScopeStop(
     });
     return "failed";
   };
-  // Every answer is given in the step the stop settles in, but two, given only once the leader is proven ended: a
-  // "gone" while it may still run (`answerOfGone`), and a "stopped" that ended only what the leader left in the scope
-  // it moved out of, which is ended through its own handle.
+  // Answered in the step the stop settles in, unless that leaves the leader to be ended too.
   const settle = async (outcome: ScopeStopOutcome): Promise<ScopeStopOutcome> => {
-    const pid = runningLeaderOf(generation);
-    if (outcome === "failed" || pid === undefined) {
-      return answer(outcome);
-    }
-    const placed = placeOfLeader(generation, { scope: stop.scope, pid });
-    if (outcome === "stopped" && placed !== "outside") {
+    const placed = leaderLeftBy(generation, { scope: stop.scope, outcome });
+    if (placed === undefined) {
       return answer(outcome);
     }
     try {
-      return answer(await answerOfGone(generation, stop.scope, { pid, placed }));
+      return answer(await endLeaderLeft(generation, stop.scope, placed));
     } catch (error) {
       return threw(error);
     }
@@ -246,9 +143,9 @@ export function scheduleScopeStop(
 }
 
 /**
- * Arms the stuck seat's background heal: a stop of its wedged scope every `STUCK_SCOPE_HEAL_MS` until one ends it.
- * A stop that fails, or that throws as a dropped bus call does, arms the next try while the seat is still stuck and
- * the daemon is not stopping; only a stop that ended the scope, or a seat no longer stuck, ends the heal.
+ * Arms the stuck seat's background heal: a try to end what it left every `STUCK_SCOPE_HEAL_MS` until one has. A try that
+ * fails, or that throws as a dropped bus call does, arms the next while the seat is still stuck and the daemon is not
+ * stopping; only one that ended the scope and the leader, or a seat no longer stuck, ends the heal.
  */
 export function scheduleStuckHeal(
   generation: SeatGeneration,
@@ -273,7 +170,7 @@ export function scheduleStuckHeal(
     if (core.isDraining || !isStillStuck()) {
       return;
     }
-    runtime.pendingStop = invokeScopeStop(generation, options.scope, undefined).then(
+    runtime.pendingStop = endedStuck(generation, options.scope).then(
       (outcome) => {
         if (outcome === "failed") {
           healAgain();

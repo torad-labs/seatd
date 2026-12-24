@@ -1,76 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
-import type { SpawnedSeat } from "#features/seats/seat.service.ts";
-import type { SeatExit } from "#features/seats/seat.types.ts";
-import {
-  CALLER_PID,
-  HOLDING,
-  lookOnce,
-  looks,
-  type Planned,
-  RESTART,
-  registeredWith,
-  restartedOver,
-  SEAT,
-  started,
-} from "./_pipe-seat-world.ts";
-import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
+import { LEFT_BEHIND, MANY_LOOKS, move, movedPipe } from "./_changed-scope-world.ts";
+import { CALLER_PID, lookOnce, looks, SEAT } from "./_pipe-seat-world.ts";
+import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
 import { episodeOf, KILL_EXIT, NATURAL_EXIT, scopeOf } from "./_seats-fixtures.ts";
 
 /*
- * A seat whose program moved to another scope while it runs, as `systemd-run --user --scope` moves the program it
- * becomes, over the real seat service wired as the daemon root wires it (`_seat-world.ts`) and a host in memory. The
- * program keeps its pid, so it is still the seat's leader: the seat runs until that program ends, says that it changed
- * scope, and a kill of the seat ends the program where it is.
+ * A seat whose program moved to another scope while it runs, over the real seat service wired as the daemon root wires
+ * it (`_seat-world.ts`) and a host in memory. The program keeps its pid, so it is still the seat's leader: the seat runs
+ * until that program ends, says that it changed scope, and a kill of the seat ends the program where it is.
  */
 
-/** Looks enough to have ended a leader never seen in its scope, when there was a time limit on that. */
-const MANY_LOOKS = 20;
-const UNREPORTED = { code: undefined, signal: undefined };
 const HUNG_UP = { code: undefined, signal: "SIGHUP" } as const;
-
-/** What stayed in the scope the program left: nothing, so the host collected the scope, or something it started. */
-const LEFT_BEHIND = ["nothing", "something"] as const;
-
-type LeftBehind = (typeof LEFT_BEHIND)[number];
-
-/** A pipe seat whose program moved, the host it runs on, and its launcher's connection. */
-interface Moved {
-  readonly world: SeatWorld;
-  readonly lives: ProcessSignalsMemory;
-  readonly pipe: Planned & { readonly spawned: SpawnedSeat };
-  readonly launcher: AbortController;
-  exits(): ReturnType<typeof exitsHeard>;
-  /** The launcher reports how the program ended; whether the daemon took it. */
-  report(exit: SeatExit): boolean;
-}
-
-/** The seat's program leaves its scope, which the host collects once nothing is left in it. */
-async function move(world: SeatWorld, scope: Planned["scope"], leftBehind: LeftBehind): Promise<void> {
-  world.scopes.loseLeader(scope);
-  if (leftBehind === "nothing") {
-    await world.scopes.stop(scope);
-  }
-}
-
-async function movedPipe(leftBehind: LeftBehind = "nothing"): Promise<Moved> {
-  const lives = createProcessSignalsMemory();
-  const world = createSeatWorld({ isCapping: true, holding: HOLDING, maxSeats: 1, lives });
-  const launcher = new AbortController();
-  const pipe = await started(world, { connectionLost: launcher.signal });
-  const watched = world.watch(SEAT);
-  await lookOnce(world);
-  await move(world, pipe.scope, leftBehind);
-  return {
-    world,
-    lives,
-    pipe,
-    launcher,
-    exits: () => exitsHeard(watched),
-    report: (exit: SeatExit): boolean =>
-      world.seats.pipes.report(SEAT, { token: pipe.plan.token, event: { kind: "exited", exit } }).ok,
-  };
-}
 
 describe("a pipe seat whose program moved to another scope", () => {
   test("runs on, said to have changed scope, until its launcher reports the program's exit, which is recorded", async () => {
@@ -95,7 +37,7 @@ describe("a pipe seat whose program moved to another scope", () => {
         world.pids.run(CALLER_PID);
       }
       await lookOnce(world);
-      expect(exits(), end).toEqual([UNREPORTED]);
+      expect(exits(), end).toEqual([UNOBSERVED_EXIT]);
     }
   });
 
@@ -114,7 +56,7 @@ describe("a pipe seat whose program moved to another scope", () => {
       const { world, exits } = await movedPipe();
       world.pids.end(CALLER_PID);
       await world.spawned(spawnRequest(asked));
-      expect(exits(), asked).toEqual([UNREPORTED]);
+      expect(exits(), asked).toEqual([UNOBSERVED_EXIT]);
     }
   });
 });
@@ -122,15 +64,15 @@ describe("a pipe seat whose program moved to another scope", () => {
 describe("a kill of a pipe seat whose program moved to another scope", () => {
   test("ends the program where it is, as killed with the exit its launcher reports, whatever stayed in its scope", async () => {
     for (const leftBehind of LEFT_BEHIND) {
-      const { world, lives, pipe, exits, report } = await movedPipe(leftBehind);
-      const killed = world.seats.killEpisode(episodeOf(pipe.spawned));
-      await until(() => lives.lifeOf(CALLER_PID).kind === "absent");
+      const { world, lives, pipe, exits, report } = await movedPipe({ leftBehind });
+      expect((await world.seats.killEpisode(episodeOf(pipe.spawned))).isStopped, leftBehind).toBe(true);
+      expect(lives.lifeOf(CALLER_PID).kind, leftBehind).toBe("absent");
+      expect(world.scopes.running, leftBehind).toEqual([]);
       expect(exits(), leftBehind).toEqual([]);
       expect(report(HUNG_UP), leftBehind).toBe(true);
-      expect((await killed).isStopped, leftBehind).toBe(true);
+      await until(() => exits().length === 1);
       expect(exits(), leftBehind).toEqual([HUNG_UP]);
       expect(world.stampOf(pipe.spawned.episode)?.reason, leftBehind).toBe("killed");
-      expect(world.scopes.running, leftBehind).toEqual([]);
     }
   });
 
@@ -141,31 +83,6 @@ describe("a kill of a pipe seat whose program moved to another scope", () => {
     await world.seats.kill(SEAT);
     expect(lives.sent).toEqual([]);
     expect(lives.presenceOf(stranger)).toBe("alive");
-  });
-});
-
-describe("a moved pipe seat its launcher registers with the next daemon", () => {
-  test("is taken as the same program, still said to have changed scope", async () => {
-    const { world, pipe } = await movedPipe();
-    const next = await restartedOver(world, RESTART);
-    next.scopes.loseLeader(pipe.scope);
-    const again = await registeredWith(next, { ...pipe, pid: CALLER_PID });
-    await looks(next, MANY_LOOKS);
-    expect(next.seats.isAlive(SEAT)).toBe(true);
-    expect(next.seats.hasChangedScope(SEAT)).toBe(true);
-    const event = { kind: "exited", exit: NATURAL_EXIT } as const;
-    expect(next.seats.pipes.report(SEAT, { token: pipe.plan.token, event }).ok).toBe(true);
-    await until(() => next.stampOf(again.spawned.episode) !== undefined);
-    expect(next.stampOf(again.spawned.episode)).toMatchObject({ reason: "natural", exit: NATURAL_EXIT });
-  });
-
-  test("is refused when another process has the program's pid by then", async () => {
-    const { world, pipe } = await movedPipe();
-    const next = await restartedOver(world, RESTART);
-    next.scopes.loseLeader(pipe.scope);
-    next.pids.end(CALLER_PID);
-    next.pids.run(CALLER_PID);
-    await expect(registeredWith(next, { ...pipe, pid: CALLER_PID })).rejects.toThrow("does not run in");
   });
 });
 

@@ -30,7 +30,7 @@ export interface SeatExit {
 }
 
 /**
- * The exit of a seat whose end no one saw: its leader left its scope, or its scope never stopped. It claims no code
+ * The exit of a seat whose end no one saw: its leader ended unheard, or its scope never stopped. It claims no code
  * and no signal, since a roster that showed a kill's would be saying what no process reported.
  */
 export const UNOBSERVED_EXIT: SeatExit = { code: undefined, signal: undefined };
@@ -43,7 +43,7 @@ export const UNOBSERVED_EXIT: SeatExit = { code: undefined, signal: undefined };
  */
 export const PROVEN_UNSEEN_EXIT: SeatExit = { code: undefined, signal: undefined };
 
-/** The cause an episode is stamped `faultTruncated` with when its leader left the scope with no exit delivered. */
+/** The cause an episode is stamped `faultTruncated` with when its leader ended with no exit delivered. */
 export const LEADER_VANISHED_CAUSE = "leader vanished without an observed process exit";
 
 /**
@@ -129,8 +129,17 @@ export type SeatState =
     }
   /** Exit published, screen closed. Waits to be reaped. */
   | { readonly kind: "settled"; readonly seat: SeatName; readonly exit: SeatExit }
-  /** The scope never stopped. Exit is published, and the name stays blocked for this daemon's life. */
-  | { readonly kind: "stuck"; readonly seat: SeatName; readonly scope: ScopeName; readonly exit: SeatExit }
+  /**
+   * The seat's stop never ended it. Exit is published, and the name stays blocked until a later stop ends the scope and
+   * nothing is left of the leader, or for this daemon's life. `pid` is the leader's, undefined when it had exited.
+   */
+  | {
+      readonly kind: "stuck";
+      readonly seat: SeatName;
+      readonly pid: number | undefined;
+      readonly scope: ScopeName;
+      readonly exit: SeatExit;
+    }
   | { readonly kind: "removed"; readonly seat: SeatName };
 
 export type SeatLifecycleEvent =
@@ -182,7 +191,7 @@ export type SeatLifecycleEvent =
    */
   | { readonly kind: "leaderReplaced"; readonly pid: number }
   /**
-   * The leader pid is gone, or outside its scope, and no exit was delivered (`pty/Lifecycle.kt:1508-1531`). `cause`
+   * The leader is gone and no exit was delivered (`pty/Lifecycle.kt:1508-1531`). `cause`
    * says why none was, where that is known; `isLifeEnded` that the leader's recorded life is proven ended.
    */
   | { readonly kind: "leaderVanished"; readonly cause?: string; readonly isLifeEnded?: boolean }

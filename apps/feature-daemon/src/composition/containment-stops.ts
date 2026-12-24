@@ -56,7 +56,7 @@ function stopPartsOf(config: DaemonConfig, { host, logger, holding }: StopHost):
   const { facts } = host;
   return {
     facts,
-    pids: createPidControl({ signals: createProcessSignals({ facts }), facts }),
+    pids: createPidControl({ signals: createProcessSignals({ facts }) }),
     logger,
     stopTimeoutMs: stopTimeoutMsOf(config),
     ownProcesses: () => ownProcessesOf(config, holding),

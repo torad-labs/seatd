@@ -46,6 +46,8 @@ interface ProcessSignalsMemory extends ProcessSignals {
    * exited while another runs, whose row reads exited with a thread still running.
    */
   hide(pid: number): void;
+  /** The process with `pid` takes another user's credentials, as under sudo: it is the same life, now a foreign one. */
+  disown(pid: number): void;
   /** The host stops answering for `pid`: whether a process has it, and which, cannot be read. */
   obscure(pid: number): void;
   /** The host answers for `pid` again. */
@@ -190,6 +192,18 @@ function kernelOf(state: MemoryState): SignalKernel {
   };
 }
 
+/** Changes what the host has of the process with `pid`, when one has it. */
+function changeProcess(
+  state: MemoryState,
+  pid: number,
+  change: Partial<Pick<MemoryProcess, "state" | "isForeign">>,
+): void {
+  const running = state.processes.get(pid);
+  if (running !== undefined) {
+    state.processes.set(pid, { ...running, ...change });
+  }
+}
+
 /** A memory host whose processes a test starts, ends, leaves unreaped and hides from reads. */
 export function createProcessSignalsMemory(): ProcessSignalsMemory {
   const state: MemoryState = { processes: new Map(), obscured: new Set(), sent: [], started: 0 };
@@ -209,18 +223,9 @@ export function createProcessSignalsMemory(): ProcessSignalsMemory {
     end: (pid: number): void => {
       state.processes.delete(pid);
     },
-    exit: (pid: number): void => {
-      const running = state.processes.get(pid);
-      if (running !== undefined) {
-        state.processes.set(pid, { ...running, state: "zombie" });
-      }
-    },
-    hide: (pid: number): void => {
-      const running = state.processes.get(pid);
-      if (running !== undefined) {
-        state.processes.set(pid, { ...running, state: "hidden" });
-      }
-    },
+    exit: (pid: number): void => changeProcess(state, pid, { state: "zombie" }),
+    hide: (pid: number): void => changeProcess(state, pid, { state: "hidden" }),
+    disown: (pid: number): void => changeProcess(state, pid, { isForeign: true }),
     obscure: (pid: number): void => {
       state.obscured.add(pid);
     },

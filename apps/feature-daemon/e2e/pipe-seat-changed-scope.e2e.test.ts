@@ -6,9 +6,10 @@ import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { childEnvironment, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
+import { childEnvironment, jsonOf, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
 import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
+import { startOf } from "./_process-reads.ts";
 import { becomes, isAlive } from "./_real-daemon.ts";
 
 /*
@@ -138,13 +139,15 @@ test(
 );
 
 test(
-  "a kill of that seat ends the program and what it started, where they are",
+  "what that program started is the seat's still, and a kill of the seat ends both where they are",
   async () => {
     const { daemon, launcher, row } = await movedRunning("sleep 600 & echo $!; wait");
     const { value } = await launcher.stdout.getReader().read();
     const child = Number(new TextDecoder().decode(value));
     cleanups.add(() => endIfAlive(child));
     expect([row.pid, child].map(isAlive)).toEqual([true, true]);
+    const check = ["seatProcessCheck", SEAT, String(child), startOf(child), "--json"];
+    expect(jsonOf(await seatdAt(daemon.place.root, check)).result?.state).toBe("owned");
 
     unwrap(await daemon.host.kill(SEAT));
     await Promise.all([untilGone(row.pid), untilGone(child), launcher.exited]);
