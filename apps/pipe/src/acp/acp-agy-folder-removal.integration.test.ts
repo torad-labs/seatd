@@ -1,48 +1,28 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
-import { ACP_LAUNCH_HOOK_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { layFakeAgy, removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
-import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
-import { endOwned, ownChild } from "./_acp-owned-processes.ts";
-import { endingOf, waitUntil } from "./_acp-wait.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 
 /*
- * How a test removes the folder its stand-in `agy` ran in (`removeAgyFolder`). A hook that `agy` asked goes on after
- * `agy` has ended, as when a translator is stopped in the middle of a turn, and writes in the folder. Removed under
- * it, the folder is not empty when its turn comes, and the removal fails a test that had passed.
+ * How a test removes the folder its stand-in `agy` ran in (`removeAgyFolder`). What `agy` started may still write there
+ * when a translator was stopped in the middle of a turn, and the system then removes the folder only in part. That is
+ * no failure of the test, which had passed.
  */
 
 afterAll(endOwned);
 
-test("a folder is removed only once a hook its agy left running has ended", async () => {
-  const root = `/tmp/seatd-acp-agy-folder-${crypto.randomUUID()}`;
-  const agy = await layFakeAgy(root, {});
-  // Its command line is that of the translator's own hook. It ends a moment after the `agy` that asked it.
-  const command = [
-    `: ${ACP_LAUNCH_HOOK_FLAG} ${root}`,
-    `echo $$ > ${root}/hook.part && mv ${root}/hook.part ${root}/hook`,
-    "while kill -0 $PPID 2>/dev/null; do sleep 0.02; done",
-    "sleep 0.2",
-  ].join("; ");
-  const hooks = wireObject([["PreInvocation", [{ type: "command", command }]]]);
-  await Bun.write(`${root}/session/.agents/hooks.json`, JSON.stringify({ hooks }));
-  const child = Bun.spawn([agy, "--add-dir", `${root}/session`], {
-    env: Object.fromEntries([
-      ["HOME", root],
-      ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],
-    ]),
-    stdin: "pipe",
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  ownChild(child);
-  child.stdin.write(`${JSON.stringify({ message: { content: [{ text: "hello" }] } })}\n`);
-  await child.stdin.flush();
-  await waitUntil(() => peerPathExists(`${root}/hook`), "the hook running", { ending: endingOf(child) });
-  const hook = Number(await Bun.file(`${root}/hook`).text());
+/** Long enough for the first try to have failed. */
+const FIRST_TRY_MS = 50;
 
-  await removeAgyFolder(root);
-  expect(isProcessRunning(hook)).toBe(false);
+test("a folder that cannot be removed yet is removed once it can", async () => {
+  const root = `/tmp/seatd-acp-agy-folder-${crypto.randomUUID()}`;
+  await layFakeAgy(root, {});
+  await Bun.write(`${root}/held/file`, "");
+  await Bun.$`chmod 500 ${root}/held`.quiet();
+  const removal = removeAgyFolder(root);
+  await Bun.sleep(FIRST_TRY_MS);
+  expect(peerPathExists(`${root}/held/file`)).toBe(true);
+  await Bun.$`chmod 700 ${root}/held`.quiet();
+  await removal;
   expect(peerPathExists(root)).toBe(false);
 });
