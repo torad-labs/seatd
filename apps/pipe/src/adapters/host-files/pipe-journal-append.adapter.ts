@@ -110,7 +110,7 @@ function publishUnsaved(store: LiveJournalStore, made: MadeFrame, reason: string
   store.frames.seen(frame, bytes.byteLength);
   noteFrame(store, frame, bytes.byteLength);
   if (isFirst) {
-    trimToBudget(store);
+    trimToBudget(store, true);
   }
   return frame;
 }

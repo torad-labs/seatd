@@ -1,7 +1,12 @@
 import { existsSync, lstatSync, readdirSync, rmSync, statfsSync } from "node:fs";
-import type { PathLease } from "@seatd/host/path-lease.port";
+import { replacePrivateFile } from "@seatd/host/files/private-file";
+import type { HeldPathLease, PathLease, PathLeaseRefused } from "@seatd/host/path-lease.port";
+import type { Result } from "@seatd/host/result";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import { readIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
+import { readPrivateRecordSync } from "./private-record.adapter.ts";
 
 /*
  * How much disk the journals of one folder may hold together. The oldest ended ones go first. A journal that is still
@@ -9,11 +14,18 @@ import { readIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
  *
  * A folder may hold many thousands of journals, and the launcher that looks through them is relaying a program: it
  * takes them one at a time and lets everything else it waits on have a turn in between.
+ *
+ * The launchers that share a folder share this work. One at a time looks through it, under a lease of the folder, and
+ * records what each journal may keep. That answers for all of them for a while.
  */
 
 /** Journals may hold a tenth of the disk they could have: what is free, and what they hold already. */
 const DISK_SHARE = 10;
 const DAY_MS = 86_400_000;
+/** How long one launcher's look through a folder answers for all of them. */
+const SWEEP_EVERY_MS = 300_000;
+const RECORD_BYTES = 256;
+const PRIVATE_FILE_MODE = 0o600;
 const SOURCE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const MANAGED = /^m-[\w-]+$/u;
 const NAMES: Readonly<Record<RetentionOptions["folder"], RegExp | undefined>> = {
@@ -115,10 +127,19 @@ class JournalRetention {
     return isDaemonKept(directory);
   }
 
-  #budget(held: number): number {
+  /** The budget the user set, if any. */
+  #fixedBudget(): number | undefined {
     const { budget } = this.#options;
     if (budget !== undefined && WHOLE.test(budget)) {
       return Number(budget);
+    }
+    return undefined;
+  }
+
+  #budget(held: number): number {
+    const fixed = this.#fixedBudget();
+    if (fixed !== undefined) {
+      return fixed;
     }
     const { bavail, bsize } = statfsSync(this.#options.directory);
     return Math.floor((bavail * bsize + held) / DISK_SHARE);
@@ -168,23 +189,94 @@ class JournalRetention {
     return isRemoved;
   }
 
+  /** The lease of looking through the folder. It is made by whoever looks first, and only given back after. */
+  #takeFolder(): Result<HeldPathLease, PathLeaseRefused> {
+    const path = `${this.#root}/sweep`;
+    const taken = this.#options.lease.take(path);
+    if (!taken.ok && taken.error.reason === "absent") {
+      return this.#options.lease.begin(path);
+    }
+    return taken;
+  }
+
+  /** What the last look through the folder answered, if it was lately and under the same budget as this one's. */
+  #recentAnswer(): number | undefined {
+    const read = readPrivateRecordSync(`${this.#root}/sweep.json`, RECORD_BYTES);
+    if (read.kind !== "record") {
+      return undefined;
+    }
+    let record: JsonValue;
+    try {
+      record = JSON.parse(read.text);
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError) {
+        // Damaged: the next look writes it over.
+        return undefined;
+      }
+      throw error;
+    }
+    if (!(isJsonObjectValue(record) && typeof record.at === "number" && typeof record.kept === "number")) {
+      return undefined;
+    }
+    const age = this.#options.now() - record.at;
+    if (age < 0 || age >= SWEEP_EVERY_MS || record.budget !== this.#options.budget) {
+      return undefined;
+    }
+    return record.kept;
+  }
+
+  #record(kept: number): void {
+    const record = { at: this.#options.now(), kept, budget: this.#options.budget };
+    // One that cannot be written, as on a full disk, only has the next launcher look for itself.
+    replacePrivateFile(`${this.#root}/sweep.json`, new TextEncoder().encode(JSON.stringify(record)), {
+      mode: PRIVATE_FILE_MODE,
+      unique: crypto.randomUUID(),
+      isHidden: true,
+    });
+  }
+
   /**
-   * Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. Asked again
-   * before it has answered, it gives both the one answer.
+   * One launcher at a time looks through a folder. While another does, a recent answer serves. Without one this
+   * journal's share cannot be known, and nothing of it is given up beyond a budget that was fixed.
    */
-  sweep(): Promise<number> {
-    this.#sweeping ??= this.#sweepFolder().finally(() => {
+  async #sweepShared(names: RegExp): Promise<number> {
+    const held = this.#takeFolder();
+    if (!held.ok) {
+      return this.#recentAnswer() ?? this.#fixedBudget() ?? Number.MAX_SAFE_INTEGER;
+    }
+    try {
+      const kept = await this.#sweepFolder(names);
+      this.#record(kept);
+      return kept;
+    } finally {
+      held.value.release();
+    }
+  }
+
+  /**
+   * Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. A recent
+   * answer serves in place of a look, except after a write failed: then what takes the space goes now. Asked again
+   * while a look is under way, it gives both the one answer, so that a launcher that closes waits for it.
+   */
+  sweep(isAfterLoss = false): Promise<number> {
+    const names = this.#names;
+    if (names === undefined) {
+      return Promise.resolve(this.#budget(this.#storedAt(this.#options.directory)?.bytes ?? 0));
+    }
+    if (!isAfterLoss && this.#sweeping === undefined) {
+      const recent = this.#recentAnswer();
+      if (recent !== undefined) {
+        return Promise.resolve(recent);
+      }
+    }
+    this.#sweeping ??= this.#sweepShared(names).finally(() => {
       this.#sweeping = undefined;
     });
     return this.#sweeping;
   }
 
-  async #sweepFolder(): Promise<number> {
+  async #sweepFolder(names: RegExp): Promise<number> {
     const { directory } = this.#options;
-    const names = this.#names;
-    if (names === undefined) {
-      return this.#budget(this.#storedAt(directory)?.bytes ?? 0);
-    }
     const stored: StoredJournal[] = [];
     for await (const name of inTurns(readdirSync(this.#root).filter((entry) => names.test(entry)))) {
       const journal = this.#storedAt(`${this.#root}/${name}`);
