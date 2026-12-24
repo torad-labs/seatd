@@ -13,7 +13,8 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * protects that a long command of the agent's own never fails the check: the read is judged from the end of that
  * step, the time from the send is shown for information and never judged, and a read that does not follow the
  * step's end within its bound still fails, as does one that comes only after the agent went on without it: to its
- * next step, its reply, or the turn's end (issue 174's symptom).
+ * next step, its reply, or the turn's end (issue 174's symptom). A step in which the agent only thinks has tests of
+ * its own (`check-later-thought.policy.test.ts`).
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
@@ -122,6 +123,25 @@ test("a message read soon after the agent's long command ended passes, its time 
     ['read after the agent\'s "sleep 45" ended', at.read - at.stepEnd, CHECK.bounds.afterStepMs, false],
     ["read by the agent", at.read - at.laterSent, undefined, true],
   ]);
+});
+
+test("a message read as the long command ended passes, though a short one started with it has the later record", () => {
+  const short: Step = { index: 3, command: "sleep 2" };
+  const at = { start: 2000, shortEnd: 4000, laterSent: 12_000, longEnd: 47_000, read: 47_200, end: 70_000 };
+  const timeline = [
+    sent(0, FIRST),
+    stepStarted(at.start, SLEEP, short),
+    stepEnded(at.shortEnd, short),
+    sent(at.laterSent, LATER),
+    ...given(at.laterSent, LATER),
+    stepEnded(at.longEnd, SLEEP),
+    read(at.read, LATER),
+  ];
+
+  const answer = answerOf(timeline, at.end);
+
+  expect(answer.verdict).toBe("passed");
+  expect(answer.measures[1]).toMatchObject({ ms: at.read - at.longEnd });
 });
 
 test("a message not read within the bound after the agent's step ended fails", () => {

@@ -49,8 +49,9 @@ interface CheckTimes {
   /** How long the agent's own delete of the run's conversation may take. */
   readonly forgetMs: number;
   /**
-   * How close two things the agent did count as one moment. Its transcript is written in batches, at the step's
-   * boundary, so a message it read there is seen up to this long after a step it started at that same boundary.
+   * How close a time the agent's transcript shows and one the check saw count as one moment. The transcript dates a
+   * step in whole seconds and is written in batches at a step's boundary, so Desktop's echo of a message can be seen
+   * up to this long before the record of the read it follows.
    */
   readonly sameMomentMs: number;
 }
@@ -64,11 +65,11 @@ interface CheckBounds {
   /** After a turn, from Desktop sending a message to the agent recording that it read it. */
   readonly readMs: number;
   /**
-   * Mid-turn, from the end of the step the agent was in when the message reached it (or from its arrival, when the
-   * agent was in none) to the agent recording that it read it. The agent's own step length is never judged.
+   * Mid-turn, from the end of the call the agent was in when the message reached it (or from its arrival, when the
+   * agent was in no step) to the agent recording that it read it. The call's own length is never judged.
    */
   readonly afterStepMs: number;
-  /** While the agent thinks, from the end of the step a message waited behind to the agent's read of it. */
+  /** While the agent thinks, from the end of that thought, or the step a message waited behind, to its read. */
   readonly readAfterUpdateMs: number;
   /** From the agent's read of a message sent mid-turn to Desktop being shown it as taken in (its echo). */
   readonly echoMs: number;
@@ -107,10 +108,10 @@ interface AgentCheck {
   readonly forget: readonly string[];
   readonly read: RecordRule;
   /**
-   * What the agent's transcript records when the agent is told something no person sent, such as that a background
-   * command ended. Such a record is no step the agent took. Undefined when the agent's transcript holds none.
+   * The transcript's records of steps the agent took: its model steps and its calls. What it read or was told, such as
+   * that a background command ended, and an error it met are none.
    */
-  readonly notice: RecordRule | undefined;
+  readonly step: RecordRule;
   readonly backgroundCommand: string;
   readonly backgroundMs: number;
   readonly times: CheckTimes;

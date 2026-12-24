@@ -138,13 +138,6 @@ function ruleOf(reader: FieldReader, key: string): RecordRule {
   return { match: stringMapOf(nested, "match"), textField: optionalTextOf(nested, "textField") };
 }
 
-function optionalRuleOf(reader: FieldReader, key: string): RecordRule | undefined {
-  if (reader.record[key] === undefined) {
-    return undefined;
-  }
-  return ruleOf(reader, key);
-}
-
 function messageOf(reader: FieldReader, key: string): CheckMessage {
   const nested = nestedOf(reader, key);
   if (nested === undefined) {
@@ -243,7 +236,7 @@ function readAgentCheck(
     transcript: textOf(reader, "transcript"),
     forget: textListOf(reader, "forget"),
     read: ruleOf(reader, "read"),
-    notice: optionalRuleOf(reader, "notice"),
+    step: ruleOf(reader, "step"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
     backgroundMs: millisecondsOf(reader, "backgroundMs"),
     ...timesAndBoundsOf(reader),
