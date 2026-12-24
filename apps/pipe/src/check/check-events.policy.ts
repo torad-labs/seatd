@@ -80,15 +80,23 @@ function givenAt(timeline: readonly Observation[], message: SentMessage): number
   });
 }
 
-/** When the agent's transcript first recorded the message as read, by the check's rule. */
+/** The agent's transcript first recording the message as read, by the check's rule. */
+function readSeen(
+  timeline: readonly Observation[],
+  input: { readonly message: SentMessage; readonly rule: RecordRule },
+): Observation | undefined {
+  return firstSeen(timeline, {
+    source: "transcript",
+    where: (record: JsonRecord): boolean => isRuleRecord(record, input.rule, input.message.marker),
+  });
+}
+
+/** When the agent's transcript first recorded the message as read. */
 function readAt(
   timeline: readonly Observation[],
   input: { readonly message: SentMessage; readonly rule: RecordRule },
 ): number | undefined {
-  return firstAt(timeline, {
-    source: "transcript",
-    where: (record: JsonRecord): boolean => isRuleRecord(record, input.rule, input.message.marker),
-  });
+  return readSeen(timeline, input)?.at;
 }
 
 /** When Desktop was first shown assistant text holding `word`, from `after` on. */
@@ -142,6 +150,7 @@ export {
   isRuleRecord,
   pathText,
   readAt,
+  readSeen,
   repliedAt,
   resultAt,
   sentAt,

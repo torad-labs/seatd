@@ -1956,16 +1956,24 @@ no witness, as every run kept before it, answers it as *identity unavailable*.
 Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
 reads a message that arrives mid-turn when the step it is in ends, before its next model step. So a mid-turn read is
 measured from the end of the step the agent was in when the message was given (`read after the agent's "sleep 45"
-ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it started a step
-after that one ended, before the turn's reply, and before the turn's end. A read that comes only after one of these
-fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
-never judged, so a long command of the agent's own never fails a question. A background command can end while the agent is still
-choosing a status call. The agent's steps are read from its own transcript, never from its output: `agy` holds its output back while a
-background command runs. A message given while the agent was in
-no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
-read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment. No such allowance
-holds against the reply and the turn's end: an idle agent reads a message handed to it at the turn's end a fraction
-of a second later, so there the transcript cannot tell the two apart. There what Desktop shows decides: a read that
+ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it took another model
+step, whether that chose a call or none, before the turn's reply, and before the turn's end. A read that comes only
+after one of these fails, saying which came first, whatever its time. The time from the send is printed beside it as
+information and never judged, so a command or thought of the agent's own fails no question by its length, once it
+ended.
+
+The agent's steps are read from its own transcript, never from its output: `agy` holds its output back while a
+background command runs. A background command can end while the agent is still choosing a status call. A model step
+that chooses no call is a step too, however long the agent thinks in it: the transcript dates its record when it
+started and writes it when it ended, so a read is measured from there (`read after the agent's "PLANNER_RESPONSE"
+ended`). The agent is idle then, with nothing left to wait for, so that read has the short bound `readAfterUpdateMs`.
+A message given while the agent was in no step is measured from when it was given, against `afterStepMs`. So is one
+given in a thought that had not ended when the check stopped watching: the transcript shows no such step, and an agent
+the translator left stuck looks the same, so a thought that outlasts the check fails the question.
+
+The agent writes its transcript in batches at a step's boundary, so its order, not the time, tells whether a model step
+came before the read. It cannot tell a read in the reply's step from one at the turn's end, as an idle agent reads a
+message handed to it at the turn's end a fraction of a second later. There what Desktop shows decides: a read that
 comes after the reply or the turn's end passes only when the later message's answer was shown before the turn's
 result, that is, within the turn.
 
@@ -1974,9 +1982,10 @@ the order, never the thought's length: the message is given within `givenMs`; th
 as the step after the one it was in, with no step it started after the handover before it; the read comes within
 `readAfterUpdateMs` of the end of the step it waited behind; and Desktop is shown the
 message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
-send to the read is printed as information, with the step it waited behind. What the agent is only told, such as
-that a background command ended, is no step of its own: agy writes all that waited for its step to end together, in
-the order it came. The check data's `notice` names those records.
+send to the read is printed as information, with the step it waited behind. The check data's `step` names the
+transcript's records of the agent's own steps. What the agent is only told, such as that a background command ended, is
+none, and neither is the error `agy` records when its model step came back empty: `agy` writes all that waited for its
+step to end together, in the order it came.
 
 `held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by

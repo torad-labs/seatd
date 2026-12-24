@@ -334,12 +334,13 @@ map whole (its `file`, and the harness's `prefixes` and `translator`): the check
 profile that ships each harness it checks. The bounds
 are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
 Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
-sent mid-turn read after the step the agent was in ended), `readAfterUpdateMs` (a message sent while
-the agent thinks read after the end of the step it waited behind), `echoMs` (Desktop shown that message as taken in
+sent mid-turn read after the call the agent was in ended, or after it was given when the agent was in no step),
+`readAfterUpdateMs` (a message sent while the agent thinks read after that thought, or the step it waited behind,
+ended), `echoMs` (Desktop shown that message as taken in
 after the agent read it) and `answerMs` (Send now answered), each in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
 turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end),
-`forgetMs` (the agent's own delete of the run's conversation) and `sameMomentMs` (a transcript read counted as
-the step boundary it was written at). `forget` is the agent's own command that deletes one conversation, as
+`forgetMs` (the agent's own delete of the run's conversation) and `sameMomentMs` (how close a time the
+agent's transcript shows and one the check saw count as one moment). `forget` is the agent's own command that deletes one conversation, as
 arguments after the agent's program with `{session}` as one whole argument, once (for agy,
 `["conversations","clean","--yes","{session}"]`); `[]` asks nothing and leaves the conversation in the agent's
 history. An override may only rename the built-in command's words, argument by argument: it keeps as many arguments,
