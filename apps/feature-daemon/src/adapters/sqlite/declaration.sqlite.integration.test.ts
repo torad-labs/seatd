@@ -1,9 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
+import { truncateSync } from "node:fs";
+import { declarationFor } from "#features/declarations/_declaration-contract-fixtures.ts";
 import { runDeclarationRepositoryContract } from "#features/declarations/declaration.repository.contract.ts";
 import type { CorruptDeclaration, DeclarationRead } from "#features/declarations/declaration.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { createDeclarationRepositorySqlite, DECLARATIONS_MIGRATION_SQL } from "./declaration.sqlite.ts";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
+import { createDeclarationRepositorySqlite } from "./declaration.sqlite.ts";
+import { DECLARATIONS_MIGRATION_SQL } from "./declaration-schema.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
@@ -11,6 +15,10 @@ import { openSeatdDatabase } from "./seatd-database.ts";
 // declarations migration appended to SEATD_MIGRATIONS by the lead. Until that
 // lands, we apply DECLARATIONS_MIGRATION_SQL manually on the in-memory database
 // (wiringNeeds lists the migrations.ts append).
+
+/** With an environment of this length in each, more than the 2 MB of a file that SQLite keeps in memory. */
+const MORE_ROWS_THAN_SQLITE_KEEPS = 1000;
+const ROW_CHARACTERS = 6000;
 
 // Each test opens a database of its own, and they all stay open until the file's tests are done.
 const openDatabases = new DisposableStack();
@@ -122,6 +130,40 @@ describe("the SQLite declaration repository preserves damaged rows", () => {
       { seat: seatNamed("builder-a"), workDir: "/work", updatedAt: 1 },
       { seat: seatNamed("builder-b"), workDir: "/work", updatedAt: 1 },
     ]);
+  });
+});
+
+describe("the marks of declarations nobody writes to", () => {
+  test("are told without reading the file again, so a slow disk holds no one up who asks for them often", () => {
+    const path = ownDatabasePath("marks");
+    try {
+      using seatd = openSeatdDatabase({ path });
+      const repository = createDeclarationRepositorySqlite({ database: seatd.database });
+      for (let row = 0; row < MORE_ROWS_THAN_SQLITE_KEEPS; row += 1) {
+        repository.put(declarationFor(`builder-${row}`, { env: { filler: "x".repeat(ROW_CHARACTERS) } }));
+      }
+      const told = repository.marks();
+      expect(told).toHaveLength(MORE_ROWS_THAN_SQLITE_KEEPS);
+      truncateSync(path);
+      truncateSync(`${path}-wal`);
+      expect(() => repository.list()).toThrow();
+      expect(repository.marks()).toEqual(told);
+    } finally {
+      removeOwnDatabase(path);
+    }
+  });
+
+  test("are what they were once a write of them was rolled back", () => {
+    const database = openDeclarationsDatabase();
+    const repository = createDeclarationRepositorySqlite({ database });
+    repository.put(declarationFor("builder-a", { workDir: "/a" }));
+    const told = repository.marks();
+    const failing = database.transaction(() => {
+      repository.put(declarationFor("builder-b", { workDir: "/b" }));
+      throw new Error("the caller's own");
+    });
+    expect(failing).toThrow("the caller's own");
+    expect(repository.marks()).toEqual(told);
   });
 });
 

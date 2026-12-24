@@ -70,3 +70,13 @@ export const OPEN_EPISODES_BY_SEAT_MIGRATION_SQL = `
 export const EPISODE_LEADER_START_MIGRATION_SQL = `
   ALTER TABLE episodes ADD COLUMN leader_start TEXT;
 `;
+
+/**
+ * Migration 34: a seat's latest episode, and a label's, are found through an index of every episode. Without one each
+ * lookup read the table back to the episode it was after, and all of it for a seat that never ran, on the daemon's main
+ * loop. Once other programs had pushed the file out of memory, that was thousands of reads of a busy disk.
+ */
+export const EPISODES_BY_SEAT_MIGRATION_SQL = `
+  CREATE INDEX episodes_seat ON episodes(seat);
+  CREATE INDEX episodes_labeled ON episodes(label) WHERE label IS NOT NULL;
+`;

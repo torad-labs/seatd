@@ -8,8 +8,8 @@ export interface RecoveryQueries {
 
 export function recoveryQueries(database: Database): RecoveryQueries {
   return {
-    // The few episodes a drain stamped, each kept only when no later episode of its seat opened. The
-    // later one is looked for by rowid from the drained one on, so no index on the seat is needed.
+    // The few episodes a drain stamped, each kept only when no later episode of its seat opened. Each of these three
+    // reads the whole table, which a daemon does only when it resumes the seats a stop ended.
     selectShutDownSince: database.query<{ seat: string }, [number]>(
       "SELECT drained.seat AS seat FROM episodes AS drained WHERE drained.end_reason = 'daemon_shutdown' AND drained.ended_at >= ? AND NOT EXISTS (SELECT 1 FROM episodes AS later WHERE later.id > drained.id AND later.seat = drained.seat) ORDER BY drained.id ASC",
     ),

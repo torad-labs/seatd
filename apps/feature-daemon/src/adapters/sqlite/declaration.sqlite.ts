@@ -206,36 +206,31 @@ function cleanStoredEnvs(database: Database): void {
   })();
 }
 
-/** Migration 3, seat declarations (§2.1). Appended to `SEATD_MIGRATIONS` by the lead. */
-export const DECLARATIONS_MIGRATION_SQL = `
-CREATE TABLE seat_declarations (
-  seat               TEXT PRIMARY KEY,
-  provider           TEXT NOT NULL,
-  work_dir           TEXT NOT NULL,
-  model              TEXT,
-  effort             TEXT NOT NULL DEFAULT 'high',
-  extra_args         TEXT NOT NULL DEFAULT '[]',
-  harness_session_id TEXT,
-  endpoint           TEXT,
-  declared_at        INTEGER NOT NULL,
-  updated_at         INTEGER NOT NULL
-);
-`;
-
-/** Existing declarations retain their previous ambient environment until a caller supplies overrides. */
-export const DECLARATION_ENV_MIGRATION_SQL = "ALTER TABLE seat_declarations ADD COLUMN env TEXT";
+interface KeptMarks {
+  list(): readonly DeclarationMark[];
+  /** For each write of a declaration, after which they are read again. */
+  forget(): void;
+}
 
 /**
- * The group a declared seat starts in (28-seat-groups.md). Existing declarations have none, so they start where they
- * always did. `group` alone is an SQL keyword, so the column is `seat_group`.
+ * The marks of the declarations, kept from one read of them to the next write of one. The name watch asks for them every
+ * two seconds, and the rows lie on hundreds of pages of the file, with their environments between them.
  */
-export const DECLARATION_GROUP_MIGRATION_SQL = "ALTER TABLE seat_declarations ADD COLUMN seat_group TEXT";
-
-/**
- * The work a declared seat is part of, which its list row and status show. Existing declarations have none, and a
- * build from before this migration refuses a store at its schema.
- */
-export const DECLARATION_WORK_MIGRATION_SQL = "ALTER TABLE seat_declarations ADD COLUMN work_label TEXT";
+function keptMarks(database: Database): KeptMarks {
+  const select = database.query<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []>(
+    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
+  );
+  let kept: readonly DeclarationMark[] | undefined;
+  return {
+    list: (): readonly DeclarationMark[] => {
+      kept ??= select.all().map((row) => ({ ...row, seat: readSeatName(row.seat) }));
+      return kept;
+    },
+    forget: (): void => {
+      kept = undefined;
+    },
+  };
+}
 
 /**
  * Declarations in `seatd.db`, table `seat_declarations` (§2.1). Every row is written without seatd's authority, and
@@ -253,9 +248,6 @@ export function createDeclarationRepositorySqlite(options: {
   const selectAll = database.query<DeclarationRow, []>(
     "SELECT seat, provider, work_dir AS workDir, model, effort, extra_args AS extraArgs, env, seat_group AS seatGroup, work_label AS workLabel, harness_session_id AS harnessSessionId, endpoint, declared_at AS declaredAt, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
   );
-  const selectMarks = database.query<Pick<DeclarationRow, "seat" | "workDir" | "updatedAt">, []>(
-    "SELECT seat, work_dir AS workDir, updated_at AS updatedAt FROM seat_declarations ORDER BY rowid ASC",
-  );
   const selectExists = database.query<{ present: number }, [string]>(
     "SELECT 1 AS present FROM seat_declarations WHERE seat = ? LIMIT 1",
   );
@@ -266,6 +258,7 @@ export function createDeclarationRepositorySqlite(options: {
     "INSERT INTO seat_declarations (seat, provider, work_dir, model, effort, extra_args, harness_session_id, endpoint, declared_at, updated_at, env, seat_group, work_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(seat) DO NOTHING",
   );
   const del = database.query<Record<string, never>, [string]>("DELETE FROM seat_declarations WHERE seat = ?");
+  const marks = keptMarks(database);
   // A throw from either statement rolls both back; inside a caller's transaction this is a savepoint of it.
   const moveRow = database.transaction((from: string, params: DeclarationParams): boolean => {
     if (insertOnly.run(...params).changes !== 1) {
@@ -284,16 +277,23 @@ export function createDeclarationRepositorySqlite(options: {
       return rowToDeclaration(row);
     },
     list: (): readonly DeclarationRead[] => selectAll.all().map(rowToDeclaration),
-    marks: (): readonly DeclarationMark[] =>
-      selectMarks.all().map((row) => ({ ...row, seat: readSeatName(row.seat) })),
+    marks: (): readonly DeclarationMark[] => marks.list(),
     put: (declaration: StoredDeclaration): void => {
+      marks.forget();
       upsert.run(...declarationParams(declaration));
     },
-    insertIfAbsent: (declaration: StoredDeclaration): boolean =>
-      insertOnly.run(...declarationParams(declaration)).changes === 1,
-    move: (from: SeatName, declaration: StoredDeclaration): boolean =>
-      moveRow(from, declarationParams(declaration)),
-    remove: (seat: SeatName): boolean => del.run(seat).changes === 1,
+    insertIfAbsent: (declaration: StoredDeclaration): boolean => {
+      marks.forget();
+      return insertOnly.run(...declarationParams(declaration)).changes === 1;
+    },
+    move: (from: SeatName, declaration: StoredDeclaration): boolean => {
+      marks.forget();
+      return moveRow(from, declarationParams(declaration));
+    },
+    remove: (seat: SeatName): boolean => {
+      marks.forget();
+      return del.run(seat).changes === 1;
+    },
     has: (seat: SeatName): boolean => selectExists.get(seat) !== null,
   };
 }

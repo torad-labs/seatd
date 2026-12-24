@@ -91,7 +91,7 @@ function seatMarksOf(sources: MarkSources, seat: SeatName): SeatMarks {
  * its transcript usually works, but contention is judged by where each process works, through symlinks. A program
  * started in another folder than its seat's (`-C`, a folder it chose itself, a resume from elsewhere), and one folder
  * spelled two ways (a trailing slash, a symlink), fall outside this mark and are seen by the minute look instead. So
- * is a hand edit of a stored declaration that leaves its update time as it was, damage to the row included.
+ * is a hand edit of a stored declaration, damage to the row included.
  */
 function folderMarksOf(
   rows: readonly Pick<SeatSummary, "seat" | "pid" | "run" | "hasExited" | "workDir">[],
