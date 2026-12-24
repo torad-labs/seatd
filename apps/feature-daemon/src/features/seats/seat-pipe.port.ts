@@ -46,8 +46,8 @@ export type PidPresence = "alive" | "gone" | "unknown";
  */
 export interface PidControl {
   /**
-   * When the process with the pid started, or undefined when no process has it or one this user may not signal
-   * does, which is never a seat's.
+   * When the process with the pid started, or undefined when no process has it, or one this user may not signal does, as
+   * a program that became another user's.
    */
   startOf(pid: number): Promise<string | undefined>;
   /**
@@ -63,8 +63,8 @@ export interface PidControl {
 export interface TreeStop {
   /**
    * Hangs up on the process and every process below it but the spared, and kills what is left once a scope's stop would
-   * have. `gone` when that life had ended before the stop, whose number may be another process's: nothing is signalled
-   * then. `failed` when something outlived the stop, as a process this user may not signal does.
+   * have. `gone` when the host's process table does not show that life, whose number may be another process's: nothing is
+   * signalled then. `failed` when a process it found outlived the stop, as one this user may not signal does.
    */
   stopTree(root: PidIdentity, spared: SparedProcesses): Promise<ScopeStopOutcome>;
 }

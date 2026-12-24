@@ -46,12 +46,14 @@ interface ProcessSignalsMemory extends ProcessSignals {
    * exited while another runs, whose row reads exited with a thread still running.
    */
   hide(pid: number): void;
-  /** The process with `pid` takes another user's credentials, as under sudo: it is the same life, now a foreign one. */
+  /** The process with `pid` becomes another user's, as a program `pkexec` starts does: the same life, now a foreign one. */
   disown(pid: number): void;
   /** The host stops answering for `pid`: whether a process has it, and which, cannot be read. */
   obscure(pid: number): void;
   /** The host answers for `pid` again. */
   reveal(pid: number): void;
+  /** What the process table alone shows of `pid`: absent for a process it hides, though the host still has it. */
+  identity(pid: number): Read<ProcessIdentity>;
   /** Every signal the host took, in order. */
   readonly sent: readonly SentSignal[];
 }
@@ -209,6 +211,7 @@ export function createProcessSignalsMemory(): ProcessSignalsMemory {
   const state: MemoryState = { processes: new Map(), obscured: new Set(), sent: [], started: 0 };
   return {
     ...processSignalsOver(kernelOf(state)),
+    identity: (pid: number): Read<ProcessIdentity> => factIn(state, pid),
     sent: state.sent,
     run: (
       pid: number,

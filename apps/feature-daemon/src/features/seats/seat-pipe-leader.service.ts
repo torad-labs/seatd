@@ -138,18 +138,25 @@ function signalLeader(deps: LeaderObservationDeps, watch: LeaderWatch, signal: S
 
 /**
  * Ends the leader and what it started, wherever they run, but the spared. One whose start was never read is sent
- * nothing, since its pid may be another process's by now, so its stop has failed.
+ * nothing, since its pid may be another process's by now, so its stop has failed. So has one that found nothing to end
+ * while the leader is not proven ended: a process table may leave out a process that runs, as Linux's does one whose
+ * first thread has exited, and one of another user where it is mounted to hide those.
  */
 async function stopLeader(
   deps: LeaderObservationDeps,
   watch: LeaderWatch,
   spared: SparedProcesses,
 ): Promise<ScopeStopOutcome> {
+  const { pids } = deps;
   const identity = await watch.identity;
-  if (deps.pids === undefined || identity === undefined) {
+  if (pids === undefined || identity === undefined) {
     return "failed";
   }
-  return await deps.pids.stopTree(identity, spared);
+  const outcome = await pids.stopTree(identity, spared);
+  if (outcome === "gone" && (await pids.presenceOf(identity)) !== "gone") {
+    return "failed";
+  }
+  return outcome;
 }
 
 /** A watch of the process the leader's pid names now. */

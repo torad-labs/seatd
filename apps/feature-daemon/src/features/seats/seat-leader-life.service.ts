@@ -44,8 +44,8 @@ function storedLifeOf({ core, seat }: SeatGeneration, pid: number): ExactProcess
 
 /**
  * Records the life `pid` names now as the generation's leader, which has just become the seat's: nothing ended it yet,
- * so the number is still its own. The host names no life of another user, as a program under sudo is, so that one is
- * known by what an earlier daemon stored of it. A leader neither names is recorded as none.
+ * so the number is still its own. The host names no life of another user, as a program `pkexec` starts is, so that one
+ * is known by what an earlier daemon stored of it. A leader neither names is recorded as none.
  */
 function recordLeader(generation: SeatGeneration, pid: number): void {
   const { core, runtime } = generation;

@@ -35,14 +35,20 @@ const OTHER_LAUNCHER_PID = 7102;
 const OTHER_PID = 7200;
 const OTHER_CHILD_PID = 7201;
 
-/** Why the daemon cannot end a program. It sends one of no known start nothing: its pid may be another process's now. */
-const UNENDABLE = ["another user's", "of no known start"] as const;
+/**
+ * Why the daemon cannot end a program. It sends nothing to one of no known start, whose pid may be another process's now,
+ * nor to one the host's process table hides, whose stop finds no process.
+ */
+const UNENDABLE = ["another user's", "of no known start", "hidden"] as const;
 
 /** A moved pipe seat whose program the daemon cannot end. */
 async function unendable(why: (typeof UNENDABLE)[number]): Promise<Moved> {
   const moved = await movedPipe({ isStartUnread: why === "of no known start" });
   if (why === "another user's") {
     moved.lives.disown(CALLER_PID);
+  }
+  if (why === "hidden") {
+    moved.lives.hide(CALLER_PID);
   }
   return moved;
 }

@@ -1,4 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { testsOn } from "@seatd/host/_platform-tests";
 import { STRAY_PROGRAM } from "@seatd/host/_stray-world";
 import type { ExactProcess } from "@seatd/host/process-signals.port";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
@@ -27,8 +28,10 @@ import { createTreeStop } from "./tree-stop.adapter.ts";
 const TREE_STOP_TEST_MS = 60_000;
 /** How long a program has to end by its hangup before it is killed. */
 const STOP_TIMEOUT_MS = 300;
-/** How often a program is looked at for what it starts. */
-const CHILD_LOOK_MS = 10;
+/** How often a program is looked at for what it starts, or becomes. */
+const LOOK_MS = 10;
+/** A program macOS runs as root for any user, whose fact and children it refuses this one. */
+const SETUID_PROGRAM: readonly string[] = ["/usr/bin/top", "-l", "0", "-s", "5"];
 
 setDefaultTimeout(TREE_STOP_TEST_MS);
 
@@ -62,15 +65,15 @@ function launchOf(raw: string): ScopeLaunch {
 }
 
 function identityOf(pid: number): ExactProcess {
-  const fact = hostFacts.fact(pid);
-  if (fact.kind !== "known") {
+  const identity = hostFacts.identity(pid);
+  if (identity.kind !== "known") {
     throw new Error(`the program ${pid} is not running`);
   }
-  return { pid, start: fact.value.start };
+  return { pid, start: identity.value.start };
 }
 
 function isRunning(pid: number): boolean {
-  return hostFacts.fact(pid).kind === "known";
+  return hostFacts.identity(pid).kind === "known";
 }
 
 const noneSpared = (): readonly [] => [];
@@ -81,8 +84,16 @@ async function firstChildOf(pid: number): Promise<number> {
   if (children.kind === "known" && children.value[0] !== undefined) {
     return children.value[0];
   }
-  await Bun.sleep(CHILD_LOOK_MS);
+  await Bun.sleep(LOOK_MS);
   return await firstChildOf(pid);
+}
+
+/** Settles once macOS refuses this user the fact of `pid`, as it does from when the process runs a setuid program. */
+async function refusedFactOf(pid: number): Promise<void> {
+  if (hostFacts.fact(pid).kind !== "unreadable") {
+    await Bun.sleep(LOOK_MS);
+    await refusedFactOf(pid);
+  }
 }
 
 describe("the stop of a program and what it started", () => {
@@ -161,6 +172,20 @@ describe("the stop of a program leaves alone", () => {
       expect([leader, child].map(isRunning)).toEqual([true, true]);
     } finally {
       await endAll(started);
+    }
+  });
+});
+
+testsOn("darwin", () => {
+  test("the stop of a setuid program ends it, though macOS refuses this user its fact", async () => {
+    const program = Bun.spawn([...SETUID_PROGRAM], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    try {
+      await refusedFactOf(program.pid);
+      expect(await treeStop().trees.stopTree(identityOf(program.pid), noneSpared)).toBe("stopped");
+      expect(isRunning(program.pid)).toBe(false);
+    } finally {
+      program.kill("SIGKILL");
+      await program.exited;
     }
   });
 });

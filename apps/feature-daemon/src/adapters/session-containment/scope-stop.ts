@@ -108,10 +108,13 @@ function identitiesOf(stop: Stop, pids: readonly number[]): PidIdentity[] {
   return pids.map((pid) => ({ pid, start: stop.found.get(pid) ?? "" }));
 }
 
-/** Whether `pid` is still the process found under it. */
-function isStillFound(stop: Stop, pid: number, facts: ProcessFacts = stop.deps.facts): boolean {
-  const fact = facts.fact(pid);
-  return fact.kind === "known" && fact.value.start === stop.found.get(pid);
+/**
+ * Whether `pid` may still be the process found under it: only a proof that it ended says no. Asked of its identity,
+ * which macOS gives of a setuid program and of another user's, whose fact it refuses.
+ */
+function isStillFound(stop: Stop, pid: number): boolean {
+  const now = stop.deps.facts.identity(pid);
+  return now.kind === "unreadable" || (now.kind === "known" && now.value.start === stop.found.get(pid));
 }
 
 /** Every process the stop's scope holds; none for the stop of one process's tree, which has no scope to sweep. */
@@ -123,8 +126,9 @@ function sweptOf(stop: Stop, session: SweepDeps, budget: MemberBudget): Read<rea
 }
 
 /**
- * Everything of the scope now, read as one look: the sweep, and the tree of every process found before that still
- * lives, each kept with its start. Unreadable when the sweep was.
+ * Everything of the scope now, read as one look: each process found before that may still run, and each new one of the
+ * sweep and of those processes' trees, kept with its start. A new one whose fact the host refuses, as macOS does another
+ * user's, is left out. Unreadable when the sweep was.
  */
 function targetsOf(stop: Stop): Read<readonly number[]> {
   const spared = sparedOf(stop.deps);
@@ -134,27 +138,24 @@ function targetsOf(stop: Stop): Read<readonly number[]> {
   if (swept.kind !== "known") {
     return swept;
   }
-  const targets = new Set(swept.value);
-  const known = [...stop.found.keys()].filter((pid) => !spared.has(pid));
-  for (const pid of known.filter((found) => isStillFound(stop, found, session.facts))) {
-    const tree = treeOf(session, { id: stop.scope, root: pid, budget });
-    let below: readonly number[] = [pid];
+  const targets = [...stop.found.keys()].filter((pid) => !spared.has(pid) && isStillFound(stop, pid));
+  const seen = new Set(swept.value);
+  for (const root of targets) {
+    const tree = treeOf(session, { id: stop.scope, root, budget });
     if (tree.kind === "known") {
-      below = tree.value;
-    }
-    for (const each of below) {
-      targets.add(each);
+      for (const pid of tree.value) {
+        seen.add(pid);
+      }
     }
   }
-  const live: number[] = [];
-  for (const pid of targets) {
+  for (const pid of [...seen].filter((each) => !stop.found.has(each))) {
     const fact = session.facts.fact(pid);
-    if (fact.kind === "known" && (stop.found.get(pid) ?? fact.value.start) === fact.value.start) {
+    if (fact.kind === "known") {
       stop.found.set(pid, fact.value.start);
-      live.push(pid);
+      targets.push(pid);
     }
   }
-  return { kind: "known", value: live.sort((left, right) => left - right) };
+  return { kind: "known", value: targets.sort((left, right) => left - right) };
 }
 
 /** One look at the scope, after the loop has turned. */

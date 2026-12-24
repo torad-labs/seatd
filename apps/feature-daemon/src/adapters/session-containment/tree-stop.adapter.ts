@@ -25,8 +25,8 @@ function pidsPastRefusals({ pids, logger }: Pick<StopDeps, "pids" | "logger">): 
 }
 
 /**
- * The stop of a process and what is below it. A process the system will not let this user signal, as one under sudo, is
- * left, and the stop then answers `failed`, with everything else ended.
+ * The stop of a process and what is below it. A process the system will not let this user signal, as the command `sudo`
+ * runs, is left, and the stop answers `failed` if it goes on running, with everything else ended.
  */
 function createTreeStop(deps: Omit<StopDeps, "hold">): TreeStop {
   const hold = createFrozenHold(deps);

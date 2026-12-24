@@ -14,12 +14,9 @@ function startNamed(target: PidIdentity): NonNullable<ReturnType<typeof parsePro
   return start;
 }
 
-/** The outcome of a stop that sent each process of a tree its hang-up, from what became of each, the root's first. */
-function treeOutcome([root, ...below]: readonly Delivery[]): ScopeStopOutcome {
-  if (root === "gone") {
-    return "gone";
-  }
-  if ([root, ...below].every((delivery) => delivery === "sent" || delivery === "gone")) {
+/** The outcome of a stop that sent each process of a tree its hang-up, from what became of each. */
+function treeOutcome(deliveries: readonly Delivery[]): Exclude<ScopeStopOutcome, "gone"> {
+  if (deliveries.every((delivery) => delivery === "sent" || delivery === "gone")) {
     return "stopped";
   }
   return "failed";
@@ -88,6 +85,10 @@ export function createPidControlMemory(
       return Promise.resolve();
     },
     stopTree: (root: PidIdentity, spared: SparedProcesses): Promise<ScopeStopOutcome> => {
+      const shown = lives.identity(root.pid);
+      if (shown.kind === "absent" || (shown.kind === "known" && shown.value.start !== root.start)) {
+        return Promise.resolve("gone");
+      }
       const tree = [root, ...below(root.pid, new Set(spared().map(({ pid }) => pid)))];
       return Promise.resolve(treeOutcome(tree.map((each) => deliver(each, "SIGHUP"))));
     },

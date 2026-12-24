@@ -51,7 +51,7 @@ describe("a moved pipe seat its launcher registers with the next daemon", () => 
     expect(next.seats.hasChangedScope(SEAT)).toBe(true);
   });
 
-  test("is taken by each later daemon while its program runs as another user, as under sudo, and ends with it", async () => {
+  test("is taken by each later daemon while its program runs as another user, and ends with it", async () => {
     const { world, lives, pipe } = await movedPipe();
     lives.disown(CALLER_PID);
     const second = await registeredWithNext(world, pipe);

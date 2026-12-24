@@ -577,13 +577,16 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
   kills what is left. The scope the program moved to is never stopped, since it may hold processes that are not the
   seat's. The tree stop has these limits:
   - A process whose parent has exited is no longer below the program, so it is not found.
-  - It signals no other seat's program, nor anything below one, since each runs in a scope of its own. A `seatd-pipe`
-    it ends passes the hang-up on to its program, as it does when a scope is stopped.
+  - It signals no program of the daemon's other seats, nor anything below one, since each runs in a scope of its own. A
+    `seatd-pipe` it ends passes the hang-up on to its program, as it does when a scope is stopped. It does not know the
+    seats of another daemon, so one below the program is ended with it.
   - The scope and then the program may each take the whole stop timeout. A daemon that is stopping gives its seats 15
-    seconds in all, and then kills only the program itself.
-- **A program the daemon cannot end keeps its seat.** One that runs as another user, as under `sudo`, takes no signal
-  from the daemon. The stop fails, is tried again as a scope's is, and leaves the seat `stuck`. The seat holds its name
-  and its slot, and tries again every 30 seconds, until the program ends.
+    seconds in all and then exits, so a program that ignored its hang-up may run on.
+- **A pipe seat's program the daemon cannot end keeps the seat.** One that has become another user's, as a program
+  `pkexec` starts, takes no signal from the daemon. The stop fails, is tried again as a scope's is, and leaves the seat
+  `stuck`. The seat holds its name and its slot, and tries again every 30 seconds, until the program ends. `sudo` is no
+  such program: it takes the daemon's signals, and passes the hang-up on to its command. A terminal seat's stop waits for
+  its program's end.
 - **After a daemon restart** the launcher registers its program again. An episode stores the start of its process beside
   the pid (`episodes.leader_start`), so the next daemon takes a program it finds outside the scope when it is that very
   process, and refuses any other. It also refuses one its launcher switched to while it had no connection to a daemon,

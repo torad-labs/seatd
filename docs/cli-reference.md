@@ -655,8 +655,8 @@ to stay within `MAX_FRAME_BYTES` (256 KiB).
 `changedScope` is only ever `true`, and `status` and `seatInfo` carry it too: the seat's program moved out of the
 seat's own scope into another one, as `systemd-run --user --scope` moves the program it becomes. The seat runs on, and
 human output adds "changed scope" to its state. The seat's caps no longer hold the program, and `seatUsage` has no
-figures for it. `seatd stop` still ends the program, unless it runs as another user, as under `sudo`: the seat then
-keeps its name and its slot until the program ends.
+figures for it. `seatd stop` still ends the program, unless it has become another user's, as one `pkexec` starts: the
+seat then keeps its name and its slot until the program ends.
 
 ### top
 
