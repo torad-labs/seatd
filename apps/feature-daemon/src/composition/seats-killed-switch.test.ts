@@ -288,4 +288,14 @@ describe("a live pipe seat whose launcher switches its program", () => {
     expect((await seat.starts(NEXT_PID)).ok).toBe(false);
     expect(seat.isRunning(NEXT_PID)).toBe(true);
   });
+
+  test("is not taken for a killed one where it was only found ended, so its launcher can register it again", async () => {
+    const seat = await betweenPrograms({ isConnected: false });
+    const stop = holdStop(seat.world);
+    await looks(seat.world, 1);
+    await seat.registers(NEXT_PID);
+    await stop.answer();
+    expect((await seat.registers(BACK_PID)).ok).toBe(true);
+    expect(seat.isRunning(BACK_PID)).toBe(true);
+  });
 });

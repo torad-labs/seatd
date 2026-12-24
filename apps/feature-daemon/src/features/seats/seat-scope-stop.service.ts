@@ -2,7 +2,7 @@ import type { Membership } from "@seatd/host/containment-membership.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatLifecycleEvent } from "./seat.types.ts";
 import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
-import { endedByHandle, killStuckLeader, leaderLeftBy, runningLeaderOf } from "./seat-leader-stop.service.ts";
+import { endedByHandle, killStuckLeader, leaderLeftBy, leaderToStop } from "./seat-leader-stop.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { endUnreportedKill } from "./seat-unreported-kill.service.ts";
 
@@ -50,7 +50,7 @@ async function endLeaderLeft(
   placed: Membership,
 ): Promise<ScopeStopOutcome> {
   if (placed === "inside") {
-    const outcome = await invokeScopeStop(generation, scope, runningLeaderOf(generation));
+    const outcome = await invokeScopeStop(generation, scope, leaderToStop(generation));
     if (leaderLeftBy(generation, { scope, outcome }) === undefined) {
       return outcome;
     }
@@ -118,7 +118,7 @@ export function runScopeStop(
       return threw(error);
     }
   };
-  return invokeScopeStop(generation, stop.scope, runningLeaderOf(generation)).then(settle, threw);
+  return invokeScopeStop(generation, stop.scope, leaderToStop(generation)).then(settle, threw);
 }
 
 export function scheduleScopeStop(

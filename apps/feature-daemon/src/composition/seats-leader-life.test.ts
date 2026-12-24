@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import type { SpawnedSeat } from "#features/seats/seat-service-deps.port.ts";
+import { looks } from "./_pipe-seat-world.ts";
 import {
   createSeatWorld,
   exitsHeard,
@@ -11,6 +12,7 @@ import {
   until,
 } from "./_seat-world.ts";
 import { KILL_EXIT, scopeOf } from "./_seats-fixtures.ts";
+import { betweenPrograms, holdStop, NEXT_PID } from "./_switching-pipe-world.ts";
 
 /*
  * A seat's leader asked about by its life, over the real seat service wired as the daemon root wires it
@@ -77,6 +79,28 @@ test("answers a kill while the holder that has not reaped it takes the kill and 
   await killed;
 
   expect(isAnswered).toBe(true);
+});
+
+test("a kill leaves alone another process that has its ended leader's pid by then", async () => {
+  const { world, lives, seat } = await seatAtCeiling();
+  world.processOf(seat).loseReports();
+  lives.end(seat.pid);
+  const stranger = lives.run(seat.pid);
+  expect((await world.seats.kill(seat.seat)).ok).toBe(true);
+  expect(lives.presenceOf(stranger)).toBe("alive");
+});
+
+test("the stop of an ended pipe seat's scope leaves alone another process that has its next program's pid by then", async () => {
+  const seat = await betweenPrograms({ isConnected: false });
+  const { world, lives } = seat;
+  const stop = holdStop(world);
+  await looks(world, 1);
+  await seat.registers(NEXT_PID);
+  lives.end(NEXT_PID);
+  const stranger = lives.run(NEXT_PID);
+  await stop.answer();
+  expect(world.scopes.running).toEqual([]);
+  expect(lives.presenceOf(stranger)).toBe("alive");
 });
 
 test("a live leader entering its scope and unreadable evidence outside it both retain the slot", async () => {

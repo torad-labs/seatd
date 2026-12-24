@@ -175,7 +175,7 @@ function deferredStampEffects(
 
 /**
  * The scope of an ended seat was stopped, so the seat settles. Where its program was replaced since that stop was asked
- * the stop starts over first, for what the next program started, and a kill it proved is stamped now.
+ * the stop starts over first, for the next program and what it started, and a kill it proved is stamped now.
  */
 function stopAnsweredForEnded(
   state: StateOf<"exitedAwaitingScope">,
