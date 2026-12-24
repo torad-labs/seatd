@@ -9,7 +9,7 @@ import type { ReaderAnswer, ReaderHandlers } from "./seat-reader.types.ts";
 
 /** Starts a seat reader, which answers through `onAnswer` and is told to start by the caller. */
 function launchSeatReader(launch: ChildLaunch, handlers: ReaderHandlers): Bun.Subprocess {
-  const reader = Bun.spawn([...launch.command], {
+  return Bun.spawn([...launch.command], {
     cwd: "/",
     env: { ...launch.env },
     stdin: "ignore",
@@ -19,11 +19,10 @@ function launchSeatReader(launch: ChildLaunch, handlers: ReaderHandlers): Bun.Su
     ipc: (answer: ReaderAnswer): void => {
       handlers.onAnswer(answer);
     },
+    onExit: (): void => {
+      handlers.onExit();
+    },
   });
-  // On macOS, Bun can call an `onExit` before `Bun.spawn` returns, when the caller has no reader yet.
-  const onEnd = (): void => handlers.onExit();
-  reader.exited.then(onEnd, onEnd);
-  return reader;
 }
 
 export { launchSeatReader };

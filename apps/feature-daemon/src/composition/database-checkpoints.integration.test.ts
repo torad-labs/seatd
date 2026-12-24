@@ -66,11 +66,14 @@ interface Scene {
   look(): void;
 }
 
-/** Runs `play` over a daemon's database whose log is long enough to copy, and what copies it, started by `launchOf`. */
+/**
+ * Runs `play` over a daemon's database whose log is long enough to copy, and what copies it, started by `launchOf`.
+ * Returns the daemon's logger once the daemon has stopped.
+ */
 async function withLongLog(
   launchOf: (path: AbsolutePath) => ChildLaunch,
   play: (scene: Scene) => Promise<void>,
-): Promise<void> {
+): Promise<MemoryLogger> {
   const path = newDatabasePath();
   const clock = createManualClock();
   const logger = createMemoryLogger();
@@ -79,6 +82,7 @@ async function withLongLog(
   lengthenLog(path, journal);
   using _checkpoints = createDatabaseCheckpoints({ path, launch: launchOf(path), clock, logger });
   await play({ path, logger, look: (): void => clock.advance(A_MINUTE_MS) });
+  return logger;
 }
 
 test("a long log is copied by a process of the daemon's own build", async () => {
@@ -92,12 +96,12 @@ test("a long log is copied by a process of the daemon's own build", async () => 
   );
 });
 
-test("a checkpoint still running as the daemon stops ends at once, whatever it is waiting for", async () => {
+test("a checkpoint still running as the daemon stops ends at once, whatever it is waiting for, and has not failed", async () => {
   const pidFile = newDatabasePath();
   // A stop signal does not end it, as it does not end the real one.
   const waiting = ["sh", "-c", 'trap "" TERM; echo $$ > "$0"; exec sleep 60', pidFile];
   let pid = 0;
-  await withLongLog(
+  const logger = await withLongLog(
     () => ({ command: waiting, env: {} }),
     async ({ look }) => {
       look();
@@ -107,6 +111,9 @@ test("a checkpoint still running as the daemon stops ends at once, whatever it i
     },
   );
   await until(() => signals.lifeOf(pid).kind !== "known");
+  // Bun tells of the ends in turn: once it has told of this later one, it has told of the checkpoint's.
+  await Bun.spawn(["true"]).exited;
+  expect(logger.errors()).toEqual([]);
 });
 
 const FAILING: readonly (readonly [string, readonly string[]])[] = [
