@@ -35,6 +35,8 @@ interface PipeProcessDeps extends LeaderObservationDeps {
   isLauncherPresent(seat: SeatName): boolean;
   /** The connection the seat's launcher last reported its leader on; undefined for a report made off the wire. */
   reportConnectionOf(seat: SeatName): AbortSignal | undefined;
+  /** Whether the daemon is stopping, which waits for the seats it ends. */
+  isDraining(): boolean;
 }
 
 /** A started pipe process, and the latch that ends it with the exit its caller reports. */
@@ -74,18 +76,18 @@ function exitLatch(onFinish: () => void): ExitLatch {
 
 /**
  * How long after its leader is found gone the seat's launcher may still report the exit. The host closes a dead
- * launcher's connection, so one whose connection is open lives and will report. One whose connection this daemon
- * closed as idle connects again about a second later, so it has until the next look. Any other launcher is gone.
+ * launcher's connection, so a launcher whose connection was lost counts as gone. One whose connection is open, or was
+ * closed as idle by this daemon, may only be held up; while the daemon is stopping, that buys it one look more.
  */
 function reportGraceMs(deps: PipeProcessDeps, seat: SeatName): number {
   const connection = deps.reportConnectionOf(seat);
-  if (connection?.aborted === false) {
-    return PIPE_EXIT_REPORT_GRACE_MS;
+  if (connection === undefined || (connection.aborted && connection.reason !== CLOSED_AS_IDLE)) {
+    return 0;
   }
-  if (connection?.reason === CLOSED_AS_IDLE) {
+  if (deps.isDraining()) {
     return deps.livenessPollMs;
   }
-  return 0;
+  return PIPE_EXIT_REPORT_GRACE_MS;
 }
 
 /** Looks for the leader on a timer until the latch settles, and settles it when the leader is gone. */

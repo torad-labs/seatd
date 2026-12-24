@@ -41,8 +41,9 @@ flowchart LR
 - **`seatd-pipe`** connects to `seatd.sock` as a wire-protocol-1 client. For a registered seat,
   it gets the launch plan with `pipeSpawn`, relays caller input and seatd's `pipeInput` lines
   to the child's stdin pipe, and reports its PID and exit with `pipeReport`. A loaded machine can hold the
-  launcher up, so when the daemon finds the child gone first, it waits up to 30 seconds for that report
-  while the launcher's connection is open. If the launcher is gone too, the seat ends with no exit.
+  launcher up, so when the daemon finds the child gone first, it waits up to 30 seconds for that report, or
+  2 seconds while the daemon is stopping. If the launcher's connection was lost, the launcher counts as gone
+  too, and the seat ends without that wait, with no exit. An idle connection the daemon closed is not lost.
   One child capture owns stdin, stdout, stderr and exit. It feeds the journal and any Pipe Events
   subscriber from the same physical reads and completed writes. If the journal is unavailable, an ordinary
   program still runs through the same stream. A managed program needs its journal.

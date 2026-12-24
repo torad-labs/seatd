@@ -53,6 +53,7 @@ function running(): Running {
     livenessPollMs: POLL_MS,
     isLauncherPresent: (): boolean => false,
     reportConnectionOf: () => undefined,
+    isDraining: (): boolean => false,
   };
   const disposals: number[] = [];
   const pipe = startPipeProcess(

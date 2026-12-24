@@ -43,6 +43,8 @@ interface PipeLaunchesDeps extends PipeProfileLookups {
   readonly pipeGeneration: string;
   /** The episode the seat's process began in, which its registrations again continue; undefined before one opens. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
+  /** Whether the daemon is stopping, which waits for the seats it ends. */
+  isDraining(): boolean;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly membership: ContainmentMembership;
