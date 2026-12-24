@@ -34,7 +34,7 @@ const TIMED: Fields = {
 
 interface Ran {
   readonly code: number | null;
-  readonly signal: string | null;
+  readonly signal: Bun.Subprocess["signalCode"];
 }
 
 async function onStuckDisk(
