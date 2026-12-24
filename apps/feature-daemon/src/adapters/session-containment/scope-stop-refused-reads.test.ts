@@ -13,8 +13,8 @@ import { createTreeStop } from "./tree-stop.adapter.ts";
 /*
  * Stops on a host that refuses this user most reads of a setuid program and of another user's process, giving only its
  * identity, as macOS does: over a scripted process table, the stop of such a program follows it to its end, and the stop
- * of a scope is not held up by one on the seat's terminal that it could not end, nor cut short by one of the seat's own
- * that becomes root's meanwhile.
+ * of a scope is not held up by one on the seat's terminal that it could not end, nor cut short or held up by one of the
+ * seat's own that becomes root's meanwhile.
  */
 
 const ROOT_TAG = "r0a1b2c3d";
@@ -175,4 +175,16 @@ test("the stop of a scope goes on when one of its processes becomes root's, and 
     const told = deps.logger.lines().map(({ message, fields }) => [message, fields?.pid]);
     expect(told, turnsAt).toEqual([["a stop could not signal a process", ROOTS]]);
   }
+});
+
+test("the stop of a scope says it failed as soon as only root's process is left, which it cannot end", async () => {
+  const scope = seatScope();
+  const table = createSessionTable();
+  table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
+  table.put({ pid: ROOTS, parent: PROGRAM, scope });
+  const { deps } = stopOver(table, "SIGHUP");
+  // Waiting for root's process would outlast the test.
+  const waiting = { stopTimeoutMs: 60_000, pids: signalsUntilRoots(table, "SIGHUP") };
+  expect(await scopesOver({ ...deps, ...waiting }).stop(scope, PROGRAM)).toBe("failed");
+  expect(startOf(table, PROGRAM)).toBeUndefined();
 });

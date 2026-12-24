@@ -19,8 +19,8 @@ import { type OwnProcesses, sparedOf } from "./own-processes.ts";
  * thousands of processes holds the daemon for one look at a time, never for the whole stop. What a stop freezes is held
  * (frozen-hold.ts) until it is gone, so a daemon that exits between the freeze and the kill kills it as it leaves.
  * The daemon and its terminal holder are never a stop's targets, nor is what they started, even where they carry the
- * scope's id (own-processes.ts). A process the system will not let this user signal, as the command `sudo` runs, is left,
- * and the stop answers `failed` if it goes on running, with everything else ended.
+ * scope's id (own-processes.ts). A process the system will not let this user signal, as the command `sudo` runs, is left
+ * and not waited for: the stop ends everything else, then answers `failed` if that one still runs.
  *
  * A process no scope holds, as a program that moved out of its seat's, is stopped the same way, from its own tree alone.
  */
@@ -56,7 +56,7 @@ interface Stop {
   readonly scope: ScopeName | undefined;
   readonly leader: number | undefined;
   readonly found: Map<number, string>;
-  /** The processes it was refused a signal to, each logged once. */
+  /** The processes the system refused the last signal to, which nothing this stop does will end. */
   readonly refused: Set<number>;
 }
 
@@ -167,13 +167,17 @@ async function look(stop: Stop): Promise<Read<readonly number[]>> {
   return targetsOf(stop);
 }
 
-/** Sends `signal` to `pid`, while it is still the process found under it. The stop goes on past a refusal. */
+/**
+ * Sends `signal` to `pid`, while it is still the process found under it. The stop goes on past a refusal, logged once for
+ * a process that refuses every signal.
+ */
 async function signalFound(
   { deps, found, refused }: Stop,
   { pid, signal }: { readonly pid: number; readonly signal: SeatSignal },
 ): Promise<void> {
   try {
     await deps.pids.signal({ pid, start: found.get(pid) ?? "" }, signal);
+    refused.delete(pid);
   } catch (refusal) {
     if (!refused.has(pid)) {
       refused.add(pid);
@@ -198,11 +202,14 @@ async function signalAll(
   await signalAll(stop, { pids, signals: rest });
 }
 
-/** Waits until nothing of the scope is found, up to `until` on the monotonic clock; whether it got there. */
+/**
+ * Waits until nothing of the scope is found but what refuses its signals, up to `until` on the monotonic clock; whether
+ * nothing at all is.
+ */
 async function emptiedBy(stop: Stop, until: number): Promise<boolean> {
   const targets = await look(stop);
-  if (targets.kind === "known" && targets.value.length === 0) {
-    return true;
+  if (targets.kind === "known" && targets.value.every((pid) => stop.refused.has(pid))) {
+    return targets.value.length === 0;
   }
   if (performance.now() >= until) {
     return false;
@@ -250,39 +257,34 @@ function releaseFoundGone(stop: Stop): void {
   releaseGone(stop.deps.hold, identitiesOf(stop, gone));
 }
 
-/** One round: freeze, kill each, and wait for each to be gone. Whether anything was left to kill. */
+/** One round: freeze, kill each, and wait for each it killed to be gone. Whether it killed any. */
 async function killRound(stop: Stop): Promise<Read<boolean>> {
   const frozen = await freeze(stop, { left: FREEZE_LOOKS, before: "" });
   if (frozen.kind !== "known") {
     return frozen;
   }
-  if (frozen.value.length === 0) {
-    return { kind: "known", value: false };
-  }
   await signalAll(stop, { pids: frozen.value, signals: ["SIGKILL"] });
-  await goneBy(stop, { pids: frozen.value, until: performance.now() + KILL_WAIT_MS });
+  const killed = frozen.value.filter((pid) => !stop.refused.has(pid));
+  await goneBy(stop, { pids: killed, until: performance.now() + KILL_WAIT_MS });
   releaseFoundGone(stop);
-  return { kind: "known", value: true };
+  return { kind: "known", value: killed.length > 0 };
 }
 
-/** Freeze-and-kill rounds until nothing is left, `left` more at most: what the stop answers. */
+/** Freeze-and-kill rounds until one has nothing to kill, `left` at most: what the stop answers. */
 async function killRounds(stop: Stop, left: number): Promise<ScopeStopOutcome> {
-  if (left === 0) {
-    if (await emptiedBy(stop, performance.now())) {
-      return "stopped";
-    }
-    stop.deps.logger.warn("a stop failed: processes outlived every round", namesOf(stop));
-    return "failed";
-  }
   const killed = await killRound(stop);
   if (killed.kind !== "known") {
     stop.deps.logger.warn("a stop failed: its processes could not be listed", namesOf(stop));
     return "failed";
   }
-  if (!killed.value) {
+  if (killed.value && left > 1) {
+    return await killRounds(stop, left - 1);
+  }
+  if (await emptiedBy(stop, performance.now())) {
     return "stopped";
   }
-  return await killRounds(stop, left - 1);
+  stop.deps.logger.warn("a stop failed: some of its processes still run", namesOf(stop));
+  return "failed";
 }
 
 /** Hangs up on everything of the stop's scope, waits, then freezes and kills what is left: what the stop answers. */
