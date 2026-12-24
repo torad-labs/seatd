@@ -61,8 +61,9 @@ type Frame = {
 Output frames are line-framed and lossless. A frame ends at `\n` and keeps it; `\r` passes through untouched, so a
 redrawn progress bar stays as the program wrote it. A line longer than one frame is split into pieces marked
 `partial`. A line the program leaves unfinished (`Password: `, `Continue? [y/N] `) is sent as `partial` after a short
-quiet period, so a prompt is never invisible, and on exit. Each frame carries text when its bytes are valid UTF-8 and
-base64 when they are not. Every output frame names its descriptor (`stdout` or `stderr`), and losslessness holds per
+quiet period, so a prompt is never invisible, and on exit. Beside an adapter that only reads, it is also sent when it
+holds a `\r`, as the adapter takes a line there. Each frame carries text when its bytes are valid UTF-8 and base64 when
+they are not. Every output frame names its descriptor (`stdout` or `stderr`), and losslessness holds per
 child and per descriptor: concatenating one descriptor's frames in order gives exactly the bytes the program wrote to
 it. The sequence is the order seatd observed, not a reconstruction of simultaneous writes.
 

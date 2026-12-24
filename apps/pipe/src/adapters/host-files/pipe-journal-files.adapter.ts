@@ -21,8 +21,11 @@ const APPEND_FLAGS: number =
   constants.O_WRONLY + constants.O_APPEND + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 const SEGMENT_BYTES = 16_777_216;
 const UNSYNCED: ReadonlySet<PipeStreamV2Body["kind"]> = new Set(["output", "process"]);
-/** What a model writes comes in many small pieces, and the turn's end, which is synced, says what they came to. */
-const UNSYNCED_FACT = "said";
+/**
+ * What a model writes comes in many small pieces, and the turn's end, which is synced, says what they came to. How far
+ * a program is may change with every line, and is read from output that is not synced either.
+ */
+const UNSYNCED_FACTS: ReadonlySet<string> = new Set(["said", "progress"]);
 
 function messageOf(error: unknown): string {
   if (error instanceof Error) {
@@ -73,7 +76,7 @@ function writeFrameBytes(
       filePath: store.paths.journalFile,
       writeChunk: (slice: Uint8Array): number => writeSync(store.fd, slice),
     });
-    if (!(UNSYNCED.has(frame.kind) || (frame.kind === "fact" && frame.fact === UNSYNCED_FACT))) {
+    if (!(UNSYNCED.has(frame.kind) || (frame.kind === "fact" && UNSYNCED_FACTS.has(frame.fact)))) {
       fsyncSync(store.fd);
     }
     return undefined;

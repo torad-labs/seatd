@@ -37,7 +37,14 @@ function captureBurst(): {
     events.push(body);
   });
   const recorder = recordStreamChild(
-    { journal, signals: new Map(), timer: SYSTEM_TIMER, quietFlushMs: QUIET_MS, parentPid: null },
+    {
+      journal,
+      signals: new Map(),
+      timer: SYSTEM_TIMER,
+      quietFlushMs: QUIET_MS,
+      parentPid: null,
+      isRead: false,
+    },
     1,
     { pid: CHILD_PID, command: "burst", cwd: "/tmp" },
   );

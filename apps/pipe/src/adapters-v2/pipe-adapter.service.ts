@@ -2,6 +2,7 @@ import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interface
 import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { DrawnLines } from "./drawn-lines.policy.ts";
 import type { PipeAdapter, PipeDriver, PipeObserver } from "./pipe-adapter.port.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
@@ -19,11 +20,22 @@ function accepted(input: readonly string[] = [], facts: readonly AdapterFact[] =
 function refused(reason: string): DriverResult {
   return { input: [], facts: [], outcome: "refused", reason };
 }
+/** An adapter that takes no action only reads its program, as whoever watches it does. */
+function isReading({ actions }: AdapterCatalog): boolean {
+  return Object.keys(actions).length === 0;
+}
+/** A line is of one output, whatever the other one says before it ends. */
+function framers(catalog: AdapterCatalog): { readonly stdout: Lines; readonly stderr: Lines } {
+  if (isReading(catalog)) {
+    return { stdout: new DrawnLines(), stderr: new DrawnLines() };
+  }
+  return { stdout: new Lines(), stderr: new Lines() };
+}
 class LineDriver implements PipeDriver, PipeObserver {
   readonly catalog: AdapterCatalog;
   readonly factory: (source: Evidence) => Protocol;
   generation = 0;
-  lines = new Lines();
+  lines: ReturnType<typeof framers>;
   protocol: Protocol | undefined;
   evidence: Evidence | undefined;
   readonly unread = new UnreadLines();
@@ -34,6 +46,7 @@ class LineDriver implements PipeDriver, PipeObserver {
     }
     this.catalog = catalog;
     this.factory = factory;
+    this.lines = framers(catalog);
   }
   initialize(generation: number): Promise<DriverResult> {
     if (this.generation !== 0) {
@@ -48,8 +61,11 @@ class LineDriver implements PipeDriver, PipeObserver {
     return this.bind(generation);
   }
   bind(generation: number): Promise<DriverResult> {
+    return Promise.resolve(this.bindNow(generation));
+  }
+  bindNow(generation: number): DriverResult {
     if (this.lifetime.signal.aborted || generation <= this.generation || !Number.isSafeInteger(generation)) {
-      return Promise.resolve(refused("invalid generation"));
+      return refused("invalid generation");
     }
     const evidence = new Evidence(generation, this.catalog);
     const next = this.factory(evidence);
@@ -57,7 +73,7 @@ class LineDriver implements PipeDriver, PipeObserver {
     this.generation = generation;
     this.protocol = next;
     this.evidence = evidence;
-    return Promise.resolve(accepted([], retired));
+    return accepted([], retired);
   }
   act(action: DriverAction): Promise<DriverResult> {
     return Promise.resolve(this.actNow(action));
@@ -82,7 +98,7 @@ class LineDriver implements PipeDriver, PipeObserver {
     const facts = this.decode(output);
     const unread = this.unread.say();
     const result = { ...accepted([], facts), ...(unread !== undefined && { unread }) };
-    if (output.isFinal === true && output.generation === this.generation) {
+    if (output.isFinal === true && output.stream !== "stderr" && output.generation === this.generation) {
       return { ...result, facts: [...facts, ...this.retire()] };
     }
     return result;
@@ -91,14 +107,15 @@ class LineDriver implements PipeDriver, PipeObserver {
   retire(): readonly AdapterFact[] {
     const { protocol } = this;
     this.protocol = undefined;
-    this.lines = new Lines();
+    this.lines = framers(this.catalog);
     return protocol?.retire?.() ?? [];
   }
   observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
     return Promise.resolve(this.decode(output));
   }
   private decode(output: ProgramOutput): readonly AdapterFact[] {
-    const { protocol, lines } = this;
+    const { protocol } = this;
+    const lines = this.lines[output.stream ?? "stdout"];
     if (protocol === undefined || output.generation !== this.generation) {
       return [];
     }
@@ -137,9 +154,31 @@ interface LineAdapter extends PipeAdapter {
   readonly driver: LineDriver;
 }
 
-function lineAdapter(catalog: AdapterCatalog, factory: (source: Evidence) => Protocol): LineAdapter {
+function lineAdapter(
+  catalog: AdapterCatalog,
+  factory: (source: Evidence) => Protocol,
+  { shouldReadStderr = false }: { readonly shouldReadStderr?: boolean } = {},
+): LineAdapter {
   const driver = new LineDriver(catalog, factory);
-  return { catalog, driver, observers: [{ observe: (output: ProgramOutput) => driver.observe(output) }] };
+  const adapter = {
+    catalog,
+    driver,
+    observers: [
+      { observe: (output: ProgramOutput): Promise<readonly AdapterFact[]> => driver.observe(output) },
+    ],
+  };
+  if (!isReading(catalog)) {
+    return adapter;
+  }
+  const reader = {
+    shouldReadStderr,
+    open(generation: number): LineDriver {
+      const one = new LineDriver(catalog, factory);
+      one.bindNow(generation);
+      return one;
+    },
+  };
+  return { ...adapter, reader };
 }
 
 export type { LineAdapter, Protocol };

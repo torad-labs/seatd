@@ -1,6 +1,6 @@
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { diffFrameStreams } from "../pipe/pipe-protocol-corpus.policy.ts";
@@ -38,7 +38,10 @@ type Action = Extract<Frame, { kind: "action" }>;
 class Replay {
   readonly adapter: PipeAdapter;
   readonly owner: string;
-  readonly decoder = new TextDecoder("utf-8", { fatal: true });
+  readonly decoders = {
+    stdout: new TextDecoder("utf-8", { fatal: true }),
+    stderr: new TextDecoder("utf-8", { fatal: true }),
+  };
   readonly actions = new Map<string, Action>();
   readonly facts: AdapterFact[] = [];
   readonly expected: AdapterFact[] = [];
@@ -70,6 +73,16 @@ class Replay {
       this.facts.push(...(await this.adapter.driver.act(request)).facts);
     }
   }
+  /** Gives the adapter what an output holds next, or its end. */
+  async receive(stream: PipeStreamV2Descriptor, bytes?: Uint8Array): Promise<void> {
+    const { facts } = await this.adapter.driver.receive({
+      generation: 1,
+      chunk: this.decoders[stream].decode(bytes, { stream: bytes !== undefined }),
+      stream,
+      isFinal: bytes === undefined,
+    });
+    this.facts.push(...facts);
+  }
   async process(frame: Extract<Frame, { kind: "process" }>): Promise<void> {
     if (frame.coverage === "sampled" || frame.coverage === "events") {
       return;
@@ -77,10 +90,10 @@ class Replay {
     const { adapter } = this;
     const pid = String(frame.pid);
     if (frame.event === "exited") {
-      this.facts.push(
-        ...(await adapter.driver.receive({ generation: 1, chunk: this.decoder.decode(), isFinal: true }))
-          .facts,
-      );
+      if (adapter.reader?.shouldReadStderr === true) {
+        await this.receive("stderr");
+      }
+      await this.receive("stdout");
     }
     if (!("process" in adapter && typeof adapter.process === "function")) {
       return;
@@ -104,9 +117,10 @@ class Replay {
       this.actions.set(JSON.stringify([frame.sender, frame.actionId]), frame);
     } else if (frame.kind === "outcome" && frame.status === "uncertain") {
       await this.dispatch(this.actions.get(JSON.stringify([frame.payload?.sender, frame.actionId])));
-    } else if (frame.kind === "output" && frame.descriptor === "stdout") {
-      const chunk = this.decoder.decode(decodeOutputFrameBytes(frame), { stream: true });
-      this.facts.push(...(await this.adapter.driver.receive({ generation: 1, chunk })).facts);
+    } else if (frame.kind === "output") {
+      if (frame.descriptor === "stdout" || this.adapter.reader?.shouldReadStderr === true) {
+        await this.receive(frame.descriptor, decodeOutputFrameBytes(frame));
+      }
     } else if (frame.kind === "fact") {
       this.expected.push(adapterFactFromFrame(frame));
     } else if (frame.kind === "process") {

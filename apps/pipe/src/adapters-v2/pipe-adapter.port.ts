@@ -14,10 +14,19 @@ interface PipeDriver {
 interface PipeObserver {
   observe(output: ProgramOutput): Promise<readonly AdapterFact[]>;
 }
+/** Reads programs for an adapter that takes no action. It never writes to one, and answers at once. */
+interface PipeReader {
+  /** Whether it is given stderr too. That output then ends first: the end of stdout ends the program. */
+  readonly shouldReadStderr: boolean;
+  /** Reads one program. Another may still be read beside it, as while a launch replaces the first. */
+  open(generation: number): { receiveNow(output: ProgramOutput): DriverResult };
+}
 interface PipeAdapter {
   readonly catalog: AdapterCatalog;
+  /** There when it only reads the program, which then needs nobody between it and its caller. */
+  readonly reader?: PipeReader;
   readonly driver: PipeDriver;
   readonly observers: readonly PipeObserver[];
 }
 
-export type { PipeAdapter, PipeDriver, PipeObserver };
+export type { PipeAdapter, PipeDriver, PipeObserver, PipeReader };

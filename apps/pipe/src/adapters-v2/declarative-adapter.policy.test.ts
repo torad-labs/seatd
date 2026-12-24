@@ -39,6 +39,20 @@ test("a partial line survives a chunk boundary but cannot cross a replacement", 
   await adapter.driver.replace(2);
   expect(await adapter.observers[0]?.observe({ generation: 2, chunk: " pass\n" })).toEqual([]);
 });
+test("a program is read to its end though its replacement is read already", () => {
+  const { catalog, templates: _, ...rest } = runner;
+  const { reader } = declarativeAdapter({ ...rest, templates: {}, catalog: { ...catalog, actions: {} } });
+  const old = reader?.open(1);
+  const next = reader?.open(2);
+  const said = [
+    next?.receiveNow({ generation: 2, chunk: "5 pass\n" }),
+    old?.receiveNow({ generation: 1, chunk: "2 fail\n" }),
+  ];
+  expect(said.flatMap((result) => result?.facts ?? [])).toMatchObject([
+    { generation: 2, payload: { metric: "pass", value: 5 } },
+    { generation: 1, payload: { metric: "fail", value: 2 } },
+  ]);
+});
 test("JSON fields select records and whole placeholders preserve types without source evaluation", () => {
   const profile = compileProfile({
     ...runner,
@@ -60,4 +74,6 @@ test("JSON fields select records and whole placeholders preserve types without s
   expect(profile.render("run", { suite: "{other}" })).toBe(`${JSON.stringify({ args: ["{other}"] })}\n`);
   expect(() => profile.render("run", {})).toThrow("missing");
   expect(() => compileProfile({ ...runner, templates: {} })).toThrow("mismatch");
+  expect(() => compileProfile({ ...runner, shouldReadStderr: "yes" })).toThrow("true or false");
+  expect(() => compileProfile({ ...runner, shouldReadStderr: true })).toThrow("takes no action");
 });

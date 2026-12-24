@@ -7,14 +7,27 @@ import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { observeProcesses } from "../processes/observe-processes.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
 
+const CARRIAGE_RETURN = 0x0d;
+
 interface StreamV2CaptureRun {
   readonly journal: PipeJournal;
   readonly signals: PipeRunDeps["signals"];
   readonly timer: PipeTimer;
   readonly quietFlushMs: number;
   readonly parentPid: number | null;
+  /** Whether an adapter reads the program beside this. */
+  readonly isRead: boolean;
   readonly processes?: PipeRunDeps["processes"];
   readonly processEvents?: Promise<ProcessEvents | undefined> | undefined;
+}
+
+function framerOf(
+  { journal, timer, quietFlushMs }: StreamV2CaptureRun,
+  descriptor: PipeStreamV2Descriptor,
+  onFrame: (body: PipeOutputFrameBody) => void,
+): PipeLineFramer {
+  journal.descriptorOpened();
+  return new PipeLineFramer({ descriptor, timer, quietFlushMs, onFrame });
 }
 
 /** Records the same child and raw output the launcher forwards. Each descriptor frames and settles independently. */
@@ -23,7 +36,7 @@ function recordStreamChild(
   child: number,
   program: { readonly pid: number; readonly command: string; readonly cwd: string },
 ): ChildSubscriber {
-  const { journal, timer, parentPid, quietFlushMs } = run;
+  const { journal, timer, parentPid } = run;
   const meta = (): { child: number; at: number } => ({ child, at: timer.now() });
   const root = {
     pid: program.pid,
@@ -33,22 +46,18 @@ function recordStreamChild(
     coverage: "partial",
   } as const;
   const stop = observeProcesses({ ...run, generation: child }, program.pid);
-  const open = (descriptor: PipeStreamV2Descriptor): PipeLineFramer => {
-    journal.descriptorOpened();
-    return new PipeLineFramer({
-      descriptor,
-      timer,
-      quietFlushMs,
-      onFrame(body: PipeOutputFrameBody): void {
-        journal.append(body, meta());
-      },
-    });
+  const record = (body: PipeOutputFrameBody): void => {
+    journal.append(body, meta());
   };
-  const framers = { stdout: open("stdout"), stderr: open("stderr") };
+  const framers = { stdout: framerOf(run, "stdout", record), stderr: framerOf(run, "stderr", record) };
   journal.append({ kind: "process", event: "started", ...root }, meta());
   return {
     output(stream: PipeStreamV2Descriptor, bytes: Uint8Array): void {
       framers[stream].push(bytes);
+      // The adapter takes a line at a return too. The journal must have it before the facts the adapter finds there.
+      if (run.isRead && bytes.includes(CARRIAGE_RETURN)) {
+        framers[stream].flush();
+      }
     },
     endOutput(stream: PipeStreamV2Descriptor, reason?: OutputCut): void {
       framers[stream].close();

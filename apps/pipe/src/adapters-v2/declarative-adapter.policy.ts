@@ -11,6 +11,7 @@ interface Match {
 }
 interface CompiledProfile {
   readonly catalog: AdapterCatalog;
+  readonly shouldReadStderr: boolean;
   match(line: string): Match[];
   /** What to write for an action: one line of the program's own framing. */
   render(name: string, payload: Fields): string;
@@ -138,7 +139,13 @@ function compileProfile(value: unknown): CompiledProfile {
   ) {
     throw new Error("invalid declarative profile");
   }
-  const { catalog, framing, templates } = value;
+  const { catalog, framing, templates, shouldReadStderr = false } = value;
+  if (typeof shouldReadStderr !== "boolean") {
+    throw new Error("shouldReadStderr is true or false");
+  }
+  if (shouldReadStderr && Object.keys(catalog.actions).length > 0) {
+    throw new Error("shouldReadStderr is for an adapter that takes no action");
+  }
   if (framing !== "line" && framing !== "jsonl") {
     throw new Error("invalid framing");
   }
@@ -151,6 +158,7 @@ function compileProfile(value: unknown): CompiledProfile {
   const rules = value.rules.map((rule) => compileRule(rule, catalog, framing === "jsonl"));
   return {
     catalog,
+    shouldReadStderr,
     match(line: string): Match[] {
       return rules.flatMap((rule) => rule(line));
     },

@@ -77,9 +77,15 @@ interface Link {
   translation: Translation | undefined;
   fail(error: unknown): void;
 }
+/** The adapter that drives the program. The stream itself gives one that only reads what the program says. */
+function driverOf({ adapter }: Configured): PipeAdapter | undefined {
+  if (adapter?.reader === undefined) {
+    return adapter;
+  }
+}
 function handlesInput(options: Configured): boolean {
   return (
-    options.adapter !== undefined ||
+    driverOf(options) !== undefined ||
     (options.opened !== undefined && options.opened.session.name !== "passthrough")
   );
 }
@@ -101,7 +107,8 @@ function loseInput({ live, stream, deps }: Link, error: unknown): void {
 
 async function session(link: Link, options: Configured): Promise<number> {
   const { live, stream, deps, translation, fail } = link;
-  const { adapter, isManaged } = options;
+  const { isManaged } = options;
+  const adapter = driverOf(options);
   let driver: LiveDriver | undefined;
   if (live.input === undefined) {
     throw new Error("missing driver input");
@@ -109,7 +116,7 @@ async function session(link: Link, options: Configured): Promise<number> {
   if (adapter !== undefined) {
     driver = new LiveDriver(adapter, stream, { input: live.input, pid: live.pid, isManaged, fail });
     stream.actions.driver.protocol = driver;
-    followUsage(driver, options.directory, deps.err);
+    followUsage({ catalog: adapter.catalog, journal: stream.journal, driver }, options.directory, deps.err);
     await driver.initialize();
   }
   if (!isManaged && handlesInput(options) && translation !== undefined) {
@@ -240,7 +247,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
       cwd: deps.cwd,
       env: environment(deps.env, options.isProgramRecorded),
       isRelayed: handlesInput(options),
-      isStdoutRelayed: adapter !== undefined || opened !== undefined,
+      isStdoutRelayed: driverOf(options) !== undefined || opened !== undefined,
     };
     ({ child, recorded } = startProgram(deps, options, () => stream.start(argv, start)));
     if (opened !== undefined) {
