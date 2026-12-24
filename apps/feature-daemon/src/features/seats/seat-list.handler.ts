@@ -87,19 +87,23 @@ function listRowBaseOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: str
   return json;
 }
 
-/** The two states a row carries for a seat, from one reading: the protocol-1 word and the assessed one. */
+/** What a row carries of a seat's one reading: the protocol-1 word, the assessed state, and its program's scope. */
 interface ListedActivityOfRow {
   readonly reported: ActivityState;
   readonly assessed: ActivityState | undefined;
+  readonly hasChangedScope: boolean;
 }
 
+/** What a row carries of a seat that was not read. */
+const NOT_READ: ListedActivityOfRow = { reported: "unknown", assessed: undefined, hasChangedScope: false };
+
 /**
- * What `list` reads: the seats the service holds and whether each one's program changed scope, the activity `status`
- * reports for each of them, and where each one's turn-inbox socket is. A daemon with no inbox sockets gives no
+ * What `list` reads: the seats the service holds, the activity `status` reports for each of them and whether its
+ * program changed scope, and where each one's turn-inbox socket is. A daemon with no inbox sockets gives no
  * `inboxOf`, and no row has the field.
  */
 export interface SeatListPorts {
-  readonly seats: Pick<SeatService, "list" | "hasChangedScope">;
+  readonly seats: Pick<SeatService, "list">;
   readonly status: {
     listedActivitiesOf(seats: readonly SeatName[]): Promise<readonly ListedActivityOfRow[]>;
   };
@@ -121,15 +125,9 @@ export async function runList(context: VerbContext<SeatListPorts>): Promise<Verb
   const summaries = seats.list();
   const activities = await status.listedActivitiesOf(summaries.map((row) => row.seat));
   const baseRows = summaries.map((row, index) =>
-    listRowBaseOf(
-      row,
-      activities[index] ?? { reported: "unknown", assessed: undefined },
-      inboxOf?.(row.name),
-    ),
+    listRowBaseOf(row, activities[index] ?? NOT_READ, inboxOf?.(row.name)),
   );
-  const scopeFields = summaries.map((row) =>
-    changedScopeFields({ hasChangedScope: seats.hasChangedScope(row.seat) }),
-  );
+  const scopeFields = activities.map(changedScopeFields);
   const fullRows = baseRows.map((base, index) => {
     const row = summaries[index];
     if (row === undefined) {

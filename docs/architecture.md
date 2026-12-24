@@ -568,9 +568,12 @@ it. Systemd removes the seat's scope once nothing is left there. The program is 
   give the start as the seat began, the leader is known by its pid alone, and lasts until no process has that pid.
 - **The seat says so.** A `list` row, `seatInfo` and `status` carry `changedScope: true` as their last field while the
   program runs outside the seat's scope, and no field at all otherwise. The CLI adds "changed scope" to the seat's
-  state. The host is asked at each read, so nothing is stored. The seat's session, its transcript and
-  `seatProcessCheck` are then read from the program and the processes below it. `seatUsage` gives no figures for such a
-  seat, since the other scope may hold other programs, and the seat's caps no longer hold the program.
+  state. The host is asked where the program runs, and nothing is stored: `seatInfo` and `status` ask at each call, and
+  `list` answers from the daemon's last reading of the seat, as it does for the seat's activity. A list that finds that
+  reading over a second old has a new one taken, for the lists after it, so the first `list` after a quiet time may be up
+  to 7.5 seconds behind. The seat's session, its transcript and `seatProcessCheck` are then read from the program and the
+  processes below it. `seatUsage` gives no figures for such a seat, since the other scope may hold other programs, and the
+  seat's caps no longer hold the program.
 - **A stop ends the program where it is.** The seat's scope is stopped first, for whatever stayed in it. The leader
   is then ended through its own handle (`seat-leader-stop.service.ts`): a terminal seat's by SIGKILL, a pipe seat's by
   `TreeStop`, which hangs up on the program and every process below it, waits the scope's stop timeout, and freezes and

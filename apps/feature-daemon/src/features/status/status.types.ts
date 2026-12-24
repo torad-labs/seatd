@@ -91,12 +91,14 @@ export interface StatusAssistantSnapshot {
 
 export type StatusActivityState = ActivityState;
 
-/** Both states a list row carries for a seat, from the one reading: the protocol-1 word and the assessed one. */
+/** What a list row carries of a seat's one reading: the protocol-1 word, the assessed state, and its program's scope. */
 export interface ListedActivity {
   /** What `activity` says: an assessment that is unknown is reported as working (`reportedStateOf`). */
   readonly reported: StatusActivityState;
   /** What the daemon assessed, `unknown` included; undefined when no reading was taken. */
   readonly assessed: StatusActivityState | undefined;
+  /** Whether the seat's program ran in another scope than the seat's own; false when no reading was taken. */
+  readonly hasChangedScope: boolean;
 }
 
 /** Cheap observations of the owned process set, independent of transcript descriptor inspection. */

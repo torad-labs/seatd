@@ -33,7 +33,9 @@ async function publicRowOf(world: SeatWorld): Promise<SeatRow | undefined> {
       seats: world.seats,
       status: {
         listedActivitiesOf: (names: readonly SeatName[]) =>
-          Promise.resolve(names.map(() => ({ reported: "unknown" as const, assessed: undefined }))),
+          Promise.resolve(
+            names.map(() => ({ reported: "unknown" as const, assessed: undefined, hasChangedScope: false })),
+          ),
       },
     },
     principal: { kind: "host" },

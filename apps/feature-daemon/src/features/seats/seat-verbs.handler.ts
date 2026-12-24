@@ -226,16 +226,7 @@ function runAlive(context: SeatContext, args: SeatArguments): Promise<VerbReply>
 interface SeatVerbPorts extends SeatListPorts {
   readonly seats: Pick<
     SeatService,
-    | "spawn"
-    | "write"
-    | "signal"
-    | "kill"
-    | "killEpisode"
-    | "list"
-    | "hasChangedScope"
-    | "isAlive"
-    | "liveEpisode"
-    | "isPipeSeat"
+    "spawn" | "write" | "signal" | "kill" | "killEpisode" | "list" | "isAlive" | "liveEpisode" | "isPipeSeat"
   >;
   readonly attribution: {
     recordAttachWrite(request: {

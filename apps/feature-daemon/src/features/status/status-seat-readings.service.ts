@@ -26,10 +26,14 @@ interface ReadingDeps {
   readonly readings?: StatusReadingsPort | undefined;
 }
 
-/** The seat's process as it stood after its activity was read, and that activity when one was observed. */
+/**
+ * The seat's process as it stood after its activity was read, that activity when one was observed, and whether its
+ * program ran in another scope than the seat's own.
+ */
 interface ActivityReading {
   readonly process: StatusProcessSnapshot;
   readonly activity: StatusActivity | undefined;
+  readonly hasChangedScope: boolean;
 }
 
 /** One execution of the seat: the episode's id, when the seats service names it, and the process under it. */
@@ -76,14 +80,15 @@ async function readActivityNow(
     return undefined;
   }
   if (executionOf(before) !== executionOf(processSnapshot)) {
-    return { process: before, activity: undefined };
+    return { process: before, activity: undefined, hasChangedScope: false };
   }
+  const hasChangedScope = deps.process.hasChangedScope(seat);
   if (observation === undefined) {
-    return { process: processSnapshot, activity: undefined };
+    return { process: processSnapshot, activity: undefined, hasChangedScope };
   }
   const activity = activityOf(processSnapshot.hasExited, observation);
   deps.readings?.noted(seat, readingOf(activity, observation.model));
-  return { process: processSnapshot, activity };
+  return { process: processSnapshot, activity, hasChangedScope };
 }
 
 /** The readings status keeps for each seat's current execution. */
@@ -101,9 +106,9 @@ interface AssistantReading {
 /** The reading as it stands for the seat's process now: none of an execution that has since changed. */
 function asNow(reading: ActivityReading | undefined, after: StatusProcessSnapshot): ActivityReading {
   if (reading === undefined || versionOf(reading.process) !== versionOf(after)) {
-    return { process: after, activity: undefined };
+    return { process: after, activity: undefined, hasChangedScope: false };
   }
-  return { process: after, activity: reading.activity };
+  return { ...reading, process: after };
 }
 
 /**
@@ -146,7 +151,11 @@ function reportedOf(reading: ActivityReading | undefined): StatusActivityState {
 }
 
 function listedOf(reading: ActivityReading | undefined): ListedActivity {
-  return { reported: reportedOf(reading), assessed: reading?.activity?.state };
+  return {
+    reported: reportedOf(reading),
+    assessed: reading?.activity?.state,
+    hasChangedScope: reading?.hasChangedScope === true,
+  };
 }
 
 /**

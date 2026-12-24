@@ -5,7 +5,12 @@ import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { runList, type SeatListPorts } from "./seat-list.handler.ts";
 import type { SeatSummary } from "./seat-service-deps.port.ts";
 
-// A list row shows where its seat's turn inbox is (item ti-roster-field), and which state the daemon assessed.
+// A list row shows where its seat's turn inbox is (item ti-roster-field), which state the daemon assessed, and whether
+// its program changed scope.
+
+/** Seats enough, each with a label long enough, that their rows fit one frame only without their default fields. */
+const LONG_ROSTER = 256;
+const LONG_LABEL_LENGTH = 900;
 
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -15,14 +20,17 @@ function seatNamed(raw: string): SeatName {
   return parsed.value;
 }
 
-function summaryOf(raw: string, options: { readonly isPipe?: boolean } = {}): SeatSummary {
+function summaryOf(
+  raw: string,
+  options: { readonly isPipe?: boolean; readonly episodeLabel?: string } = {},
+): SeatSummary {
   const name = seatNamed(raw);
   return {
     seat: name,
     name,
     pid: 4242,
     scope: undefined,
-    episodeLabel: undefined,
+    episodeLabel: options.episodeLabel,
     hasExited: false,
     exit: undefined,
     workDir: undefined,
@@ -50,15 +58,15 @@ test("a mixed list uses displayed names for sockets and keeps each launched seat
   const renamed: SeatSummary = { ...summaryOf("builder-a"), name: seatNamed("review-a") };
   const seats = [renamed, summaryOf("pipe-b", { isPipe: true })];
   const features: SeatListPorts = {
-    seats: { list: () => seats, hasChangedScope: () => false },
+    seats: { list: () => seats },
     status: {
       listedActivitiesOf: (names: readonly SeatName[]) =>
         Promise.resolve(
           names.map((name) => {
             if (name === launched) {
-              return { reported: "idle" as const, assessed: undefined };
+              return { reported: "idle" as const, assessed: undefined, hasChangedScope: false };
             }
-            return { reported: "working" as const, assessed: "unknown" as const };
+            return { reported: "working" as const, assessed: "unknown" as const, hasChangedScope: false };
           }),
         ),
     },
@@ -79,4 +87,22 @@ test("a mixed list uses displayed names for sockets and keeps each launched seat
   const withoutSockets = await rowsOf(features);
   expect(withoutSockets[0]?.inbox).toBeUndefined();
   expect(withoutSockets[1]).toEqual(rows[1]);
+});
+
+test("a roster listed without its default fields still says which seat's program changed scope", async () => {
+  const seats = Array.from({ length: LONG_ROSTER }, (_, index) =>
+    summaryOf(`builder-${index}`, { episodeLabel: "x".repeat(LONG_LABEL_LENGTH) }),
+  );
+  const moved = seatNamed("builder-1");
+  const rows = await rowsOf({
+    seats: { list: () => seats },
+    status: {
+      listedActivitiesOf: (names: readonly SeatName[]) =>
+        Promise.resolve(
+          names.map((name) => ({ reported: "idle", assessed: "idle", hasChangedScope: name === moved })),
+        ),
+    },
+  });
+  expect(rows.filter((row) => row.kind !== undefined)).toEqual([]);
+  expect(rows.filter((row) => row.hasChangedScope === true).map((row) => row.seat)).toEqual([moved]);
 });
