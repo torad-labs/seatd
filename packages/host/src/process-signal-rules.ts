@@ -1,6 +1,7 @@
 import {
   deliveryOf,
   groupPresenceOf,
+  isGroupNumber,
   isProcessNumber,
   type KillAnswer,
   presenceAfter,
@@ -143,7 +144,7 @@ function signalGroup(
   sending: { readonly group: ProcessGroup; readonly signal: string },
 ): Delivery {
   const { group, signal } = sending;
-  if (!isProcessNumber(group.pgid)) {
+  if (!isGroupNumber(group.pgid)) {
     return "unknown";
   }
   const leader = leaderReach(kernel, group);
@@ -163,7 +164,7 @@ export function processSignalsOver(kernel: SignalKernel): ProcessSignals {
     presenceOf: (target: ExactProcess | PidOnly): Presence => presenceOf(kernel, target),
     signal: (target: ExactProcess, signal: string): Delivery => signalExactly(kernel, { target, signal }),
     groupPresenceOf: (pgid: number): GroupPresence => {
-      if (!isProcessNumber(pgid)) {
+      if (!isGroupNumber(pgid)) {
         return "unknown";
       }
       return groupPresenceOf(kernel.kill(-pgid, 0));
