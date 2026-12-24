@@ -13,7 +13,7 @@ const file = Bun.file(WORKFLOW);
 if (await file.exists()) {
   const findings = ciShardFindings(await file.text());
   if (findings.length === 0) {
-    console.log(`${path}: the test shards cover the suite`);
+    console.log(`${path}: the test shards cover the suite, less what a pull request may leave out`);
   } else {
     console.error(`${path}:\n${findings.map((finding) => `- ${finding}`).join("\n")}`);
     process.exitCode = 1;

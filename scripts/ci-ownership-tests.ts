@@ -1,8 +1,10 @@
 // The command-ownership tests play orderings of real sessions, hooks and commands, and take about a third of a CI run's
-// test time (December 2026). A pull request that changes nothing they reach leaves them out. A push to main runs every
-// file. CI's scope job asks once, and gives every test shard the answer, so all of them cut the same files:
+// test time (December 2026). A pull request that changes nothing they reach leaves them out. A push leaves nothing out.
+// CI's scope job asks once, and gives every test shard the answer, so all of them cut the same files:
 //
-//   git diff --name-only -z --no-renames HEAD^1 HEAD | bun scripts/ci-ownership-tests.ts
+//   git diff --name-only -z --no-renames origin/main...HEAD | bun --no-install scripts/ci-ownership-tests.ts
+//
+// An import that does not resolve is no edge of the graph, so it needs the installed workspace links.
 
 import { lintScope } from "./lint-scope/lint-scope.ts";
 import { treeTexts } from "./lint-scope/tree-texts.ts";

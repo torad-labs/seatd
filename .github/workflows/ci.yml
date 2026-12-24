@@ -70,12 +70,13 @@ jobs:
         if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.ci != 'prose' }}
         run: bun install --frozen-lockfile --ignore-scripts
 
-      # The checkout is the pull request merged into its base, the merge's first parent.
+      # Judged by all it would bring to main, so a pull request stacked on another answers for that one's changes too.
       - name: Leave out the ownership tests nothing here reaches
         if: ${{ github.event_name == 'pull_request' && steps.scope.outputs.ci != 'prose' }}
         id: ownership
         run: |
-          git diff --name-only -z --no-renames HEAD^1 HEAD | bun scripts/ci-ownership-tests.ts | tee -a "$GITHUB_OUTPUT"
+          git diff --name-only -z --no-renames origin/main...HEAD |
+            bun --no-install scripts/ci-ownership-tests.ts | tee -a "$GITHUB_OUTPUT"
 
   # Each OS runs the check as the static checks and parity (`static`) plus its own test shards, all at once. Bun cuts
   # the shards itself, by the durations in scripts/test-timings.json. A shard is a contiguous range in path order and
@@ -317,7 +318,9 @@ jobs:
         # registry. A test that fails or is skipped fails the job.
         env:
           SHARD: ${{ matrix.part }}
-          LEFT_OUT: ${{ needs.scope.outputs.left-out }}
+          # Never set on a push (scripts/ci-shards-wiring.ts holds this line). When it is set, Bun reads it in place of
+          # bunfig.toml's ignore list, whose folders hold no test file.
+          LEFT_OUT: ${{ github.event_name == 'pull_request' && needs.scope.outputs.left-out || '' }}
         run: |
           report="$RUNNER_TEMP/seatd-tests.xml"
           test_status=0
