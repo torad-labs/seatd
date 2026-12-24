@@ -56,6 +56,7 @@ async function onDisk(
   const preload = `${root}/sync.ts`;
   await Bun.write(preload, sync);
   const proc = Bun.spawn([process.execPath, "--preload", preload, ENTRY, ...args], {
+    cwd: root,
     env: { ...env, ...given.extra },
     stdin: new Blob([given.input ?? ""]),
     stdout: "ignore",
@@ -81,16 +82,20 @@ function markOf(path: string): Mark {
   return { ino, size, mtimeMs };
 }
 
+async function marksIn(path: string): Promise<readonly Mark[]> {
+  const lines = (await Bun.file(path).text()).trimEnd().split("\n");
+  return lines.map((line) => JSON.parse(line));
+}
+
 /** Runs a program whose syncs are noted, and tells them in their order. */
 async function onNotedDisk(
   root: string,
   args: readonly string[],
-  extra: Readonly<Record<string, string>> = {},
+  extra: Readonly<Record<string, string>>,
 ): Promise<{ readonly ran: Ran; readonly syncs: readonly Mark[] }> {
   const path = `${root}/synced`;
   const ran = await onDisk(noted(path), root, args, { extra });
-  const lines = (await Bun.file(path).text()).trimEnd().split("\n");
-  return { ran, syncs: lines.map((line) => JSON.parse(line)) };
+  return { ran, syncs: await marksIn(path) };
 }
 
 /** How long a journal was with each fact in it, and with its end. */
@@ -128,50 +133,45 @@ test("a program is started, sent a message, read and recorded to its end without
   });
 });
 
-test("a workflow's program is not started before the disk has its record", async () => {
-  await inFolder(async (root) => {
-    const args = ["--managed-v2", `${root}/run`, "--name", "worker", "--root", root];
-    const extra = managedBy("raw");
-    const program = ["/bin/sh", "-c", `: > ${root}/started`];
-    const ran = await onDisk(STUCK, root, [...args, "--", ...program], { extra });
-
-    expect(ran.signal).toBe("SIGKILL");
-    expect(existsSync(`${root}/started`)).toBe(false);
-  });
-});
-
-test("the disk has a workflow's facts before anybody can act on them, and all of the record at the end", async () => {
+test("the disk has a workflow's record before the program starts, each fact before it can be acted on, and all at the end", async () => {
   await inFolder(async (root) => {
     const run = `${root}/run`;
     const args = ["--managed-v2", run, "--name", "worker", "--root", root];
-    const program = ["/bin/sh", "-c", `echo "took ${TOOK_MS} ms"`];
+    // First the program notes the files of its record, and then what the disk had by then.
+    const program = `find run -type f -exec ls -i {} + > files; cp synced before; echo "took ${TOOK_MS} ms"`;
     const extra = managedBy(JSON.stringify(TIMED));
-    const { ran, syncs } = await onNotedDisk(root, [...args, "--", ...program], extra);
+    const { ran, syncs } = await onNotedDisk(root, [...args, "--", "/bin/sh", "-c", program], extra);
 
     expect(ran).toEqual({ code: 0, signal: null });
+    const files = (await Bun.file(`${root}/files`).text()).trimEnd().split("\n");
+    const before = await marksIn(`${root}/before`);
+    expect(before.map(({ ino }) => ino)).toEqual(
+      expect.arrayContaining(files.map((line) => Number.parseInt(line, 10))),
+    );
+
     const journal = `${run}/journal.ndjson`;
     const facts = await lengthsWithFacts(journal);
     expect(facts.length).toBeGreaterThan(1);
-    const { ino } = markOf(journal);
-    expect(syncs.filter((mark) => mark.ino === ino).map(({ size }) => size)).toEqual(
+    const atTheEnd = markOf(journal);
+    expect(syncs.filter((mark) => mark.ino === atTheEnd.ino).map(({ size }) => size)).toEqual(
       expect.arrayContaining([...facts]),
     );
-    const files = readdirSync(run, { withFileTypes: true }).filter((entry) => entry.isFile());
-    const unsynced = files.filter(({ name }) => {
-      const mark = markOf(`${run}/${name}`);
-      return !syncs.some((synced) => Bun.deepEquals(synced, mark));
-    });
-    expect(unsynced.map(({ name }) => name)).toEqual([]);
+
+    const names = readdirSync(run).filter((name) => statSync(`${run}/${name}`).isFile());
+    expect(syncs).toEqual(expect.arrayContaining(names.map((name) => markOf(`${run}/${name}`))));
   });
 });
 
 test("any other program waits for the disk only when a file of its journal is full", async () => {
   await inFolder(async (root) => {
-    const run = `${root}/run`;
     const program = ["/bin/sh", "-c", `head -c ${MORE_THAN_A_FILE} /dev/zero | tr '\\0' x`];
-    const { ran, syncs } = await onNotedDisk(root, ["--stream-v2", run, "--", ...program]);
+    const extra = Object.fromEntries([["HOME", root]]);
+    const { ran, syncs } = await onNotedDisk(root, ["--", ...program], extra);
 
     expect(ran).toEqual({ code: 0, signal: null });
-    expect(syncs).toEqual([markOf(`${run}/journal.ndjson`)]);
+    const kept = `${root}/.seatd-pipes`;
+    const [source, note] = readdirSync(kept).sort();
+    expect(note).toBe("sweep.json");
+    expect(syncs).toEqual([markOf(`${kept}/${source}/journal.ndjson`)]);
   });
 });
