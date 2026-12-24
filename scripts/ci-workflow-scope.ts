@@ -42,6 +42,7 @@ const NON_PACKAGED_EXACT: ReadonlySet<string> = new Set([
   "sgconfig.yml",
   "scripts/bench-fleet.ts",
   "scripts/check.ts",
+  "scripts/ci-ownership-tests.ts",
   "scripts/ci-shards-check.ts",
   "scripts/ci-shards-matrix.ts",
   "scripts/ci-shards-wiring.ts",

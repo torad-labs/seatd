@@ -2,9 +2,10 @@
 //
 //   gh run view <run id> --log | bun run test-timings
 //
-// Several logs may be joined. Use runs whose every shard passed on both platforms: a log that lacks a shard lacks
-// that shard's files, and Bun would weigh them as files it has no time for. The files that had a time and have none
-// in the log read are counted, so a missing shard shows.
+// Several logs may be joined. Use pushes to main whose every shard passed on both platforms: a log that lacks a shard
+// lacks that shard's files, a pull request's may lack the command-ownership tests (ci-ownership-tests.ts), and Bun
+// would weigh them as files it has no time for. The files that had a time and have none in the log read are counted,
+// so a missing shard shows.
 
 import { type Timings, timingsFrom } from "./test-timings.ts";
 

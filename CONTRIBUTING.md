@@ -220,8 +220,9 @@ No native build, browser or system services are needed.
 
 Selected session models use 50 orderings per generated property at a fixed
 seed alongside their pinned cases. Linux CI still runs the entire quick
-unit pass and both platforms run the full checks, including the normal
-generated draws. Any required deep sweep runs separately.
+unit pass, and both platforms run the full checks with the normal generated
+draws, less the command-ownership tests when the change reaches none of them.
+Any required deep sweep runs separately.
 
 For a state change, exercise a late or duplicate event after replacement
 or close. For a checker, remove or duplicate the expected event and show
@@ -236,7 +237,8 @@ bun run check
 
 Use this to reproduce the full check. There is no need to run it before
 opening a pull request: the two required CI checks run the suite on both
-platforms. While editing, use the individual tools and focused tests below.
+platforms, less the command-ownership tests when the change reaches none of
+them. While editing, use the individual tools and focused tests below.
 After the frozen install,
 `scripts/check.ts` overlaps independent checks: Biome, dependency-cruiser,
 knip, ast-grep, the workspace and package declaration type checks, and the
@@ -259,6 +261,15 @@ verdicts without launching the 13-part matrix; Markdown files read by tests
 or packed into archives (`README.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
 `docs/harness-profiles.md`) and any ambiguous diff keep the full matrix.
 Both platform checks must pass before merging.
+
+The command-ownership tests (`acp-ownership-*` and `acp-carried-matrix` in
+`apps/pipe/src/acp`) take about a third of CI's test time. A pull request
+runs them only when it would bring to `main` a change to something they load,
+something the launch hook they start loads, or the settings every test runs
+under (`scripts/ci-ownership-tests.ts`). A push to `main` leaves no file out,
+and neither does `bun run check` or `bun run test`. When several pushes land
+close together, GitHub runs the newest and drops those still waiting, so a
+failure on `main` can come from any of them.
 
 The macOS packaged check (`.github/workflows/macos-packaged.yml`) runs on
 pull requests that can affect shipped macOS archives or the Desktop Stop
@@ -343,10 +354,10 @@ early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
 
 The hints are CI's own measurements. Each shard prints every file's time, and
-this rewrites the file from a run whose every shard passed on both platforms,
-keeping each file's longest time on either. Several runs' logs may be joined.
-Every file is listed, because Bun weighs a file without a time as a middling
-one among those that have one:
+this rewrites the file from a push to `main`, which leaves no file out, whose
+every shard passed on both platforms, keeping each file's longest time on
+either. Several runs' logs may be joined. Every file is listed, because Bun
+weighs a file without a time as a middling one among those that have one:
 
 ```sh
 gh run view <run id> --log | bun run test-timings
@@ -411,8 +422,9 @@ an entry is matched against the product's own values and merged into every leg
 it belongs on, so an entry that silently overwrites another's `part` is read as
 the one job GitHub would run rather than as two. It also refuses the ways a
 complete matrix still leaves files unrun: a `--shard=` given a shard outright, a
-shard named in a step's `if`, `continue-on-error`, and a `--shard=` whose
-argument is not the leg's own part, each of which would keep the required checks
+shard named in a step's `if`, `continue-on-error`, a `--shard=` whose argument is
+not the leg's own part, and a `--path-ignore-patterns` other than the scope
+job's answer on a pull request, each of which would keep the required checks
 green over files that never ran. It runs in `bun run check` and in CI's static
 part, which always runs, as well as in its own tests.
 

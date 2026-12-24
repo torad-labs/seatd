@@ -57,7 +57,9 @@ proven separately; and live messaging and the watchdog are verified under load.
   staged files only, through `bun --bun x --no-install`, so commits stay fast. Git does not track `.git/hooks/`, so link it
   with the command in that file's header.
 - While working, run Biome, the rules, type checks and tests on the files you changed. CI runs the whole check
-  on Linux and macOS. Use `bun run check` to reproduce it, not as a second whole-suite gate before opening a PR.
+  on Linux and macOS, but a PR that reaches none of the command-ownership tests leaves them to `main`'s run
+  (`scripts/ci-ownership-tests.ts`). Use `bun run check` to reproduce it, not as a second whole-suite gate before
+  opening a PR.
 - Unit and integration tests check behavior, never which function was called or how often. They never mock the project's own
   code: the `.memory.ts` implementations are real, and fakes sit only at the edges (the PTY, systemd, the clock and the
   socket). Each state machine's transition table is its test table (`docs/architecture.md`). A test that can't say what
