@@ -27,16 +27,18 @@ describe("a launch with a start mark", () => {
   });
 });
 
-describe("the folders a start mark may be made in", () => {
-  test.each([
+test("start marks use distinct absolute runtime and temporary folders in preference order", () => {
+  for (const { runtime, tmpdir, bases } of [
     { runtime: "/run/user/1000/", tmpdir: "/var/tmp", bases: ["/run/user/1000", "/var/tmp", "/tmp"] },
     { runtime: "", tmpdir: "/tmp/", bases: ["/tmp"] },
     { runtime: "relative", tmpdir: undefined, bases: ["/tmp"] },
-  ])("are $bases, best first", ({ runtime, tmpdir, bases }) => {
+  ]) {
     const env = Object.fromEntries([
       ["XDG_RUNTIME_DIR", runtime],
       ["TMPDIR", tmpdir],
     ]);
-    expect(startMarkDirPrefixesOf(env)).toEqual(bases.map((base) => `${base}/seatd-pipe-start-`));
-  });
+    expect(startMarkDirPrefixesOf(env), JSON.stringify(env)).toEqual(
+      bases.map((base) => `${base}/seatd-pipe-start-`),
+    );
+  }
 });

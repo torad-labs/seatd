@@ -32,20 +32,28 @@ async function restartSeat(daemon: FleetDaemon): Promise<string> {
 }
 
 test(
-  "a retry of an accepted message answers its receipt again while the seat is closing and after it stopped, and a new message is refused",
+  "Done records the work, refuses new messages while closing and preserves retries through stop",
   async () => {
     const { daemon, transcript, token } = await startConfirmingSeat(world);
     const asSeat = await seatClientOf(world, { daemon, token });
     const key = "send-task-1";
     const first = await deliverWork(daemon, { workId: "task-1", transcript, idempotencyKey: key });
-    unwrap(await asSeat.done({ result: "task 1 is done", workId: "task-1" }));
+    const receipt = unwrap(await asSeat.done({ result: "task 1 is done", workId: "task-1" }));
+    expect(receipt).toMatchObject({ seat: SEAT, workId: "task-1", isRepeated: false });
 
     // The caller keeps its connection and the clock stands still: the run is closing, not yet stopped.
     const message = { seat: SEAT, text: "hello builder", workId: "task-1" };
     const retried = unwrap(await daemon.host.sendMessage({ ...message, idempotencyKey: key }));
     expect(retried.messageId).toBe(first);
     const fresh = refusalOf(await daemon.host.sendMessage({ ...message, idempotencyKey: "send-task-2" }));
+    expect(fresh.error).toBe("BACKEND_DENIED");
     expect(fresh.reason).toStartWith("seat-closing:");
+    const late = refusalOf(await daemon.host.sendMessage({ seat: SEAT, text: "too late", workId: "task-2" }));
+    expect(late.error).toBe("BACKEND_DENIED");
+    expect(late.reason).toStartWith("seat-closing:");
+    expect(refusalOf(await daemon.host.sendMessage({ seat: SEAT, text: "too late" })).reason).toStartWith(
+      "seat-closing:",
+    );
     expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "done", workId: "task-1" });
 
     // Once the run has stopped, the retry still answers the message the run was asked, and queues nothing new.
@@ -53,6 +61,11 @@ test(
     await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
     const afterStop = unwrap(await daemon.host.sendMessage({ ...message, idempotencyKey: key }));
     expect(afterStop.messageId).toBe(first);
+    expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({
+      state: "done",
+      result: "task 1 is done",
+      workId: "task-1",
+    });
   },
   SLOW_TEST_TIMEOUT_MS,
 );

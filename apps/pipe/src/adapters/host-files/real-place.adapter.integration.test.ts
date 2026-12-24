@@ -20,26 +20,21 @@ symlinkSync(`${ROOT}/outside`, `${ROOT}/proj/escape`);
 symlinkSync(`${ROOT}/outside/new-file`, `${ROOT}/proj/dangling`);
 symlinkSync(`${ROOT}/proj/loop`, `${ROOT}/proj/loop`);
 
-test("a path that exists is its own real place", () => {
+test("new and existing names follow the real parent, even outside the project", () => {
   expect(realPlaceOf(`${ROOT}/proj/src/a.ts`)).toBe(`${ROOT}/proj/src/a.ts`);
-});
-
-test("a path through a link lands where the link points", () => {
   expect(realPlaceOf(`${ROOT}/proj/escape/secret`)).toBe(`${ROOT}/outside/secret`);
-});
-
-test("a file not made yet lands under its folder's real place", () => {
   expect(realPlaceOf(`${ROOT}/proj/src/new/b.ts`)).toBe(`${ROOT}/proj/src/new/b.ts`);
   expect(realPlaceOf(`${ROOT}/proj/escape/new/b.ts`)).toBe(`${ROOT}/outside/new/b.ts`);
 });
 
-test("a link that points nowhere, which a write would follow, cannot be known", () => {
-  expect(realPlaceOf(`${ROOT}/proj/dangling`)).toBeUndefined();
-  expect(realPlaceOf(`${ROOT}/proj/dangling/x`)).toBeUndefined();
-});
-
-test("a link loop, a relative path and a .. part cannot be known", () => {
-  expect(realPlaceOf(`${ROOT}/proj/loop`)).toBeUndefined();
-  expect(realPlaceOf("proj/src/a.ts")).toBeUndefined();
-  expect(realPlaceOf(`${ROOT}/proj/missing/../../outside`)).toBeUndefined();
+test("an invalid or unresolvable prefix never yields an approved place", () => {
+  for (const path of [
+    `${ROOT}/proj/dangling`,
+    `${ROOT}/proj/dangling/x`,
+    `${ROOT}/proj/loop`,
+    "proj/src/a.ts",
+    `${ROOT}/proj/missing/../../outside`,
+  ]) {
+    expect(realPlaceOf(path), path).toBeUndefined();
+  }
 });

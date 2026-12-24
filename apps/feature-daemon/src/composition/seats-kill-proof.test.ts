@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
-import { EXIT_EVIDENCE_WAIT_MS } from "#features/seats/seat-control.service.ts";
 import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
 import {
-  episodeOf,
   KILL_EXIT,
   NATURAL_EXIT,
   runStopRetries,
@@ -35,28 +33,6 @@ describe("a kill of a scoped seat", () => {
     expect(world.stampOf(seat.episode)?.reason).toBe("faultTruncated");
   });
 
-  test("stamps killed the moment its scope stop lands, before the process is seen to exit", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-
-    await world.seats.kill(seat.seat);
-
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
-  });
-
-  test("keeps the killed stamp a landed stop wrote, whatever the process then reports", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-
-    await world.seats.kill(seat.seat);
-    world.processOf(seat).exit(NATURAL_EXIT);
-    await until(() => exitsHeard(watched).length === 1);
-
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
-    expect(exitsHeard(watched)).toEqual([NATURAL_EXIT]);
-  });
-
   test("whose process exited before the stop answered is killed once the stop lands, as the exit alone would say signaled", async () => {
     const world = createSeatWorld({ isCapping: true });
     const seat = await world.spawned(spawnRequest("eli-1"));
@@ -74,95 +50,61 @@ describe("a kill of a scoped seat", () => {
 });
 
 describe("a kill of a scoped seat whose scope held nothing", () => {
-  test("whose leader had already ended ends as its exit shows, since nothing was delivered", async () => {
-    const lives = createProcessSignalsMemory();
-    const world = createSeatWorld({ isCapping: true, lives });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    lives.end(seat.pid);
-    await world.scopes.stop(scopeOf(world, seat));
+  test("with no scope or process left, only a reported exit can supply a natural end; a leader that may still run is killed through its own handle", async () => {
+    for (const [outcome, exit, reason] of [
+      ["reported", NATURAL_EXIT, "natural"],
+      ["unheard", UNOBSERVED_EXIT, "faultTruncated"],
+    ] as const) {
+      const lives = createProcessSignalsMemory();
+      const world = createSeatWorld({ isCapping: true, lives });
+      const seat = await world.spawned(spawnRequest("eli-1"));
+      const watched = world.watch(seat.seat);
+      lives.end(seat.pid);
+      await world.scopes.stop(scopeOf(world, seat));
+      if (outcome === "unheard") {
+        world.scopes.loseLeader(scopeOf(world, seat));
+      }
+      await world.seats.kill(seat.seat);
+      expect(world.stampOf(seat.episode), outcome).toBeUndefined();
+      if (outcome === "reported") {
+        world.processOf(seat).exit(NATURAL_EXIT);
+      } else {
+        await world.spawned(spawnRequest("eli-1"));
+      }
+      await until(() => exitsHeard(watched).length === 1);
+      expect(exitsHeard(watched), outcome).toEqual([exit]);
+      expect(world.stampOf(seat.episode)?.reason, outcome).toBe(reason);
+    }
 
-    await world.seats.kill(seat.seat);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
-    world.processOf(seat).exit(NATURAL_EXIT);
-    await until(() => exitsHeard(watched).length === 1);
-
-    expect(world.stampOf(seat.episode)?.reason).toBe("natural");
-  });
-
-  test("whose leader ended and never reports ends faultTruncated, with no exit claimed", async () => {
-    const lives = createProcessSignalsMemory();
-    const world = createSeatWorld({ isCapping: true, lives });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    lives.end(seat.pid);
-    await world.scopes.stop(scopeOf(world, seat));
-    world.scopes.loseLeader(scopeOf(world, seat));
-
-    await world.seats.kill(seat.seat);
-    await world.spawned(spawnRequest("eli-1"));
-
-    expect(exitsHeard(watched)).toEqual([UNOBSERVED_EXIT]);
-    expect(world.stampOf(seat.episode)?.reason).toBe("faultTruncated");
-  });
-
-  test("whose leader may still run, its life never read, is ended through its own handle and stamped killed", async () => {
     const world = createSeatWorld({ isCapping: true });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    await world.scopes.stop(scopeOf(world, seat));
-    world.scopes.loseLeader(scopeOf(world, seat));
-
-    await world.seats.kill(seat.seat);
-
+    const unread = await world.spawned(spawnRequest("eli-1"));
+    const watched = world.watch(unread.seat);
+    await world.scopes.stop(scopeOf(world, unread));
+    world.scopes.loseLeader(scopeOf(world, unread));
+    await world.seats.kill(unread.seat);
     expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
+    expect(world.stampOf(unread.episode)?.reason).toBe("killed");
   });
 });
 
-describe("a kill of a scopeless seat", () => {
-  test("stamps killed when its exit is the SIGKILL it was sent", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-
-    await world.seats.kill(seat.seat);
-    await until(() => exitsHeard(watched).length === 1);
-
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
-  });
-
-  test("whose signal landed on a process that had already ended on its own stamps what the exit shows, never killed", async () => {
-    const world = createSeatWorld();
+test("the same natural exit is stamped killed only if a scope stop already proved delivery", async () => {
+  for (const [isCapping, stamp, reason] of [
+    [false, undefined, "natural"],
+    [true, "killed", "killed"],
+  ] as const) {
+    const world = createSeatWorld({ isCapping });
     const seat = await world.spawned(spawnRequest("eli-1"));
     const watched = world.watch(seat.seat);
     const held = world.processOf(seat);
-    held.signal = (): void => undefined;
-
+    if (!isCapping) {
+      held.signal = (): void => undefined;
+    }
     await world.seats.kill(seat.seat);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
+    expect(world.stampOf(seat.episode)?.reason, reason).toBe(stamp);
+    expect(world.stampOf(seat.episode) === undefined, reason).toBe(!isCapping);
     held.exit(NATURAL_EXIT);
     await until(() => exitsHeard(watched).length === 1);
-
-    expect(world.stampOf(seat.episode)?.reason).toBe("natural");
-    expect(exitsHeard(watched)).toEqual([NATURAL_EXIT]);
-  });
-
-  test("stamps killed at once when the process's exact handle confirmed the Stop, whatever its exit then says", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const watched = world.watch(seat.seat);
-    const held = world.processOf(seat);
-    held.stopExact = (): Promise<boolean> => Promise.resolve(true);
-
-    const stopping = world.seats.killEpisode(episodeOf(seat));
-    await until(() => world.stampOf(seat.episode) !== undefined);
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
-    world.clock.advance(EXIT_EVIDENCE_WAIT_MS);
-    expect((await stopping).isStopped).toBe(true);
-    held.exit(NATURAL_EXIT);
-    await until(() => exitsHeard(watched).length === 1);
-
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
-  });
+    expect(world.stampOf(seat.episode)?.reason, reason).toBe(reason);
+    expect(exitsHeard(watched), reason).toEqual([NATURAL_EXIT]);
+  }
 });

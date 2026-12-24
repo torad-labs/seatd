@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { isLookKept, LATE_MS, SETTLE_MS, type SeatMarks, type SeatMoment } from "./session-look.policy.ts";
 
 /*
@@ -32,141 +32,44 @@ function moment(at: number, marks: Partial<SeatMarks> = {}, folder = "seat:4242:
   return { marks: { ...MARKS, ...marks }, folder, at };
 }
 
-interface Row {
-  readonly name: string;
-  readonly looked: SeatMoment | undefined;
-  readonly now: SeatMoment;
-  readonly isKept: boolean;
-}
+const settled = moment(SETTLED_AT);
+const tick: number = SETTLED_AT + A_PERIOD;
+const rolledBack: number = SETTLED_AT - STEP_BACK_MS;
+const forward: number = SETTLED_AT + STEP_ON_MS;
+const missing = { openedAt: undefined, lastOutputAt: undefined };
 
-const ROWS: readonly Row[] = [
-  { name: "no lookup yet: look", looked: undefined, now: moment(SETTLED_AT), isKept: false },
-  {
-    name: "recent: a lookup within the settling time after a draw is made again at the next period",
-    looked: moment(RECENT_AT),
-    now: moment(RECENT_AT + A_PERIOD),
-    isKept: false,
-  },
-  {
-    name: "settled: a lookup the settling time after a draw is kept at the next period",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD),
-    isKept: true,
-  },
-  {
-    name: "settled: kept until just under a minute old",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + LATE_MS - 1),
-    isKept: true,
-  },
-  {
-    name: "settled: a minute old, made again, whatever it found",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + LATE_MS),
-    isKept: false,
-  },
-  {
-    name: "settled long ago: the lookup a minute after the last is kept for another minute",
-    looked: moment(SETTLED_AT + LATE_MS),
-    now: moment(SETTLED_AT + LATE_MS + A_PERIOD),
-    isKept: true,
-  },
-  {
-    name: "the program drew: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, { lastOutputAt: SETTLED_AT + 1 }),
-    isKept: false,
-  },
-  {
-    name: "a program that draws every period is looked up every period",
-    looked: moment(SETTLED_AT + A_PERIOD, { lastOutputAt: SETTLED_AT + A_PERIOD - 1 }),
-    now: moment(SETTLED_AT + 2 * A_PERIOD, { lastOutputAt: SETTLED_AT + 2 * A_PERIOD - 1 }),
-    isKept: false,
-  },
-  {
-    name: "a new process: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, { pid: 4343 }),
-    isKept: false,
-  },
-  {
-    name: "a new episode: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, { run: 8 }),
-    isKept: false,
-  },
-  {
-    name: "a new screen: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, { openedAt: SETTLED_AT + 1 }),
-    isKept: false,
-  },
-  {
-    name: "a binding made, cleared, or its file replaced: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, { binding: "bound" }),
-    isKept: false,
-  },
-  {
-    name: "the seat's declaration changed: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, { declared: 101 }),
-    isKept: false,
-  },
-  {
-    name: "the profiles were reloaded: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, { profile: RELOADED }),
-    isKept: false,
-  },
-  {
-    name: "a seat in its folder started, ended or had its session recorded: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + A_PERIOD, {}, "seat:4242:7:false other:5151:9:false"),
-    isKept: false,
-  },
-  {
-    name: "no screen: looked up every period",
-    looked: moment(SETTLED_AT, { openedAt: undefined, lastOutputAt: undefined }),
-    now: moment(SETTLED_AT + A_PERIOD, { openedAt: undefined, lastOutputAt: undefined }),
-    isKept: false,
-  },
-  {
-    name: "the clock stepped back: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT - STEP_BACK_MS),
-    isKept: false,
-  },
-  {
-    name: "after a step back, a draw the clock puts in the future counts as settled",
-    looked: moment(SETTLED_AT - STEP_BACK_MS),
-    now: moment(SETTLED_AT - STEP_BACK_MS + A_PERIOD),
-    isKept: true,
-  },
-  {
-    name: "after a step back, a minute on: look",
-    looked: moment(SETTLED_AT - STEP_BACK_MS),
-    now: moment(SETTLED_AT - STEP_BACK_MS + LATE_MS),
-    isKept: false,
-  },
-  {
-    name: "the clock stepped forward past a minute: look",
-    looked: moment(SETTLED_AT),
-    now: moment(SETTLED_AT + STEP_ON_MS),
-    isKept: false,
-  },
-  {
-    name: "after a step forward, the new lookup is kept",
-    looked: moment(SETTLED_AT + STEP_ON_MS),
-    now: moment(SETTLED_AT + STEP_ON_MS + A_PERIOD),
-    isKept: true,
-  },
+const decisions: readonly (readonly [string, SeatMoment | undefined, SeatMoment, boolean])[] = [
+  ["no lookup", undefined, settled, false],
+  ["one ms short of settling", moment(RECENT_AT), moment(RECENT_AT + A_PERIOD), false],
+  ["settled", settled, moment(tick), true],
+  ["one ms before expiry", settled, moment(SETTLED_AT + LATE_MS - 1), true],
+  ["expiry", settled, moment(SETTLED_AT + LATE_MS), false],
+  ["refreshed lookup", moment(SETTLED_AT + LATE_MS), moment(tick + LATE_MS), true],
+  ["output", settled, moment(tick, { lastOutputAt: SETTLED_AT + 1 }), false],
+  [
+    "continuous output",
+    moment(tick, { lastOutputAt: tick - 1 }),
+    moment(tick + A_PERIOD, { lastOutputAt: tick + A_PERIOD - 1 }),
+    false,
+  ],
+  ["pid", settled, moment(tick, { pid: 4343 }), false],
+  ["episode", settled, moment(tick, { run: 8 }), false],
+  ["screen", settled, moment(tick, { openedAt: SETTLED_AT + 1 }), false],
+  ["binding", settled, moment(tick, { binding: "bound" }), false],
+  ["declaration", settled, moment(tick, { declared: 101 }), false],
+  ["profile reload", settled, moment(tick, { profile: RELOADED }), false],
+  ["folder membership", settled, moment(tick, {}, "seat:4242:7:false other:5151:9:false"), false],
+  ["no screen", moment(SETTLED_AT, missing), moment(tick, missing), false],
+  ["clock back", settled, moment(rolledBack), false],
+  ["future draw after rollback", moment(rolledBack), moment(rolledBack + A_PERIOD), true],
+  ["expiry after rollback", moment(rolledBack), moment(rolledBack + LATE_MS), false],
+  ["clock forward", settled, moment(forward), false],
+  ["refresh after forward step", moment(forward), moment(forward + A_PERIOD), true],
 ];
 
-describe("whether the name watch keeps a seat's last session lookup", () => {
-  for (const row of ROWS) {
-    test(`${row.name}`, () => {
-      expect(isLookKept(row.looked, row.now)).toBe(row.isKept);
-    });
+test("only unchanged settled lookups younger than a minute survive; every refresh starts its own interval", () => {
+  for (const [label, looked, now, kept] of decisions) {
+    expect(isLookKept(looked, now), label).toBe(kept);
+    expect(isLookKept(now, moment(now.at + LATE_MS, now.marks, now.folder)), `${label}: expired`).toBe(false);
   }
 });

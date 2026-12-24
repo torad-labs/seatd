@@ -83,26 +83,19 @@ function runRestoreContract(make: () => DoneRepository): void {
 }
 
 function runKeyContract(make: () => DoneRepository): void {
-  test("answers the first message a key was accepted under, across runs, and keeps each address's keys apart", () => {
-    const store = make();
-    const key = { recipient: seatNamed("builder-a"), idempotencyKey: "k-1" };
-    expect(store.messageOfKey(key)).toBeUndefined();
-    store.setWork({ episode: episode(1), workId: "task-1", setAt: FIRST_AT, messageId: "m-1" }, key);
-    store.setWork({ episode: episode(2), workId: "task-1", setAt: LATER_AT, messageId: "m-2" }, key);
-    store.setWork({ episode: episode(2), workId: "task-2", setAt: LATER_AT, messageId: "m-3" });
-    expect(store.messageOfKey(key)).toBe("m-1");
-    expect(store.messageOfKey({ ...key, recipient: seatNamed("reviewer-b") })).toBeUndefined();
-    expect(store.messageOfKey({ ...key, idempotencyKey: "k-2" })).toBeUndefined();
-  });
-
-  test("renaming an episode's keyed recipient adds the new alias while preserving the original address and acceptance order", () => {
+  test("aliases resolve the earliest accepted message across runs, before and after a rename", () => {
     const store = make();
     const launched = seatNamed("builder-a");
     const renamed = seatNamed("builder-renamed");
-    store.setWork(
-      { episode: episode(1), workId: "task-1", setAt: FIRST_AT, messageId: "m-1" },
-      { recipient: launched, idempotencyKey: "shared" },
-    );
+    const key = { recipient: launched, idempotencyKey: "shared" };
+    const first = { episode: episode(1), workId: "task-1", setAt: FIRST_AT, messageId: "m-1" };
+    expect(store.messageOfKey(key)).toBeUndefined();
+    store.setWork(first, key);
+    store.setWork({ ...first, episode: episode(2), setAt: LATER_AT, messageId: "m-repeat" }, key);
+    store.setWork({ episode: episode(2), workId: "task-2", setAt: LATER_AT, messageId: "m-next" });
+    expect(store.messageOfKey(key)).toBe("m-1");
+    expect(store.messageOfKey({ ...key, recipient: renamed })).toBeUndefined();
+    expect(store.messageOfKey({ ...key, idempotencyKey: "other" })).toBeUndefined();
     store.setWork(
       { episode: episode(2), workId: "task-2", setAt: LATER_AT, messageId: "m-2" },
       { recipient: renamed, idempotencyKey: "shared" },
@@ -118,20 +111,6 @@ function runKeyContract(make: () => DoneRepository): void {
       messageId: "m-untagged",
     });
 
-    store.renameRecipient(episode(1), renamed);
-
-    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "shared" })).toBe("m-1");
-    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "shared" })).toBe("m-1");
-    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "other" })).toBe("m-3");
-    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "other" })).toBeUndefined();
-    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "untagged" })).toBe("m-untagged");
-    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "untagged" })).toBe("m-untagged");
-  });
-
-  test("recording a key under multiple live aliases answers under each and survives folding idempotently", () => {
-    const store = make();
-    const launched = seatNamed("builder-a");
-    const renamed = seatNamed("builder-renamed");
     store.recordKey({
       episode: episode(1),
       recipients: [launched, renamed],
@@ -139,7 +118,17 @@ function runKeyContract(make: () => DoneRepository): void {
       messageId: "m-live",
     });
 
+    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "shared" })).toBe("m-2");
+    for (const recipient of [launched, renamed]) {
+      expect(store.messageOfKey({ recipient, idempotencyKey: "k-live" }), recipient).toBe("m-live");
+    }
     store.renameRecipient(episode(1), renamed);
+    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "shared" })).toBe("m-1");
+    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "shared" })).toBe("m-1");
+    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "other" })).toBe("m-3");
+    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "other" })).toBeUndefined();
+    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "untagged" })).toBe("m-untagged");
+    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "untagged" })).toBe("m-untagged");
 
     expect(store.messageOfKey({ recipient: launched, idempotencyKey: "k-live" })).toBe("m-live");
     expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "k-live" })).toBe("m-live");
@@ -148,7 +137,7 @@ function runKeyContract(make: () => DoneRepository): void {
 
 function runWorkContract(label: string, make: () => DoneRepository): void {
   describe(`${label} keeps each run's current work`, () => {
-    test("keeps a run's latest work, apart from every other run's, and each message's own work id", () => {
+    test("changing and clearing work on a run preserves the other run and each message's own work id", () => {
       const store = make();
       expect(store.workOf(episode(1))).toBeUndefined();
       store.setWork({ episode: episode(1), workId: "task-1", setAt: FIRST_AT, messageId: "m-1" });
@@ -164,22 +153,18 @@ function runWorkContract(label: string, make: () => DoneRepository): void {
       expect(store.workOfMessage("m-1")).toBe("task-1");
       expect(store.workOfMessage("m-2")).toBe("task-2");
       expect(store.workOfMessage("m-none")).toBeUndefined();
-    });
 
-    test("clears one run's current work, and keeps every other run's and each message's own work id", () => {
-      const store = make();
-      store.setWork({ episode: episode(1), workId: "task-1", setAt: FIRST_AT, messageId: "m-1" });
-      store.setWork({ episode: episode(2), workId: "other", setAt: FIRST_AT, messageId: "m-2" });
       const cleared = store.clearWork(episode(1));
-      expect(cleared?.work.workId).toBe("task-1");
+      expect(cleared?.work.workId).toBe("task-2");
       expect(store.clearWork(episode(1))).toBeUndefined();
       expect(store.clearWork(episode(UNRECORDED_RUN))).toBeUndefined();
       expect(store.workOf(episode(1))).toBeUndefined();
-      expect(store.clearedWorkOf(episode(1))).toBe("task-1");
+      expect(store.clearedWorkOf(episode(1))).toBe("task-2");
       expect(store.clearedWorkOf(episode(UNRECORDED_RUN))).toBeUndefined();
       expect(store.workOf(episode(2))?.workId).toBe("other");
       expect(store.clearedWorkOf(episode(2))).toBeUndefined();
       expect(store.workOfMessage("m-1")).toBe("task-1");
+      expect(store.workOfMessage("m-2")).toBe("task-2");
 
       store.setWork({ episode: episode(1), workId: "task-3", setAt: LATER_AT, messageId: "m-4" });
       expect(store.workOf(episode(1))?.workId).toBe("task-3");
@@ -194,19 +179,14 @@ function runWorkContract(label: string, make: () => DoneRepository): void {
 /** What every store of the runs' results keeps: one result per run, never replaced, and each run's current work. */
 export function runDoneRepositoryContract(label: string, make: () => DoneRepository): void {
   describe(`${label} keeps each run's final result and current work`, () => {
-    test("keeps a run's first result, answers it to a second record, and never replaces it", () => {
+    test("the first receipt is immutable within its run and a later run has its own", () => {
       const store = make();
       const first = { ...recordOf(1, "the answer, with ünïcode and\nnewlines"), workId: "task-7" };
       expect(store.record(first)).toEqual(first);
       expect(store.record({ ...recordOf(1, "a second answer"), doneAt: LATER_AT })).toEqual(first);
       expect(store.get(episode(1))).toEqual(first);
-    });
-
-    test("keeps each run's result apart, and has none for a run that recorded none", () => {
-      const store = make();
-      store.record(recordOf(1, "first run"));
       store.record(recordOf(2, "second run"));
-      expect(store.get(episode(1))?.result).toBe("first run");
+      expect(store.get(episode(1))).toEqual(first);
       expect(store.get(episode(2))?.result).toBe("second run");
       expect(store.get(episode(UNRECORDED_RUN))).toBeUndefined();
     });

@@ -39,7 +39,7 @@ test("a selector cannot suppress mandatory facts or make an awaited fact unreach
   }
 });
 
-test("a worker result cannot impersonate the journal projection", () => {
+test("only a valid observer can produce the reserved pipe facts field", () => {
   const plan = workflow("watch", progress);
   const forged = {
     ...plan.nodes.seen,
@@ -49,10 +49,6 @@ test("a worker result cannot impersonate the journal projection", () => {
     result: { $pipeFacts: "array" },
   };
   expect(verifyPlan({ ...plan, nodes: { ...plan.nodes, seen: forged } }).ok).toBe(false);
-});
-
-test("observers need a pinned source, canonical directory, deadline and immutable output shape", () => {
-  const plan = workflow("watch", progress);
   for (const invalid of [
     { source: "" },
     { after: -1 },

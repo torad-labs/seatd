@@ -140,21 +140,18 @@ describe("the pre-commit hook, on the lines it drops from what ast-grep says", (
   // An invalid UTF-8 name must still reach stderr as text rather than "binary file matches".
   const saysWarningAndFinding = `#!/bin/sh\nprintf '%s\\n' '${warning}' '${finding}' >&2\nprintf 'apps/seat/caf\\351.ts: an error\\n' >&2\nexit 1\n`;
 
-  test("drops only the noise when the noise file holds blank lines, which would match every line", async () => {
-    const hook = await runHook({
+  test("an AST finding survives noise filtering with and without the warning file", async () => {
+    const filtered = await runHook({
       ...LOGGING_TOOLS,
       [AST_GREP]: saysWarningAndFinding,
       "scripts/postinstall-noise.txt": `${warning}\n\n  \nEnable postinstall to avoid the per-invocation overhead.\n`,
     });
 
-    expect(hook.exit).toBe(1);
-    expect(hook.stderr).toContain(finding);
-    expect(hook.stderr).not.toContain(warning);
-    expect(hook.stderr).toContain("apps/seat/caf\uFFFD.ts: an error");
-    expect(hook.stderr).not.toContain("binary file matches");
-  });
-
-  test("keeps every line when the noise file is missing", async () => {
+    expect(filtered.exit).toBe(1);
+    expect(filtered.stderr).toContain(finding);
+    expect(filtered.stderr).not.toContain(warning);
+    expect(filtered.stderr).toContain("apps/seat/caf\uFFFD.ts: an error");
+    expect(filtered.stderr).not.toContain("binary file matches");
     const hook = await runHook(
       { ...LOGGING_TOOLS, [AST_GREP]: saysWarningAndFinding },
       { afterStaging: (tree: string) => Bun.file(`${tree}scripts/postinstall-noise.txt`).delete() },
@@ -190,34 +187,21 @@ describe("the pre-commit hook, when no bun is on PATH", () => {
 });
 
 describe("the pre-commit hook, when the checkout has no tools", () => {
-  test("installs no packages, by bun install or any other way, so a first commit in a new worktree adds no node_modules", async () => {
-    const hook = await runHook({ ...INSTALLABLE_PACKAGES, ...INSTALLING_RUNNER });
+  test("a missing tool prevents partial checks or installation even without Bun", async () => {
+    const uninstalled = await runHook({ ...INSTALLABLE_PACKAGES, ...INSTALLING_RUNNER });
 
-    expect(hook.exit).toBe(0);
-    expect(hook.calls.filter((call) => call.startsWith("bun install"))).toEqual([]);
-    expect(hook.calls).toEqual([]);
-    expect(hook.hasNodeModules).toBe(false);
-  });
-
-  test("lets the commit through with a line naming both tools as unchecked and bun install as the way to have them", async () => {
-    const hook = await runHook({ "bin/bun": loggingTool("bun") });
-
-    expect(hook.exit).toBe(0);
-    expect(hook.stderr).toContain(
+    expect(uninstalled.exit).toBe(0);
+    expect(uninstalled.calls).toEqual([]);
+    expect(uninstalled.hasNodeModules).toBe(false);
+    expect(uninstalled.stderr).toContain(
       "pre-commit: not installed in this checkout: Biome and ast-grep, so neither tool checked the staged files.",
     );
-    expect(hook.stderr).toContain("pre-commit: run bun install to have them checked at commit time");
-  });
+    expect(uninstalled.stderr).toContain("pre-commit: run bun install to have them checked at commit time");
+    const unavailable = await runHook({}, { isBunOffPath: true });
 
-  test("lets the commit through when no bun is on PATH either, since it would run nothing", async () => {
-    const hook = await runHook({}, { isBunOffPath: true });
-
-    expect(hook.exit).toBe(0);
-    expect(hook.stderr).toContain("pre-commit: not installed in this checkout: Biome and ast-grep,");
-    expect(hook.stderr).not.toContain("bun is not on PATH");
-  });
-
-  test("names the one tool missing when the other is installed, and runs neither", async () => {
+    expect(unavailable.exit).toBe(0);
+    expect(unavailable.stderr).toContain("pre-commit: not installed in this checkout: Biome and ast-grep,");
+    expect(unavailable.stderr).not.toContain("bun is not on PATH");
     const withoutAstGrep = Object.fromEntries(
       Object.entries(LOGGING_TOOLS).filter(([path]) => path !== "node_modules/.bin/ast-grep"),
     );

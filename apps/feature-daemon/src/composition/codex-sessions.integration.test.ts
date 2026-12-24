@@ -41,38 +41,25 @@ function exitsInDeclaredFolder(spec: ProcessSpec, folders: { readonly declared: 
 }
 
 describe("a codex seat's session, found from the rollout its process began", () => {
-  test("a session found from the process the declarations service started is recorded, and a resume after the seat stops continues it", async () => {
-    await using daemon = await bootCodexDaemon();
-    const { declared } = daemon.folders;
-    unwrap(await daemon.host.declare({ seat: SEAT, provider: "codex", workDir: declared }));
-    unwrap(await drive(daemon.root, daemon.host.start({ seat: SEAT })));
-    await writeRollout(daemon, { sessionId: RUNNING_SESSION, cwd: declared });
+  test("a rollout in either Codex home supplies both the live reply and the next resume", async () => {
+    for (const sessionsDir of [".codex/sessions", ".openclaw/agents/scout/agent/codex-home/sessions"]) {
+      await using daemon = await bootCodexDaemon();
+      const { declared } = daemon.folders;
+      unwrap(await daemon.host.declare({ seat: SEAT, provider: "codex", workDir: declared }));
+      unwrap(await drive(daemon.root, daemon.host.start({ seat: SEAT })));
+      await writeRollout(daemon, {
+        sessionId: RUNNING_SESSION,
+        cwd: declared,
+        sessionsDir,
+      });
 
-    const found = await latestReply(daemon);
-    const resumed = await resumedAfterStop(daemon);
+      const found = await latestReply(daemon);
+      const resumed = await resumedAfterStop(daemon);
 
-    expect(found).toEqual({ text: replyIn(RUNNING_SESSION), source: "transcript" });
-    expect(resumed.ok).toBe(true);
-    expect(resumeWordsOf(newestArgs(daemon))).toEqual(resumeOf(RUNNING_SESSION));
-  });
-
-  test("a session found in an openclaw agent's codex home, a folder the codex profile names, is recorded, and a resume after the seat stops continues it", async () => {
-    await using daemon = await bootCodexDaemon();
-    const { declared } = daemon.folders;
-    unwrap(await daemon.host.declare({ seat: SEAT, provider: "codex", workDir: declared }));
-    unwrap(await drive(daemon.root, daemon.host.start({ seat: SEAT })));
-    await writeRollout(daemon, {
-      sessionId: RUNNING_SESSION,
-      cwd: declared,
-      sessionsDir: ".openclaw/agents/scout/agent/codex-home/sessions",
-    });
-
-    const found = await latestReply(daemon);
-    const resumed = await resumedAfterStop(daemon);
-
-    expect(found).toEqual({ text: replyIn(RUNNING_SESSION), source: "transcript" });
-    expect(resumed.ok).toBe(true);
-    expect(resumeWordsOf(newestArgs(daemon))).toEqual(resumeOf(RUNNING_SESSION));
+      expect(found, sessionsDir).toEqual({ text: replyIn(RUNNING_SESSION), source: "transcript" });
+      expect(resumed.ok, sessionsDir).toBe(true);
+      expect(resumeWordsOf(newestArgs(daemon)), sessionsDir).toEqual(resumeOf(RUNNING_SESSION));
+    }
   });
 });
 

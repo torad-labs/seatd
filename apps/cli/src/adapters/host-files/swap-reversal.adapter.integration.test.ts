@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
-import { pictureOf } from "./_install-tree.ts";
+import { APPLETS, buildScript, pictureOf } from "./_install-tree.ts";
 import { A_OPENS, at, B_OPENS, cleanUpSwaps, cutOff, NAMES, type PreparedSwap } from "./_prepared-swap.ts";
 import { entryAt } from "./folder-entry.adapter.ts";
 import { recoverSwap } from "./swap-recovery.adapter.ts";
@@ -17,14 +17,6 @@ import { duplicateEntry, placeName, restoreName } from "./swap-steps.adapter.ts"
 const ADDED: string = NAMES.at(-1) ?? "";
 const ALL: number = NAMES.length;
 const HALF: number = Math.floor(ALL / 2);
-/** The folder after a swap that was never cut off finished: B in place, A in `.seatd-previous`. */
-let finished: Readonly<Record<string, string>> = {};
-
-beforeAll(async () => {
-  const { folder } = cutOff(ALL, { missing: ADDED });
-  await recoverSwap(folder, { database: at(B_OPENS) });
-  finished = pictureOf(folder);
-});
 
 afterAll(cleanUpSwaps);
 
@@ -68,14 +60,7 @@ interface Settled {
 }
 
 /** How a recovery the database sends `toward` settled `prepared`: its outcome, the folder, and the swap's leftovers. */
-async function settled(
-  prepared: PreparedSwap,
-  toward: number,
-): Promise<{
-  readonly kind: string;
-  readonly picture: Readonly<Record<string, string>>;
-  readonly left: readonly string[];
-}> {
+async function settled(prepared: PreparedSwap, toward: number): Promise<Settled> {
   const recovered = await recoverSwap(prepared.folder, { database: at(toward) });
   let kind = "refused";
   if (recovered.ok) {
@@ -85,8 +70,21 @@ async function settled(
 }
 
 /** Finished whole: B in place, A in `.seatd-previous`, as a swap never cut off leaves it. */
-function finishedWhole(): Settled {
-  return { kind: "finished", picture: finished, left: [] };
+function finishedWhole({ before }: PreparedSwap): Settled {
+  return {
+    kind: "finished",
+    picture: {
+      "/seatd": `file 755: ${buildScript("2.0.0")}`,
+      "/libseatd_screen.so": "file 644: library B",
+      ...Object.fromEntries(APPLETS.map((name) => [`/${name}`, "link -> seatd"])),
+      "/.seatd-previous": "folder",
+      "/.seatd-previous/.database-schema": `file 644: ${A_OPENS}\n`,
+      ...Object.fromEntries(
+        Object.entries(before).map(([path, entry]) => [`/.seatd-previous${path}`, entry]),
+      ),
+    },
+    left: [],
+  };
 }
 
 /** Undone whole: A in place, as it was before the swap, without the name B adds. */
@@ -94,68 +92,50 @@ function undoneWhole(prepared: PreparedSwap): Settled {
   return { kind: "undone", picture: prepared.before, left: [] };
 }
 
-describe("a swap never cut off", () => {
-  test("finished, holds B in place and A whole in .seatd-previous: the folder every forward case must match", () => {
-    const { before } = cutOff(0, { missing: ADDED });
-
-    for (const [path, entry] of Object.entries(before)) {
-      expect(finished[`/.seatd-previous${path}`]).toBe(entry);
-    }
-    expect(finished["/.seatd-previous/.database-schema"]).toBe(`file 644: ${A_OPENS}\n`);
-    expect(finished[`/.seatd-previous/${ADDED}`]).toBeUndefined();
-    expect(finished[`/${ADDED}`]).toBe("link -> seatd");
-    expect(finished["/seatd-holder"]).toBe("link -> seatd");
-  });
-});
-
 describe("a recovery going back, cut off part way, then sent forward", () => {
-  test.each(Array.from({ length: ALL + 1 }, (_unused, index) => [index]))(
-    "after putting %i names back is finished: B whole in place, A whole kept",
-    async (restored) => {
+  test("after any number of restores, B finishes with A whole in the previous slot", async () => {
+    for (let restored = 0; restored <= ALL; restored += 1) {
       const prepared = cutOff(ALL, { missing: ADDED });
       undoCut(prepared, restored);
 
-      expect(await settled(prepared, B_OPENS)).toEqual(finishedWhole());
-    },
-  );
+      expect(await settled(prepared, B_OPENS), `${restored} restored`).toEqual(finishedWhole(prepared));
+    }
+  });
 
-  test.each(Array.from({ length: ALL - 1 }, (_unused, index) => [index + 1]))(
-    "inside name %i, its new entry kept and its old one not yet back, is finished: B whole, A whole kept",
-    async (restored) => {
+  test("even inside a restore, the saved new entry lets B finish with A whole", async () => {
+    for (let restored = 1; restored < ALL; restored += 1) {
       const prepared = cutOff(ALL, { missing: ADDED });
       undoCutInside(prepared, restored);
 
-      expect(await settled(prepared, B_OPENS)).toEqual(finishedWhole());
-    },
-  );
+      expect(await settled(prepared, B_OPENS), `inside restore ${restored}`).toEqual(finishedWhole(prepared));
+    }
+  });
 
   test("from a placing cut off half way is finished too", async () => {
     const prepared = cutOff(HALF, { missing: ADDED });
     undoCut(prepared, ALL);
 
-    expect(await settled(prepared, B_OPENS)).toEqual(finishedWhole());
+    expect(await settled(prepared, B_OPENS)).toEqual(finishedWhole(prepared));
   });
 });
 
 describe("a recovery going forward, cut off part way, then sent back", () => {
-  test.each(Array.from({ length: HALF + 1 }, (_unused, index) => [index]))(
-    "after placing %i names again is undone: A whole in place, without the name B adds",
-    async (placed) => {
+  test("reversing at any placement restores A without the name B added", async () => {
+    for (let placed = 0; placed <= HALF; placed += 1) {
       const prepared = cutOff(ALL, { missing: ADDED });
       undoCut(prepared, HALF);
       finishCut(prepared, placed);
 
-      expect(await settled(prepared, A_OPENS)).toEqual(undoneWhole(prepared));
-    },
-  );
+      expect(await settled(prepared, A_OPENS), `${placed} replaced`).toEqual(undoneWhole(prepared));
+    }
+  });
 
-  test.each(Array.from({ length: ALL - 1 }, (_unused, index) => [index + 1]))(
-    "after a recovery going back was cut inside name %i is undone",
-    async (restored) => {
+  test("an interrupted restore can still finish undoing B from inside any name", async () => {
+    for (let restored = 1; restored < ALL; restored += 1) {
       const prepared = cutOff(ALL, { missing: ADDED });
       undoCutInside(prepared, restored);
 
-      expect(await settled(prepared, A_OPENS)).toEqual(undoneWhole(prepared));
-    },
-  );
+      expect(await settled(prepared, A_OPENS), `inside restore ${restored}`).toEqual(undoneWhole(prepared));
+    }
+  });
 });

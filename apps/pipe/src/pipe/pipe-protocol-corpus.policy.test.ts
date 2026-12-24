@@ -16,16 +16,17 @@ test("a recorded line with its time, direction and seat is read, with the extras
     { ...WHOLE, hostSession: "local_1", cliSessionId: "cli-1", frame: { type: "user" } },
   ]);
 });
-
-test.each([
-  ["its time", { dir: WHOLE.dir, seat: WHOLE.seat }],
-  ["its direction", { ts: WHOLE.ts, seat: WHOLE.seat }],
-  ["a direction of either way", { ...WHOLE, dir: "sideways" }],
-  ["its seat", { ts: WHOLE.ts, dir: WHOLE.dir }],
-])("a recorded line missing %s is refused", (_missing, line) => {
-  expect(() => parseRecordedCorpus(`${JSON.stringify(line)}\n`)).toThrow(
-    "Recorded corpus line missing required ts, dir, or seat metadata",
-  );
+test("a recorded line needs time, a recognized direction and a seat", () => {
+  for (const [missing, line] of [
+    ["its time", { dir: WHOLE.dir, seat: WHOLE.seat }],
+    ["its direction", { ts: WHOLE.ts, seat: WHOLE.seat }],
+    ["a direction of either way", { ...WHOLE, dir: "sideways" }],
+    ["its seat", { ts: WHOLE.ts, dir: WHOLE.dir }],
+  ] as const) {
+    expect(() => parseRecordedCorpus(`${JSON.stringify(line)}\n`), missing).toThrow(
+      "Recorded corpus line missing required ts, dir, or seat metadata",
+    );
+  }
 });
 
 test("a recorded line that is not a JSON object is refused", () => {

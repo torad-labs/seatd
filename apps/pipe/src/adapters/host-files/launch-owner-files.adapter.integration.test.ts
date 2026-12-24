@@ -42,32 +42,22 @@ function ownerIn(dir: string): string | undefined {
 
 const isFound = (text: string): boolean => text === FOUND;
 
-test("a record that still reads as expected is replaced, and nothing is left beside it", () => {
-  const dir = folderWith(FOUND);
-  expect(replaceOwnerIfSync(dir, isFound, OURS)).toBe(true);
-  expect(ownerIn(dir)).toBe(OURS);
-  expect(readdirSync(dir)).toEqual(["owner.json"]);
+test("only the matching owner may be replaced; a missing or different one is left alone", () => {
+  for (const [before, after, files] of [
+    [undefined, undefined, []],
+    [THEIRS, THEIRS, ["owner.json"]],
+    [FOUND, OURS, ["owner.json"]],
+  ] as const) {
+    const dir = folderWith(before);
+    const context = before ?? "absent";
+    expect(replaceOwnerIfSync(dir, isFound, OURS), context).toBe(before === FOUND);
+    expect(ownerIn(dir), context).toBe(after);
+    expect(readdirSync(dir), context).toEqual([...files]);
+  }
 });
 
-test("a record that reads otherwise is left as it is, and nothing is left beside it", () => {
-  const dir = folderWith(THEIRS);
-  expect(replaceOwnerIfSync(dir, isFound, OURS)).toBe(false);
-  expect(ownerIn(dir)).toBe(THEIRS);
-  expect(readdirSync(dir)).toEqual(["owner.json"]);
-});
-
-test("a folder with no owner record is given none", () => {
-  const dir = folderWith(undefined);
-  expect(replaceOwnerIfSync(dir, isFound, OURS)).toBe(false);
-  expect(readdirSync(dir)).toEqual([]);
-});
-
-test.each([
-  { label: "the record it was compared with", isAsExpected: true },
-  { label: "a record that read otherwise", isAsExpected: false },
-])(
-  "a record another writer puts at the name while the replace compares $label stands, and is not written over",
-  ({ isAsExpected }) => {
+test("a writer racing the comparison wins regardless of whether the taken record matched", () => {
+  for (const isAsExpected of [false, true]) {
     const dir = folderWith(FOUND);
     const replaced = replaceOwnerIfSync(
       dir,
@@ -78,30 +68,25 @@ test.each([
       },
       OURS,
     );
-    expect(replaced).toBe(false);
-    expect(ownerIn(dir)).toBe(THEIRS);
-    expect(readdirSync(dir)).toEqual(["owner.json"]);
-  },
-);
-
-test("a record a replace took aside and never wrote over is put back where the replace died, and one replaced is removed", () => {
-  const died = folderWith(undefined);
-  replacePrivateFileSync(`${died}/owner.json.taken`, FOUND);
-  settleOwnerSync(died);
-  expect(ownerIn(died)).toBe(FOUND);
-  expect(readdirSync(died)).toEqual(["owner.json"]);
-  const done = folderWith(OURS);
-  replacePrivateFileSync(`${done}/owner.json.taken`, FOUND);
-  settleOwnerSync(done);
-  expect(ownerIn(done)).toBe(OURS);
-  expect(readdirSync(done)).toEqual(["owner.json"]);
+    const context = `matched: ${isAsExpected}`;
+    expect(replaced, context).toBe(false);
+    expect(ownerIn(dir), context).toBe(THEIRS);
+    expect(readdirSync(dir), context).toEqual(["owner.json"]);
+  }
 });
 
-test("a reader while a replace has the record aside reads the one aside as the owner, and the one at the name beside it once linked", () => {
-  const swapping = folderWith(undefined);
-  replacePrivateFileSync(`${swapping}/owner.json.taken`, FOUND);
-  expect(readOwnerSync(swapping)).toEqual({ kind: "record", text: FOUND });
-  replacePrivateFileSync(`${swapping}/owner.json`, OURS);
-  expect(readOwnerSync(swapping)).toEqual({ kind: "record", text: OURS });
-  expect(readOwnerSync(folderWith(undefined))).toEqual({ kind: "absent" });
+test("readers and crash recovery prefer the replacement to the taken record when it exists", () => {
+  for (const expected of [FOUND, OURS]) {
+    const dir = folderWith(undefined);
+    expect(readOwnerSync(dir)).toEqual({ kind: "absent" });
+    replacePrivateFileSync(`${dir}/owner.json.taken`, FOUND);
+    expect(readOwnerSync(dir)).toEqual({ kind: "record", text: FOUND });
+    if (expected === OURS) {
+      replacePrivateFileSync(`${dir}/owner.json`, OURS);
+    }
+    expect(readOwnerSync(dir), expected).toEqual({ kind: "record", text: expected });
+    settleOwnerSync(dir);
+    expect(ownerIn(dir), expected).toBe(expected);
+    expect(readdirSync(dir), expected).toEqual(["owner.json"]);
+  }
 });

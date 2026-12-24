@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 
 /**
  * The last resort of each bin, run as the bin runs: its command throws while a handle is still open, as a
@@ -57,20 +57,20 @@ async function throwingRun(entry: string): Promise<{ code: number; stdout: strin
   return { code, stdout, stderr };
 }
 
-describe("the last resort, an error a bin's command threw with a handle still open", () => {
-  test.each(ENTRIES)(
-    "%s ends with exit 1 and prints the error escaped, with its code, path and cause",
-    async (_bin, entry) => {
+test(
+  "each CLI exits 1 on an uncaught error and escapes the diagnostic without losing context",
+  async () => {
+    for (const [bin, entry] of ENTRIES) {
       const run = await throwingRun(entry);
 
-      expect(run.code).toBe(1);
-      expect(run.stdout).toBe("");
-      expect(hasTerminalControl(run.stderr)).toBe(false);
-      expect(run.stderr).toContain("error: no seat \\u001b]0;owned\\u0007");
-      expect(run.stderr).toContain('code: "ECONNREFUSED"');
-      expect(run.stderr).toContain('path: "/run/seatd.sock"');
-      expect(run.stderr).toContain("the daemon closed");
-    },
-    HANG_BOUND_MS * 2,
-  );
-});
+      expect(run.code, bin).toBe(1);
+      expect(run.stdout, bin).toBe("");
+      expect(hasTerminalControl(run.stderr), bin).toBe(false);
+      expect(run.stderr, bin).toContain("error: no seat \\u001b]0;owned\\u0007");
+      expect(run.stderr, bin).toContain('code: "ECONNREFUSED"');
+      expect(run.stderr, bin).toContain('path: "/run/seatd.sock"');
+      expect(run.stderr, bin).toContain("the daemon closed");
+    }
+  },
+  HANG_BOUND_MS * 2,
+);

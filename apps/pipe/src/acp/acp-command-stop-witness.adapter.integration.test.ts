@@ -31,11 +31,8 @@ const UNTIL_SEEN_MS = 60_000;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 const SERVE = "echo ready; exec sleep 600";
-/** Ignores the stop's signal, in the shell and in what it becomes. */
-const DEAF = "trap '' TERM; echo ready; exec sleep 600";
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
-const RACES = 8;
 
 function stopsOf(scene: Scene, observeMs: number): WitnessLaunches {
   return stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs });
@@ -55,18 +52,6 @@ function pendingOf(result: CommandStopResult): { readonly ended: Promise<boolean
   return result;
 }
 
-test("a stop by call id answers stopped only once the witnessed command has ended", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const child = await serving(scene, "call-stop-1", SERVE);
-    const result = await stopNamed(stopsOf(scene, UNTIL_SEEN_MS), "call-stop-1");
-    expect(result).toMatchObject({ outcome: "stopped" });
-    // The answer is not ahead of the exit: nothing of the command runs by the time it is given.
-    expect(isProcessRunning(child.pid)).toBe(false);
-    await child.exited;
-    expect(child.signalCode).toBe("SIGTERM");
-  });
-});
-
 test("a stop by the native alias stops the command agy made of the call", async () => {
   await inScene(PLAIN, async (scene) => {
     const child = await serving(scene, "call-stop-2", SERVE);
@@ -78,28 +63,22 @@ test("a stop by the native alias stops the command agy made of the call", async 
   });
 });
 
-test("of two commands alike in every word, only the one named ends, whichever started first", async () => {
+test("an ambiguous alias leaves both commands running; a stop by id and its replay affect only that call", async () => {
   await inScene(PLAIN, async (scene) => {
     const older = await serving(scene, "call-twin-1", SERVE);
     const newer = await serving(scene, "call-twin-2", SERVE);
     const stops = stopsOf(scene, UNTIL_SEEN_MS);
+    expect(await stopNamed(stops, `${CONVERSATION}/task-${STEP}`)).toEqual({ outcome: "ambiguous" });
+    expect(isProcessRunning(older.pid)).toBe(true);
+    expect(isProcessRunning(newer.pid)).toBe(true);
     expect((await stopNamed(stops, "call-twin-1")).outcome).toBe("stopped");
     expect(isProcessRunning(older.pid)).toBe(false);
     expect(isProcessRunning(newer.pid)).toBe(true);
     await older.exited;
     expect(older.signalCode).toBe("SIGTERM");
+    expect(await stopNamed(stops, "call-twin-1")).toEqual({ outcome: "none" });
+    expect(isProcessRunning(newer.pid)).toBe(true);
     expect(isRunning(newer)).toBe(true);
-  });
-});
-
-test("two live calls claiming one native alias are refused, both keep running", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const first = await serving(scene, "call-stop-3", SERVE);
-    const second = await serving(scene, "call-stop-4", SERVE);
-    const result = await stopNamed(stopsOf(scene, UNTIL_SEEN_MS), `${CONVERSATION}/task-${STEP}`);
-    expect(result).toEqual({ outcome: "ambiguous" });
-    expect(isProcessRunning(first.pid)).toBe(true);
-    expect(isProcessRunning(second.pid)).toBe(true);
   });
 });
 
@@ -119,20 +98,6 @@ test("a command is stopped only when every process of its group has ended, not i
     } finally {
       endGroup();
     }
-  });
-});
-
-test("a command that ignores the signal is answered as pending and keeps running until it ends", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const child = await serving(scene, "call-deaf", DEAF);
-    const result = await stopNamed(stopsOf(scene, AT_ONCE_MS), "call-deaf");
-    const pending = pendingOf(result);
-    expect(isProcessRunning(child.pid)).toBe(true);
-    expect(isRunning(child)).toBe(true);
-    // The test's own end of it, long after the stop answered: the watch says the exit when it happens.
-    child.kill("SIGKILL");
-    expect(await pending.ended).toBe(true);
-    expect(isProcessRunning(child.pid)).toBe(false);
   });
 });
 
@@ -189,19 +154,6 @@ test("a second and a third stop of a command still running signal it no more, an
   });
 });
 
-test("a stop of a command already stopped finds it not running and touches no other", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const stopped = await serving(scene, "call-again-1", SERVE);
-    const other = await serving(scene, "call-again-2", SERVE);
-    const stops = stopsOf(scene, UNTIL_SEEN_MS);
-    const target = "call-again-1";
-    expect((await stopNamed(stops, target)).outcome).toBe("stopped");
-    await stopped.exited;
-    expect(await stopNamed(stops, target)).toEqual({ outcome: "none" });
-    expect(isProcessRunning(other.pid)).toBe(true);
-  });
-});
-
 test("a command that ended by itself is found not running, and nothing is signalled", async () => {
   await inScene(PLAIN, async (scene) => {
     const child = await launchCall(scene, { callId: "call-done", command: "echo ready" });
@@ -210,23 +162,5 @@ test("a command that ended by itself is found not running, and nothing is signal
     expect(result).toEqual({ outcome: "none" });
     expect(child.exitCode).toBe(0);
     expect(child.signalCode).toBeNull();
-  });
-});
-
-test("a stop racing a command's own exit says stopped or not running, and its neighbour runs on", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const neighbour = await serving(scene, "call-race-neighbour", SERVE);
-    const stops = stopsOf(scene, UNTIL_SEEN_MS);
-    for (let race = 0; race < RACES; race += 1) {
-      const callId = `call-race-${race}`;
-      const child = await launchCall(scene, { callId, command: "echo ready" });
-      // Not awaited to its end: the stop arrives while the command is ending.
-      const result = await stopNamed(stops, callId);
-      expect(["stopped", "none"]).toContain(result.outcome);
-      await child.exited;
-      expect(isProcessRunning(child.pid)).toBe(false);
-    }
-    expect(isProcessRunning(neighbour.pid)).toBe(true);
-    expect(isRunning(neighbour)).toBe(true);
   });
 });

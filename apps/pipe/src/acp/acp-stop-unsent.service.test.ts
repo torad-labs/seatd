@@ -6,9 +6,17 @@ import {
   findControlReply,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
-import { failingAgy } from "./_acp-stop-reopen-scene.ts";
+import {
+  done,
+  failingAgy,
+  MODEL_ARG,
+  promptsOf,
+  resultsOf,
+  scriptedAgy,
+  stopped,
+  TURN_END,
+} from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpSessionDeps,
@@ -17,7 +25,6 @@ import type {
   JsonRecord,
   SessionRecordStore,
 } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -28,62 +35,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * `cancelled`); a message sent after the Stop runs.
  */
 
-const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
 const STOP = controlLine("stop-1", { subtype: "interrupt" });
-const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-
-interface Outcome {
-  readonly uuid: string | undefined;
-  readonly isError: unknown;
-  readonly stopReason: string | undefined;
-}
-
-function resultsOf(emitted: readonly JsonRecord[]): readonly Outcome[] {
-  return emitted
-    .filter((line) => line.type === "result")
-    .map((line) => ({
-      uuid: stringField(line, "user_message_uuid"),
-      isError: line.is_error,
-      stopReason: stringField(line, "stop_reason"),
-    }));
-}
-
-function stopped(uuid: string): Outcome {
-  return { uuid, isError: true, stopReason: "cancelled" };
-}
-
-/** The words of each prompt `agy` was given. */
-function promptsOf(agy: FakeAgy): readonly string[] {
-  return agy.calls
-    .filter((call) => call.method === "prompt")
-    .map((call) => JSON.stringify(call.params.prompt));
-}
-
-/**
- * An `agy` that opens, once `opens` lets it, by the method it was asked with, and ends every prompt, the first only
- * once `firstEnds` lets it.
- */
-function openingAgy(
-  opens: Promise<void>,
-  options: { readonly methods?: string[]; readonly firstEnds?: Promise<void> } = {},
-): FakeAgy {
-  let prompts = 0;
-  return createFakeAgy(async (method) => {
-    if (method === "open" || method === "reopen") {
-      options.methods?.push(method);
-      await opens;
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      prompts += 1;
-      if (prompts === 1) {
-        await options.firstEnds;
-      }
-      return TURN_END;
-    }
-    return { kind: "result", result: {} };
-  });
-}
 
 /** The session's busy record, whose next write saying `isBusy` is held from when `arm` is called until `release`. */
 interface HeldRecord {
@@ -129,55 +81,42 @@ async function pressStop(stdin: { push(line: JsonRecord): void }, harness: Sessi
   await waitUntil(() => findControlReply(harness.emitted, "stop-1") !== undefined, "the Stop answered");
 }
 
-test("a Stop while the busy record of a message is written, agy open and idle, stops the message before agy has it", async () => {
-  const agy = openingAgy(Promise.resolve());
-  const harness = createSessionHarness({ argv: [MODEL_ARG], agy });
-  const record = heldRecordOf(harness);
-  const stdin = createLineStream();
-  const running = runAcpSession(record.deps, stdin.iterable);
-  stdin.push(INITIALIZE);
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "agy opened");
-  record.arm(true);
-  stdin.push(userLine("u-1", "first task"));
-  await record.reached;
-  await pressStop(stdin, harness);
-  record.release();
-  await waitUntil(() => resultsOf(harness.emitted).length > 0, "the stopped message's result");
-  stdin.push(userLine("u-2", "second task"));
-  await waitUntil(() => resultsOf(harness.emitted).length > 1, "the next message's result");
-  stdin.end();
-  await running;
-  expect(promptsOf(agy)).toEqual([expect.stringContaining("second task")]);
-  expect(resultsOf(harness.emitted)).toEqual([
-    stopped("u-1"),
-    { uuid: "u-2", isError: false, stopReason: "end_turn" },
-  ]);
-});
-
-test("a Stop after a turn's result, while its end is still kept, stops the message queued behind it and not the turn", async () => {
-  const firstEnds = Promise.withResolvers<void>();
-  const agy = openingAgy(Promise.resolve(), { firstEnds: firstEnds.promise });
-  const harness = createSessionHarness({ argv: [MODEL_ARG], agy });
-  const record = heldRecordOf(harness);
-  const stdin = createLineStream();
-  const running = runAcpSession(record.deps, stdin.iterable);
-  stdin.push(INITIALIZE);
-  stdin.push(userLine("u-1", "first task"));
-  await waitUntil(() => promptsOf(agy).length > 0, "agy working on the first message");
-  stdin.push(userLine("u-2", "next task", { priority: "later" }));
-  record.arm(false);
-  firstEnds.resolve();
-  await record.reached;
-  await pressStop(stdin, harness);
-  record.release();
-  await waitUntil(() => resultsOf(harness.emitted).length > 1, "both results");
-  stdin.end();
-  await running;
-  expect(promptsOf(agy)).toEqual([expect.stringContaining("first task")]);
-  expect(resultsOf(harness.emitted)).toEqual([
-    { uuid: "u-1", isError: false, stopReason: "end_turn" },
-    stopped("u-2"),
-  ]);
+test("Stop during a busy-record write reaches only the message not yet given, on either edge of the turn", async () => {
+  for (const [edge, prompt, expected] of [
+    ["opening", "second task", [stopped("u-1"), done("u-2")]],
+    ["closing", "first task", [done("u-1"), stopped("u-2")]],
+  ] as const) {
+    const firstEnds = Promise.withResolvers<AgentAnswer>();
+    const agy = scriptedAgy(() => firstEnds.promise);
+    const harness = createSessionHarness({ argv: [MODEL_ARG], agy });
+    const record = heldRecordOf(harness);
+    const stdin = createLineStream();
+    const running = runAcpSession(record.deps, stdin.iterable);
+    stdin.push(INITIALIZE);
+    if (edge === "opening") {
+      await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "agy opened");
+      record.arm(true);
+    }
+    stdin.push(userLine("u-1", "first task"));
+    if (edge === "closing") {
+      await waitUntil(() => promptsOf(agy).length > 0, "agy working on the first message");
+      stdin.push(userLine("u-2", "next task", { priority: "later" }));
+      record.arm(false);
+    }
+    firstEnds.resolve(TURN_END);
+    await record.reached;
+    await pressStop(stdin, harness);
+    record.release();
+    if (edge === "opening") {
+      await waitUntil(() => resultsOf(harness.emitted).length > 0, "the stopped message's result");
+      stdin.push(userLine("u-2", "second task"));
+    }
+    await waitUntil(() => resultsOf(harness.emitted).length > 1, "both results");
+    stdin.end();
+    await running;
+    expect(promptsOf(agy), edge).toEqual([expect.stringContaining(prompt)]);
+    expect(resultsOf(harness.emitted), edge).toEqual(expected);
+  }
 });
 
 test("a Stop while a message waits for its UserPromptSubmit hook, agy open and idle, stops it before agy has it", async () => {
@@ -200,7 +139,7 @@ test("a Stop while a message waits for its UserPromptSubmit hook, agy open and i
 });
 
 test("an open of agy that fails after the Stop answers the message as stopped, and the next message opens agy and runs", async () => {
-  const agy = openingAgy(Promise.resolve());
+  const agy = scriptedAgy(() => TURN_END);
   const harness = createSessionHarness({ argv: [MODEL_ARG], agy });
   const starting = Promise.withResolvers<void>();
   const failing = Promise.withResolvers<void>();
@@ -236,8 +175,9 @@ test("an open of agy that fails after the Stop answers the message as stopped, a
 
 test("a message sent while agy resumes its conversation, stopped before agy resumed, is never given to agy", async () => {
   const resumed = Promise.withResolvers<void>();
-  const methods: string[] = [];
-  const agy = openingAgy(resumed.promise, { methods });
+  const agy = scriptedAgy(() => TURN_END, { opens: resumed.promise });
+  const methods = (): string[] =>
+    agy.calls.map(({ method }) => method).filter((method) => method === "open" || method === "reopen");
   const transcript = [
     JSON.stringify({ type: "user", uuid: "u-old", message: { role: "user", content: "Old turn" } }),
     JSON.stringify({
@@ -257,14 +197,14 @@ test("a message sent while agy resumes its conversation, stopped before agy resu
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(INITIALIZE);
-  await waitUntil(() => methods.length > 0, "agy asked to resume");
+  await waitUntil(() => methods().length > 0, "agy asked to resume");
   stdin.push(userLine("u-1", "first task"));
   await pressStop(stdin, harness);
   resumed.resolve();
   await waitUntil(() => resultsOf(harness.emitted).length > 0, "the stopped message's result");
   stdin.end();
   await running;
-  expect(methods).toEqual(["reopen"]);
+  expect(methods()).toEqual(["reopen"]);
   expect(promptsOf(agy)).toEqual([]);
   expect(resultsOf(harness.emitted)).toEqual([stopped("u-1")]);
 });

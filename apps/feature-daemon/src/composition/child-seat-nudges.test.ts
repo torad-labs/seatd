@@ -61,32 +61,16 @@ function startChild(world: SeatWorld, requester: "parent" | "host"): Promise<Spa
 const TOLD: Answer = { ok: true, value: { next: undefined, childSeatsChanged: true } };
 
 describe("a pipe seat's launcher that shows its program's seats", () => {
-  test("hears at once that a seat its program started began, and again when it ends", async () => {
+  test("hears a child's start, changed activity and exit once each", async () => {
     const world = createSeatWorld({ isCapping: true });
     const desk = await started(world);
     const first = ask(world, desk, ["child-seats-changed"]);
     expect(await answerNow(first)).toBe(HELD);
-    const child = await startChild(world, "parent");
-    expect(await answerNow(first)).toEqual(TOLD);
-    const second = ask(world, desk, ["child-seats-changed"]);
-    expect(await answerNow(second)).toBe(HELD);
-    world.processOf(child).exit(NATURAL_EXIT);
-    expect(await answerNow(second)).toEqual(TOLD);
-  });
-
-  test("hears of a change that came while it held no ask on its next ask, once", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    await askedAndLetGo(world, desk);
-    await startChild(world, "parent");
-    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
-    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toBe(HELD);
-  });
-
-  test("hears of a change of activity, and not of the same activity noted again", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    const first = ask(world, desk, ["child-seats-changed"]);
+    const unrelated = await startChild(world, "host");
+    expect(await answerNow(first)).toBe(HELD);
+    world.processOf(unrelated).exit(NATURAL_EXIT);
+    await until(() => !world.seats.isAlive(unrelated.seat));
+    expect(await answerNow(first)).toBe(HELD);
     const child = await startChild(world, "parent");
     expect(await answerNow(first)).toEqual(TOLD);
     world.events.activityChanged(child.seat, "idle");
@@ -94,59 +78,42 @@ describe("a pipe seat's launcher that shows its program's seats", () => {
     const quiet = ask(world, desk, ["child-seats-changed"]);
     world.events.activityChanged(child.seat, "idle");
     expect(await answerNow(quiet)).toBe(HELD);
+    world.processOf(child).exit(NATURAL_EXIT);
+    expect(await answerNow(quiet)).toEqual(TOLD);
   });
 });
 
 describe("news kept for a launcher", () => {
-  test("is not lost when it comes before the launcher's first ask", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    await startChild(world, "parent");
-    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
-  });
-
-  test("waits for it through a reconnect longer than the daemon waits to call it ready", async () => {
+  test("after a long disconnect only a capable readable poll consumes news, never an aborted ask or report", async () => {
     const world = createSeatWorld({ isCapping: true });
     const desk = await started(world);
     await askedAndLetGo(world, desk);
     world.clock.advance(PIPE_GONE_AFTER_MS);
     await startChild(world, "parent");
-    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
-  });
-
-  test("is not used up by a control report's reply, which the launcher does not read", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    await askedAndLetGo(world, desk);
-    await startChild(world, "parent");
     const report = ask(world, desk, ["child-seats-changed"], { isControlReport: true });
     expect(await answerNow(report)).toEqual(NOTHING);
-    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
-  });
-
-  test("is not used up by an answer to a connection already lost", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    await askedAndLetGo(world, desk);
-    await startChild(world, "parent");
     const lost = AbortSignal.abort();
     expect(await answerNow(ask(world, desk, ["child-seats-changed"], { connectionLost: lost }))).toEqual(
       NOTHING,
     );
+    const incapable = ask(world, desk, ["answer-question"]);
+    expect(await answerNow(incapable)).toBe(HELD);
+    world.clock.advance(PIPE_HOLD_MS);
+    expect(await incapable).toEqual(NOTHING);
     expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
+    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toBe(HELD);
   });
 });
 
 describe("news kept for a launcher goes only to an ask of its own process that asks for it", () => {
-  test("is not sent on an ask that does not ask for it, and waits for one that does", async () => {
+  test("an incapable poll neither hears nor consumes new or pending changes", async () => {
     const world = createSeatWorld({ isCapping: true });
     const desk = await started(world);
-    await askedAndLetGo(world, desk);
+    const first = ask(world, desk, ["answer-question"]);
     await startChild(world, "parent");
-    const plain = ask(world, desk, ["answer-question"]);
-    expect(await answerNow(plain)).toBe(HELD);
+    expect(await answerNow(first)).toBe(HELD);
     world.clock.advance(PIPE_HOLD_MS);
-    expect(await plain).toEqual(NOTHING);
+    expect(await first).toEqual(NOTHING);
     expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
   });
 
@@ -154,7 +121,7 @@ describe("news kept for a launcher goes only to an ask of its own process that a
     const world = createSeatWorld({ isCapping: true });
     const desk = await started(world);
     const child = await startChild(world, "parent");
-    await answerNow(ask(world, desk, ["child-seats-changed"]));
+    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
     const connection = new AbortController();
     const held = ask(world, desk, ["child-seats-changed"], { connectionLost: connection.signal });
     expect(await answerNow(held)).toBe(HELD);
@@ -178,23 +145,5 @@ describe("news kept for a launcher goes only to an ask of its own process that a
     const next = await started(world, { pid: NEXT_PID });
     expect(next.plan.token).not.toBe(desk.plan.token);
     expect(await answerNow(ask(world, next, ["child-seats-changed"]))).toBe(HELD);
-  });
-});
-
-describe("a launcher is not answered early", () => {
-  test("when it did not say it shows its program's seats", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    const asked = ask(world, desk, ["answer-question"]);
-    await startChild(world, "parent");
-    expect(await answerNow(asked)).toBe(HELD);
-  });
-
-  test("for a seat its program did not start", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    const asked = ask(world, desk, ["child-seats-changed"]);
-    await startChild(world, "host");
-    expect(await answerNow(asked)).toBe(HELD);
   });
 });

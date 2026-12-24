@@ -18,7 +18,7 @@ const NATIVE_GRID = { cols: 80, rows: 24 };
  * socket. The operator's terminal is a fake.
  */
 
-test.each<{ readonly name: string; readonly modes: string; readonly notices: string[] }>([
+const CHECKPOINTS = [
   { name: "a quiet seat's", modes: "", notices: [] },
   {
     name: "a mouse seat's",
@@ -33,11 +33,12 @@ test.each<{ readonly name: string; readonly modes: string; readonly notices: str
       "attach: blocked terminal ESC sequence (2 bytes)",
     ],
   },
-])(
-  "a native raw-safe CLI takes $name mode checkpoint, mouse modes and all, and names only what it blocks",
-  ({ modes, notices }) =>
-    isolated(async (cleanups) => {
-      const engines = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: undefined });
+] as const;
+test(
+  "native raw-safe attach restores each allowed input mode and names only blocked sequences",
+  isolated(async (cleanups) => {
+    const engines = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: undefined });
+    for (const { name, modes, notices } of CHECKPOINTS) {
       using seat = engines.create(NATIVE_GRID);
       using receiver = engines.create(NATIVE_GRID);
       using expected = engines.create(NATIVE_GRID);
@@ -58,16 +59,39 @@ test.each<{ readonly name: string; readonly modes: string; readonly notices: str
         daemon: { inputModeSeed: seat.inputModes() },
         attach: { isRawTransport: true, isSafeRender: true },
       });
-      await until(() => tty.written.length >= 2, "the mode checkpoint");
-      expect(receiver.inputModes()).toBe(expected.inputModes());
+      await until(() => tty.written.length >= 2, `${name} mode checkpoint`);
+      expect(receiver.inputModes(), name).toBe(expected.inputModes());
       daemon.exit();
-      expect(await exit).toBe(0);
-      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true }]);
-      expect(tty.notices).toEqual(notices);
-    })(),
+      expect(await exit, name).toBe(0);
+      expect(daemon.attachRequests, name).toEqual([{ seat: SEAT, inputModes: true }]);
+      expect(tty.notices, name).toEqual([...notices]);
+    }
+  }),
 );
 
 describe("seatd attach --safe", () => {
+  test(
+    "viewport mode allows the cursor paint and removes the clipboard write that follows it",
+    isolated(async (cleanups) => {
+      const { daemon, tty, exit, errLines } = await attachRun({
+        cleanups,
+        attach: { isRawTransport: false, isSafeRender: true },
+      });
+      expect(daemon.attachRequests).toEqual([
+        { seat: SEAT, viewport: { cols: 80, rows: 24 }, inputModes: true },
+      ]);
+      const paint = `${ESC}[1;1Hok${ESC}[0m${ESC}[K${ESC}[1;3H${ESC}[?25h`;
+      daemon.output(paint);
+      await until(() => tty.written.join("") === paint, "the allowed cursor paint");
+      expect(tty.notices).toEqual([]);
+      daemon.output(`a${ESC}]52;c;c2VjcmV0\u0007b`);
+      daemon.exit();
+      expect(await exit).toBe(0);
+      expect(tty.written.join("")).toBe(`${paint}ab${TERMINAL_RESTORE}`);
+      expect(errLines.map((entry) => entry.line)).toEqual([`[seat ${SEAT} exited]`]);
+    }),
+  );
+
   test(
     "composes with --raw: sanitized output, and a divergence repaired by the resize wiggle",
     isolated(async (cleanups) => {
@@ -99,29 +123,13 @@ describe("seatd attach --safe", () => {
 
 describe("seatd attach's viewport", () => {
   test(
-    "--raw answers terminal queries and asks for no viewport, whatever the window's size",
-    isolated(async (cleanups) => {
-      const { daemon, exit } = await attachRun({
-        cleanups,
-        attach: { isRawTransport: true, isSafeRender: false },
-        size: { cols: 600, rows: 60 },
-      });
-      expect(daemon.attaches).toEqual([undefined]);
-      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true, terminalReplies: true }]);
-      daemon.exit();
-      expect(await exit).toBe(0);
-    }),
-  );
-
-  test(
     "a window narrower than a viewport may be still attaches as a crop, at the narrowest one",
     isolated(async (cleanups) => {
-      const { daemon, tty, exit } = await attachRun({
+      const { daemon, tty, exit, errLines } = await attachRun({
         cleanups,
         attach: VIEWPORT,
         size: { cols: 1, rows: 24 },
       });
-      expect(daemon.attaches).toEqual([{ cols: 2, rows: 24 }]);
       expect(daemon.attachRequests).toEqual([
         { seat: SEAT, viewport: { cols: 2, rows: 24 }, inputModes: true },
       ]);
@@ -132,6 +140,9 @@ describe("seatd attach's viewport", () => {
       ]);
       daemon.exit();
       expect(await exit).toBe(0);
+      expect(errLines).toEqual([
+        { line: `[seat ${SEAT} exited]`, isRawWhenPrinted: false, isRestoredWhenPrinted: true },
+      ]);
     }),
   );
 
@@ -156,6 +167,20 @@ describe("seatd attach's viewport", () => {
       expect(await exit).toBe(0);
     }),
   );
+
+  test(
+    "--raw answers terminal queries and asks for no viewport, whatever the window's size",
+    isolated(async (cleanups) => {
+      const { daemon, exit } = await attachRun({
+        cleanups,
+        attach: { isRawTransport: true, isSafeRender: false },
+        size: { cols: 600, rows: 60 },
+      });
+      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true, terminalReplies: true }]);
+      daemon.exit();
+      expect(await exit).toBe(0);
+    }),
+  );
 });
 
 /** What a read-only attach asks of the daemon: the seat's mode checkpoint always, and never that its terminal queries be answered. */
@@ -166,39 +191,39 @@ const READ_ONLY_REQUESTS = [
   { isRawTransport: true, isSafeRender: true, asked: {} },
 ];
 
-for (const { isRawTransport, isSafeRender, asked } of READ_ONLY_REQUESTS) {
-  test(
-    `a read-only attach never asks the daemon to answer the seat's terminal queries, raw ${isRawTransport} and safe ${isSafeRender}`,
-    isolated(async (cleanups) => {
-      const { daemon, exit } = await attachRun({
+test(
+  "read-only attaches see output and mode checkpoints but send no keys, mouse reports or terminal replies",
+  isolated(async (cleanups) => {
+    const clipboard = `${ESC}]52;c;c2VjcmV0\u0007`;
+    for (const { isRawTransport, isSafeRender, asked } of READ_ONLY_REQUESTS) {
+      const label = `raw=${isRawTransport} safe=${isSafeRender}`;
+      const { daemon, tty, exit, errLines } = await attachRun({
         cleanups,
         attach: { isRawTransport, isSafeRender, isReadOnly: true },
       });
       // Every attach asks for the seat's mode checkpoint, --safe included, whose allowlist judges it.
-      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true, ...asked }]);
-      daemon.exit();
-      expect(await exit).toBe(0);
-    }),
-  );
-}
-
-test(
-  "a safe read-only viewport requests modes, blocks clipboard writes and sends no keystrokes",
-  isolated(async (cleanups) => {
-    const { daemon, tty, exit } = await attachRun({
-      cleanups,
-      attach: { ...VIEWPORT, isReadOnly: true, isSafeRender: true },
-    });
-    expect(daemon.attachRequests).toEqual([
-      { seat: SEAT, viewport: { cols: 80, rows: 24 }, inputModes: true },
-    ]);
-    daemon.output(`still${ESC}]52;c;c2VjcmV0\u0007 visible`);
-    await until(() => tty.written.includes("still visible"), "the viewer's live output");
-    tty.type("do not type this\r\u0001");
-    tty.type("d");
-    expect(await exit).toBe(0);
-    expect(daemon.writes).toEqual([]);
-    expect(tty.written).toEqual(["still visible", TERMINAL_RESTORE]);
-    expect(tty.isRaw).toBe(false);
+      expect(daemon.attachRequests, label).toEqual([{ seat: SEAT, inputModes: true, ...asked }]);
+      const drawn: string[] = [];
+      if (isRawTransport) {
+        drawn.push(ALTERNATE_SCROLL_OFF);
+      }
+      // Only --safe keeps the seat's clipboard write from the person's terminal.
+      let line = `still${clipboard} visible`;
+      if (isSafeRender) {
+        line = "still visible";
+      }
+      drawn.push(line);
+      daemon.output(`still${clipboard} visible`);
+      await until(() => tty.written.includes(line), `live output ${label}`);
+      tty.type(`do not type this\r${ESC}[<64;10;5M\u0001`);
+      tty.type("d");
+      expect(await exit, label).toBe(0);
+      expect(daemon.writes, label).toEqual([]);
+      expect(tty.written, label).toEqual([...drawn, TERMINAL_RESTORE]);
+      expect(tty.isRaw, label).toBe(false);
+      expect(errLines, label).toEqual([
+        { line: `[detached (from seat ${SEAT})]`, isRawWhenPrinted: false, isRestoredWhenPrinted: true },
+      ]);
+    }
   }),
 );

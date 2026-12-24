@@ -188,9 +188,9 @@ describe("a holder whose life could not be read when it answered, as an older re
 
 describe("a welcome whose pid cannot name a process, unreachable past the window", () => {
   // The numbers the boolean reading this replaced held never alive, so a dead holder's seats were still cleaned up.
-  test.each([0, -1, Number.NaN, HALF, PAST_LARGEST_PID, -HOLDER_PID])(
-    "a welcome naming %p ends every seat at the first retry past the window, as before",
-    async (holderPid) => {
+  test("an invalid welcome pid cannot extend the retry window", async () => {
+    for (const holderPid of [0, -1, Number.NaN, HALF, PAST_LARGEST_PID, -HOLDER_PID]) {
+      const label = `holder pid: ${holderPid}`;
       const world = await connected({ holderPid });
       const { process } = await spawned(world, "eli-1");
       const seen = exitOf(process);
@@ -201,13 +201,13 @@ describe("a welcome whose pid cannot name a process, unreachable past the window
       for (let attempt = 1; attempt < RETRIES_IN_THE_WINDOW; attempt += 1) {
         await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
       }
-      expect(world.heard.endings).toEqual([]);
+      expect(world.heard.endings, label).toEqual([]);
       await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
-      expect(world.heard.endings).toEqual([process]);
-      expect(seen.exit).toEqual(HUNG_UP_UNSEEN);
-      expect(world.logger.errors()).toContain(
+      expect(world.heard.endings, label).toEqual([process]);
+      expect(seen.exit, label).toEqual(HUNG_UP_UNSEEN);
+      expect(world.logger.errors(), label).toContain(
         "the terminal holder stayed unreachable; every seat it held has ended",
       );
-    },
-  );
+    }
+  });
 });

@@ -53,14 +53,7 @@ const CASES: readonly SourceLine[] = [
   { code: 'const other = env["OLD_PRELOAD"] ?? env.HOME ?? env["NOT_SEATD_SEAT"];' },
 ];
 
-test("a seatd variable or a loader pattern named outside the contract's table is refused", async () => {
-  const file = `${FEATURE}/variable-cases.ts`;
-  const findings = await astGrepFindings({ [file]: sourceOf(CASES) });
-
-  expect(linesReportedBy(findings, { ruleId: RULE, file })).toEqual(expectedLinesOf(CASES));
-});
-
-test("the table itself, the host's placement variables and tests name variables freely", async () => {
+test("the environment rule distinguishes production literals from the contract, placement and test paths", async () => {
   const code = 'export const names = ["SEATD_ROOT", "TORAD_FLEET_ROOT", "LD_*"];\n';
   const files = [
     "packages/protocol/src/seatd-variables.ts",
@@ -68,13 +61,16 @@ test("the table itself, the host's placement variables and tests name variables 
     `${FEATURE}/widget.policy.test.ts`,
     `${FEATURE}/_widget-fixtures.ts`,
   ];
-  const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, code])));
 
+  const sample = `${FEATURE}/variable-cases.ts`;
+  const outside = ["packages/protocol/src/root-folder.ts", "scripts/build-step.ts"];
+  const sources = Object.fromEntries([...files, ...outside].map((file) => [file, code]));
+  const findings = await astGrepFindings({ ...sources, [sample]: sourceOf(CASES) });
+  expect(linesReportedBy(findings, { ruleId: RULE, file: sample })).toEqual(expectedLinesOf(CASES));
   for (const file of files) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file })).toEqual([]);
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
   }
-  const elsewhere = "packages/protocol/src/root-folder.ts";
-  const outside = await astGrepFindings({ [elsewhere]: code, "scripts/build-step.ts": code });
-  expect(linesReportedBy(outside, { ruleId: RULE, file: elsewhere })).toEqual([1, 1, 1]);
-  expect(linesReportedBy(outside, { ruleId: RULE, file: "scripts/build-step.ts" })).toEqual([1, 1, 1]);
+  for (const file of outside) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([1, 1, 1]);
+  }
 });

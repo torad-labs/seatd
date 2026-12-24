@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 
 /*
@@ -8,9 +8,8 @@ import { topLevelStringOf } from "./pipe-json-field.policy.ts";
  */
 
 const ESCAPED_UUID = ["u", "0075id"].join("\\u");
-
-describe("the line's own string field", () => {
-  test.each([
+test("only the decoded top-level string value counts, and only once complete", () => {
+  for (const { name, line, value } of [
     { name: "is read by its name", line: '{"type":"user","uuid":"a-1"}', value: "a-1" },
     {
       name: "is read when its name is written with an escape",
@@ -36,7 +35,7 @@ describe("the line's own string field", () => {
       value: undefined,
     },
     { name: "is none when its value has not come yet", line: '{"uuid":"a-', value: undefined },
-  ])("$name", ({ line, value }) => {
-    expect(topLevelStringOf(line, "uuid")).toBe(value);
-  });
+  ]) {
+    expect(topLevelStringOf(line, "uuid"), name).toBe(value);
+  }
 });

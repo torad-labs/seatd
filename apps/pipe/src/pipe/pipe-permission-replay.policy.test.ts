@@ -20,10 +20,14 @@ function writeOf(permissions: JsonRecord): string {
     ]),
   );
 }
-
-test("a later write keeps the launch folders as the first write bound them", () => {
+test("launch args pass through until a permission write binds folders, then a later write cannot grant a moved link", () => {
   const links = new Map([["/work/launched", "/work/first-place"]]);
   const realPlaceOf = (path: string): string | undefined => links.get(path) ?? path;
+  const initial = { plainArgs: ARGS };
+  expect(
+    boundLaunchOf({ initial, folderBinding: undefined, deps: { realPlaceOf: (): undefined => undefined } })
+      .plainArgs,
+  ).toEqual(ARGS);
   const first = folderBindingOf(
     writeOf({ deny: ["WebFetch"] }),
     { args: ARGS, home: undefined, bound: undefined },
@@ -35,15 +39,6 @@ test("a later write keeps the launch folders as the first write bound them", () 
     { args: ARGS, home: undefined, bound: first?.launchPlaces },
     realPlaceOf,
   );
-  const launch = { initial: { plainArgs: ARGS }, folderBinding: later, deps: { realPlaceOf } };
+  const launch = { initial, folderBinding: later, deps: { realPlaceOf } };
   expect(boundLaunchOf(launch).plainArgs).toEqual(["--add-dir=/work/stays", "--verbose"]);
-});
-
-test("with no write taken, the launch arguments are given as they were", () => {
-  const launch = {
-    initial: { plainArgs: ARGS },
-    folderBinding: undefined,
-    deps: { realPlaceOf: (): undefined => undefined },
-  };
-  expect(boundLaunchOf(launch).plainArgs).toEqual(ARGS);
 });

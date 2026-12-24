@@ -23,95 +23,58 @@ function switchOf(translator: string): PipeModelSwitch {
 }
 
 const SWITCHES = [switchOf(SELF.path)];
-
-test.each([
-  {
-    label: "the launcher's own translator",
-    argv: [SELF.path, "--agy", "--agy-prefix=x", STAND_IN, "--model=m"],
-    self: SELF,
-    wrapper: [],
-    told: [SELF.path, "--agy", ...FLAGS, "--agy-prefix=x", STAND_IN, "--model=m"],
-  },
-  {
-    label: "a translator behind a containment wrapper",
-    argv: [...WRAPPER, SELF.path, "--agy", STAND_IN, "--resume=s"],
-    self: SELF,
-    wrapper: WRAPPER,
-    told: [...WRAPPER, SELF.path, "--agy", ...FLAGS, STAND_IN, "--resume=s"],
-  },
-  {
-    label: "a translator that is one program of a multi-call binary",
-    argv: [MULTICALL.path, "pipe", "--agy", STAND_IN],
-    self: MULTICALL,
-    wrapper: [],
-    told: [MULTICALL.path, "pipe", "--agy", ...FLAGS, STAND_IN],
-  },
-  {
-    label: "a translator a profile names by another path",
-    argv: ["/elsewhere/seatd-pipe", "--agy", STAND_IN],
-    self: SELF,
-    wrapper: [],
-    told: ["/elsewhere/seatd-pipe", "--agy", ...FLAGS, STAND_IN],
-  },
-] as const)("$label is told right after its mode flag", (given) => {
-  expect(
-    withLauncherFlags(given.argv, {
-      wrapper: given.wrapper,
-      self: given.self,
-      switches: SWITCHES,
-      launcher: LAUNCHER,
-      succeeds: SUCCEEDS,
-    }),
-  ).toEqual(given.told);
+test("only a recognized ACP mode position accepts launcher identity and a successor", () => {
+  for (const [label, self, wrapper, head, tail] of [
+    ["same executable", SELF, [], [SELF.path, "--agy"], ["--agy-prefix=x", STAND_IN, "--model=m"]],
+    ["wrapper", SELF, WRAPPER, [...WRAPPER, SELF.path, "--agy"], [STAND_IN, "--resume=s"]],
+    ["multi-call", MULTICALL, [], [MULTICALL.path, "pipe", "--agy"], [STAND_IN]],
+    ["other path", SELF, [], ["/elsewhere/seatd-pipe", "--agy"], [STAND_IN]],
+    ["no extra arguments", SELF, [], [SELF.path, "--agy"], [STAND_IN]],
+  ] as const) {
+    const argv = [...head, ...tail];
+    const base = { wrapper, self, switches: SWITCHES };
+    expect(withLauncherFlags(argv, { ...base, launcher: LAUNCHER, succeeds: SUCCEEDS }), label).toEqual([
+      ...head,
+      ...FLAGS,
+      ...tail,
+    ]);
+    expect(withLauncherFlags(argv, { ...base, launcher: LAUNCHER }), label).toEqual([
+      ...head,
+      "--agy-launcher=4141.9000001",
+      ...tail,
+    ]);
+    expect(withLauncherFlags(argv, { ...base, launcher: undefined, succeeds: SUCCEEDS }), label).toEqual(
+      argv,
+    );
+  }
 });
 
-test.each([
-  { label: "the plain program", argv: ["/usr/bin/claude", "--model=m", "--resume=s"] },
-  // A flag of the same name on a program that is no translator is that program's own.
-  {
-    label: "a plain program with a flag named as the mode is",
-    argv: ["/usr/bin/claude", "--agy", "--model=m"],
-  },
-  { label: "a Codex translator", argv: [SELF.path, "--codex", STAND_IN, "--model=m"] },
-  {
-    label: "a translator whose mode flag is not where its mode is read",
-    argv: [SELF.path, "--verbose", "--agy"],
-  },
-  { label: "a wrapper alone", argv: [...WRAPPER] },
-])("$label is told nothing: its arguments are as they were", ({ argv }) => {
-  expect(
-    withLauncherFlags(argv, {
-      wrapper: [],
-      self: SELF,
-      switches: SWITCHES,
-      launcher: LAUNCHER,
-      succeeds: SUCCEEDS,
-    }),
-  ).toEqual(argv);
-});
-
-test("a launcher that could not read its own start says nothing, of itself or of what it succeeds", () => {
-  const argv = [SELF.path, "--agy", STAND_IN];
-  expect(
-    withLauncherFlags(argv, {
-      wrapper: [],
-      self: SELF,
-      switches: SWITCHES,
-      launcher: undefined,
-      succeeds: SUCCEEDS,
-    }),
-  ).toEqual(argv);
-});
-
-test("a launcher that succeeds nothing says only who it is", () => {
-  expect(
-    withLauncherFlags([SELF.path, "--agy", STAND_IN], {
-      wrapper: [],
-      self: SELF,
-      switches: SWITCHES,
-      launcher: LAUNCHER,
-    }),
-  ).toEqual([SELF.path, "--agy", "--agy-launcher=4141.9000001", STAND_IN]);
+test("without ACP in the translator position the launcher's flags must not touch argv", () => {
+  for (const { label, argv } of [
+    { label: "the plain program", argv: ["/usr/bin/claude", "--model=m", "--resume=s"] },
+    // A flag of the same name on a program that is no translator is that program's own.
+    {
+      label: "a plain program with a flag named as the mode is",
+      argv: ["/usr/bin/claude", "--agy", "--model=m"],
+    },
+    { label: "a Codex translator", argv: [SELF.path, "--codex", STAND_IN, "--model=m"] },
+    {
+      label: "a translator whose mode flag is not where its mode is read",
+      argv: [SELF.path, "--verbose", "--agy"],
+    },
+    { label: "a wrapper alone", argv: [...WRAPPER] },
+  ]) {
+    expect(
+      withLauncherFlags(argv, {
+        wrapper: [],
+        self: SELF,
+        switches: SWITCHES,
+        launcher: LAUNCHER,
+        succeeds: SUCCEEDS,
+      }),
+      label,
+    ).toEqual(argv);
+  }
 });
 
 test("the Codex wire is selected by a translator mode, not by an argument of the program", () => {

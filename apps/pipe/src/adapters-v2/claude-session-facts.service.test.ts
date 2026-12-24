@@ -116,17 +116,19 @@ test("a compaction is told from its start to its end, or as abandoned with its t
   expect(told[1]?.parents).toEqual([told[0]?.id ?? ""]);
 });
 
-test("a workflow run is a task of its own kind", async () => {
-  const facts = await observe(
-    await reading(),
-    lines(task("task_started", { ...kind("local_workflow"), description: "Sleep check" })),
-  );
-  expect(payloadsOf(facts, "taskStarted")).toMatchObject([{ kind: "workflow", title: "Sleep check" }]);
-});
-
-test("a task is stopped by the program's own id, and a refusal says why", async () => {
+test("task kind is preserved and a refused stop can be retried against the program's own task id", async () => {
   const adapter = await reading();
-  const [started] = await observe(adapter, lines(task("task_started", kind("local_bash"))));
+  const workflow = task("task_started", {
+    ...kind("local_workflow"),
+    description: "Sleep check",
+    ...Object.fromEntries([["task_id", "workflow"]]),
+  });
+  const facts = await observe(adapter, lines(task("task_started", kind("local_bash")), workflow));
+  const [started] = facts;
+  expect(payloadsOf(facts, "taskStarted")).toMatchObject([
+    { kind: "background" },
+    { kind: "workflow", title: "Sleep check" },
+  ]);
   const payload = { task: started?.payload.task };
   const stop = { generation: 1, id: "s", actor: "owner", name: "stop_task", payload };
   const missing = await adapter.driver.act({ ...stop, id: "none", payload: { task: "1:task:other" } });

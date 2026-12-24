@@ -24,7 +24,7 @@ function errorOf(reply: JsonRecord | undefined): unknown {
 }
 
 test(
-  "a Stop asked while the recovery root cannot be listed says the row could not be looked up, and says it is not running only once the root was read",
+  "a missing row is conclusive only while the entire recovery tree is readable",
   async () => {
     await inReconnectScene(async (scene) => {
       await scene.begin("zero");
@@ -47,22 +47,6 @@ test(
         subtype: "error",
         error: `stop_task: no running task ${ELSEWHERE}`,
       });
-    });
-  },
-  CARRIED_TEST_MS,
-);
-
-test(
-  "a Stop asked while a folder under the recovery root cannot be looked at says the row could not be looked up, and says it is not running only once that folder was read",
-  async () => {
-    await inReconnectScene(async (scene) => {
-      await scene.begin("zero");
-      const [witness] = scene.witnesses;
-      if (witness === undefined) {
-        throw new Error("the connection has no witness");
-      }
-      const root = witness.dir.slice(0, witness.dir.lastIndexOf("/"));
-      // What another session left, as far as its name shows; anybody may enter it, so nothing in it is read.
       const other = `${root}/seatd-pipe-launches-${crypto.randomUUID()}`;
       await Bun.$`mkdir ${other}`.quiet();
       await Bun.$`chmod 755 ${other}`.quiet();

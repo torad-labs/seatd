@@ -60,16 +60,12 @@ function channelsFor(
   });
 }
 
-test("Claude's shipped inbox reaches a pipe seat, which has no terminal, and never a terminal seat, which is typed into", () => {
+test("native delivery is pipe-only and requires a configured inbox", () => {
   const desktop = seatNamed("desktop-session");
   const terminal = seatNamed("terminal-session");
   const channels = channelsFor([desktop]);
   expect([channels.supports(desktop), channels.supports(terminal)]).toEqual([true, false]);
-});
-
-test("a pipe seat whose program's inbox is switched off in its profile refuses a message at the inbox", () => {
-  const desktop = seatNamed("desktop-session");
-  const channels = channelsFor([desktop], { ...builtInProfileOf("claude"), messageChannel: undefined });
+  const disabled = channelsFor([desktop], { ...builtInProfileOf("claude"), messageChannel: undefined });
   const message = {
     recipient: desktop,
     sender: "host",
@@ -77,7 +73,7 @@ test("a pipe seat whose program's inbox is switched off in its profile refuses a
     text: "host: hello",
     session: undefined,
   };
-  expect(channels.prepare(message, 0)).toEqual({
+  expect(disabled.prepare(message, 0)).toEqual({
     kind: "refused",
     reason: "native inbox: the program's profile names none",
   });

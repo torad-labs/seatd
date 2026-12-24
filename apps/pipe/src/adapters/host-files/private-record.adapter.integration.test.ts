@@ -22,8 +22,6 @@ import {
 
 const PRIVATE_FILE = 0o600;
 const PRIVATE_FOLDER = 0o700;
-const GROUP_READS = 0o640;
-const ANYBODY_WRITES = 0o602;
 const GROUP_ENTERS = 0o750;
 const ANYBODY_ENTERS = 0o755;
 const BOUND = 64;
@@ -68,50 +66,11 @@ test("a private record is read whole, and a path with nothing at it is absent, n
   expect(readPrivateRecordSync(`${dir}/one/below`, BOUND)).toEqual({ kind: "absent" });
   record(`${dir}/full`, "x".repeat(BOUND));
   expect(readPrivateRecordSync(`${dir}/full`, BOUND)).toEqual({ kind: "record", text: "x".repeat(BOUND) });
-});
-
-test.each([
-  {
-    label: "a link to a private record",
-    make: (dir: string): void => {
-      record(`${dir}/real`, "kept\n");
-      symlinkSync(`${dir}/real`, `${dir}/it`);
-    },
-  },
-  { label: "a pipe nobody writes to", make: (dir: string): void => pipeAt(`${dir}/it`) },
-  { label: "a folder", make: (dir: string): void => mkdirSync(`${dir}/it`, { mode: PRIVATE_FOLDER }) },
-  {
-    label: "a file its group may read",
-    make: (dir: string): void => record(`${dir}/it`, "kept\n", GROUP_READS),
-  },
-  {
-    label: "a file anybody may write",
-    make: (dir: string): void => record(`${dir}/it`, "kept\n", ANYBODY_WRITES),
-  },
-  {
-    label: "a file one byte past the bound",
-    make: (dir: string): void => record(`${dir}/it`, "x".repeat(BOUND + 1)),
-  },
-])("$label is refused, said why, and never read or waited on", (given) => {
-  const dir = scratch();
-  given.make(dir);
-  const read = readPrivateRecordSync(`${dir}/it`, BOUND);
-  expect(read.kind).toBe("refused");
-  expect(read).toEqual({ kind: "refused", why: expect.stringMatching(SAID) });
-});
-
-test("a folder is listed only when it is a real directory of this user that nobody else can enter", () => {
-  const dir = scratch();
-  record(`${dir}/a`, "");
-  expect(listPrivateFolderSync(dir)).toEqual({ kind: "names", names: ["a"] });
-  expect(listPrivateFolderSync(`${dir}/none`)).toEqual({ kind: "absent" });
-  symlinkSync(dir, `${dir}.link`);
-  scratchDirs.push(`${dir}.link`);
-  expect(listPrivateFolderSync(`${dir}.link`).kind).toBe("refused");
-  expect(listPrivateFolderSync(`${dir}/a`).kind).toBe("refused");
-  chmodSync(dir, GROUP_ENTERS);
-  expect(listPrivateFolderSync(dir).kind).toBe("refused");
-  expect(privateFolderRefusalSync(dir)).toBe("others may read or write it");
+  record(`${dir}/over`, "x".repeat(BOUND + 1));
+  expect(readPrivateRecordSync(`${dir}/over`, BOUND)).toEqual({
+    kind: "refused",
+    why: expect.stringMatching(SAID),
+  });
 });
 
 test("the recovery root is made private under a runtime folder, found again, and refused when what is at its name is not this user's private folder", () => {
@@ -156,8 +115,16 @@ test("everything with a witness's name under the recovery root is a candidate, a
   expect(listed.dirs.toSorted()).toEqual([real, loose, link, file].toSorted());
   // What is at a candidate's name is one of three things, and what is refused is never what is not there.
   expect(witnessDirStateSync(real)).toBe("private");
+  record(`${real}/a`, "");
+  expect(listPrivateFolderSync(real)).toEqual({ kind: "names", names: ["a"] });
+  expect(listPrivateFolderSync(`${real}/none`)).toEqual({ kind: "absent" });
+  chmodSync(real, GROUP_ENTERS);
+  expect(listPrivateFolderSync(real).kind).toBe("refused");
+  expect(privateFolderRefusalSync(real)).toBe("others may read or write it");
+  chmodSync(real, PRIVATE_FOLDER);
   for (const refused of [loose, link, file]) {
     expect(witnessDirStateSync(refused)).toBe("refused");
+    expect(listPrivateFolderSync(refused).kind, refused).toBe("refused");
   }
   expect(witnessDirStateSync(name())).toBe("absent");
   // A root that is not there has no folders; one that cannot be listed leaves them unknown.

@@ -13,7 +13,7 @@ const textEntry = (path: string, oldMode = "100644", newMode = "100644"): Change
   newMode,
 });
 
-test("unconsumed prose skips both the 13-part CI matrix and macOS packaged builds", () => {
+test("only prose unused by builds and checks can bypass both workflows", () => {
   const entries = [
     textEntry("docs/pipes-and-workflows.md", "000000", "100644"),
     textEntry("CONTRIBUTING.md"),
@@ -26,9 +26,6 @@ test("unconsumed prose skips both the 13-part CI matrix and macOS packaged build
     packaged: "skip",
     reason: "5 unconsumed prose file(s) changed",
   });
-});
-
-test("markdown files consumed by tests, version checks, or release archives keep their required checks", () => {
   expect(isUnconsumedProse("README.md")).toBe(false);
   expect(isUnconsumedProse("SECURITY.md")).toBe(false);
   expect(isUnconsumedProse("THIRD_PARTY_NOTICES.md")).toBe(false);
@@ -56,7 +53,7 @@ test("markdown files consumed by tests, version checks, or release archives keep
   });
 });
 
-test("test-only, Linux-systemd-only, and lint-config PRs run CI but skip macOS archive builds", () => {
+test("test-only Linux changes may skip packaging but runtime helpers and Desktop checks cannot", () => {
   const entries = [
     textEntry("apps/pipe/src/acp/acp-ownership-rivals-claim.service.integration.test.ts", "000000", "100644"),
     textEntry("apps/feature-daemon/e2e/turn-inbox-restart.e2e.test.ts"),
@@ -69,9 +66,6 @@ test("test-only, Linux-systemd-only, and lint-config PRs run CI but skip macOS a
     ci: "full",
     packaged: "skip",
   });
-});
-
-test("Desktop Stop product check files, _helpers, harness map, skipped-tests, launchd plists, and build scripts run packaged checks", () => {
   expect(isNonPackagedPath("apps/pipe/src/acp/acp-stop-product-rows.integration.test.ts")).toBe(false);
   expect(isNonPackagedPath("apps/pipe/src/acp/_acp-ownership-rivals-sweep.ts")).toBe(false);
   expect(isNonPackagedPath("fixtures/splice-harness-map/desktop-harnesses.v1.json")).toBe(false);

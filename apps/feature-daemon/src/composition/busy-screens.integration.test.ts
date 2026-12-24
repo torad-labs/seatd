@@ -102,56 +102,39 @@ function withWordsAbove(frame: string): string[] {
   );
 }
 
-describe("a working seat with a question's words on its screen", () => {
-  for (const file of BUSY_SCREENS) {
-    test(`${file} reads as working, never waiting`, async () => {
-      const frame = await screen(file);
-      expect(stateOf(frame, "working")).toBe("working");
-      expect(viewOf(turnOf(frame))).not.toBe("dialog");
-    });
-
-    test(`${file} stays working wherever above the spinner the words are printed`, async () => {
-      for (const frame of withWordsAbove(await screen(file))) {
-        expect(stateOf(frame, "working")).toBe("working");
-        expect(viewOf(turnOf(frame))).not.toBe("dialog");
-      }
-    });
+test("turn entry and activity distinguish the trust dialog from the same question words above a spinner", async () => {
+  const corpus: { readonly frames: readonly string[] } = await Bun.file(
+    new URL("claude-startup.json", CORPUS),
+  ).json();
+  const trust = corpus.frames.find((frame) => frame.includes("Enter to confirm"));
+  if (trust === undefined) {
+    throw new Error("the startup corpus has no trust question");
   }
-
-  test("a seat that finished with those words in its output reads as idle", async () => {
-    const rows = (await screen("code-on-screen.txt")).split("\n");
-    const spinner = rows.findIndex((row) => SPINNER.test(row));
-    const finished = [...rows.slice(0, spinner), ...rows.slice(spinner + 2)].join("\n");
-    expect(stateOf(finished, "idle")).toBe("idle");
-  });
+  expect(stateOf(trust, "working")).toBe("waiting");
+  expect(viewOf(turnOf(trust))).toBe("dialog");
+  for (const file of BUSY_SCREENS) {
+    const original = await screen(file);
+    for (const [index, frame] of [original, ...withWordsAbove(original)].entries()) {
+      const source = `${file}, injected row ${index} (0 = original)`;
+      expect(stateOf(frame, "working"), source).toBe("working");
+      expect(viewOf(turnOf(frame)), source).not.toBe("dialog");
+    }
+  }
 });
 
-describe("a question Claude Code really asks", () => {
-  test("the folder trust question reads as waiting, though the live record says working", async () => {
-    const corpus: { readonly frames: readonly string[] } = await Bun.file(
-      new URL("claude-startup.json", CORPUS),
-    ).json();
-    const trust = corpus.frames.find((frame) => frame.includes("Enter to confirm"));
-    if (trust === undefined) {
-      throw new Error("the startup corpus has no trust question");
-    }
-    expect(stateOf(trust, "working")).toBe("waiting");
-    expect(viewOf(turnOf(trust))).toBe("dialog");
+test("a stale interrupt footer only suggests work until the program reports idle", async () => {
+  const rows = (await screen("code-on-screen.txt")).split("\n");
+  const spinner = rows.findIndex((row) => SPINNER.test(row));
+  const finished = [...rows.slice(0, spinner), ...rows.slice(spinner + 2)].join("\n");
+  expect(finished).toContain("esc to interrupt");
+  expect(activityOf(false, quietObservation(finished, 0))).toMatchObject({
+    state: "working",
+    source: "profile",
   });
+  expect(stateOf(finished, "idle")).toBe("idle");
 });
 
 describe("the shipped Claude profile's own screen patterns", () => {
-  test("the footer's esc to interrupt alone, with no spinner line, still reads as working", async () => {
-    const rows = (await screen("code-on-screen.txt")).split("\n");
-    const spinner = rows.findIndex((row) => SPINNER.test(row));
-    const finished = [...rows.slice(0, spinner), ...rows.slice(spinner + 2)].join("\n");
-    expect(finished).toContain("esc to interrupt");
-    expect(activityOf(false, quietObservation(finished, 0))).toMatchObject({
-      state: "working",
-      source: "profile",
-    });
-  });
-
   test("a question's words beside the empty prompt read as idle, not waiting", () => {
     const frame = "Quick safety check: proceed with this folder?\n❯ ";
     expect(activityOf(false, quietObservation(frame, 1))).toMatchObject({ state: "idle", source: "profile" });

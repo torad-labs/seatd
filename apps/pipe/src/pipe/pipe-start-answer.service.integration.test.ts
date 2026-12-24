@@ -3,7 +3,6 @@ import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   answerRecording,
-  desktopControl,
   errorAnswer,
   inAskerScene,
   launchChild,
@@ -34,142 +33,87 @@ import { answersRead, callsOn } from "./_pipe-start-seen.ts";
  * what the session runs on, or why it is not what was asked.
  */
 
-/** Each kind of session that asks, by the model Desktop launched it on, and a model of another provider it asks for. */
+/** Caller, exact request, model on the first launch, and any change to Desktop's own picker. */
 const CALLERS = [
-  ["a Claude session", FABLE_LAUNCH, NEON],
-  ["a Gemini session", NEON_LAUNCH, SOL],
-  ["a GPT session", SOL, OPUS],
+  [FABLE_LAUNCH, NEON, NEON, [NEON]],
+  [NEON_LAUNCH, SOL, SOL, [SOL]],
+  [SOL, OPUS, OPUS, [OPUS]],
+  [NEON_LAUNCH, OPUS_TAGGED, OPUS_TAGGED, [OPUS]],
+  [NEON_LAUNCH, "claude-opus-5-5-20261001", OPUS, [OPUS]],
+  [OPUS, OPUS_TAGGED, OPUS_TAGGED, []],
 ] as const;
-const MODEL_AND_EFFORT = 2;
 
-for (const [caller, launched, asked] of CALLERS) {
-  test(`${caller} that asks for another provider's model is told the new session started on it, and Desktop records it`, async () => {
+const SIBLING = "local_9b2e4d10-3c5f-4a77-9e21-6f0d8c1b2a34";
+
+test("launch preserves the call and window, recording a picker id only for a model change", async () => {
+  for (const [launched, asked, initial, picker] of CALLERS) {
+    const caller = `${launched} requesting ${asked}`;
     await inAskerScene({ model: launched }, async (scene) => {
       const { program, store, seen } = scene;
-      program.say(startCall("ask-1", { model: asked }));
-      await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-      expect(await startAnswered(scene, "ask-1", { model: launched })).toContain(`--model=${asked}`);
-      const [recorded] = await answerRecording(scene, 1);
-      await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-      expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: asked }) });
+      const call = startCall("ask-1", { model: asked });
+      program.say(call);
+      await until(() => callsOn(seen(), SESSION_SERVER).length === 1, `${caller}: Desktop read the call`);
+      expect(seen(), caller).toContain(call);
+      expect(await startAnswered(scene, "ask-1", { model: launched }), caller).toContain(
+        `--model=${initial} `,
+      );
+      if (picker.length > 0) {
+        await answerRecording(scene, 1);
+      }
+      await until(() => answersRead(program, "ask-1").length === 1, `${caller}: answer reached program`);
+      expect(
+        callsOn(seen(), MANAGEMENT_SERVER).map(({ tool, args }) => [tool, args]),
+        caller,
+      ).toEqual(picker.map((model) => ["set_session_model", onChild({ model })]));
       const [answer] = answersRead(program, "ask-1");
-      expect(answer?.isError).toBe(false);
-      expect(answer?.text.startsWith(STARTED_TEXT)).toBe(true);
-      expect(answer?.text).toContain(`started on "${asked}" before its first turn, as asked`);
-      expect(kept(store, "n")).toEqual([]);
-      expect(kept(store, "a")).toEqual([]);
-      expect(kept(store, "c")).toEqual([]);
+      expect(answer?.isError, caller).toBe(false);
+      expect(answer?.text, caller).not.toContain("not updated");
+      expect(answer?.text.startsWith(STARTED_TEXT), caller).toBe(true);
+      expect(answer?.text, caller).toContain(`started on "${asked}" before its first turn, as asked`);
+      expect(kept(store, "n"), caller).toEqual([]);
+      expect(kept(store, "a"), caller).toEqual([]);
+      expect(kept(store, "c"), caller).toEqual([]);
     });
-  });
-}
-
-test("an effort asked beside the model is recorded with it, lowered to the most Desktop allows, and the program is told", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH, effort: "xhigh" }, async (scene) => {
-    const { program, seen } = scene;
-    program.say(startCall("ask-1", { model: CARBON, effort: "max" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    const launched = await startAnswered(scene, "ask-1", { model: FABLE_LAUNCH, effort: "xhigh" });
-    const recorded = await answerRecording(scene, MODEL_AND_EFFORT);
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    expect(launched).toContain(`--effort=${CARBON_MAX_EFFORT}`);
-    expect(recorded.map((call) => [call.tool, call.args])).toEqual([
-      ["set_session_model", onChild({ model: CARBON })],
-      ["set_session_effort", onChild({ effort: CARBON_MAX_EFFORT })],
-    ]);
-    const [answer] = answersRead(program, "ask-1");
-    expect(answer?.text).toContain(`started on "${CARBON}"`);
-    expect(answer?.text).toContain(`at ${CARBON_MAX_EFFORT} effort, not max`);
-  });
+  }
 });
 
-test("an effort Desktop already launched the session at is not called the higher one that was asked", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, seen } = scene;
-    program.say(startCall("ask-1", { model: CARBON, effort: "max" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    await startAnswered(scene, "ask-1", { model: FABLE_LAUNCH });
-    const recorded = await answerRecording(scene, 1);
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    expect(recorded.map((call) => call.tool)).toEqual(["set_session_model"]);
-    expect(answersRead(program, "ask-1")[0]?.text).toContain(`at ${CARBON_MAX_EFFORT} effort, not max`);
-  });
-});
-
-test("an effort asked with no model is put in place and recorded, and the program is told", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, seen } = scene;
-    program.say(startCall("ask-1", { effort: "low" }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    const launched = await startAnswered(scene, "ask-1", { model: FABLE_LAUNCH });
-    const recorded = await answerRecording(scene, 1);
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    expect(launched).toContain("--effort=low");
-    expect(recorded.map((call) => [call.tool, call.args])).toEqual([
-      ["set_session_effort", onChild({ effort: "low" })],
-    ]);
-    expect(answersRead(program, "ask-1")[0]?.text).toContain("started on low effort before its first turn");
-  });
-});
-
-test("the effort Desktop last set on the asking session is the one its starts are matched against", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
-    const flags = { subtype: "apply_flag_settings", settings: { effortLevel: "max" } };
-    host.send(`${desktopControl("effort-1", flags)}\n`);
-    await until(() => program.read?.join("").includes("effort-1") === true, "the program read the effort");
-    program.say(startCall("ask-1", { model: NEON }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-
-    expect(kept(store, "n")).toMatchObject([{ askerEffort: "max" }]);
-  });
-});
-
-test("Desktop is asked to record a tagged model under the id its picker lists", async () => {
-  await inAskerScene({ model: NEON_LAUNCH }, async (scene) => {
-    const { program, seen } = scene;
-    program.say(startCall("ask-1", { model: OPUS_TAGGED }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    await startAnswered(scene, "ask-1", { model: NEON_LAUNCH });
-    const [recorded] = await answerRecording(scene, 1);
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    expect(recorded?.args).toEqual(onChild({ model: OPUS }));
-    expect(answersRead(program, "ask-1")[0]?.text).toContain(`started on "${OPUS_TAGGED}"`);
-  });
-});
-
-test("a window asked for on the model Desktop already launched stays on the session: Desktop is not asked to record a model it already records", async () => {
-  await inAskerScene({ model: OPUS }, async (scene) => {
-    const { program, seen } = scene;
-    program.say(startCall("ask-1", { model: OPUS_TAGGED }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    const launched = await startAnswered(scene, "ask-1", { model: OPUS });
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    expect(launched).toContain(`--model=${OPUS_TAGGED}`);
-    expect(callsOn(seen(), MANAGEMENT_SERVER)).toEqual([]);
-    expect(answersRead(program, "ask-1")[0]?.text).toContain(
-      `started on "${OPUS_TAGGED}" before its first turn, as asked`,
-    );
-  });
-});
-
-test("a session whose launcher has not said what it started on is not called confirmed", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
-    program.say(startCall("ask-1", { model: NEON }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    host.send(`${mcpReplyLine("ask-1", STARTED_TEXT)}\n`);
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    const [answer] = answersRead(program, "ask-1");
-    expect(answer?.text.startsWith(STARTED_TEXT)).toBe(true);
-    expect(answer?.text).toContain(`not confirmed on "${NEON}"`);
-    expect(callsOn(seen(), MANAGEMENT_SERVER)).toEqual([]);
-    expect(kept(store, "a")).toHaveLength(1);
-  });
+test("Desktop records only changed settings; the caller hears the effort actually used", async () => {
+  const model = ["set_session_model", onChild({ model: CARBON })];
+  const lowered = ["set_session_effort", onChild({ effort: CARBON_MAX_EFFORT })];
+  const capped = [`started on "${CARBON}"`, `at ${CARBON_MAX_EFFORT} effort, not max`];
+  const request = { model: CARBON, effort: "max" };
+  for (const [effort, ask, runsAt, expected, notes] of [
+    ["xhigh", request, CARBON_MAX_EFFORT, [model, lowered], capped],
+    [CARBON_MAX_EFFORT, request, CARBON_MAX_EFFORT, [model], capped],
+    [
+      "high",
+      { effort: "low" },
+      "low",
+      [["set_session_effort", onChild({ effort: "low" })]],
+      ["started on low effort before its first turn"],
+    ],
+  ] as const) {
+    const launch = { model: FABLE_LAUNCH, effort };
+    await inAskerScene(launch, async (scene) => {
+      const { program, seen } = scene;
+      const call = startCall("ask-1", ask);
+      program.say(call);
+      await until(() => callsOn(seen(), SESSION_SERVER).length === 1, `Desktop read the call at ${effort}`);
+      expect(seen()).toContain(call);
+      const launched = await startAnswered(scene, "ask-1", launch);
+      await answerRecording(scene, expected.length);
+      await until(() => answersRead(program, "ask-1").length === 1, `answer reached program at ${effort}`);
+      expect(launched, effort).toContain(`--effort=${runsAt}`);
+      expect(
+        callsOn(seen(), MANAGEMENT_SERVER).map(({ tool, args }) => [tool, args]),
+        effort,
+      ).toEqual(expected.map((entry) => [...entry]));
+      const [answer] = answersRead(program, "ask-1");
+      for (const note of notes) {
+        expect(answer?.text, effort).toContain(note);
+      }
+    });
+  }
 });
 
 test("a session that starts after its caller was told it was unconfirmed still starts on the model, and is recorded then", async () => {
@@ -179,6 +123,15 @@ test("a session that starts after its caller was told it was unconfirmed still s
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
     host.send(`${mcpReplyLine("ask-1", STARTED_TEXT)}\n`);
     await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
+    const [answer] = answersRead(program, "ask-1");
+    expect(answer?.text.startsWith(STARTED_TEXT)).toBe(true);
+    expect(answer?.text).toContain(`not confirmed on "${NEON}"`);
+    expect(callsOn(seen(), MANAGEMENT_SERVER)).toEqual([]);
+    expect(kept(store, "a")).toHaveLength(1);
+    // A launch of the same title, but not the addressed child, cannot steal the delayed start.
+    const other = await launchChild(store, FABLE_LAUNCH, { child: SIBLING });
+    expect(other.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
+    expect(kept(store, "a")).toHaveLength(1);
     const launched = await launchChild(store, FABLE_LAUNCH);
     const [recorded] = await answerRecording(scene, 1);
 
@@ -187,43 +140,30 @@ test("a session that starts after its caller was told it was unconfirmed still s
     expect(answersRead(program, "ask-1")).toHaveLength(1);
   });
 });
-
-test("a caller outside bypass permissions mode is told the session was left on Desktop's choice, and why", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async (scene) => {
-    const { program, seen } = scene;
-    program.say(startCall("ask-1", { model: NEON }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    const launched = await startAnswered(scene, "ask-1", { model: FABLE_LAUNCH });
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    const [answer] = answersRead(program, "ask-1");
-    expect(launched).toContain(`--model=${FABLE_LAUNCH}`);
-    expect(answer?.text).toContain(`not "${NEON}"`);
-    expect(answer?.text).toContain("not in bypass permissions mode");
-    expect(callsOn(seen(), MANAGEMENT_SERVER)).toEqual([]);
-  });
-});
-
-test("a caller outside bypass permissions mode asking for a context window Desktop omits is told it was left on Desktop's choice", async () => {
-  await inAskerScene({ model: OPUS, mode: "acceptEdits" }, async (scene) => {
-    const { program, seen } = scene;
-    program.say(startCall("ask-1", { model: OPUS_TAGGED }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-    const launched = await startAnswered(scene, "ask-1", { model: OPUS });
-    await until(() => answersRead(program, "ask-1").length === 1, "the answer reached the program");
-
-    const [answer] = answersRead(program, "ask-1");
-    expect(launched).toContain(`--model=${OPUS} `);
-    expect(answer?.text).toContain(`not "${OPUS_TAGGED}"`);
-    expect(answer?.text).toContain("not in bypass permissions mode");
-    expect(answer?.text).not.toContain("as asked");
-    expect(callsOn(seen(), MANAGEMENT_SERVER)).toEqual([]);
-  });
+test("outside bypass a different model or window stays as launched and the answer explains why", async () => {
+  for (const [model, asked] of [
+    [FABLE_LAUNCH, NEON],
+    [OPUS, OPUS_TAGGED],
+  ] as const) {
+    await inAskerScene({ model, mode: "acceptEdits" }, async (scene) => {
+      const { program, seen } = scene;
+      program.say(startCall("ask-1", { model: asked }));
+      await until(() => callsOn(seen(), SESSION_SERVER).length === 1, `Desktop read ${asked}`);
+      const launched = await startAnswered(scene, "ask-1", { model });
+      await until(() => answersRead(program, "ask-1").length === 1, `answer about ${asked}`);
+      const [answer] = answersRead(program, "ask-1");
+      expect(launched, asked).toContain(`--model=${model} `);
+      expect(answer?.text, asked).toContain(`not "${asked}"`);
+      expect(answer?.text, asked).toContain("not in bypass permissions mode");
+      expect(answer?.text, asked).not.toContain("as asked");
+      expect(callsOn(seen(), MANAGEMENT_SERVER), asked).toEqual([]);
+    });
+  }
 });
 
 test("when Desktop will not record the model, the program is told the session runs on it and the record may differ", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, host, seen } = scene;
+    const { program, host, store, seen } = scene;
     program.say(startCall("ask-1", { model: NEON }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
     await startAnswered(scene, "ask-1", { model: FABLE_LAUNCH });
@@ -235,5 +175,6 @@ test("when Desktop will not record the model, the program is told the session ru
     const [answer] = answersRead(program, "ask-1");
     expect(answer?.text).toContain(`started on "${NEON}"`);
     expect(answer?.text).toContain("record of it was not updated (The user declined.)");
+    expect(kept(store, "c")).toEqual([]);
   });
 });

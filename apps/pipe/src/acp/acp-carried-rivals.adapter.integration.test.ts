@@ -203,74 +203,55 @@ test("a Stop asked while a take-over has kept one folder and not yet looked at t
 });
 
 /**
- * What may lie under a recovery root and records no row, each made beside the two folders left: nothing of it is a
+ * Everything that may lie under a recovery root and records no row, beside the two folders left: none of it is a
  * folder that could lay claim to a row, so none keeps a row from being stopped.
  */
-const STRAYS: readonly { readonly label: string; make(world: CarriedWorld, left: Left): void }[] = [
-  { label: "nothing else", make: (): void => undefined },
-  {
-    label: "a file under a folder's name",
-    make: (world: CarriedWorld): void => run("touch", folderNameIn(world)),
-  },
-  {
-    label: "a link, under a folder's name, to a folder that records the row",
-    make: (world: CarriedWorld, left: Left): void => run("ln", "-s", left.one.dir, folderNameIn(world)),
-  },
-  {
-    label: "a socket under a folder's name",
-    make: (world: CarriedWorld): void => {
-      // Bound under a short name, since a socket's path is bounded, and moved to the folder's name: it stays one.
-      const bound = Bun.listen({ unix: `${world.root}/s`, socket: { data: (): undefined => undefined } });
-      run("mv", `${world.root}/s`, folderNameIn(world));
-      bound.stop(true);
-    },
-  },
-  {
-    label: "names that are no folder's, a file and an open directory,",
-    make: (world: CarriedWorld): void => {
-      run("touch", `${world.folders}/.DS_Store`);
-      run("mkdir", "-m", FOLDER_OPEN, `${world.folders}/seatd-pipe-launches-old`);
-    },
-  },
-  {
-    label:
-      "what a writer that ended early left, a folder with no owner record and the row's record not yet in place,",
-    make: (world: CarriedWorld): void => {
-      const dir = folderNameIn(world);
-      run("mkdir", "-m", FOLDER_PRIVATE, dir, `${dir}/rows`);
-      run(
-        "touch",
-        `${dir}/rows/${ROW}.json.${crypto.randomUUID()}.tmp`,
-        `${dir}/owner.json.${crypto.randomUUID()}.tmp`,
-      );
-    },
-  },
-];
+function strew(world: CarriedWorld, left: Left): void {
+  run("touch", folderNameIn(world));
+  run("ln", "-s", left.one.dir, folderNameIn(world));
+  // Bound under a short name, since a socket's path is bounded, and moved to the folder's name: it stays one.
+  const bound = Bun.listen({ unix: `${world.root}/s`, socket: { data: (): undefined => undefined } });
+  run("mv", `${world.root}/s`, folderNameIn(world));
+  bound.stop(true);
+  // Names that are no folder's, a file and an open directory.
+  run("touch", `${world.folders}/.DS_Store`);
+  run("mkdir", "-m", FOLDER_OPEN, `${world.folders}/seatd-pipe-launches-old`);
+  // What a writer that ended early left: a folder with no owner record, and the row's record not yet in place.
+  const dir = folderNameIn(world);
+  run("mkdir", "-m", FOLDER_PRIVATE, dir, `${dir}/rows`);
+  run(
+    "touch",
+    `${dir}/rows/${ROW}.json.${crypto.randomUUID()}.tmp`,
+    `${dir}/owner.json.${crypto.randomUUID()}.tmp`,
+  );
+}
 
-test.each(STRAYS)(
-  "with $label beside two folders taken over, a row that no other folder lays claim to is stopped: its own command ends, and the other runs on",
-  async ({ make }) => {
-    await inCarriedWorld(async (world) => {
-      const left = await leftBy(world, { rows: [ROW, OTHER_ROW] });
-      make(world, left);
-      const next = world.translator({ session: SESSION });
-      // Both folders, however long the host takes to give each lease back.
-      await waitFor(
-        async (): Promise<boolean> => {
-          await next.witnesses.takeOver(ASKED).taken;
-          return takenOverBy(next) === 2;
-        },
-        "both folders taken over",
-        (): boolean => false,
-      );
-      const [stopped, other] = left.shells;
-      expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "stopped" });
-      await stopped.exited;
-      expect(stopped.signalCode).toBe("SIGTERM");
-      expect(isProcessRunning(other.pid)).toBe(true);
-    });
-  },
-);
+test("nothing that lies beside two folders taken over and records no row keeps a row from being stopped: its own command ends, and the other runs on", async () => {
+  await inCarriedWorld(async (world) => {
+    const left = await leftBy(world, { rows: [ROW, OTHER_ROW] });
+    strew(world, left);
+    const next = world.translator({ session: SESSION });
+    // Both folders, however long the host takes to give each lease back.
+    await waitFor(
+      async (): Promise<boolean> => {
+        await next.witnesses.takeOver(ASKED).taken;
+        return takenOverBy(next) === 2;
+      },
+      "both folders taken over",
+      (): boolean => false,
+    );
+    const [stopped, other] = left.shells;
+    const { carried } = next.witnesses;
+    const rowIds = carried.rows().map(({ rowId }) => rowId);
+    expect(rowIds.toSorted()).toEqual([ROW, OTHER_ROW]);
+    expect(await carried.stop(ROW)).toEqual({ outcome: "stopped" });
+    await stopped.exited;
+    expect(stopped.signalCode).toBe("SIGTERM");
+    expect(isProcessRunning(other.pid)).toBe(true);
+    expect(await carried.stateOf(OTHER_ROW)).toEqual({ kind: "restored" });
+    expect(await recordsIn(left.two)).toEqual(left.kept[1] ?? []);
+  });
+});
 
 test("a directory under a folder's name that is not private may record the row: nothing is done through the row, and what is said names the directory by its path from the recovery root", async () => {
   await inCarriedWorld(async (world) => {

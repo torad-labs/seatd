@@ -95,25 +95,19 @@ test("a background command that still runs is no step the agent is in: the read 
   });
 });
 
-test("a message read soon after the agent's long command ended passes, its time from the send shown only", () => {
+test("the read deadline is relative to the end of the step, not the time the message waited", () => {
   const at = {
     stepStart: 2000,
+    shortEnd: 4000,
     laterSent: 12_000,
     given: 12_010,
     stepEnd: 47_000,
     read: 52_400,
     end: 70_000,
   };
-  const timeline = [
-    sent(0, FIRST),
-    stepStarted(at.stepStart, SLEEP),
-    sent(at.laterSent, LATER),
-    ...given(at.given, LATER),
-    stepEnded(at.stepEnd, SLEEP),
-    read(at.read, LATER),
-  ];
-
-  const answer = answerOf(timeline, at.end);
+  const waiting = [sent(at.laterSent, LATER), ...given(at.given, LATER), stepEnded(at.stepEnd, SLEEP)];
+  const timeline = [sent(0, FIRST), stepStarted(at.stepStart, SLEEP), ...waiting];
+  const answer = answerOf([...timeline, read(at.read, LATER)], at.end);
 
   expect(answer.verdict).toBe("passed");
   expect(
@@ -123,59 +117,34 @@ test("a message read soon after the agent's long command ended passes, its time 
     ['read after the agent\'s "sleep 45" ended', at.read - at.stepEnd, CHECK.bounds.afterStepMs, false],
     ["read by the agent", at.read - at.laterSent, undefined, true],
   ]);
-});
 
-test("a message read as the long command ended passes, though a short one started with it has the later record", () => {
+  const afterStepMs = CHECK.bounds.afterStepMs + OVER.ms;
+  const lateAt = at.stepEnd + afterStepMs;
+  const late = answerOf([...timeline, read(lateAt, LATER)], lateAt + OVER.ms);
+  expect(late.verdict).toBe("failed");
+  expect(late.measures[1]).toMatchObject({ ms: afterStepMs, verdict: "failed" });
+
+  // A short command started with the long one has the later record, and is not what the message waits behind.
   const short: Step = { index: 3, command: "sleep 2" };
-  const at = { start: 2000, shortEnd: 4000, laterSent: 12_000, longEnd: 47_000, read: 47_200, end: 70_000 };
-  const timeline = [
-    sent(0, FIRST),
-    stepStarted(at.start, SLEEP, short),
-    stepEnded(at.shortEnd, short),
-    sent(at.laterSent, LATER),
-    ...given(at.laterSent, LATER),
-    stepEnded(at.longEnd, SLEEP),
-    read(at.read, LATER),
-  ];
-
-  const answer = answerOf(timeline, at.end);
-
-  expect(answer.verdict).toBe("passed");
-  expect(answer.measures[1]).toMatchObject({ ms: at.read - at.longEnd });
+  const together = [stepStarted(at.stepStart, SLEEP, short), stepEnded(at.shortEnd, short)];
+  const beside = answerOf([sent(0, FIRST), ...together, ...waiting, read(at.read, LATER)], at.end);
+  expect(beside.verdict).toBe("passed");
+  expect(beside.measures[1]).toMatchObject({ ms: at.read - at.stepEnd });
 });
 
-test("a message not read within the bound after the agent's step ended fails", () => {
-  const late = { afterStepMs: CHECK.bounds.afterStepMs + OVER.ms };
-  const at = { stepStart: 2000, laterSent: 12_000, given: 12_010, stepEnd: 20_000, end: 120_000 };
-  const timeline = [
-    sent(0, FIRST),
-    stepStarted(at.stepStart, SLEEP),
-    sent(at.laterSent, LATER),
-    ...given(at.given, LATER),
-    stepEnded(at.stepEnd, SLEEP),
-    read(at.stepEnd + late.afterStepMs, LATER),
-  ];
+test("a message given while the agent was in no step is due within its bound from then, and before the turn ends", () => {
+  const at = { laterSent: 9000, given: 9010, result: 12_000, readAfterResult: 14_000, end: 120_000 };
+  const timeline = [sent(0, FIRST), sent(at.laterSent, LATER), ...given(at.given, LATER)];
 
-  const answer = answerOf(timeline, at.end);
+  const afterGivenMs = CHECK.bounds.afterStepMs + OVER.ms;
+  const late = answerOf([...timeline, read(at.given + afterGivenMs, LATER)], at.end);
+  expect(late.verdict).toBe("failed");
+  expect(late.measures[1]).toMatchObject({ name: "read after it was given", ms: afterGivenMs });
 
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]).toMatchObject({ ms: late.afterStepMs, verdict: "failed" });
-});
-
-test("a message given while the agent was in no step is read against its bound from the moment it was given", () => {
-  const late = { afterGivenMs: CHECK.bounds.afterStepMs + OVER.ms };
-  const at = { laterSent: 12_000, given: 12_010, end: 120_000 };
-  const timeline = [
-    sent(0, FIRST),
-    sent(at.laterSent, LATER),
-    ...given(at.given, LATER),
-    read(at.given + late.afterGivenMs, LATER),
-  ];
-
-  const answer = answerOf(timeline, at.end);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]).toMatchObject({ name: "read after it was given", ms: late.afterGivenMs });
+  const turnEnd = seen(at.result, "desktopOut", { type: "result" });
+  const overtaken = answerOf([...timeline, turnEnd, read(at.readAfterResult, LATER)], at.end);
+  expect(overtaken.verdict).toBe("failed");
+  expect(overtaken.measures[1]?.note).toBe("the turn ended 2.0 s before it read the message");
 });
 
 test("a message given at once but read only after the agent's next steps, its reply and the turn's end fails", () => {
@@ -206,22 +175,6 @@ test("a message given at once but read only after the agent's next steps, its re
   });
 });
 
-test("a message given while the agent chose no step, read only after the turn ended, fails naming the end", () => {
-  const at = { laterSent: 9000, given: 9010, result: 12_000, read: 14_000, end: 60_000 };
-  const timeline = [
-    sent(0, FIRST),
-    sent(at.laterSent, LATER),
-    ...given(at.given, LATER),
-    seen(at.result, "desktopOut", { type: "result" }),
-    read(at.read, LATER),
-  ];
-
-  const answer = answerOf(timeline, at.end);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]?.note).toBe("the turn ended 2.0 s before it read the message");
-});
-
 /** The reviewer's sequence: a wait ends at 47.0 s, the reply at 50.0 s, the result 10 ms on, the read 0.3 s on. */
 const TURN_END = {
   stepStart: 2000,
@@ -249,13 +202,10 @@ function readAtTurnEnd(pong: number): readonly Observation[] {
   ].toSorted((one, other) => one.at - other.at);
 }
 
-test("a message read only as the turn ended, and answered after it, fails however close the read was", () => {
+test("a reply shown before the turn ends can establish the read, but one after the turn cannot", () => {
   const answer = answerOf(readAtTurnEnd(SHOWN.pongAfterTurn), TURN_END.end);
 
   expect(answer.verdict).toBe("failed");
   expect(answer.measures[1]?.note).toBe("the agent replied DONE 0.3 s before it read the message");
-});
-
-test("a message the transcript shows read just after the reply passes when its answer was shown within the turn", () => {
   expect(answerOf(readAtTurnEnd(SHOWN.pongInTurn), TURN_END.end).verdict).toBe("passed");
 });

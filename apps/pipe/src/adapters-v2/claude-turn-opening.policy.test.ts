@@ -30,14 +30,11 @@ async function endings(...frames: readonly Fields[]): Promise<readonly Fields[]>
   return facts.filter(({ name }) => name === "turnEnded").map(({ payload }) => payload);
 }
 
-test("words another turn's result took leave neither turn an empty or a borrowed reply", async () => {
+test("words taken by another turn never become the reply; only the input's own words can answer it", async () => {
   expect(await endings(says("whose?"), done(null), ECHO, done("a"))).toMatchObject([
     { opener: null, status: "incomplete", reply: null, detail: "whose?" },
     { opener: "a", status: "incomplete", reply: null },
   ]);
-});
-
-test("a turn whose earlier words were taken still has what it says itself", async () => {
   expect(await endings(says("whose?"), done(null, "note"), ECHO, says("mine"), done("a"))).toMatchObject([
     { opener: null, status: "succeeded", reply: "note" },
     { opener: "a", status: "succeeded", reply: "mine" },

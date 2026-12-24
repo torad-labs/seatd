@@ -20,53 +20,38 @@ const UNSEATED = Object.fromEntries([["HOME", "/home/user"]]);
 const SOCKET = "/run/user/1000/cc-socks/41.sock";
 const NAMED_AT = 1_795_975_081_138;
 
-test.each([
-  ["an unseated session explicitly named by the launcher", { mode: "on", env: UNSEATED }],
-  ["a session no daemon holds", { mode: undefined, env: UNSEATED }],
-  ["a seat whose launcher says its daemon routes by the record", { mode: "on", env: SEATED }],
-] as const)("the record of %s names the socket a peer must find", (_what, given) => {
-  expect(canNamePeerSocket(given)).toBe(true);
+test("only an unseated launch names a peer socket by default; explicit on and off override either identity", () => {
+  const launches = [
+    ["unseated", UNSEATED, true],
+    ["both names", SEATED, false],
+    ["legacy name", Object.fromEntries([["TORAD_SEAT", SEAT]]), false],
+    ["current name", Object.fromEntries([["SEATD_SEAT", SEAT]]), false],
+  ] as const;
+  for (const [label, env, defaultMode] of launches) {
+    expect(canNamePeerSocket({ mode: undefined, env }), label).toBe(defaultMode);
+    expect(canNamePeerSocket({ mode: "on", env }), label).toBe(true);
+    expect(canNamePeerSocket({ mode: "off", env }), label).toBe(false);
+  }
 });
 
-test.each([
-  // A bridge that only inherited a seat's name from the process that started it lands in this first row too:
-  // nothing told it which daemon reads its record, so it says no more than one under a daemon from before the rule.
-  ["a seat whose launcher says nothing", { mode: undefined, env: SEATED }],
-  // The launcher's host-session check counts a seat under its former name alone as a seat, and so does this one.
-  [
-    "a seat named by its former name alone",
-    { mode: undefined, env: Object.fromEntries([["TORAD_SEAT", SEAT]]) },
-  ],
-  [
-    "a seat named by its seatd name alone",
-    { mode: undefined, env: Object.fromEntries([["SEATD_SEAT", SEAT]]) },
-  ],
-  ["a seat whose launcher keeps the socket out of the record", { mode: "off", env: SEATED }],
-  ["a session no daemon holds, kept out of the record by hand", { mode: "off", env: UNSEATED }],
-] as const)("the record of %s names no socket", (_what, given) => {
-  expect(canNamePeerSocket(given)).toBe(false);
-});
-
-test("a peer name is published with its socket and timestamp or not at all; process identity is independent", () => {
+test("process identity stands alone; a reachable socket publishes the protocol and only a nonblank name's timestamp", () => {
   const identity = { procStart: "32713329", pidDomain: "boot-1" };
+  const anonymous = { procStart: undefined, pidDomain: undefined };
+  const socket = { messagingSocketPath: SOCKET, peerProtocol: 1 };
   const named = { name: " qgre-lead ", since: NAMED_AT };
-  const endpoint = { messagingSocketPath: SOCKET, peerProtocol: 1 };
-  const reachable = { socketPath: SOCKET, ...identity };
-  expect(peerRecordFields({ ...identity, socketPath: undefined, named })).toEqual(identity);
-  expect(peerRecordFields(reachable)).toEqual({ ...identity, ...endpoint });
-  expect(peerRecordFields({ ...reachable, named: { name: "   ", since: NAMED_AT } })).toEqual({
-    ...identity,
-    ...endpoint,
-  });
-  expect(peerRecordFields({ ...reachable, named: { name: undefined, since: NAMED_AT } })).toEqual({
-    ...identity,
-    ...endpoint,
-  });
-  expect(peerRecordFields({ socketPath: SOCKET, procStart: undefined, pidDomain: undefined, named })).toEqual(
-    {
-      ...endpoint,
-      name: "qgre-lead",
-      nameSince: NAMED_AT,
-    },
-  );
+  const records = [
+    ["socket", { ...identity, socketPath: SOCKET }, { ...identity, ...socket }],
+    ["no socket", { ...identity, socketPath: undefined }, identity],
+    [
+      "named socket",
+      { ...anonymous, socketPath: SOCKET, named },
+      { ...socket, name: "qgre-lead", nameSince: NAMED_AT },
+    ],
+    ["name with no socket", { ...anonymous, socketPath: undefined, named }, {}],
+    ["missing name", { ...anonymous, socketPath: SOCKET, named: { ...named, name: undefined } }, socket],
+    ["blank name", { ...anonymous, socketPath: SOCKET, named: { ...named, name: "  " } }, socket],
+  ] as const;
+  for (const [label, record, fields] of records) {
+    expect(peerRecordFields(record), label).toEqual(fields);
+  }
 });

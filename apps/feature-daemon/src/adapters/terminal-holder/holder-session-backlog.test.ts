@@ -68,25 +68,19 @@ describe("a holder that is not reading its socket", () => {
 });
 
 describe("a holder that is not reading its socket, and what it is asked", () => {
-  test("a single full frame still goes when nothing waits ahead of it, and the next write is refused", () => {
-    const { connection } = connect(stalled());
-
-    expect(connection.write(1, new Uint8Array(MAX_FRAME_DATA_BYTES))).toEqual(TAKEN);
-    expect(connection.write(1, encoder.encode("next"))).toEqual({ ok: false, error: "holderBacklogged" });
-  });
-
-  test("a write more than one frame holds is refused, not dropped behind a success", () => {
+  test("oversized writes consume nothing; a maximum frame stalls later input, spawns and checkpoints", async () => {
     const fake = createFakeSocket();
-    const { connection } = connect(fake);
-
+    const { session, connection } = connect(fake);
     expect(connection.write(1, new Uint8Array(OVER_ONE_FRAME))).toEqual({ ok: false, error: "tooLarge" });
     expect(fake.written).toHaveLength(0);
-  });
-
-  test("a spawn that cannot be queued answers at once, and a checkpoint is skipped", async () => {
-    const { session, connection } = connect(stalled());
-    connection.write(1, new Uint8Array(MAX_FRAME_DATA_BYTES));
+    expect(session.unsentBytes).toBe(0);
+    fake.writeBehavior = "backpressured";
+    expect(connection.inputRefusal?.(1)).toBeUndefined();
+    expect(connection.inputRefusal?.(MAX_FRAME_DATA_BYTES + 1)).toBe("tooLarge");
+    expect(connection.write(1, new Uint8Array(MAX_FRAME_DATA_BYTES))).toEqual(TAKEN);
     const queued = session.unsent.length;
+    expect(connection.inputRefusal?.(1)).toBe("holderBacklogged");
+    expect(connection.write(1, encoder.encode("next"))).toEqual({ ok: false, error: "holderBacklogged" });
 
     const spawned = await connection.spawn(SPAWN_REQUEST);
     connection.checkpoint(1, { offset: 0, size: CHECKPOINT_GRID, screen: encoder.encode("ABC") });
@@ -94,27 +88,29 @@ describe("a holder that is not reading its socket, and what it is asked", () => 
     expect(spawned).toMatchObject({ ok: false });
     expect(session.spawns.size).toBe(0);
     expect(session.unsent).toHaveLength(queued);
+    connection.detach();
+    expect(connection.inputRefusal?.(1)).toBe("holderDetached");
+    expect(session.unsent.length).toBeGreaterThanOrEqual(queued);
   });
 });
 
 describe("a holder whose connection fails while frames are handed over", () => {
-  test("a socket that throws on the write ends the connection and the write is uncertain, not refused and not taken", () => {
-    const fake = createFakeSocket();
-    fake.writeBehavior = "throw";
-    const { session, disconnected, connection } = connect(fake);
-
-    expect(connection.write(1, encoder.encode("maybe"))).toEqual({ ok: false, error: "holderLost" });
-    expect(session.phase.kind).toBe("ended");
-    expect(disconnected).toHaveLength(1);
-    expect(connection.write(1, encoder.encode("later"))).toEqual({ ok: false, error: "holderDetached" });
-  });
-
-  test("a socket that answers -1 is uncertain the same way", () => {
-    const fake = createFakeSocket();
-    fake.writeBehavior = "minus-one";
-    const { connection } = connect(fake);
-
-    expect(connection.write(1, encoder.encode("maybe"))).toEqual({ ok: false, error: "holderLost" });
+  test("a failed socket write is uncertain and detaches the connection", () => {
+    for (const failure of ["throw", "minus-one"] as const) {
+      const fake = createFakeSocket();
+      fake.writeBehavior = failure;
+      const { session, disconnected, connection } = connect(fake);
+      expect(connection.write(1, encoder.encode("maybe")), failure).toEqual({
+        ok: false,
+        error: "holderLost",
+      });
+      expect(session.phase.kind, failure).toBe("ended");
+      expect(disconnected, failure).toHaveLength(1);
+      expect(connection.write(1, encoder.encode("later")), failure).toEqual({
+        ok: false,
+        error: "holderDetached",
+      });
+    }
   });
 
   test("a write taken behind backpressure is admitted, and a failure when it drains loses it with the connection, never replays it", () => {
@@ -150,19 +146,6 @@ describe("what a holder that stays stalled may be asked of", () => {
     expect(logger.lines().some((line) => line.level === "warn" && line.message.includes("never took"))).toBe(
       true,
     );
-  });
-
-  test("it says what a write would meet without sending anything: taken, too large, backlogged, then detached", () => {
-    const { session, connection } = connect(stalled());
-
-    expect(connection.inputRefusal?.(1)).toBeUndefined();
-    expect(connection.inputRefusal?.(MAX_FRAME_DATA_BYTES + 1)).toBe("tooLarge");
-    connection.write(1, new Uint8Array(MAX_FRAME_DATA_BYTES));
-    const queued = session.unsent.length;
-    expect(connection.inputRefusal?.(1)).toBe("holderBacklogged");
-    connection.detach();
-    expect(connection.inputRefusal?.(1)).toBe("holderDetached");
-    expect(session.unsent.length).toBeGreaterThanOrEqual(queued);
   });
 
   test("the check and the write agree where the bytes fit the limit and their frame does not", () => {

@@ -19,13 +19,6 @@ function lines(jsonl: string): JsonObject[] {
   return records.map(objectOf);
 }
 
-test("the synthetic example is a sealed, bounded clean lifecycle", async () => {
-  const file = Bun.file(new URL("../../../docs/examples/attempt-leases.synthetic.jsonl", import.meta.url));
-  const records = lines(await file.text());
-  expect(validateAttemptEvidenceStream(records)).toBe(true);
-  expect(records.map((row) => row.kind)).toEqual(["reserved", "renewed", "ended", "reset", "terminal"]);
-});
-
 async function cli(daemon: BootedDaemon, ...argv: string[]): Promise<JsonObject> {
   const run = await seatdAt(daemon.home.rootDir, ["attempt-leases", ...argv, "--json"]);
   expect(run.exitCode).toBe(0);
@@ -62,7 +55,13 @@ async function reserve(daemon: BootedDaemon, episode: string): Promise<string[]>
   ];
 }
 
-test("the CLI emits only evidence lines, with identical JSON results and no post-seal events", async () => {
+test("the CLI follows the sealed example lifecycle in JSONL and JSON with no post-seal events", async () => {
+  const file = Bun.file(new URL("../../../docs/examples/attempt-leases.synthetic.jsonl", import.meta.url));
+  const example = lines(await file.text());
+  expect(validateAttemptEvidenceStream(example)).toBe(true);
+  const kinds = example.map((row) => row.kind);
+  expect(kinds).toEqual(["reserved", "renewed", "ended", "reset", "terminal"]);
+
   const daemon = await cleanups.startDaemon();
   unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
   const first = await reserve(daemon, EPISODE);
@@ -75,7 +74,7 @@ test("the CLI emits only evidence lines, with identical JSON results and no post
   expect(run.exitCode).toBe(0);
   const records = lines(run.stdout);
   expect(validateAttemptEvidenceStream(records)).toBe(true);
-  expect(records.map((row) => row.kind)).toEqual(["reserved", "renewed", "ended", "reset", "terminal"]);
+  expect(records.map((row) => row.kind)).toEqual(kinds);
   expect(records.at(-1)?.coverage).toBe("complete");
   expect((await cli(daemon, ...args)).events).toEqual(records);
   const next = await reserve(daemon, OTHER);
@@ -100,8 +99,9 @@ test("absent capability, blank credentials, seat and attach aliases never fall b
   ]) {
     for (const value of ["", "synthetic"]) {
       const denied = await seatdAt(daemon.home.rootDir, args, { env: [[variable, value]] });
-      expect(jsonOf(denied)).toMatchObject({ error: "PRINCIPAL_DENIED" });
-      expect(denied.exitCode).toBe(REFUSED);
+      const source = `${variable} (length ${value.length})`;
+      expect(jsonOf(denied), source).toMatchObject({ error: "PRINCIPAL_DENIED" });
+      expect(denied.exitCode, source).toBe(REFUSED);
     }
   }
   const remote = await seatdAt(daemon.home.rootDir, ["--remote", "invalid", ...args]);

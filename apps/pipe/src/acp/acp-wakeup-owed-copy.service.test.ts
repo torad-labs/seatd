@@ -100,44 +100,26 @@ function shownSince(
 
 const NOTHING_SHOWN = { frames: 0, states: [] };
 
-test("while agy owes a reply's end, it streams a thought and agy answers the prompt it held: the thought was the drawn turn's, never drawn, and Desktop stays idle", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    const end = await endedOwing(world, lines);
-    world.agy.emit(thought("The report is written."));
-    await settled(world);
-    await answerHeld(world, "end_turn");
-    expect(shownSince(world, end)).toEqual(NOTHING_SHOWN);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("while agy owes a reply's end, it streams that end's first words and agy answers the prompt it held: they are not drawn again", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    const end = await endedOwing(world, lines);
-    world.agy.emit(said(OWED_CHUNKS[0]));
-    await settled(world);
-    await answerHeld(world, "end_turn");
-    expect(shownSince(world, end)).toEqual(NOTHING_SHOWN);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("while agy owes a reply's end, it streams that end's first words, then a Stop, which agy answers as cancelled: they are not drawn again", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    const end = await endedOwing(world, lines);
-    world.agy.emit(said(OWED_CHUNKS[0]));
-    await settled(world);
-    world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
-    await settled(world);
-    await answerHeld(world, "cancelled");
-    expect(shownSince(world, end)).toEqual(NOTHING_SHOWN);
-  } finally {
-    await closeTurn(world);
+test("while agy owes a reply's end, neither a thought nor that end's first words are drawn again once agy answers the prompt it held, stopped or not", async () => {
+  for (const [label, news, stopReason] of [
+    ["a thought of the drawn turn", thought("The report is written."), "end_turn"],
+    ["the end's first words", said(OWED_CHUNKS[0]), "end_turn"],
+    ["the end's first words, then a Stop", said(OWED_CHUNKS[0]), "cancelled"],
+  ] as const) {
+    const { world, lines } = await openTurn();
+    try {
+      const end = await endedOwing(world, lines);
+      world.agy.emit(news);
+      await settled(world);
+      if (stopReason === "cancelled") {
+        world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+        await settled(world);
+      }
+      await answerHeld(world, stopReason);
+      expect(shownSince(world, end), label).toEqual(NOTHING_SHOWN);
+    } finally {
+      await closeTurn(world);
+    }
   }
 });
 
@@ -191,31 +173,25 @@ test("while agy owes a reply's end, it streams that end's first words and the pe
   }
 });
 
-test("while agy owes a reply's end, agy asks the person something, then says that end's first words and answers the prompt it held: those words are new, and are drawn once", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    await endedOwing(world, lines);
-    await askedAtRest(world);
+test("while agy owes a reply's end, that end's first words said before or after agy asks the person something are new, and are drawn once", async () => {
+  const saysFirstWords = async (world: SteerWorld): Promise<void> => {
     world.agy.emit(said(OWED_CHUNKS[0]));
     await settled(world);
-    await answerHeld(world, "end_turn");
-    expect(timesDrawnAlone(world, OWED_CHUNKS[0])).toBe(1);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("while agy owes a reply's end, it streams that end's first words and agy asks the person something: those words are new, and are drawn once", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    await endedOwing(world, lines);
-    world.agy.emit(said(OWED_CHUNKS[0]));
-    await settled(world);
-    await askedAtRest(world);
-    await answerHeld(world, "end_turn");
-    expect(timesDrawnAlone(world, OWED_CHUNKS[0])).toBe(1);
-  } finally {
-    await closeTurn(world);
+  };
+  for (const [label, first, then] of [
+    ["asked, then said", askedAtRest, saysFirstWords],
+    ["said, then asked", saysFirstWords, askedAtRest],
+  ] as const) {
+    const { world, lines } = await openTurn();
+    try {
+      await endedOwing(world, lines);
+      await first(world);
+      await then(world);
+      await answerHeld(world, "end_turn");
+      expect(timesDrawnAlone(world, OWED_CHUNKS[0]), label).toBe(1);
+    } finally {
+      await closeTurn(world);
+    }
   }
 });
 

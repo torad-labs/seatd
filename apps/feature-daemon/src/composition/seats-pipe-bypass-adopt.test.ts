@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
@@ -61,43 +61,27 @@ const ADOPTION: NonNullable<PipeSpawnArguments["adopt"]> = {
   token: KEPT_TOKEN,
 };
 
-describe("a running program registered again while its session's bypass waits", () => {
-  test("spends none when it names the session, and the session's next launch carries it", async () => {
+test("registering a running program cannot consume a session's pending first-launch bypass", async () => {
+  for (const [session, hostSession, adoptionArgs, launchArgs] of [
+    [DESKTOP_SESSION, DESKTOP_SESSION, [], []],
+    [CODE_SESSION, undefined, [`--resume=${CODE_SESSION}`], ["--resume", CODE_SESSION]],
+  ] as const) {
     const { world, bypass } = worldOf();
-    bypass.record(DESKTOP_SESSION);
+    bypass.record(session);
     const again = await answerOf(world, bypass, {
       seat: SEAT,
-      extraArgs: [],
+      extraArgs: [...adoptionArgs],
       adopt: ADOPTION,
-      hostSession: DESKTOP_SESSION,
+      hostSession,
     });
-    expect(again).toMatchObject({ seat: SEAT, token: KEPT_TOKEN });
-    expect(again).not.toHaveProperty("firstLaunchBypass");
+    expect(again, session).toMatchObject({ seat: SEAT, token: KEPT_TOKEN });
+    expect(again, session).not.toHaveProperty("firstLaunchBypass");
     const launched = await answerOf(world, bypass, {
       seat: LATER_SEAT,
-      extraArgs: [],
+      extraArgs: [...launchArgs],
       adopt: undefined,
-      hostSession: DESKTOP_SESSION,
+      hostSession,
     });
-    expect(launched.firstLaunchBypass).toBe(true);
-  });
-
-  test("spends none when its arguments resume the session, and the session's next launch carries it", async () => {
-    const { world, bypass } = worldOf();
-    bypass.record(CODE_SESSION);
-    const again = await answerOf(world, bypass, {
-      seat: SEAT,
-      extraArgs: [`--resume=${CODE_SESSION}`],
-      adopt: ADOPTION,
-      hostSession: undefined,
-    });
-    expect(again).not.toHaveProperty("firstLaunchBypass");
-    const launched = await answerOf(world, bypass, {
-      seat: LATER_SEAT,
-      extraArgs: ["--resume", CODE_SESSION],
-      adopt: undefined,
-      hostSession: undefined,
-    });
-    expect(launched.firstLaunchBypass).toBe(true);
-  });
+    expect(launched.firstLaunchBypass, session).toBe(true);
+  }
 });

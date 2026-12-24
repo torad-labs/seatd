@@ -164,13 +164,13 @@ const CASES: readonly Case[] = [
   },
 ];
 
-for (const each of CASES) {
-  test(`${each.name}: ${each.verdict}`, () => {
+test("live and kept timelines require the same single confirmed turn, final reply and successful result", () => {
+  for (const each of CASES) {
     const kept = observationsOf(each.timeline.map((observation) => JSON.stringify(observation)).join("\n"));
 
     const live = firstAnswerMeasure(each.timeline, FIRST);
 
-    expect([live.verdict, live.note]).toEqual([each.verdict, each.note]);
-    expect(firstAnswerMeasure(kept, FIRST)).toEqual(live);
-  });
-}
+    expect([live.verdict, live.note], each.name).toEqual([each.verdict, each.note]);
+    expect(firstAnswerMeasure(kept, FIRST), each.name).toEqual(live);
+  }
+});

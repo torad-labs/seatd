@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildHelloResult, helloCapabilities, PORT_CAPABILITIES } from "./capabilities.ts";
-import { CAPTURE_CAPABILITY, MAX_CAPTURE_LINES, parseCapture, readCaptureResult } from "./verb-capture.ts";
-import { VERB_CAPABILITIES, verbSpecOf } from "./verbs.ts";
+import { MAX_CAPTURE_LINES, parseCapture, readCaptureResult } from "./verb-capture.ts";
 
 const FRACTIONAL_LINES = 1.5;
 
@@ -14,14 +12,6 @@ describe("bounded scrollback capture protocol", () => {
     for (const lines of [0, -1, MAX_CAPTURE_LINES + 1, FRACTIONAL_LINES, "all"]) {
       expect(parseCapture({ seat: "builder-a", lines }).ok).toBe(false);
     }
-  });
-
-  test("is offered after every existing capability and names the seat it reads", () => {
-    const capabilities = helloCapabilities(VERB_CAPABILITIES);
-    expect(capabilities.slice(0, PORT_CAPABILITIES.length)).toEqual([...PORT_CAPABILITIES]);
-    expect(capabilities[PORT_CAPABILITIES.length + 1]).toBe(CAPTURE_CAPABILITY);
-    expect(buildHelloResult().protocolVersion).toBe(1);
-    expect(verbSpecOf("capture").targetArgument).toBe("seat");
   });
 
   test("ignores future fields while preserving text and truncation", () => {

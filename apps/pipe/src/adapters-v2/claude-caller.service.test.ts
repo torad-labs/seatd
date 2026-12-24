@@ -90,29 +90,30 @@ test("an answer the caller gives settles its prompt, by what the prompt was", as
   expect(wire.said(reply("p1", { behavior: "allow" }))).toEqual([]);
 });
 
-test("a message is withdrawn only by the program's word on the request that asked for it", async () => {
+test("concurrent caller requests settle once and only from the matching program response", async () => {
   const wire = await openWire();
   await wire.sends("kept");
   await wire.sends("back");
   wire.said(withdrawing("w1", "kept"));
   wire.said(withdrawing("w2", "back"));
-  expect(await wire.hears(reply("stale", { cancelled: true }))).toEqual([]);
-  expect(await wire.hears(reply("w1", { cancelled: false }))).toEqual([]);
-  const facts = await wire.hears(reply("w2", { cancelled: true }), reply("w2", { cancelled: true }));
-  expect(facts.map((fact) => fact.payload)).toEqual([{ input: "back", status: "withdrawn" }]);
-});
-
-test("a window is measured by the reply to whoever asked its size, once", async () => {
-  const wire = await openWire();
   wire.said(control("c", { subtype: "get_context_usage" }));
   const facts = await wire.hears(
+    reply("stale", { cancelled: true }),
+    reply("w1", { cancelled: false }),
     reply("other", { totalTokens: 1 }),
     reply("c", { totalTokens: WINDOW_TOKENS }),
     reply("c", { totalTokens: 2 }),
+    reply("w2", { cancelled: true }),
+    reply("w2", { cancelled: true }),
   );
-  expect(facts.map((fact) => fact.payload)).toMatchObject([
-    { quantity: WINDOW_TOKENS, measurement: "context", mode: "snapshot", provenance: "get_context_usage" },
-  ]);
+  expect(facts.map(({ name }) => name)).toEqual(["usage", "input"]);
+  expect(facts[0]?.payload).toMatchObject({
+    quantity: WINDOW_TOKENS,
+    measurement: "context",
+    mode: "snapshot",
+    provenance: "get_context_usage",
+  });
+  expect(facts[1]?.payload).toEqual({ input: "back", status: "withdrawn" });
 });
 
 test("the caller's own stop is acknowledged in the turn it stopped, and never before one is open", async () => {

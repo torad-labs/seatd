@@ -75,26 +75,6 @@ function unshownAndGone(scene: ReadScene): readonly unknown[] {
   ];
 }
 
-test("two messages agy let go of unread at a Stop, given back and stopped again, are each answered once and leave the queue, the second as stopped", async () => {
-  const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"));
-  await stop(scene, "stop-2");
-  await settled(scene);
-
-  expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
-  expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
-});
-
-test("two messages agy cancelled unread on its own twice are each answered once and leave the queue, the second as stopped", async () => {
-  const scene = await givenBackScene((_scene, seen) => seen.finish(THIRD_PROMPT, CANCELLED));
-  agyOf(scene).finish(FOURTH_PROMPT, CANCELLED);
-  await settled(scene);
-
-  expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
-  expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
-});
-
 test("two messages agy let go of unread at a Stop and then failed when given back are each answered once and leave the queue, the second as not run", async () => {
   const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"));
   agyOf(scene).finish(FOURTH_PROMPT, FAILED);

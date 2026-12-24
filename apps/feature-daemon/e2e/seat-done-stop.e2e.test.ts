@@ -3,7 +3,7 @@ import { awaitAlive, awaitSeatGone, awaitValue } from "./_awaits.ts";
 import { bootWithWorkDir, isSeatAlive } from "./_cli.ts";
 import { createFleetWorld, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
 import { drive, scriptOf, unwrap } from "./_harness.ts";
-import { declareAndStart, resultOf, SEAT, seatClientOf } from "./_seat-done.ts";
+import { declareAndStart, OTHER, resultOf, SEAT, seatClientOf } from "./_seat-done.ts";
 
 /**
  * The stop an accepted Done schedules, when its caller keeps the connection open, and the name its run is read by
@@ -19,25 +19,14 @@ const PAST_STOP_GRACE_MS = 2500;
 const RENAMED = "builder-renamed";
 
 test(
-  "with the caller's connection kept open, stops the run once the grace ends",
+  "the grace period stops a completed run but never the replacement of another completed run",
   async () => {
     const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: QUIET });
-    const token = await declareAndStart(daemon, { seat: SEAT, workDir });
-    const asSeat = await seatClientOf(world, { daemon, token });
-    unwrap(await asSeat.done({ result: "finished" }));
-    expect(await isSeatAlive(daemon, SEAT)).toBe(true);
+    const waiting = await declareAndStart(daemon, { seat: OTHER, workDir });
+    const open = await seatClientOf(world, { daemon, token: waiting });
+    unwrap(await open.done({ result: "finished" }));
+    expect(await isSeatAlive(daemon, OTHER)).toBe(true);
 
-    daemon.root.clock.advance(PAST_STOP_GRACE_MS);
-    await awaitSeatGone(daemon, SEAT, { what: "the run stopped at the grace's end" });
-    expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "done", result: "finished" });
-  },
-  SLOW_TEST_TIMEOUT_MS,
-);
-
-test(
-  "an owner's restart inside the grace keeps the new run: the stop at the grace's end is the old run's only",
-  async () => {
-    const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: QUIET });
     const token = await declareAndStart(daemon, { seat: SEAT, workDir });
     const asSeat = await seatClientOf(world, { daemon, token });
     const receipt = unwrap(await asSeat.done({ result: "finished" }));
@@ -49,6 +38,8 @@ test(
 
     daemon.root.clock.advance(PAST_STOP_GRACE_MS);
     await Bun.sleep(1);
+    await awaitSeatGone(daemon, OTHER, { what: "the run stopped at the grace's end" });
+    expect(await resultOf(daemon, { seat: OTHER })).toMatchObject({ state: "done", result: "finished" });
     expect(await isSeatAlive(daemon, SEAT)).toBe(true);
     expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running", episode: next.episode });
     expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({ state: "done" });

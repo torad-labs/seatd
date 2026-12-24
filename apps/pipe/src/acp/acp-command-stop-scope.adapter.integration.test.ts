@@ -62,19 +62,15 @@ const UNANSWERABLE: readonly {
   },
 ];
 
-test("the host the tests run on says its boot and its pid space", () => {
-  // Without both, every case below would be refused for the same reason and prove nothing of the fact it names.
+test("a live command cannot be stopped or watched from a different or unknown boot or pid space", async () => {
+  // The negative controls need both host facts or every refusal could have the same cause.
   expect(HERE.bootId).toBeDefined();
   expect(HERE.pidDomain).toBeDefined();
-});
-
-test.each(UNANSWERABLE)(
-  "when $label, a Stop of a command that runs is refused as unverified, sends no signal, and watches nothing",
-  async ({ origin, host }) => {
-    await inScene(PLAIN, async (scene) => {
-      const shell = await launchCall(scene, { callId: "call-a", command: countingCommand(probeOf(scene)) });
-      const said = heard(shell);
-      await said.until("ready");
+  await inScene(PLAIN, async (scene) => {
+    const shell = await launchCall(scene, { callId: "call-a", command: countingCommand(probeOf(scene)) });
+    const said = heard(shell);
+    await said.until("ready");
+    for (const { origin, host, label } of UNANSWERABLE) {
       const lines: string[] = [];
       const stops = stopsUnder({
         witnessDir: scene.witness.dir,
@@ -85,22 +81,24 @@ test.each(UNANSWERABLE)(
           lines.push(line);
         },
       });
-      expect(await stopNamed(stops, "call-a")).toEqual({ outcome: "unverified" });
-      expect(watchNamed(stops, "call-a")).toBeUndefined();
-      expect(lines.join("\n")).toContain("the boot or the pid space its launch was recorded in is not known");
+      expect(await stopNamed(stops, "call-a"), label).toEqual({ outcome: "unverified" });
+      expect(watchNamed(stops, "call-a"), label).toBeUndefined();
+      expect(lines.join("\n"), label).toContain(
+        "the boot or the pid space its launch was recorded in is not known",
+      );
       // No mark of a stop is left either: nothing was done to the launch.
       const token = tokenNamed(stops, "call-a");
-      expect(typeof token).toBe("string");
-      expect(await Bun.file(`${scene.witness.dir}/signalled/${token}`).exists()).toBe(false);
-      expect(isProcessRunning(shell.pid)).toBe(true);
-      // It said no signal before the test's marker, which it answers on its next round: it was sent none.
-      const signals = await signalsHeard(said, probeOf(scene));
-      ownGroup(process, shell)();
-      expect(signals).toBe(0);
+      expect(typeof token, label).toBe("string");
+      expect(await Bun.file(`${scene.witness.dir}/signalled/${token}`).exists(), label).toBe(false);
+      expect(isProcessRunning(shell.pid), label).toBe(true);
       stops.close();
-    });
-  },
-);
+    }
+    // No attempt could deliver a signal; the job itself reports every TERM before its marker.
+    const signals = await signalsHeard(said, probeOf(scene));
+    ownGroup(process, shell)();
+    expect(signals).toBe(0);
+  });
+});
 
 test("recorded on this host and asked on it, with boot and pid space known, the same Stop signals the command once", async () => {
   await inScene(PLAIN, async (scene) => {

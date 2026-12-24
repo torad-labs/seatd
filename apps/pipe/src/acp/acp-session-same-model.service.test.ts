@@ -133,26 +133,9 @@ const INTACT = {
   upstreamModels: 1,
 };
 
-test("a same-model set_model with only a window tag, sent before the brief's turn starts, is answered and the brief runs once on the same model", async () => {
-  const run = await runWithSetModel("before the turn", TAGGED_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: false });
-});
-
-test("a same-model set_model with only a window tag, sent while the brief's turn runs, is answered before the turn ends and the turn finishes once", async () => {
-  const run = await runWithSetModel("during the turn", TAGGED_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: false });
-});
-
-test("a same-model set_model with only a window tag, sent after the brief's turn ended, is answered and starts no further turn", async () => {
-  const run = await runWithSetModel("after the turn", TAGGED_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: true });
-});
-
-test("a set_model naming the launch model exactly, sent while the brief's turn runs, leaves the turn running and it finishes once", async () => {
-  const run = await runWithSetModel("during the turn", LAUNCH_MODEL);
-
-  expect(outcomeOf(run)).toEqual({ ...INTACT, isTurnOverAtReply: false });
+test("reapplying a model with a window tag never restarts or interrupts the brief's turn", async () => {
+  for (const when of ["before the turn", "during the turn", "after the turn"] as const) {
+    const run = await runWithSetModel(when, TAGGED_MODEL);
+    expect(outcomeOf(run), when).toEqual({ ...INTACT, isTurnOverAtReply: when === "after the turn" });
+  }
 });

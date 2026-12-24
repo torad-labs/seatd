@@ -76,7 +76,13 @@ test("a transcript written afresh is read from its beginning, whether replaced, 
     said("start") + answered("new") + said("go") + answered("new again and longer than the old one");
   const running = { state: "running", at: nth("0") } as const;
   writeFileSync(path, old);
-  expect(turns.read(path, QUERY)).toMatchObject(running);
+  const original = turns.read(path, QUERY);
+  const separate = `${path}.other`;
+  writeFileSync(separate, said("go"));
+  const otherId = turns.read(separate, QUERY)?.at;
+  expect(otherId).toBeString();
+  expect(otherId).not.toBe(original?.at);
+  expect(original).toMatchObject(running);
   writeFileSync(`${path}.new`, other);
   renameSync(`${path}.new`, path);
   expect(turns.read(path, QUERY)).toMatchObject({
@@ -91,35 +97,20 @@ test("a transcript written afresh is read from its beginning, whether replaced, 
   expect(turns.read(path, QUERY)).toBeUndefined();
 });
 
-test("an input whose line has no end yet is waited for, not given up", () => {
+test("only an unterminated line containing the complete input waits for a newline", () => {
   const path = `${folder}/unfinished.jsonl`;
   const turns = new TerminalTurns();
+  for (const tail of [END, said("mine"), '{"type":"user","message":{"content":"go']) {
+    writeFileSync(path, said("before") + tail.trimEnd());
+    expect(turns.read(path, QUERY), tail).toBeUndefined();
+  }
   writeFileSync(path, said("before") + said("go").trimEnd());
   expect(turns.read(path, QUERY)).toMatchObject({ state: "waiting", at: null });
   appendFileSync(path, "\n");
   expect(turns.read(path, QUERY)).toMatchObject({ state: "running", at: nth("1") });
 });
 
-test("a line without an end is waited for only when it holds the input that is looked for", () => {
-  const path = `${folder}/unrelated.jsonl`;
-  const turns = new TerminalTurns();
-  for (const tail of [END, said("mine"), '{"type":"user","message":{"content":"go']) {
-    writeFileSync(path, said("before") + tail.trimEnd());
-    expect(turns.read(path, QUERY)).toBeUndefined();
-  }
-});
-
-test("a record has a name no record of another transcript has", () => {
-  const turns = new TerminalTurns();
-  const names = ["one", "two"].map((name) => {
-    writeFileSync(`${folder}/${name}.jsonl`, said("go"));
-    return turns.read(`${folder}/${name}.jsonl`, QUERY)?.at;
-  });
-  expect(names[0]).toBeString();
-  expect(names[1]).not.toBe(names[0]);
-});
-
-test("what was read of a running turn's transcript is not read again", () => {
+test("what was read of a running turn's transcript is not read again, and no two transcripts share a record's name", () => {
   const path = `${folder}/long.jsonl`;
   const turns = new TerminalTurns();
   const old = said("a message long enough to hold the end of a turn in its place");
@@ -132,6 +123,12 @@ test("what was read of a running turn's transcript is not read again", () => {
   appendFileSync(path, answered("more"));
   expect(turns.read(path, QUERY)).toMatchObject({ at: nth("1"), isOpener: false, reply: "more" });
   expect(new TerminalTurns().read(path, QUERY)).toMatchObject({ at: nth("1"), isOpener: true });
+  const names = ["one", "two"].map((name) => {
+    writeFileSync(`${folder}/${name}.jsonl`, said("go"));
+    return turns.read(`${folder}/${name}.jsonl`, QUERY)?.at;
+  });
+  expect(names[0]).toBeString();
+  expect(names[1]).not.toBe(names[0]);
 });
 
 test("a turn that has ended is told from the transcript as it is by then", () => {

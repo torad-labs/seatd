@@ -32,10 +32,8 @@ const SEVERAL_TOOL_CHILDREN = 3;
 const TOOL_CHILD_COUNTS = [ONE_TOOL_CHILD, SEVERAL_TOOL_CHILDREN] as const;
 const OVER_DESCRIPTOR_BUDGET = 4097;
 const RECORD_ROOT_CASES = [
-  [ONE_TOOL_CHILD, 0, "ready"],
-  [SEVERAL_TOOL_CHILDREN, 0, "ready"],
-  [ONE_TOOL_CHILD, OVER_DESCRIPTOR_BUDGET, "refused"],
-  [SEVERAL_TOOL_CHILDREN, OVER_DESCRIPTOR_BUDGET, "refused"],
+  [0, "ready"],
+  [OVER_DESCRIPTOR_BUDGET, "refused"],
 ] as const;
 
 function childWithRole(
@@ -149,67 +147,70 @@ function registerIdentity(root: string, process: { readonly pid: number; readonl
 }
 
 test.each(RECORD_ROOT_CASES)(
-  "custom record identity with %d tools and %d extra descriptors is %s",
-  async (toolChildren, extraDescriptors, expectedKind) => {
-    await withAsyncHome(async (home) => {
-      const launchRoot = `${home}/launch-root`;
-      const root = `${home}/direct-harness-root`;
-      const expectedTranscript = claudeTranscriptPath(root, home, OWNED_SESSION);
-      writeFile(expectedTranscript, "");
-      await using harness = await holdRollouts([], [], {
-        environment: { [OWNED_ROOT_KEY]: launchRoot },
-        extraDescriptors,
-        evidenceChildren: [
-          { paths: [], environment: { [OWNED_ROOT_KEY]: root, [CHILD_ROLE_KEY]: "identity" } },
-        ],
-        toolChildren,
-        toolEnvironment: { [OWNED_ROOT_KEY]: `${home}/tool-root` },
-      });
-      const observer = hostObserver();
-      const identityProcess = childWithRole(observer, harness.process, "identity");
-      registerIdentity(root, identityProcess);
-      const socketPath = `${home}/direct-${toolChildren}.sock`;
-      const receiver = inbox(socketPath);
-      try {
-        register(`${root}/.claude/sessions`, harness.process.pid, OWNED_SESSION, socketPath);
-        const world = directRootMessaging(home, observer, harness.process, launchRoot);
-        const expectedPaths = new Map<number, string | undefined>([
-          [0, expectedTranscript],
-          [OVER_DESCRIPTOR_BUDGET, undefined],
-        ]);
-        expect(world.sessions.locate(world.seat)?.path).toBe(expectedPaths.get(extraDescriptors));
-        const prepared = world.channel.prepare(
-          {
-            recipient: world.seat,
-            sender: "host",
-            messageId: `direct-root-message-${toolChildren}`,
-            text: OWNED_MESSAGE,
-            session: undefined,
-          },
-          0,
-        );
-        expect(prepared.kind).toBe(expectedKind);
-        expect(receiver.frames).toEqual([]);
-        if (prepared.kind !== "ready") {
-          return;
+  "custom record identity with %d extra descriptors is %s regardless of tool children",
+  async (extraDescriptors, expectedKind) => {
+    for (const toolChildren of TOOL_CHILD_COUNTS) {
+      const row = `${toolChildren} tool children`;
+      await withAsyncHome(async (home) => {
+        const launchRoot = `${home}/launch-root`;
+        const root = `${home}/direct-harness-root`;
+        const expectedTranscript = claudeTranscriptPath(root, home, OWNED_SESSION);
+        writeFile(expectedTranscript, "");
+        await using harness = await holdRollouts([], [], {
+          environment: { [OWNED_ROOT_KEY]: launchRoot },
+          extraDescriptors,
+          evidenceChildren: [
+            { paths: [], environment: { [OWNED_ROOT_KEY]: root, [CHILD_ROLE_KEY]: "identity" } },
+          ],
+          toolChildren,
+          toolEnvironment: { [OWNED_ROOT_KEY]: `${home}/tool-root` },
+        });
+        const observer = hostObserver();
+        const identityProcess = childWithRole(observer, harness.process, "identity");
+        registerIdentity(root, identityProcess);
+        const socketPath = `${home}/direct-${toolChildren}.sock`;
+        const receiver = inbox(socketPath);
+        try {
+          register(`${root}/.claude/sessions`, harness.process.pid, OWNED_SESSION, socketPath);
+          const world = directRootMessaging(home, observer, harness.process, launchRoot);
+          const expectedPaths = new Map<number, string | undefined>([
+            [0, expectedTranscript],
+            [OVER_DESCRIPTOR_BUDGET, undefined],
+          ]);
+          expect(world.sessions.locate(world.seat)?.path, row).toBe(expectedPaths.get(extraDescriptors));
+          const prepared = world.channel.prepare(
+            {
+              recipient: world.seat,
+              sender: "host",
+              messageId: `direct-root-message-${toolChildren}`,
+              text: OWNED_MESSAGE,
+              session: undefined,
+            },
+            0,
+          );
+          expect(prepared.kind, row).toBe(expectedKind);
+          expect(receiver.frames, row).toEqual([]);
+          if (prepared.kind !== "ready") {
+            return;
+          }
+          expect(await prepared.send(), row).toEqual({ kind: "sent" });
+          await receiver.received;
+          expect(receiver.frames.join(""), row).toContain(OWNED_MESSAGE);
+          const stalePath = claudeTranscriptPath(launchRoot, home, OWNED_SESSION);
+          const stale = afterStaleIdentity(world, { root, pid: identityProcess.pid });
+          expect(stale.path, row).toBe(stalePath);
+          expect(stale.kind, row).not.toBe("ready");
+        } finally {
+          receiver.server.stop(true);
         }
-        expect(await prepared.send()).toEqual({ kind: "sent" });
-        await receiver.received;
-        expect(receiver.frames.join("")).toContain(OWNED_MESSAGE);
-        const stalePath = claudeTranscriptPath(launchRoot, home, OWNED_SESSION);
-        const stale = afterStaleIdentity(world, { root, pid: identityProcess.pid });
-        expect(stale.path).toBe(stalePath);
-        expect(stale.kind).not.toBe("ready");
-      } finally {
-        receiver.server.stop(true);
-      }
-    });
+      });
+    }
   },
 );
 
-test.each(TOOL_CHILD_COUNTS)(
-  "transcript inspection and native messaging retain a direct root with %d tool children",
-  async (toolChildren) => {
+test("transcript inspection and native messaging retain a direct root regardless of tool children", async () => {
+  for (const toolChildren of TOOL_CHILD_COUNTS) {
+    const row = `${toolChildren} tool children`;
     await withAsyncHome(async (home) => {
       const root = `${home}/direct-harness-root`;
       const expectedTranscript = claudeTranscriptPath(root, home, OWNED_SESSION);
@@ -229,7 +230,7 @@ test.each(TOOL_CHILD_COUNTS)(
           `${home}/direct-${toolChildren}.sock`,
         );
         const world = directRootMessaging(home, observer, harness.process, root);
-        expect(world.sessions.locate(world.seat)?.path).toBe(expectedTranscript);
+        expect(world.sessions.locate(world.seat)?.path, row).toBe(expectedTranscript);
         const prepared = world.channel.prepare(
           {
             recipient: world.seat,
@@ -240,16 +241,16 @@ test.each(TOOL_CHILD_COUNTS)(
           },
           0,
         );
-        expect(prepared.kind).toBe("ready");
+        expect(prepared.kind, row).toBe("ready");
         if (prepared.kind !== "ready") {
           throw new Error("native messaging did not retain the direct harness root");
         }
-        expect(await prepared.send()).toEqual({ kind: "sent" });
+        expect(await prepared.send(), row).toEqual({ kind: "sent" });
         await receiver.received;
-        expect(receiver.frames.join("")).toContain(OWNED_MESSAGE);
+        expect(receiver.frames.join(""), row).toContain(OWNED_MESSAGE);
       } finally {
         receiver.server.stop(true);
       }
     });
-  },
-);
+  }
+});

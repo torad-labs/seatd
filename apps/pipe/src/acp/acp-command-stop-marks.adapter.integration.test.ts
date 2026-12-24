@@ -31,21 +31,6 @@ async function signalsOf(stopping: Stopping): Promise<number> {
   return signals;
 }
 
-test("a stop leaves its mark as sent, and a stop asked of another connection of the same folder sends no second signal", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const stopping = await counting(scene, "call-marked");
-    const first = stopping.stops();
-    expect((await stopNamed(first, "call-marked")).outcome).toBe("pending");
-    expect(await Bun.file(`${scene.witness.dir}/signalled/${stopping.token}`).text()).toBe("sent\n");
-    first.close();
-    const second = stopping.stops();
-    expect((await stopNamed(second, "call-marked")).outcome).toBe("pending");
-    expect(isProcessRunning(stopping.child.pid)).toBe(true);
-    expect(await signalsOf(stopping)).toBe(1);
-    second.close();
-  });
-});
-
 test("an intent left by a translator that ended before it said the signal was sent is never followed by a signal, and is never taken for one sent: the stop is uncertain", async () => {
   await inScene(PLAIN, async (scene) => {
     const stopping = await counting(scene, "call-intent");
@@ -55,31 +40,20 @@ test("an intent left by a translator that ended before it said the signal was se
     const lines: string[] = [];
     const stops = stopping.stops(lines);
     // Whether the signal went out before that translator ended, nothing says: none is sent, and none is claimed.
-    expect((await stopNamed(stops, "call-intent")).outcome).toBe("uncertain");
+    const asked = await stopNamed(stops, "call-intent");
+    if (asked.outcome !== "uncertain") {
+      throw new Error(`the stop was ${asked.outcome}, not uncertain`);
+    }
     expect((await stopNamed(stops, "call-intent")).outcome).toBe("uncertain");
     expect(isProcessRunning(stopping.child.pid)).toBe(true);
     expect(await Bun.file(mark).text()).toBe("intent\n");
     expect(lines.join("\n")).toContain("an earlier stop of it may have been sent");
     expect(await signalsOf(stopping)).toBe(0);
-    stops.close();
-  });
-});
-
-test("a command whose earlier stop is uncertain and which is gone when Stop is pressed is said to be no longer running, not stopped", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const stopping = await counting(scene, "call-intent-gone");
-    await Bun.write(`${scene.witness.dir}/signalled/${stopping.token}`, "intent\n");
-    const first = stopping.stops();
-    const asked = await stopNamed(first, "call-intent-gone");
-    if (asked.outcome !== "uncertain") {
-      throw new Error(`the stop was ${asked.outcome}, not uncertain`);
-    }
-    // It ends, by the test's hand: the watch the uncertain stop left sees it, and no later stop calls it stopped.
-    ownGroup(process, stopping.child)();
+    // Once the probe ends the command, the watch sees its exit but cannot credit the uncertain stop.
     await stopping.child.exited;
     expect(await asked.ended).toBe(true);
-    expect(await stopNamed(first, "call-intent-gone")).toEqual({ outcome: "none" });
-    first.close();
+    expect(await stopNamed(stops, "call-intent")).toEqual({ outcome: "none" });
+    stops.close();
   });
 });
 
@@ -179,9 +153,13 @@ test("a launch has, from its announcement, the record that no stop was begun on 
     // The one whose record is gone may have been signalled before, for all the folder says: it is sent nothing.
     expect((await stopNamed(stops, "call-unrecorded")).outcome).toBe("uncertain");
     expect(await Bun.file(`${scene.witness.dir}/signalled/${lost.token}`).exists()).toBe(false);
+    stops.close();
+    const reopened = kept.stops();
+    expect((await stopNamed(reopened, "call-recorded")).outcome).toBe("pending");
+    expect(isProcessRunning(kept.child.pid)).toBe(true);
     expect(await signalsOf(kept)).toBe(1);
     expect(await signalsOf(lost)).toBe(0);
-    stops.close();
+    reopened.close();
   });
 });
 
@@ -233,34 +211,24 @@ test("a mark that says a signal was sent, beside the record that no stop was beg
   });
 });
 
-test("a launch announced with no record that no stop was begun has, once stopped, its mark alone: another connection of the folder reads it as a signal sent, joins that stop and sends nothing more", async () => {
-  await inScene(PLAIN, async (scene) => {
-    await Bun.$`rmdir ${scene.witness.dir}/unsignalled`.quiet();
-    const stopping = await counting(scene, "call-earlier-token");
-    const first = stopping.stops();
-    expect((await stopNamed(first, "call-earlier-token")).outcome).toBe("pending");
-    first.close();
-    expect(await Bun.file(`${scene.witness.dir}/signalled/${stopping.token}`).text()).toBe("sent\n");
-    expect(await Bun.file(`${scene.witness.dir}/unsignalled/${stopping.token}`).exists()).toBe(false);
-    const second = stopping.stops();
-    expect((await stopNamed(second, "call-earlier-token")).outcome).toBe("pending");
-    expect(await signalsOf(stopping)).toBe(1);
-    second.close();
-  });
-});
-
 /** What the folder of a launch whose hook made no record of no stop is like when a stop is asked of it. */
 const UNRECORDED = [
   {
     folder: "has no place for such a record, as one an earlier translator made has none",
     isPlaceThere: false,
+    replays: ["pending"],
   },
-  { folder: "has the place for one, in which a hook older than the record made none", isPlaceThere: true },
+  {
+    folder: "has the place for one, in which a hook older than the record made none",
+    isPlaceThere: true,
+    replays: ["pending"],
+  },
+  { folder: "has no unsignalled directory and hands off immediately", isPlaceThere: false, replays: [] },
 ] as const;
 
 test.each(UNRECORDED)(
-  "a launch announced with no record that no stop was begun, in a folder that $folder, never had one to lose: with no mark it is one no stop was begun on, as it was before there was such a record, and a stop signals it once",
-  async ({ isPlaceThere }) => {
+  "a legacy launch in a folder that $folder is signalled once, even on replay and a new connection",
+  async ({ isPlaceThere, replays }) => {
     await inScene(PLAIN, async (scene) => {
       const place = `${scene.witness.dir}/unsignalled`;
       await Bun.$`rmdir ${place}`.quiet();
@@ -271,10 +239,17 @@ test.each(UNRECORDED)(
       const stops = stopping.stops();
       expect((await stopNamed(stops, "call-unrecorded-ever")).outcome).toBe("pending");
       expect(await Bun.file(`${scene.witness.dir}/signalled/${stopping.token}`).text()).toBe("sent\n");
-      // What was done to it is recorded from here on as for any launch: asked again, it is sent nothing more.
-      expect((await stopNamed(stops, "call-unrecorded-ever")).outcome).toBe("pending");
-      expect(await signalsOf(stopping)).toBe(1);
+      // Replay on this connection and then across handoff.
+      for (const expected of replays) {
+        expect((await stopNamed(stops, "call-unrecorded-ever")).outcome).toBe(expected);
+      }
       stops.close();
+      expect(await Bun.file(`${scene.witness.dir}/signalled/${stopping.token}`).text()).toBe("sent\n");
+      expect(await Bun.file(`${place}/${stopping.token}`).exists()).toBe(false);
+      const reopened = stopping.stops();
+      expect((await stopNamed(reopened, "call-unrecorded-ever")).outcome).toBe("pending");
+      expect(await signalsOf(stopping)).toBe(1);
+      reopened.close();
     });
   },
 );

@@ -24,39 +24,29 @@ const END_TURN_ASSISTANT = frame({
   ]),
 });
 
-test("mid-turn end_turn fires at settled operation boundaries before session end", () => {
-  const unclosed: Trace = [USER_1, PROMPT_1, END_TURN_ASSISTANT];
-  const invariants = violationsOf(unclosed, { isEnd: false }).map((violation) => violation.invariant);
-  expect(invariants).toContain(INVARIANT);
-});
-
-test("mid-turn end_turn fires across intervening permission cards and steered user echoes", () => {
-  const withCard: Trace = [
-    USER_1,
-    PROMPT_1,
-    END_TURN_ASSISTANT,
-    ASK,
-    REPLY,
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    result("user-1"),
-    SETTLED,
+test("a premature end_turn is visible immediately and stays wrong across a card or steer echo", () => {
+  const opener = [USER_1, PROMPT_1];
+  const done: TraceEvent = { kind: "prompt_end", prompt: 1, ending: "done" };
+  const cases: readonly [string, Trace, Trace][] = [
+    ["permission card", opener, [ASK, REPLY, done]],
+    [
+      "steer echo",
+      [...opener, USER_2, PROMPT_2],
+      [echo("user-2"), done, { kind: "prompt_end", prompt: 2, ending: "done" }],
+    ],
   ];
-  const withEcho: Trace = [
-    USER_1,
-    PROMPT_1,
-    USER_2,
-    PROMPT_2,
-    END_TURN_ASSISTANT,
-    echo("user-2"),
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: "done" },
-    result("user-1"),
-    SETTLED,
-  ];
-  expect(violationsOf(withCard, { isEnd: true }).map((violation) => violation.invariant)).toContain(
-    INVARIANT,
-  );
-  expect(violationsOf(withEcho, { isEnd: true }).map((violation) => violation.invariant)).toContain(
-    INVARIANT,
-  );
+  for (const [label, prefix, events] of cases) {
+    const early = [...prefix, END_TURN_ASSISTANT];
+    const settled = [...early, ...events, result("user-1"), SETTLED];
+    for (const [trace, isEnd] of [
+      [early, false],
+      [settled, true],
+    ] as const) {
+      const violations = violationsOf(trace, { isEnd });
+      expect(
+        violations.map((found) => found.invariant),
+        `${label}, settled: ${isEnd}`,
+      ).toContain(INVARIANT);
+    }
+  }
 });

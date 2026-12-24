@@ -49,49 +49,39 @@ test("a run of every scenario, all passing, against a launcher that is there lea
   expect(productRunFaults(reportOf())).toEqual([]);
 });
 
-test("each form a release ships is checked under its own label, in the order named", () => {
-  expect(productFormsOf([`slim=${SLIM}`, `full=${FULL}`])).toEqual({
+test("launcher labels and paths are independently unique; embedded equals signs belong to the path", () => {
+  const pathWithEquals = "/proof/a=b/seatd-pipe";
+  expect(productFormsOf([`slim=${pathWithEquals}`, `full=${FULL}`])).toEqual({
     forms: [
-      { label: "slim", launcher: SLIM },
+      { label: "slim", launcher: pathWithEquals },
       { label: "full", launcher: FULL },
     ],
     faults: [],
   });
+  const { faults } = productFormsOf([`slim=${SLIM}`, `full=${SLIM}`]);
+  expect(faults).toEqual([expect.stringContaining("the forms slim and full name one launcher")]);
+  expect(productFormsOf([`slim=${SLIM}`, `slim=${FULL}`]).faults).toEqual(["the form slim is named twice"]);
 });
 
-test("a path holding an equals sign is the launcher's whole path", () => {
-  expect(productFormsOf(["slim=/proof/a=b/seatd-pipe"]).forms).toEqual([
-    { label: "slim", launcher: "/proof/a=b/seatd-pipe" },
-  ]);
-});
-
-test("no form named is no check: the scenarios would build a launcher of their own", () => {
+test("missing and malformed forms are parse failures, unlike a named form with a blank launcher", () => {
   expect(productFormsOf([])).toEqual({
     forms: [],
     faults: [expect.stringContaining("no form of the launcher is named")],
   });
-});
-
-test.each([SLIM, "=slim", "Slim=/proof/slim/seatd-pipe", ""])("%j names no form", (arg) => {
-  expect(productFormsOf([arg])).toEqual({ forms: [], faults: [expect.stringContaining("names no form")] });
-});
-
-test("two forms naming one launcher would check one program twice and the other not at all", () => {
-  const { faults } = productFormsOf([`slim=${SLIM}`, `full=${SLIM}`]);
-  expect(faults).toEqual([expect.stringContaining("the forms slim and full name one launcher")]);
-});
-
-test("a form named twice is said", () => {
-  expect(productFormsOf([`slim=${SLIM}`, `slim=${FULL}`]).faults).toEqual(["the form slim is named twice"]);
-});
-
-test.each(["", "  "])("a form whose launcher is %j is kept and names no launcher", (launcher) => {
-  const named = productFormsOf([`slim=${launcher}`, `full=${launcher}`]);
-  expect(named.faults).toEqual([]);
-  expect(named.forms).toHaveLength(2);
-  expect(productPreconditionFaults({ ...THERE, launcher, isLauncherThere: false })).toEqual([
-    expect.stringContaining("it names no launcher"),
-  ]);
+  for (const arg of [SLIM, "=slim", "Slim=/proof/slim/seatd-pipe", ""]) {
+    expect(productFormsOf([arg]), arg).toEqual({
+      forms: [],
+      faults: [expect.stringContaining("names no form")],
+    });
+  }
+  for (const launcher of ["", "  "]) {
+    const named = productFormsOf([`slim=${launcher}`, `full=${launcher}`]);
+    expect(named.faults).toEqual([]);
+    expect(named.forms).toHaveLength(2);
+    expect(productPreconditionFaults({ ...THERE, launcher, isLauncherThere: false })).toEqual([
+      expect.stringContaining("it names no launcher"),
+    ]);
+  }
 });
 
 test("a launcher that is not there, and each file of the check that is missing, is said", () => {
@@ -109,16 +99,12 @@ test("a launcher that is not there, and each file of the check that is missing, 
   ]);
 });
 
-test.each([PRODUCT_SCENARIOS - 1, PRODUCT_SCENARIOS + 1, 0])(
-  "a run of %d scenarios is not the product check",
-  (ran) => {
+test("a full scenario count is necessary but cannot hide a missing product file", () => {
+  for (const ran of [0, PRODUCT_SCENARIOS - 1, PRODUCT_SCENARIOS + 1]) {
     expect(productRunFaults(reportOf(new Map(), ran))).toContain(
       `${ran} scenario(s) ran, where the product check has ${PRODUCT_SCENARIOS}`,
     );
-  },
-);
-
-test("a file of the check that no scenario ran from is said, though the count is right", () => {
+  }
   const [absent] = PRODUCT_FILES;
   const cases: string[] = [];
   for (let index = 0; index < PRODUCT_SCENARIOS; index += 1) {
@@ -128,7 +114,7 @@ test("a file of the check that no scenario ran from is said, though the count is
   expect(faults).toContain(`no scenario of ${absent} ran`);
 });
 
-test.each([
+const unsuccessful = [
   { label: "skipped", body: "<skipped />", said: "1 scenario(s) were left out" },
   { label: "marked todo", body: '<skipped message="TODO" />', said: "1 scenario(s) were left out" },
   {
@@ -136,11 +122,17 @@ test.each([
     body: '<failure message="expected 1" type="AssertionError">at x</failure>',
     said: "1 scenario(s) failed",
   },
-])("a scenario $label fails the check, though every scenario is in the report", ({ body, said }) => {
-  const faults = productRunFaults(reportOf(new Map([[MARKED, body]])));
-  expect(faults).toHaveLength(1);
-  expect(faults[0]).toStartWith(said);
-  expect(faults[0]).toContain(`scenario ${MARKED}`);
+] as const;
+
+test("each unfinished or failed scenario identifies itself and changes the corresponding total", () => {
+  for (const { label, body, said } of unsuccessful) {
+    const report = reportOf(new Map([[MARKED, body]]));
+    const faults = productRunFaults(report);
+    expect(faults, label).toHaveLength(1);
+    expect(faults[0], label).toStartWith(said);
+    expect(faults[0], label).toContain(`scenario ${MARKED}`);
+    expect(productRunTotals(report), label).toContain(`${PRODUCT_SCENARIOS - 1} passed`);
+  }
 });
 
 test("a form's totals count its scenarios, and how many passed, failed and were left out", () => {

@@ -18,7 +18,7 @@ describe("how a refused seat ended, beside the sentence", () => {
     );
   });
 
-  test("the fields the daemon knows follow the reason, and a reader gets them back", () => {
+  test("ended seat details pass the frame guard and survive the wire round trip", () => {
     const frame = buildErrorFrame({
       code: "UNKNOWN_SEAT",
       reason: "unknown seat: probe (exited, exit 2)",
@@ -37,6 +37,8 @@ describe("how a refused seat ended, beside the sentence", () => {
         ended: { exitCode: 2, end: "natural", endedAt: ENDED_AT_MS },
       },
     });
+    const minimal = buildErrorFrame({ code: "UNKNOWN_SEAT", reason: "r", ended: { exitCode: 1 } });
+    expect(guardFrame(minimal).ok).toBe(true);
   });
 
   test("a signal is named, and a seat that was killed has no exit code", () => {
@@ -58,10 +60,5 @@ describe("how a refused seat ended, beside the sentence", () => {
       ok: true,
       value: { ok: false, error: "UNKNOWN_SEAT", reason: "unknown seat: probe" },
     });
-  });
-
-  test("the frame guard passes a refusal with these fields on, as it passes any added key", () => {
-    const frame = buildErrorFrame({ code: "UNKNOWN_SEAT", reason: "r", ended: { exitCode: 1 } });
-    expect(guardFrame(frame).ok).toBe(true);
   });
 });

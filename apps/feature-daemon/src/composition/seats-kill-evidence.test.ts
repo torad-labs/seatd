@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { runList } from "#features/seats/seat-list.handler.ts";
@@ -99,29 +99,23 @@ test("a Stop by episode on a containment whose processes can leave is refused be
   await until(() => !world.seats.isAlive(child));
 });
 
-describe("the retries of a scope stop that keeps failing", () => {
-  test("send no signal to a process whose exact handle is not bound, where a signal would be queued for later", async () => {
+test("the retries of a failing scope stop are backed by SIGKILL through a bound handle, never by a signal that would be queued for a later process", async () => {
+  for (const [isBound, sent] of [
+    [true, ["SIGKILL"]],
+    [false, []],
+  ] as const) {
     const world = createSeatWorld({ isCapping: true });
-    const child = seatNamed("child");
-    const spawned = await world.spawned(spawnRequest("child"));
-    const held = world.processOf(spawned);
-    held.stopExact = (): Promise<boolean> => Promise.resolve(false);
-    world.scopes.failNextStops(1);
-
-    await world.seats.kill(child);
-    await runStopRetries(world, 2);
-
-    expect(world.scopes.stops).toHaveLength(2);
-    expect(held.signals).toEqual([]);
-  });
-
-  test("still back the stop up with a signal to a process one is bound to, as a Stop by name always did", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const spawned = await world.spawned(spawnRequest("child"));
+    const held = world.processOf(await world.spawned(spawnRequest("child")));
+    if (!isBound) {
+      held.stopExact = (): Promise<boolean> => Promise.resolve(false);
+    }
     world.scopes.failNextStops(1);
 
     await world.seats.kill(seatNamed("child"));
+    await runStopRetries(world, 2);
 
-    expect(world.processOf(spawned).signals).toEqual(["SIGKILL"]);
-  });
+    const label = `bound: ${isBound}`;
+    expect(world.scopes.stops, label).toHaveLength(2);
+    expect(held.signals, label).toEqual([...sent]);
+  }
 });

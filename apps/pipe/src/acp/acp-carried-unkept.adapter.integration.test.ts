@@ -80,23 +80,6 @@ function connected(world: CarriedWorld): { readonly first: Translator; readonly 
   return { first, witness: first.connect() };
 }
 
-test("a row whose record the file system refused is shown as unresolved once its connection closes: its Stop is refused, nothing is signalled or watched, and its folder is kept with what it recorded", async () => {
-  await inCarriedWorld(async (world) => {
-    const { first, witness } = connected(world);
-    // Where the folder keeps its rows is now a file: no row's record can be put there.
-    await Bun.$`rm -rf ${witness.dir}/rows`.quiet();
-    await Bun.write(`${witness.dir}/rows`, "");
-    const shell = await world.serve(witness, { callId: "call-a", rowId: ROW });
-    witness.close();
-
-    expect(await seenOf(first, shell)).toEqual(LEFT_UNRESOLVED);
-    const kept = await namesUnder(witness.dir);
-    expect(kept).toContain("owner.json");
-    expect(kept.filter((name) => name.startsWith("launches/"))).toHaveLength(1);
-    expect(kept.filter((name) => name.startsWith("signalled"))).toEqual([]);
-  });
-});
-
 test("a row that is known by no name a record takes leaves no earlier record of itself, and is shown as unresolved once its connection closes; its folder is kept, and a later translator is told nothing of the row", async () => {
   await inCarriedWorld(async (world) => {
     const { first, witness } = connected(world);
@@ -148,7 +131,7 @@ test("a folder made with no lease goes with its connection, and its rows do not 
   });
 });
 
-test("a row that was told its end on its own connection is not shown again, recorded or not", async () => {
+test("a row that was told its end on its own connection is not shown again, recorded or not; a later row of its id is a new one, said again when it is not recorded either", async () => {
   await inCarriedWorld(async (world) => {
     const first = world.translator({ session: SESSION, lease: undefined });
     const witness = first.connect();
@@ -159,6 +142,29 @@ test("a row that was told its end on its own connection is not shown again, reco
     expect(first.witnesses.carried.rows()).toEqual([]);
     expect(first.witnesses.carried.listed()).toEqual([]);
     expect(first.lines).not.toContain(SHOWN_UNRESOLVED);
+  });
+  await inCarriedWorld(async (world) => {
+    const { first, witness } = connected(world);
+    // Where the folder keeps its rows is now a file: no row's record can be put there.
+    await Bun.$`rm -rf ${witness.dir}/rows`.quiet();
+    await Bun.write(`${witness.dir}/rows`, "");
+    await world.serve(witness, { callId: "call-a", rowId: ROW });
+    const row = {
+      rowId: ROW,
+      toolUseId: "call-a",
+      launchName: "call-a",
+      launch: undefined,
+      taskType: "local_bash",
+      isBackgrounded: true,
+      description: SERVE,
+    } as const;
+    const saidNotRecorded = (): number => first.lines.filter((line) => line.startsWith(NOT_RECORDED)).length;
+    witness.noteRow?.(row);
+    expect(saidNotRecorded()).toBe(1);
+    witness.noteRowEnded?.(ROW);
+    witness.noteRow?.(row);
+    expect(saidNotRecorded()).toBe(2);
+    witness.close();
   });
 });
 

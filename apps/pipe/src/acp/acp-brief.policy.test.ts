@@ -54,10 +54,18 @@ function input(overrides: Partial<BriefInput> = {}): BriefInput {
   };
 }
 
-test("Desktop's prompt, a server's instructions and an always-loaded tool's description and schema arrive whole", () => {
+const own =
+  "Your own configuration has an MCP server of this name, and that one is the server your calls reach";
+
+test("the folder brief includes Desktop's whole prompt and instructions but defers tools not always loaded", () => {
   const brief = sessionBriefOf(input()) ?? "";
 
   expect(brief).toContain(DESKTOP_PROMPT);
+  expect(brief).not.toContain(own);
+  expect(brief).toContain(
+    "These are the model ids Claude Desktop accepts, exactly as written. Pass one whole wherever a tool takes `model`: `claude-fable-5-2`, `claude-opus-5-5`.",
+  );
+
   expect(brief).toContain(SESSION_INSTRUCTIONS);
   expect(brief).toContain(START_DESCRIPTION);
   expect(brief).toContain(JSON.stringify(START_SCHEMA));
@@ -66,36 +74,22 @@ test("Desktop's prompt, a server's instructions and an always-loaded tool's desc
   );
   expect(brief).toContain("Memory law zeta-41.");
   expect(brief).toContain("- deploy: ships it");
-});
-
-test("a tool Desktop does not load up front is named with where its whole definition is read", () => {
-  const brief = sessionBriefOf(input()) ?? "";
-
   expect(brief).toContain("Tools of `ccd_session` to read before the first call: `list_start_targets`.");
   expect(brief).toContain("read that file before your first call to the tool");
   expect(brief).not.toContain("Lists places.");
-});
-
-test("a server Desktop said nothing of is named with where agy keeps its instructions and tools", () => {
-  const brief = sessionBriefOf(input()) ?? "";
-
   expect(brief).toContain("### Server `exa`");
   expect(brief).toContain(
     "They are in its folder, `<appDataDir>/mcp/exa/` (`instructions.md` when it gives any, and one schema file per tool)",
   );
+  expect(brief).toContain("their tools cannot be called here: `ast-grep`.");
+  expect(brief).toContain(
+    '`call_mcp_tool` (`ServerName: "<server>"`, `ToolName: "<tool>"`, `Arguments: { ... }`)',
+  );
 });
 
-test("a server the agent's own config also names is said to be the agent's own", () => {
-  const own =
-    "Your own configuration has an MCP server of this name, and that one is the server your calls reach";
-  expect(sessionBriefOf(input()) ?? "").not.toContain(own);
-
-  const servers = [{ name: "exa", instructions: undefined, tools: undefined, isAgentsOwn: true }];
-  expect(sessionBriefOf(input({ servers })) ?? "").toContain(`### Server \`exa\`\n\n${own}`);
-});
-
-test("a tool's Desktop name is written as Desktop writes it, whatever the server's name holds", () => {
+test("server provenance and tool spelling survive Desktop name normalization", () => {
   const servers = [
+    { name: "exa", instructions: undefined, tools: undefined, isAgentsOwn: true },
     {
       name: "Claude Browser",
       instructions: undefined,
@@ -103,21 +97,13 @@ test("a tool's Desktop name is written as Desktop writes it, whatever the server
     },
   ];
   const brief = sessionBriefOf(input({ servers })) ?? "";
+  expect(brief).toContain(`### Server \`exa\`\n\n${own}`);
   expect(brief).toContain(
     "#### `Claude Browser` tool `navigate` (Claude Desktop's `mcp__Claude_Browser__navigate`)",
   );
 });
 
-test("agy is told its tools go through call_mcp_tool", () => {
-  expect(sessionBriefOf(input()) ?? "").toContain(
-    '`call_mcp_tool` (`ServerName: "<server>"`, `ToolName: "<tool>"`, `Arguments: { ... }`)',
-  );
-});
-
-test("the model ids Desktop accepts are listed exactly, and a list that could not be had is said with its reason", () => {
-  expect(sessionBriefOf(input())).toContain(
-    "These are the model ids Claude Desktop accepts, exactly as written. Pass one whole wherever a tool takes `model`: `claude-fable-5-2`, `claude-opus-5-5`.",
-  );
+test("without Desktop model ids the brief gives the gateway's or says why there are none; with nothing to say there is no brief", () => {
   expect(sessionBriefOf(input({ models: { kind: "gateway", ids: ["claude-opus-5-5"] } }))).toContain(
     "Claude Desktop gave this session no list of model ids, so these are the ids its gateway serves, exactly as written. Pass one whole wherever a tool takes `model`: `claude-opus-5-5`.",
   );
@@ -130,13 +116,6 @@ test("the model ids Desktop accepts are listed exactly, and a list that could no
     "No list of model ids reached this session: Claude Desktop passed none, and the gateway answered HTTP 400.",
   );
   expect(missing).toContain("leave `model` out so the session inherits, and say that you did");
-});
-
-test("servers the person's share keeps off are named as not callable", () => {
-  expect(sessionBriefOf(input())).toContain("their tools cannot be called here: `ast-grep`.");
-});
-
-test("with nothing of Desktop's or the person's to give there is no brief", () => {
   expect(
     sessionBriefOf({
       desktopPrompt: undefined,

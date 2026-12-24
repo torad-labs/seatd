@@ -52,7 +52,7 @@ describe("a seat's launch section", () => {
 });
 
 describe("a seat's launch argv held to its budget", () => {
-  test("cuts the argument that crosses the budget, leaves the rest out and says so", () => {
+  test("argv truncation honors the total budget and never splits a surrogate pair", () => {
     const bounded = boundedArgv([PROGRAM, "--print", "x".repeat(PROMPT_UNITS), "--model", "opus"]);
     expect(bounded.isCut).toBe(true);
     const [program, flag, prompt, ...rest] = bounded.argv;
@@ -60,25 +60,19 @@ describe("a seat's launch argv held to its budget", () => {
     expect(prompt?.endsWith(LAUNCH_ARGUMENT_CUT_MARKER)).toBe(true);
     expect(rest).toEqual([]);
     expect(bounded.argv.join("").length).toBe(MAX_LAUNCH_ARGV_UNITS);
-  });
-});
-
-describe("a seat's launch section, cut and read back", () => {
-  test("never splits a surrogate pair where it cuts", () => {
     const room = MAX_LAUNCH_ARGV_UNITS - LAUNCH_ARGUMENT_CUT_MARKER.length;
     // The pair would straddle the cut: its high half is the last unit that fits.
     const argument = `${"x".repeat(room - 1)}😀${"y".repeat(HIGH_SURROGATE_AT_EDGE)}`;
     const [cut] = boundedArgv([argument]).argv;
     expect(cut).toBe(`${"x".repeat(room - 1)}${LAUNCH_ARGUMENT_CUT_MARKER}`);
   });
+});
 
-  test("is undefined from a daemon that predates it, for null, and for a section this build cannot read", () => {
+describe("a seat's launch section, cut and read back", () => {
+  test("malformed launch sections are absent; a known working directory can outlive its process", () => {
     expect(readSeatLaunchSection({})).toBeUndefined();
     expect(readSeatLaunchSection({ launch: null })).toBeUndefined();
     expect(readSeatLaunchSection({ launch: { argv: [PROGRAM] } })).toBeUndefined();
-  });
-
-  test("reads a launch whose process does not exist yet, and an unknown requester, as undefined parts", () => {
     expect(
       readSeatLaunchSection({
         launch: { argv: null, isArgvCut: false, workDir: "/srv", requester: null, startedAt: null },

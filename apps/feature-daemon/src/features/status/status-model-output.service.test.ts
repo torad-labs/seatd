@@ -50,18 +50,16 @@ function world(): {
   return { readings, activity, service };
 }
 
-test("a working seat's reading carries what its transcript said of its model's output, and its status does not", async () => {
-  const { readings, activity, service } = world();
-  activity.set(builder, "working");
-  activity.setModel(builder, TOOL_AT_WORK);
-  const status = statusValue(await service.status(builder));
-  expect(readings).toEqual([{ state: "working", source: "process", at: READ_AT, model: TOOL_AT_WORK }]);
-  expect(JSON.stringify(status)).not.toContain("waitingOn");
-});
-
-test("a reading whose transcript said nothing of the model carries nothing", async () => {
+test("model evidence, when present, reaches activity readers but never the status reply", async () => {
   const { readings, activity, service } = world();
   activity.set(builder, "working");
   await service.status(builder);
   expect(readings).toEqual([{ state: "working", source: "process", at: READ_AT }]);
+  activity.setModel(builder, TOOL_AT_WORK);
+  const status = statusValue(await service.status(builder));
+  expect(readings).toEqual([
+    { state: "working", source: "process", at: READ_AT },
+    { state: "working", source: "process", at: READ_AT, model: TOOL_AT_WORK },
+  ]);
+  expect(JSON.stringify(status)).not.toContain("waitingOn");
 });

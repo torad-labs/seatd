@@ -11,23 +11,25 @@ import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-pe
 const HOME = "/home/zq";
 const NOT_TEXT = 7;
 
-test.each([
-  ["a relative path rule", { allow: ["Read(./src/**)"] }],
-  ["a single-slash path rule, whose root is not said", { allow: ["Read(/src/**)"] }],
-  ["a bracket glob", { deny: ["Read(//data/[ab]/**)"] }],
-  ["a brace glob", { deny: ["Read(//data/{a,b}/**)"] }],
-  ["a Bash glob inside the command", { deny: ["Bash(git * main)"] }],
-  ["a specifier on a tool with none to read", { allow: ["Task(reviewer)"] }],
-  ["a specifier on an MCP tool", { allow: ["mcp__files__read(x)"] }],
-  ["a rule that is not text", { allow: [NOT_TEXT] }],
-  ["a rule with a space after the name", { ask: [`${START_SESSION} `] }],
-  ["a launch rule with a trailing glob", { ask: [`${START_SESSION}*`] }],
-  ["a relative folder grant", { additionalDirectories: ["work/other"] }],
-  ["a folder grant that is not text", { additionalDirectories: [null] }],
-  ["a kind that is not a list", { deny: "Bash" }],
-  ["a kind it does not take", { defaultMode: "plan" }],
-] as const)("a write with %s is refused whole", (_name, permissions) => {
-  expect(permissionScopeOf({ permissions }, HOME)).toBeUndefined();
+test("a single unsupported rule or malformed grant rejects the entire permission write", () => {
+  for (const [name, permissions] of [
+    ["a relative path rule", { allow: ["Read(./src/**)"] }],
+    ["a single-slash path rule, whose root is not said", { allow: ["Read(/src/**)"] }],
+    ["a bracket glob", { deny: ["Read(//data/[ab]/**)"] }],
+    ["a brace glob", { deny: ["Read(//data/{a,b}/**)"] }],
+    ["a Bash glob inside the command", { deny: ["Bash(git * main)"] }],
+    ["a specifier on a tool with none to read", { allow: ["Task(reviewer)"] }],
+    ["a specifier on an MCP tool", { allow: ["mcp__files__read(x)"] }],
+    ["a rule that is not text", { allow: [NOT_TEXT] }],
+    ["a rule with a space after the name", { ask: [`${START_SESSION} `] }],
+    ["a launch rule with a trailing glob", { ask: [`${START_SESSION}*`] }],
+    ["a relative folder grant", { additionalDirectories: ["work/other"] }],
+    ["a folder grant that is not text", { additionalDirectories: [null] }],
+    ["a kind that is not a list", { deny: "Bash" }],
+    ["a kind it does not take", { defaultMode: "plan" }],
+  ] as const) {
+    expect(permissionScopeOf({ permissions }, HOME), name).toBeUndefined();
+  }
 });
 
 test("a home path is refused where no home is known, and taken where one is", () => {

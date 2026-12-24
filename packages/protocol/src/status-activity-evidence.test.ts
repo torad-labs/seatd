@@ -13,15 +13,12 @@ const evidence = {
 } as const;
 
 describe("additive activity evidence", () => {
-  test("truthful uncertainty and nullable CPU samples survive decoding", () => {
+  test("optional evidence accepts future vocabulary but not malformed uncertainties", () => {
     expect(readActivityEvidence({ evidence })).toEqual({
       ok: true,
       value: { evidence: { ...evidence, cpuDeltaTicks: undefined } },
     });
     expect(readActivityEvidence({ state: "working" })).toEqual({ ok: true, value: {} });
-  });
-
-  test("future evidence enums degrade to unknown without losing the observation", () => {
     expect(
       readActivityEvidence({
         evidence: { ...evidence, state: "paused", coverage: "remote", cpuDeltaTicks: 4 },
@@ -30,9 +27,6 @@ describe("additive activity evidence", () => {
       ok: true,
       value: { evidence: { ...evidence, state: "unknown", coverage: "unknown", cpuDeltaTicks: 4 } },
     });
-  });
-
-  test("malformed uncertainty is refused instead of disappearing from the result", () => {
     expect(readActivityEvidence({ evidence: { ...evidence, uncertainties: [1] } })).toMatchObject({
       ok: false,
     });

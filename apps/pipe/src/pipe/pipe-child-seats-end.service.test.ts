@@ -9,53 +9,35 @@ import { drawerOf, exitedWith, notifications, scene, TASK, UNREPORTED } from "./
  * status.
  */
 
-test("one failed Stop delivery, then the seat leaves the roster, claims no terminal status", async () => {
-  const afterwards = [
-    { name: "row gone", after: [] },
-    { name: "exit without code or signal", after: [exitedWith({})] },
-  ];
-  for (const { name, after } of afterwards) {
-    const watched = scene(errOf("the scope stop was not delivered"));
+const UNDELIVERED = "the scope stop was not delivered";
+
+test("a Stop with no exit seen, delivered or not, ends no task: the seat leaves the list unreported", async () => {
+  for (const { name, answer, after, told } of [
+    { name: "delivered, row gone", answer: ok(undefined), after: [], told: "success" },
+    { name: "failed, row gone", answer: errOf(UNDELIVERED), after: [], told: "error" },
+    { name: "failed, no code or signal", answer: errOf(UNDELIVERED), after: [exitedWith({})], told: "error" },
+  ]) {
+    const watched = scene(answer);
     try {
       await watched.watcher.pollOnce();
       await watched.stop();
+      expect(notifications(watched.frames()), name).toEqual([]);
+      expect(drawerOf(watched.frames()), name).toMatchObject([Object.fromEntries([["task_id", TASK]])]);
+
       watched.rows.current = after;
       await watched.watcher.pollOnce();
       const frames = watched.frames();
-      expect({ name, notifications: notifications(frames) }).toEqual({ name, notifications: [] });
-      expect(frames.filter((frame) => frame.type === "control_response")).toMatchObject([
-        { response: { subtype: "error" } },
-      ]);
-      expect(frames.findLast((frame) => frame.task_id === TASK)).toMatchObject({
-        subtype: "task_progress",
-        summary: UNREPORTED,
-      });
-      expect(drawerOf(frames)).toEqual([]);
+      expect(notifications(frames), name).toEqual([]);
+      const answers = frames.filter((frame) => frame.type === "control_response");
+      expect(answers, name).toMatchObject([{ response: { subtype: told } }]);
+      expect(
+        frames.findLast((frame) => frame.task_id === TASK),
+        name,
+      ).toMatchObject({ subtype: "task_progress", summary: UNREPORTED });
+      expect(drawerOf(frames), name).toEqual([]);
     } finally {
       watched.watcher.stop();
     }
-  }
-});
-
-test("a delivered Stop with no exit seen is an acknowledgement only: the task is not ended by it", async () => {
-  const watched = scene(ok(undefined));
-  try {
-    await watched.watcher.pollOnce();
-    await watched.stop();
-    expect(notifications(watched.frames())).toEqual([]);
-    expect(drawerOf(watched.frames())).toMatchObject([Object.fromEntries([["task_id", TASK]])]);
-
-    watched.rows.current = [];
-    await watched.watcher.pollOnce();
-
-    expect(notifications(watched.frames())).toEqual([]);
-    expect(watched.frames().findLast((frame) => frame.task_id === TASK)).toMatchObject({
-      subtype: "task_progress",
-      summary: UNREPORTED,
-    });
-    expect(drawerOf(watched.frames())).toEqual([]);
-  } finally {
-    watched.watcher.stop();
   }
 });
 

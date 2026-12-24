@@ -43,25 +43,20 @@ function roundTrip(setup: {
 }
 
 describe("scrollback past the capture bounds", () => {
-  test("more rows than a capture returns leave the rebuilt screen's capture truncated, as the original's is", () => {
-    const script = Array.from({ length: MANY_ROWS }, (_row, index) => `row ${index}\r\n`).join("");
-
-    const trips = roundTrip({ size: { cols: 8, rows: 3 }, script });
-
-    expect(trips.live.isTruncated).toBe(true);
-    expect(trips.rebuilt).toEqual(trips.live);
-  });
-
-  test("more bytes than a capture returns leave the rebuilt screen's capture truncated, as the original's is", () => {
-    const script = Array.from(
+  test("either bound preserves the same truncated history in the rebuilt screen", () => {
+    const rows = Array.from({ length: MANY_ROWS }, (_row, index) => `row ${index}\r\n`).join("");
+    const bytes = Array.from(
       { length: LONG_ROWS },
       (_row, index) => `${index} ${"x".repeat(LONG_ROW_CHARS)}\r\n`,
     ).join("");
-
-    const trips = roundTrip({ size: { cols: 200, rows: 3 }, script });
-
-    expect(trips.live.isTruncated).toBe(true);
-    expect(trips.rebuilt).toEqual(trips.live);
+    for (const [label, size, script] of [
+      ["rows", { cols: 8, rows: 3 }, rows],
+      ["bytes", { cols: 200, rows: 3 }, bytes],
+    ] as const) {
+      const trips = roundTrip({ size, script });
+      expect(trips.live.isTruncated, label).toBe(true);
+      expect(trips.rebuilt, label).toEqual(trips.live);
+    }
   });
 
   test("scrollback inside both bounds is kept whole", () => {

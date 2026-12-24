@@ -20,7 +20,6 @@ import {
   openCallShown,
   otherCallLaunched,
   otherCallShown,
-  ROW_STATES,
   recordedLaunchOf,
   reusedWithEarlierShellAlive,
   SECOND_USE,
@@ -48,7 +47,9 @@ import { waitUntil } from "./_acp-wait.ts";
  * was recorded; and a use that began while what its id held could not be read is given no launch at all, since which
  * launch the earlier use left is then not known.
  * Through the real sessions, drawers, hook, shims, folders, leases and real shells: of each Stop, exactly the shell
- * it is of exits, and Desktop is told the list and the outcome that are so.
+ * it is of exits, and Desktop is told the list and the outcome that are so. Each is asked in the session resumed, which
+ * decides by what the live connection recorded; the ownership matrix (`acp-ownership-named.service.integration.test.ts`)
+ * plays the same reuse in every state of the row and judges who is signalled.
  */
 
 afterAll(endOwned);
@@ -58,64 +59,64 @@ const DISPUTED = {
   error: "stop_task: more than one command could belong to this task, so nothing was stopped",
 };
 
-const FIRST_LAUNCHES: readonly { readonly order: FirstLaunch; readonly asked: string }[] = [
-  { order: "witnessed_first", asked: "the first use asked for it first" },
-  { order: "ended_first", asked: "the second use the first asked for it" },
+const FIRST_LAUNCHES: readonly [FirstLaunch, "read" | "unread"][] = [
+  ["witnessed_first", "read"],
+  ["ended_first", "read"],
+  ["ended_first", "unread"],
 ];
 
-test.each(FIRST_LAUNCHES.flatMap((first) => ROW_STATES.map((state) => ({ ...first, state }))))(
-  "a second use agy names by the first launch's task is never that launch's, $asked, its row $state: its Stop is refused before and after a legitimate later launch is stopped, and that launch's shell alone exits",
-  async ({ order, state }) => {
-    await inReconnectScene(async (scene) => {
-      const started: End[] = [];
-      try {
-        const earlier = await reusedWithEarlierShellAlive(scene, started, order);
-        const witness = witnessOf(scene);
-        // No hook announces the second use. `agy` answers it as left running as the task of the step the first
-        // use's launch was announced at: the one launch recorded under that name is the first use's.
-        scene.agySays(backgroundedCall());
-        await waitUntil(() => rowsShownFor(scene, TASK).length === 1, "the second use's task");
-        const disputed = taskRowId(scene.emitted, TASK);
-        // The refusal is what the folder records of the row: no name is left that a launch could be looked up by.
-        expect(await recordedLaunchOf(witness, disputed)).toBe("conflict");
-        const later = await usedAgainAndLeftRunning(scene, started);
+test(
+  "a reused id never inherits a launch under its task name, before or after stopping its legitimate successor",
+  async () => {
+    for (const [order, record] of FIRST_LAUNCHES) {
+      const label = `${order}, id record ${record} at reuse`;
+      await inReconnectScene(async (scene) => {
+        const started: End[] = [];
+        try {
+          const earlier = await reusedWithEarlierShellAlive(scene, started, order, record);
+          const witness = witnessOf(scene);
 
-        const desktop = await broughtTo(state, scene, { witness, rows: [disputed, later.row] });
-        expect(errorOf(await desktop.stop(disputed, "disputed-before"))).toEqual(DISPUTED);
-        expect(listedNow(desktop)).toContain(disputed);
-        expect(listedNow(desktop)).toContain(later.row);
-        await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(earlier.shell.pid)).toBe(true);
-        expect(isProcessRunning(later.shell.pid)).toBe(true);
+          // The id record is readable again. No hook announces this second use, but the
+          // task name agy gives it finds the earlier use's launch.
+          const disputed = await namedWithNoLaunch(scene);
+          expect(await recordedLaunchOf(witness, disputed), label).toBe("conflict");
+          const later = await usedAgainAndLeftRunning(scene, started);
+          const desktop = await broughtTo("resumed", scene, { witness, rows: [disputed, later.row] });
+          expect(errorOf(await desktop.stop(disputed, "disputed-before")), label).toEqual(DISPUTED);
+          expect(endsOf(desktop, disputed), label).toEqual([]);
+          expect(listedNow(desktop), label).toContain(disputed);
+          expect(listedNow(desktop), label).toContain(later.row);
+          await Bun.sleep(SETTLE_MS);
+          expect(isProcessRunning(earlier.shell.pid), label).toBe(true);
+          expect(isProcessRunning(later.shell.pid), label).toBe(true);
+          expect(await stopOf(desktop, { ...later, requestId: "later" }), label).toEqual(STOPPED);
 
-        expect(await stopOf(desktop, { ...later, requestId: "later" })).toEqual(STOPPED);
-        // The later launch's row is gone from the record, as the first use's row is: neither loss gives the
-        // disputed row a launch.
-        expect(errorOf(await desktop.stop(disputed, "disputed-after"))).toEqual(DISPUTED);
-        expect(endsOf(desktop, disputed)).toEqual([]);
-        expect(listedNow(desktop)).toContain(disputed);
-        await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(earlier.shell.pid)).toBe(true);
-      } finally {
-        endEach(started);
-      }
-    });
+          // Losing the legitimate row must not give a launch to the disputed row.
+          expect(errorOf(await desktop.stop(disputed, "disputed-after")), label).toEqual(DISPUTED);
+          expect(endsOf(desktop, disputed), label).toEqual([]);
+          expect(listedNow(desktop), label).toContain(disputed);
+          await Bun.sleep(SETTLE_MS);
+          expect(isProcessRunning(earlier.shell.pid), label).toBe(true);
+        } finally {
+          endEach(started);
+        }
+      });
+    }
   },
   CARRIED_TEST_MS,
 );
 
-test.each(["before", "after"])(
-  "a background answer %s the turn ends replaces the command with a listed task that stops the real shell",
-  async (when) => {
+test(
+  "a background answer after the turn ends replaces the command with a listed task that stops the real shell",
+  async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
         const original = await openCallShown(scene);
         const shell = await firstUseLaunched(witnessOf(scene), started);
-        if (when === "after") {
-          await turnCancelled(scene);
-        }
-        expect(listedNow(scene).includes(original)).toBe(when === "after");
+        expect(listedNow(scene)).not.toContain(original);
+        await turnCancelled(scene);
+        expect(listedNow(scene)).toContain(original);
         scene.agySays(backgroundedCall());
         await waitUntil(() => endsOf(scene, original).length === 1, "the call's answer");
         expect(rowsShownFor(scene, TASK)).toHaveLength(1);
@@ -133,9 +134,9 @@ test.each(["before", "after"])(
   CARRIED_TEST_MS,
 );
 
-test.each(ROW_STATES)(
-  "a delayed step-7 answer after step 8 launches on the next prompt leaves step 8 open: each task stops only its own shell, rows %s",
-  async (state) => {
+test(
+  "a delayed step-7 answer after step 8 launches on the next prompt leaves step 8 open: each task stops only its own shell",
+  async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
@@ -160,7 +161,7 @@ test.each(ROW_STATES)(
         expect(isProcessRunning(nextShell.pid)).toBe(true);
 
         const later = { shell: nextShell, row: await laterUseAnswered(scene) };
-        const desktop = await broughtTo(state, scene, { witness, rows: [first.row, later.row] });
+        const desktop = await broughtTo("resumed", scene, { witness, rows: [first.row, later.row] });
         expect(await stopOf(desktop, { ...first, requestId: "first" })).toEqual(STOPPED);
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(later.shell.pid)).toBe(true);
@@ -174,9 +175,9 @@ test.each(ROW_STATES)(
   CARRIED_TEST_MS,
 );
 
-test.each(ROW_STATES)(
-  "a call agy named as a task, under whose name the hook then records another call's launch, is never given that launch, its row %s: its Stop is refused and told no end, the other call's one shell runs on, and that call's own Stop ends it",
-  async (state) => {
+test(
+  "a call agy named as a task, under whose name the hook then records another call's launch, is never given that launch, live or resumed: its Stop is refused and told no end, the other call's one shell runs on, and that call's own Stop ends it",
+  async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
@@ -199,7 +200,7 @@ test.each(ROW_STATES)(
         await turnCancelled(scene);
         await scene.begin("go on");
 
-        const desktop = await broughtTo(state, scene, { witness, rows: [named, other.row] });
+        const desktop = await broughtTo("resumed", scene, { witness, rows: [named, other.row] });
         expect(errorOf(await desktop.stop(named, "named"))).toEqual(DISPUTED);
         expect(endsOf(desktop, named)).toEqual([]);
         expect(listedNow(desktop)).toContain(named);
@@ -209,45 +210,6 @@ test.each(ROW_STATES)(
         expect(await stopOf(desktop, { ...other, requestId: "other" })).toEqual(STOPPED);
         expect(endsOf(desktop, named)).toEqual([]);
         expect(listedNow(desktop)).toContain(named);
-      } finally {
-        endEach(started);
-      }
-    });
-  },
-  CARRIED_TEST_MS,
-);
-
-test.each(ROW_STATES)(
-  "a second use that begins while what its id holds cannot be read is of no launch for good, its row %s: named by the first launch's task once the record reads again, its Stop is refused, the first use's shell runs on, and a later use is stopped as itself",
-  async (state) => {
-    await inReconnectScene(async (scene) => {
-      const started: End[] = [];
-      try {
-        // The first use's launch is recorded under the id after its reported end, and the record cannot be read
-        // while the id is used again: which launch the first use left is not known when the second use begins.
-        const earlier = await reusedWithEarlierShellAlive(scene, started, "ended_first", "unread");
-        const witness = witnessOf(scene);
-        // The record reads again. `agy` answers the second use as left running as the task the first use's launch
-        // was announced as: the name finds that launch, which no invocation holds.
-        scene.agySays(backgroundedCall());
-        await waitUntil(() => rowsShownFor(scene, TASK).length === 1, "the second use's task");
-        const refused = taskRowId(scene.emitted, TASK);
-        expect(await recordedLaunchOf(witness, refused)).toBe("conflict");
-        const later = await usedAgainAndLeftRunning(scene, started);
-
-        const desktop = await broughtTo(state, scene, { witness, rows: [refused, later.row] });
-        expect(errorOf(await desktop.stop(refused, "refused"))).toEqual(DISPUTED);
-        expect(endsOf(desktop, refused)).toEqual([]);
-        expect(listedNow(desktop)).toContain(refused);
-        await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(earlier.shell.pid)).toBe(true);
-        expect(isProcessRunning(later.shell.pid)).toBe(true);
-
-        // A use whose own launch was witnessed at a step of its own, after the record read again, is its own.
-        expect(await stopOf(desktop, { ...later, requestId: "later" })).toEqual(STOPPED);
-        expect(errorOf(await desktop.stop(refused, "refused-after"))).toEqual(DISPUTED);
-        await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(earlier.shell.pid)).toBe(true);
       } finally {
         endEach(started);
       }

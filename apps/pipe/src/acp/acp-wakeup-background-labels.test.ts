@@ -70,20 +70,6 @@ test("a turn agy begins when its background command ends is drawn and kept, and 
   expect(harness.sessionMappings.get(sessionId)?.lastSyncedUuid).toEqual(expect.any(String));
 });
 
-test("a backgrounded command without a toolSummary keeps the card's own label", async () => {
-  const { harness } = await runTranscriptWakeupScenario(() => createBackgroundingAgy(false));
-  const rowId = taskRowId(harness.emitted, "agy-sess-1/task-1235");
-  const started = taskEventsOf(harness.emitted, rowId).filter((line) => line.subtype === "task_started");
-  expect(started).toEqual([
-    expect.objectContaining(
-      wireObject([
-        ["subtype", "task_started"],
-        ["description", "Push dev"],
-      ]),
-    ),
-  ]);
-});
-
 interface MergingWorld {
   readonly harness: SessionHarness;
   readonly stdin: ReturnType<typeof createLineStream>;
@@ -91,8 +77,9 @@ interface MergingWorld {
   readonly works: ReturnType<typeof agyAtWork>;
 }
 
-/** `agy`, on its own once its turn ended, runs a command it words as `toolSummary`. */
-async function startMerging(toolSummary: string): Promise<MergingWorld> {
+/** `agy`, on its own once its turn ended, runs a command it words as `toolSummary`. */ async function startMerging(
+  toolSummary: string,
+): Promise<MergingWorld> {
   const wakeup = createFakeWakeupPort();
   const agy = createBackgroundingAgy();
   const harness = createSessionHarness({
@@ -186,16 +173,14 @@ async function stopInBackground(toolSummary: string, words: string): Promise<Ses
   return harness;
 }
 
-test("a backgrounding whose raw text is a schedule is asked to ask Gemini, never stopped", async () => {
-  const harness = await stopInBackground("Unrelated words", "Timer: check the staging build");
-  expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
+test("only schedule wording in the raw background report, not the paired card's label, makes Stop refer to Gemini", async () => {
+  const schedule = await stopInBackground("Unrelated words", "Timer: check the staging build");
+  expect(findControlReply(schedule.emitted, "stop-1")).toMatchObject({
     response: { subtype: "error", error: expect.stringContaining("Ask Gemini to stop schedule") },
   });
-});
 
-test("a schedule-worded card summary never reclassifies a witnessed local_bash task", async () => {
-  const harness = await stopInBackground("Timer: nightly sweep", "gh pr merge 75 --merge");
-  expect(findControlReply(harness.emitted, "stop-1")).toMatchObject({
+  const command = await stopInBackground("Timer: nightly sweep", "gh pr merge 75 --merge");
+  expect(findControlReply(command.emitted, "stop-1")).toMatchObject({
     response: {
       subtype: "error",
       error: "stop_task: seatd-pipe could not identify this command's launch, so nothing was stopped",

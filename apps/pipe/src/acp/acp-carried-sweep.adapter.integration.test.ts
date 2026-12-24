@@ -55,13 +55,17 @@ function run(argv: readonly string[]): void {
 }
 
 /** Waits until a sweep of `sweeper`'s has removed the folder, starting one again until it has. */
-async function sweptAway(sweeper: Translator, witness: LaunchWitness): Promise<void> {
+async function sweptAway(
+  sweeper: Translator,
+  witness: LaunchWitness,
+  label = "the folder swept",
+): Promise<void> {
   await waitFor(
     async (): Promise<boolean> => {
       await sweeper.witnesses.takeOver(SWEEPS).swept;
       return !(await Bun.file(`${witness.dir}/owner.json`).exists());
     },
-    "the folder swept",
+    label,
     (): boolean => false,
   );
 }
@@ -121,7 +125,13 @@ async function sweepable(world: CarriedWorld): Promise<LaunchWitness> {
   return witness;
 }
 
-test.each([
+interface Obstruction {
+  readonly label: string;
+  spoil(dir: string): void;
+  readonly mend: string;
+}
+
+const UNREADABLE: readonly Obstruction[] = [
   {
     label: "a row record that is a pipe nobody writes to",
     spoil: (dir: string): void => run(["mkfifo", "-m", "600", `${dir}/rows/${OTHER_ROW}.json`]),
@@ -166,25 +176,46 @@ test.each([
       replacePrivateFileSync(`${dir}/launches/00000000-0000-4000-8000-00000000000f`, ""),
     mend: "launches/00000000-0000-4000-8000-00000000000f",
   },
-])(
-  "a folder with $label is not read as whole: it is kept, however often it is swept, until that is gone",
-  async (given) => {
-    await inCarriedWorld(async (world) => {
-      const witness = await sweepable(world);
-      given.spoil(witness.dir);
-      const other = world.translator({ session: UNRELATED });
-      await other.witnesses.takeOver(SWEEPS).swept;
-      await other.witnesses.takeOver(SWEEPS).swept;
-      expect(await Bun.file(`${witness.dir}/owner.json`).exists()).toBe(true);
-      expect(await Bun.file(`${witness.dir}/rows/${ROW}.json`).exists()).toBe(true);
-      // It was that record alone that kept the folder.
-      run(["rm", "-f", "--", `${witness.dir}/${given.mend}`]);
-      await sweptAway(other, witness);
-    });
-  },
-);
+];
 
-test.each([
+test("any unsafe or unreadable record preserves its folder intact until that record is removed", async () => {
+  await inCarriedWorld(async (world) => {
+    const other = world.translator({ session: UNRELATED });
+    for (const { label, spoil, mend } of UNREADABLE) {
+      const witness = await sweepable(world);
+      spoil(witness.dir);
+      const before = await namesUnder(witness.dir);
+      await other.witnesses.takeOver(SWEEPS).swept;
+      await other.witnesses.takeOver(SWEEPS).swept;
+      expect(await Bun.file(`${witness.dir}/owner.json`).exists(), label).toBe(true);
+      expect(await Bun.file(`${witness.dir}/rows/${ROW}.json`).exists(), label).toBe(true);
+      expect(await namesUnder(witness.dir), label).toEqual(before);
+      // It was that record alone that kept the folder.
+      run(["rm", "-f", "--", `${witness.dir}/${mend}`]);
+      await sweptAway(other, witness, `folder swept after removing ${label}`);
+      expect(await Bun.file(`${witness.dir}/rows/${ROW}.json`).exists(), label).toBe(false);
+    }
+  });
+});
+
+interface InvalidOwner {
+  readonly label: string;
+  /** Leaves the folder at `dir`, whose owner record says `owner`, with a record no translator can go by. */
+  spoil(dir: string, owner: string): void;
+}
+
+const INVALID_OWNERS: readonly InvalidOwner[] = [
+  { label: "no record at all", spoil: (dir: string): void => run(["rm", "--", `${dir}/owner.json`]) },
+  {
+    label: "a partial record",
+    spoil: (dir: string, owner: string): void =>
+      replacePrivateFileSync(`${dir}/owner.json`, owner.slice(0, owner.length / 2)),
+  },
+  {
+    label: "an older format",
+    spoil: (dir: string, owner: string): void =>
+      replacePrivateFileSync(`${dir}/owner.json`, owner.replace('"format":2', '"format":1')),
+  },
   {
     label: "a link to an owner record elsewhere",
     spoil: (dir: string): void => {
@@ -203,40 +234,33 @@ test.each([
     label: "a record others may write",
     spoil: (dir: string): void => run(["chmod", "666", `${dir}/owner.json`]),
   },
-])(
-  "a folder whose owner record is $label is nobody's: it is not taken, not swept, and reading it never waits",
-  async (given) => {
-    await inCarriedWorld(async (world) => {
-      const witness = await sweepable(world);
-      given.spoil(witness.dir);
-      const before = await namesUnder(witness.dir);
-      const next = world.translator({ session: SESSION });
-      await next.witnesses.takeOver(RESUMES).swept;
-      const other = world.translator({ session: UNRELATED });
-      await other.witnesses.takeOver(SWEEPS).swept;
-      expect(rowsOf(next)).toEqual([]);
-      expect(await namesUnder(witness.dir)).toEqual(before);
-    });
-  },
-);
+];
 
-test("folders that are nobody's to sweep, however many, keep no other from being swept", async () => {
+test("a missing, partial, older or non-private owner record blocks both takeover and sweep, until its original bytes are back", async () => {
   await inCarriedWorld(async (world) => {
     const witness = await sweepable(world);
-    // As another build, or a translator that died while making them, left them: no owner record this build reads.
-    for (let index = 0; index < MANY; index += 1) {
-      run(["mkdir", "-m", "700", `${world.folders}/seatd-pipe-launches-${crypto.randomUUID()}`]);
-    }
+    const path = `${witness.dir}/owner.json`;
+    const original = await Bun.file(path).text();
+    const next = world.translator({ session: SESSION });
     const other = world.translator({ session: UNRELATED });
+    for (const { label, spoil } of INVALID_OWNERS) {
+      spoil(witness.dir, original);
+      const before = await namesUnder(witness.dir);
+      await next.witnesses.takeOver(RESUMES).swept;
+      await other.witnesses.takeOver(SWEEPS).swept;
+      expect(rowsOf(next), label).toEqual([]);
+      // Its row is recorded where nothing says whose the folder is: never "no such task", and never anybody's.
+      expect(await next.witnesses.carried.whereIs(ROW), label).toBe("unversioned");
+      expect(await namesUnder(witness.dir), label).toEqual(before);
+      run(["rm", "-f", "--", path, `${witness.dir}/owner.real`]);
+      replacePrivateFileSync(path, original);
+    }
     await sweptAway(other, witness);
-    // The one folder went, with nothing beside it; every other is exactly where it was.
-    const left = await namesUnder(world.folders);
-    expect(left.filter((name) => name.startsWith(nameOf(world, witness)))).toEqual([]);
-    expect(left.filter((name) => !(name.includes("/") || name.endsWith(".lock")))).toHaveLength(MANY);
+    expect(await Bun.file(path).exists()).toBe(false);
   });
 });
 
-test("more folders that cannot be swept than one start looks at do not keep another from being swept in the end", async () => {
+test("more folders that cannot be swept than one start looks at, nobody's and unverified, keep no other from being swept", async () => {
   await inCarriedWorld(async (world) => {
     const held = world.translator({ session: SESSION });
     for (let index = 0; index < MANY; index += 1) {
@@ -252,10 +276,17 @@ test("more folders that cannot be swept than one start looks at do not keep anot
       });
     }
     held.witnesses.closeAll();
+    // As another build, or a translator that died while making them, left them: no owner record this build reads.
+    for (let index = 0; index < MANY; index += 1) {
+      run(["mkdir", "-m", "700", `${world.folders}/seatd-pipe-launches-${crypto.randomUUID()}`]);
+    }
     const witness = await sweepable(world);
     const other = world.translator({ session: UNRELATED });
     await sweptAway(other, witness);
-    const left = (await namesUnder(world.folders)).filter((name) => name.endsWith("/owner.json"));
-    expect(left).toHaveLength(MANY);
+    // The one folder went, with nothing beside it; every other is where it was.
+    const left = await namesUnder(world.folders);
+    expect(left.filter((name) => name.startsWith(nameOf(world, witness)))).toEqual([]);
+    expect(left.filter((name) => name.endsWith("/owner.json"))).toHaveLength(MANY);
+    expect(left.filter((name) => !(name.includes("/") || name.endsWith(".lock")))).toHaveLength(MANY + MANY);
   });
 });

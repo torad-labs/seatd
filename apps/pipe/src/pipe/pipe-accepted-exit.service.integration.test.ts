@@ -14,9 +14,11 @@ import { LATER, MESSAGE, queueMessage, resultFor } from "./_pipe-switch-queued-s
 
 const A = "brief-1";
 
-for (const hasClear of [true, false]) {
-  for (const buffered of [[], [A], [MESSAGE], [A, MESSAGE]]) {
-    test(`outgoing child exit pays each admitted or held message once (clear=${hasClear}, buffered=[${buffered.join(", ")}])`, async () => {
+test.each([true, false])(
+  "child exit pays buffered results before failing remaining obligations once (clear=%s)",
+  async (hasClear) => {
+    for (const buffered of [[], [A], [MESSAGE], [A, MESSAGE]]) {
+      const label = `buffered: [${buffered.join(", ")}]`;
       await onSession(
         launchArgsOn(GEMINI),
         async (scene) => {
@@ -30,42 +32,48 @@ for (const hasClear of [true, false]) {
           host.send(`${lines.join("\n")}\n`);
           await until(
             () => inputOf(first).includes(PERMISSION_ANSWER),
-            "the control after all caller input reached the old program",
+            `${label}: control reached the old program`,
           );
-          expect(inputOf(first).includes("seatd_drain_before_replace")).toBe(hasClear);
-          expect(inputOf(first).includes(after)).toBe(!hasClear);
+          expect(inputOf(first).includes("seatd_drain_before_replace"), label).toBe(hasClear);
+          expect(inputOf(first).includes(after), label).toBe(!hasClear);
           for (const uuid of buffered) {
             first?.say(resultFor(uuid));
           }
           first?.closeInput();
           first?.end({ code: PROGRAM_EXIT, signal: undefined });
-          expect(await scene.running).toBe(PROGRAM_EXIT);
+          expect(await scene.running, label).toBe(PROGRAM_EXIT);
           host.send("");
           host.close();
-          await until(() => !host.isReadingCaller(), "the caller reader finished after exit");
+          await until(() => !host.isReadingCaller(), `${label}: caller reader finished after exit`);
           const results = seen().filter((line) => line.includes('"type":"result"'));
           const ids = [...buffered, ...[A, MESSAGE].filter((id) => !buffered.includes(id))];
           if (hasClear) {
             ids.push(CLEAR_UUID);
           }
           ids.push(LATER);
-          expect(results.map((line): unknown => JSON.parse(line).user_message_uuid)).toEqual(ids);
-          expect(results.slice(0, buffered.length)).toEqual(buffered.map(resultFor));
+          expect(
+            results.map((line): unknown => JSON.parse(line).user_message_uuid),
+            label,
+          ).toEqual(ids);
+          expect(results.slice(0, buffered.length), label).toEqual(buffered.map(resultFor));
           const failed = results.slice(buffered.length);
-          expect(failed.every((line) => line.includes('"is_error":true'))).toBe(true);
+          expect(
+            failed.every((line) => line.includes('"is_error":true')),
+            label,
+          ).toBe(true);
           const expected = ids
             .slice(buffered.length)
             .map((id) => expect.stringContaining(reasonFor(id, hasClear)));
-          expect(failed).toEqual(expected);
-          expect(seen().join("\n")).not.toContain("conversation_reset");
-          expect(scene.diagnostics.join("\n")).not.toContain("EPIPE");
-          expect(host.started).toHaveLength(1);
+          expect(failed, label).toEqual(expected);
+          expect(seen().join("\n"), label).not.toContain("conversation_reset");
+          expect(scene.diagnostics.join("\n"), label).not.toContain("EPIPE");
+          expect(host.started, label).toHaveLength(1);
         },
         { firstLines: [BRIEF] },
       );
-    });
-  }
-}
+    }
+  },
+);
 
 function reasonFor(
   id: string,

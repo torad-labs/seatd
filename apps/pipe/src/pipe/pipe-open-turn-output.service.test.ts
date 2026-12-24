@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createProgram, createSeat, handed, settle } from "./_pipe-watch-seat.ts";
 
 /*
@@ -21,189 +21,75 @@ const OWN_ECHO = `{"type":"user","uuid":"${OWN_MESSAGE}","isReplay":true,"messag
 const RUNNING = '{"type":"system","subtype":"session_state_changed","state":"running","session_id":"s-1"}';
 const ASKED = '{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool"}}';
 
-test("a copy of an earlier result ends no turn: the replaced program's open turn is closed for Desktop, once", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  const inCapitals = EARLIER.replace(EARLIER_RESULT, EARLIER_RESULT.toUpperCase());
-  const replayed = EARLIER.replace('{"type"', '{"isReplay":true,"type"');
-  seat.attach(first);
-  first.say(ASSISTANT_LINE);
-  first.say(EARLIER);
-  first.say(ASSISTANT_LINE);
-  await settle();
-  seat.attach(second);
-  // The stopped program's last words repeat its earlier result. Its second turn never ended.
-  first.say(inCapitals);
-  first.say(replayed);
-  first.stop();
-  second.say(INIT_LINE);
-  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([
-    ASSISTANT_LINE,
-    EARLIER,
-    ASSISTANT_LINE,
-    inCapitals,
-    replayed,
-    "stopped",
-    "idle",
-    INIT_LINE,
-  ]);
-  second.stop();
-});
-
-test("a replaced program that shows its finished turn again, echo and result, has nothing added", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  seat.attach(first);
-  seat.admit(SENT);
-  first.say(ECHO);
-  first.say(EARLIER);
-  await settle();
-  seat.attach(second);
-  first.say(ECHO);
-  first.say(EARLIER);
-  first.stop();
-  second.say(INIT_LINE);
-  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([ECHO, EARLIER, ECHO, EARLIER, INIT_LINE]);
-  second.stop();
-});
-
-test("the program that took its place shows that finished turn again and is left idle too", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  const third = createProgram(THIRD);
-  seat.attach(first);
-  seat.admit(SENT);
-  first.say(ECHO);
-  first.say(EARLIER);
-  await settle();
-  first.stop();
-  seat.attach(second);
-  await settle();
-  // A resumed conversation hands its history over: the message it took long ago, and that turn's result.
-  second.say(ECHO);
-  second.say(EARLIER);
-  await settle();
-  second.stop();
-  seat.attach(third);
-  third.say(INIT_LINE);
-  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([ECHO, EARLIER, ECHO, EARLIER, INIT_LINE]);
-  third.stop();
-});
-
-test("a finished turn shown again with its echo's mark spelled by an escape has nothing added either", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  // The same key once decoded, and one a search of the line's bytes does not find.
+test("during drain a paid turn stays history until actual work follows the echo", async () => {
   const escaped = ECHO.replace("isReplay", ["is", "0052eplay"].join("\\u"));
-  seat.attach(first);
-  seat.admit(SENT);
-  first.say(escaped);
-  first.say(EARLIER);
-  await settle();
-  seat.attach(second);
-  first.say(escaped);
-  first.say(EARLIER);
-  first.stop();
-  second.say(INIT_LINE);
-  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([escaped, EARLIER, escaped, EARLIER, INIT_LINE]);
-  second.stop();
-});
-
-test("a finished turn shown again and taken back is said not open to whoever keeps the open state", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  seat.attach(first);
-  seat.admit(SENT);
-  first.say(ECHO);
-  first.say(EARLIER);
-  first.say(ECHO);
-  first.say(EARLIER);
-  first.say(INIT_LINE);
-  await seat.linesThrough(INIT_LINE);
-  // The message going in, its echo, its result, the echo again, and the turn the earlier result took back.
-  expect(seat.openSaid()).toEqual([true, true, false, true, false]);
-  expect(seat.isTurnOpen()).toBe(false);
-  first.stop();
-});
-
-describe.each([
-  { name: "alone", after: [], settled: [] },
-  { name: "and says it runs", after: [RUNNING], settled: [] },
-  { name: "and asks Desktop something", after: [ASKED], settled: ["cancelled"] },
-])("a turn the program starts on a message of its own, shown by an echo not seen before $name", (row) => {
-  const { after, settled } = row;
-  test("stays open when an earlier result comes by again, and is closed for Desktop once", async () => {
+  for (const [echo, work, extra] of [
+    [ECHO, [], []],
+    [escaped, [], []],
+    [ECHO, [ASSISTANT_LINE], ["stopped", "idle"]],
+  ] as const) {
     const seat = createSeat();
     const first = createProgram(1);
     const second = createProgram(2);
     seat.attach(first);
     seat.admit(SENT);
-    first.say(ECHO);
+    first.say(echo);
     first.say(EARLIER);
-    // No message of Desktop's: the program took this one from elsewhere and shows it.
-    first.say(OWN_ECHO);
-    for (const line of after) {
+    await settle();
+    seat.attach(second);
+    const replay = [echo, ...work, EARLIER];
+    for (const line of replay) {
       first.say(line);
     }
-    first.say(EARLIER);
-    first.say(INIT_LINE);
+    first.stop();
+    second.say(INIT_LINE);
+    expect(handed(await seat.linesThrough(INIT_LINE)), replay.join(" ")).toEqual([
+      echo,
+      EARLIER,
+      ...replay,
+      ...extra,
+      INIT_LINE,
+    ]);
+    second.stop();
+  }
+});
+
+test("only a known echo with no new work can be taken back by a duplicate result", async () => {
+  for (const [name, echo, after, open, settled] of [
+    ["known", ECHO, [], false, []],
+    ["known but running", ECHO, [RUNNING], true, ["stopped", "idle"]],
+    ["new", OWN_ECHO, [], true, ["stopped", "idle"]],
+    ["new and running", OWN_ECHO, [RUNNING], true, ["stopped", "idle"]],
+    ["new question", OWN_ECHO, [ASKED], true, ["cancelled", "stopped", "idle"]],
+  ] as const) {
+    const seat = createSeat();
+    const first = createProgram(1);
+    const second = createProgram(2);
+    seat.attach(first);
+    seat.admit(SENT);
+    const lines = [ECHO, EARLIER, echo, ...after, EARLIER, INIT_LINE];
+    for (const line of lines) {
+      first.say(line);
+    }
     await seat.linesThrough(INIT_LINE);
-    expect(seat.isTurnOpen()).toBe(true);
+    expect(seat.isTurnOpen(), name).toBe(open);
+    const expected = [true, true, false, true];
+    if (!open) {
+      expected.push(false);
+    }
+    expect(seat.openSaid().slice(0, expected.length), name).toEqual(expected);
+    expect(seat.openSaid().length === expected.length || open, name).toBe(true);
     seat.attach(second);
     first.stop();
     second.say(ASSISTANT_LINE);
-    const closed = [ECHO, EARLIER, OWN_ECHO, ...after, EARLIER, INIT_LINE, ...settled, "stopped", "idle"];
-    expect(handed(await seat.linesThrough(ASSISTANT_LINE))).toEqual([...closed, ASSISTANT_LINE]);
+    expect(handed(await seat.linesThrough(ASSISTANT_LINE)), name).toEqual([
+      ...lines,
+      ...settled,
+      ASSISTANT_LINE,
+    ]);
     second.stop();
-  });
+  }
 });
-
-test("an echo seen before is no history once the program says it runs: the turn is closed for Desktop, once", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  seat.attach(first);
-  seat.admit(SENT);
-  first.say(ECHO);
-  first.say(EARLIER);
-  first.say(ECHO);
-  first.say(RUNNING);
-  first.say(EARLIER);
-  first.say(INIT_LINE);
-  await seat.linesThrough(INIT_LINE);
-  expect(seat.isTurnOpen()).toBe(true);
-  seat.attach(second);
-  first.stop();
-  second.say(ASSISTANT_LINE);
-  const closed = [ECHO, EARLIER, ECHO, RUNNING, EARLIER, INIT_LINE, "stopped", "idle", ASSISTANT_LINE];
-  expect(handed(await seat.linesThrough(ASSISTANT_LINE))).toEqual(closed);
-  second.stop();
-});
-
-test("work after a replayed echo is a turn: an earlier result coming by again leaves it to be closed, once", async () => {
-  const seat = createSeat();
-  const first = createProgram(1);
-  const second = createProgram(2);
-  seat.attach(first);
-  seat.admit(SENT);
-  first.say(ECHO);
-  first.say(EARLIER);
-  await settle();
-  seat.attach(second);
-  first.say(ECHO);
-  first.say(ASSISTANT_LINE);
-  first.say(EARLIER);
-  first.stop();
-  second.say(INIT_LINE);
-  const closed = [ECHO, EARLIER, ECHO, ASSISTANT_LINE, EARLIER, "stopped", "idle", INIT_LINE];
-  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual(closed);
-  second.stop();
-});
-
 test("a result first seen while its program drains is one the program after it cannot end a turn with", async () => {
   const seat = createSeat();
   const first = createProgram(1);

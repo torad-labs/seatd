@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { EXIT_EVIDENCE_WAIT_MS } from "#features/seats/seat-control.service.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_seat-world.ts";
+import {
+  createSeatWorld,
+  exitsHeard,
+  type SeatWorld,
+  seatNamed,
+  spawnRequest,
+  until,
+} from "./_seat-world.ts";
 
 /*
  * What a Stop by episode says of how the process ended. The exit is the process's own, as its handle reported it by
@@ -29,26 +36,21 @@ async function childOf(world: SeatWorld): Promise<{
 }
 
 describe("a Stop by episode of a process held by its own handle", () => {
-  test("carries the exit the process was seen to have when the Stop ended it", async () => {
-    const world = createSeatWorld();
-    const { episode } = await childOf(world);
-
-    expect(await world.seats.killEpisode(episode)).toEqual({
-      isStopped: true,
-      exit: { code: undefined, signal: "SIGKILL" },
-    });
-  });
-
-  test("waits for an exit that follows the delivery by a turn, as a holder's does", async () => {
-    const world = createSeatWorld();
-    const { episode, held } = await childOf(world);
-    held.stopExact = (): Promise<boolean> => Promise.resolve(true);
-
-    const stopping = world.seats.killEpisode(episode);
-    await turns();
-    held.exit({ code: undefined, signal: "SIGKILL" });
-
-    expect(await stopping).toEqual({ isStopped: true, exit: { code: undefined, signal: "SIGKILL" } });
+  test("the Stop receipt names only a reported signal, never a guessed cause for an unobserved exit", async () => {
+    for (const [label, report, evidence] of [
+      ["requested", { code: undefined, signal: "SIGKILL" }, { code: undefined, signal: "SIGKILL" }],
+      ["other", { code: undefined, signal: "SIGTERM" }, { code: undefined, signal: "SIGTERM" }],
+      ["unobserved", UNOBSERVED_EXIT, undefined],
+    ] as const) {
+      const world = createSeatWorld();
+      const { episode, held } = await childOf(world);
+      held.stopExact = (): Promise<boolean> => Promise.resolve(true);
+      const stopping = world.seats.killEpisode(episode);
+      await turns();
+      held.exit(report);
+      expect(await stopping, label).toEqual({ isStopped: true, exit: evidence });
+      expect(await world.seats.killEpisode(episode), label).toEqual({ isStopped: false, exit: undefined });
+    }
   });
 });
 
@@ -59,43 +61,16 @@ describe("a Stop by episode whose exit nobody saw, or that was not delivered", (
     held.stopExact = (): Promise<boolean> => Promise.resolve(true);
 
     const stopping = world.seats.killEpisode(episode);
+    const watched = world.watch(seatNamed("child"));
     await turns();
+    await until(() => world.stampOf(episode) !== undefined);
+    expect(world.stampOf(episode)?.reason).toBe("killed");
     world.clock.advance(EXIT_EVIDENCE_WAIT_MS);
-
     expect(await stopping).toEqual({ isStopped: true, exit: undefined });
     expect(world.seats.summary(seatNamed("child"))?.exit).toBeUndefined();
-  });
-
-  test("claims no exit of a process whose end nobody saw, as one a lost holder never reported", async () => {
-    const world = createSeatWorld();
-    const { episode, held } = await childOf(world);
-    held.stopExact = (): Promise<boolean> => Promise.resolve(true);
-
-    const stopping = world.seats.killEpisode(episode);
-    await turns();
-    held.exit(UNOBSERVED_EXIT);
-
-    expect(await stopping).toEqual({ isStopped: true, exit: undefined });
-  });
-
-  test("says the exit it saw, not the Stop's kill, when another signal ended the process first", async () => {
-    const world = createSeatWorld();
-    const { episode, held } = await childOf(world);
-    held.stopExact = (): Promise<boolean> => Promise.resolve(true);
-
-    const stopping = world.seats.killEpisode(episode);
-    await turns();
-    held.exit({ code: undefined, signal: "SIGTERM" });
-
-    expect(await stopping).toEqual({ isStopped: true, exit: { code: undefined, signal: "SIGTERM" } });
-  });
-
-  test("says nothing of an exit when the Stop was not delivered", async () => {
-    const world = createSeatWorld();
-    const { episode, held } = await childOf(world);
-    held.stopExact = (): Promise<boolean> => Promise.resolve(false);
-
-    expect(await world.seats.killEpisode(episode)).toEqual({ isStopped: false, exit: undefined });
+    held.exit({ code: 0, signal: undefined });
+    await until(() => exitsHeard(watched).length === 1);
+    expect(world.stampOf(episode)?.reason).toBe("killed");
   });
 });
 
@@ -106,13 +81,5 @@ describe("a Stop by episode that is not for a live episode of a process", () => 
 
     expect(await world.seats.killEpisode(episode)).toEqual({ isStopped: true, exit: undefined });
     expect(held.signals).toEqual([]);
-  });
-
-  test("an episode that is not live answers no stop and no exit", async () => {
-    const world = createSeatWorld();
-    const { episode } = await childOf(world);
-    await world.seats.killEpisode(episode);
-
-    expect(await world.seats.killEpisode(episode)).toEqual({ isStopped: false, exit: undefined });
   });
 });

@@ -279,4 +279,4 @@ async function startReadScene(
 }
 
 export type { ReadScene, SeenAgy };
-export { CANCELLED, END_TURN, promptsOf, promptTextOf, readStepOf, startReadScene };
+export { CANCELLED, END_TURN, promptsOf, promptTextOf, startReadScene };

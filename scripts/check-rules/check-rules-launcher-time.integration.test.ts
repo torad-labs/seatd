@@ -1,6 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import { astGrepFindings, expectedLinesOf, type SourceLine, sourceOf } from "./_check-rules-tree.ts";
+import {
+  astGrepFindings,
+  expectedLinesOf,
+  linesReportedBy,
+  type SourceLine,
+  sourceOf,
+} from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -37,17 +43,17 @@ const CASES: readonly SourceLine[] = [
   { code: "cancel();" },
 ];
 
-async function reported(file: string): Promise<number[]> {
-  const findings = await astGrepFindings({ [file]: sourceOf(CASES) });
-  return findings.filter((finding) => finding.ruleId === RULE).map((finding) => finding.line);
-}
-
-test("every way to wait on or read the real clock is refused in the capture, its patience and the observation", async () => {
-  for (const file of HELD) {
-    expect(await reported(file)).toEqual(expectedLinesOf(CASES));
+test("capture refuses real-time waits and clock reads; the shared drain still permits them", async () => {
+  const sample = sourceOf(CASES);
+  const covered = HELD;
+  const excluded = [SHARED];
+  const findings = await astGrepFindings(
+    Object.fromEntries([...covered, ...excluded].map((file) => [file, sample])),
+  );
+  for (const file of covered) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual(expectedLinesOf(CASES));
   }
-});
-
-test("the shared drain, whose timers Desktop's bounded waits use, is left alone", async () => {
-  expect(await reported(SHARED)).toEqual([]);
+  for (const file of excluded) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
+  }
 });

@@ -80,29 +80,20 @@ function composerRow(typed: string): string {
 }
 
 describe("reading a Codex composer through the shipped profile's screen-state rules", () => {
-  test("an empty captured composer only reads empty while its styling survives", async () => {
+  test("style distinguishes captured empty composers from typed text, even a typed placeholder", async () => {
     for (const state of ["initial", "completed", "working"]) {
       expect(readCodex(await capture(`${state}.ansi`), CAPTURE_COLS), state).toBe("");
       expect(isInputEmpty(readCodex(await capture(`${state}.txt`), CAPTURE_COLS)), state).toBe(false);
     }
-  });
-
-  test("captured typed text, the placeholder's words typed among them, is input", async () => {
     expect(readCodex(await capture("typed.ansi"), CAPTURE_COLS)).toContain("SYNTHETIC_UNSUBMITTED");
     expect(isInputEmpty(readCodex(await capture("typed-placeholder.ansi"), CAPTURE_COLS))).toBe(false);
   });
 
-  test("under a capitalized status row only a dim placeholder is empty; typed words stand alone", () => {
-    const history = ["› earlier ask", "", "• The last answer.", ""];
-    const frame = [...history, composerRow(""), "", ...STATUS_ROWS].join("\n");
-    expect(readCodex(frame)).toBe("");
-    const typed = ["› earlier ask", "", composerRow("host: hello"), "", ...STATUS_ROWS].join("\n");
-    expect(readCodex(typed)).toBe("host: hello");
-    const literal = [composerRow(PLACEHOLDER), "", ...STATUS_ROWS].join("\n");
-    expect(readCodex(literal)).toBe(PLACEHOLDER);
-  });
-
-  test("an empty composer reads empty when the gap after its prompt was erased, not written", () => {
+  test("a placeholder under a capitalized status reads empty only when dim", () => {
+    for (const input of ["", PLACEHOLDER]) {
+      const frame = ["› earlier ask", "", "• The last answer.", "", composerRow(input), "", ...STATUS_ROWS];
+      expect(readCodex(frame.join("\n")), input || "dim").toBe(input);
+    }
     // Codex 0.170.0 on a daemon's own screen: the row is erased, and the placeholder drawn from its third column.
     const erased = `${BOLD}›${RESET}\u001b[K\u001b[3G${DIM}${PLACEHOLDER}${RESET}`;
     expect(readCodex(["• Done.", "", erased, "", ...STATUS_ROWS].join("\n"))).toBe("");
@@ -118,16 +109,13 @@ function withoutShortcutsRow(frame: string): string {
 }
 
 describe("a Codex frame that lacks the shortcuts row", () => {
-  test("an empty composer whose shortcuts row is cut off is no prompt and never reads empty", async () => {
+  test("without shortcuts only a typed composer at the end of the frame is available", async () => {
     const initial = await capture("initial.ansi");
     expect(classifyScreen(initial, profile.screenState)).toBe("prompt");
     const truncated = withoutShortcutsRow(initial);
     expect(classifyScreen(truncated, profile.screenState)).toBe("unknown");
     expect(readCodex(truncated, CAPTURE_COLS)).toBe(INPUT_UNAVAILABLE);
     expect(readCodex([composerRow(""), "", STATUS_ROWS[0] ?? ""].join("\n"))).toBe(INPUT_UNAVAILABLE);
-  });
-
-  test("typed text, which hides the shortcuts row, is read only where its composer ends the frame", () => {
     expect(readCodex([composerRow("host: hello"), "", STATUS_ROWS[0] ?? ""].join("\n"))).toBe("host: hello");
     const above = [composerRow("host: hello"), "", STATUS_ROWS[0] ?? "", "", "  Some dialog row"];
     expect(readCodex(above.join("\n"))).toBe(INPUT_UNAVAILABLE);
@@ -150,11 +138,14 @@ describe("a Codex frame that lacks the shortcuts row", () => {
 });
 
 describe("text typed into a Codex composer", () => {
-  test("typed text is read above the row a busy Codex, or one with warnings, keeps under it", () => {
-    for (const row of ["  tab to queue message", `${" ".repeat(CAPTURE_COLS)}⚠ 6 warnings · f2 to view`]) {
-      expect(readCodex([composerRow("host: hello"), "", STATUS_ROWS[0] ?? "", row].join("\n"))).toBe(
-        "host: hello",
-      );
+  test("recognized footer rows stay outside the typed composer", () => {
+    for (const row of [
+      STATUS_ROWS[1],
+      "  tab to queue message",
+      `${" ".repeat(CAPTURE_COLS)}⚠ 6 warnings · f2 to view`,
+    ]) {
+      const frame = ["› earlier ask", "", composerRow("host: hello"), "", STATUS_ROWS[0], row];
+      expect(readCodex(frame.join("\n")), row).toBe("host: hello");
     }
   });
 

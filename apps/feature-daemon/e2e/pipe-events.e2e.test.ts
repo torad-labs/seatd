@@ -1,12 +1,11 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { PipeEvent, PipeEventStream } from "@seatd/protocol/pipe-events";
 import { realPathOf } from "#adapters/host-files/_real-path.ts";
-import { awaitValue } from "./_awaits.ts";
 import { bootWithWorkDir, childEnvironment, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
 import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
-import { scriptOf, unwrap } from "./_harness.ts";
+import { scriptOf } from "./_harness.ts";
 import { connectInbox, untilReceipt } from "./_inbox-socket.ts";
-import { desktopSession, linesRead } from "./_pipe-desktop.ts";
+import { desktopInbox, desktopSession, linesRead } from "./_pipe-desktop.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const world = createFleetWorld();
@@ -78,20 +77,13 @@ test(
       `local_${crypto.randomUUID()}`,
     );
     world.onCleanup(() => desktop.process.kill());
-    const socket = await awaitValue(
-      daemon,
-      async () => {
-        const listed = unwrap(await daemon.host.list());
-        return listed.seats.find((seat) => seat.seat === "desk")?.inbox;
-      },
-      { what: "registered pipe inbox" },
-    );
+    const socket = await desktopInbox(daemon);
     const first = await subscribe(daemon, path);
     const inbox = await connectInbox(socket);
     world.onCleanup(() => inbox.close());
     const text = "Only the daemon knows this message 🪶";
     inbox.send({ id: "only", text, from: "another-app" });
-    await untilReceipt(daemon, inbox, { id: "only", receipt: "settled" });
+    await untilReceipt(daemon, inbox, { id: "only", clockSliceMs: 1, receipt: "settled" });
     const late = await subscribe(daemon, path);
     const { stdout, code } = await desktop.end();
     expect(code).toBe(0);

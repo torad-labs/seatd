@@ -75,61 +75,71 @@ test("a message its recipient keeps handing back, its session clearing, is held 
   expect(rig.terminal.turns).toEqual([]);
 });
 
-test.each(["show", "dispatch"])(
-  "fleet %s reconciles a late native receipt without resending",
-  async (action) => {
-    const registry = await createMessagingWorld(["recipient"]);
-    const { liveRun, seatOf } = registry.features.seats;
-    const rig = world({ identity: { liveRun, seatOf }, outcome: { kind: "sent" } });
-    const episode = liveRun(rig.seat);
-    if (episode === undefined) {
-      throw new Error("missing recipient");
-    }
-    const now = (): number => registry.clock.now();
-    const deps = {
-      features: { messaging: rig.messaging },
-      observer: createFleetObserver("epoch", { now, ledger: () => undefined }),
-      outbox: { stampMessage, sizeRefusalOf, find: rig.repository.findManaged },
-      now,
-    };
-    const task = {
-      id: "build",
-      seat: rig.seat,
-      seatId: formatSeatId(episode),
-      attempt: 1,
-      state: "assigned",
-      goal: "build",
-      criteria: "test",
-      dependsOn: [],
-      createdAt: now(),
-      updatedAt: now(),
-      workingMs: 0,
-      blockedMs: 0,
-      corrections: 0,
-    } as const;
-    const request = { task, caller: { kind: "host" }, owner: rig.seat, text: "check the build" } as const;
-    const sent = dispatch(deps, request);
+function taskOf(id: string, seat: string, seatId: string, now: number): FleetTask {
+  return {
+    id,
+    seat,
+    seatId,
+    attempt: 1,
+    state: "assigned",
+    goal: "build",
+    criteria: "test",
+    dependsOn: [],
+    createdAt: now,
+    updatedAt: now,
+    workingMs: 0,
+    blockedMs: 0,
+    corrections: 0,
+  };
+}
+
+test("one late receipt reconciles on show and another on repeated dispatch; neither resends", async () => {
+  const registry = await createMessagingWorld(["recipient"]);
+  const { liveRun, seatOf } = registry.features.seats;
+  const rig = world({ identity: { liveRun, seatOf }, outcome: { kind: "sent" } });
+  const episode = liveRun(rig.seat);
+  if (episode === undefined) {
+    throw new Error("missing recipient");
+  }
+  const now = (): number => registry.clock.now();
+  const deps = {
+    features: { messaging: rig.messaging },
+    observer: createFleetObserver("epoch", { now, ledger: () => undefined }),
+    outbox: { stampMessage, sizeRefusalOf, find: rig.repository.findManaged },
+    now,
+  };
+  const request = (id: string): Parameters<typeof dispatch>[1] => ({
+    task: taskOf(id, rig.seat, formatSeatId(episode), now()),
+    caller: { kind: "host" },
+    owner: rig.seat,
+    text: "check the build",
+  });
+  const shown = request("build");
+  const retried = request("test");
+  const send = (call: ReturnType<typeof request>): string => {
+    const sent = dispatch(deps, call);
     if (!sent.ok || sent.value.messageId === undefined) {
       throw new Error("missing dispatch");
     }
-    const { messageId } = sent.value;
-    await rig.messaging.pump();
-    rig.advance(LATE_NATIVE_RECEIPT_MS);
-    await rig.messaging.pump();
-    expect(rig.repository.get(messageId)?.state).toBe("unverifiable");
-    rig.terminal.transcript.recordReceipt(rig.seat, messageId);
-    const receipt = { messageId, deliveryState: "confirmed" };
-    let projected: FleetTask;
-    if (action === "show") {
-      projected = withReceipt(deps, task);
-    } else {
-      const replay = dispatch(deps, request);
-      if (!replay.ok) {
-        throw new Error(replay.error);
-      }
-      projected = replay.value;
-    }
-    expect(projected).toMatchObject(receipt);
-    expect(rig.channelMessages).toEqual(["host: [fleet build#1] check the build"]);
-  },
-);
+    return sent.value.messageId;
+  };
+  const ids = [send(shown), send(retried)] as const;
+  await rig.messaging.pump();
+  rig.advance(LATE_NATIVE_RECEIPT_MS);
+  await rig.messaging.pump();
+  for (const id of ids) {
+    expect(rig.repository.get(id)?.state, id).toBe("unverifiable");
+    rig.terminal.transcript.recordReceipt(rig.seat, id);
+  }
+  expect(withReceipt(deps, shown.task)).toMatchObject({ messageId: ids[0], deliveryState: "confirmed" });
+  expect(rig.repository.get(ids[1])?.state).toBe("unverifiable");
+  const replay = dispatch(deps, retried);
+  if (!replay.ok) {
+    throw new Error(replay.error);
+  }
+  expect(replay.value).toMatchObject({ messageId: ids[1], deliveryState: "confirmed" });
+  expect(rig.channelMessages).toEqual([
+    "host: [fleet build#1] check the build",
+    "host: [fleet test#1] check the build",
+  ]);
+});

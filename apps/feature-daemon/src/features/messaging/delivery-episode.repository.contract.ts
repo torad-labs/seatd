@@ -4,57 +4,52 @@ import { type CreateRepository, deliveryFor, seatName } from "./_delivery-contra
 import type { StoredDelivery } from "./delivery.types.ts";
 
 function defineManagedTests(create: CreateRepository): void {
-  test("a managed receipt belongs to the episode and key alone, apart from caller keys", () => {
+  test("the same key identifies independent managed, explicit and auto-pinned receipts", () => {
     const repository = create();
     const recipientEpisode = parseSeatId("seat_17");
     const next = parseSeatId("seat_18");
     if (recipientEpisode === undefined || next === undefined) {
       throw new Error("expected valid episode ids");
     }
-    const row = { ...deliveryFor("managed", "builder", { idempotencyKey: "brief" }), recipientEpisode };
-    repository.insert({ ...row, messageId: "caller" });
+    const row = { ...deliveryFor("explicit", "builder", { idempotencyKey: "brief" }), recipientEpisode };
+    repository.insert(row);
     expect(repository.findManaged(recipientEpisode, "brief")).toBeUndefined();
-    repository.insert({ ...row, isManaged: true });
+    expect(repository.legacyMessageId(row.recipient, "brief")).toBeUndefined();
+    repository.insert({ ...row, isManaged: true, messageId: "managed" });
     repository.insert({ ...row, isManaged: true, messageId: "next", recipientEpisode: next });
     const renamed = { ...row, isManaged: true, messageId: "again", recipient: seatName("packager") };
     expect(() => repository.insert(renamed)).toThrow();
     expect(repository.findManaged(recipientEpisode, "brief")?.messageId).toBe("managed");
     expect(repository.findManaged(next, "brief")?.messageId).toBe("next");
     expect(repository.findByIdempotency(renamed.recipient, "brief", renamed)?.messageId).toBe("managed");
-    expect(repository.findByIdempotency(row.recipient, "brief", row)?.messageId).toBe("caller");
-  });
-
-  test("a named key auto-pinned to a live run stays in the named namespace, apart from explicit episode keys", () => {
-    const repository = create();
-    const recipient = seatName("builder");
-    const recipientEpisode = parseSeatId("seat_17");
-    if (recipientEpisode === undefined) {
-      throw new Error("expected valid episode id");
-    }
-    const explicit: StoredDelivery = {
-      ...deliveryFor("explicit", recipient, { idempotencyKey: "k1" }),
-      recipientEpisode,
-    };
-    const autoPinned: StoredDelivery = {
-      ...deliveryFor("named-pinned", recipient, { idempotencyKey: "k1" }),
-      recipientEpisode,
-      isNamedKey: true,
-    };
-    repository.insert(explicit);
+    const { recipient } = row;
+    // An explicit key belongs to its episode: the next episode's, or another key, is another message.
+    repository.insert({ ...row, messageId: "explicit-next", recipientEpisode: next });
+    repository.insert({ ...row, messageId: "other-key", idempotencyKey: "later" });
+    expect(repository.findByIdempotency(recipient, "brief", { recipientEpisode: next })?.messageId).toBe(
+      "explicit-next",
+    );
+    expect(repository.findByIdempotency(recipient, "later", { recipientEpisode })?.messageId).toBe(
+      "other-key",
+    );
+    const autoPinned: StoredDelivery = { ...row, messageId: "named-pinned", isNamedKey: true };
     repository.insert(autoPinned);
 
-    expect(repository.findByIdempotency(recipient, "k1", { recipientEpisode })?.messageId).toBe("explicit");
-    expect(repository.findByIdempotency(recipient, "k1")?.messageId).toBe("named-pinned");
+    expect(repository.findByIdempotency(recipient, "brief", { recipientEpisode })?.messageId).toBe(
+      "explicit",
+    );
+    expect(repository.findByIdempotency(recipient, "brief")?.messageId).toBe("named-pinned");
     expect(
-      repository.findByIdempotency(recipient, "k1", { recipientEpisode, isNamedKey: true })?.messageId,
+      repository.findByIdempotency(recipient, "brief", { recipientEpisode, isNamedKey: true })?.messageId,
     ).toBe("named-pinned");
-    expect(repository.get("named-pinned")?.idempotencyKey).toBe("k1");
-    expect(repository.get("named-pinned")?.isNamedKey).toBe(true);
-
+    expect(repository.get("named-pinned")).toEqual(autoPinned);
     // Updating the auto-pinned row keeps its named-key namespace intact.
     repository.update({ ...autoPinned, state: "confirmed" });
-    expect(repository.findByIdempotency(recipient, "k1")?.state).toBe("confirmed");
-    expect(repository.findByIdempotency(recipient, "k1", { recipientEpisode })?.messageId).toBe("explicit");
+    expect(repository.findByIdempotency(recipient, "brief")?.state).toBe("confirmed");
+    expect(repository.findManaged(recipientEpisode, "brief")?.messageId).toBe("managed");
+    expect(repository.findByIdempotency(recipient, "brief", { recipientEpisode })?.messageId).toBe(
+      "explicit",
+    );
   });
 }
 

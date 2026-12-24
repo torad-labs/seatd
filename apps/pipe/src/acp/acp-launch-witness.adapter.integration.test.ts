@@ -37,26 +37,22 @@ async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
   return stopped.outcome;
 }
 
-test("a native task name and a literal call ID with a dash resolve independently", async () => {
+test("colliding task names never take either call or a literal dash spelling with them", async () => {
   await inScene(PLAIN, async ({ witness }) => {
     const nativeTask = `${CONVERSATION}/task-${STEP}`;
     const literalCall = `${CONVERSATION}-task-${STEP}`;
-    await runHook(witness, commandCall("call_native", "printf first"));
-    await runHook(witness, { ...commandCall(literalCall, "printf second"), stepIdx: STEP + 1 });
-    expect(recordedLaunchOf(witness.dir, nativeTask)?.names).toContain("call_native");
-    expect(recordedLaunchOf(witness.dir, literalCall)?.names).not.toContain(nativeTask);
-    expect(recordedLaunchOf(witness.dir, literalCall)?.names).toContain(literalCall);
-  });
-});
-
-test("a shared task name cannot identify either call or mark its neighbour stopped", async () => {
-  await inScene(PLAIN, async ({ witness }) => {
-    const nativeTask = `${CONVERSATION}/task-${STEP}`;
     await runHook(witness, commandCall("call_first", "printf first"));
+    await runHook(witness, { ...commandCall(literalCall, "printf second"), stepIdx: STEP + 1 });
+    expect(recordedLaunchOf(witness.dir, nativeTask)?.names).toContain("call_first");
+    const literal = recordedLaunchOf(witness.dir, literalCall)?.names;
+    expect(literal).not.toContain(nativeTask);
+    expect(literal).toContain(literalCall);
+
     await runHook(witness, commandCall("call_second", "printf second"));
     expect(recordedLaunchOf(witness.dir, nativeTask)?.identity.kind).toBe("ambiguous");
     expect(recordedLaunchOf(witness.dir, "call_first")?.names).toEqual(["call_first"]);
     expect(recordedLaunchOf(witness.dir, "call_second")?.names).toEqual(["call_second"]);
+    expect(recordedLaunchOf(witness.dir, literalCall)?.names).toEqual(literal);
   });
 });
 
@@ -72,7 +68,7 @@ test("an unmarked shell cannot take an announced call, even when the command is 
   });
 });
 
-test("two identical commands arriving in reverse order each report their own call's PID", async () => {
+test("identical commands bind by marker in reverse order and a duplicate spoils only its own binding", async () => {
   await inScene(PLAIN, async ({ witness, launch }) => {
     const command = "printf ready";
     const a = await announcedCommand(witness, commandCall("call_a", command));
@@ -83,6 +79,20 @@ test("two identical commands arriving in reverse order each report their own cal
     await first.exited;
     expect(recordedLaunchOf(witness.dir, "call_a")?.identity).toMatchObject({ kind: "one", pid: first.pid });
     expect(recordedLaunchOf(witness.dir, "call_b")?.identity).toMatchObject({ kind: "one", pid: second.pid });
+    await launch(a).exited;
+    expect(recordedLaunchOf(witness.dir, "call_a")?.identity.kind).toBe("ambiguous");
+    expect(recordedLaunchOf(witness.dir, "call_b")?.identity).toMatchObject({ kind: "one", pid: second.pid });
+    const later = await announcedCommand(witness, {
+      ...commandCall("call_next", command),
+      stepIdx: STEP + 2,
+    });
+    const next = launch(later);
+    await next.exited;
+    expect(recordedLaunchOf(witness.dir, "call_a")?.identity.kind).toBe("ambiguous");
+    expect(recordedLaunchOf(witness.dir, "call_next")?.identity).toMatchObject({
+      kind: "one",
+      pid: next.pid,
+    });
   });
 });
 
@@ -102,23 +112,6 @@ test("the shim records its shell's start as the host itself reads it, so one lif
     expect(own).toBeDefined();
     expect(identity.form === own).toBe(true);
     expect(identity.start).toBe(read.value.start);
-  });
-});
-
-test("a command executed twice under the same binding is ambiguous without affecting a later call", async () => {
-  await inScene(PLAIN, async ({ witness, launch }) => {
-    const command = "printf ready";
-    const a = await announcedCommand(witness, commandCall("call_twice", command));
-    await launch(a).exited;
-    await launch(a).exited;
-    const b = await announcedCommand(witness, { ...commandCall("call_next", command), stepIdx: STEP + 1 });
-    const next = launch(b);
-    await next.exited;
-    expect(recordedLaunchOf(witness.dir, "call_twice")?.identity.kind).toBe("ambiguous");
-    expect(recordedLaunchOf(witness.dir, "call_next")?.identity).toMatchObject({
-      kind: "one",
-      pid: next.pid,
-    });
   });
 });
 
@@ -162,19 +155,12 @@ test("a call its session neither allows nor denies is refused, and so is one it 
   });
 });
 
-test("the witness's folder goes when the scene closes it", async () => {
-  const hookFiles: string[] = [];
+test("the disposable hook points outside the witness folder to an executable that survives it", async () => {
+  let path = "";
   await inScene(PLAIN, async ({ witness }) => {
-    hookFiles.push(`${witness.dir}/.agents/hooks.json`);
-    expect(await Bun.file(hookFiles[0] ?? "").exists()).toBe(true);
-  });
-  expect(hookFiles).toHaveLength(1);
-  expect(await Bun.file(hookFiles[0] ?? "").exists()).toBe(false);
-});
-
-test("the hook invokes an executable outside the witness folder and never /proc/<pid>/exe, so noexec runtime mounts work", async () => {
-  await inScene(PLAIN, async ({ witness }) => {
-    const hooks = await Bun.file(`${witness.dir}/.agents/hooks.json`).json();
+    path = `${witness.dir}/.agents/hooks.json`;
+    expect(await Bun.file(path).exists()).toBe(true);
+    const hooks = await Bun.file(path).json();
     const command: unknown = hooks["seatd-pipe"]?.PreToolUse?.[0]?.hooks?.[0]?.command;
     if (typeof command !== "string") {
       throw new Error("missing hook command in hooks.json");
@@ -185,4 +171,5 @@ test("the hook invokes an executable outside the witness folder and never /proc/
     expect(program).not.toMatch(PROC_EXE_PATH);
     expect(await Bun.file(`${witness.dir}/.agents/self`).exists()).toBe(false);
   });
+  expect(await Bun.file(path).exists()).toBe(false);
 });

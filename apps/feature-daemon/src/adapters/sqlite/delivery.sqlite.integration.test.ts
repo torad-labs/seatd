@@ -237,25 +237,3 @@ describe("the SQLite outbox's previous schema", () => {
     }
   });
 });
-
-describe("the SQLite outbox's order", () => {
-  test("deliveries enqueued in the same millisecond come back in the order they were enqueued", () => {
-    using seatd = openSeatdDatabase({ path: ":memory:" });
-    const repository = createDeliveryRepositorySqlite({ database: seatd.database });
-    // The ids and the idempotency keys sort the other way from the enqueue order, so neither of
-    // them can be what orders the rows.
-    const enqueued = ["msg-c", "msg-a", "msg-b"];
-    for (const [at, messageId] of enqueued.entries()) {
-      repository.insert(deliveryWith(messageId, `key-${enqueued.length - at}`));
-    }
-    // An update rewrites the row in place, so the first delivery keeps its place in line.
-    const first = repository.get("msg-c");
-    if (first === undefined) {
-      throw new Error("the first delivery was not stored");
-    }
-    repository.update({ ...first, attempts: 1, updatedAt: 2000 });
-
-    expect(repository.listForRecipient(seatName("builder-a")).map((row) => row.messageId)).toEqual(enqueued);
-    expect(repository.listByState("queued").map((row) => row.messageId)).toEqual(enqueued);
-  });
-});

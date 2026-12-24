@@ -99,32 +99,15 @@ async function syncAt(model: string, when: "before" | "during" | "after"): Promi
   }
   return { ...synced, read: synced.read.replaceAll(sync, "<sync>") };
 }
-
-for (const [what, model] of ASKED) {
-  test(`${what}: Desktop's set_model to the same model before the brief's turn reaches the one program, ahead of the brief`, async () => {
-    const synced = await syncAt(model, "before");
-
-    expect(synced.programs).toBe(1);
-    expect(synced.read).toBe(`${INITIALIZE}\n<sync>\n${BRIEF}\n`);
-    expect(synced.signals).toEqual([]);
-    expect(synced.seen).toEqual([]);
-  });
-
-  test(`${what}: Desktop's set_model to the same model while the brief's turn runs stops nothing and resends nothing`, async () => {
-    const synced = await syncAt(model, "during");
-
-    expect(synced.programs).toBe(1);
-    expect(synced.read).toBe(`${INITIALIZE}\n${BRIEF}\n<sync>\n`);
-    expect(synced.signals).toEqual([]);
-    expect(synced.seen).toEqual([TURN_STARTED]);
-  });
-
-  test(`${what}: Desktop's set_model to the same model after the brief's turn ended starts no program and no turn`, async () => {
-    const synced = await syncAt(model, "after");
-
-    expect(synced.programs).toBe(1);
-    expect(synced.read).toBe(`${INITIALIZE}\n${BRIEF}\n<sync>\n`);
-    expect(synced.signals).toEqual([]);
-    expect(synced.seen).toEqual([TURN_STARTED, TURN_ENDED]);
-  });
-}
+test.each([
+  { when: "before", read: `${INITIALIZE}\n<sync>\n${BRIEF}\n`, seen: [] },
+  { when: "during", read: `${INITIALIZE}\n${BRIEF}\n<sync>\n`, seen: [TURN_STARTED] },
+  { when: "after", read: `${INITIALIZE}\n${BRIEF}\n<sync>\n`, seen: [TURN_STARTED, TURN_ENDED] },
+] as const)(
+  "a same-model sync $when the brief reaches the original program once without a restart",
+  async ({ when, read, seen }) => {
+    for (const [what, model] of ASKED) {
+      expect(await syncAt(model, when), what).toEqual({ programs: 1, read, signals: [], seen });
+    }
+  },
+);

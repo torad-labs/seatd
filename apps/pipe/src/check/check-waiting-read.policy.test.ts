@@ -121,8 +121,9 @@ function verdicts(answer: QuestionResult): readonly (readonly [string, string])[
   return answer.measures.map((measure) => [measure.name, measure.verdict] as const);
 }
 
-test("a message read when a minute of thinking ends, and shown then, passes; the thought's length is shown only", () => {
-  const answer = answerOf([...handedOver(), thoughtUntil(AT.lastThought), read(AT.read), echo(AT.echo)]);
+test("the read must follow the agent's step, and the echo the read, each within its bound", () => {
+  const reading = [...handedOver(), thoughtUntil(AT.lastThought), read(AT.read)];
+  const answer = answerOf([...reading, echo(AT.echo)]);
 
   expect(answer.verdict).toBe("passed");
   expect(answer.measures.map((measure) => [measure.name, measure.ms, measure.isInformation])).toEqual([
@@ -132,24 +133,26 @@ test("a message read when a minute of thinking ends, and shown then, passes; the
     ["shown to Desktop at the read", AT.echo - AT.read, false],
     ["read by the agent, behind its PLANNER_RESPONSE step of 63.4 s", AT.read - AT.laterSent, true],
   ]);
-});
 
-test("a message shown to Desktop as taken in when it was given, a minute before the agent read it, fails", () => {
-  const answer = answerOf([...handedOver(), echo(AT.given), thoughtUntil(AT.lastThought), read(AT.read)]);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[3]).toMatchObject({
+  const early = answerOf([...reading, echo(AT.given)]);
+  expect(early.verdict).toBe("failed");
+  expect(early.measures[3]).toMatchObject({
     name: "shown to Desktop at the read",
     verdict: "failed",
     note: "Desktop was shown the message as taken in 59.4 s before the agent read it",
   });
-});
-
-test("a message shown to Desktop later than its bound after the agent's read fails", () => {
   const late = AT.read + CHECK.bounds.echoMs + MS_PER_SECOND;
-  const answer = answerOf([...handedOver(), thoughtUntil(AT.lastThought), read(AT.read), echo(late)]);
+  expect(verdicts(answerOf([...reading, echo(late)]))[3]).toEqual(["shown to Desktop at the read", "failed"]);
 
-  expect(verdicts(answer)[3]).toEqual(["shown to Desktop at the read", "failed"]);
+  const lateRead = AT.lastThought + CHECK.bounds.readAfterUpdateMs + MS_PER_SECOND;
+  const slow = answerOf([...handedOver(), thoughtUntil(AT.lastThought), read(lateRead), echo(lateRead)]);
+  expect(verdicts(slow)).toEqual([
+    ["given to the agent", "passed"],
+    ["read at the agent's next step", "passed"],
+    ["read after the agent's step ended", "failed"],
+    ["shown to Desktop at the read", "passed"],
+    ["read by the agent, behind its PLANNER_RESPONSE step of 69.0 s", "passed"],
+  ]);
 });
 
 test("an agent that went on to a step it started after the handover, and read the message only then, fails", () => {
@@ -173,64 +176,29 @@ test("an agent that went on to a step it started after the handover, and read th
 /** The agent's record that a background command ended, written with all else that waited for its step to end. */
 const WORD: Observation = toldOf("SYSTEM_MESSAGE", { index: STEP.read, at: T0 + AT.read - 1 });
 
-test("a message written after the word that an earlier background command ended, at the same boundary, passes", () => {
-  const answer = answerOf([
-    ...handedOver(),
-    thoughtUntil(AT.lastThought),
-    WORD,
-    read(AT.read, STEP.next),
-    echo(AT.echo),
-  ]);
-
+test("what the agent is told as its step ends is neither a step it went on to nor a read", () => {
+  const notified = [...handedOver(), thoughtUntil(AT.lastThought), WORD];
+  const answer = answerOf([...notified, read(AT.read, STEP.next), echo(AT.echo)]);
   expect(answer.verdict).toBe("passed");
   expect(answer.measures.at(-1)?.name).toBe("read by the agent, behind its PLANNER_RESPONSE step of 63.4 s");
-});
 
-test("an agent that answered such word before it read the message went on without it, and fails", () => {
+  const missing = answerOf(notified);
+  expect(missing.verdict).toBe("failed");
+  expect(verdicts(missing)[2]).toEqual(["read after the agent's step ended", "failed"]);
   const answered = AT.read + MS_PER_SECOND;
-  const answer = answerOf([
-    ...handedOver(),
-    thoughtUntil(AT.lastThought),
-    WORD,
+  const overtaken = answerOf([
+    ...notified,
     step(answered, { index: STEP.next, type: "PLANNER_RESPONSE", startedAt: AT.read }),
     read(answered + 1, STEP.next + 1),
     echo(answered + 1),
   ]);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]?.note).toBe(
+  expect(overtaken.verdict).toBe("failed");
+  expect(overtaken.measures[1]?.note).toBe(
     "the agent started a PLANNER_RESPONSE step 59.0 s after the message was given, before it read it",
   );
-});
 
-test("an agent that was given such word and never read the message fails", () => {
-  const answer = answerOf([...handedOver(), thoughtUntil(AT.lastThought), WORD]);
-
-  expect(answer.verdict).toBe("failed");
-  expect(verdicts(answer)[2]).toEqual(["read after the agent's step ended", "failed"]);
-});
-
-test("a message read after the error the agent meets when its thought came back empty passes", () => {
-  const answer = answerOf([
-    ...handedOver(),
-    thoughtUntil(AT.lastThought),
-    toldOf("ERROR_MESSAGE", { index: STEP.read, at: T0 + AT.lastThought }),
-    read(AT.read, STEP.next),
-    echo(AT.echo),
-  ]);
-
-  expect(answer.verdict).toBe("passed");
-});
-
-test("a read that comes later than its bound after the agent's step ended fails", () => {
-  const lateRead = AT.lastThought + CHECK.bounds.readAfterUpdateMs + MS_PER_SECOND;
-  const answer = answerOf([...handedOver(), thoughtUntil(AT.lastThought), read(lateRead), echo(lateRead)]);
-
-  expect(verdicts(answer)).toEqual([
-    ["given to the agent", "passed"],
-    ["read at the agent's next step", "passed"],
-    ["read after the agent's step ended", "failed"],
-    ["shown to Desktop at the read", "passed"],
-    ["read by the agent, behind its PLANNER_RESPONSE step of 69.0 s", "passed"],
-  ]);
+  // The error the agent meets when its thought came back empty.
+  const failure = toldOf("ERROR_MESSAGE", { index: STEP.read, at: T0 + AT.lastThought });
+  const thoughtEmpty = [...handedOver(), thoughtUntil(AT.lastThought), failure];
+  expect(answerOf([...thoughtEmpty, read(AT.read, STEP.next), echo(AT.echo)]).verdict).toBe("passed");
 });

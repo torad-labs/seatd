@@ -72,13 +72,13 @@ async function exitAfterBrief(scene: Scene): Promise<number> {
   return await scene.running;
 }
 
-for (const route of ["stock anonymous", "streamed late UUID"]) {
-  for (const { outcome, replacement, programs, exit, errors } of [
-    { outcome: "clear", replacement: typed("/clear"), programs: 2, exit: undefined, errors: 0 },
-    { outcome: "select", replacement: SET_FABLE, programs: 2, exit: undefined, errors: 0 },
-    { outcome: "exit", replacement: SET_FABLE, programs: 1, exit: 1, errors: 1 },
-  ]) {
-    test(`Codex withdraws a ${route} admission before ${outcome}; only the brief gets a result`, async () => {
+for (const { outcome, replacement, programs, exit, errors } of [
+  { outcome: "clear", replacement: typed("/clear"), programs: 2, exit: undefined, errors: 0 },
+  { outcome: "select", replacement: SET_FABLE, programs: 2, exit: undefined, errors: 0 },
+  { outcome: "exit", replacement: SET_FABLE, programs: 1, exit: 1, errors: 1 },
+]) {
+  test(`Codex withdraws a queued admission before ${outcome}; only the brief gets a result`, async () => {
+    for (const route of ["stock anonymous", "streamed late UUID"]) {
       await onSession(
         launchArgsOn(CODEX),
         async (scene) => {
@@ -115,20 +115,21 @@ for (const route of ["stock anonymous", "streamed late UUID"]) {
               code = await exitAfterBrief(scene);
               before = scene.seen();
             }
-            expect(code).toBe(exit);
-            expect(scene.host.started).toHaveLength(programs);
+            expect(code, route).toBe(exit);
+            expect(scene.host.started, route).toHaveLength(programs);
+            const refusals = before.filter(
+              (line) => line.includes('"request_id":"r-fable"') && line.includes('"subtype":"error"'),
+            );
+            expect(refusals, route).toHaveLength(errors);
+            expect(called, route).toHaveLength(1);
             expect(
-              before.filter(
-                (line) => line.includes('"request_id":"r-fable"') && line.includes('"subtype":"error"'),
-              ),
-            ).toHaveLength(errors);
-            expect(called).toHaveLength(1);
-            expect(before.filter((line) => line.includes('"request_id":"withdraw"'))).toEqual([
-              expect.stringContaining('"cancelled":true'),
-            ]);
-            expect(before.filter((line) => line.includes('"type":"result"'))).toEqual([
-              expect.stringContaining('"is_error":false'),
-            ]);
+              before.filter((line) => line.includes('"request_id":"withdraw"')),
+              route,
+            ).toEqual([expect.stringContaining('"cancelled":true')]);
+            expect(
+              before.filter((line) => line.includes('"type":"result"')),
+              route,
+            ).toEqual([expect.stringContaining('"is_error":false')]);
           } finally {
             save.resolve();
             await codex.stop();
@@ -136,8 +137,8 @@ for (const route of ["stock anonymous", "streamed late UUID"]) {
         },
         { hasSeatdLines: true, firstLines: [BRIEF] },
       );
-    });
-  }
+    }
+  });
 }
 
 test("a selection can interrupt a lone running Codex turn without claiming it finished", async () => {

@@ -31,7 +31,7 @@ test("a shard of many files is printed on several lines, and reading them back l
   expect(Object.keys(read.timings.files)).toEqual(times.map(({ file }) => file).toReversed());
 });
 
-test("a run's log makes the timings: each file at its longest on any platform, the slowest first, ties by name", () => {
+test("a log retains only file timings, sorted by duration and name with no synthetic entries", () => {
   const log = [
     logged("Tests 2/3 (macos-latest)", "Tests 2/3: 481 files, 4650 tests, 0 skipped or todo, 406s"),
     ...timingsLines([
@@ -46,8 +46,5 @@ test("a run's log makes the timings: each file at its longest on any platform, t
   expect(JSON.stringify(timingsFrom(log).timings)).toBe(
     '{"version":1,"files":{"apps/slow.integration.test.ts":20500,"apps/a-tie.test.ts":3000,"apps/web/journey.e2e.test.ts":3000}}',
   );
-});
-
-test("a log with no file times reports no line, so nothing is written from it", () => {
   expect(timingsFrom(logged("Static (ubuntu-latest)", "check passed")).lines).toBe(0);
 });

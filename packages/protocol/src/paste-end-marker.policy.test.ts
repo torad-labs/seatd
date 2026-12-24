@@ -28,10 +28,13 @@ const UNMARKED: readonly (readonly [string, string])[] = [
   ["plain text", "plain text"],
 ];
 
-test.each(MARKED)("the end marker is found in %s", (_name, text) => {
-  expect(hasPasteEndMarker(text)).toBe(true);
-});
-
-test.each(UNMARKED)("no end marker is found in %s", (_name, text) => {
-  expect(hasPasteEndMarker(text)).toBe(false);
+test("only complete paste terminators in the byte stream block delivery", () => {
+  for (const [cases, present] of [
+    [MARKED, true],
+    [UNMARKED, false],
+  ] as const) {
+    for (const [name, text] of cases) {
+      expect(hasPasteEndMarker(text), name).toBe(present);
+    }
+  }
 });

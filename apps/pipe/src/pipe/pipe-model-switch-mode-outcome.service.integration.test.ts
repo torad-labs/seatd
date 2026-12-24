@@ -1,11 +1,15 @@
-import { describe, expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import { asDesktop } from "./_pipe-desktop.ts";
-import { answerLine, askLine, modesOn, saidLine, toldOf } from "./_pipe-mode-scene.ts";
-import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
-import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
-import { runPipe } from "./pipe-run.service.ts";
+import { expect, test } from "bun:test";
+import {
+  answerLine,
+  askLine,
+  inModeScene,
+  type ModeEdges,
+  modesAfterSwitch,
+  saidLine,
+  toldOf,
+  untilRead,
+} from "./_pipe-mode-scene.ts";
+import { until } from "./_pipe-scene.ts";
 
 /*
  * The permission mode a replacement program is started in follows what became of each mode Desktop asked for, not
@@ -14,9 +18,6 @@ import { runPipe } from "./pipe-run.service.ts";
  * what Desktop was told of each request, and the mode on the replacement's argv. That argv is a seed, not a reading
  * of the mode the replacement runs in.
  */
-
-const MODE_FLAG = "--permission-mode";
-const SECOND_LAUNCH = 2;
 
 type Answer = "success" | "error" | "none";
 /** One thing done before the switch: a mode asked and how the program answers, or a mode the program says. */
@@ -39,211 +40,225 @@ interface Row {
   readonly seeded: string;
 }
 
-const ROWS: readonly Row[] = [
+interface Rule {
+  readonly invariant: string;
+  readonly cases: readonly Row[];
+}
+
+const RULES: readonly Rule[] = [
   {
-    name: "a mode the program accepted is the replacement's",
-    launched: "default",
-    steps: [{ ask: "plan", answer: "success" }],
-    seeded: "plan",
-  },
-  {
-    name: "a move to plan the program refused is still asked of the replacement",
-    launched: "default",
-    steps: [{ ask: "plan", answer: "error" }],
-    seeded: "plan",
-  },
-  {
-    name: "a move out of plan the program accepted is the replacement's",
-    launched: "plan",
-    steps: [{ ask: "default", answer: "success" }],
-    seeded: "default",
-  },
-  {
-    name: "a move out of plan the program refused leaves the replacement in plan",
-    launched: "plan",
-    steps: [{ ask: "default", answer: "error" }],
-    seeded: "plan",
-  },
-  {
-    name: "a bypass the program refused is not the replacement's",
-    launched: "default",
-    steps: [{ ask: "bypassPermissions", answer: "error" }],
-    seeded: "default",
-  },
-  {
-    name: "a mode of no known direction the program refused is not the replacement's",
-    launched: "default",
-    steps: [{ ask: "acceptEdits", answer: "error" }],
-    seeded: "default",
-  },
-  {
-    name: "a move off bypass the program refused is still asked of the replacement",
-    launched: "bypassPermissions",
-    steps: [{ ask: "default", answer: "error" }],
-    seeded: "default",
-  },
-  {
-    name: "a refusal goes back to the mode last accepted",
-    launched: "default",
-    steps: [
-      { ask: "plan", answer: "success" },
-      { ask: "default", answer: "error" },
+    invariant: "an accepted mode becomes the seed, even over earlier requests still waiting",
+    cases: [
+      {
+        name: "a mode the program accepted is the replacement's",
+        launched: "default",
+        steps: [{ ask: "plan", answer: "success" }],
+        seeded: "plan",
+      },
+      {
+        name: "a move out of plan the program accepted is the replacement's",
+        launched: "plan",
+        steps: [{ ask: "default", answer: "success" }],
+        seeded: "default",
+      },
+      {
+        name: "a mode the program accepted stands over an earlier request it never answered",
+        launched: "default",
+        steps: [
+          { ask: "plan", answer: "none" },
+          { ask: "acceptEdits", answer: "success" },
+        ],
+        seeded: "acceptEdits",
+      },
+      {
+        name: "a bypass the program accepted stands over an earlier request it never answered",
+        launched: "default",
+        steps: [
+          { ask: "acceptEdits", answer: "none" },
+          { ask: "bypassPermissions", answer: "success" },
+        ],
+        seeded: "bypassPermissions",
+      },
     ],
-    seeded: "plan",
   },
   {
-    name: "a refused bypass after an accepted mode leaves the accepted mode",
-    launched: "default",
-    steps: [
-      { ask: "acceptEdits", answer: "success" },
-      { ask: "bypassPermissions", answer: "error" },
+    invariant: "refused or unanswered relaxations never replace the launch mode",
+    cases: [
+      {
+        name: "a move out of plan the program refused leaves the replacement in plan",
+        launched: "plan",
+        steps: [{ ask: "default", answer: "error" }],
+        seeded: "plan",
+      },
+      {
+        name: "a bypass the program refused is not the replacement's",
+        launched: "default",
+        steps: [{ ask: "bypassPermissions", answer: "error" }],
+        seeded: "default",
+      },
+      {
+        name: "a mode of no known direction the program refused is not the replacement's",
+        launched: "default",
+        steps: [{ ask: "acceptEdits", answer: "error" }],
+        seeded: "default",
+      },
+      {
+        name: "a bypass the program never answered is not the replacement's",
+        launched: "default",
+        steps: [{ ask: "bypassPermissions", answer: "none" }],
+        seeded: "default",
+      },
+      {
+        name: "a move out of plan the program never answered leaves the replacement in plan",
+        launched: "plan",
+        steps: [{ ask: "default", answer: "none" }],
+        seeded: "plan",
+      },
     ],
-    seeded: "acceptEdits",
   },
   {
-    name: "a bypass the program never answered is not the replacement's",
-    launched: "default",
-    steps: [{ ask: "bypassPermissions", answer: "none" }],
-    seeded: "default",
-  },
-  {
-    name: "a move out of plan the program never answered leaves the replacement in plan",
-    launched: "plan",
-    steps: [{ ask: "default", answer: "none" }],
-    seeded: "plan",
-  },
-  {
-    name: "a move to plan the program never answered is still asked of the replacement",
-    launched: "bypassPermissions",
-    steps: [{ ask: "plan", answer: "none" }],
-    seeded: "plan",
-  },
-  {
-    name: "a refusal goes back to the mode the program said it was in",
-    launched: "default",
-    steps: [{ said: "acceptEdits" }, { ask: "bypassPermissions", answer: "error" }],
-    seeded: "acceptEdits",
-  },
-  {
-    name: "the mode the program says after a refusal is the replacement's",
-    launched: "default",
-    steps: [{ ask: "bypassPermissions", answer: "error" }, { said: "acceptEdits" }],
-    seeded: "acceptEdits",
-  },
-  {
-    name: "a mode the program said before it accepted another is the earlier word",
-    launched: "bypassPermissions",
-    steps: [{ ask: "default", answer: "success", first: "bypassPermissions" }],
-    seeded: "default",
-  },
-  {
-    name: "a bypass never answered is not the replacement's however many requests follow it unanswered",
-    launched: "default",
-    steps: [
-      { ask: "bypassPermissions", answer: "none" },
-      ...Array.from({ length: UNANSWERED_BEYOND_KEPT }, (): Step => ({ ask: "acceptEdits", answer: "none" })),
+    invariant: "a restriction survives even without acceptance",
+    cases: [
+      {
+        name: "a move to plan the program refused is still asked of the replacement",
+        launched: "default",
+        steps: [{ ask: "plan", answer: "error" }],
+        seeded: "plan",
+      },
+      {
+        name: "a move off bypass the program refused is still asked of the replacement",
+        launched: "bypassPermissions",
+        steps: [{ ask: "default", answer: "error" }],
+        seeded: "default",
+      },
+      {
+        name: "a move to plan the program never answered is still asked of the replacement",
+        launched: "bypassPermissions",
+        steps: [{ ask: "plan", answer: "none" }],
+        seeded: "plan",
+      },
     ],
-    seeded: "default",
   },
   {
-    name: "a mode the program accepted stands over an earlier request it never answered",
-    launched: "default",
-    steps: [
-      { ask: "plan", answer: "none" },
-      { ask: "acceptEdits", answer: "success" },
+    invariant: "a refusal preserves the last accepted mode",
+    cases: [
+      {
+        name: "a refusal goes back to the mode last accepted",
+        launched: "default",
+        steps: [
+          { ask: "plan", answer: "success" },
+          { ask: "default", answer: "error" },
+        ],
+        seeded: "plan",
+      },
+      {
+        name: "a refused bypass after an accepted mode leaves the accepted mode",
+        launched: "default",
+        steps: [
+          { ask: "acceptEdits", answer: "success" },
+          { ask: "bypassPermissions", answer: "error" },
+        ],
+        seeded: "acceptEdits",
+      },
     ],
-    seeded: "acceptEdits",
   },
   {
-    name: "a bypass the program accepted stands over an earlier request it never answered",
-    launched: "default",
-    steps: [
-      { ask: "acceptEdits", answer: "none" },
-      { ask: "bypassPermissions", answer: "success" },
+    invariant: "a program's changed status wins over a refused request in either order",
+    cases: [
+      {
+        name: "a refusal goes back to the mode the program said it was in",
+        launched: "default",
+        steps: [{ said: "acceptEdits" }, { ask: "bypassPermissions", answer: "error" }],
+        seeded: "acceptEdits",
+      },
+      {
+        name: "the mode the program says after a refusal is the replacement's",
+        launched: "default",
+        steps: [{ ask: "bypassPermissions", answer: "error" }, { said: "acceptEdits" }],
+        seeded: "acceptEdits",
+      },
     ],
-    seeded: "bypassPermissions",
   },
   {
-    name: "the bypass the program says it is still in does not drop a refused move off it",
-    launched: "bypassPermissions",
-    steps: [{ ask: "default", answer: "error", first: "bypassPermissions" }],
-    seeded: "default",
+    invariant: "repeating the original bypass does not override a move off it",
+    cases: [
+      {
+        name: "a mode the program said before it accepted another is the earlier word",
+        launched: "bypassPermissions",
+        steps: [{ ask: "default", answer: "success", first: "bypassPermissions" }],
+        seeded: "default",
+      },
+      {
+        name: "the bypass the program says it is still in does not drop a refused move off it",
+        launched: "bypassPermissions",
+        steps: [{ ask: "default", answer: "error", first: "bypassPermissions" }],
+        seeded: "default",
+      },
+    ],
+  },
+  {
+    invariant: "overflow cannot promote a discarded unanswered bypass",
+    cases: [
+      {
+        name: "a bypass never answered is not the replacement's however many requests follow it unanswered",
+        launched: "default",
+        steps: [
+          { ask: "bypassPermissions", answer: "none" },
+          ...Array.from(
+            { length: UNANSWERED_BEYOND_KEPT },
+            (): Step => ({ ask: "acceptEdits", answer: "none" }),
+          ),
+        ],
+        seeded: "default",
+      },
+    ],
   },
 ];
 
-/** The edges one step is played at. */
-interface Stage {
-  /** Desktop sends a line to the launcher. */
-  send(line: string): void;
-  /** The running program writes a line. */
-  say(line: string): void;
-  /** Whether the running program has read `text`. */
-  hasRead(text: string): boolean;
-  /** Every line Desktop was handed. */
-  seen(): readonly string[];
-}
-
-/** Plays one step before the switch. Says how the program answered when the step asked for a mode under `id`. */
-async function play(stage: Stage, step: Step, id: string): Promise<Answer | undefined> {
-  if ("said" in step) {
-    stage.say(saidLine(step.said));
-    await until(() => stage.seen().includes(saidLine(step.said)), "the program's mode reached Desktop");
-    return undefined;
-  }
-  stage.send(`${askLine(id, step.ask)}\n`);
-  await until(() => stage.hasRead(askLine(id, step.ask)), "the program was asked");
-  if (step.first !== undefined) {
-    stage.say(saidLine(step.first));
-  }
-  if (step.answer !== "none") {
-    stage.say(answerLine(id, step.answer));
-    await until(() => toldOf(stage.seen(), id).length > 0, "Desktop was told the answer");
-  }
-  return step.answer;
-}
-
-describe("the mode a replacement program is started in", () => {
-  test.each(ROWS)("$name", async (row) => {
-    const args = [...PLAIN_ARGS, `${MODE_FLAG}=${row.launched}`];
-    await inScene({ pipeSpawn: switchPlan(PROGRAM, args) }, async ({ daemon, host, deps }) => {
-      wireHost(host);
-      const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
-      host.send(`${INITIALIZE}\n`);
-      const running = runPipe(cliArgv(daemon.root, PROGRAM, args), desktop.deps);
-      await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
-      const [first] = host.started;
-      const asked: { readonly id: string; readonly answer: Answer }[] = [];
-      const stage: Stage = {
-        send: (line: string): void => host.send(line),
-        say: (line: string): void => first?.say(line),
-        hasRead: (text: string): boolean => first?.read?.join("").includes(text) === true,
-        seen: (): readonly string[] => desktop.seen(),
-      };
-      for (const step of row.steps) {
-        const id = `m${asked.length + 1}`;
-        const answer = await play(stage, step, id);
-        if (answer !== undefined) {
-          asked.push({ id, answer });
-        }
+async function requestModes({ host, seen }: ModeEdges, steps: readonly Step[]): Promise<Map<string, string>> {
+  const [first] = host.started;
+  const answers = new Map<string, string>();
+  for (const step of steps) {
+    if ("said" in step) {
+      first?.say(saidLine(step.said));
+      await until(() => seen().includes(saidLine(step.said)), "the program's mode reached Desktop");
+    } else {
+      const id = `m${answers.size + 1}`;
+      const line = askLine(id, step.ask);
+      host.send(`${line}\n`);
+      await untilRead(first, line);
+      if (step.first !== undefined) {
+        first?.say(saidLine(step.first));
       }
+      if (step.answer !== "none") {
+        first?.say(answerLine(id, step.answer));
+        await until(() => toldOf(seen(), id).length > 0, `Desktop answered ${id}`);
+      }
+      answers.set(id, step.answer.replace("none", "error"));
+    }
+  }
 
-      host.send(`${SET_TRANSLATOR}\n`);
-      await until(() => host.started.length === SECOND_LAUNCH, "the replacement started");
-      const [, next] = host.started;
-      const seeded = modesOn(next?.argv ?? []);
-      await acceptSwitch(next, "r1");
-      await until(
-        () => asked.every(({ id }) => toldOf(desktop.seen(), id).length > 0),
-        "every request was answered",
-      );
-      const told = asked.map(({ id }) => toldOf(desktop.seen(), id));
-      host.close();
-      next?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
+  return answers;
+}
 
-      // A request the replaced program left unanswered is answered for it: it failed.
-      expect(told).toEqual(asked.map(({ answer }) => [answer.replace("none", "error")]));
-      expect(seeded).toEqual([row.seeded]);
-    });
-  });
+test("each replacement seed reflects the last effective mode, with every request answered exactly once", async () => {
+  for (const { invariant, cases } of RULES) {
+    for (const row of cases) {
+      const label = `${invariant}: ${row.name}`;
+      const result = await inModeScene(row.launched, async ({ host, seen }) => {
+        const answers = await requestModes({ host, seen }, row.steps);
+        const seeded = await modesAfterSwitch(host);
+        const ids = [...answers.keys()];
+        await until(
+          () => ids.every((id) => toldOf(seen(), id).length > 0),
+          `${label}: every request answered`,
+        );
+        return { seeded, seen, answers };
+      });
+      expect(result.seeded, label).toEqual([row.seeded]);
+      for (const [id, answer] of result.answers) {
+        expect(toldOf(result.seen(), id), `${label}: ${id}`).toEqual([answer]);
+      }
+    }
+  }
 });

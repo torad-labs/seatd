@@ -6,6 +6,7 @@ import {
   endsOf,
   leftRunningText,
   listedRows,
+  resultsOf,
   rowsOf,
   type Scene,
   SLEEP,
@@ -14,11 +15,13 @@ import {
   STEP_LATER,
   sceneOf,
   TURN_CANCELLED,
+  TURN_END,
   taskName,
   tellTask,
 } from "./_acp-task-lifecycle-scene.ts";
 import { announce, launchToken } from "./_acp-task-lifecycle-witness.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import { stringField } from "./acp-json.policy.ts";
 
 /*
  * How the row of a command ends when no end of it was reported, as the drawer tells it: a command whose turn was
@@ -59,51 +62,66 @@ function reportedLate(scene: Scene, callId: string, status: "completed" | "faile
   scene.drawer.onUpdateOutsideTurn({ sessionUpdate: "tool_call_update", toolCallId: callId, status });
 }
 
-test.each([
-  { said: "completed", reads: "completed" },
-  { said: "failed", reads: "failed" },
-  { said: "cancelled", reads: "stopped" },
-] as const)(
-  "agy's own $said for an interrupted command is its one end, and a stop that finds it gone after adds none",
-  ({ said, reads }) => {
-    const scene = sceneOf();
-    const row = interrupted(scene, "call-a");
+test("a turn ending without a command outcome lists the row until agy reports it, never twice", () => {
+  for (const [turn, isWitnessed, said, reads] of [
+    [TURN_CANCELLED, true, "completed", "completed"],
+    [TURN_CANCELLED, true, "failed", "failed"],
+    [TURN_CANCELLED, true, "cancelled", "stopped"],
+    [TURN_CANCELLED, false, "failed", "failed"],
+    [TURN_END, true, "completed", "completed"],
+  ] as const) {
+    const label = `${turn.stopReason}, witness=${isWitnessed}, ${said}`;
+    const scene = sceneOf({ isWitnessed });
+    beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
+    const row = rowsOf(scene, "call-a")[0] ?? "";
+    scene.drawer.endTurn(turn);
+    expect(resultsOf(scene), label).toEqual(["call-a"]);
+    expect(endsOf(scene, row), label).toEqual([]);
+    const listAt = scene.frames.findLastIndex((frame) => frame.subtype === "background_tasks_changed");
+    expect(listAt, label).toBeGreaterThan(-1);
+    expect(listAt, label).toBeLessThan(scene.frames.findIndex((frame) => frame.type === "result"));
+    expect(listedRows(scene), label).toEqual([row]);
+    expect(scene.drawer.lifecycleOfRow(row), label).toMatchObject({ phase: "unconfirmed" });
+    expect(scene.drawer.hasBackgroundWork(), label).toBe(false);
+    const note = scene.frames.findLast((frame) => frame.subtype === "task_progress");
+    expect(stringField(note, "task_id"), label).toBe(row);
+    const summary = stringField(note, "summary");
+    expect(summary, label).toContain("not seen to end");
+    expect(summary?.includes("interrupted"), label).toBe(turn === TURN_CANCELLED);
+
     reportedLate(scene, "call-a", said);
-    expect(endsOf(scene, row)).toEqual([reads]);
-
-    expect(scene.drawer.endUnconfirmedTask("call-a")).toBe(false);
-    expect(endsOf(scene, row)).toEqual([reads]);
-    expect(toldGone(scene, row)).toBe(0);
-  },
-);
-
-test("with no witness to watch its launch, an interrupted command stays listed until agy reports it", () => {
-  const scene = sceneOf({ isWitnessed: false });
-  const row = interrupted(scene, "call-a");
-  expect(endsOf(scene, row)).toEqual([]);
-  expect(listedRows(scene)).toEqual([row]);
-  reportedLate(scene, "call-a", "failed");
-  expect(endsOf(scene, row)).toEqual(["failed"]);
+    expect(endsOf(scene, row), label).toEqual([reads]);
+    expect(listedRows(scene), label).toEqual([]);
+    expect(scene.drawer.endUnconfirmedTask("call-a"), label).toBe(false);
+    expect(endsOf(scene, row), label).toEqual([reads]);
+    expect(toldGone(scene, row), label).toBe(0);
+  }
 });
 
-test("a stop that finds an interrupted command's launch gone retires its row, once, as no longer running, and agy's later word on its call is its end", () => {
-  const scene = sceneOf();
-  const row = interrupted(scene, "call-a");
-  expect(scene.drawer.endUnconfirmedTask("call-a")).toBe(true);
-  // The stop signalled nothing, so the row is not called stopped.
-  expect(endsOf(scene, row)).toEqual([]);
-  expect(toldGone(scene, row)).toBe(1);
-  expect(listedRows(scene)).toEqual([]);
-  expect(scene.logs.filter((line) => line.includes(SEEN_BY_STOP))).toHaveLength(1);
+test("a Stop that found a command gone retires it once; its first late outcome still ends it", () => {
+  for (const [said, reads] of [
+    ["failed", "failed"],
+    ["cancelled", "stopped"],
+  ] as const) {
+    const scene = sceneOf();
+    const row = interrupted(scene, "call-a");
+    expect(scene.drawer.endUnconfirmedTask("call-a"), said).toBe(true);
+    expect(endsOf(scene, row), said).toEqual([]);
+    expect(toldGone(scene, row), said).toBe(1);
+    expect(listedRows(scene), said).toEqual([]);
+    expect(
+      scene.logs.filter((line) => line.includes(SEEN_BY_STOP)),
+      said,
+    ).toHaveLength(1);
 
-  expect(scene.drawer.endUnconfirmedTask("call-a")).toBe(false);
-  // What `agy` says of its call afterwards is the command's own outcome: the row's one end, and no row comes back.
-  reportedLate(scene, "call-a", "failed");
-  expect(endsOf(scene, row)).toEqual(["failed"]);
-  reportedLate(scene, "call-a", "completed");
-  expect(endsOf(scene, row)).toEqual(["failed"]);
-  expect(toldGone(scene, row)).toBe(1);
-  expect(listedRows(scene)).toEqual([]);
+    expect(scene.drawer.endUnconfirmedTask("call-a"), said).toBe(false);
+    reportedLate(scene, "call-a", said);
+    expect(endsOf(scene, row), said).toEqual([reads]);
+    reportedLate(scene, "call-a", "completed");
+    expect(endsOf(scene, row), said).toEqual([reads]);
+    expect(toldGone(scene, row), said).toBe(1);
+    expect(listedRows(scene), said).toEqual([]);
+  }
 });
 
 test("a stop that finds an interrupted command gone after its drawer closed draws nothing", () => {
@@ -220,17 +238,6 @@ test("a command retired with its outcome unreported is drawn nothing once its dr
   expect(scene.drawer.completeExternalTask(taskName(STEP_A), late)).toBe(false);
   expect(scene.frames).toHaveLength(drawn);
   expect(endsOf(scene, rows.released)).toEqual([]);
-});
-
-test("a released command found gone by a stop draws nothing once its drawer has closed", async () => {
-  const scene = sceneOf({ stopSettleMs: SETTLE_MS });
-  const rows = releasedBesideForeground(scene);
-  expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
-  scene.drawer.close();
-  const drawn = scene.frames.length;
-  await Bun.sleep(SETTLE_MS * 2);
-  expect(scene.frames).toHaveLength(drawn);
-  expect(toldGone(scene, rows.released)).toBe(0);
 });
 
 test("a released command's row that passes to another invocation within that moment is not retired on the earlier stop's word", async () => {

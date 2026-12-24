@@ -189,17 +189,15 @@ test("passthroughTranslator forwards raw stdout and stdin untouched while keepin
   await opened.session.close();
 });
 
-test("stackTranslators layers an agy workflow declarative add-on over desktopTranslator", async () => {
+test("Desktop can open the workflow stack only when the catalog also supports the add-on", async () => {
   const stacked = stackTranslators(desktopTranslator({ model: "gem-4-neon" }), [
     declarativeTranslator(agyWorkflowAddonSpec()),
   ]);
-  const opened = await openTranslator(stacked, {
-    source: "pipe:agy-stack",
-    sessionId: "sess-agy",
-    actor: "desktop",
-    generation: 1,
-    catalog: AGY_WORKFLOW_CATALOG,
-  });
+  const client = { source: "pipe:agy-stack", sessionId: "sess-agy", actor: "desktop", generation: 1 };
+  const missing: AdapterCatalog = { ...AGY_WORKFLOW_CATALOG, interfaces: ["conversation@1"] };
+  const refused = await openTranslator(stacked, { ...client, catalog: missing });
+  expect(refused.ok).toBe(false);
+  const opened = await openTranslator(stacked, { ...client, catalog: AGY_WORKFLOW_CATALOG });
   if (!opened.ok) {
     throw new Error(opened.negotiation.reason);
   }
@@ -239,19 +237,4 @@ test("stackTranslators layers an agy workflow declarative add-on over desktopTra
   );
   expect(parseFrames(turnEnd.frames).map((frame) => frame.type)).toEqual(["assistant", "result", "system"]);
   await opened.session.close();
-});
-
-test("stackTranslators refuses a program without what one of its add-ons needs", async () => {
-  const stacked = stackTranslators(desktopTranslator({ model: "gem-4-neon" }), [
-    declarativeTranslator(agyWorkflowAddonSpec()),
-  ]);
-  const refusedCatalog: AdapterCatalog = { ...AGY_WORKFLOW_CATALOG, interfaces: ["conversation@1"] };
-  const refused = await openTranslator(stacked, {
-    source: "pipe:missing-addon",
-    sessionId: "sess-2",
-    actor: "desktop",
-    generation: 1,
-    catalog: refusedCatalog,
-  });
-  expect(refused.ok).toBe(false);
 });

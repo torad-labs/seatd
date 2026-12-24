@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { absolute, type EnvEntry, load, refusalOf } from "./_daemon-config-rig.ts";
 import { NAMED_SETTINGS } from "./_daemon-config-settings.ts";
 
@@ -52,87 +52,80 @@ const ROLE_REFUSALS: readonly RefusalRow[] = [
   },
 ];
 
-test("blank extension and role settings leave a default daemon with no roles", () => {
+const home: EnvEntry = ["HOME", "/h"];
+
+/** What stops the daemon when a setting's two names disagree: it names both, and neither value. */
+function conflictOf(current: string, former: string): string {
+  return `${current} and ${former} name one setting and hold different values: unset one, or set both alike`;
+}
+
+test("no extension is named by configuration: a blank setting is no setting, and claims names its replacement", () => {
+  expect(load(home, ["SEATD_EXTENSIONS", "  "]).rootDir).toBe(absolute("/h/.local/state/seatd"));
+  for (const variable of ["SEATD_EXTENSIONS", "TORAD_SEATD_EXTENSIONS"]) {
+    for (const raw of ["claims", " claims ", "claims,rewards"]) {
+      expect(refusalOf(home, [variable, raw]), `${variable}=${raw}`).toBe(
+        `${variable} names 'claims', which seatd no longer runs: claims moved to the gym, which asks seatd whose token a claim carries through identify; unset ${variable} (got '${raw.trim()}')`,
+      );
+    }
+  }
+  for (const row of OTHER_EXTENSION_REFUSALS) {
+    expect(refusalOf(home, ["TORAD_SEATD_EXTENSIONS", row.raw]), row.raw).toBe(row.message);
+  }
+  expect(refusalOf(home, ["SEATD_EXTENSIONS", "claims"], ["TORAD_SEATD_EXTENSIONS", "rewards"])).toBe(
+    conflictOf("SEATD_EXTENSIONS", "TORAD_SEATD_EXTENSIONS"),
+  );
+});
+
+test("roles are an ordered list of unique, valid names, empty by default", () => {
   const defaults = load();
   const blank = load(["HOME", "/home/tester"], ["SEATD_EXTENSIONS", "  "], ["TORAD_SEATD_ROLES", "  "]);
   expect(defaults.rootDir).toBe(absolute("/home/tester/.local/state/seatd"));
-  expect(defaults.roles).toEqual([]);
   expect(blank.rootDir).toBe(defaults.rootDir);
-  expect(blank.roles).toEqual(defaults.roles);
+  expect(defaults.roles).toEqual([]);
+  expect(blank.roles).toEqual([]);
+  const config = load(home, ["TORAD_SEATD_ROLES", "orchestrator, gym,eval-2"]);
+  expect<readonly string[]>(config.roles).toEqual(["orchestrator", "gym", "eval-2"]);
+  for (const row of ROLE_REFUSALS) {
+    expect(refusalOf(home, ["TORAD_SEATD_ROLES", row.raw]), row.raw).toBe(row.message);
+  }
 });
 
-describe("configured extensions", () => {
-  test("naming claims stops the daemon, saying claims moved to the gym, under the name it was set by", () => {
-    for (const variable of ["SEATD_EXTENSIONS", "TORAD_SEATD_EXTENSIONS"]) {
-      for (const raw of ["claims", " claims ", "claims,rewards"]) {
-        expect(refusalOf(["HOME", "/h"], [variable, raw])).toBe(
-          `${variable} names 'claims', which seatd no longer runs: claims moved to the gym, which asks seatd whose token a claim carries through identify; unset ${variable} (got '${raw.trim()}')`,
-        );
-      }
-    }
-  });
+test("a setting reads and refuses alike under both its names, alone or among all the others, and a conflict names neither value", () => {
+  const current = NAMED_SETTINGS.map((row): EnvEntry => [row.current, row.given]);
+  const former = NAMED_SETTINGS.map((row): EnvEntry => [row.former, ` ${row.given} `]);
+  const expected = Object.fromEntries(NAMED_SETTINGS.map((row) => [row.current, row.expected]));
+  for (const [names, entries] of [
+    ["current", current],
+    ["former", former],
+    ["both", [...current, ...former]],
+  ] as const) {
+    const loaded = load(home, ...entries);
+    const seen = Object.fromEntries(NAMED_SETTINGS.map((row) => [row.current, row.seen(loaded)]));
+    expect(seen, names).toEqual(expected);
+  }
 
-  test("extensions are compiled in, not selected by environment", () => {
-    for (const row of OTHER_EXTENSION_REFUSALS) {
-      expect(refusalOf(["HOME", "/h"], ["TORAD_SEATD_EXTENSIONS", row.raw])).toBe(row.message);
+  for (const [index, row] of NAMED_SETTINGS.entries()) {
+    const given: EnvEntry = [row.current, row.given];
+    const other: EnvEntry = [row.former, row.other];
+    for (const entries of [
+      [given],
+      [[row.former, row.given]],
+      [given, [row.former, ` ${row.given} `]],
+    ] as const) {
+      expect(row.seen(load(home, ...entries)), JSON.stringify(entries)).toEqual(row.expected);
     }
-  });
+    const conflict = conflictOf(row.current, row.former);
+    expect(refusalOf(home, given, other), row.current).toBe(conflict);
+    expect(refusalOf(home, ...current, ...former.with(index, other)), row.current).toBe(conflict);
+  }
 
-  test("its two names set to different values stop the daemon as any setting's do", () => {
-    expect(
-      refusalOf(["HOME", "/h"], ["SEATD_EXTENSIONS", "claims"], ["TORAD_SEATD_EXTENSIONS", "rewards"]),
-    ).toBe(
-      "SEATD_EXTENSIONS and TORAD_SEATD_EXTENSIONS name one setting and hold different values: unset one, or set both alike",
+  const invalid = NAMED_SETTINGS.filter((row) => row.refused !== undefined);
+  expect(invalid.length).toBeGreaterThan(0);
+  for (const row of invalid) {
+    const refusal = refusalOf(home, [row.current, row.refused]);
+    expect(refusal, row.current).toStartWith(`${row.current} `);
+    expect(refusalOf(home, [row.former, row.refused]), row.former).toBe(
+      refusal.replace(row.current, row.former),
     );
-  });
-});
-
-describe("configured roles", () => {
-  test("names separated by commas become the roles, in the order given", () => {
-    const config = load(["HOME", "/h"], ["TORAD_SEATD_ROLES", "orchestrator, gym,eval-2"]);
-    expect<readonly string[]>(config.roles).toEqual(["orchestrator", "gym", "eval-2"]);
-  });
-
-  test("a value that breaks a role name's rule stops the daemon, naming the entry and why", () => {
-    for (const row of ROLE_REFUSALS) {
-      expect(() => load(["HOME", "/h"], ["TORAD_SEATD_ROLES", row.raw])).toThrow(row.message);
-    }
-  });
-});
-
-describe("seatd's own names", () => {
-  test("renaming all settings together or keeping both spellings preserves the whole configuration", () => {
-    const current = NAMED_SETTINGS.map((row): EnvEntry => [row.current, row.given]);
-    const former = NAMED_SETTINGS.map((row): EnvEntry => [row.former, ` ${row.given} `]);
-    const expected = Object.fromEntries(NAMED_SETTINGS.map((row) => [row.current, row.expected]));
-    for (const entries of [current, former, [...current, ...former]]) {
-      const loaded = load(["HOME", "/h"], ...entries);
-      expect(Object.fromEntries(NAMED_SETTINGS.map((row) => [row.current, row.seen(loaded)]))).toEqual(
-        expected,
-      );
-    }
-  });
-
-  test("a conflicting alias is refused even among matching pairs, without disclosing either value", () => {
-    const current = NAMED_SETTINGS.map((row): EnvEntry => [row.current, row.given]);
-    const former = NAMED_SETTINGS.map((row): EnvEntry => [row.former, row.given]);
-    for (const [index, row] of NAMED_SETTINGS.entries()) {
-      former[index] = [row.former, row.other];
-      expect(refusalOf(["HOME", "/h"], ...current, ...former)).toBe(
-        `${row.current} and ${row.former} name one setting and hold different values: unset one, or set both alike`,
-      );
-      former[index] = [row.former, row.given];
-    }
-  });
-
-  test("each invalid setting reports the supplied spelling with the same diagnostic", () => {
-    const invalid = NAMED_SETTINGS.filter((entry) => entry.refused !== undefined);
-    expect(invalid.length).toBeGreaterThan(0);
-    for (const row of invalid) {
-      const current = refusalOf(["HOME", "/h"], [row.current, row.refused]);
-      const former = refusalOf(["HOME", "/h"], [row.former, row.refused]);
-      expect(current).toStartWith(`${row.current} `);
-      expect(former).toBe(current.replace(row.current, row.former));
-    }
-  });
+  }
 });

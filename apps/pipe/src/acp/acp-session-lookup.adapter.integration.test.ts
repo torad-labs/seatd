@@ -24,39 +24,21 @@ function makeConfigEnv(): { readonly env: Environment; readonly sessionsDir: str
   };
 }
 
-test("returns sessionId for a live process whose procStart matches", async () => {
+test("a live pid accepts a legacy record or a matching start but rejects stale ownership", async () => {
   await using config = makeConfigEnv();
   const procStart = await readProcStart(process.pid);
   expect(procStart).toBeDefined();
-
-  await Bun.write(
-    `${config.sessionsDir}/${process.pid}.json`,
-    JSON.stringify({ pid: process.pid, sessionId: "live-with-start", procStart }),
-  );
-  expect(await sessionIdOfPid(config.env, process.pid)).toBe("live-with-start");
-});
-
-test("returns sessionId for a live process when procStart is absent", async () => {
-  await using config = makeConfigEnv();
-
-  await Bun.write(
-    `${config.sessionsDir}/${process.pid}.json`,
-    JSON.stringify({ pid: process.pid, sessionId: "live-without-start" }),
-  );
+  const record = `${config.sessionsDir}/${process.pid}.json`;
+  await Bun.write(record, JSON.stringify({ pid: process.pid, sessionId: "live-without-start" }));
   expect(await sessionIdOfPid(config.env, process.pid)).toBe("live-without-start");
-});
-
-test("returns undefined when a live process's procStart disagrees with the record (reused PID)", async () => {
-  await using config = makeConfigEnv();
-  const actualStart = await readProcStart(process.pid);
-  expect(actualStart).toBeDefined();
-
+  await Bun.write(record, JSON.stringify({ pid: process.pid, sessionId: "live-with-start", procStart }));
+  expect(await sessionIdOfPid(config.env, process.pid)).toBe("live-with-start");
   await Bun.write(
-    `${config.sessionsDir}/${process.pid}.json`,
+    record,
     JSON.stringify({
       pid: process.pid,
       sessionId: "stale-reused-pid",
-      procStart: `${actualStart ?? ""}-old`,
+      procStart: `${procStart ?? ""}-old`,
     }),
   );
   expect(await sessionIdOfPid(config.env, process.pid)).toBeUndefined();

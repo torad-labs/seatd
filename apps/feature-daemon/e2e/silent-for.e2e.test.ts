@@ -110,9 +110,13 @@ async function lineWith(run: CliRun, event: string): Promise<Record<string, unkn
 }
 
 test(
-  "wait --until dead,silent matches silent once a live seat printed nothing for --silent-for",
+  "wait --until silent requires a duration and matches a live seat only after that much silence",
   async () => {
     const daemon = await cleanups.startDaemon({ launcher: createBunTerminalAdapter });
+    const missing = seatdJson(daemon, ["wait", "anything", "--until", "silent"]);
+    expect(await missing.code).toBe(USAGE_EXIT);
+    expect(missing.errors.join("\n")).toContain("--until silent needs --silent-for <duration>");
+
     await hungSeat(daemon, "hung");
     const run = seatdJson(daemon, [
       "wait",
@@ -140,17 +144,6 @@ test(
       },
     });
     expect(silentForMs).toBeGreaterThanOrEqual(SILENT_FOR_MS);
-  },
-  TEST_MS,
-);
-
-test(
-  "wait --until silent without --silent-for is refused before it connects",
-  async () => {
-    const daemon = await cleanups.startDaemon({ launcher: createBunTerminalAdapter });
-    const run = seatdJson(daemon, ["wait", "anything", "--until", "silent"]);
-    expect(await run.code).toBe(USAGE_EXIT);
-    expect(run.errors.join("\n")).toContain("--until silent needs --silent-for <duration>");
   },
   TEST_MS,
 );

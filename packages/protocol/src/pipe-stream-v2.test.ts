@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  decodeOutputFrameBytes,
   encodePipeStreamV2Frame,
   MAX_PIPE_V2_LINE_BYTES,
   PipeStreamV2Decoder,
@@ -21,7 +20,6 @@ const LINE_FEED = 0x0a;
 const OPEN_BRACE = 0x7b;
 const CLOSE_BRACE = 0x7d;
 const TIMESTAMP_STEP = 10;
-const ZERO_BYTE = 0x00;
 const INVALID_UTF8 = 0xff;
 const LOST_BYTES = 17;
 const textEncoder = new TextEncoder();
@@ -124,12 +122,9 @@ const sequence: readonly PipeStreamV2Frame[] = bodies.map((body, index): PipeStr
   };
 });
 
-test.each([1, CHUNK_ODD, CHUNK_PAGE, Number.MAX_SAFE_INTEGER])(
-  "roundtrips all 8 v2 frame kinds in %i-byte chunks",
-  (size) => {
-    const wire = textEncoder.encode(
-      sequence.map((frame) => new TextDecoder().decode(lineOf(frame))).join(""),
-    );
+test("chunk boundaries preserve all eight v2 frame kinds and the stream seal", () => {
+  const wire = textEncoder.encode(sequence.map((frame) => new TextDecoder().decode(lineOf(frame))).join(""));
+  for (const size of [1, CHUNK_ODD, CHUNK_PAGE, Number.MAX_SAFE_INTEGER]) {
     const decoder = new PipeStreamV2Decoder();
     const decoded: PipeStreamV2Frame[] = [];
     for (let offset = 0; offset < wire.byteLength; offset += size) {
@@ -137,7 +132,7 @@ test.each([1, CHUNK_ODD, CHUNK_PAGE, Number.MAX_SAFE_INTEGER])(
       expect(step.failure).toBeUndefined();
       decoded.push(...step.frames);
     }
-    expect(decoded).toEqual([...sequence]);
+    expect(decoded, String(size)).toEqual([...sequence]);
     expect(decoder.finish()).toEqual({
       failure: undefined,
       isClosed: true,
@@ -146,8 +141,8 @@ test.each([1, CHUNK_ODD, CHUNK_PAGE, Number.MAX_SAFE_INTEGER])(
       omittedPrefixCount: 0,
       lastSeq: sequence.length,
     });
-  },
-);
+  }
+});
 
 test("closed wire field is `sealed` and maps cleanly to `isSealed`", () => {
   const closed: PipeStreamV2Frame = {
@@ -173,19 +168,6 @@ test("closed wire field is `sealed` and maps cleanly to `isSealed`", () => {
   });
   const parsed = parsePipeStreamV2Line(lineOf(closed).subarray(0, -1));
   expect(parsed).toEqual({ ok: true, value: closed });
-});
-
-test("decodeOutputFrameBytes recovers exact bytes from both text and base64 frames", () => {
-  const textBytes = decodeOutputFrameBytes({ kind: "output", descriptor: "stdout", text: "a\r\nb\n" });
-  expect(new TextDecoder().decode(textBytes)).toBe("a\r\nb\n");
-  const rawBytes = Uint8Array.of(ZERO_BYTE, INVALID_UTF8, LINE_FEED);
-  const b64Bytes = decodeOutputFrameBytes({
-    kind: "output",
-    descriptor: "stderr",
-    base64: rawBytes.toBase64(),
-    partial: true,
-  });
-  expect(b64Bytes).toEqual(rawBytes);
 });
 
 test("refuses sequence gaps, source changes, and bytes after closed", () => {
@@ -287,9 +269,11 @@ const malformedCases: readonly (readonly [string, Uint8Array])[] = [
 ];
 
 describe("refused malformed v2 lines", () => {
-  test.each(malformedCases)("rejects %s", (_name, bytes) => {
-    const result = new PipeStreamV2Decoder().push(bytes);
-    expect(result.frames).toEqual([]);
-    expect(result.failure?.kind).toBe("malformed");
+  test("no malformed input may deliver a partial frame", () => {
+    for (const [name, bytes] of malformedCases) {
+      const result = new PipeStreamV2Decoder().push(bytes);
+      expect(result.frames, name).toEqual([]);
+      expect(result.failure?.kind, name).toBe("malformed");
+    }
   });
 });

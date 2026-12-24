@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProcessFact, Read } from "@seatd/host/process-facts.port";
 import { type ProcessStart, parseProcessStart } from "@seatd/host/process-start";
-import {
-  type RecordScope,
-  type WitnessedGroup,
-  type WitnessedLaunch,
-  witnessedGroupOf,
-} from "./acp-command-stop.policy.ts";
+import { type WitnessedLaunch, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 
 /*
@@ -48,129 +43,52 @@ function factOf(start: string, group: number): Read<ProcessFact> {
 
 const ABSENT: Read<never> = { kind: "absent" };
 const REFUSED: Read<never> = { kind: "unreadable", reason: "the host did not answer" };
-const LIVE: WitnessedGroup = { kind: "live", pgid: PID };
 const NO_ONE_LIFE = "its start was not recorded in the form that names one life of a pid on this host";
 const OWN: WitnessedLaunch = { pid: PID, start: TICKS, form: "ticks" };
 const TO_THE_SECOND: WitnessedLaunch = { pid: PID, start: CTIME, form: "ctime" };
 
 const NOT_THIS_HOST = "the boot or the pid space its launch was recorded in is not known to be this host's";
 
-const ROWS: readonly {
-  readonly label: string;
-  readonly launch: WitnessedLaunch;
-  readonly fact: Read<ProcessFact>;
-  readonly ownForm: ArrivalForm | undefined;
-  /** How this host stands to the one the launch was recorded on; the same host unless said. */
-  readonly scope?: RecordScope;
-  readonly expected: WitnessedGroup;
-}[] = [
-  {
-    label: "the witnessed shell, in the life the record names, leading its own group",
-    launch: OWN,
-    fact: factOf(TICKS, PID),
-    ownForm: "ticks",
-    expected: LIVE,
-  },
-  {
-    label: "another life of the recorded pid: whose that group is, the table must say",
-    launch: OWN,
-    fact: factOf("48211938", PID),
-    ownForm: "ticks",
-    expected: { kind: "leaderless", pgid: PID, why: "replaced" },
-  },
-  {
-    label: "the witnessed shell in a group it does not lead: no group of its own to signal",
-    launch: OWN,
-    fact: factOf(TICKS, OTHER_GROUP),
-    ownForm: "ticks",
-    expected: { kind: "unverified", reason: "the witnessed shell does not lead a process group of its own" },
-  },
-  {
-    label: "no live process of the recorded pid: its group is a number alone",
-    launch: OWN,
-    fact: ABSENT,
-    ownForm: "ticks",
-    expected: { kind: "leaderless", pgid: PID, why: "absent" },
-  },
-  {
-    label: "a pid the host will not read",
-    launch: OWN,
-    fact: REFUSED,
-    ownForm: "ticks",
-    expected: { kind: "unverified", reason: "the host did not answer" },
-  },
-  {
-    label:
-      "a start recorded to the second, with a process of that pid running: which life it is, nothing says",
-    launch: TO_THE_SECOND,
-    fact: factOf(TICKS, PID),
-    ownForm: "ticks",
-    expected: { kind: "unverified", reason: NO_ONE_LIFE },
-  },
-  {
-    // Not `leaderless`: a record that names no one life says nothing of what its pid's absence means either.
-    label: "a start recorded to the second, and no process of that pid: nothing is concluded of its group",
-    launch: TO_THE_SECOND,
-    fact: ABSENT,
-    ownForm: "micros",
-    expected: { kind: "unverified", reason: NO_ONE_LIFE },
-  },
-  {
-    label: "a start in another host's own form, and no process of that pid",
-    launch: { pid: PID, start: TICKS, form: "micros" },
-    fact: ABSENT,
-    ownForm: "ticks",
-    expected: { kind: "unverified", reason: NO_ONE_LIFE },
-  },
-  {
-    label: "a host with no form of its own, and no process of that pid",
-    launch: OWN,
-    fact: ABSENT,
-    ownForm: undefined,
-    expected: { kind: "unverified", reason: NO_ONE_LIFE },
-  },
-  {
-    label:
-      "the witnessed shell as recorded, on a host whose boot or pid space is not known to be the record's",
-    launch: OWN,
-    fact: factOf(TICKS, PID),
-    ownForm: "ticks",
-    scope: "unknown",
-    expected: { kind: "unverified", reason: NOT_THIS_HOST },
-  },
-  {
-    label: "the witnessed shell as recorded, on another boot of the host",
-    launch: OWN,
-    fact: factOf(TICKS, PID),
-    ownForm: "ticks",
-    scope: "rebooted",
-    expected: { kind: "unverified", reason: NOT_THIS_HOST },
-  },
-  {
-    label:
-      "no process of the recorded pid, on a host whose boot or pid space is not known to be the record's",
-    launch: OWN,
-    fact: ABSENT,
-    ownForm: "ticks",
-    scope: "unknown",
-    expected: { kind: "unverified", reason: NOT_THIS_HOST },
-  },
-  {
-    label: "a start in another host's own form, though its digits are the running process's",
-    launch: { pid: PID, start: TICKS, form: "micros" },
-    fact: factOf(TICKS, PID),
-    ownForm: "ticks",
-    expected: { kind: "unverified", reason: NO_ONE_LIFE },
-  },
-  {
-    label: "a host with no form of its own",
-    launch: OWN,
-    fact: factOf(TICKS, PID),
-    ownForm: undefined,
-    expected: { kind: "unverified", reason: NO_ONE_LIFE },
-  },
-];
+test("only the recorded lifetime still leading its own group is live", () => {
+  const group = (fact: Read<ProcessFact>): ReturnType<typeof witnessedGroupOf> =>
+    witnessedGroupOf(OWN, { fact, ownForm: "ticks", scope: "same" });
 
-test.each(ROWS)("a stop finds $label", ({ launch, fact, ownForm, scope, expected }) => {
-  expect(witnessedGroupOf(launch, { fact, ownForm, scope: scope ?? "same" })).toEqual(expected);
+  expect(group(factOf(TICKS, PID))).toEqual({ kind: "live", pgid: PID });
+  expect(group(factOf(TICKS, OTHER_GROUP))).toEqual({
+    kind: "unverified",
+    reason: "the witnessed shell does not lead a process group of its own",
+  });
+  expect(group(factOf("48211938", PID))).toEqual({ kind: "leaderless", pgid: PID, why: "replaced" });
+  expect(group(ABSENT)).toEqual({ kind: "leaderless", pgid: PID, why: "absent" });
+  expect(group(REFUSED)).toEqual({ kind: "unverified", reason: "the host did not answer" });
+});
+
+test("neither a matching nor an absent pid is evidence outside the recorded boot and pid space", () => {
+  for (const scope of ["unknown", "rebooted"] as const) {
+    for (const fact of [factOf(TICKS, PID), ABSENT]) {
+      expect(witnessedGroupOf(OWN, { fact, ownForm: "ticks", scope }), `${scope}: ${fact.kind}`).toEqual({
+        kind: "unverified",
+        reason: NOT_THIS_HOST,
+      });
+    }
+  }
+});
+
+test("the start must identify one lifetime in this host's units even if the pid is absent", () => {
+  const foreign: WitnessedLaunch = { ...OWN, form: "micros" };
+  const starts: readonly [WitnessedLaunch, ArrivalForm | undefined, Read<ProcessFact>][] = [
+    [TO_THE_SECOND, "ticks", factOf(TICKS, PID)],
+    [TO_THE_SECOND, "micros", ABSENT],
+    [foreign, "ticks", factOf(TICKS, PID)],
+    [foreign, "ticks", ABSENT],
+    [OWN, undefined, factOf(TICKS, PID)],
+    [OWN, undefined, ABSENT],
+  ];
+  for (const [launch, ownForm, fact] of starts) {
+    const group = witnessedGroupOf(launch, { fact, ownForm, scope: "same" });
+    expect(group, `${launch.form} on ${ownForm}: ${fact.kind}`).toEqual({
+      kind: "unverified",
+      reason: NO_ONE_LIFE,
+    });
+  }
 });

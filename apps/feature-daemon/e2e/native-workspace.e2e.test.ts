@@ -147,22 +147,26 @@ test(
     }
     const args = ["--new-flag", "line one\n$(literal); <json>\nline two"];
     const env = environment(daemon);
-    const launch = await runWorkspaceCli({
-      argv: [
-        "workspace",
-        "pane-launch",
-        "native",
-        paneId.first.id,
-        "launched",
-        "--cwd",
-        ".",
-        "--",
-        "/bin/cat",
-        ...args,
-      ],
-      environment: env,
-    });
-    expect(launch).toEqual({ isHandled: true, exitCode: 0 });
+    const launch = (seat: string): ReturnType<typeof runWorkspaceCli> =>
+      runWorkspaceCli({
+        argv: [
+          "workspace",
+          "pane-launch",
+          "native",
+          paneId.first.id,
+          seat,
+          "--cwd",
+          ".",
+          "--",
+          "/bin/cat",
+          ...args,
+        ],
+        environment: env,
+      });
+    const refusedExit = 4;
+    expect(await launch("left")).toEqual({ isHandled: true, exitCode: refusedExit });
+    expect(unwrap(await daemon.host.workspaceGet(workspace.id)).workspace).toEqual(workspace);
+    expect(await launch("launched")).toEqual({ isHandled: true, exitCode: 0 });
     expect(lastSpecOf(recording, "launched").args).toEqual(args);
     await drive(daemon.root, daemon.host.stop("launched"));
     unwrap(await daemon.host.start({ seat: "launched" }));
@@ -171,26 +175,6 @@ test(
   },
   SLOW_TIMEOUT_MS,
 );
-
-test(
-  "an invalid explicit pane is refused before entering a different terminal",
-  async () => {
-    const { daemon } = await recordedPair(cleanups);
-    await workspaceFor(daemon);
-    const tty = createFakeTerminal();
-    const result = await runWorkspaceCli({
-      argv: ["workspace", "attach", "native", "--pane", "missing"],
-      environment: environment(daemon),
-      tty,
-    });
-    const refusedExit = 4;
-    expect(result).toEqual({ isHandled: true, exitCode: refusedExit });
-    expect(tty.isRaw).toBe(false);
-    expect(tty.written).toEqual([]);
-  },
-  SLOW_TIMEOUT_MS,
-);
-
 test(
   "the physical terminal brackets paste even when the focused program disables it",
   async () => {
@@ -272,10 +256,21 @@ test(
 );
 
 test(
-  "deleting shared metadata ends the native viewer and leaves its programs alive",
+  "an invalid pane never opens a terminal and a deleted workspace detaches its viewer without killing programs",
   async () => {
     const { daemon, recording } = await recordedPair(cleanups);
     const workspace = await workspaceFor(daemon);
+    const refusedTty = createFakeTerminal();
+    const result = await runWorkspaceCli({
+      argv: ["workspace", "attach", "native", "--pane", "missing"],
+      environment: environment(daemon),
+      tty: refusedTty,
+    });
+    const refusedExit = 4;
+    expect(result).toEqual({ isHandled: true, exitCode: refusedExit });
+    expect(refusedTty.isRaw).toBe(false);
+    expect(refusedTty.written).toEqual([]);
+
     const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups });
     await until(() => screen.frame().includes("ready"), "initial program paint");
     tty.type(`${CSI}200~before`);

@@ -38,12 +38,14 @@ const { freshHome, bootOver } = memoryHolderRig(cleanups);
 afterEach(cleanups.runAll);
 
 describe("the terminal holder while a daemon runs", () => {
-  test("a changed screen is checkpointed every 30 s at the offset it was drawn at, and an unchanged one is not sent again", async () => {
+  test("pre-spawn output is visible and every changed screen is checkpointed once at its current offset", async () => {
     const home = await freshHome();
     const holder = memoryHolder();
+    printBeforeAnswer(holder, encoder.encode("READY before the answer"));
     const daemon = await bootOver(home, holder);
     const spawned = unwrap(await daemon.host.spawn({ seat: SEAT, provider: "claude" }));
     const terminal = terminalOf(holder, spawned.pid);
+    expect(await hashShowing(daemon, "READY before the answer")).toBeString();
     terminal.emit(encoder.encode("first screen"));
     await hashShowing(daemon, "first screen");
     expect(terminal.checkpoint).toBeUndefined();
@@ -69,16 +71,6 @@ describe("the terminal holder while a daemon runs", () => {
       { what: "the next checkpoint" },
     );
     expect(next.offset).toBe(terminal.offset);
-  });
-
-  test("what a new seat prints before the holder answers its spawn is on its screen", async () => {
-    const home = await freshHome();
-    const holder = memoryHolder();
-    printBeforeAnswer(holder, encoder.encode("READY before the answer"));
-    const daemon = await bootOver(home, holder);
-    unwrap(await daemon.host.spawn({ seat: SEAT, provider: "claude" }));
-
-    expect(await hashShowing(daemon, "READY before the answer")).toBeString();
   });
 });
 
@@ -133,7 +125,7 @@ describe("a daemon that cannot reach its holder", () => {
 });
 
 describe("the builds a running daemon names", () => {
-  test("builds names its own build and the build its holder's welcome named, through the real socket", async () => {
+  test("builds reports the exact welcome identity and null for an older holder that sends none", async () => {
     const holderBuild = {
       kind: "built",
       version: "0.1.1",
@@ -149,11 +141,9 @@ describe("the builds a running daemon names", () => {
       daemon: { kind: "source", bun: Bun.version },
       holder: holderBuild,
     });
-  });
 
-  test("a holder older than build identities is named as one that names none", async () => {
-    const daemon = await bootOver(await freshHome(), memoryHolder());
+    const older = await bootOver(await freshHome(), memoryHolder());
 
-    expect(unwrap(await daemon.host.call("builds", { read: readBuildsResult })).holder).toBeNull();
+    expect(unwrap(await older.host.call("builds", { read: readBuildsResult })).holder).toBeNull();
   });
 });

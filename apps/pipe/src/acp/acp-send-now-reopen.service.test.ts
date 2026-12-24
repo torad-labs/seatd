@@ -54,49 +54,76 @@ function sendMode(
   scene.stdin.push(controlLine(id, { subtype: "set_permission_mode", mode }));
 }
 
+/** What came of the urgent message: the prompts the reopened `agy` was given, and what Desktop was sent. */
+interface UrgentRun {
+  readonly next: FakeAgy;
+  readonly emitted: readonly JsonRecord[];
+}
+
 /** Whether each prompt `agy` was given told it to plan and change nothing. */
 function plansOf(agy: FakeAgy): readonly unknown[] {
   return agy.calls.filter((call) => call.method === "prompt").map((call) => call.params.isPlan);
 }
 
-test("a priority now message with hooks and a queued mode during a reopen stops the resent turn, and runs under that mode", async () => {
-  const first = scriptedAgy(() => LOST);
-  const opens = Promise.withResolvers<void>();
-  const next = scriptedAgy(() => TURN_END, { opens: opens.promise });
-  const scene = startReopenScene([first, next], {
-    first: FIRST,
-    hooks: { settings: SETTINGS, answers: { [HOOK]: urgentAnswer(() => ({})) } },
-  });
-  await scene.reopening;
-  sendMode(scene, "plan", "plan");
-  scene.stdin.push(NOW);
-  opens.resolve();
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "both messages' results");
-  await waitUntil(() => findControlReply(scene.harness.emitted, "plan") !== undefined, "the mode answered");
-  scene.stdin.end();
-  await scene.running;
-  expect(promptsOf(next)).toEqual([expect.stringContaining(NOW_PROMPT)]);
-  expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-now")]);
-  expect(findControlReply(scene.harness.emitted, "plan")).toMatchObject({
-    response: { subtype: "success" },
-  });
-  expect(plansOf(next)).toEqual([true]);
-});
+/** When the urgent message's hooks allow it: there are none, at once, or only once the reopen is under way. */
+type Allows = "no hooks" | "at once" | "late";
 
-test("a priority now message without hooks and a queued mode during a reopen stops the resent turn", async () => {
+/** The urgent message comes during a reopen, under `modes` queued before it, and its hooks allow it. */
+async function urgentDuringReopen(allows: Allows, modes: readonly string[]): Promise<UrgentRun> {
   const first = scriptedAgy(() => LOST);
   const opens = Promise.withResolvers<void>();
   const next = scriptedAgy(() => TURN_END, { opens: opens.promise });
-  const scene = startReopenScene([first, next], { first: FIRST });
+  const gate = Promise.withResolvers<void>();
+  const begun = Promise.withResolvers<void>();
+  const late = (): HookAnswer => {
+    begun.resolve();
+    return { until: gate.promise };
+  };
+  const answers = {
+    "no hooks": {},
+    "at once": { [HOOK]: urgentAnswer(() => ({})) },
+    late: { [HOOK]: urgentAnswer(late) },
+  };
+  const hooks = { settings: SETTINGS, answers: answers[allows] };
+  const scene = startReopenScene([first, next], { first: FIRST, ...(allows !== "no hooks" && { hooks }) });
   await scene.reopening;
-  sendMode(scene, "plan", "plan");
+  for (const mode of modes) {
+    sendMode(scene, mode, mode);
+  }
   scene.stdin.push(NOW);
+  if (allows === "late") {
+    await begun.promise;
+    gate.resolve();
+    await Bun.sleep(1);
+  }
   opens.resolve();
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "both messages' results");
+  const { emitted } = scene.harness;
+  await waitUntil(() => resultsOf(emitted).length > 1, "both messages' results");
+  await waitUntil(
+    () => modes.every((mode) => findControlReply(emitted, mode) !== undefined),
+    "modes answered",
+  );
   scene.stdin.end();
   await scene.running;
-  expect(promptsOf(next)).toEqual([expect.stringContaining(NOW_PROMPT)]);
-  expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-now")]);
+  return { next, emitted };
+}
+
+test("a priority now message its hooks allow during a reopen stops the resent turn before it is given again, and runs under a queued mode", async () => {
+  for (const [allows, modes] of [
+    ["at once", ["plan"]],
+    ["no hooks", ["plan"]],
+    ["late", ["plan"]],
+    ["late", []],
+  ] as const) {
+    const label = `${allows}, ${modes.length} modes queued`;
+    const { next, emitted } = await urgentDuringReopen(allows, modes);
+    expect(promptsOf(next), label).toEqual([expect.stringContaining(NOW_PROMPT)]);
+    expect(resultsOf(emitted), label).toEqual([stopped("u-1"), done("u-now")]);
+    expect(plansOf(next), label).toEqual([modes.length > 0]);
+    for (const mode of modes) {
+      expect(findControlReply(emitted, mode), label).toMatchObject({ response: { subtype: "success" } });
+    }
+  }
 });
 
 test("hooks that block a priority now message during a reopen leave the resent turn running; the mode follows it", async () => {
@@ -119,38 +146,6 @@ test("hooks that block a priority now message during a reopen leave the resent t
   expect(promptsOf(next)).toEqual([expect.stringContaining("first task")]);
   expect(resultsOf(scene.harness.emitted)).toEqual([done("u-1"), done("u-now")]);
   expect(plansOf(next)).toEqual([false]);
-});
-
-test("hooks that allow during a reopen stop the resent turn before it is given again, and the message runs next", async () => {
-  const first = scriptedAgy(() => LOST);
-  const opens = Promise.withResolvers<void>();
-  const next = scriptedAgy(() => TURN_END, { opens: opens.promise });
-  const gate = Promise.withResolvers<void>();
-  const begun = Promise.withResolvers<void>();
-  const scene = startReopenScene([first, next], {
-    first: FIRST,
-    hooks: {
-      settings: SETTINGS,
-      answers: {
-        [HOOK]: urgentAnswer(() => {
-          begun.resolve();
-          return { until: gate.promise };
-        }),
-      },
-    },
-  });
-  await scene.reopening;
-  sendMode(scene, "plan", "plan");
-  scene.stdin.push(NOW);
-  await begun.promise;
-  gate.resolve();
-  await Bun.sleep(1);
-  opens.resolve();
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "both messages' results");
-  scene.stdin.end();
-  await scene.running;
-  expect(promptsOf(next)).toEqual([expect.stringContaining(NOW_PROMPT)]);
-  expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-now")]);
 });
 
 test("hooks that allow once the reopened agy has the resent prompt cancel that turn there, and the message runs next", async () => {
@@ -186,37 +181,6 @@ test("hooks that allow once the reopened agy has the resent prompt cancel that t
     expect.stringContaining("first task"),
     expect.stringContaining(NOW_PROMPT),
   ]);
-  expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-now")]);
-});
-
-test("hooks that allow during a reopen stop the resent turn with no mode change queued", async () => {
-  const first = scriptedAgy(() => LOST);
-  const opens = Promise.withResolvers<void>();
-  const next = scriptedAgy(() => TURN_END, { opens: opens.promise });
-  const gate = Promise.withResolvers<void>();
-  const begun = Promise.withResolvers<void>();
-  const scene = startReopenScene([first, next], {
-    first: FIRST,
-    hooks: {
-      settings: SETTINGS,
-      answers: {
-        [HOOK]: urgentAnswer(() => {
-          begun.resolve();
-          return { until: gate.promise };
-        }),
-      },
-    },
-  });
-  await scene.reopening;
-  scene.stdin.push(NOW);
-  await begun.promise;
-  gate.resolve();
-  await Bun.sleep(1);
-  opens.resolve();
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "both messages' results");
-  scene.stdin.end();
-  await scene.running;
-  expect(promptsOf(next)).toEqual([expect.stringContaining(NOW_PROMPT)]);
   expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-now")]);
 });
 

@@ -51,11 +51,19 @@ async function filesHolding(written: Partial<Record<keyof LinuxHostFiles, string
 }
 
 describe("Linux's host facts, over written files", () => {
-  test("memory is MemTotal, read in kibibytes and answered in bytes", async () => {
+  test("each fact is read from its own file: MemTotal in bytes, the boot trimmed, the pid space as Claude Code writes it", async () => {
     const files = await filesHolding({
       meminfo: `MemTotal:       ${MEM_TOTAL_KIBIBYTES} kB\nMemFree: 1 kB\n`,
+      bootId: "  4f3c-boot\n",
+      machineId: "0123abcd\n",
+      pidNamespace: "pid:[4026531836]",
     });
-    expect(createLinuxHostFacts(files).memoryBytes()).toBe(MEM_TOTAL_KIBIBYTES * KIBIBYTE);
+    const facts = createLinuxHostFacts(files);
+    expect([facts.memoryBytes(), facts.bootId(), facts.pidDomain()]).toEqual([
+      MEM_TOTAL_KIBIBYTES * KIBIBYTE,
+      "4f3c-boot",
+      "linux:0123abcd:pid:[4026531836]",
+    ]);
   });
 
   test("the memory still available is the kernel's MemAvailable, not MemFree, read anew at each call", async () => {
@@ -68,32 +76,22 @@ describe("Linux's host facts, over written files", () => {
     expect(facts.availableMemoryBytes()).toBe(MEM_FREE_KIBIBYTES * KIBIBYTE);
   });
 
-  test("a kernel that says no MemAvailable gives no figure, and MemFree never stands in for it", async () => {
-    const files = await filesHolding({
-      meminfo: `MemTotal: ${MEM_TOTAL_KIBIBYTES} kB\nMemFree: ${MEM_FREE_KIBIBYTES} kB\n`,
-    });
-    expect(createLinuxHostFacts(files).availableMemoryBytes()).toBeUndefined();
-    expect(createLinuxHostFacts(await filesHolding({})).availableMemoryBytes()).toBeUndefined();
-  });
-
-  test("boot identity trims boot_id while the pid domain uses machine-id and the namespace link", async () => {
-    const facts = createLinuxHostFacts(
+  test("a missing, empty or totalless file is a fact the host does not give, and MemFree stands in for none", async () => {
+    const facts = createLinuxHostFacts(await filesHolding({ meminfo: "MemFree: 1024 kB\n", bootId: "\n" }));
+    const bare = createLinuxHostFacts(await filesHolding({}));
+    const older = createLinuxHostFacts(
       await filesHolding({
-        machineId: "0123abcd\n",
-        pidNamespace: "pid:[4026531836]",
-        bootId: "  4f3c-boot\n",
+        meminfo: `MemTotal: ${MEM_TOTAL_KIBIBYTES} kB\nMemFree: ${MEM_FREE_KIBIBYTES} kB\n`,
       }),
     );
-    expect(facts.pidDomain()).toBe("linux:0123abcd:pid:[4026531836]");
-    expect(facts.bootId()).toBe("4f3c-boot");
-  });
-
-  test("a missing, empty or totalless file is a fact the host does not give", async () => {
-    const facts = createLinuxHostFacts(await filesHolding({ meminfo: "MemFree: 1024 kB\n", bootId: "\n" }));
-    expect([facts.memoryBytes(), facts.bootId(), facts.pidDomain()]).toEqual([
-      undefined,
-      undefined,
-      undefined,
-    ]);
+    expect(older.availableMemoryBytes()).toBeUndefined();
+    for (const given of [facts, bare]) {
+      expect([given.memoryBytes(), given.availableMemoryBytes(), given.bootId(), given.pidDomain()]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
   });
 });

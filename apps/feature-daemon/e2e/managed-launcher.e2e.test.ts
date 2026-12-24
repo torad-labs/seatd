@@ -39,37 +39,28 @@ function request(place: PlainPlace): Extract<ManagedRequest, { op: "launch" }> {
 }
 
 test(
-  "a missing launcher records failure, never an unseated fallback or another spawn",
-  async () => {
-    const place = await placeOf();
-    const daemon = await bootPlainDaemon(place, {
-      ...settings,
-      [SEATD_VARIABLE.managedLauncher.current]: `${place.home}/missing`,
-    });
-    cleanups.add(() => daemon.close());
-    const failure = unwrap(await managed(daemon.host, request(place)));
-    expect(failure).toMatchObject({ status: "failed", reason: expect.stringContaining("no seatd-pipe at") });
-    expect(unwrap(await managed(daemon.host, request(place)))).toEqual(failure);
-  },
-  DEADLINE,
-);
-
-test(
-  "a launcher from before managed sessions is named as the reason, and starts nothing",
+  "a missing launcher and then an obsolete install each fail with a stable reason without starting a session",
   async () => {
     const place = await placeOf();
     const old = `${place.home}/seatd-pipe`;
-    await Bun.write(old, OLD_LAUNCHER);
-    expect(await Bun.spawn(["chmod", "700", old]).exited).toBe(0);
     const daemon = await bootPlainDaemon(place, {
       ...settings,
       [SEATD_VARIABLE.managedLauncher.current]: old,
     });
     cleanups.add(() => daemon.close());
     const failure = unwrap(await managed(daemon.host, request(place)));
-    expect(failure).toMatchObject({ status: "failed", reason: expect.stringContaining("same release") });
+    expect(failure).toMatchObject({ status: "failed", reason: expect.stringContaining("no seatd-pipe at") });
+    expect(unwrap(await managed(daemon.host, request(place)))).toEqual(failure);
+
+    await Bun.write(old, OLD_LAUNCHER);
+    expect(await Bun.spawn(["chmod", "700", old]).exited).toBe(0);
+    const updated = unwrap(
+      await managed(daemon.host, { ...request(place), launchKey: "installed", seat: "reader" }),
+    );
+    expect(updated).toMatchObject({ status: "failed", reason: expect.stringContaining("same release") });
     expect(await Bun.file(`${old}.--help`).exists()).toBe(true);
     expect(await Bun.file(`${old}.--managed-v2`).exists()).toBe(false);
+    expect(unwrap(await managed(daemon.host, request(place)))).toEqual(failure);
   },
   DEADLINE,
 );

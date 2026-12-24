@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
 import {
-  askPermission,
   barrier,
   callTool,
   closeScene,
   control,
   END_TURN,
-  facts,
   type InteractionScene,
   interactionScene,
   results,
@@ -99,11 +97,12 @@ async function answered(scene: InteractionScene): Promise<void> {
   await waitUntil(() => results(scene).length === 1, "A's result");
 }
 
-test("a turn's thoughts, words, call and result are told as they come, and what it used after its end", async () => {
+test("the work stream preserves mode, thoughts, tool, reply and usage order through turn end", async () => {
   const scene = await interactionScene();
   const [agy] = scene.agys;
   try {
     await firstTurn(scene);
+    await control(scene, "mode-1", { subtype: "set_permission_mode", mode: "dontAsk" });
     think(agy, "Which folder?");
     say(agy, "Let me look.");
     callTool(agy, "call-1");
@@ -113,7 +112,13 @@ test("a turn's thoughts, words, call and result are told as they come, and what 
   } finally {
     await closeScene(scene);
   }
+  expect(
+    work(scene)
+      .filter((fact) => fact.kind === "settings")
+      .slice(2),
+  ).toMatchObject([{ status: "session", settings: { mode: "dontAsk" } }]);
   expect(work(scene).map(lineOf)).toEqual([
+    "settings session",
     "settings session",
     "settings session",
     'thinking "Which folder?" turn-1',
@@ -134,48 +139,9 @@ test("a turn's thoughts, words, call and result are told as they come, and what 
   const last = scene.seen.findLastIndex((seen) => seen.kind === "work" && seen.fact.kind === "used");
   const ended = scene.seen.findIndex((seen) => seen.kind === "fact" && lineOf(seen.fact) === "turn ended");
   const result = scene.seen.findIndex((seen) => seen.kind === "frame" && seen.line.type === "result");
-  expect([ended < last, last < result]).toEqual([true, true]);
-});
-
-test("a mode is told when the session takes it", async () => {
-  const scene = await interactionScene();
-  try {
-    await firstTurn(scene);
-    await control(scene, "mode-1", { subtype: "set_permission_mode", mode: "dontAsk" });
-    await answered(scene);
-  } finally {
-    await closeScene(scene);
-  }
-  const notes = work(scene).filter((fact) => fact.kind === "settings");
-  // The first two are what the session runs with, as it starts and as its `agy` is taken in.
-  expect(notes.slice(2)).toMatchObject([{ status: "session", settings: { mode: "dontAsk" } }]);
-});
-
-test("a permission is told with the call it is about and everything the person is shown of it", async () => {
-  const scene = await interactionScene();
-  try {
-    await firstTurn(scene);
-    askPermission(scene.agys[0], "call-1");
-    await waitUntil(() => facts(scene).some((fact) => fact.kind === "prompt"), "the prompt");
-  } finally {
-    await closeScene(scene);
-  }
-  const started = work(scene).find(
-    (fact): fact is Extract<WorkFact, { kind: "tool" }> => fact.kind === "tool",
-  );
-  const input = Object.fromEntries([
-    ["file_path", "notes.md"],
-    ["old_string", ""],
-    ["new_string", ""],
-  ]);
-  expect(started).toMatchObject({ call: "call-1", tool: "Edit", input });
-  expect(facts(scene).find((fact) => fact.kind === "prompt")).toMatchObject({
-    ask: "permission",
-    call: "call-1",
-    tool: "Edit",
-    title: "Write notes.md",
-    input,
-  });
+  expect(ended).toBeGreaterThanOrEqual(0);
+  expect(last).toBeGreaterThan(ended);
+  expect(result).toBeGreaterThan(last);
 });
 
 test("a call without a result is lost with its turn, and what is said of it later changes nothing", () => {

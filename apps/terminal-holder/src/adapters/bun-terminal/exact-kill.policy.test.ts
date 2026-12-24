@@ -72,17 +72,16 @@ function rig(options: {
 }
 
 describe("the exact kill that is delivered", () => {
-  test("is ok only after the process is seen to end by SIGKILL", async () => {
-    const world = rig({ onKill: "dies" });
-    expect(await world.stop()).toEqual({ ok: true, value: undefined });
-    expect(world.fake.sent).toEqual(["SIGKILL"]);
-  });
-
-  test("is ok when the process ends by SIGKILL a moment after the kill returns", async () => {
-    const world = rig({ onKill: "nothing" });
-    const stopping = world.stop();
-    world.fake.end({ exitCode: null, signalCode: 9 });
-    expect(await stopping).toEqual({ ok: true, value: undefined });
+  test("immediate and later confirmation each require one SIGKILL and the matching exit", async () => {
+    for (const onKill of ["dies", "nothing"] as const) {
+      const world = rig({ onKill });
+      const stopping = world.stop();
+      if (onKill === "nothing") {
+        world.fake.end({ exitCode: null, signalCode: 9 });
+      }
+      expect(await stopping, onKill).toEqual({ ok: true, value: undefined });
+      expect(world.fake.sent, onKill).toEqual(["SIGKILL"]);
+    }
   });
 });
 
@@ -98,28 +97,28 @@ describe("the exact kill that is not delivered", () => {
     expect(world.fake.sent).toEqual(["SIGKILL"]);
   });
 
-  test("a process that ended by another signal was not stopped by this kill", async () => {
-    const world = rig({ onKill: "dies-by-another-signal" });
-    expect(await world.stop()).toMatchObject({
-      ok: false,
-      error: { reason: expect.stringContaining("not SIGKILL") },
-    });
+  test("neither a natural exit nor a different fatal signal confirms the kill", async () => {
+    for (const onKill of ["dies-by-another-signal", "exits-on-its-own"] as const) {
+      const world = rig({ onKill });
+      expect(await world.stop(), onKill).toMatchObject({
+        ok: false,
+        error: { reason: expect.stringContaining("not SIGKILL") },
+      });
+    }
   });
 
-  test("a process that exited on its own as the kill came was not stopped by it", async () => {
-    const world = rig({ onKill: "exits-on-its-own" });
-    expect(await world.stop()).toMatchObject({ ok: false });
-  });
-
-  test.each([
-    ["exited", { exitCode: 0, signalCode: null }],
-    ["ended by a signal", { exitCode: null, signalCode: "SIGTERM" }],
-    ["ended by SIGKILL already", { exitCode: null, signalCode: "SIGKILL" }],
-    ["ended by a numbered signal", { exitCode: null, signalCode: 9 }],
-  ])("sends nothing to a process that has %s, and refuses", async (_name, start) => {
-    const world = rig({ onKill: "dies", start });
-    expect(await world.stop()).toEqual({ ok: false, error: { reason: "the process has already ended" } });
-    expect(world.fake.sent).toEqual([]);
+  test("an already reaped or signalled process is not killed a second time", async () => {
+    const finished = [
+      ["exited", { exitCode: 0, signalCode: null }],
+      ["ended by a signal", { exitCode: null, signalCode: "SIGTERM" }],
+      ["ended by SIGKILL already", { exitCode: null, signalCode: "SIGKILL" }],
+      ["ended by a numbered signal", { exitCode: null, signalCode: 9 }],
+    ] as const;
+    for (const [name, start] of finished) {
+      const world = rig({ onKill: "dies", start });
+      expect(await world.stop()).toEqual({ ok: false, error: { reason: "the process has already ended" } });
+      expect(world.fake.sent, name).toEqual([]);
+    }
   });
 });
 

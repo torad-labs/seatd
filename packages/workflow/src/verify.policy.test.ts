@@ -134,7 +134,7 @@ test("cycles in the body, in recovery and with budgets removed are rejected", ()
   expect(diagnosis(bad({ max: 1, exhausted: "missing" })).code).toBe("target");
 });
 
-test("reads require a producer on every choice, with a typed alternative", () => {
+test("a required output must exist on every path to its first use, including the first loop iteration", () => {
   const route = branch(REVIEW.output.ok, { yes: DRAFT, no: bypass() });
   expect(diagnosis(workflow("missing", flow(REVIEW, route, WORK))).code).toBe("output");
   const fallback = agent("fallback", { ...OPTIONS, reads: [DRAFT.output.ok.or(false)] });
@@ -144,9 +144,6 @@ test("reads require a producer on every choice, with a typed alternative", () =>
   expect(diagnosis(patch(BASIC, "work", { reads: [{ node: "draft", field: "missing" }] })).code).toBe(
     "field",
   );
-});
-
-test("a later read cannot rely on a previous iteration to populate its first value", () => {
   const circular = loop([WORK, DRAFT], { until: DRAFT.output.ok, max: 2, exhausted: abort() });
   expect(diagnosis(workflow("first", circular)).trace).toEqual(["work"]);
 });

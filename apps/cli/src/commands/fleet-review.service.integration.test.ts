@@ -64,19 +64,14 @@ test(
     expect(display.out.join(" ")).toContain("dirty");
     expect(display.out).toContain(`  ${JSON.stringify(NOTE)}`);
     expect(await Bun.file(`${world.root}/ran`).exists()).toBe(false);
-  }),
-);
 
-test(
-  "a repository clean filter cannot run as part of an inspection",
-  isolated(async (cleanups) => {
-    const world = await fixture(cleanups);
+    // A dirty tree with a configured filter must be refused rather than cleaned.
     git(world.repo, ["config", "filter.review.clean", "touch ../ran; cat"]);
     await Bun.write(`${world.repo}/.gitattributes`, "* filter=review\n");
     await Bun.write(`${world.repo}/${NOTE}`, "modified");
-    const result = await run(world);
-    expect(result.code).toBe(EXIT_CODE.refused);
-    expect(result.out.join(" ")).toContain("clean filters");
+    const filtered = await run(world);
+    expect(filtered.code).toBe(EXIT_CODE.refused);
+    expect(filtered.out.join(" ")).toContain("clean filters");
     expect(await Bun.file(`${world.root}/ran`).exists()).toBe(false);
   }),
 );
@@ -174,45 +169,19 @@ test(
 );
 
 test(
-  "a stale verification refusal wins over a successful local check",
+  "a successful check requires a matching structured acknowledgement and cannot override a stale refusal",
   isolated(async (cleanups) => {
     const world = await fixture(cleanups);
-    const result = await run(world, { check: "true", reply: "refused" });
-    expect(result.code).toBe(EXIT_CODE.refused);
-    expect(result.out.map((line) => JSON.parse(line))).toMatchObject([
+    const stale = await run(world, { check: "true", reply: "refused" });
+    expect(stale.code).toBe(EXIT_CODE.refused);
+    expect(stale.out.map((line) => JSON.parse(line))).toMatchObject([
       { ok: false, error: "BACKEND_DENIED", result: { check: { exitCode: 0 } } },
     ]);
-    expect(result.verified).toBeUndefined();
-  }),
-);
-
-test(
-  "a manual label that looks like check evidence cannot suppress an independent check",
-  isolated(async (cleanups) => {
-    const world = await fixture(cleanups);
-    const check = await program(world.root, "touch ../ran");
-    const verifier = `git:${world.commit} exit:0 sha256:${"f".repeat(digestLength)}`;
-    const result = await run(world, { check, verifier });
-    expect(result.code).toBe(EXIT_CODE.ok);
-    expect(await Bun.file(`${world.root}/ran`).exists()).toBe(true);
-    const review = JSON.parse(result.out.join("")).result;
-    expect(review.task).toMatchObject({
-      state: "verified",
-      verifier,
-      check: { commit: world.commit, digest: review.check.digest },
-    });
-    expect(result.verified).not.toBe(verifier);
-  }),
-);
-
-test(
-  "a successful check needs the same structured evidence in its acknowledgement",
-  isolated(async (cleanups) => {
-    const world = await fixture(cleanups);
+    expect(stale.verified).toBeUndefined();
     expect((await run(world, { check: "true", reply: "attested" })).code).toBe(EXIT_CODE.ok);
     for (const reply of ["manual", "mismatched", "unbound", "wrong-program"] as const) {
       const result = await run(world, { check: "true", reply });
-      expect(result.code).toBe(EXIT_CODE.refused);
+      expect(result.code, reply).toBe(EXIT_CODE.refused);
     }
   }),
 );
@@ -249,15 +218,26 @@ test(
 );
 
 test(
-  "a checked abbreviation resolving to a different full commit cannot certify this checkout",
+  "manual evidence must name the full revision; a verifier-looking label cannot prevent the real check",
   isolated(async (cleanups) => {
     const world = await fixture(cleanups);
     const artifact = world.commit.slice(0, SHORT_ID_LENGTH);
     const evidence = { commit: artifact.padEnd(world.commit.length, "0"), digest: "f".repeat(digestLength) };
     const check = await program(world.root, "touch ../ran");
-    const result = await run(world, { artifact, check, verifier: "manual", evidence });
-    expect(result.code).toBe(EXIT_CODE.refused);
+    const refused = await run(world, { artifact, check, verifier: "manual", evidence });
+    expect(refused.code).toBe(EXIT_CODE.refused);
     expect(await Bun.file(`${world.root}/ran`).exists()).toBe(false);
+    const verifier = `git:${world.commit} exit:0 sha256:${"f".repeat(digestLength)}`;
+    const result = await run(world, { check, verifier });
+    expect(result.code).toBe(EXIT_CODE.ok);
+    expect(await Bun.file(`${world.root}/ran`).exists()).toBe(true);
+    const review = JSON.parse(result.out.join("")).result;
+    expect(review.task).toMatchObject({
+      state: "verified",
+      verifier,
+      check: { commit: world.commit, digest: review.check.digest },
+    });
+    expect(result.verified).not.toBe(verifier);
   }),
 );
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type InputRefusal, type RefusalEffect, refusalEffect } from "./input-refusal.ts";
+import { refusalEffect } from "./input-refusal.ts";
 
 /*
  * Whether a refused write may be sent again. Only a refusal known before anything was sent, with nothing of the
@@ -7,21 +7,17 @@ import { type InputRefusal, type RefusalEffect, refusalEffect } from "./input-re
  * queued input) are pinned by their own refusal tests.
  */
 
-const TABLE: readonly (readonly [reason: InputRefusal, hasTyped: boolean, effect: RefusalEffect])[] = [
-  ["holderUnreachable", false, "untyped"],
-  ["holderBacklogged", false, "untyped"],
-  ["holderDetached", false, "untyped"],
-  ["terminalClosed", false, "untyped"],
-  ["tooLarge", false, "untyped"],
-  ["holderLost", false, "uncertain"],
-  ["holderUnreachable", true, "uncertain"],
-  ["holderBacklogged", true, "uncertain"],
-  ["holderDetached", true, "uncertain"],
-  ["terminalClosed", true, "uncertain"],
-  ["tooLarge", true, "uncertain"],
-  ["holderLost", true, "uncertain"],
-];
-
-test.each(TABLE)("a %s refusal after typing=%p leaves the terminal %s", (reason, hasTyped, effect) => {
-  expect(refusalEffect(reason, hasTyped)).toBe(effect);
+test("a refused write is safe to send again only when nothing was typed before it and the handoff itself did not fail", () => {
+  for (const reason of [
+    "holderUnreachable",
+    "holderBacklogged",
+    "holderDetached",
+    "terminalClosed",
+    "tooLarge",
+  ] as const) {
+    expect(refusalEffect(reason, false), reason).toBe("untyped");
+    expect(refusalEffect(reason, true), reason).toBe("uncertain");
+  }
+  expect(refusalEffect("holderLost", false)).toBe("uncertain");
+  expect(refusalEffect("holderLost", true)).toBe("uncertain");
 });

@@ -28,7 +28,6 @@ const PAUSE_MS = 20;
 /** Together longer than a channel reads on after a refused write or an exit, and each well short of it. */
 const LATE_EXIT_MS = 170;
 const LATE_REPLY_MS = 100;
-const CONCURRENT = 5;
 /** The frames written while the reader is slow: two requests and a notification between them. */
 const SLOW_FRAMES = 3;
 const FLOOD = 1000;
@@ -52,7 +51,7 @@ function opened(open: OpenChannel): ChannelWorld {
 }
 
 function writeTests(open: OpenChannel): void {
-  test("a request a slow reader has not read waits, and is answered once the reader drains", async () => {
+  test("a slow reader drains requests in order and delivers whole replies even across a split frame", async () => {
     const { connection, child } = opened(open);
     child.readSlowly();
     const first = connection.request("first/ask", { n: 1 });
@@ -68,10 +67,15 @@ function writeTests(open: OpenChannel): void {
       "between/tell",
       "second/ask",
     ]);
-    child.answer("second/ask", { n: 2 });
+    const frames = [notification(1), { jsonrpc: "2.0", id: child.idOf("second/ask"), result: { n: 2 } }];
+    const text = frames.map((frame) => `${JSON.stringify(frame)}\n`).join("");
+    const cut = Math.floor(text.length / 2);
+    child.printText(text.slice(0, cut));
+    child.printText(text.slice(cut));
     child.answer("first/ask", { n: 1 });
     expect(await settled(first, "first/ask")).toEqual({ kind: "result", result: { n: 1 } });
     expect(await settled(second, "second/ask")).toEqual({ kind: "result", result: { n: 2 } });
+    expect(seqOf((await nextIncoming(connection)).value)).toBe(1);
     connection.close();
   });
 
@@ -117,57 +121,44 @@ function heldWriteAndExitTests(open: OpenChannel): void {
     expect(await endsPromptly(connection.request("after/ask", {}), "after/ask")).toEqual(ENDED);
     connection.close();
   });
-
-  test("a child that exits while something it started holds its stdout open still ends what is outstanding", async () => {
-    const { connection, child } = opened(open);
-    const pending = connection.request("orphaned/ask", {});
-    await childHasRead(child, 1);
-    const waitingIncoming = incomingEndsPromptly(connection);
-    child.exit({ isStdoutHeldOpen: true });
-
-    expect(await endsPromptly(pending, "orphaned/ask")).toEqual(ENDED);
-    expect((await waitingIncoming).done).toBe(true);
-    connection.close();
-  });
 }
 
 function exitTests(open: OpenChannel): void {
-  test("a final reply read just after the child's exit is reported still reaches its caller", async () => {
-    const { connection, child } = opened(open);
-    const answer = connection.request("final/ask", {});
-    await childHasRead(child, 1);
-    child.exit({ isStdoutHeldOpen: true });
-    await Bun.sleep(PAUSE_MS);
-    child.answer("final/ask", { last: true });
-    child.stop();
-    expect(await settled(answer, "final/ask")).toEqual({ kind: "result", result: { last: true } });
-    connection.close();
-  });
-
-  test("a write refused by a child that closed its stdin cuts off nothing the child still says", async () => {
-    const { connection, child } = opened(open);
-    const answer = connection.request("final/ask", {});
-    await childHasRead(child, 1);
-    child.closeStdin();
-    connection.notify("late/tell", {});
-    await Bun.sleep(PAUSE_MS);
-    child.answer("final/ask", { last: true });
-    expect(await settled(answer, "final/ask")).toEqual({ kind: "result", result: { last: true } });
-    connection.close();
-  });
-
-  test("a child that exits a while after it refused a write has as long for its last reply as any other", async () => {
-    const { connection, child } = opened(open);
-    const answer = connection.request("final/ask", {});
-    await childHasRead(child, 1);
-    child.closeStdin();
-    connection.notify("late/tell", {});
-    await Bun.sleep(LATE_EXIT_MS);
-    child.exit({ isStdoutHeldOpen: true });
-    await Bun.sleep(LATE_REPLY_MS);
-    child.answer("final/ask", { last: true });
-    expect(await settled(answer, "final/ask")).toEqual({ kind: "result", result: { last: true } });
-    connection.close();
+  test("a final reply can arrive after stdin fails or the child exits, but outstanding work still ends", async () => {
+    for (const event of [
+      "exit then EOF",
+      "exit with stdout open",
+      "closed stdin",
+      "exit after closed stdin",
+    ]) {
+      const { connection, child } = opened(open);
+      const answer = connection.request("final/ask", {});
+      const pending = connection.request("orphaned/ask", {});
+      await childHasRead(child, 2);
+      const waitingIncoming = incomingEndsPromptly(connection);
+      if (event === "closed stdin" || event === "exit after closed stdin") {
+        child.closeStdin();
+        connection.notify("late/tell", {});
+      }
+      // The combined delay exceeds one grace: exit must restart it.
+      let delay = PAUSE_MS;
+      if (event === "exit after closed stdin") {
+        await Bun.sleep(LATE_EXIT_MS);
+        delay = LATE_REPLY_MS;
+      }
+      if (event !== "closed stdin") {
+        child.exit({ isStdoutHeldOpen: true });
+      }
+      await Bun.sleep(delay);
+      child.answer("final/ask", { last: true });
+      if (event === "exit then EOF") {
+        child.stop();
+      }
+      expect(await settled(answer, "final/ask"), event).toEqual({ kind: "result", result: { last: true } });
+      expect(await endsPromptly(pending, "orphaned/ask"), event).toEqual(ENDED);
+      expect((await waitingIncoming).done, event).toBe(true);
+      connection.close();
+    }
   });
 }
 
@@ -195,56 +186,34 @@ function closeTests(open: OpenChannel): void {
 }
 
 function replyTests(open: OpenChannel): void {
-  test("concurrent requests answered out of order each reach their own caller", async () => {
-    const { connection, child } = opened(open);
-    const methods = sequence(CONCURRENT).map((index) => `ask/${index}`);
-    const answers = methods.map((method) => settled(connection.request(method, {}), method));
-    await childHasRead(child, CONCURRENT);
-    for (const method of methods.toReversed()) {
-      child.answer(method, { method });
-    }
-    expect(await Promise.all(answers)).toEqual(
-      methods.map((method) => ({ kind: "result", result: { method } })),
-    );
-    connection.close();
-  });
-
-  test("frames split across reads, or sharing one, are each delivered whole", async () => {
-    const { connection, child } = opened(open);
-    const answer = connection.request("split/ask", {});
-    await childHasRead(child, 1);
-    const frames = [
-      notification(1),
-      { jsonrpc: "2.0", id: child.idOf("split/ask"), result: { whole: true } },
-    ];
-    const text = frames.map((frame) => `${JSON.stringify(frame)}\n`).join("");
-    const cut = Math.floor(text.length / 2);
-    child.printText(text.slice(0, cut));
-    child.printText(text.slice(cut));
-    expect(await settled(answer, "split/ask")).toEqual({ kind: "result", result: { whole: true } });
-    expect(seqOf((await nextIncoming(connection)).value)).toBe(1);
-    connection.close();
-  });
-
   // JSON-RPC forbids a reply carrying both; both channels take its error, so a malformed reply is never a success.
-  test("a reply whose result is null or not an object is a success, and one that also carries an error is not", async () => {
+  test("out-of-order replies reach their own caller; primitive results succeed and errors take precedence", async () => {
     const { connection, child } = opened(open);
-    const methods = ["null/ask", "number/ask", "object/ask", "both/ask"];
+    const primitive = [null, 1, true, "ok"];
+    const parallel = 5;
+    const objects = sequence(parallel).map((index) => ({ method: `ask/${index}` }));
+    const asks = primitive.map((_, index) => `value/${index}`);
+    const methods = [...asks, ...objects.map(({ method }) => method), "missing/ask", "both/ask"];
     const answers = methods.map((method) => settled(connection.request(method, {}), method));
     await childHasRead(child, methods.length);
-    child.answer("null/ask", null);
-    child.answer("number/ask", 1);
-    child.answer("object/ask", { shape: "object" });
+    const error = { code: -32_601, message: "missing method" };
     child.print({
       jsonrpc: "2.0",
       id: child.idOf("both/ask"),
       result: {},
       error: { code: -1, message: "both" },
     });
+    child.print({ jsonrpc: "2.0", id: child.idOf("missing/ask"), error });
+    for (const result of objects.toReversed()) {
+      child.answer(result.method, result);
+    }
+    for (const [index, value] of [...primitive.entries()].toReversed()) {
+      child.answer(`value/${index}`, value);
+    }
     expect(await Promise.all(answers)).toEqual([
-      { kind: "result", result: {} },
-      { kind: "result", result: {} },
-      { kind: "result", result: { shape: "object" } },
+      ...primitive.map((): CodexAnswer => ({ kind: "result", result: {} })),
+      ...objects.map((result): CodexAnswer => ({ kind: "result", result })),
+      { kind: "refused", ...error },
       { kind: "refused", code: -1, message: "both" },
     ]);
     connection.close();
@@ -252,7 +221,7 @@ function replyTests(open: OpenChannel): void {
 }
 
 function floodTests(open: OpenChannel): void {
-  test("a flood of notifications while a request waits all arrive in order, and the reply still arrives", async () => {
+  test("notification floods stay ordered and never block a reply, even when the reader stops", async () => {
     const { connection, child } = opened(open);
     const answer = connection.request("waiting/ask", {});
     await childHasRead(child, 1);
@@ -263,21 +232,15 @@ function floodTests(open: OpenChannel): void {
     child.answer("waiting/ask", { after: FLOOD });
     expect(await settled(answer, "waiting/ask")).toEqual({ kind: "result", result: { after: FLOOD } });
     expect(await reading).toEqual(sequence(FLOOD));
-    connection.close();
-  });
 
-  // The incoming queue has no bound and pushes nothing back to the child: what nobody reads is held, all of it, in
-  // memory, for as long as nobody reads it. This case pins that, so a bound or back-pressure added later is a decision
-  // this suite is changed for, not an accident.
-  test("notifications nobody reads are all kept, in order, and never delay a reply", async () => {
-    const { connection, child } = opened(open);
-    const answer = connection.request("behind/ask", {});
-    await childHasRead(child, 1);
+    // Stop reading: even a much larger backlog must not block the next reply or be dropped at EOF.
+    const behind = connection.request("behind/ask", {});
+    await childHasRead(child, 2);
     for (const seq of sequence(UNREAD_FLOOD)) {
       child.print(notification(seq));
     }
     child.answer("behind/ask", { kept: true });
-    expect(await settled(answer, "behind/ask")).toEqual({ kind: "result", result: { kept: true } });
+    expect(await settled(behind, "behind/ask")).toEqual({ kind: "result", result: { kept: true } });
     child.exit({ isStdoutHeldOpen: false });
     expect(await readNotifications(connection, UNREAD_FLOOD + 1)).toEqual(sequence(UNREAD_FLOOD));
     connection.close();

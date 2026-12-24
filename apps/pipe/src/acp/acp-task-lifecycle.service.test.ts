@@ -30,9 +30,12 @@ import { wireObject } from "./acp-json.policy.ts";
 
 afterAll(endOwned);
 
-test("a command agy leaves running is one invocation with a call row and a task row, tied by the witness", () => {
+test("repeating an open call creates one pair of rows but two witnesses make the launch ambiguous", () => {
   const scene = sceneOf();
   beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
+  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
+  expect(cardsOf(scene)).toEqual(["call-a"]);
+  expect(rowsOf(scene, "call-a")).toHaveLength(1);
   answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
 
   const [callRow] = rowsOf(scene, "call-a");
@@ -54,47 +57,43 @@ test("a command agy leaves running is one invocation with a call row and a task 
   expect(endsOf(scene, callRow ?? "")).toEqual(["completed"]);
   expect(endsOf(scene, taskRow ?? "")).toEqual([]);
   expect(listedRows(scene)).toEqual([taskRow ?? ""]);
+
+  expect(scene.drawer.taskToStop(taskRow ?? "")).toMatchObject({ launch: "conflict" });
 });
 
-test("a call id agy uses again is a call of its own, and neither invocation's end reaches the other's rows", () => {
+test("reusing a completed call id gives the new task independent rows and an independent end", () => {
   const scene = sceneOf();
-  beginCommand(scene, { id: "call-again", step: STEP_A, command: SLEEP });
-  answerCall(scene, { id: "call-again", text: leftRunningText(STEP_A, SLEEP) });
-  const [firstTask] = rowsOf(scene, taskName(STEP_A));
-  scene.drawer.completeExternalTask(taskName(STEP_A), { status: "completed", summary: "exit 0" });
+  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
+  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
+  const [taskRow] = rowsOf(scene, taskName(STEP_A));
+  expect(
+    scene.drawer.completeExternalTask(taskName(STEP_A), { status: "completed", summary: "exit 0" }),
+  ).toBe(true);
 
-  beginCommand(scene, { id: "call-again", step: STEP_LATER, command: SLEEP });
-  answerCall(scene, { id: "call-again", text: leftRunningText(STEP_LATER, SLEEP) });
+  beginCommand(scene, { id: "call-a", step: STEP_LATER, command: SLEEP });
+  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_LATER, SLEEP) });
 
   // Desktop is drawn two calls and two results, each under an id of its own.
-  expect(cardsOf(scene)).toEqual(["call-again", "call-again_r2"]);
-  expect(resultsOf(scene)).toEqual(["call-again", "call-again_r2"]);
+  expect(cardsOf(scene)).toEqual(["call-a", "call-a_r2"]);
+  expect(resultsOf(scene)).toEqual(["call-a", "call-a_r2"]);
   const [secondTask] = rowsOf(scene, taskName(STEP_LATER));
   expect(secondTask).toBeDefined();
-  expect(scene.drawer.lifecycleOfRow(secondTask ?? "")).toMatchObject({ callId: "call-again", sequence: 2 });
-  expect(scene.drawer.lifecycleOfRow(firstTask ?? "")).toMatchObject({ sequence: 1, phase: "ended" });
+  expect(scene.drawer.lifecycleOfRow(secondTask ?? "")).toMatchObject({ callId: "call-a", sequence: 2 });
+  expect(scene.drawer.lifecycleOfRow(taskRow ?? "")).toMatchObject({ sequence: 1, phase: "ended" });
 
   // The first command's end said again ends nothing of the second; the second's stop ends only the second.
   expect(
     scene.drawer.completeExternalTask(taskName(STEP_A), { status: "completed", summary: "exit 0" }),
   ).toBe(false);
   scene.drawer.endStoppedTask(taskName(STEP_LATER));
-  expect(endsOf(scene, firstTask ?? "")).toEqual(["completed"]);
+  expect(endsOf(scene, taskRow ?? "")).toEqual(["completed"]);
   expect(endsOf(scene, secondTask ?? "")).toEqual(["stopped"]);
-  for (const callRow of [...rowsOf(scene, "call-again"), ...rowsOf(scene, "call-again_r2")]) {
+  for (const callRow of [...rowsOf(scene, "call-a"), ...rowsOf(scene, "call-a_r2")]) {
     expect(endsOf(scene, callRow)).toEqual(["completed"]);
   }
-  expect(
-    scene.logs.some((line) => line.includes("task=call-again#2") && line.includes("call_id_reused")),
-  ).toBe(true);
-});
-
-test("a call said again while it is still open is the same call", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  expect(cardsOf(scene)).toEqual(["call-a"]);
-  expect(rowsOf(scene, "call-a")).toHaveLength(1);
+  expect(scene.logs.some((line) => line.includes("task=call-a#2") && line.includes("call_id_reused"))).toBe(
+    true,
+  );
 });
 
 test("a workflow run agy leaves running is one task of its kind, until agy answers its call", () => {

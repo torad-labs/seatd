@@ -182,30 +182,47 @@ function isSilentOn(argv: readonly string[], reason: string | undefined): boolea
   return given.every((value) => reason?.includes(value) !== true);
 }
 
-test.each(REFUSED.flatMap((start) => ORDERS.map((by) => ({ ...start, ...by }))))(
-  "a translator that $label, $order, takes no row and stops nothing; one rightly started then stops that command alone",
-  async ({ flags, claude, isOrphan, says, isLauncherFirst }) => {
+test.each(
+  ORDERS.flatMap((by) => [
+    {
+      ...by,
+      condition: "contradictory flags",
+      isDead: false,
+      starts: REFUSED.filter((start) => !start.isOrphan),
+    },
+    { ...by, condition: "a dead launcher", isDead: true, starts: REFUSED.filter((start) => start.isOrphan) },
+  ]),
+)(
+  "with $order, $condition leaves the command for a verified resume",
+  async ({ isLauncherFirst, isDead, starts }) => {
     await inCarriedWorld(async (world) => {
       const launcher = realLauncher();
       const left = await servedBeside(world, launcher.identity);
       const before = await Bun.file(`${left.dir}/owner.json`).text();
-      if (isOrphan === true) {
+      // Each refused translator sees the same two live commands. Check ownership and both processes
+      // after every attempt, before the next start can obscure a bad takeover.
+      if (isDead) {
         await launcher.die();
       }
-      const argv = [...launcherFlagsOf({ launcher: launcher.identity }), ...flags, ...claude];
-      const started = startedIn(isLauncherFirst, argv, launcher.identity);
-      // What its log says of it, in one line; and nothing it was given is in that line.
-      expect(refusedSuccessionOf(started)).toBe(says);
-      expect(isSilentOn(argv, says)).toBe(true);
-      const { session, asked } = provenanceOf(started);
-      const other = world.translator({ session });
-      await other.witnesses.takeOver(asked).swept;
-      await other.witnesses.takeOver(asked).swept;
-      expect(rowsOf(other)).toEqual([]);
-      expect(await other.witnesses.carried.stop(ROW)).toBeUndefined();
-      expect(other.witnesses.carried.watch(ROW)).toBeUndefined();
-      expect(await Bun.file(`${left.dir}/owner.json`).text()).toBe(before);
-      expect([left.shell, left.bystander].map((pid) => isProcessRunning(pid))).toEqual([true, true]);
+      for (const { label, flags, claude, says } of starts) {
+        const argv = [...launcherFlagsOf({ launcher: launcher.identity }), ...flags, ...claude];
+        const started = startedIn(isLauncherFirst, argv, launcher.identity);
+        // What its log says of it, in one line; and nothing it was given is in that line.
+        expect(refusedSuccessionOf(started), label).toBe(says);
+        expect(isSilentOn(argv, says), label).toBe(true);
+        const { session, asked } = provenanceOf(started);
+        const other = world.translator({ session });
+        await other.witnesses.takeOver(asked).swept;
+        await other.witnesses.takeOver(asked).swept;
+        expect(rowsOf(other), label).toEqual([]);
+        expect(await other.witnesses.carried.stop(ROW), label).toBeUndefined();
+        expect(other.witnesses.carried.watch(ROW), label).toBeUndefined();
+        expect(await Bun.file(`${left.dir}/owner.json`).text(), label).toBe(before);
+        expect(
+          [left.shell, left.bystander].map((pid) => isProcessRunning(pid)),
+          label,
+        ).toEqual([true, true]);
+      }
       // Desktop started again: the session resumed once, under a launcher the host answers for, read the same way.
       const again = realLauncher();
       const rightly = [...launcherFlagsOf({ launcher: again.identity }), ...RESUMES];

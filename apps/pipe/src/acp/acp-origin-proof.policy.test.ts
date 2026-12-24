@@ -32,43 +32,37 @@ const OTHER_MACHINE: FolderOrigin = {
 };
 const MAC: FolderOrigin = { pidDomain: "darwin", bootId: CAPITAL };
 
-test.each([
-  { origin: MACHINE, host: MACHINE, scope: "same" },
-  { origin: MAC, host: MAC, scope: "same" },
-  // Another boot is a reboot only where the pid space says which machine it is of.
-  { origin: { ...MACHINE, bootId: EARLIER }, host: MACHINE, scope: "rebooted" },
-  // Every Mac's pid space has one name: another boot may be another Mac's, with its commands running there.
-  { origin: { ...MAC, bootId: CAPITAL_EARLIER }, host: MAC, scope: "unknown" },
-  { origin: { ...MAC, bootId: EARLIER }, host: { ...MAC, bootId: BOOT }, scope: "unknown" },
-  // Foreign: another machine's, on any boot.
-  { origin: { ...OTHER_MACHINE, bootId: EARLIER }, host: MACHINE, scope: "unknown" },
-  { origin: OTHER_MACHINE, host: MACHINE, scope: "unknown" },
-  { origin: MAC, host: MACHINE, scope: "unknown" },
-  // Missing, on either side.
-  { origin: { ...MACHINE, bootId: undefined }, host: MACHINE, scope: "unknown" },
-  { origin: { ...MACHINE, pidDomain: undefined }, host: MACHINE, scope: "unknown" },
-  { origin: MACHINE, host: { ...MACHINE, bootId: undefined }, scope: "unknown" },
-  { origin: MACHINE, host: { ...MACHINE, pidDomain: undefined }, scope: "unknown" },
-  // Two unknowns that are equal are not a match.
-  {
-    origin: { pidDomain: undefined, bootId: undefined },
-    host: { pidDomain: undefined, bootId: undefined },
-    scope: "unknown",
-  },
-  { origin: { ...MACHINE, bootId: undefined }, host: { ...MACHINE, bootId: undefined }, scope: "unknown" },
-  // A reboot is proven between two boots as Linux writes them: one in capitals was not written by this machine.
-  { origin: { ...MACHINE, bootId: CAPITAL_EARLIER }, host: MACHINE, scope: "unknown" },
-  { origin: { ...MACHINE, bootId: EARLIER }, host: { ...MACHINE, bootId: CAPITAL }, scope: "unknown" },
-  // Nor is this boot's own identity in capitals this boot: no process is matched on it.
-  { origin: { ...MACHINE, bootId: CAPITAL }, host: MACHINE, scope: "unknown" },
-  // Nor is a UUID Linux's kernel never makes one of its boots, on either side: it proves no reboot.
-  { origin: { ...MACHINE, bootId: TIMED }, host: MACHINE, scope: "unknown" },
-  { origin: { ...MACHINE, bootId: OTHER_VARIANT }, host: MACHINE, scope: "unknown" },
-  { origin: { ...MACHINE, bootId: EARLIER }, host: { ...MACHINE, bootId: TIMED }, scope: "unknown" },
-  // It is still a boot some platform named: the same one on both sides is one boot.
-  { origin: { ...MACHINE, bootId: TIMED }, host: { ...MACHINE, bootId: TIMED }, scope: "same" },
-] as const)("launches recorded at $origin are $scope to a translator at $host", (given) => {
-  expect(originScopeOf(given.origin, given.host)).toBe(given.scope);
+/** The same evidence must authorize the same decision whichever end supplied it. */
+function proof(a: FolderOrigin, b: FolderOrigin): readonly unknown[] {
+  const scope = originScopeOf(a, b);
+  return [scope, isRecordedHere(scope), originScopeOf(b, a)];
+}
+
+const UNKNOWN = ["unknown", false, "unknown"];
+
+test("a matching boot and pid space prove local origin, but only Linux kernel ids prove reboot", () => {
+  for (const host of [MACHINE, MAC, { ...MACHINE, bootId: TIMED }]) {
+    expect(proof(host, host), host.pidDomain).toEqual(["same", true, "same"]);
+  }
+  for (const [domain, recorded, here, scope] of [
+    [MACHINE, EARLIER, BOOT, "rebooted"],
+    [MACHINE, CAPITAL_EARLIER, BOOT, "unknown"],
+    [MACHINE, EARLIER, CAPITAL, "unknown"],
+    [MACHINE, CAPITAL, BOOT, "unknown"],
+    [MACHINE, TIMED, BOOT, "unknown"],
+    [MACHINE, OTHER_VARIANT, BOOT, "unknown"],
+    [MACHINE, EARLIER, TIMED, "unknown"],
+    [MAC, CAPITAL_EARLIER, CAPITAL, "unknown"],
+    [MAC, EARLIER, BOOT, "unknown"],
+  ] as const) {
+    expect(
+      proof({ ...domain, bootId: recorded }, { ...domain, bootId: here }),
+      `${recorded} -> ${here}`,
+    ).toEqual([scope, scope !== "unknown", scope]);
+  }
+  for (const other of [OTHER_MACHINE, { ...OTHER_MACHINE, bootId: EARLIER }, MAC]) {
+    expect(proof(other, MACHINE), JSON.stringify(other)).toEqual(UNKNOWN);
+  }
 });
 
 /** Text that is no boot's identity, as a record or a host may hold it. */
@@ -88,21 +82,8 @@ const NO_BOOTS: readonly (readonly [string, string])[] = [
   ["as every bit set, in capitals", ALL_SET.toUpperCase()],
 ];
 
-test.each(NO_BOOTS)(
-  "a boot given %s is no boot's identity: on neither side is it another boot, and two of it are not one boot",
-  (_how, text) => {
-    const unsaid = { ...MACHINE, bootId: text };
-    // Not a boot that differs from this one: nothing says the machine rebooted, so nothing is called gone or swept.
-    expect(originScopeOf(unsaid, MACHINE)).toBe("unknown");
-    expect(originScopeOf(MACHINE, unsaid)).toBe("unknown");
-    expect(isRecordedHere(originScopeOf(unsaid, MACHINE))).toBe(false);
-    // Nor the same boot as itself: no process is matched, or signalled, on the word of text that names no boot.
-    expect(originScopeOf(unsaid, unsaid)).toBe("unknown");
-    expect(originScopeOf({ ...MAC, bootId: text }, { ...MAC, bootId: text })).toBe("unknown");
-  },
-);
-
-test.each([
+/** Pid spaces that name no machine: every machine set up that way has the name. */
+const NO_MACHINES: readonly string[] = [
   "pid:[1]",
   "linux",
   "linux::pid:[4026531836]",
@@ -112,22 +93,31 @@ test.each([
   "linux:0123456789abcdef0123456789abcdef:",
   "linux:0123456789abcdef0123456789abcdef:pid:[4026531836] ",
   "darwin:0123456789abcdef0123456789abcdef:pid:[4026531836]",
-  // Named after a machine id that was never set, or a pid namespace of no number: every such machine has the name.
   "linux:00000000000000000000000000000000:pid:[4026531836]",
   "linux:ffffffffffffffffffffffffffffffff:pid:[4026531836]",
   "linux:0123456789abcdef0123456789abcdef:pid:[0]",
-])("a pid space named '%s' names no machine: another boot in it is not a proven reboot", (pidDomain) => {
-  const host = { pidDomain, bootId: BOOT };
-  expect(originScopeOf({ pidDomain, bootId: EARLIER }, host)).toBe("unknown");
-  // The boot itself is the proof on the same boot, whatever the pid space is called.
-  expect(originScopeOf(host, host)).toBe("same");
+];
+
+test("another boot in a pid space that names no machine is not a proven reboot", () => {
+  for (const pidDomain of NO_MACHINES) {
+    const host = { pidDomain, bootId: BOOT };
+    expect(proof({ pidDomain, bootId: EARLIER }, host), pidDomain).toEqual(UNKNOWN);
+    // The boot itself is the proof on the same boot, whatever the pid space is called.
+    expect(proof(host, host), pidDomain).toEqual(["same", true, "same"]);
+  }
 });
 
-test.each([
-  { scope: "same", is: true },
-  { scope: "rebooted", is: true },
-  // Not proven to be this machine's: it is kept though it records nothing, for whoever holds it elsewhere.
-  { scope: "unknown", is: false },
-] as const)("a folder whose launches are $scope to this host is this machine's to remove: $is", (given) => {
-  expect(isRecordedHere(given.scope)).toBe(given.is);
+test("missing evidence and malformed boot identities prove nothing even against themselves", () => {
+  for (const missing of [
+    { ...MACHINE, bootId: undefined },
+    { ...MACHINE, pidDomain: undefined },
+    { pidDomain: undefined, bootId: undefined },
+    ...NO_BOOTS.flatMap(([, bootId]) => [
+      { ...MACHINE, bootId },
+      { ...MAC, bootId },
+    ]),
+  ]) {
+    expect(proof(missing, MACHINE), JSON.stringify(missing)).toEqual(UNKNOWN);
+    expect(proof(missing, missing), JSON.stringify(missing)).toEqual(UNKNOWN);
+  }
 });

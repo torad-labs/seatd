@@ -1,6 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import { astGrepFindings, expectedLinesOf, type SourceLine, sourceOf } from "./_check-rules-tree.ts";
+import {
+  astGrepFindings,
+  expectedLinesOf,
+  linesReportedBy,
+  type SourceLine,
+  sourceOf,
+} from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -43,16 +49,17 @@ const CASES: readonly SourceLine[] = [
   { code: "const moved = stack.move();" },
 ];
 
-async function reported(file: string): Promise<number[]> {
-  const findings = await astGrepFindings({ [file]: sourceOf(CASES) });
-  return findings.filter((finding) => finding.ruleId === RULE).map((finding) => finding.line);
-}
-
-test("a step put on a stack by its own defer, use or adopt is refused in the composition, whatever the stack is called", async () => {
-  expect(await reported(HELD)).toEqual(expectedLinesOf(CASES));
-});
-
-test("the file that makes the named steps, and code outside the composition, are left alone", async () => {
-  expect(await reported(MAKER)).toEqual([]);
-  expect(await reported(ELSEWHERE)).toEqual([]);
+test("only the disposal-step helpers may register an unnamed step inside the boundary", async () => {
+  const sample = sourceOf(CASES);
+  const covered = [HELD];
+  const excluded = [MAKER, ELSEWHERE];
+  const findings = await astGrepFindings(
+    Object.fromEntries([...covered, ...excluded].map((file) => [file, sample])),
+  );
+  for (const file of covered) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual(expectedLinesOf(CASES));
+  }
+  for (const file of excluded) {
+    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
+  }
 });

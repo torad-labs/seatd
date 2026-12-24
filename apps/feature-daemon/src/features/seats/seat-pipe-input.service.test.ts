@@ -19,7 +19,6 @@ const NEXT_TOKEN = "b".repeat(TOKEN_DIGITS);
 const LINE = '{"type":"user","message":{"role":"user","content":"his own words"}}';
 /** The session the seat's process runs, the one before it, and the one that takes its name after it. */
 const SESSION = episodeIdOf("seat_100");
-const EARLIER_SESSION = episodeIdOf("seat_99");
 const NEXT_SESSION = episodeIdOf("seat_101");
 const SENT: SentLineOptions = { session: SESSION };
 
@@ -82,21 +81,15 @@ async function lineOf(asked: ReturnType<Lanes["inputs"]["take"]>): Promise<{ id:
   return taken.value;
 }
 
-test("a launcher is eligible only from its first ask until its last poll ages out", async () => {
+test("a paused launcher times out for one offer, then refuses immediately once gone", async () => {
   const world = lanes();
-  expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({
-    kind: "notTaken",
-    failureKind: "launcher-not-asking",
-    reason: "the seat's launcher has never asked for input, so it carries none",
-  });
   const asking = ask(world);
   world.advance(PIPE_HOLD_MS);
   expect(await asking).toEqual({ ok: true, value: undefined });
   expect(await ask(world, NEXT_TOKEN)).toMatchObject({ ok: false });
   const offered = world.inputs.offer(seat, LINE, SENT);
   world.advance(PIPE_TAKE_WINDOW_MS - 1);
-  const pending = Symbol("pending");
-  expect(await Promise.race([offered, pending])).toBe(pending);
+  expect(await Promise.race([offered, Promise.resolve("offered")])).toBe("offered");
   world.advance(1);
   expect(await offered).toMatchObject({
     kind: "notTaken",
@@ -114,39 +107,45 @@ test("a launcher is eligible only from its first ask until its last poll ages ou
   });
 });
 
-test("a line sent to the seat's earlier session is not this session's, and never reaches it", async () => {
+test("only an asking launcher can take a line; a lost handoff replays unchanged until acknowledged", async () => {
   const world = lanes();
-  const asking = ask(world);
-  const offered = world.inputs.offer(seat, LINE, { session: EARLIER_SESSION });
-  world.advance(PIPE_HOLD_MS);
-  // The launcher's ask settles first: handed the line, it fails here at once rather than waiting out a write.
-  expect(await asking).toEqual({ ok: true, value: undefined });
-  expect(await offered).toMatchObject({ kind: "notTaken" });
-  expect(await offered).not.toHaveProperty("failureKind");
-});
-
-test("reconnecting replays the same line until the launcher acknowledges it", async () => {
-  const world = lanes();
+  expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({
+    kind: "notTaken",
+    failureKind: "launcher-not-asking",
+    reason: "the seat's launcher has never asked for input, so it carries none",
+  });
   const asking = ask(world);
   const offered = world.inputs.offer(seat, LINE, SENT);
-  const handed = await lineOf(asking);
-  expect(handed.line).toBe(LINE);
+  const lost = await lineOf(asking);
+  expect(lost.line).toBe(LINE);
   const again = await lineOf(ask(world));
-  expect(again).toEqual(handed);
+  expect(again).toEqual(lost);
   expect(await acknowledge(world, again.id)).toEqual({ ok: true, value: undefined });
   expect(await offered).toEqual({ kind: "written" });
 });
 
-test("a new session that takes the seat's name never gets the line of the session before it", async () => {
+test("a new session never gets the line of the one before it, nor one sent to that session or to none", async () => {
   const world = lanes();
   const asking = ask(world);
   const offered = world.inputs.offer(seat, LINE, SENT);
   await lineOf(asking);
+  expect(world.inputs.sessionOf(seat)).toBe(SESSION);
   world.replace(NEXT_TOKEN);
+  expect(world.inputs.sessionOf(seat)).toBe(NEXT_SESSION);
   const next = ask(world, NEXT_TOKEN);
   expect(await offered).toEqual({ kind: "takenUnconfirmed" });
   world.advance(PIPE_HOLD_MS);
   expect(await next).toEqual({ ok: true, value: undefined });
+
+  for (const session of [SESSION, undefined]) {
+    const asked = ask(world, NEXT_TOKEN);
+    const stray = world.inputs.offer(seat, LINE, { session });
+    world.advance(PIPE_HOLD_MS);
+    // The launcher's ask settles first: handed the line, it fails here at once rather than waiting out a write.
+    expect(await asked, String(session)).toEqual({ ok: true, value: undefined });
+    expect(await stray, String(session)).toMatchObject({ kind: "notTaken" });
+    expect(await stray, String(session)).not.toHaveProperty("failureKind");
+  }
 });
 
 test("a late written ack cannot settle a new daemon’s line even when both start at the same time", async () => {
@@ -179,41 +178,21 @@ test("an ask whose connection closed is never handed a line, which waits for the
   expect(await offered).toEqual({ kind: "written" });
 });
 
-test("a matching unwritten report refuses a line but a stale report cannot reject or take the next one", async () => {
+test("an unwritten line returns its own reason and never blocks the next handoff", async () => {
   const world = lanes();
-  const original = ask(world);
+  const asking = ask(world);
   const failed = world.inputs.offer(seat, LINE, SENT);
-  const closed = await lineOf(original);
-  expect(await world.inputs.take(seat, { token: TOKEN, written: undefined, unwritten: closed.id })).toEqual({
+  const first = await lineOf(asking);
+  expect(await world.inputs.take(seat, { token: TOKEN, written: undefined, unwritten: first.id })).toEqual({
     ok: true,
     value: undefined,
   });
   expect(await failed).toMatchObject({ kind: "notTaken" });
   expect(await failed).not.toHaveProperty("failureKind");
-  const asking = ask(world);
-  const first = world.inputs.offer(seat, LINE, SENT);
-  const handed = await lineOf(asking);
-  world.advance(PIPE_WRITE_WINDOW_MS);
-  expect(await first).toEqual({ kind: "takenUnconfirmed" });
-  const waiting = ask(world);
-  const next = world.inputs.offer(seat, LINE, SENT);
-  const delivered = await lineOf(waiting);
-  expect(delivered.id).not.toBe(handed.id);
-  expect(await world.inputs.take(seat, { token: TOKEN, written: undefined, unwritten: handed.id })).toEqual({
-    ok: true,
-    value: undefined,
-  });
-  const again = await lineOf(ask(world));
-  expect(again).toEqual(delivered);
-  expect(await acknowledge(world, again.id)).toEqual({ ok: true, value: undefined });
-  expect(await next).toEqual({ kind: "written" });
-});
-
-test("a line its launcher hands back, saying why it cannot go now, fails with that reason and the next is handed on", async () => {
-  const world = lanes();
-  const asking = ask(world);
+  const retry = ask(world);
   const offered = world.inputs.offer(seat, LINE, SENT);
-  const handed = await lineOf(asking);
+  const handed = await lineOf(retry);
+  expect(handed.id).not.toBe(first.id);
   const why = "a clear typed in the session runs first";
   expect(
     await world.inputs.take(seat, {
@@ -231,18 +210,23 @@ test("a line its launcher hands back, saying why it cannot go now, fails with th
   expect(await next).toEqual({ kind: "written" });
 });
 
-test("a line sent while the seat ran no session is no session's, and never reaches the one that runs now", async () => {
+test("a word that a line already settled went unwritten is never handed the next line", async () => {
   const world = lanes();
   const asking = ask(world);
-  const offered = world.inputs.offer(seat, LINE, { session: undefined });
-  world.advance(PIPE_HOLD_MS);
-  expect(await asking).toEqual({ ok: true, value: undefined });
-  expect(await offered).toMatchObject({ kind: "notTaken" });
-});
-
-test("the session a line is sent to is the one the seat's process runs, and a new process's is another", () => {
-  const world = lanes();
-  expect(world.inputs.sessionOf(seat)).toBe(SESSION);
-  world.replace(NEXT_TOKEN);
-  expect(world.inputs.sessionOf(seat)).toBe(NEXT_SESSION);
+  const first = world.inputs.offer(seat, LINE, SENT);
+  const handed = await lineOf(asking);
+  world.advance(PIPE_WRITE_WINDOW_MS);
+  expect(await first).toEqual({ kind: "takenUnconfirmed" });
+  const waiting = ask(world);
+  const next = world.inputs.offer(seat, LINE, SENT);
+  const delivered = await lineOf(waiting);
+  expect(delivered.id).not.toBe(handed.id);
+  expect(await world.inputs.take(seat, { token: TOKEN, written: undefined, unwritten: handed.id })).toEqual({
+    ok: true,
+    value: undefined,
+  });
+  const again = await lineOf(ask(world));
+  expect(again).toEqual(delivered);
+  expect(await acknowledge(world, again.id)).toEqual({ ok: true, value: undefined });
+  expect(await next).toEqual({ kind: "written" });
 });

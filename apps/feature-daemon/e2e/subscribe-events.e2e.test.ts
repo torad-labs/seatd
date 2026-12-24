@@ -47,76 +47,60 @@ function expectMonotonicSeq(events: readonly ClientEvent[]): void {
   }
 }
 
-describe("subscribeEvents e2e streaming", () => {
-  test("advertises subscribe-events, filters --group, and streams --all with monotonic seq", async () => {
-    const daemon = await cleanups.startDaemon();
-    expect(daemon.host.hello.capabilities).toContain(SUBSCRIBE_EVENTS_CAPABILITY);
+test("the host can follow all seats or just a group with ordered events; an attach token can do neither", async () => {
+  const daemon = await cleanups.startDaemon();
+  expect(daemon.host.hello.capabilities).toContain(SUBSCRIBE_EVENTS_CAPABILITY);
 
-    const allClient = await daemon.connect(daemon.hostToken);
-    const groupClient = await daemon.connect(daemon.hostToken);
-    cleanups.add(() => {
-      allClient.close();
-      groupClient.close();
-    });
-    expect(unwrap(await allClient.subscribeEvents({ scope: "all" }))).toEqual({
-      isSubscribed: true,
-      scope: "all",
-    });
-    expect(unwrap(await groupClient.subscribeEvents({ scope: "group", group: "workers" }))).toEqual({
-      isSubscribed: true,
-      scope: "group",
-      group: "workers",
-    });
-
-    const allIter = allClient.events()[Symbol.asyncIterator]();
-    const groupIter = groupClient.events()[Symbol.asyncIterator]();
-    const base = { provider: "claude", workDir: daemon.home.dir };
-    unwrap(await daemon.host.start({ seat: "worker-a", group: "workers", ...base }));
-    unwrap(await daemon.host.start({ seat: "other-b", ...base }));
-    unwrap(await daemon.host.stop("worker-a"));
-    unwrap(await daemon.host.stop("other-b"));
-
-    const groupEvents = await collectUntil(groupIter, (events) =>
-      events.some((event) => event.kind === "exit" && event.seat === "worker-a"),
-    );
-    expect(groupEvents.every((event) => event.seat === "worker-a")).toBe(true);
-    expect(groupEvents.some((e) => e.kind === "spawned" && e.group === "workers" && e.io === "pty")).toBe(
-      true,
-    );
-    expect(groupEvents.some((event) => event.kind === "exit" && event.activity === "dead")).toBe(true);
-
-    const allEvents = await collectUntil(
-      allIter,
-      (events) =>
-        events.some((event) => event.kind === "exit" && event.seat === "worker-a") &&
-        events.some((event) => event.kind === "exit" && event.seat === "other-b"),
-    );
-    expect(allEvents.some((event) => event.kind === "spawned" && event.seat === "worker-a")).toBe(true);
-    expect(allEvents.some((event) => event.kind === "spawned" && event.seat === "other-b")).toBe(true);
-    expectMonotonicSeq(allEvents);
+  const allClient = await daemon.connect(daemon.hostToken);
+  const groupClient = await daemon.connect(daemon.hostToken);
+  cleanups.add(() => {
+    allClient.close();
+    groupClient.close();
   });
-});
-
-describe("subscribeEvents e2e attach refusal", () => {
-  test("refuses attach tokens with PRINCIPAL_DENIED", async () => {
-    const daemon = await cleanups.startDaemon();
-    unwrap(
-      await daemon.host.start({
-        seat: "worker-a",
-        provider: "claude",
-        workDir: daemon.home.dir,
-        group: "workers",
-      }),
-    );
-    const minted = unwrap(await daemon.host.mintAttachToken("worker-a"));
-    const attachClient = await daemon.connect(minted.token);
-    cleanups.add(() => attachClient.close());
-
-    expect(refusalOf(await attachClient.subscribeEvents({ scope: "all" })).error).toBe("PRINCIPAL_DENIED");
-    expect(refusalOf(await attachClient.subscribeEvents({ scope: "group", group: "workers" })).error).toBe(
-      "PRINCIPAL_DENIED",
-    );
+  expect(unwrap(await allClient.subscribeEvents({ scope: "all" }))).toEqual({
+    isSubscribed: true,
+    scope: "all",
   });
+  expect(unwrap(await groupClient.subscribeEvents({ scope: "group", group: "workers" }))).toEqual({
+    isSubscribed: true,
+    scope: "group",
+    group: "workers",
+  });
+
+  const allIter = allClient.events()[Symbol.asyncIterator]();
+  const groupIter = groupClient.events()[Symbol.asyncIterator]();
+  const base = { provider: "claude", workDir: daemon.home.dir };
+  unwrap(await daemon.host.start({ seat: "worker-a", group: "workers", ...base }));
+
+  const minted = unwrap(await daemon.host.mintAttachToken("worker-a"));
+  const attachClient = await daemon.connect(minted.token);
+  cleanups.add(() => attachClient.close());
+
+  expect(refusalOf(await attachClient.subscribeEvents({ scope: "all" })).error).toBe("PRINCIPAL_DENIED");
+  expect(refusalOf(await attachClient.subscribeEvents({ scope: "group", group: "workers" })).error).toBe(
+    "PRINCIPAL_DENIED",
+  );
+
+  unwrap(await daemon.host.start({ seat: "other-b", ...base }));
+  unwrap(await daemon.host.stop("worker-a"));
+  unwrap(await daemon.host.stop("other-b"));
+
+  const groupEvents = await collectUntil(groupIter, (events) =>
+    events.some((event) => event.kind === "exit" && event.seat === "worker-a"),
+  );
+  expect(groupEvents.every((event) => event.seat === "worker-a")).toBe(true);
+  expect(groupEvents.some((e) => e.kind === "spawned" && e.group === "workers" && e.io === "pty")).toBe(true);
+  expect(groupEvents.some((event) => event.kind === "exit" && event.activity === "dead")).toBe(true);
+
+  const allEvents = await collectUntil(
+    allIter,
+    (events) =>
+      events.some((event) => event.kind === "exit" && event.seat === "worker-a") &&
+      events.some((event) => event.kind === "exit" && event.seat === "other-b"),
+  );
+  expect(allEvents.some((event) => event.kind === "spawned" && event.seat === "worker-a")).toBe(true);
+  expect(allEvents.some((event) => event.kind === "spawned" && event.seat === "other-b")).toBe(true);
+  expectMonotonicSeq(allEvents);
 });
 
 describe("subscribeEvents e2e pipe seats", () => {

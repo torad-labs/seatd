@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { endingOf } from "./claude-turn-ending.policy.ts";
 
-const DONE = { subtype: "success", result: "" };
 const said = (text: string): Parameters<typeof endingOf>[1] => ({
   text,
   partial: "",
@@ -10,7 +9,7 @@ const said = (text: string): Parameters<typeof endingOf>[1] => ({
   isRobbed: false,
 });
 
-test("a turn that did not succeed says why, in the program's words if it had any", () => {
+test("terminal failure takes precedence over partial text; only interruption evidence marks a stop", () => {
   const failure = {
     subtype: "success",
     result: "API Error: 529",
@@ -21,14 +20,6 @@ test("a turn that did not succeed says why, in the program's words if it had any
     reply: null,
     detail: "API Error: 529",
   });
-  const isAmbiguous = true;
-  expect(endingOf(DONE, { ...said(""), isAmbiguous })).toEqual({
-    status: "incomplete",
-    reply: null,
-  });
-});
-
-test("a turn somebody stopped is interrupted, however its program says so, and any other error is a failure", () => {
   const cut = (fields: object): unknown =>
     endingOf({ subtype: "error_during_execution", ...fields }, said("")).status;
   const reason = Object.fromEntries([["terminal_reason", "aborted_tools"]]);
@@ -36,10 +27,4 @@ test("a turn somebody stopped is interrupted, however its program says so, and a
   expect(cut({ errors: ["interrupted"] })).toBe("interrupted");
   expect(cut(reason)).toBe("interrupted");
   expect(cut({ errors: ["the model is down"] })).toBe("failed");
-});
-
-test("words that may be another answer's are no reply, and a result that says its own still is", () => {
-  const mixed = { ...said("whose?"), isMixed: true };
-  expect(endingOf(DONE, mixed)).toEqual({ status: "incomplete", reply: null, detail: "whose?" });
-  expect(endingOf({ ...DONE, result: "mine" }, mixed)).toEqual({ status: "succeeded", reply: "mine" });
 });

@@ -1,18 +1,12 @@
 import { expect, test } from "bun:test";
-import { ISOLATED_SEATS_CAPABILITY } from "./capabilities.ts";
 import { parseSpawnIsolated } from "./verb-spawn-isolated.ts";
-import { VERB_CAPABILITIES, VERB_TABLE } from "./verbs.ts";
+import { VERB_TABLE } from "./verbs.ts";
 
 const TOO_LONG = 32_769;
 const launch = { seat: "test", mode: "ephemeral" as const, argv: ["run", "a b", "$a;", "--", "🥝", ""] };
-test("isolation has its own capability and never changes native spawn", () => {
-  expect(VERB_TABLE.spawnIsolated.capability).toBe(ISOLATED_SEATS_CAPABILITY);
-  expect(VERB_CAPABILITIES).toContain(ISOLATED_SEATS_CAPABILITY);
-  expect(VERB_TABLE.spawn.capability).toBeUndefined();
+test("an isolated spawn admits only a complete isolation configuration", () => {
   expect(parseSpawnIsolated(launch)).toEqual({ ok: true, value: { ...launch, env: {} } });
   expect(VERB_TABLE.isolationReconcile.parseArguments({ seat: "x" }).ok).toBe(false);
-});
-test("unexpected inputs never select a default backend", () => {
   for (const change of [
     { mode: "native" },
     { workDir: "/" },

@@ -3,7 +3,7 @@ import { MAX_FRAMES_PER_CHUNK, MAX_QUEUED_VERB_FRAMES } from "@seatd/protocol/li
 import { ANSWERS_AS_HOST, probeConnection } from "./_connection-peer.ts";
 import { hostPeer, startedWorld } from "./_connection-world.ts";
 
-test("a burst over the verb queue limit gets ordered refusals without losing the connection", async () => {
+test("an overloaded connection recovers from a burst, but sustained excess ends only that connection", async () => {
   const world = await startedWorld();
   const peer = await hostPeer(world);
   const accepted = MAX_QUEUED_VERB_FRAMES + 1;
@@ -27,16 +27,7 @@ test("a burst over the verb queue limit gets ordered refusals without losing the
       })),
     );
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-  } finally {
-    await world.server.close();
-  }
-});
-
-test("sustained excess requests remain bounded to the overloaded connection", async () => {
-  const world = await startedWorld();
-  const peer = await hostPeer(world);
-  const other = await hostPeer(world);
-  try {
+    const other = await hostPeer(world);
     const overLimit = MAX_QUEUED_VERB_FRAMES + MAX_FRAMES_PER_CHUNK + 2;
     for (let index = 0; index < overLimit; index += 1) {
       peer.verb("whoami");

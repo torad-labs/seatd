@@ -140,9 +140,14 @@ test("a combined reading follows a changed process record and its new transcript
 });
 
 describe("a seat's reader asked for its transcript", () => {
-  test("answers the newest lifecycle record of its transcript when asked for the turn alone", () => {
+  test("an empty request does not discover a session; a turn request finds activity without assistant text", () => {
     withHome((homeDir) => {
-      const { reading } = rigged(homeDir);
+      const { reading, recorded } = rigged(homeDir);
+      const empty = reading.transcript(SEAT, { hasAssistant: false });
+      expect(empty).toEqual({ turn: undefined, program: undefined, assistant: undefined });
+      expect(recorded).toEqual([]);
+      expect(reading.transcript(SEAT, { hasAssistant: true }).assistant).toBe("done");
+      expect(recorded).toContain(SESSION);
 
       const evidence = reading.transcript(SEAT, { turn: TURN_RULES, hasAssistant: false });
 
@@ -151,20 +156,6 @@ describe("a seat's reader asked for its transcript", () => {
         program: undefined,
         assistant: undefined,
       });
-    });
-  });
-
-  test("answers nothing, and names no session to the daemon, when asked for neither the turn nor the assistant's text", () => {
-    withHome((homeDir) => {
-      const { reading, recorded } = rigged(homeDir);
-
-      const evidence = reading.transcript(SEAT, { hasAssistant: false });
-
-      expect(evidence).toEqual({ turn: undefined, program: undefined, assistant: undefined });
-      expect(recorded).toEqual([]);
-      // The same reader names the session once it is asked for the transcript's text.
-      expect(reading.transcript(SEAT, { hasAssistant: true }).assistant).toBe("done");
-      expect(recorded).toContain(SESSION);
     });
   });
 

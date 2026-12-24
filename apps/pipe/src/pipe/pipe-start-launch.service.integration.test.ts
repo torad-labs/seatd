@@ -100,25 +100,39 @@ function effortOf(argv: readonly string[]): string | undefined {
   return argv.find((arg) => arg.startsWith("--effort="))?.slice("--effort=".length);
 }
 
-test("a session asked for on a Gemini model starts on its translator, and its brief reaches that one program once", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: NEON });
-  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-
-  expect(started.argv).toContain(TRANSLATOR);
-  expect(started.argv).toContain("--agy");
-  expect(modelOf(started.argv)).toBe(NEON);
-  expect(started.programs).toBe(1);
-  expect(started.read).toBe(`${INITIALIZE}\n${BRIEF}\n`);
-  expect(started.askedOfSeatd).toContain(`--model=${NEON}`);
-  expect(claimIn(store)).toMatchObject({
-    asker: ASKER,
-    child: CHILD,
-    runsOn: NEON,
-    setModel: NEON,
-    insteadOf: FABLE,
-  });
-  expect(kept(store, "a")).toEqual([]);
+test("the first launch routes one brief to the requested provider and claims the same model", async () => {
+  for (const [picked, askerModel, model, runsOn, entry] of [
+    [FABLE_LAUNCH, FABLE, NEON, NEON, "--agy"],
+    [NEON_LAUNCH, NEON, SOL, SOL, CODEX_ARGS[0]],
+    [NEON_LAUNCH, NEON, OPUS, OPUS, PROGRAM],
+    [NEON_LAUNCH, NEON, OPUS_TAGGED, OPUS, PROGRAM],
+  ] as const) {
+    const store = createMemoryStartRecords();
+    leaveAddressed(store, { model, askerModel });
+    const args = desktopArgs({ model: picked });
+    const started = await startChild(store, args, {
+      ...(entry === PROGRAM && { planned: desktopArgs({ model }) }),
+    });
+    expect(started.askedOfSeatd, model).toContain(`--model=${model}`);
+    expect(started.argv, model).toContain(entry);
+    expect(started.argv.includes(TRANSLATOR), model).toBe(entry !== PROGRAM);
+    expect(modelOf(started.argv), model).toBe(model);
+    expect(started.programs, model).toBe(1);
+    expect(started.read, model).toBe(`${INITIALIZE}\n${BRIEF}\n`);
+    expect(claimIn(store), model).toMatchObject({
+      asker: ASKER,
+      child: CHILD,
+      runsOn,
+      setModel: model,
+      insteadOf: askerModel,
+    });
+    expect(kept(store, "a"), model).toEqual([]);
+    // A new address cannot redirect a second launch, even to a different provider.
+    leaveAddressed(store, { model: SOL });
+    const later = await startChild(store, args);
+    expect(modelOf(later.argv), model).toBe(picked);
+    expect(kept(store, "a"), model).toHaveLength(1);
+  }
 });
 
 test("a card the user starts minutes after it was proposed comes up on the model asked, on its first turn, with its brief", async () => {
@@ -134,116 +148,38 @@ test("a card the user starts minutes after it was proposed comes up on the model
   expect(kept(store, "k")).toEqual([]);
 });
 
-test("a session asked for on a GPT model from a Gemini session starts on the Codex translator", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: SOL, askerModel: NEON });
-  const started = await startChild(store, desktopArgs({ model: NEON_LAUNCH }));
-
-  expect(started.argv).toContain(CODEX_ARGS[0]);
-  expect(modelOf(started.argv)).toBe(SOL);
-  expect(started.programs).toBe(1);
-  expect(started.read).toBe(`${INITIALIZE}\n${BRIEF}\n`);
+test("the model is applied with a capped effort, but never with a non-level argument", async () => {
+  for (const [model, effort, askerEffort, runsAt, setEffort] of [
+    [CARBON, "max", "xhigh", CARBON_MAX_EFFORT, CARBON_MAX_EFFORT],
+    [NEON, "ultra --dangerously", "high", "high", undefined],
+  ] as const) {
+    const store = createMemoryStartRecords();
+    leaveAddressed(store, { model, effort, askerEffort });
+    const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH, effort: askerEffort }));
+    expect(modelOf(started.argv), effort).toBe(model);
+    expect(effortOf(started.argv), effort).toBe(runsAt);
+    expect(started.argv, effort).not.toContain("--dangerously");
+    expect(claimIn(store)?.setEffort, effort).toBe(setEffort);
+    expect(claimIn(store), effort).toMatchObject({ runsOn: model, runsAt, askedEffort: effort });
+  }
 });
 
-test("a session asked for on a Claude model from a Gemini session starts plain Claude, no translator", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: OPUS, askerModel: NEON });
-  const started = await startChild(store, desktopArgs({ model: NEON_LAUNCH }), {
-    planned: desktopArgs({ model: OPUS }),
-  });
-
-  expect(started.askedOfSeatd).toContain(`--model=${OPUS}`);
-  expect(started.argv).not.toContain(TRANSLATOR);
-  expect(started.argv).toContain(PROGRAM);
-  expect(modelOf(started.argv)).toBe(OPUS);
-  expect(started.programs).toBe(1);
-});
-
-test("a model asked for with a context-window tag starts with that tag", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: OPUS_TAGGED, askerModel: NEON });
-  const started = await startChild(store, desktopArgs({ model: NEON_LAUNCH }), {
-    planned: desktopArgs({ model: OPUS_TAGGED }),
-  });
-
-  expect(started.askedOfSeatd).toContain(`--model=${OPUS_TAGGED}`);
-  expect(modelOf(started.argv)).toBe(OPUS_TAGGED);
-  expect(claimIn(store)).toMatchObject({ runsOn: OPUS, setModel: OPUS_TAGGED });
-});
-
-test("a model asked for without a tag starts without one, whatever tag the asking session's own model had", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: NEON });
-  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-
-  expect(modelOf(started.argv)).toBe(NEON);
-});
-
-test("an effort asked for is put in place, lowered to the highest the model is allowed", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: CARBON, effort: "max", askerEffort: "xhigh" });
-  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH, effort: "xhigh" }));
-
-  expect(modelOf(started.argv)).toBe(CARBON);
-  expect(effortOf(started.argv)).toBe(CARBON_MAX_EFFORT);
-  expect(claimIn(store)).toMatchObject({ setEffort: CARBON_MAX_EFFORT });
-});
-
-test("a session whose asker is not in bypass permissions mode keeps Desktop's model, and its claim says why", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: NEON, canApply: false });
-  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-
-  expect(modelOf(started.argv)).toBe(FABLE_LAUNCH);
-  expect(claimIn(store)).toMatchObject({ runsOn: FABLE, canApply: false });
-});
-
-test("what is addressed to a session is taken by its first launch only", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: NEON });
-  const first = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-  leaveAddressed(store, { model: SOL });
-  const second = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-
-  expect(modelOf(first.argv)).toBe(NEON);
-  expect(modelOf(second.argv)).toBe(FABLE_LAUNCH);
-});
-
-test("a record past its time is not taken, and is removed", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: NEON, expiresAtMs: NOW_MS - 1 });
-  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-
-  expect(modelOf(started.argv)).toBe(FABLE_LAUNCH);
-  expect(kept(store, "a")).toEqual([]);
-});
-
-test("a session that resumes has had its first turn, and starts as Desktop launched it", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: NEON });
-  const resumed = desktopArgs({
-    model: FABLE_LAUNCH,
-    more: ["--resume=cfb182dd-0000-4000-8000-000000000001"],
-  });
-  const started = await startChild(store, resumed);
-
-  expect(modelOf(started.argv)).toBe(FABLE_LAUNCH);
-  expect(kept(store, "a")).toHaveLength(1);
-});
-
-test("a model the launch's own picker does not list is not put on the launch, whatever a record says", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: "claude-nonsense-9" });
-  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-
-  expect(modelOf(started.argv)).toBe(FABLE_LAUNCH);
-});
-
-test("an effort that is not one of Desktop's levels is not put on the launch, whatever a record says", async () => {
-  const store = createMemoryStartRecords();
-  leaveAddressed(store, { model: NEON, effort: "ultra --dangerously" });
-  const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
-
-  expect(modelOf(started.argv)).toBe(NEON);
-  expect(effortOf(started.argv)).toBe("high");
+test("a launch that cannot apply an address keeps Desktop's model and accounts for that record", async () => {
+  for (const [why, fields, more, remaining, claimed, runsOn] of [
+    ["outside bypass", { model: NEON, canApply: false }, [], 0, false, FABLE],
+    ["expired", { model: NEON, expiresAtMs: NOW_MS - 1 }, [], 0, undefined, undefined],
+    ["at expiry", { model: NEON, expiresAtMs: NOW_MS }, [], 0, undefined, undefined],
+    ["resume", { model: NEON }, ["--resume=cfb182dd-0000-4000-8000-000000000001"], 1, undefined, undefined],
+    ["unlisted", { model: "claude-nonsense-9" }, [], 0, true, FABLE],
+  ] as const) {
+    const store = createMemoryStartRecords();
+    leaveAddressed(store, fields);
+    const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH, more }));
+    expect(modelOf(started.argv), why).toBe(FABLE_LAUNCH);
+    expect(kept(store, "a"), why).toHaveLength(remaining);
+    const claim = claimIn(store);
+    expect(claim?.canApply, why).toBe(claimed);
+    expect(claim?.setModel, why).toBeUndefined();
+    expect(claim?.runsOn, why).toBe(runsOn);
+  }
 });

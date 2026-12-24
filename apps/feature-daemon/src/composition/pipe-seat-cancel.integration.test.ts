@@ -65,29 +65,37 @@ async function cancelling(
   return { actor, next, messageLine: offered.line, cancelLine: line };
 }
 
-for (const intent of ["cancel", "now"] as const) {
-  test(`${intent} ignores a peer's dequeue while the tool is open and refuses after correlated intake`, async () => {
+test("withdrawal ignores peer dequeues and refuses only after correlated intake", async () => {
+  for (const intent of ["cancel", "now"] as const) {
     await withRig(async (rig) => {
       const inbox = pipeInboxOf(rig);
       const caller = listenerOf();
       const { actor, messageLine, cancelLine } = await cancelling(rig, inbox, caller, { intent });
-      expect(JSON.parse(messageLine)).toMatchObject({ uuid: records.uuid, seatdInbox: true });
-      expect(cancelLine).toContain(records.uuid);
+      expect(JSON.parse(messageLine), intent).toMatchObject({ uuid: records.uuid, seatdInbox: true });
+      expect(cancelLine, intent).toContain(records.uuid);
       for (const record of PEER_TAKEN) {
         sessionWrites(rig, record);
       }
       await inbox.tick();
-      expect(actor.heard).toEqual([]);
-      expect(caller.receiptsOf(MESSAGE_ID)).toEqual(["accepted", "entering", "held"]);
+      expect(actor.heard, intent).toEqual([]);
+      expect(caller.receiptsOf(MESSAGE_ID), intent).toEqual(["accepted", "entering", "held"]);
       const [, taken] = records.steeredDuringTool;
       sessionWrites(rig, taken ?? {});
       await inbox.tick();
 
-      expect(actor.heard).toEqual([{ [intent]: MESSAGE_ID, receipt: "refused", reason: "already-entered" }]);
-      expect(caller.receiptsOf(MESSAGE_ID)).toEqual(["accepted", "entering", "held", "entered", "settled"]);
+      expect(actor.heard, intent).toEqual([
+        { [intent]: MESSAGE_ID, receipt: "refused", reason: "already-entered" },
+      ]);
+      expect(caller.receiptsOf(MESSAGE_ID), intent).toEqual([
+        "accepted",
+        "entering",
+        "held",
+        "entered",
+        "settled",
+      ]);
     });
-  });
-}
+  }
+});
 
 test("a tool outlasts the deadline without a UUID verdict: Send now stays uncertain and never resends", async () => {
   await withRig(async (rig) => {
@@ -128,27 +136,27 @@ test("a bridge exit before a cancel verdict ends the message uncertain, not drop
   });
 });
 
-for (const original of [{ childId: "ACP", cancelScope: SCOPE }, { childId: "native" }]) {
-  test(`a new child cannot receive Send now after withdrawal on ${original.childId}`, async () => {
+test("a withdrawal never resends to a new child, with or without the old child's cancel scope", async () => {
+  for (const original of [{ childId: "ACP", cancelScope: SCOPE }, { childId: "native" }]) {
     await withRig(async (rig) => {
       const inbox = pipeInboxOf(rig);
       const caller = listenerOf();
       const { actor, next } = await cancelling(rig, inbox, caller, { intent: "now", target: original });
       const replacement = launcherAsks(rig, { childId: "replacement", cancelScope: "replacement-acp-child" });
-      expect(await next).toEqual({ ok: true, value: undefined });
+      expect(await next, original.childId).toEqual({ ok: true, value: undefined });
       const [, takenBack] = records.cancelledInQueue;
       sessionWrites(rig, takenBack ?? {});
       const ticksAfterReplacement = ticks(inbox, PAST_THE_CEILING_TICKS + 1);
-      expect(await replacement).toEqual({ ok: true, value: undefined });
+      expect(await replacement, original.childId).toEqual({ ok: true, value: undefined });
       await ticksAfterReplacement;
 
-      expect(actor.heard).toEqual([
+      expect(actor.heard, original.childId).toEqual([
         expect.objectContaining({ now: MESSAGE_ID, receipt: "refused", reason: "entry-failed" }),
       ]);
-      expect(caller.receiptsOf(MESSAGE_ID)).not.toContain("entered");
+      expect(caller.receiptsOf(MESSAGE_ID), original.childId).not.toContain("entered");
     });
-  });
-}
+  }
+});
 
 test("only a UUID-confirmed withdrawal authorizes the cancel to report dropped", async () => {
   await withRig(async (rig) => {

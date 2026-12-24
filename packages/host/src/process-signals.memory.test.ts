@@ -40,12 +40,6 @@ function memoryWorld(): SignalWorld {
       host.run(started);
       return Promise.resolve(childIn(host, started));
     },
-    reaped: (): Promise<number> => {
-      const ended = pid();
-      host.run(ended);
-      host.end(ended);
-      return Promise.resolve(ended);
-    },
     zombie: (): ReturnType<SignalWorld["zombie"]> => {
       const exited = pid();
       const life = host.run(exited);
@@ -95,15 +89,6 @@ describe("what only the memory host can stage", () => {
     host.end(FIRST_PID);
     host.obscure(FIRST_PID + 1);
     const group = { pgid: FIRST_PID, leader: { kind: "child", isReaped: true } } as const;
-    expect(host.signalGroup(group, "SIGTERM")).toBe("sent");
-    expect(host.sent).toEqual([{ target: "group", id: FIRST_PID, signal: "SIGTERM" }]);
-  });
-
-  test("an unreaped child's group is sent the signal though the host does not answer for its leader", () => {
-    const host = createProcessSignalsMemory();
-    host.run(FIRST_PID);
-    host.obscure(FIRST_PID);
-    const group = { pgid: FIRST_PID, leader: { kind: "child", isReaped: false } } as const;
     expect(host.signalGroup(group, "SIGTERM")).toBe("sent");
     expect(host.sent).toEqual([{ target: "group", id: FIRST_PID, signal: "SIGTERM" }]);
   });

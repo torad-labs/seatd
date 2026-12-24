@@ -181,17 +181,14 @@ test("a checked arm publishes the original report only after two positive verdic
   });
 });
 
-test("a checker cannot leave a runtime import in the artifact", async () => {
-  const worker = `export function decide({ inputs }) {
-    return import(inputs[0]);
-  }`;
-  await withTree({ "flow.ts": ENTRY, "worker.ts": worker }, async (tree) => {
-    await expect(buildWorkflow(`${tree}/flow.ts`)).rejects.toThrow("static imports");
-  });
-});
-
-test("a missing checker fails at build, not when the run reaches it", async () => {
+test("a checker must exist and all its imports must be static", async () => {
   await withTree({ "flow.ts": ENTRY }, async (tree) => {
-    await expect(buildWorkflow(`${tree}/flow.ts`)).rejects.toThrow();
+    const entry = `${tree}/flow.ts`;
+    await expect(buildWorkflow(entry)).rejects.toThrow();
+    const worker = `export function decide({ inputs }) {
+      return import(inputs[0]);
+    }`;
+    await Bun.write(`${tree}/worker.ts`, worker);
+    await expect(buildWorkflow(entry)).rejects.toThrow("static imports");
   });
 });

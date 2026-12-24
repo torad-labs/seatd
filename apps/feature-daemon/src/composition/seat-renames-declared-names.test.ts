@@ -56,7 +56,7 @@ async function runningSeat(declared: readonly SeatName[]): Promise<{
 }
 
 describe("a running seat renamed through the daemon's renaming", () => {
-  test("is refused the name of a declared seat that is not running, and keeps the name it had", async () => {
+  test("can reclaim its own declared name but never an idle neighbor's", async () => {
     const { world, declarations, renames } = await runningSeat([IDLE]);
 
     const refused = await renames.rename(LAUNCHED, { to: IDLE, cause: "caller" });
@@ -64,10 +64,7 @@ describe("a running seat renamed through the daemon's renaming", () => {
     expect(refused).toEqual({ ok: false, error: { kind: "nameTaken", name: IDLE } });
     expect(world.seats.nameOf(LAUNCHED)).toBe(LAUNCHED);
     expect(declarations.has(IDLE)).toBe(true);
-  });
-
-  test("may be renamed back to the name it was launched under, which is still declared while its process runs", async () => {
-    const { world, renames } = await runningSeat([LAUNCHED]);
+    declarations.put(declarationOf(LAUNCHED));
     expect((await renames.rename(LAUNCHED, { to: RENAMED, cause: "caller" })).ok).toBe(true);
     expect(world.seats.nameOf(LAUNCHED)).toBe(RENAMED);
 

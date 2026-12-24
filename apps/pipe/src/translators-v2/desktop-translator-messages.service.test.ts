@@ -8,92 +8,56 @@ import type { TranslatorSession } from "./pipe-translator.port.ts";
 
 /*
  * Every message Desktop sends is answered once, whatever order the program's facts come in, and however often. The
- * first test is the machine's transition table; the second runs every order of up to four things that can happen.
+ * ledger tests follow competing claims on a message; the session test runs every order of up to four events.
  */
 
 const UUID = "u-1";
 const TAKEN_IN = "absorbed";
 
-type Step = (messages: DesktopMessages) => unknown;
-const enter: Step = (messages: DesktopMessages): void => messages.enter(UUID, "t1");
-const giveBack: Step = (messages: DesktopMessages): void => messages.giveBack(UUID);
-const dispatch: Step = (messages: DesktopMessages): void => messages.dispatch(UUID);
-const settle: Step = (messages: DesktopMessages): boolean => messages.settle(UUID);
-const endTurn: Step = (messages: DesktopMessages): boolean => messages.endTurn("t1", UUID);
-const endOther: Step = (messages: DesktopMessages): boolean => messages.endTurn("t0", UUID);
-const replaced: Step = (messages: DesktopMessages): readonly string[] => messages.abandon(true);
-const closed: Step = (messages: DesktopMessages): readonly string[] => messages.abandon(false);
+test("only a turn that owns a message can settle it, and a late enter never reopens it", () => {
+  const messages = new DesktopMessages();
+  messages.send({ uuid: UUID, line: "", isDesktops: true });
+  expect(messages.endTurn("t1", UUID)).toBe(false);
+  expect(messages.get(UUID)).toBeDefined();
+  expect(messages.settle(UUID)).toBe(true);
+  expect(messages.get(UUID)).toBeUndefined();
+  expect(messages.settle(UUID)).toBe(false);
+  messages.enter(UUID, "t1");
+  expect(messages.endTurn("t1", UUID)).toBe(false);
+  expect(messages.get(UUID)).toBeUndefined();
+  expect(messages.abandon(false)).toEqual([]);
 
-const TRANSITIONS: readonly {
-  readonly from: string;
-  readonly before: readonly Step[];
-  readonly on: string;
-  readonly step: Step;
-  readonly gives: unknown;
-  readonly isOwed: boolean;
-}[] = [
-  { from: "sent", before: [], on: "settle", step: settle, gives: true, isOwed: false },
-  { from: "sent", before: [], on: "its turn's end", step: endTurn, gives: false, isOwed: true },
-  { from: "sent", before: [], on: "a replacement", step: replaced, gives: [UUID], isOwed: false },
-  { from: "sent", before: [], on: "the close", step: closed, gives: [UUID], isOwed: false },
-  { from: "in a turn", before: [enter], on: "settle", step: settle, gives: false, isOwed: true },
-  { from: "in a turn", before: [enter], on: "its turn's end", step: endTurn, gives: true, isOwed: false },
-  { from: "in a turn", before: [enter], on: "another's end", step: endOther, gives: false, isOwed: true },
-  {
-    from: "given back",
-    before: [enter, giveBack],
-    on: "its turn's end",
-    step: endTurn,
-    gives: false,
-    isOwed: true,
-  },
-  {
-    from: "given back",
-    before: [enter, giveBack],
-    on: "a replacement",
-    step: replaced,
-    gives: [],
-    isOwed: true,
-  },
-  {
-    from: "given back",
-    before: [enter, giveBack],
-    on: "the close",
-    step: closed,
-    gives: [UUID],
-    isOwed: false,
-  },
-  {
-    from: "sent again",
-    before: [giveBack, dispatch],
-    on: "a replacement",
-    step: replaced,
-    gives: [UUID],
-    isOwed: false,
-  },
-  { from: "answered", before: [settle], on: "settle", step: settle, gives: false, isOwed: false },
-  {
-    from: "answered",
-    before: [settle, enter],
-    on: "a turn's end",
-    step: endTurn,
-    gives: false,
-    isOwed: false,
-  },
-  { from: "answered", before: [settle], on: "the close", step: closed, gives: [], isOwed: false },
-];
+  messages.send({ uuid: "next", line: "", isDesktops: true });
+  messages.enter("next", "t2");
+  expect(messages.settle("next")).toBe(false);
+  expect(messages.get("next")?.turn).toBe("t2");
+  expect(messages.endTurn("t1", "next")).toBe(false);
+  expect(messages.get("next")?.turn).toBe("t2");
+  expect(messages.endTurn("t2", "next")).toBe(true);
+  expect(messages.get("next")).toBeUndefined();
+});
 
-for (const { from, before, on, step, gives, isOwed } of TRANSITIONS) {
-  test(`a message ${from}, on ${on}`, () => {
-    const messages = new DesktopMessages();
-    messages.send({ uuid: UUID, line: "", isDesktops: true });
-    for (const earlier of before) {
-      earlier(messages);
-    }
-    expect(step(messages)).toEqual(gives);
-    expect(messages.get(UUID) !== undefined).toBe(isOwed);
-  });
-}
+test("replacement keeps only returned messages not yet dispatched; closing settles those too", () => {
+  const messages = new DesktopMessages();
+  for (const uuid of ["sent", "returned", "resent"]) {
+    messages.send({ uuid, line: "", isDesktops: true });
+  }
+  messages.enter("returned", "t1");
+  messages.giveBack("returned");
+  expect(messages.endTurn("t1", "returned")).toBe(false);
+  expect(messages.get("returned")?.isGivenBack).toBe(true);
+  messages.giveBack("resent");
+  messages.dispatch("resent");
+
+  expect(messages.abandon(true)).toEqual(["sent", "resent"]);
+  expect(messages.get("sent")).toBeUndefined();
+  expect(messages.get("resent")).toBeUndefined();
+  expect(messages.get("returned")?.isGivenBack).toBe(true);
+  messages.send({ uuid: "new", line: "", isDesktops: true });
+  expect(messages.abandon(false)).toEqual(["returned", "new"]);
+  expect(messages.get("returned")).toBeUndefined();
+  expect(messages.get("new")).toBeUndefined();
+});
 
 function input(status: string, turn?: string): AdapterFact {
   return makeFact("i", "input", { payload: { input: UUID, status, ...(turn !== undefined && { turn }) } });

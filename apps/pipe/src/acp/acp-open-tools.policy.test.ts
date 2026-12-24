@@ -13,24 +13,6 @@ const TIMER: OpenTool = { name: "schedule", title: "Timer", kind: "other" };
 const SEARCH: OpenTool = { name: "mcp_exa_web_search", title: "search", kind: "other" };
 const SCHEDULE_STEPS = ["Timer: 4m, Prompt: Check the build", "Cron: 25 * * * *, Prompt: Check the build"];
 
-test.each(SCHEDULE_STEPS)(
-  "%s matches the schedule, leaving the command and unrelated tools open",
-  (description) => {
-    const open: Map<string, OpenTool> = new Map([
-      ["search", SEARCH],
-      ["command", COMMAND],
-      ["timer", TIMER],
-    ]);
-    expect(backgroundedToolOf(open, description)).toBe("timer");
-    open.delete("timer");
-    expect(backgroundedToolOf(open, description)).toBeUndefined();
-    expect(backgroundedToolOf(open, "bun test")).toBe("command");
-    expect(backgroundedToolOf(open, undefined)).toBe("command");
-    open.delete("command");
-    expect(backgroundedToolOf(open, "bun test")).toBeUndefined();
-  },
-);
-
 test("a workflow run is told from other open calls by its own description, or not at all", () => {
   const run = (description: string): OpenTool =>
     openToolOf({ name: "run_workflow", title: "Run", rawInput: wireObject([["Description", description]]) });
@@ -56,47 +38,40 @@ function cronTool(cron: string, prompt: string): OpenTool {
   });
 }
 
-test("a recurring schedule settles its own call when another schedule started first", () => {
-  const open = new Map([
-    ["first", cronTool("0 3 * * *", "Check A")],
-    ["second", cronTool("0 4 * * *", "Check B")],
+test("schedule markers never pick the remaining command and only a unique schedule can settle", () => {
+  const open: Map<string, OpenTool> = new Map([
+    ["command", COMMAND],
+    ["timer", TIMER],
   ]);
+  for (const description of SCHEDULE_STEPS) {
+    expect(backgroundedToolOf(open, description), description).toBe("timer");
+    open.delete("timer");
+    expect(backgroundedToolOf(open, description), description).toBeUndefined();
+    open.set("timer", TIMER);
+  }
+  open.clear();
+  open.set("first", cronTool("0 3 * * *", "Check A"));
+  expect(backgroundedToolOf(open, "Cron: 0 3 * * *, Prompt: Check A (once)")).toBe("first");
+  open.set("second", cronTool("0 4 * * *", "Check B"));
   expect(backgroundedToolOf(open, "Cron: 0 4 * * *, Prompt: Check B")).toBe("second");
   expect(backgroundedToolOf(open, "Cron: 0 5 * * *, Prompt: Check C")).toBeUndefined();
   open.set("duplicate", cronTool("0 4 * * *", "Check B"));
   expect(backgroundedToolOf(open, "Cron: 0 4 * * *, Prompt: Check B")).toBeUndefined();
 });
 
-test("the only outstanding scheduler can settle when agy rewords the task description", () => {
-  const open = new Map([["only", cronTool("0 3 * * *", "Check A")]]);
-  expect(backgroundedToolOf(open, "Cron: 0 3 * * *, Prompt: Check A (once)")).toBe("only");
-});
-
-test("two open commands are both left open, whatever the task is described as", () => {
-  const open: Map<string, OpenTool> = new Map([
-    ["first", COMMAND],
-    ["second", { ...COMMAND, title: "sleep 300" }],
-  ]);
-  // The description is the second call's title to the letter, and still chooses nothing.
+test("a bound command cannot fall back to a sole neighbour, while an unbound task needs exactly one candidate", () => {
+  const open: Map<string, OpenTool> = new Map([["search", SEARCH]]);
+  expect(backgroundedToolOf(open, "bun test")).toBeUndefined();
+  open.set("first", COMMAND);
+  expect(backgroundedToolOf(open, "a description that matches no title")).toBe("first");
+  expect(backgroundedToolOf(open, undefined)).toBe("first");
+  open.set("second", { ...COMMAND, title: "sleep 300" });
   expect(backgroundedToolOf(open, "sleep 300")).toBeUndefined();
   expect(backgroundedToolOf(open, undefined)).toBeUndefined();
-});
-
-test("the one open command is settled, since nothing was chosen", () => {
-  const open: Map<string, OpenTool> = new Map([
-    ["search", SEARCH],
-    ["only", COMMAND],
-  ]);
-  expect(backgroundedToolOf(open, "a description that matches no title")).toBe("only");
-});
-
-test("the call the task is known to be of is the answer when it is open, and nothing else ever is", () => {
-  const open: Map<string, OpenTool> = new Map([
-    ["first", COMMAND],
-    ["second", COMMAND],
-  ]);
+  open.delete("search");
+  open.set("second", COMMAND);
   expect(backgroundedToolOf(open, "bun test", "second")).toBe("second");
-  // The task's own call is no longer open: the one command left is not taken for it.
   open.delete("second");
   expect(backgroundedToolOf(open, "bun test", "second")).toBeUndefined();
+  expect(backgroundedToolOf(open, "bun test")).toBe("first");
 });

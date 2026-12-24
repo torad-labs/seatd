@@ -101,25 +101,18 @@ test("a read agy cut short is the read of the first copy given whose text starts
   expect(withCutRead(reads, "").read).toBeUndefined();
 });
 
-test("a cut read an earlier prompt of this agy's also fits credits nothing: the later message waits for its own read", () => {
+test("a cut read an earlier prompt of this agy's also fits credits nothing, nor by order: the later message waits for its own read", () => {
   const reads = sent(createPromptReads(), "later", "message 10");
   const own = ["message 1", "message 10"];
 
   const ambiguous = withCutRead(reads, "message 1", own);
-
   expect(ambiguous.read).toBeUndefined();
   expect(isAwaitingRead(ambiguous.reads, "later")).toBe(true);
   expect(withCutRead(ambiguous.reads, "message 10", own).read).toBe("later");
   expect(withRead(ambiguous.reads, stepOf("message 10")).read).toBe("later");
-});
-
-test("a cut read an earlier prompt of this agy's also fits is not taken by order: the oldest waited on stays unread", () => {
-  const reads = sent(createPromptReads(), "later", "message 10");
-  const own = ["message 1", "message 10"];
 
   const counted = withUnnamedRead(reads, { cut: "message 1", oldest: "later", own });
   const named = withUnnamedRead(counted.reads, { cut: "message 10", oldest: "later", own });
-
   expect([counted.read, counted.joined, counted.isByOrder]).toEqual([undefined, [], false]);
   expect(isAwaitingRead(counted.reads, "later")).toBe(true);
   expect([named.read, named.isByOrder]).toEqual(["later", false]);

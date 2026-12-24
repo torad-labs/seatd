@@ -40,7 +40,7 @@ test("parallel folder decisions return to their own callers, even when answered 
   }
 });
 
-test("a failed Desktop approval request is not reported as a person's refusal", async () => {
+test("a failed request and a replacement typed over the next request each cancel only their own launch", async () => {
   const world = await openWorld();
   try {
     const calling = world.call();
@@ -56,18 +56,12 @@ test("a failed Desktop approval request is not reported as a person's refusal", 
     });
     expect(await calling).toMatchObject(failure("Desktop session approval failed: Unavailable"));
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
-  } finally {
-    await world.close();
-  }
-});
-
-test("a typed replacement withdraws the approval and explains the cancellation", async () => {
-  const world = await openWorld();
-  try {
-    const calling = world.call();
-    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
+    const replacement = world.call();
+    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 2);
+    const [, next] = requests(world.emitted, "can_use_tool");
+    expect(next?.request_id).not.toBe(ask?.request_id);
     world.stdin.push({ type: "user", message: { role: "user", content: "Do something else." } });
-    expect(await calling).toMatchObject(failure("Session approval cancelled by a new chat message."));
+    expect(await replacement).toMatchObject(failure("Session approval cancelled by a new chat message."));
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
   } finally {
     await world.close();
@@ -85,18 +79,17 @@ test("an unanswered approval expires without dispatching a session", async () =>
   }
 });
 
-test.each(["text_not_typed", "isSynthetic", "initiator"])(
-  "an update marked %s cannot answer or close a pending session approval",
-  async (key) => {
-    const world = await openWorld();
-    try {
-      const calling = world.call();
-      await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-      const [ask] = requests(world.emitted, "can_use_tool");
-      let marker: string | boolean = true;
-      if (key === "initiator") {
-        marker = "other";
-      }
+test("non-typed updates never answer or withdraw an open session approval", async () => {
+  const world = await openWorld();
+  try {
+    const calling = world.call();
+    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
+    const [ask] = requests(world.emitted, "can_use_tool");
+    for (const [key, marker] of [
+      ["text_not_typed", true],
+      ["isSynthetic", true],
+      ["initiator", "other"],
+    ] as const) {
       world.stdin.push(
         wireObject([
           ["type", "user"],
@@ -104,33 +97,22 @@ test.each(["text_not_typed", "isSynthetic", "initiator"])(
           ["message", { role: "user", content: "<ci-monitor-event>Build failed</ci-monitor-event>" }],
         ]),
       );
-      world.stdin.push(controlLine("ping", { subtype: "get_binary_version" }));
-      await waitUntil(() => findControlReply(world.emitted, "ping") !== undefined);
-      const cancelled = world.emitted.some((line) => line.type === "control_cancel_request");
-      world.stdin.push(reply(ask, { behavior: "allow" }));
-      await waitUntil(() => cancelled || requests(world.emitted, "mcp_message").length > 0);
-      const [call] = requests(world.emitted, "mcp_message");
-      if (call !== undefined) {
-        completeMcp(world, call);
-      }
-      expect(await calling).toMatchObject({ result: OK_RESULT });
-      expect(recordField(call, "request")?.subtype).toBe("mcp_message");
-    } finally {
-      await world.close();
+      world.stdin.push(controlLine(key, { subtype: "get_binary_version" }));
+      await waitUntil(() => findControlReply(world.emitted, key) !== undefined, key);
+      expect(
+        world.emitted.some((line) => line.type === "control_cancel_request"),
+        key,
+      ).toBe(false);
+      expect(requests(world.emitted, "mcp_message"), key).toEqual([]);
     }
-  },
-);
-
-test("dontAsk returns the local policy decision without asking Desktop or starting a child", async () => {
-  const world = await openWorld();
-  try {
-    world.stdin.push(controlLine("restrict", { subtype: "set_permission_mode", mode: "dontAsk" }));
-    await waitUntil(() => findControlReply(world.emitted, "restrict") !== undefined);
-    expect(await world.call()).toMatchObject(
-      failure("Session location requires Desktop approval, but dontAsk prevents a request."),
-    );
-    expect(requests(world.emitted, "can_use_tool")).toHaveLength(0);
-    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
+    world.stdin.push(reply(ask, { behavior: "allow" }));
+    await waitUntil(() => requests(world.emitted, "mcp_message").length > 0);
+    const [call] = requests(world.emitted, "mcp_message");
+    if (call !== undefined) {
+      completeMcp(world, call);
+    }
+    expect(await calling).toMatchObject({ result: OK_RESULT });
+    expect(recordField(call, "request")?.subtype).toBe("mcp_message");
   } finally {
     await world.close();
   }
@@ -155,22 +137,6 @@ test("a failure after approval reaches the caller without becoming an approval f
 
 const START = "mcp__ccd_session__start_session";
 
-test("a deny rule the session took is in force: the launch is refused without asking Desktop", async () => {
-  const world = await openWorld();
-  try {
-    world.stdin.push(
-      controlLine("deny-1", { subtype: "apply_flag_settings", settings: { permissions: { deny: [START] } } }),
-    );
-    await waitUntil(() => findControlReply(world.emitted, "deny-1") !== undefined);
-    expect(recordField(findControlReply(world.emitted, "deny-1"), "response")?.subtype).toBe("success");
-    expect(await world.call()).toMatchObject({ result: { isError: true } });
-    expect(requests(world.emitted, "can_use_tool")).toHaveLength(0);
-    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
-  } finally {
-    await world.close();
-  }
-});
-
 test("a launch rule governs suggested sessions too, and a deny supersedes an outstanding ask", async () => {
   const world = await openWorld();
   try {
@@ -179,6 +145,11 @@ test("a launch rule governs suggested sessions too, and a deny supersedes an out
       await waitUntil(() => findControlReply(world.emitted, id) !== undefined);
       return recordField(findControlReply(world.emitted, id), "response")?.subtype;
     };
+    expect(await set("deny-1", { deny: [START] })).toBe("success");
+    expect(await world.call()).toMatchObject({ result: { isError: true } });
+    expect(requests(world.emitted, "can_use_tool")).toHaveLength(0);
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
+
     expect(await set("ask", { ask: [START] })).toBe("success");
     const proposal = { initiation: "own_initiative", title: "Test launch", prompt: "Review this." };
     const calling = world.call(proposal);
@@ -208,7 +179,7 @@ test("a launch rule governs suggested sessions too, and a deny supersedes an out
   }
 });
 
-test("dontAsk withdraws an outstanding place decision before a late allow can launch it", async () => {
+test("dontAsk withdraws the open card, ignores late approval and refuses the next call locally", async () => {
   const world = await openWorld();
   try {
     const calling = world.call();
@@ -224,6 +195,11 @@ test("dontAsk withdraws an outstanding place decision before a late allow can la
       completeMcp(world, call);
     }
     expect(await calling).toMatchObject({ result: { isError: true } });
+    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
+    expect(await world.call()).toMatchObject(
+      failure("Session location requires Desktop approval, but dontAsk prevents a request."),
+    );
+    expect(requests(world.emitted, "can_use_tool")).toHaveLength(1);
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
   } finally {
     await world.close();

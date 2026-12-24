@@ -15,19 +15,33 @@ import {
   withHome,
   writeTranscript,
 } from "./_transcript-adapter-fixtures.ts";
-import { normalizeTranscriptText, slugifyWorkDir } from "./transcript.policy.ts";
+import { normalizeTranscriptText } from "./transcript.policy.ts";
 
 describe("transcript adapter text and path rules", () => {
-  test("normalize collapses whitespace and trims", () => {
+  test("whitespace collapses in text, and each UTF-16 unit but ASCII letters and digits is a dash in a path", () => {
     expect(normalizeTranscriptText("  hello   \n\t  world  ")).toBe("hello world");
     expect(normalizeTranscriptText("\n\n")).toBe("");
     expect(normalizeTranscriptText("a   b\tc\nd")).toBe("a b c d");
-  });
-
-  test("workDir slugs preserve ASCII letters and digits and replace each other UTF-16 unit", () => {
-    expect(slugifyWorkDir("/home/u/.Projects/seatd2-caf\u00E9/\u{1F600}")).toBe(
-      "-home-u--Projects-seatd2-caf----",
-    );
+    withHome((homeDir) => {
+      for (const [workDir, slug] of [
+        ["/home/m/x", "-home-m-x"],
+        ["/home/m/.cache/work", "-home-m--cache-work"],
+        ["/home/m/.openclaw/x", "-home-m--openclaw-x"],
+        ["/home/user/Projects/seatd2", "-home-user-Projects-seatd2"],
+        ["/home/u/proj-\u{1F600}", "-home-u-proj---"],
+        ["/home/u/caf\u00E9", "-home-u-caf-"],
+        ["/home/u/.Projects/seatd2-caf\u00E9/\u{1F600}", "-home-u--Projects-seatd2-caf----"],
+      ] as const) {
+        const adapter = adapterFor(homeDir, () => ({
+          provider: "claude",
+          workDir,
+          harnessSessionId: "sess-123",
+        }));
+        expect(adapter.locate(seatNamed("builder-a")), workDir).toEqual({
+          path: `${homeDir}/.claude/projects/${slug}/sess-123.jsonl`,
+        });
+      }
+    });
   });
 });
 
@@ -69,7 +83,7 @@ describe("transcript adapter locating a pinned claude session", () => {
 });
 
 describe("transcript adapter never takes a neighbour's claude session for a seat's own", () => {
-  test("a claude seat without a harness session id has no transcript, though its workDir holds sessions", () => {
+  test("an absent or blank pin never borrows a neighbour's file, and a new pin has its own path", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/.cache/work";
       const neighbour = claudePathFor(homeDir, {
@@ -77,50 +91,52 @@ describe("transcript adapter never takes a neighbour's claude session for a seat
         sessionId: "22222222-2222-4222-8222-222222222222",
       });
       writeTranscript(neighbour, [userLine("another seat's session")]);
-      const adapter = adapterFor(homeDir, (seat) => {
-        if (seat === seatNamed("builder-a")) {
+      setModifiedAt(neighbour, WRITTEN_THIRD_S);
+      let pin: string | undefined;
+      const adapter = adapterFor(homeDir, () => {
+        if (pin === undefined) {
           return { provider: "claude", workDir };
         }
-        return { provider: "claude", workDir, harnessSessionId: "  " };
+        return { provider: "claude", workDir, harnessSessionId: pin };
       });
       expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
+      pin = "  ";
+      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
+      pin = "pinned-session";
+      const pinned = claudePathFor(homeDir, { workDir, sessionId: pin });
+      const before = adapter.locate(seatNamed("builder-a"));
+      expect(before?.path).toBe(pinned);
+      expect(adapter.size(pinned)).toBeUndefined();
+      writeTranscript(pinned, [userLine("pinned")]);
+      setModifiedAt(pinned, WRITTEN_FIRST_S);
+      expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(pinned);
+      expect(adapter.size(pinned)).toBeGreaterThan(0);
     });
   });
 });
 
 describe("transcript adapter keeping a transcript", () => {
-  test("a seat whose profile names a layout, in either format, keeps a transcript even before its file exists", () => {
+  test("without a file, only a known profile with no transcript layout rules one out", () => {
     withHome((homeDir) => {
-      for (const provider of ["claude", "codex"]) {
-        const adapter = adapterFor(homeDir, () => ({ provider, workDir: "/home/m/never-run-here" }));
-        expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-        expect(adapter.keepsTranscript(seatNamed("builder-a"))).toBe(true);
+      const workDir = "/home/m/never-run-here";
+      const seat = seatNamed("builder-a");
+      for (const [label, provider, keeps] of [
+        ["Claude", { provider: "claude", workDir }, true],
+        ["Codex", { provider: "codex", workDir }, true],
+        ["shell", { provider: "shell", workDir }, false],
+        ["pinned shell", { provider: "shell", workDir, harnessSessionId: "s1" }, false],
+        ["undeclared", undefined, true],
+        ["unreadable", "unreadable", true],
+      ] as const) {
+        const adapter = adapterFor(homeDir, () => {
+          if (provider === "unreadable") {
+            throw new Error("the declarations cannot be read");
+          }
+          return provider;
+        });
+        expect(adapter.locate(seat), label).toBeUndefined();
+        expect(adapter.keepsTranscript(seat), label).toBe(keeps);
       }
-    });
-  });
-
-  test("only a provider whose profile names no transcript layout keeps no transcript", () => {
-    withHome((homeDir) => {
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "shell",
-        workDir: "/home/m/x",
-        harnessSessionId: "s1",
-      }));
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.keepsTranscript(seatNamed("builder-a"))).toBe(false);
-    });
-  });
-
-  test("a seat with no declaration, or one that cannot be read, is not known to keep none", () => {
-    withHome((homeDir) => {
-      const undeclared = adapterFor(homeDir, () => undefined);
-      expect(undeclared.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(undeclared.keepsTranscript(seatNamed("builder-a"))).toBe(true);
-      const unreadable = adapterFor(homeDir, () => {
-        throw new Error("the declarations cannot be read");
-      });
-      expect(unreadable.keepsTranscript(seatNamed("builder-a"))).toBe(true);
     });
   });
 });

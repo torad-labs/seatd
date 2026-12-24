@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
+import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { awaitDelivery } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { createRecording, drive, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
@@ -14,11 +15,29 @@ function frame(text: string): string {
   return `${CLEAR_SCREEN}${RULE}\r\n❯ ${text}\r\n${RULE}\r\n`;
 }
 
-test("a dim next-prompt suggestion permits repeated submissions through the public socket", async () => {
+test("only fully dim suggestions allow repeated submits, and only while the profile recognizes them", async () => {
   const suggestion = frame("\u001b[2mSay hello again.\u001b[0m");
+  const drafts = new Map([
+    ["typed", frame("Say hello again.")],
+    ["partial", frame("Say \u001b[2mhello again.\u001b[0m")],
+  ]);
+  const recording = createRecording();
   const daemon = await cleanups.startDaemon({
-    scriptFor: scriptOf([frame(MESSAGE), suggestion, frame(MESSAGE), suggestion], suggestion),
+    launcher: recordingLauncher(recording, {
+      scriptFor: (spec: ProcessSpec) =>
+        scriptOf(
+          [frame(MESSAGE), suggestion, frame(MESSAGE), suggestion],
+          drafts.get(spec.owner.seat) ?? suggestion,
+        )(spec),
+    }),
   });
+  for (const seat of drafts.keys()) {
+    unwrap(await daemon.host.spawn({ seat, provider: "claude" }));
+    const receipt = unwrap(await drive(daemon.root, daemon.host.submit({ seat, text: MESSAGE })));
+    expect(receipt, seat).toMatchObject({ isSubmitted: false, attempts: 0 });
+    expect(recording.typedInto(seat), seat).toEqual([]);
+  }
+
   unwrap(await daemon.host.spawn({ seat: "suggestion", provider: "claude" }));
   for (let index = 0; index < 2; index += 1) {
     const receipt = unwrap(
@@ -26,6 +45,16 @@ test("a dim next-prompt suggestion permits repeated submissions through the publ
     );
     expect(receipt).toMatchObject({ isSubmitted: true, attempts: 1 });
   }
+  const beforeReload = [...recording.typedInto("suggestion")];
+  await Bun.write(
+    `${daemon.home.rootDir}/harness-profiles.json`,
+    JSON.stringify([{ provider: "claude", inputBox: { suggestion: null } }]),
+  );
+  await daemon.root.signals.reload();
+  expect(
+    unwrap(await drive(daemon.root, daemon.host.submit({ seat: "suggestion", text: MESSAGE }))),
+  ).toMatchObject({ isSubmitted: false, attempts: 0 });
+  expect(recording.typedInto("suggestion")).toEqual(beforeReload);
 });
 
 test("queued composer messages are actuated through a dim suggestion on every turn", async () => {
@@ -51,37 +80,5 @@ test("queued composer messages are actuated through a dim suggestion on every tu
       daemon.root.clock.advance(PASTE_CONFIRM_WINDOW_MS + 1);
       await awaitDelivery(daemon, queued.messageId, { states: ["unverifiable"] });
     }
-  }
-});
-
-test("SIGHUP can disable next-prompt recognition without changing a running seat", async () => {
-  const suggestion = frame("\u001b[2mSay hello again.\u001b[0m");
-  const daemon = await cleanups.startDaemon({
-    scriptFor: scriptOf([frame(MESSAGE), suggestion], suggestion),
-  });
-  unwrap(await daemon.host.spawn({ seat: "reload", provider: "claude" }));
-  expect(
-    unwrap(await drive(daemon.root, daemon.host.submit({ seat: "reload", text: MESSAGE }))),
-  ).toMatchObject({ isSubmitted: true });
-  await Bun.write(
-    `${daemon.home.rootDir}/harness-profiles.json`,
-    JSON.stringify([{ provider: "claude", inputBox: { suggestion: null } }]),
-  );
-  await daemon.root.signals.reload();
-  expect(
-    unwrap(await drive(daemon.root, daemon.host.submit({ seat: "reload", text: MESSAGE }))),
-  ).toMatchObject({ isSubmitted: false, attempts: 0 });
-});
-
-test("real typed text, including a partly dim completion, is a draft: nothing is pasted over it or typed", async () => {
-  for (const text of ["Say hello again.", "Say \u001b[2mhello again.\u001b[0m"]) {
-    const recording = createRecording();
-    const daemon = await cleanups.startDaemon({
-      launcher: recordingLauncher(recording, { scriptFor: scriptOf([], frame(text)) }),
-    });
-    unwrap(await daemon.host.spawn({ seat: "typed", provider: "claude" }));
-    const receipt = unwrap(await drive(daemon.root, daemon.host.submit({ seat: "typed", text: MESSAGE })));
-    expect(receipt).toMatchObject({ isSubmitted: false, attempts: 0 });
-    expect(recording.typedInto("typed")).toEqual([]);
   }
 });

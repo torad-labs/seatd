@@ -34,7 +34,7 @@ function databaseIn(home: string): string {
 }
 
 describe("--to a release", () => {
-  test("whose schema is older than the database's is DATABASE_NEWER, and nothing is replaced", async () => {
+  test("a release must open at least the installed database schema before it can replace any files", async () => {
     const { home, installed } = newHome();
     writeDatabaseAt(databaseIn(home), DATABASE_AT);
     const before = pictureOf(installed);
@@ -58,129 +58,93 @@ describe("--to a release", () => {
       `is at schema ${DATABASE_AT}, newer than the ${OLDER_SCHEMA} seatd ${RELEASED} opens`,
     );
     expect(buildPicture(installed)).toEqual(before);
-  });
-
-  test("whose schema is the database's is put in place", async () => {
-    const { home, installed } = newHome();
-    writeDatabaseAt(databaseIn(home), DATABASE_AT);
     const says = { schema: DATABASE_AT, loads: true };
-    const { base } = await releaseServer(home, { latest: NEWER, serves: RELEASED, says });
+    const compatible = await releaseServer(home, { latest: NEWER, serves: RELEASED, says });
 
-    const done = await upgrade({
+    const accepted = await upgrade({
       mode: { kind: "to", version: RELEASED },
       home,
       installed,
-      base,
+      base: compatible.base,
       systemctl: `${home}/nowhere`,
     });
 
-    expect(done.exitCode).toBe(0);
+    expect(accepted.exitCode).toBe(0);
     expect(buildPicture(installed)).toMatchObject(installedBuild(RELEASED, says));
   });
 });
 
 describe("--rollback to a build that predates naming its schema", () => {
-  test("is let through while the database is at the schema written when the build was kept", async () => {
+  test("rollback succeeds before migration but is neither offered nor allowed after a failed restart migrates", async () => {
     const { home, installed } = newHome();
     writeDatabaseAt(databaseIn(home), DATABASE_AT);
     const before = pictureOf(installed);
     const { base } = await releaseServer(home, { latest: NEWER });
-    await upgrade({ mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` });
+    const input = { home, installed, base, systemctl: `${home}/nowhere` };
+    const first = await upgrade({ ...input, mode: { kind: "latest" } });
+    expect(first.exitCode).toBe(0);
+    expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
 
-    const done = await upgrade({
-      mode: { kind: "rollback" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
+    const done = await upgrade({ ...input, mode: { kind: "rollback" } });
     expect(done.reply).toMatchObject({ ok: true, result: { action: "rolledBack", to: OLD_BUILD } });
     expect(buildPicture(installed)).toMatchObject(before);
-  });
-
-  test("is DATABASE_NEWER once the new daemon has migrated past it, and nothing is replaced", async () => {
-    const { home, installed } = newHome();
-    writeDatabaseAt(databaseIn(home), DATABASE_AT);
-    const { base } = await releaseServer(home, { latest: NEWER });
-    await upgrade({ mode: { kind: "latest" }, home, installed, base, systemctl: `${home}/nowhere` });
-    writeDatabaseAt(databaseIn(home), MIGRATED);
-    const upgraded = buildPicture(installed);
-
-    const done = await upgrade({
-      mode: { kind: "rollback" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({ ok: false, error: "DATABASE_NEWER" });
-    expect(buildPicture(installed)).toEqual(upgraded);
-  });
-});
-
-describe("--rollback to a build kept with no schema written beside it", () => {
-  test("is DATABASE_UNKNOWN over a database", async () => {
-    const { home, installed } = newHome();
-    makeInstalled(`${installed}/.seatd-previous`, {
-      executable: buildScript(OLD_BUILD),
-      library: "library kept",
-    });
-    writeDatabaseAt(databaseIn(home), DATABASE_AT);
-    const before = pictureOf(installed);
-
-    const done = await upgrade({
-      mode: { kind: "rollback" },
-      home,
-      installed,
-      base: "http://127.0.0.1:9/unused",
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.reply).toMatchObject({ ok: false, error: "DATABASE_UNKNOWN" });
-    expect(buildPicture(installed)).toEqual(before);
-  });
-});
-
-describe("a restart that fails after the new daemon migrated the database", () => {
-  test("does not offer a rollback, and a rollback asked for anyway is refused", async () => {
-    const { home, installed } = newHome();
-    writeDatabaseAt(databaseIn(home), DATABASE_AT);
-    const { base } = await releaseServer(home, { latest: NEWER });
     const systemd = await systemdStandIn(home, {
       runs: installed,
       failing: "seatd.service",
       onRestart: migrateCommand(databaseIn(home), MIGRATED),
     });
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: systemd.folder,
-    });
-    const back = await upgrade({
-      mode: { kind: "rollback" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.reply).toMatchObject({
+    const failed = await upgrade({ ...input, mode: { kind: "latest" }, systemctl: systemd.folder });
+    expect(failed.exitCode).toBe(REFUSED_EXIT);
+    expect(failed.reply).toMatchObject({
       error: "RESTART_FAILED",
       hint: expect.stringContaining("a rollback would be refused"),
     });
-    expect(String(done.reply.hint)).not.toContain("--rollback puts");
-    expect(back.reply).toMatchObject({ ok: false, error: "DATABASE_NEWER" });
+    expect(String(failed.reply.hint)).not.toContain("--rollback puts");
+    const upgraded = buildPicture(installed);
+    expect(upgraded).toMatchObject(installedBuild(NEWER));
+
+    const refused = await upgrade({ ...input, mode: { kind: "rollback" } });
+    expect(refused.exitCode).toBe(REFUSED_EXIT);
+    expect(refused.reply).toMatchObject({ ok: false, error: "DATABASE_NEWER" });
+    expect(buildPicture(installed)).toEqual(upgraded);
+  });
+});
+
+/** An install whose kept build says nothing of the schema it opens. */
+function homeWithKeptBuild(): ReturnType<typeof newHome> {
+  const world = newHome();
+  makeInstalled(`${world.installed}/.seatd-previous`, {
+    executable: buildScript(OLD_BUILD),
+    library: "library kept",
+  });
+  return world;
+}
+
+describe("--rollback to a build kept with no schema written beside it", () => {
+  test("is DATABASE_UNKNOWN over a database, and goes back where there is none", async () => {
+    const mode = { kind: "rollback" } as const;
+    const base = "http://127.0.0.1:9/unused";
+    const { home, installed } = homeWithKeptBuild();
+    writeDatabaseAt(databaseIn(home), DATABASE_AT);
+    const before = pictureOf(installed);
+    const refused = await upgrade({ mode, home, installed, base, systemctl: `${home}/nowhere` });
+    expect(refused.reply).toMatchObject({ ok: false, error: "DATABASE_UNKNOWN" });
+    expect(buildPicture(installed)).toEqual(before);
+
+    const bare = homeWithKeptBuild();
+    const back = await upgrade({
+      mode,
+      home: bare.home,
+      installed: bare.installed,
+      base,
+      systemctl: `${bare.home}/nowhere`,
+    });
+    expect(back.reply).toMatchObject({ ok: true, result: { action: "rolledBack", to: OLD_BUILD } });
   });
 });
 
 describe("a running daemon whose database is not at this shell's root", () => {
-  test("decides: --to a release older than the database it holds open is DATABASE_NEWER, naming that database", async () => {
+  test("a downgrade names the open database or reports it unknown; a forward move can proceed blind", async () => {
     const { home, installed } = newHome();
     const elsewhere = `${home}/other-root/seatd.db`;
     writeDatabaseAt(elsewhere, DATABASE_AT);
@@ -191,14 +155,9 @@ describe("a running daemon whose database is not at this shell's root", () => {
       says: { schema: OLDER_SCHEMA, loads: true },
     });
 
-    const done = await upgrade({
-      mode: { kind: "to", version: RELEASED },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-      processes: seatdProgram({ holds: elsewhere }),
-    });
+    const input = { home, installed, base, systemctl: `${home}/nowhere` };
+    const mode = { kind: "to", version: RELEASED } as const;
+    const done = await upgrade({ ...input, mode, processes: seatdProgram({ holds: elsewhere }) });
 
     expect(done.exitCode).toBe(REFUSED_EXIT);
     expect(done.reply).toMatchObject({
@@ -207,46 +166,16 @@ describe("a running daemon whose database is not at this shell's root", () => {
       reason: expect.stringContaining(`${elsewhere} is at schema ${DATABASE_AT}`),
     });
     expect(buildPicture(installed)).toEqual(before);
-  });
-});
 
-describe("a running seatd daemon whose open files cannot be read", () => {
-  test("refuses a move to a build that opens an older schema as DATABASE_UNKNOWN", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-    const { base } = await releaseServer(home, {
-      latest: NEWER,
-      serves: RELEASED,
-      says: { schema: OLDER_SCHEMA, loads: true },
-    });
-
-    const done = await upgrade({
-      mode: { kind: "to", version: RELEASED },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-      processes: seatdProgram({ holds: `${home}/other-root/seatd.db`, isHidden: true }),
-    });
-
-    expect(done.reply).toMatchObject({ ok: false, error: "DATABASE_UNKNOWN" });
+    const processes = seatdProgram({ holds: elsewhere, isHidden: true });
+    const unknown = await upgrade({ ...input, mode, processes });
+    expect(unknown.exitCode).toBe(REFUSED_EXIT);
+    expect(unknown.reply).toMatchObject({ ok: false, error: "DATABASE_UNKNOWN" });
     expect(buildPicture(installed)).toEqual(before);
-  });
 
-  test("lets a build through that opens at least the schema of the one in place", async () => {
-    const { home, installed } = newHome();
-    const { base } = await releaseServer(home, { latest: NEWER });
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-      processes: seatdProgram({ holds: `${home}/other-root/seatd.db`, isHidden: true }),
-    });
-
-    expect(done.exitCode).toBe(0);
+    const forward = await releaseServer(home, { latest: NEWER });
+    const allowed = await upgrade({ ...input, mode: { kind: "latest" }, base: forward.base, processes });
+    expect(allowed.exitCode).toBe(0);
     expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
   });
 });

@@ -14,40 +14,6 @@ const E_ACUTE_TRAIL_BYTE = 0xa9;
 
 const adapterPath = Bun.fileURLToPath(new URL("./tty.adapter.ts", import.meta.url));
 
-/**
- * Runs `setup` in a child, which prints `ready` once its listener is on, then sends the child `signal`.
- * Answers what the child printed and how it ended.
- */
-async function signalled(
-  setup: string,
-  signal: NodeJS.Signals,
-): Promise<{ stdout: string; code: number; signalCode: unknown }> {
-  const script = [
-    `import { createTtyAdapter } from ${JSON.stringify(adapterPath)};`,
-    "const tty = createTtyAdapter();",
-    setup,
-    "setInterval(() => {}, 1000);",
-    `console.log("ready");`,
-  ].join("\n");
-  const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" });
-  const reader = child.stdout.getReader();
-  const decoder = new TextDecoder();
-  let stdout = "";
-  while (!stdout.includes("ready\n")) {
-    const next = await reader.read();
-    if (next.done) {
-      break;
-    }
-    stdout += decoder.decode(next.value, { stream: true });
-  }
-  child.kill(signal);
-  for (let next = await reader.read(); !next.done; next = await reader.read()) {
-    stdout += decoder.decode(next.value, { stream: true });
-  }
-  const code = await child.exited;
-  return { stdout, code, signalCode: child.signalCode };
-}
-
 describe("tty.adapter onInput", () => {
   test(
     "hands each keyboard read over as its bytes, so a character split between reads arrives whole",
@@ -94,30 +60,53 @@ describe("tty.adapter onInput", () => {
   );
 });
 
-describe("tty.adapter onDetachSignal", () => {
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    test(
-      `${signal} reaches the listener instead of ending the process`,
-      async () => {
-        const ended = await signalled(
-          `tty.onDetachSignal(() => { console.log("detached"); process.exit(0); });`,
-          signal,
-        );
-        expect(ended.stdout).toContain("detached");
-        expect(ended.signalCode).toBeNull();
-        expect(ended.code).toBe(0);
-      },
-      CHILD_TIMEOUT_MS,
-    );
-  }
-
-  test(
-    "once the listener is removed, the signal ends the process as it would have",
-    async () => {
-      const ended = await signalled(`tty.onDetachSignal(() => console.log("detached"))();`, "SIGTERM");
-      expect(ended.stdout).not.toContain("detached");
-      expect(ended.signalCode).toBe("SIGTERM");
-    },
-    CHILD_TIMEOUT_MS,
-  );
-});
+test(
+  "detach signals reach the listener until it is removed, then SIGTERM ends the process",
+  async () => {
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    const script = [
+      `import { createTtyAdapter } from ${JSON.stringify(adapterPath)};`,
+      `let remaining = ${signals.length};`,
+      "const remove = createTtyAdapter().onDetachSignal(() => {",
+      "  if (--remaining === 0) remove();",
+      '  console.log("detached");',
+      "});",
+      "setInterval(() => {}, 1000);",
+      'console.log("ready");',
+    ].join("\n");
+    const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" });
+    const reader = child.stdout.getReader();
+    const decoder = new TextDecoder();
+    // Wait for each acknowledgement before signalling again. No two writes can share a read.
+    const line = async (): Promise<string> => {
+      let output = "";
+      while (!output.endsWith("\n")) {
+        const next = await reader.read();
+        if (next.done) {
+          break;
+        }
+        output += decoder.decode(next.value, { stream: true });
+      }
+      return output;
+    };
+    try {
+      expect(await line()).toBe("ready\n");
+      for (const signal of signals) {
+        child.kill(signal);
+        expect(await line(), signal).toBe("detached\n");
+        expect(child.signalCode, signal).toBeNull();
+        expect(child.exitCode, signal).toBeNull();
+      }
+      child.kill("SIGTERM");
+      expect(await line()).toBe("");
+      await child.exited;
+      expect(child.signalCode).toBe("SIGTERM");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+        await child.exited;
+      }
+    }
+  },
+  CHILD_TIMEOUT_MS,
+);

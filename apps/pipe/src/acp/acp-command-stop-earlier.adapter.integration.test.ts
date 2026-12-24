@@ -78,26 +78,25 @@ const NOT_THE_HELPER = [
   },
 ] as const;
 
-test.each(NOT_THE_HELPER)(
-  "a shim whose helper's path holds a program that $program records its arrival as the build before did, and the command is stopped as that build stopped it: signalled once, whichever connection is asked, and not watched for an interrupt",
-  async ({ script }) => {
+test("an unrecognized helper response uses the legacy arrival, with no watch and one signal across connections", async () => {
+  for (const { program, script } of NOT_THE_HELPER) {
     await inScene(PLAIN, async (scene) => {
       await atHelperPath(scene, script);
       const job = await counting(scene, "call-earlier");
-      expect(await Bun.file(job.record).text()).toMatch(EARLIER_ARRIVAL);
+      expect(await Bun.file(job.record).text(), program).toMatch(EARLIER_ARRIVAL);
 
       const first = job.stops();
-      expect(watchNamed(first, "call-earlier")).toBeUndefined();
-      expect((await stopNamed(first, "call-earlier")).outcome).toBe("pending");
+      expect(watchNamed(first, "call-earlier"), program).toBeUndefined();
+      expect((await stopNamed(first, "call-earlier")).outcome, program).toBe("pending");
       first.close();
       const second = job.stops();
-      expect((await stopNamed(second, "call-earlier")).outcome).toBe("pending");
-      expect(isProcessRunning(job.child.pid)).toBe(true);
-      expect(await signalsOf(job)).toBe(1);
+      expect((await stopNamed(second, "call-earlier")).outcome, program).toBe("pending");
+      expect(isProcessRunning(job.child.pid), program).toBe(true);
+      expect(await signalsOf(job), program).toBe(1);
       second.close();
     });
-  },
-);
+  }
+});
 
 test("a command stopped by the build before's proof that ends at the signal is answered as stopped", async () => {
   await inScene(PLAIN, async (scene) => {
@@ -112,58 +111,36 @@ test("a command stopped by the build before's proof that ends at the signal is a
   });
 });
 
-/** What a helper that answers does, and the arrival each leaves. */
-const THE_HELPER_ANSWERS = [
-  { answer: "refused", left: "" },
-  { answer: "recorded", left: "" },
-] as const;
-
-test.each(THE_HELPER_ANSWERS)(
-  "a shim whose helper answers $answer writes no arrival of its own: what the helper recorded, or nothing, is all the record holds, and with nothing the command is not identified",
-  async ({ answer, left }) => {
+test("a recognized helper reply never lets the shim invent a missing arrival", async () => {
+  for (const answer of ["refused", "recorded"]) {
     await inScene(PLAIN, async (scene) => {
       await atHelperPath(scene, `echo ${answer}; exit 1`);
       const job = await counting(scene, "call-answered");
-      expect(await Bun.file(job.record).text()).toBe(left);
+      expect(await Bun.file(job.record).text(), answer).toBe("");
       const stops = job.stops();
-      expect(await stopNamed(stops, "call-answered")).toEqual({ outcome: "unidentified" });
-      expect(await signalsOf(job)).toBe(0);
+      expect(await stopNamed(stops, "call-answered"), answer).toEqual({ outcome: "unidentified" });
+      expect(await signalsOf(job), answer).toBe(0);
       stops.close();
     });
-  },
-);
-
-test("the helper itself, where it is, records this build's arrival and the shim adds none: the record is that one line", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const job = await counting(scene, "call-helper");
-    const arrival = await Bun.file(job.record).text();
-    expect(arrival.startsWith("v1 ")).toBe(true);
-    expect(arrival.trimEnd().split("\n")).toHaveLength(1);
-    ownGroup(process, job.child)();
-  });
+  }
 });
 
-/** An arrival of the build before's for the very shell, beside this build's arrival of it. */
-const BESIDE = [
-  { order: "after it", joined: (own: string, earlier: string): string => `${own}${earlier}` },
-  { order: "before it", joined: (own: string, earlier: string): string => `${earlier}${own}` },
-] as const;
-
-test.each(BESIDE)(
-  "an arrival as the build before wrote one, in a record $order this build's own, is a second arrival and never a weaker proof of the first: the launch is ambiguous, and nothing is signalled",
-  async ({ joined }) => {
-    await inScene(PLAIN, async (scene) => {
-      const job = await counting(scene, "call-both");
-      const own = await Bun.file(job.record).text();
-      const earlier = `${job.child.pid} ${Math.floor(Date.now() / SECOND_MS)}\n`;
-      await Bun.write(job.record, joined(own, earlier));
+test("the helper writes one current arrival; adding an older one on either side makes the launch ambiguous", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const job = await counting(scene, "call-both");
+    const own = await Bun.file(job.record).text();
+    expect(own.startsWith("v1 ")).toBe(true);
+    expect(own.trimEnd().split("\n")).toHaveLength(1);
+    const earlier = `${job.child.pid} ${Math.floor(Date.now() / SECOND_MS)}\n`;
+    for (const joined of [own + earlier, earlier + own]) {
+      await Bun.write(job.record, joined);
       const stops = job.stops();
-      expect(await stopNamed(stops, "call-both")).toEqual({ outcome: "ambiguous" });
-      expect(await signalsOf(job)).toBe(0);
+      expect(await stopNamed(stops, "call-both"), joined).toEqual({ outcome: "ambiguous" });
       stops.close();
-    });
-  },
-);
+    }
+    expect(await signalsOf(job)).toBe(0);
+  });
+});
 
 test("an arrival as the build before wrote one that names a second long before its process began is not that build's proof of it: the launch is of no known process, nothing is signalled, and nothing is called gone", async () => {
   await inScene(PLAIN, async (scene) => {

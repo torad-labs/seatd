@@ -18,15 +18,12 @@ const INSTALLED: readonly string[] = [...recorded.requests, ...recorded.named_by
 const RECORDED_LISTS: readonly (readonly string[])[] = [INSTALLED, contract.app_to_cli_requests];
 const TABLE_NAMES: readonly string[] = DECISION_ROWS.map(([name]) => name);
 
-test("every request the installed Desktop can send is named, and decided once", () => {
+test("all installed Desktop requests are decided once and only recorded requests or the drain have decisions", () => {
   const named = new Set<string>(DESKTOP_REQUEST_NAMES);
   const undecided = INSTALLED.filter((name) => !(named.has(name) && TABLE_NAMES.includes(name)));
 
   expect(undecided).toEqual([]);
   expect(new Set(TABLE_NAMES).size).toBe(TABLE_NAMES.length);
-});
-
-test("the table names nothing that no recorded Desktop sends, beyond the launcher's own drain", () => {
   const dead = TABLE_NAMES.filter(
     (name) => name !== TRANSLATOR_DRAIN && !RECORDED_LISTS.some((list) => list.includes(name)),
   );

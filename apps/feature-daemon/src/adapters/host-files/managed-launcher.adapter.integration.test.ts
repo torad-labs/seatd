@@ -26,20 +26,16 @@ test("only a launcher that offers managed sessions and ends well is taken for on
   expect(await launcherProblem(`${folder}/none`, PLAIN)).toContain("no seatd-pipe at");
 });
 
-test("a launcher that would start a session's terminal outside its group is not taken for that session alone", async () => {
-  const before = launcher("ungrouped", "echo '[--managed-v2 NEW_DIR]'");
+test("a plain launcher's cached capabilities cannot authorize grouped terminals or restoration", async () => {
+  const before = launcher("plain", "echo '[--managed-v2 NEW_DIR]'");
   expect(await launcherProblem(before, PLAIN)).toBeUndefined();
   expect(await launcherProblem(before, GROUPED)).toContain("terminal in a group");
+  expect(await launcherProblem(before, RESTORED)).toContain("cannot say how a session ended");
+
   const usage = "[--managed-v2 NEW_DIR] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND";
   expect(await launcherProblem(launcher("grouped", `echo '${usage}'`), GROUPED)).toBeUndefined();
-});
-
-test("a launcher that cannot say how a session ended is not taken for one that comes back", async () => {
-  const before = launcher("unrecorded", "echo '[--managed-v2 NEW_DIR]'");
-  expect(await launcherProblem(before, PLAIN)).toBeUndefined();
-  expect(await launcherProblem(before, RESTORED)).toContain("cannot say how a session ended");
-  const usage = "[--managed-v2 NEW_DIR [--record-program]]";
-  expect(await launcherProblem(launcher("recording", `echo '${usage}'`), RESTORED)).toBeUndefined();
+  const recording = "[--managed-v2 NEW_DIR [--record-program]]";
+  expect(await launcherProblem(launcher("recording", `echo '${recording}'`), RESTORED)).toBeUndefined();
 });
 
 test("whatever else is at a launcher's path is stopped once it has said too much", async () => {

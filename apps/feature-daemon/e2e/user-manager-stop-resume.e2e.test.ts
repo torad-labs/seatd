@@ -265,9 +265,8 @@ describe("a holder that crashed between two daemons that stopped on their own", 
 });
 
 describe("cancelling restoration while a launch is in flight", () => {
-  test.each(["stop", "undeclare"] as const)(
-    "%s prevents the delayed generation from coming up",
-    async (verb) => {
+  test("stop and undeclare both cancel a launch already admitted on the next boot", async () => {
+    for (const verb of ["stop", "undeclare"] as const) {
       const started = await startedSeat();
       started.userManager.beginStop();
       await started.daemon.stop();
@@ -279,19 +278,19 @@ describe("cancelling restoration while a launch is in flight", () => {
         resumeAfterDrain: "on",
       });
       await awaitValue(daemon, () => paused.isSpawning() || undefined, {
-        what: "restoration admission in flight",
+        what: `${verb}: restoration admission in flight`,
       });
       const cancelled = daemon.host[verb](SEAT).then((result): void => {
-        expect(result.ok).toBe(true);
+        expect(result.ok, verb).toBe(true);
       });
       await awaitValue(daemon, async () => (await pendingRecovery(started.home)).length === 0 || undefined, {
-        what: "durable cancellation",
+        what: `${verb}: durable cancellation`,
       });
       paused.release();
       await drive(daemon.root, cancelled);
       await waitQuietly(daemon);
-      expect(openTerminalsOf(started.holder)).toEqual([]);
-      expect(await pendingRecovery(started.home)).toEqual([]);
-    },
-  );
+      expect(openTerminalsOf(started.holder), verb).toEqual([]);
+      expect(await pendingRecovery(started.home), verb).toEqual([]);
+    }
+  });
 });

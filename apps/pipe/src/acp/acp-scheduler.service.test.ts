@@ -23,14 +23,6 @@ function control(requestId: string): QueuedAction {
   return { kind: "control", requestId, request: { subtype: "set_model" } };
 }
 
-function withFirstCopied(members: readonly QueuedAction[]): readonly QueuedAction[] {
-  const [first, ...rest] = members;
-  if (first === undefined) {
-    return members;
-  }
-  return [{ ...first }, ...rest];
-}
-
 function queueOf(...actions: QueuedAction[]): { readonly queuedActions: readonly QueuedAction[] } {
   const state = { queuedActions: createQueue() };
   for (const action of actions) {
@@ -39,104 +31,64 @@ function queueOf(...actions: QueuedAction[]): { readonly queuedActions: readonly
   return state;
 }
 
-function namesIn(state: { readonly queuedActions: readonly QueuedAction[] }): string[] {
-  return state.queuedActions.map((action): string => {
-    if (action.kind === "user") {
-      return action.uuid;
-    }
-    return action.requestId;
-  });
-}
+test("controls admitted between messages leave in order without disturbing the messages", () => {
+  const [a, b, c] = [message("a"), message("b"), message("c")];
+  const [x, y] = [control("mode"), control("y")];
+  const state = queueOf(a, b);
+  admitToQueue(state, x, { at: 1 });
+  admitToQueue(state, c);
+  expect(state.queuedActions).toEqual([a, x, b, c]);
 
-test("new work joins at its end, or at the place it is given", () => {
-  const state = queueOf(message("a"), message("b"));
-  admitToQueue(state, control("mode"), { at: 1 });
-  admitToQueue(state, message("c"));
-
-  expect(namesIn(state)).toEqual(["a", "mode", "b", "c"]);
+  admitToQueue(state, y, { at: 3 });
+  expect(takeQueuedWhere(state, (action) => action.kind === "control")).toEqual([x, y]);
+  expect(state.queuedActions).toEqual([a, b, c]);
+  expect(withdrawQueuedWhere(state, (action) => action === b)).toEqual([b]);
+  expect(state.queuedActions).toEqual([a, c]);
 });
 
-test("a promotion reorders the same members and nothing else", () => {
+test("a reorder leaves the queue untouched unless it is a permutation of the exact waiting actions", () => {
   const [a, b, c] = [message("a"), message("b"), message("c")];
   const state = queueOf(a, b, c);
+  const hole = new Array<QueuedAction>(state.queuedActions.length);
+  hole.splice(0, hole.length - 1, b, c);
+  for (const [reason, order] of [
+    ["dropped", [b, c]],
+    ["stranger", [b, c, message("x")]],
+    ["duplicate", [a, b, a]],
+    ["copy", [{ ...a }, b, c]],
+    ["hole", hole],
+  ] as const) {
+    expect(reorderQueue(state, order), reason).toBe(false);
+    expect(state.queuedActions, reason).toEqual([a, b, c]);
+    expect(state.queuedActions[0], reason).toBe(a);
+  }
 
   expect(reorderQueue(state, [c, a, b])).toBe(true);
-  expect(namesIn(state)).toEqual(["c", "a", "b"]);
+  expect(state.queuedActions).toEqual([c, a, b]);
 });
 
-test.each<[string, (members: readonly QueuedAction[]) => readonly QueuedAction[]]>([
-  ["drops a member", (members: readonly QueuedAction[]): readonly QueuedAction[] => members.slice(1)],
-  [
-    "admits a stranger",
-    (members: readonly QueuedAction[]): readonly QueuedAction[] => [...members.slice(1), message("x")],
-  ],
-  [
-    "repeats a member",
-    (members: readonly QueuedAction[]): readonly QueuedAction[] => [
-      ...members.slice(0, 2),
-      ...members.slice(0, 1),
-    ],
-  ],
-  ["names a copy of a member", withFirstCopied],
-  [
-    "leaves a hole where a member was",
-    (members: readonly QueuedAction[]): readonly QueuedAction[] => {
-      // The others in a new order, and one place never written: no member stands there, not even `undefined`.
-      const order = new Array<QueuedAction>(members.length);
-      order.splice(0, members.length - 1, ...members.slice(1));
-      return order;
-    },
-  ],
-])("a reorder that %s is refused and changes nothing", (_name, orderOf) => {
-  const state = queueOf(message("a"), message("b"), message("c"));
-
-  expect(reorderQueue(state, orderOf(state.queuedActions))).toBe(false);
-  expect(namesIn(state)).toEqual(["a", "b", "c"]);
-});
-
-test("a revision replaces the waiting action in its place, and only while it waits", () => {
+test("a revision transfers the waiting identity, even across a take and put-back", () => {
   const a = message("a");
-  const state = queueOf(message("first"), a, message("last"));
+  const first = message("first");
+  const last = message("last");
+  const state = queueOf(first, a, last);
   const revised: QueuedUserAction = { ...a, isQueued: true };
 
   expect(reviseQueued(state, a, revised)).toBe(true);
   expect(state.queuedActions[1]).toBe(revised);
-  // The old action no longer waits: a revision of it, by a caller that held it across an await, changes nothing.
   expect(reviseQueued(state, a, { ...a, isReplayed: true })).toBe(false);
   expect(state.queuedActions[1]).toBe(revised);
-});
-
-test("an action leaves by identity, once: a copy of it, or the same one again, takes nothing", () => {
-  const a = message("a");
-  const b = message("b");
-  const state = queueOf(a, b);
-
-  expect(withdrawFromQueue(state, { ...a })).toBe(false);
-  expect(takeFromQueue(state, a)).toBe(true);
-  expect(takeFromQueue(state, a)).toBe(false);
-  expect(withdrawFromQueue(state, b)).toBe(true);
-  expect(withdrawFromQueue(state, b)).toBe(false);
+  expect(takeFromQueue(state, last)).toBe(true);
+  expect(withdrawFromQueue(state, { ...first })).toBe(false);
+  expect(takeFromQueue(state, first)).toBe(true);
+  expect(takeFromQueue(state, first)).toBe(false);
+  putBackInQueue(state, first, { at: 0 });
+  expect(state.queuedActions).toEqual([first, revised]);
+  expect(takeFromQueue(state, first)).toBe(true);
+  expect(withdrawFromQueue(state, a)).toBe(false);
+  expect(withdrawFromQueue(state, revised)).toBe(true);
+  expect(withdrawFromQueue(state, revised)).toBe(false);
   expect(state.queuedActions).toHaveLength(0);
-});
-
-test("the actions a rule names leave together, in order, and the rest keep theirs", () => {
-  const state = queueOf(message("a"), control("x"), message("b"), control("y"));
-
-  const taken = takeQueuedWhere(state, (action) => action.kind === "control");
-  const withdrawn = withdrawQueuedWhere(state, (action) => action.kind === "user" && action.uuid === "b");
-
-  expect(taken.map((action) => action.kind === "control" && action.requestId)).toEqual(["x", "y"]);
-  expect(withdrawn).toHaveLength(1);
-  expect(namesIn(state)).toEqual(["a"]);
-});
-
-test("a message taken but not given waits again at its place", () => {
-  const a = message("a");
-  const state = queueOf(a, message("b"));
-  takeFromQueue(state, a);
-  putBackInQueue(state, a, { at: 0 });
-
-  expect(namesIn(state)).toEqual(["a", "b"]);
 });
 
 test("a queue not made here is refused rather than written", () => {

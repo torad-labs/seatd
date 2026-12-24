@@ -107,36 +107,35 @@ testsOn("linux", () => {
       expect(await launchedHeldTo("{}")).toBe(heldTo([]));
     });
 
-    test.each([
-      { what: "CPUs the host does not have", config: namingCpus(ABSENT_CPU), says: "taskset" },
-      { what: "a list that is none", config: namingCpus("four"), says: "groupCpus.checks must be" },
-      { what: "a file that is not JSON", config: "{", says: "client.json" },
-    ])("are left alone, and one line says why, for $what", async ({ config, says }) => {
-      const { command, lines } = await askWith(config);
-      expect(command).toBeUndefined();
-      expect(lines).toEqual([expect.stringContaining(says)]);
+    test("invalid CPU settings leave affinity alone and explain the problem once", async () => {
+      for (const { what, config, says } of [
+        { what: "CPUs the host does not have", config: namingCpus(ABSENT_CPU), says: "taskset" },
+        { what: "a list that is none", config: namingCpus("four"), says: "groupCpus.checks must be" },
+        { what: "a file that is not JSON", config: "{", says: "client.json" },
+      ]) {
+        const { command, lines } = await askWith(config);
+        expect(command, what).toBeUndefined();
+        expect(lines, what).toEqual([expect.stringContaining(says)]);
+      }
     });
   });
 });
 
 describe("a group's CPUs", () => {
-  test.each([
-    { what: "there is no file", config: undefined },
-    { what: "the file names none", config: '{"root":"/srv/seatd"}' },
-  ])("are left alone with nothing said when $what", async ({ config }) => {
-    expect(await askWith(config)).toEqual({ command: undefined, lines: [] });
+  test("no CPU setting leaves affinity alone silently", async () => {
+    for (const config of [undefined, '{"root":"/srv/seatd"}']) {
+      expect(await askWith(config), config ?? "no file").toEqual({ command: undefined, lines: [] });
+    }
   });
 
-  test("are left alone, and one line says why, when taskset cannot be run at all", async () => {
-    // A taskset that went since it was found: the spawn itself fails, and the seat is already admitted.
-    const { command, lines } = await askWith(namingCpus("0"), { taskset: "/nonexistent/taskset" });
-    expect(command).toBeUndefined();
-    expect(lines).toEqual([expect.stringContaining("/nonexistent/taskset could not be run")]);
-  });
-
-  test("are left alone, and one line says so, on a host without taskset", async () => {
-    const { command, lines } = await askWith(namingCpus("0"), { taskset: undefined });
-    expect(command).toBeUndefined();
-    expect(lines).toEqual([expect.stringContaining("no taskset")]);
+  test("unavailable taskset leaves affinity alone with the reason", async () => {
+    for (const [taskset, reason] of [
+      ["/nonexistent/taskset", "/nonexistent/taskset could not be run"],
+      [undefined, "no taskset"],
+    ] as const) {
+      const { command, lines } = await askWith(namingCpus("0"), { taskset });
+      expect(command, reason).toBeUndefined();
+      expect(lines, reason).toEqual([expect.stringContaining(reason)]);
+    }
   });
 });

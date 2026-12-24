@@ -149,7 +149,7 @@ test("renaming wakes a role watching the fleet without changing ownership", asyn
   expect(changes.events).toContainEqual(expect.objectContaining({ kind: "renamed" }));
 });
 
-test("a live claim cannot be taken over or reused to bypass a dependency", async () => {
+test("a retry invalidates old dispatches and reports; only the verified new attempt unblocks dependents", async () => {
   const daemon = await cleanups.startDaemon();
   unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
   unwrap(await daemon.host.spawn({ seat: "tester", provider: "sh" }));
@@ -162,8 +162,13 @@ test("a live claim cannot be taken over or reused to bypass a dependency", async
   const next = { id: "check", attempt: 1 };
   expect(await request({ action: "work", ...next })).toBe(false);
   expect(await request({ action: "dispatch", ...next, text: "too early" })).toBe(false);
+  const stale = { action: "dispatch", ...task, text: "obsolete" };
   await call(daemon, { action: "cancel", ...task });
+  expect(await daemon.host.call("fleet", { args: stale, read: readFleetReply })).toMatchObject({ ok: false });
   await call(daemon, { action: "retry", ...task, seat });
+  expect(await daemon.host.call("fleet", { args: stale, read: readFleetReply })).toMatchObject({ ok: false });
+  expect((await call(daemon, { action: "show", ...task })).task).not.toHaveProperty("messageId");
+  expect((await call(daemon, { ...stale, attempt: 2 })).task).toHaveProperty("messageId");
   expect(await request({ action: "report", ...task, artifact: "obsolete" })).toBe(false);
   await call(daemon, { action: "report", id, attempt: 2, artifact: "commit" });
   expect(await request({ action: "work", ...next })).toBe(false);
@@ -212,17 +217,4 @@ test("only managed dispatch can claim a receipt, even after a lost reply and wor
   expect(
     await daemon.host.call("fleet", { args: { ...send, text: "different" }, read: readFleetReply }),
   ).toMatchObject({ ok: false });
-});
-
-test("a manager's earlier view cannot authorize dispatch after cancellation or retry", async () => {
-  const daemon = await cleanups.startDaemon();
-  unwrap(await daemon.host.spawn({ seat, provider: "sh" }));
-  await call(daemon, assignment);
-  const stale = { action: "dispatch", ...task, text: "obsolete" };
-  await call(daemon, { action: "cancel", ...task });
-  expect(await daemon.host.call("fleet", { args: stale, read: readFleetReply })).toMatchObject({ ok: false });
-  await call(daemon, { action: "retry", ...task, seat });
-  expect(await daemon.host.call("fleet", { args: stale, read: readFleetReply })).toMatchObject({ ok: false });
-  expect((await call(daemon, { action: "show", ...task })).task).not.toHaveProperty("messageId");
-  expect((await call(daemon, { ...stale, attempt: 2 })).task).toHaveProperty("messageId");
 });

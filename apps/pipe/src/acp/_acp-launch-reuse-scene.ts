@@ -236,7 +236,6 @@ async function recordedLaunchOf(witness: LaunchWitness, row: string): Promise<st
 
 /** Where the rows are when Desktop asks: on their connection, after its `agy` is lost, or in the session resumed. */
 type RowState = "live" | "detached" | "resumed";
-const ROW_STATES: readonly RowState[] = ["live", "detached", "resumed"];
 
 /** Brings the rows to `state`, and answers the session Desktop then asks. */
 async function broughtTo(
@@ -310,7 +309,6 @@ export {
   otherCallLaunched,
   otherCallRunAndEnded,
   otherCallShown,
-  ROW_STATES,
   recordedLaunchOf,
   recordedOf,
   reusedWithEarlierShellAlive,

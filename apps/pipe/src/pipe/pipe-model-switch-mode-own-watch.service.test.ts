@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { makeFakeChild } from "./_pipe-fake-child.ts";
 import { createLocalScene, hasLineWith, SECOND_PID } from "./_pipe-local-control-scene.ts";
 import { answerLine, askLine, modesOn, saidLine } from "./_pipe-mode-scene.ts";
@@ -46,16 +46,12 @@ async function modesOfReplacement(outcome: {
   return modesOn(startedArgvs[0] ?? []);
 }
 
-describe("the watch a launcher's model switch builds when it keeps none of its own", () => {
-  test("starts no replacement in a bypass the program refused", async () => {
-    expect(await modesOfReplacement({ answer: "error" })).not.toContain(BYPASS);
-  });
-
-  test("starts the replacement in a bypass the program accepted", async () => {
-    expect(await modesOfReplacement({ answer: "success" })).toContain(BYPASS);
-  });
-
-  test("starts no replacement in a bypass the program moved off before refusing it", async () => {
-    expect(await modesOfReplacement({ answer: "error", says: "default" })).not.toContain(BYPASS);
-  });
+test("a controller's own watch seeds bypass only on acceptance and follows an explicit status on refusal", async () => {
+  for (const [answer, says, seed] of [
+    ["error", undefined, []],
+    ["success", undefined, [BYPASS]],
+    ["error", "default", ["default"]],
+  ] as const) {
+    expect(await modesOfReplacement({ answer, says }), `${answer} after ${says}`).toEqual([...seed]);
+  }
 });

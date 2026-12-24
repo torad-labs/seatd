@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createProgram, createSeat, handed, settle } from "./_pipe-watch-seat.ts";
 
 /*
@@ -27,27 +27,26 @@ const ESCAPED_PARENT = `"${["parent_tool_use_", "0069d"].join("\\u")}":"child"`;
 function underItsName(rest: string): string {
   return `{"type":"user","uuid":"${MESSAGE}",${rest}`;
 }
-
-describe.each([
-  { name: "is not ended", line: underItsName('"isReplay":true') },
-  { name: "carries a mark no JSON reader takes", line: underItsName('"isReplay":trueX}') },
-  { name: "says it is no replay", line: underItsName('"isReplay":false}') },
-  { name: "takes its mark back", line: underItsName('"isReplay":true,"isReplay":false}') },
-  {
-    name: "is a subagent's by a sidechain mark",
-    line: underItsName(`"isReplay":true,${ESCAPED_SIDECHAIN}}`),
-  },
-  { name: "is a subagent's by a parent", line: underItsName(`"isReplay":true,${ESCAPED_PARENT}}`) },
-  {
-    name: "is a subagent's by an empty parent",
-    line: underItsName('"isReplay":true,"parent_tool_use_id":""}'),
-  },
-  { name: "names another type after its first", line: underItsName('"isReplay":true,"type":"assistant"}') },
-  { name: "names no uuid a JSON reader takes, after it", line: underItsName('"uuid":7,"isReplay":true}') },
-  { name: "names an empty uuid after it", line: underItsName('"uuid":"","isReplay":true}') },
-  { name: "names another message after it", line: underItsName(`"uuid":"${OTHER_MESSAGE}",${BODY}}`) },
-])("a line under a queued message's name that $name", ({ line }) => {
-  test("is not remembered as its echo: the message's turn is a turn, closed for Desktop once", async () => {
+test("a queued uuid in a non-echo cannot make the message's real turn history", async () => {
+  for (const { name, line } of [
+    { name: "is not ended", line: underItsName('"isReplay":true') },
+    { name: "carries a mark no JSON reader takes", line: underItsName('"isReplay":trueX}') },
+    { name: "says it is no replay", line: underItsName('"isReplay":false}') },
+    { name: "takes its mark back", line: underItsName('"isReplay":true,"isReplay":false}') },
+    {
+      name: "is a subagent's by a sidechain mark",
+      line: underItsName(`"isReplay":true,${ESCAPED_SIDECHAIN}}`),
+    },
+    { name: "is a subagent's by a parent", line: underItsName(`"isReplay":true,${ESCAPED_PARENT}}`) },
+    {
+      name: "is a subagent's by an empty parent",
+      line: underItsName('"isReplay":true,"parent_tool_use_id":""}'),
+    },
+    { name: "names another type after its first", line: underItsName('"isReplay":true,"type":"assistant"}') },
+    { name: "names no uuid a JSON reader takes, after it", line: underItsName('"uuid":7,"isReplay":true}') },
+    { name: "names an empty uuid after it", line: underItsName('"uuid":"","isReplay":true}') },
+    { name: "names another message after it", line: underItsName(`"uuid":"${OTHER_MESSAGE}",${BODY}}`) },
+  ]) {
     const seat = createSeat();
     const first = createProgram(1);
     const second = createProgram(2);
@@ -64,38 +63,35 @@ describe.each([
     first.stop();
     second.say(INIT_LINE);
     const closed = [ASSISTANT_LINE, line, EARLIER, REAL_ECHO, EARLIER, "stopped", "idle", INIT_LINE];
-    expect(handed(await seat.linesThrough(INIT_LINE))).toEqual(closed);
+    expect(handed(await seat.linesThrough(INIT_LINE)), name).toEqual(closed);
     second.stop();
-  });
+  }
 });
 
-describe.each([
-  { name: "a sidechain mark", fields: ESCAPED_SIDECHAIN },
-  { name: "a parent", fields: ESCAPED_PARENT },
-  { name: "another type named after its first", fields: '"type":"assistant"' },
-])(
-  "a replayed line with its mark spelled with an escape that is not the seat's own, by $name,",
-  ({ fields }) => {
-    test("does not pay for a message sent without a uuid: the message is still owed its turn", async () => {
-      const seat = createSeat();
-      const first = createProgram(1);
-      const second = createProgram(2);
-      const line = `{"type":"user","uuid":"${OTHER_MESSAGE}",${ESCAPED_MARK},${fields},${BODY}}`;
-      seat.attach(first);
-      first.say(ASSISTANT_LINE);
-      // The turn runs before the message comes: the message waits behind it.
-      await settle();
-      seat.admit(UNNAMED);
-      first.say(line);
-      first.say(EARLIER);
-      await settle();
-      expect(seat.isTurnOpen()).toBe(true);
-      seat.attach(second);
-      first.stop();
-      second.say(INIT_LINE);
-      const closed = [ASSISTANT_LINE, line, EARLIER, "stopped", "idle", INIT_LINE];
-      expect(handed(await seat.linesThrough(INIT_LINE))).toEqual(closed);
-      second.stop();
-    });
-  },
-);
+test("an escaped replay mark cannot pay anonymous debt on a non-own user frame", async () => {
+  for (const { name, fields } of [
+    { name: "a sidechain mark", fields: ESCAPED_SIDECHAIN },
+    { name: "a parent", fields: ESCAPED_PARENT },
+    { name: "another type named after its first", fields: '"type":"assistant"' },
+  ]) {
+    const seat = createSeat();
+    const first = createProgram(1);
+    const second = createProgram(2);
+    const line = `{"type":"user","uuid":"${OTHER_MESSAGE}",${ESCAPED_MARK},${fields},${BODY}}`;
+    seat.attach(first);
+    first.say(ASSISTANT_LINE);
+    // The turn runs before the message comes: the message waits behind it.
+    await settle();
+    seat.admit(UNNAMED);
+    first.say(line);
+    first.say(EARLIER);
+    await settle();
+    expect(seat.isTurnOpen(), name).toBe(true);
+    seat.attach(second);
+    first.stop();
+    second.say(INIT_LINE);
+    const closed = [ASSISTANT_LINE, line, EARLIER, "stopped", "idle", INIT_LINE];
+    expect(handed(await seat.linesThrough(INIT_LINE)), name).toEqual(closed);
+    second.stop();
+  }
+});

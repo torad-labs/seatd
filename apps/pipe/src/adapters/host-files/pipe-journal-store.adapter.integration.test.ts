@@ -131,6 +131,28 @@ test("durable file journal truncates a torn tail at the last whole LF-terminated
   }
 });
 
+test("durable file journal refuses what is no frame, and the loss leaves a gap while input is still admitted", () => {
+  const sandbox = makeTempRoot();
+  try {
+    const opened = openPipeJournalFiles({ directory: `${sandbox.root}/j3`, source: "src-no-frame" });
+    try {
+      const { journal } = opened;
+      // An output frame names the child that wrote it, and no child has started.
+      expect(journal.append({ kind: "output", descriptor: "stdout", text: "lost" })).toEqual({
+        ok: false,
+        reason: "not a Pipe Stream v2 frame",
+      });
+      expect(journal.canAdmitInput()).toBe(true);
+      expect(journal.seal(0).ok).toBe(true);
+      expect(journal.after(0).map((frame) => frame.kind)).toEqual(["gap", "closed"]);
+    } finally {
+      opened.close();
+    }
+  } finally {
+    sandbox.dispose();
+  }
+});
+
 test("durable file journal persists unhealthy status in identity.json on simulated full-disk append failure", () => {
   const sandbox = makeTempRoot();
   try {

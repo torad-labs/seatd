@@ -115,31 +115,31 @@ describe("a seat re-declared while a verb waits for its scope to settle", () => 
 });
 
 describe("resume, restart and start of a seat changed while they wait start nothing", () => {
-  for (const verb of ["resume", "restart"] as const) {
-    test(`${verb} starts nothing and says the seat was re-declared, and the codex row keeps no claude session`, async () => {
+  test("session continuations cannot transfer a pin across re-declaration during the wait", async () => {
+    for (const verb of ["resume", "restart"] as const) {
       const world = await claudeExitedInOld();
       redeclaredAsCodexMeanwhile(world);
 
       const result = await world.drive(startingCall(world, verb));
 
-      expect(result).toEqual(
+      expect(result, verb).toEqual(
         err({
           kind: "launchFailed",
           reason: `seat builder-a was re-declared while ${verb} waited to start it; nothing was started`,
         }),
       );
-      expect(launchesOf(world, "builder-a")).toHaveLength(1);
-      expect(isAlive(world, "builder-a")).toBe(false);
-      expect(storedBy(world, "builder-a")).toMatchObject({
+      expect(launchesOf(world, "builder-a"), verb).toHaveLength(1);
+      expect(isAlive(world, "builder-a"), verb).toBe(false);
+      expect(storedBy(world, "builder-a"), verb).toMatchObject({
         provider: "codex",
         workDir: "/new",
         harnessSessionId: undefined,
       });
-    });
-  }
+    }
+  });
 
-  for (const verb of ["start", "resume", "restart"] as const) {
-    test(`${verb} of a seat undeclared while it waits starts nothing and says so`, async () => {
+  test("undeclaration during the wait prevents any pending start from recreating the row", async () => {
+    for (const verb of ["start", "resume", "restart"] as const) {
       const world = await claudeExitedInOld();
       world.clock.setTimer(HALF_SECOND_MS, () => {
         world.declarations.undeclare("builder-a");
@@ -147,16 +147,16 @@ describe("resume, restart and start of a seat changed while they wait start noth
 
       const result = await world.drive(startingCall(world, verb));
 
-      expect(result).toEqual(
+      expect(result, verb).toEqual(
         err({
           kind: "launchFailed",
           reason: `seat builder-a was undeclared while ${verb} waited to start it; nothing was started`,
         }),
       );
-      expect(launchesOf(world, "builder-a")).toHaveLength(1);
-      expect(world.declarationRows.has(seatNamed("builder-a"))).toBe(false);
-    });
-  }
+      expect(launchesOf(world, "builder-a"), verb).toHaveLength(1);
+      expect(world.declarationRows.has(seatNamed("builder-a")), verb).toBe(false);
+    }
+  });
 });
 
 describe("restart of a live seat re-declared while its kill waits for the scope", () => {

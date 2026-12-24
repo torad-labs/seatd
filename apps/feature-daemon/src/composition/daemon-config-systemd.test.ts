@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { systemdManagerOf } from "@seatd/host/linux/sd-notify.adapter";
-import { type EnvEntry, load, loadFinding, loadWith } from "./_daemon-config-rig.ts";
+import { load, loadFinding, loadWith } from "./_daemon-config-rig.ts";
 
 /** The width of the unsigned integer systemd's size parser wraps at. */
 const SIZE_BITS = 64n;
@@ -56,7 +56,7 @@ const RECEIPTS_REFUSED: readonly string[] = [
 ];
 
 describe("systemd memory values", () => {
-  test("passes systemd's accepted sizes and percentages through unchanged", () => {
+  test("memoryHigh accepts systemd sizes and rejects malformed or out-of-range values", () => {
     for (const raw of [
       "512M",
       "1073741824",
@@ -70,13 +70,11 @@ describe("systemd memory values", () => {
       "100‰",
       ...RECEIPTS_ACCEPTED,
     ]) {
-      expect(load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_HIGH", raw]).seatLimits.scopeLimits.memoryHigh).toBe(
+      expect(
+        load(["HOME", "/h"], ["TORAD_SEAT_MEMORY_HIGH", raw]).seatLimits.scopeLimits.memoryHigh,
         raw,
-      );
+      ).toBe(raw.trim());
     }
-  });
-
-  test("throws on values systemd would refuse", () => {
     for (const raw of [
       "0",
       "0%",
@@ -106,104 +104,46 @@ describe("systemd memory values", () => {
   });
 });
 
-describe("reaching the user's systemd, with neither variable set", () => {
-  test("an unset or blank runtime directory gives seats and systemd the same discovered folder", () => {
-    const home = ["HOME", "/home/tester"] as const;
-    const path = ["PATH", "/usr/bin"] as const;
-    const config = loadFinding("/run/user/1000", home, path);
-    const blank = loadFinding("/run/user/1000", home, path, ["XDG_RUNTIME_DIR", " "]);
-
-    expect(config.userBus).toEqual({
-      xdgRuntimeDir: "/run/user/1000",
-      dbusSessionBusAddress: undefined,
-    });
-    expect(config.systemdCommandEnv).toEqual(
-      Object.fromEntries([
-        ["HOME", "/home/tester"],
-        ["PATH", "/usr/bin"],
-        ["XDG_RUNTIME_DIR", "/run/user/1000"],
-      ]),
-    );
-    expect(blank.userBus).toEqual(config.userBus);
-    expect(blank.systemdCommandEnv).toEqual(config.systemdCommandEnv);
-  });
-
-  test("with no folder of the user's either, nothing is added", () => {
-    const config = loadFinding(undefined, ["HOME", "/h"]);
-
-    expect(config.userBus).toEqual({
-      xdgRuntimeDir: undefined,
-      dbusSessionBusAddress: undefined,
-    });
-    expect(config.systemdCommandEnv).toBeUndefined();
-  });
+test("the user's runtime folder is found only for a missing user bus, and only then given to systemd's commands", () => {
+  const home = ["HOME", "/home/tester"] as const;
+  const path = ["PATH", "/usr/bin"] as const;
+  const found = "/run/user/1000";
+  const supplied = "/run/user/7";
+  const address = "unix:path=/run/user/7/bus";
+  const recovered = Object.fromEntries([home, path, ["XDG_RUNTIME_DIR", found]]);
+  for (const [label, env, folder, xdgRuntimeDir, dbusSessionBusAddress, commands] of [
+    ["absent", [home, path], found, found, undefined, recovered],
+    ["blank", [home, path, ["XDG_RUNTIME_DIR", " "]], found, found, undefined, recovered],
+    ["not found", [home], undefined, undefined, undefined, undefined],
+    ["runtime", [home, ["XDG_RUNTIME_DIR", supplied]], found, supplied, undefined, undefined],
+    ["address", [home, ["DBUS_SESSION_BUS_ADDRESS", address]], found, undefined, address, undefined],
+  ] as const) {
+    const config = loadFinding(folder, ...env);
+    expect(config.userBus, label).toEqual({ xdgRuntimeDir, dbusSessionBusAddress });
+    expect(config.systemdCommandEnv, label).toEqual(commands);
+  }
 });
 
-describe("reaching the user's systemd, with a variable set", () => {
-  test("the configured bus or runtime directory takes precedence over the discovered folder", () => {
-    const runtimeDir = loadFinding("/run/user/1000", ["HOME", "/h"], ["XDG_RUNTIME_DIR", "/run/user/7"]);
-    const busAddress = loadFinding(
-      "/run/user/1000",
-      ["HOME", "/h"],
-      ["DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/7/bus"],
-    );
-
-    expect(runtimeDir.userBus).toEqual({
-      xdgRuntimeDir: "/run/user/7",
-      dbusSessionBusAddress: undefined,
-    });
-    expect(busAddress.userBus).toEqual({
-      xdgRuntimeDir: undefined,
-      dbusSessionBusAddress: "unix:path=/run/user/7/bus",
-    });
-    expect([runtimeDir.systemdCommandEnv, busAddress.systemdCommandEnv]).toEqual([undefined, undefined]);
-  });
-});
-
-describe("what systemd's commands inherit from the daemon", () => {
-  test("a daemon systemd runs gives them its environment without what systemd set for the daemon alone", () => {
-    const env: readonly EnvEntry[] = [
-      ["HOME", "/h"],
-      ["PATH", "/usr/bin"],
-      ["NOTIFY_SOCKET", "/run/user/7/systemd/notify"],
-      ["WATCHDOG_USEC", "60000000"],
-      ["INVOCATION_ID", "0123"],
-    ];
-    const systemd = systemdManagerOf(Object.fromEntries(env));
-    const config = loadWith({ finding: { kind: "none" } }, env, {
-      found: "/run/user/7",
-      serviceManager: systemd,
-    });
-
-    expect(systemd.isManaged).toBe(true);
-    expect(config.userBus.xdgRuntimeDir).toBe("/run/user/7");
-    expect(config.systemdCommandEnv).toEqual(
-      Object.fromEntries([
-        ["HOME", "/h"],
-        ["PATH", "/usr/bin"],
-        ["XDG_RUNTIME_DIR", "/run/user/7"],
-      ]),
-    );
-  });
-
-  test("a daemon started by hand inside another unit withholds that unit's variables too", () => {
-    const env: readonly EnvEntry[] = [
-      ["HOME", "/h"],
-      ["XDG_RUNTIME_DIR", "/run/user/7"],
-      ["NOTIFY_SOCKET", "/run/user/7/systemd/notify"],
-    ];
-    const systemd = systemdManagerOf(Object.fromEntries(env));
-    const config = loadWith({ finding: { kind: "none" } }, env, {
-      found: undefined,
-      serviceManager: systemd,
-    });
-
-    expect(systemd.isManaged).toBe(false);
-    expect(config.systemdCommandEnv).toEqual(
-      Object.fromEntries([
-        ["HOME", "/h"],
-        ["XDG_RUNTIME_DIR", "/run/user/7"],
-      ]),
-    );
-  });
+test("systemd commands omit the unit's own variables even for a hand-started daemon inside a unit", () => {
+  const home = ["HOME", "/h"] as const;
+  const notify = ["NOTIFY_SOCKET", "/run/user/7/systemd/notify"] as const;
+  const runtime = ["XDG_RUNTIME_DIR", "/run/user/7"] as const;
+  const path = ["PATH", "/usr/bin"] as const;
+  for (const [label, env, found, managed, commands] of [
+    [
+      "managed",
+      [home, path, notify, ["WATCHDOG_USEC", "60000000"], ["INVOCATION_ID", "0123"]],
+      runtime[1],
+      true,
+      [home, path, runtime],
+    ],
+    ["nested", [home, runtime, notify], undefined, false, [home, runtime]],
+  ] as const) {
+    const serviceManager = systemdManagerOf(Object.fromEntries(env));
+    const config = loadWith({ finding: { kind: "none" } }, env, { found, serviceManager });
+    expect(serviceManager.isManaged, label).toBe(managed);
+    expect(config.isManaged, label).toBe(managed);
+    expect(config.userBus.xdgRuntimeDir, label).toBe(runtime[1]);
+    expect(config.systemdCommandEnv, label).toEqual(Object.fromEntries(commands));
+  }
 });

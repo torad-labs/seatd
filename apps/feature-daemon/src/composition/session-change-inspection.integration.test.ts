@@ -73,7 +73,7 @@ function candidateIds(inspection: SessionInspection): readonly string[] {
   return inspection.candidates.map((candidate) => candidate.sessionId);
 }
 
-test("after Use selected session the inspection returned is the bound one, however long the host took", async () => {
+test("binding and clearing return fresh inspections even with slow ownership reads", async () => {
   try {
     await withSeatHolding(["chosen", "other"], (world) => {
       const shown = freshOf(world);
@@ -85,16 +85,6 @@ test("after Use selected session the inspection returned is the bound one, howev
       expect(candidateIds(bound)).toEqual(["chosen", "other"]);
       // What the change answers is what the seat shows now, so the page and a reload agree.
       expect(bound).toEqual(freshOf(world));
-    });
-  } finally {
-    setSystemTime();
-  }
-});
-
-test("after Clear saved selection the inspection returned is the real one: ambiguous while both are held, none when nothing is", async () => {
-  try {
-    await withSeatHolding(["chosen", "other"], (world) => {
-      const bound = change(world, freshOf(world), "chosen");
       const cleared = change(world, bound);
       expect(cleared.state).toBe("ambiguous");
       expect(cleared.reason).toBe("several writable session files belong to this seat");

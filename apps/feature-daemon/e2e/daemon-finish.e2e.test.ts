@@ -48,23 +48,22 @@ test("a socket that never finishes closing does not keep a stopped daemon alive 
   expect(said[0]).toContain("the shutdown deadline had passed");
 });
 
-test("the force deadline stays armed after a graceful stop, through whatever the run leaves to dispose", async () => {
-  const daemon = await cleanups.startDaemon();
-  daemon.host.close();
-  daemon.root.signals.raise("SIGTERM");
-  expect(await drive(daemon.root, daemon.exited)).toBe(0);
-  expect(daemon.root.deadline.isPassed()).toBe(false);
-  daemon.root.clock.advance(SHUTDOWN_DEADLINE_MS);
-  expect(daemon.root.deadline.isPassed()).toBe(true);
-  await daemon.root.deadline.passed;
-});
-
-test("a stop with no drain, here a crash, arms the deadline when the run ends", async () => {
-  const daemon = await cleanups.startDaemon();
-  daemon.host.close();
-  daemon.root.signals.fail(new Error("e2e crash"));
-  expect(await drive(daemon.root, daemon.exited)).toBe(1);
-  expect(daemon.root.deadline.isPassed()).toBe(false);
-  daemon.root.clock.advance(SHUTDOWN_DEADLINE_MS);
-  expect(daemon.root.deadline.isPassed()).toBe(true);
+test("the shutdown deadline remains armed through disposal after either a graceful stop or a crash", async () => {
+  for (const [end, code] of [
+    ["SIGTERM", 0],
+    ["crash", 1],
+  ] as const) {
+    const daemon = await cleanups.startDaemon();
+    daemon.host.close();
+    if (end === "SIGTERM") {
+      daemon.root.signals.raise("SIGTERM");
+    } else {
+      daemon.root.signals.fail(new Error("e2e crash"));
+    }
+    expect(await drive(daemon.root, daemon.exited), end).toBe(code);
+    expect(daemon.root.deadline.isPassed(), end).toBe(false);
+    daemon.root.clock.advance(SHUTDOWN_DEADLINE_MS);
+    expect(daemon.root.deadline.isPassed(), end).toBe(true);
+    await daemon.root.deadline.passed;
+  }
 });

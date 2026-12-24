@@ -40,20 +40,7 @@ function childOf(options: ChildOptions = {}): Child {
   };
 }
 
-test("a child is held from its start until its exit is seen, whatever became of its connection", async () => {
-  const children = createAgyChildren((): void => undefined);
-  const opening = childOf();
-  const closing = childOf();
-  children.own(opening);
-  children.own(closing);
-  expect(children.held()).toBe(2);
-  await closing.exit();
-  expect(children.held()).toBe(1);
-  await opening.exit();
-  expect(children.held()).toBe(0);
-});
-
-test("ending kills every child not yet seen to exit, once each, and never one that has exited", async () => {
+test("shutdown ends only children still held and never admits another", async () => {
   const children = createAgyChildren((): void => undefined);
   const exited = childOf();
   const opening = childOf();
@@ -61,11 +48,17 @@ test("ending kills every child not yet seen to exit, once each, and never one th
   for (const child of [exited, opening, closing]) {
     children.own(child);
   }
+  expect(children.mayStart()).toBe(true);
   await exited.exit();
+  expect(children.held()).toBe(2);
   children.endAll();
+  expect(children.mayStart()).toBe(false);
   expect(exited.signals).toEqual([]);
   expect(opening.signals).toEqual(["SIGKILL"]);
-  expect(closing.signals).toEqual(["SIGKILL"]);
+  await closing.exit();
+  expect(children.held()).toBe(1);
+  await opening.exit();
+  expect(children.held()).toBe(0);
 });
 
 test("a child that cannot be signalled is said, and the others are ended all the same", () => {
@@ -86,13 +79,6 @@ test("a child that cannot be signalled is said, and the others are ended all the
   expect(lines).toEqual(["seatd-pipe: an agent process could not be ended (no such process)"]);
 });
 
-test("no child may be started once they were ended, and any may before", () => {
-  const children = createAgyChildren((): void => undefined);
-  expect(children.mayStart()).toBe(true);
-  children.endAll();
-  expect(children.mayStart()).toBe(false);
-});
-
 /** Longer than the grace the tests give, so a kill the grace was to send has been sent. */
 const GRACE_MS = 20;
 const PAST_GRACE_MS = 60;
@@ -103,14 +89,17 @@ test("settling waits until each child is seen to exit, and kills none that goes 
   const second = childOf();
   children.own(first);
   children.own(second);
+  expect(children.held()).toBe(2);
   let isSettled = false;
   const settled = children.settle(PAST_GRACE_MS).then((): void => {
     isSettled = true;
   });
   await first.exit();
+  expect(children.held()).toBe(1);
   expect(isSettled).toBe(false);
   await second.exit();
   await settled;
+  expect(children.held()).toBe(0);
   expect([...first.signals, ...second.signals]).toEqual([]);
   // The translator is ending: nothing is started behind the wait.
   expect(children.mayStart()).toBe(false);
@@ -135,8 +124,16 @@ test("a child that outstays the grace is killed, and settling ends when it is go
   await settled;
 });
 
-test("with no child held, settling is done at once", async () => {
-  const children = createAgyChildren((): void => undefined);
-  await children.settle(PAST_GRACE_MS);
-  expect(children.held()).toBe(0);
+test("both immediate and graceful shutdown close admission even when no child is held", async () => {
+  for (const shutdown of ["immediate", "graceful"]) {
+    const children = createAgyChildren((): void => undefined);
+    expect(children.mayStart(), shutdown).toBe(true);
+    if (shutdown === "immediate") {
+      children.endAll();
+    } else {
+      await children.settle(PAST_GRACE_MS);
+    }
+    expect(children.mayStart(), shutdown).toBe(false);
+    expect(children.held(), shutdown).toBe(0);
+  }
 });

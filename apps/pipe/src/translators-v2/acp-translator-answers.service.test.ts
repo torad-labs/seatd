@@ -72,15 +72,15 @@ const LEFT = [
   { status: "uncertain", answer: { error: { message: "no agy" } } },
 ] as const;
 
-for (const { status, answer } of LEFT) {
-  test(`a prompt ${status} with no turn to run it is answered once`, async () => {
+test("a prompt no turn took gets its terminal response exactly once", async () => {
+  for (const { status, answer } of LEFT) {
     const { input, hears } = await prompted();
     const left = makeFact("x", "input", { payload: { input, status, reason: "no agy" } });
     const [frame, ...more] = await hears(left, left);
-    expect(frame).toMatchObject({ id: RPC, ...answer });
-    expect(more).toEqual([]);
-  });
-}
+    expect(frame, status).toMatchObject({ id: RPC, ...answer });
+    expect(more, status).toEqual([]);
+  }
+});
 
 test("a prompt refused in the turn it opened is answered by that turn's end alone", async () => {
   const { input, hears } = await prompted();

@@ -77,82 +77,58 @@ function answerOf(givenAt: number, after: readonly Observation[]): QuestionResul
   });
 }
 
-test("a message given while the agent thinks passes when it is read as the thought ends, however long that was", () => {
-  const answer = answerOf(AT.given, [
-    readStep(AT.read, { message: LATER, datedAt: AT.read }),
-    thought(NEXT_THOUGHT_INDEX, { startAt: AT.read, endAt: AFTER.nextEnd }),
-  ]);
+test("a message read as the agent's thought ends passes, however long that was and whatever it is told then", () => {
+  const read = readStep(AT.read, { message: LATER, datedAt: AT.read });
+  const next = thought(NEXT_THOUGHT_INDEX, { startAt: AT.read, endAt: AFTER.nextEnd });
+
+  const answer = answerOf(AT.given, [read, next]);
 
   expect(answer.verdict).toBe("passed");
   expect(answer.measures[1]).toMatchObject({ name: READ_NAME, ms: AT.read - AT.thoughtEnd });
+  // Word that the background command ended, and the error agy meets when its thought came back empty, are no steps.
+  for (const type of ["SYSTEM_MESSAGE", "ERROR_MESSAGE"] as const) {
+    const told = toldOf(type, { index: NEXT_THOUGHT_INDEX, at: AT.thoughtEnd });
+    expect(answerOf(AT.given, [told, read]).verdict, type).toBe("passed");
+  }
 });
 
-test("a message held back after the thought ended, when the agent had nothing left to wait for, fails", () => {
-  const readAt = AT.thoughtEnd + HELD_MS;
+test("a message held back after the thought ended, or given only then, fails once its own bound has passed", () => {
+  // The agent had nothing left to wait for, so the read is due soon after the thought.
+  const heldAt = AT.thoughtEnd + HELD_MS;
+  const held = answerOf(AT.given, [readStep(heldAt, { message: LATER, datedAt: heldAt })]);
 
-  const answer = answerOf(AT.given, [readStep(readAt, { message: LATER, datedAt: readAt })]);
+  expect(held.verdict).toBe("failed");
+  expect(held.measures[1]).toMatchObject({ name: READ_NAME, ms: HELD_MS });
 
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]).toMatchObject({ name: READ_NAME, ms: HELD_MS });
-});
-
-test.each([
-  ["word that the background command ended", "SYSTEM_MESSAGE"],
-  ["the error agy meets when its thought came back empty", "ERROR_MESSAGE"],
-] as const)(
-  "%s, recorded between the thought and the read, is no step the agent went on to",
-  (_what, type) => {
-    const answer = answerOf(AT.given, [
-      toldOf(type, { index: NEXT_THOUGHT_INDEX, at: AT.thoughtEnd }),
-      readStep(AT.read, { message: LATER, datedAt: AT.read }),
-    ]);
-
-    expect(answer.verdict).toBe("passed");
-  },
-);
-
-test("an agent that took another model step without the message, choosing no call, and then read it, fails", () => {
-  const answer = answerOf(AT.given, [
-    thought(NEXT_THOUGHT_INDEX, { startAt: AT.thoughtEnd, endAt: AT.thoughtEnd + OVER.ms }),
-    readStep(AT.thoughtEnd + OVER.ms, { message: LATER, datedAt: AT.thoughtEnd + OVER.ms }),
-  ]);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]?.note).toBe(
-    'the agent started "PLANNER_RESPONSE" after its "PLANNER_RESPONSE" ended 1.0 s before it read the message',
-  );
-});
-
-test("an agent that chose a command without the message, and read it a moment after the command started, fails", () => {
-  const answer = answerOf(AT.given, [
-    stepStarted(AFTER.nextStart, NEXT),
-    readStep(AFTER.soonAfterStart, { message: LATER, datedAt: AFTER.soonAfterStart }),
-  ]);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]?.note).toBe(
-    'the agent started "sleep 6" after its "PLANNER_RESPONSE" ended 0.4 s before it read the message',
-  );
-});
-
-test("an agent that ended its thought, then started a command, and read the message only then, fails", () => {
-  const answer = answerOf(AT.given, [
-    stepStarted(AFTER.nextStart, NEXT),
-    stepEnded(AFTER.nextEnd, NEXT),
-    readStep(AFTER.read, { message: LATER, datedAt: AFTER.read }),
-  ]);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]?.note).toBe(
-    'the agent started "sleep 6" after its "PLANNER_RESPONSE" ended 6.2 s before it read the message',
-  );
-});
-
-test("a message given once the thought had ended is judged from when it was given, whatever date its read has", () => {
+  // Given to an agent in no step, it is judged from when it was given, whatever date its read has.
   const { givenAt } = AFTER;
+  const fresh = answerOf(givenAt, [readStep(givenAt + LATE_MS, { message: LATER, datedAt: givenAt })]);
+  expect(fresh.verdict).toBe("failed");
+  expect(fresh.measures[1]).toMatchObject({ name: "read after it was given", ms: LATE_MS });
+});
 
-  const answer = answerOf(givenAt, [readStep(givenAt + LATE_MS, { message: LATER, datedAt: givenAt })]);
-
-  expect(answer.verdict).toBe("failed");
-  expect(answer.measures[1]).toMatchObject({ name: "read after it was given", ms: LATE_MS });
+test("an agent that took another model step before it read the message fails, naming what it went on to", () => {
+  const readAt = (at: number): Observation => readStep(at, { message: LATER, datedAt: at });
+  const thoughtOn = AT.thoughtEnd + OVER.ms;
+  for (const [after, wentOn] of [
+    // It chose no call, and read the message with that step.
+    [
+      [thought(NEXT_THOUGHT_INDEX, { startAt: AT.thoughtEnd, endAt: thoughtOn }), readAt(thoughtOn)],
+      '"PLANNER_RESPONSE" after its "PLANNER_RESPONSE" ended 1.0 s',
+    ],
+    // It chose a command, and read the message a moment after that started.
+    [
+      [stepStarted(AFTER.nextStart, NEXT), readAt(AFTER.soonAfterStart)],
+      '"sleep 6" after its "PLANNER_RESPONSE" ended 0.4 s',
+    ],
+    // It read the message only once that command had ended.
+    [
+      [stepStarted(AFTER.nextStart, NEXT), stepEnded(AFTER.nextEnd, NEXT), readAt(AFTER.read)],
+      '"sleep 6" after its "PLANNER_RESPONSE" ended 6.2 s',
+    ],
+  ] as const) {
+    const answer = answerOf(AT.given, after);
+    expect(answer.verdict, wentOn).toBe("failed");
+    expect(answer.measures[1]?.note).toBe(`the agent started ${wentOn} before it read the message`);
+  }
 });

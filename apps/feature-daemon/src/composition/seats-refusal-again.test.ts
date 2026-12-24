@@ -24,47 +24,32 @@ function fieldsOf(world: SeatWorld): readonly unknown[] {
   return refusalLines(world).map((line) => line.fields);
 }
 
-/** The registration again a launcher sends for a held seat's process, as `pipeSpawn` with `adopt` carries it. */
-async function registeringAgain(world: SeatWorld, pid: number): Promise<unknown> {
-  const seat = await started(world);
-  world.scopes.loseLeader(seat.scope);
-  const args = {
-    seat: SEAT,
-    provider: "/usr/bin/claude",
-    workDir: "/srv/seatd",
-    extraArgs: [],
-    adopt: { pid, scope: seat.scope, token: seat.plan.token },
-    hostSession: undefined,
-  };
-  return await launchOf(world.seats.pipes, args, { seat: SEAT, requester: { kind: "host" } });
-}
-
-describe("a held pipe seat's registration again whose process is not in its scope", () => {
-  test("is refused to its caller and written once, as a first registration is, with the requester", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const answer = await registeringAgain(world, LATER_PID);
-    expect(answer).toMatchObject({ ok: false });
-    expect(fieldsOf(world)).toEqual([{ kind: "adoptNoScope", requester: "host" }]);
-  });
-
-  test("keeps the seat as it was: the process it ran is still its own", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    await registeringAgain(world, LATER_PID);
-    expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
-  });
-
-  test("holds back its repeats and tells their count when the window ends", async () => {
+describe("a held pipe seat's registration again", () => {
+  test("a valid repeat stays quiet; losing the scope refuses a new leader and counts further retries", async () => {
     const world = createSeatWorld({ isCapping: true });
     const seat = await started(world);
-    world.scopes.loseLeader(seat.scope);
-    const adoption = {
+    const adopt = { scope: seat.scope, token: seat.plan.token };
+    const request = { seat: SEAT, requester: { kind: "host" } } as const;
+    const launch = {
       seat: SEAT,
-      scope: seat.scope,
-      token: seat.plan.token,
-      requester: { kind: "host" },
-    } as const;
-    for (let attempt = 0; attempt < RETRIES; attempt += 1) {
-      await world.seats.pipes.again({ ...adoption, pid: LATER_PID });
+      provider: "/usr/bin/claude",
+      workDir: "/srv/seatd",
+      extraArgs: [],
+      hostSession: undefined,
+    };
+    expect(
+      (await launchOf(world.seats.pipes, { ...launch, adopt: { ...adopt, pid: CALLER_PID } }, request)).ok,
+    ).toBe(true);
+    expect(refusalLines(world)).toEqual([]);
+    world.scopes.loseLeader(seat.scope);
+    const later = { ...adopt, pid: LATER_PID };
+    expect(await launchOf(world.seats.pipes, { ...launch, adopt: later }, request)).toMatchObject({
+      ok: false,
+    });
+    expect(fieldsOf(world)).toEqual([{ kind: "adoptNoScope", requester: "host" }]);
+    expect(world.seats.summary(SEAT)?.pid).toBe(CALLER_PID);
+    for (let attempt = 1; attempt < RETRIES; attempt += 1) {
+      expect((await world.seats.pipes.again({ ...request, ...later })).ok).toBe(false);
     }
     expect(fieldsOf(world)).toEqual([{ kind: "adoptNoScope", requester: "host" }]);
     world.clock.advance(REFUSAL_LOG_WINDOW_MS);

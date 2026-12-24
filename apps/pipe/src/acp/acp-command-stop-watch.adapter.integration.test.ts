@@ -81,7 +81,13 @@ test("a watch signals nothing, and says the command gone only once every process
     const { child, said } = await serving(scene, "call-watch");
     const endGroup = ownGroup(process, child);
     try {
-      const watched = watchNamed(launchesOf(scene), "call-watch");
+      const watching = launchesOf(scene);
+      const watched = watchNamed(watching, "call-watch");
+      const closing = launchesOf(scene);
+      const closed = watchNamed(closing, "call-watch");
+      closing.close();
+      expect(await closed).toBe(false);
+      expect(isProcessRunning(child.pid)).toBe(true);
       expect(await after(watched, SEVERAL_LOOKS_MS)).toBe("watching");
       expect(isProcessRunning(child.pid)).toBe(true);
       // The test's own end of it: the watch says the exit when it happens.
@@ -89,6 +95,11 @@ test("a watch signals nothing, and says the command gone only once every process
       expect(await watched).toBe(true);
       expect(isProcessRunning(child.pid)).toBe(false);
       expect(signalsIn(await said.rest())).toEqual([]);
+      // A fresh connection can still tell the ended job from a launch it never saw.
+      const reopened = launchesOf(scene);
+      expect(await watchNamed(reopened, "call-watch")).toBe(true);
+      expect(watchNamed(reopened, "call-never")).toBeUndefined();
+      reopened.close();
     } finally {
       endGroup();
     }
@@ -173,33 +184,7 @@ test(
   LONG_WATCHED_TEST_MS,
 );
 
-test("a command that had ended by itself is seen gone at once, and a launch no hook announced is not watched", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const child = await launchCall(scene, { callId: "call-done", command: "echo ready" });
-    await child.exited;
-    const launches = launchesOf(scene);
-    expect(await watchNamed(launches, "call-done")).toBe(true);
-    expect(watchNamed(launches, "call-never")).toBeUndefined();
-  });
-});
-
-test("a watch whose connection closes ends with nothing seen, and its command runs on", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const { child } = await serving(scene, "call-closing");
-    const endGroup = ownGroup(process, child);
-    try {
-      const launches = launchesOf(scene);
-      const watched = watchNamed(launches, "call-closing");
-      launches.close();
-      expect(await watched).toBe(false);
-      expect(isProcessRunning(child.pid)).toBe(true);
-    } finally {
-      endGroup();
-    }
-  });
-});
-
-test("what a shell left running after it exited is watched until it has ended too, and is sent no signal", async () => {
+test("a leaderless group is watched but never signalled, and Stop reports gone only after its last member exits", async () => {
   const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-watch-orphan-${crypto.randomUUID()}`;
   const endFolder = ownFolder(folder);
   try {
@@ -207,19 +192,36 @@ test("what a shell left running after it exited is watched until it has ended to
       // What the shell leaves behind runs only as long as the test's own file exists: the test ends it by that alone.
       const keep = `${folder}/keep`;
       await Bun.write(keep, "");
-      const command = `(trap 'echo term' TERM; while [ -e ${keep} ]; do sleep 0.05; done) & echo $!; echo ready`;
+      const command = `(trap 'echo term; echo signalled' TERM; while [ -e ${keep} ]; do sleep 0.05; done) & echo $!; echo ready`;
       const child = await launchCall(scene, { callId: "call-orphan", command });
       const said = heard(child);
       const left = Number((await said.until("ready")).split("\n")[0]);
       expect(Number.isSafeInteger(left) && left > 1).toBe(true);
       await child.exited;
-      const watched = watchNamed(launchesOf(scene), "call-orphan");
+      const target = "call-orphan";
+      expect(isProcessRunning(left)).toBe(true);
+      const watched = watchNamed(launchesOf(scene), target);
+      const lines: string[] = [];
+      const stops = stopsUnder({
+        witnessDir: scene.witness.dir,
+        facts: hostProcesses,
+        log: (line: string): void => {
+          lines.push(line);
+        },
+      });
+      expect(await stopNamed(stops, target)).toEqual({ outcome: "unverified" });
+      expect(isProcessRunning(left)).toBe(true);
+      expect(lines).toEqual([expect.stringContaining(target)]);
       expect(await after(watched, SEVERAL_LOOKS_MS)).toBe("watching");
       expect(isProcessRunning(left)).toBe(true);
       endFolder();
       expect(await watched).toBe(true);
       expect(isProcessRunning(left)).toBe(false);
-      expect(signalsIn(await said.rest())).toEqual([]);
+      const output = await said.rest();
+      expect(signalsIn(output)).toEqual([]);
+      expect(output).not.toContain("signalled");
+      expect(await stopNamed(stops, target)).toEqual({ outcome: "none" });
+      stops.close();
     });
   } finally {
     endFolder();

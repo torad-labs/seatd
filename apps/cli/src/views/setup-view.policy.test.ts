@@ -32,7 +32,7 @@ const failing: DoctorCheck[] = [
 ];
 
 describe("doctor", () => {
-  test("marks each check, says under a cross what to do next, and ends with one verdict counting the failures", () => {
+  test("only failed checks count against the verdict, with a remedy beside failures and warnings", () => {
     expect(doctorBlock(failing, WIDE).map(plainText)).toEqual([
       "✗ socket        no socket at /r/seatd.sock",
       "    → start the daemon, or pass --root the folder it runs in",
@@ -41,9 +41,11 @@ describe("doctor", () => {
       "○ capabilities  needs the hello",
       "✗ 1 of 4 checks failed",
     ]);
-  });
-
-  test("a warning keeps a passing verdict but adds an action and warning count", () => {
+    const passing: DoctorCheck[] = [{ name: "socket", status: "ok", detail: "/r/seatd.sock" }];
+    expect(doctorBlock(passing, ASCII).map(plainText)).toEqual([
+      "+ socket  /r/seatd.sock",
+      "+ all 1 checks passed",
+    ]);
     const warned: DoctorCheck[] = [
       { name: "socket", status: "ok", detail: "/r/seatd.sock" },
       {
@@ -53,10 +55,6 @@ describe("doctor", () => {
         remediation: "start seatd-holder",
       },
     ];
-    expect(doctorBlock(warned.slice(0, 1), ASCII).map(plainText)).toEqual([
-      "+ socket  /r/seatd.sock",
-      "+ all 1 checks passed",
-    ]);
     expect(doctorBlock(warned, WIDE).map(plainText)).toEqual([
       "✓ socket  /r/seatd.sock",
       "! holder  no holder at /r/holder.sock",
@@ -67,7 +65,7 @@ describe("doctor", () => {
 });
 
 describe("version", () => {
-  test("names this build, and the daemon's protocol, its capabilities, its build and its holder's", () => {
+  test("version identifies both running builds, distinguishing a daemon mismatch from a kept holder", () => {
     const daemon = {
       reachable: true,
       protocolVersion: PROTOCOL,
@@ -81,10 +79,7 @@ describe("version", () => {
       `  daemon build  ${BUILT_WORDS}`,
       `  holder build  ${BUILT_WORDS}`,
     ]);
-  });
-
-  test("marks a daemon of another build than this seatd, and says a holder of another build is kept by design", () => {
-    const daemon = {
+    const mixed = {
       reachable: true,
       protocolVersion: PROTOCOL,
       capabilities: [],
@@ -94,7 +89,9 @@ describe("version", () => {
         holder: null,
       },
     } as const;
-    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
+    expect(
+      versionBlock({ version: "0.2.0", build: BUILT, daemon: mixed, look: WIDE }).map(plainText),
+    ).toEqual([
       "seatd 0.2.0",
       `  build         ${BUILT_WORDS}`,
       "  daemon        reachable · protocol 1 · 0 capabilities",
@@ -105,7 +102,7 @@ describe("version", () => {
 });
 
 describe("version, against an older daemon or none", () => {
-  test("says a daemon older than build identities names none, and leaves out a holder it does not name", () => {
+  test("version names the local build and distinguishes old, disconnected and unreachable daemons", () => {
     const daemon = {
       reachable: true,
       protocolVersion: PROTOCOL,
@@ -118,29 +115,23 @@ describe("version, against an older daemon or none", () => {
       "  daemon        reachable · protocol 1 · 0 capabilities",
       "  daemon build  an older build, which names none · another build than this seatd",
     ]);
-  });
-
-  test("says it could not ask a daemon that lists builds, and why, and never calls it an older one", () => {
-    const daemon = {
+    const disconnected = {
       reachable: true,
       protocolVersion: PROTOCOL,
       capabilities: ["builds"],
       builds: { kind: "unasked", reason: "the connection closed" },
     } as const;
-    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
+    expect(
+      versionBlock({ version: "0.2.0", build: BUILT, daemon: disconnected, look: WIDE }).map(plainText),
+    ).toEqual([
       "seatd 0.2.0",
       `  build         ${BUILT_WORDS}`,
       "  daemon        reachable · protocol 1 · 1 capabilities",
       "  daemon build  could not ask: the connection closed",
     ]);
-  });
-
-  test("still names this build when the daemon does not answer, and says why", () => {
-    const daemon = { reachable: false, reason: "no socket" } as const;
-    expect(versionBlock({ version: "0.1.0", build: SOURCE, daemon, look: WIDE }).map(plainText)).toEqual([
-      "seatd 0.1.0",
-      "  build   from source (Bun 1.4.5)",
-      "  daemon  unreachable: no socket",
-    ]);
+    const absent = { reachable: false, reason: "no socket" } as const;
+    expect(
+      versionBlock({ version: "0.1.0", build: SOURCE, daemon: absent, look: WIDE }).map(plainText),
+    ).toEqual(["seatd 0.1.0", "  build   from source (Bun 1.4.5)", "  daemon  unreachable: no socket"]);
   });
 });

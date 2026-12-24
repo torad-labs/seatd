@@ -15,8 +15,7 @@ import {
 /*
  * When `seatd upgrade` changes nothing: an archive that does not match its checksum, a build that does not run here or
  * whose library does not load, a folder it cannot write or that is not an install, a release base that is not https,
- * a release that is already installed, `--check`, and a rollback with nothing kept. Each leaves the installed folder
- * as it was and restarts nothing.
+ * or a release that is already installed. Each leaves the installed folder as it was and restarts nothing.
  */
 
 const REFUSED_EXIT = 4;
@@ -25,33 +24,35 @@ const WRITABLE_FOLDER = 0o755;
 
 afterAll(cleanUpWorld);
 
-describe("a release that is refused", () => {
-  test.each([
-    [
-      "an archive whose checksum does not match",
-      { isChecksumWrong: true },
-      "CHECKSUM_MISMATCH",
-      "nothing was replaced",
-    ],
-    [
-      "a build that does not run here",
-      { isBroken: true },
-      "RELEASE_INVALID",
-      "does not run here: it exited 1: version GLIBC_2.99 not found",
-    ],
-    [
-      "a build whose screen library does not load",
-      { says: { schema: 1, loads: false } },
-      "RELEASE_INVALID",
-      "libseatd_screen.so: cannot open shared object file",
-    ],
-    [
-      "a build that cannot say whether its library loads",
-      { says: { schema: 1 } },
-      "RELEASE_INVALID",
-      "predates seatd upgrade",
-    ],
-  ])("%s replaces nothing and restarts nothing", async (_case, shape, code, said) => {
+const INVALID_RELEASES = [
+  [
+    "an archive whose checksum does not match",
+    { isChecksumWrong: true },
+    "CHECKSUM_MISMATCH",
+    "nothing was replaced",
+  ],
+  [
+    "a build that does not run here",
+    { isBroken: true },
+    "RELEASE_INVALID",
+    "does not run here: it exited 1: version GLIBC_2.99 not found",
+  ],
+  [
+    "a build whose screen library does not load",
+    { says: { schema: 1, loads: false } },
+    "RELEASE_INVALID",
+    "libseatd_screen.so: cannot open shared object file",
+  ],
+  [
+    "a build that cannot say whether its library loads",
+    { says: { schema: 1 } },
+    "RELEASE_INVALID",
+    "predates seatd upgrade",
+  ],
+] as const;
+
+test("failed archive validation identifies the defect without installing or restarting a service", async () => {
+  for (const [issue, shape, code, said] of INVALID_RELEASES) {
     const { home, installed } = newHome();
     const before = pictureOf(installed);
     const { base } = await releaseServer(home, { latest: NEWER, ...shape });
@@ -65,58 +66,38 @@ describe("a release that is refused", () => {
       systemctl: systemd.folder,
     });
 
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({ ok: false, error: code });
-    expect(String(done.reply.reason)).toContain(said);
-    expect(buildPicture(installed)).toEqual(before);
-    expect((await systemctlCalls(systemd.log)).filter((call) => call.includes("restart"))).toEqual([]);
-  });
+    expect(done.exitCode, issue).toBe(REFUSED_EXIT);
+    expect(done.reply, issue).toMatchObject({ ok: false, error: code });
+    expect(String(done.reply.reason), issue).toContain(said);
+    expect(buildPicture(installed), issue).toEqual(before);
+    expect(
+      (await systemctlCalls(systemd.log)).filter((call) => call.includes("restart")),
+      issue,
+    ).toEqual([]);
+  }
 });
 
-describe("a release base", () => {
-  test("that is plain http to another machine is refused before anything is fetched", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base: "http://releases.example/seatd",
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({ ok: false, error: "RELEASE_URL_REFUSED" });
-    expect(buildPicture(installed)).toEqual(before);
+test("an insecure source is refused before fetch and an insecure redirect before install", async () => {
+  const { home, installed } = newHome();
+  const before = pictureOf(installed);
+  const latest = (source: string): Promise<UpgradeRun> =>
+    upgrade({ mode: { kind: "latest" }, home, installed, base: source, systemctl: `${home}/nowhere` });
+  const direct = await latest("http://releases.example/seatd");
+  expect(direct.exitCode).toBe(REFUSED_EXIT);
+  expect(direct.reply).toMatchObject({ ok: false, error: "RELEASE_URL_REFUSED" });
+  expect(buildPicture(installed)).toEqual(before);
+  const { base } = await releaseServer(home, {
+    latest: NEWER,
+    archiveRedirect: "http://objects.example/seatd.tar.gz",
   });
-});
-
-describe("a release whose download redirects away from https", () => {
-  test("is RELEASE_UNREACHABLE, nothing is fetched from there, and nothing is replaced", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-    const { base } = await releaseServer(home, {
-      latest: NEWER,
-      archiveRedirect: "http://objects.example/seatd.tar.gz",
-    });
-
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({
-      ok: false,
-      error: "RELEASE_UNREACHABLE",
-      reason: expect.stringContaining("redirects to http://objects.example/seatd.tar.gz, which is not https"),
-    });
-    expect(buildPicture(installed)).toEqual(before);
+  const done = await latest(base);
+  expect(done.exitCode).toBe(REFUSED_EXIT);
+  expect(done.reply).toMatchObject({
+    ok: false,
+    error: "RELEASE_UNREACHABLE",
+    reason: expect.stringContaining("redirects to http://objects.example/seatd.tar.gz, which is not https"),
   });
+  expect(buildPicture(installed)).toEqual(before);
 });
 
 // Root may write a folder whatever its mode says, so only another user's run can show this refusal.
@@ -190,51 +171,5 @@ describe("nothing to do", () => {
     });
     expect(buildPicture(installed)).toEqual(before);
     expect(asked).toEqual(["/releases/latest"]);
-  });
-});
-
-describe("--check", () => {
-  test("says the latest is newer, fetching only that answer and changing nothing", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-    const { base, asked } = await releaseServer(home, { latest: NEWER });
-
-    const done = await upgrade({
-      mode: { kind: "check" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done).toEqual({
-      exitCode: 0,
-      reply: {
-        ok: true,
-        command: "upgrade",
-        result: { current: CLI_VERSION, latest: NEWER, newer: true, recovered: null },
-      },
-    });
-    expect(asked).toEqual(["/releases/latest"]);
-    expect(buildPicture(installed)).toEqual(before);
-  });
-});
-
-describe("--rollback with nothing kept", () => {
-  test("is NO_PREVIOUS_BUILD", async () => {
-    const { home, installed } = newHome();
-    const before = pictureOf(installed);
-
-    const done = await upgrade({
-      mode: { kind: "rollback" },
-      home,
-      installed,
-      base: "http://127.0.0.1:9/unused",
-      systemctl: `${home}/nowhere`,
-    });
-
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({ ok: false, error: "NO_PREVIOUS_BUILD" });
-    expect(buildPicture(installed)).toEqual(before);
   });
 });

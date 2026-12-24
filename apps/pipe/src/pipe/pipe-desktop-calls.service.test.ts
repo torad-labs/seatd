@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { mcpReplyLine } from "./_pipe-desktop-call-scene.ts";
 import { wireOf } from "./_pipe-start-wire.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
 
@@ -58,124 +59,64 @@ function sentRequest(line: string | undefined): Record<string, unknown> {
   return Object.fromEntries(Object.entries(parsed));
 }
 
-function answerLine(requestId: string, mcpResponse: Record<string, unknown>): string {
-  return JSON.stringify({
-    type: "control_response",
-    response: {
-      subtype: "success",
-      ...wireOf([["request_id", requestId]]),
-      response: wireOf([["mcp_response", mcpResponse]]),
-    },
-  });
-}
-
 function requestIdOf(line: string | undefined): string {
   return String(sentRequest(line)[REQUEST_ID_KEY]);
 }
-
-test("a call is written to Desktop as a control_request mcp_message under an id of the launcher's own", async () => {
-  const scene = sceneWith();
-
-  const pending = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
-
+test("launcher ids route out-of-order Desktop replies and cancel their deadlines", async () => {
+  const scene = sceneWith({ timeoutMs: TINY_TIMEOUT_MS });
+  const first = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
+  const second = scene.calls.forward("ccd_session_mgmt", { ...SET_MODEL, id: "m-2" });
+  const [firstId, secondId] = [requestIdOf(scene.written[0]), requestIdOf(scene.written[1])];
   expect(sentRequest(scene.written[0])).toEqual({
     type: "control_request",
     ...wireOf([["request_id", "seatd-pipe-model-id-1"]]),
     request: { subtype: "mcp_message", ...wireOf([["server_name", "ccd_session_mgmt"]]), message: SET_MODEL },
   });
-  scene.calls.stop();
-  expect(await pending).toBeUndefined();
-});
-
-test("a call resolves with the mcp_response of the answer that carries its id", async () => {
-  const scene = sceneWith();
-
-  const first = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
-  const second = scene.calls.forward("ccd_session_mgmt", { ...SET_MODEL, id: "m-2" });
-  const [firstId, secondId] = [requestIdOf(scene.written[0]), requestIdOf(scene.written[1])];
   scene.calls.tryTakeAnswer(
-    answerLine(secondId, { id: "m-2", result: { content: [{ type: "text", text: "two" }] } }),
+    mcpReplyLine(secondId, { id: "m-2", result: { content: [{ type: "text", text: "two" }] } }),
   );
   scene.calls.tryTakeAnswer(
-    answerLine(firstId, { id: "m-1", result: { content: [{ type: "text", text: "one" }] } }),
+    mcpReplyLine(firstId, { id: "m-1", result: { content: [{ type: "text", text: "one" }] } }),
   );
 
   expect(firstId).not.toBe(secondId);
   expect(await first).toEqual({ id: "m-1", result: { content: [{ type: "text", text: "one" }] } });
   expect(await second).toEqual({ id: "m-2", result: { content: [{ type: "text", text: "two" }] } });
+  const silent = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
+  expect(await silent).toBeUndefined();
+  expect(scene.errors).toEqual([
+    `seatd-pipe: Desktop did not answer call seatd-pipe-model-id-3 within ${TINY_TIMEOUT_MS}ms`,
+  ]);
   scene.calls.stop();
 });
 
-test("a line that is not an answer to one of the launcher's own calls is left for the program", async () => {
-  const scene = sceneWith();
-  const pending = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
-
+test("only owned answers are absorbed, including a single late reply while other calls wait for stop", async () => {
+  const scene = sceneWith({ timeoutMs: 60_000 });
+  const first = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
+  const second = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
+  const expired = scene.calls.forward("ccd_session_mgmt", SET_MODEL, { timeoutMs: TINY_TIMEOUT_MS });
   expect(scene.calls.tryTakeAnswer("not json")).toBe(false);
   expect(scene.calls.tryTakeAnswer('{"type":"assistant","message":{"content":[]}}')).toBe(false);
-  expect(scene.calls.tryTakeAnswer(answerLine("req-from-the-program", { id: 1 }))).toBe(false);
+  expect(scene.calls.tryTakeAnswer(mcpReplyLine("req-from-the-program", { id: 1 }))).toBe(false);
   expect(scene.calls.tryTakeAnswer('{"type":"control_response","response":{"subtype":"success"}}')).toBe(
     false,
   );
   expect(
     scene.calls.tryTakeAnswer('{"type":"control_request","request_id":"seatd-pipe-model-id-1","request":{}}'),
   ).toBe(false);
-  scene.calls.stop();
-  expect(await pending).toBeUndefined();
-});
-
-test("a native answer survives even when its id shares the launcher prefix", () => {
-  const scene = sceneWith();
-
-  expect(scene.calls.tryTakeAnswer(answerLine("seatd-pipe-model-never-sent", { id: 1 }))).toBe(false);
-});
-
-test("a call Desktop does not answer in time gives nothing and reports it through onError", async () => {
-  const scene = sceneWith({ timeoutMs: TINY_TIMEOUT_MS });
-
-  const answer = await scene.calls.forward("ccd_session_mgmt", SET_MODEL);
-
-  expect(answer).toBeUndefined();
-  expect(scene.errors).toHaveLength(1);
-  expect(scene.errors[0]).toContain("seatd-pipe-model-id-1");
-  expect(scene.errors[0]).toContain(`${TINY_TIMEOUT_MS}ms`);
-});
-
-test("a call's own timeout is used in place of the launcher's", async () => {
-  const scene = sceneWith({ timeoutMs: 60_000 });
-
-  const answer = await scene.calls.forward("ccd_session_mgmt", SET_MODEL, { timeoutMs: TINY_TIMEOUT_MS });
-
-  expect(answer).toBeUndefined();
-  expect(scene.errors[0]).toContain(`${TINY_TIMEOUT_MS}ms`);
-});
-
-test("a call that was answered in time reports nothing", async () => {
-  const scene = sceneWith({ timeoutMs: TINY_TIMEOUT_MS });
-
-  const pending = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
-  scene.calls.tryTakeAnswer(answerLine(requestIdOf(scene.written[0]), { id: "m-1" }));
-  await pending;
-  await Bun.sleep(TINY_TIMEOUT_MS * 2);
-
-  expect(scene.errors).toEqual([]);
-});
-
-test("stopping the calls gives nothing to every call still waiting", async () => {
-  const scene = sceneWith();
-  const first = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
-  const second = scene.calls.forward("ccd_session_mgmt", SET_MODEL);
-
+  expect(scene.calls.tryTakeAnswer(mcpReplyLine("seatd-pipe-model-never-sent", { id: 1 }))).toBe(false);
+  expect(await expired).toBeUndefined();
+  const late = mcpReplyLine(requestIdOf(scene.written[2]), { id: "m-1" });
+  expect(scene.calls.tryTakeAnswer(late)).toBe(true);
+  expect(scene.calls.tryTakeAnswer(late)).toBe(false);
+  const before = [...scene.written];
   scene.calls.stop();
 
   expect(await first).toBeUndefined();
   expect(await second).toBeUndefined();
-  expect(scene.errors).toEqual([]);
-});
-
-test("a call made after the calls were stopped writes nothing and gives nothing", async () => {
-  const scene = sceneWith();
-  scene.calls.stop();
-
+  expect(scene.errors).toEqual([
+    `seatd-pipe: Desktop did not answer call seatd-pipe-model-id-3 within ${TINY_TIMEOUT_MS}ms`,
+  ]);
   expect(await scene.calls.forward("ccd_session_mgmt", SET_MODEL)).toBeUndefined();
-  expect(scene.written).toEqual([]);
+  expect(scene.written).toEqual(before);
 });

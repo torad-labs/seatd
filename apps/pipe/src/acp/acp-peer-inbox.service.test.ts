@@ -24,103 +24,75 @@ function accepted(): {
   return { deliveries, delivery: held.promise, outcome };
 }
 
-test("a message is recorded before it is given, and its sender told delivered only once it was", async () => {
-  const { delivery, outcome } = accepted();
-  const order: string[] = [];
-  const given = await (await delivery).deliver(
-    async (): Promise<void> => {
-      order.push("recorded");
-      await Promise.resolve();
-    },
-    (): boolean => {
-      order.push("given");
-      return true;
-    },
-  );
-
-  expect(given).toBe(true);
-  expect(order).toEqual(["recorded", "given"]);
-  expect(await outcome).toEqual({ status: "delivered" });
-});
-
-test("a message waits as long as the session needs, and is still delivered once it can be given", async () => {
+test("delivery records each attempt before handing it off, waiting for acceptance even after an hour", async () => {
   jest.useFakeTimers();
   try {
     const { delivery, outcome } = accepted();
     const peer = await delivery;
-    let recorded = false;
+    const order: string[] = [];
     const record = async (): Promise<void> => {
       await Promise.resolve();
-      recorded = true;
+      order.push("recorded");
     };
-    const stillWaiting = "still waiting";
-
-    expect(await peer.deliver(record, (): boolean => false)).toBe(false);
-    expect(recorded).toBe(true);
-    recorded = false;
+    expect(
+      await peer.deliver(record, () => {
+        order.push("deferred");
+        return false;
+      }),
+    ).toBe(false);
+    expect(order).toEqual(["recorded", "deferred"]);
+    expect(peer.isDropped()).toBe(false);
     jest.advanceTimersByTime(HOUR_MS);
-
+    const stillWaiting = "still waiting";
     expect(await Promise.race([outcome, Promise.resolve(stillWaiting)])).toBe(stillWaiting);
     expect(peer.isDropped()).toBe(false);
-    expect(await peer.deliver(record, () => recorded)).toBe(true);
+
+    expect(
+      await peer.deliver(record, () => {
+        order.push("given");
+        return true;
+      }),
+    ).toBe(true);
+    expect(order).toEqual(["recorded", "deferred", "recorded", "given"]);
     expect(await outcome).toEqual({ status: "delivered" });
   } finally {
     jest.useRealTimers();
   }
 });
 
-test("a message whose record could not be written is dropped and never given", async () => {
-  const { delivery, outcome } = accepted();
-  let gave = false;
-  const given = await (await delivery).deliver(
-    (): Promise<void> => Promise.reject(new Error("transcript is read-only")),
-    (): boolean => {
-      gave = true;
-      return true;
-    },
-  );
-
-  expect(given).toBe(false);
-  expect(gave).toBe(false);
-  expect(await outcome).toEqual({ status: "dropped", detail: "delivery failed" });
-});
-
-test("a delivery dropped at session close during the record write cannot be given when the write completes", async () => {
-  const { deliveries, delivery, outcome } = accepted();
-  const peer = await delivery;
-  const write = Promise.withResolvers<void>();
-  const writing = Promise.withResolvers<void>();
-  let given = false;
-  const attempt = peer.deliver(
-    () => {
-      writing.resolve();
-      return write.promise;
-    },
-    () => {
-      given = true;
-      return true;
-    },
-  );
-  await writing.promise;
-  deliveries.dropAll();
-  const dropped = await outcome;
-  write.resolve();
-  expect(dropped).toEqual({ status: "dropped", detail: "session closed" });
-  expect(await attempt).toBe(false);
-  expect(given).toBe(false);
-  expect(peer.isDropped()).toBe(true);
-});
-
-test("registering onDrop after a delivery was already dropped invokes the callback immediately", async () => {
-  const { deliveries, delivery, outcome } = accepted();
-  const peer = await delivery;
-
-  deliveries.dropAll();
-  expect(await outcome).toEqual({ status: "dropped", detail: "session closed" });
-
-  const observed: string[] = [];
-  peer.onDrop((detail: string): void => {
-    observed.push(detail);
-  });
-  expect(observed).toEqual(["session closed"]);
+test("a delivery dropped before or during recording is never given and late listeners see its exact verdict", async () => {
+  const failures = [
+    ["closed before recording", "session closed"],
+    ["closed during recording", "session closed"],
+    ["read-only transcript", "delivery failed"],
+  ] as const;
+  for (const [label, detail] of failures) {
+    const { deliveries, delivery, outcome } = accepted();
+    const peer = await delivery;
+    const observed: string[] = [];
+    if (label === "closed before recording") {
+      deliveries.dropAll();
+    }
+    const given = await peer.deliver(
+      async (): Promise<void> => {
+        if (label === "read-only transcript") {
+          throw new Error("transcript is read-only");
+        }
+        deliveries.dropAll();
+        // The sender is told at once, while the record is still being written.
+        await outcome;
+      },
+      (): boolean => {
+        observed.push("given");
+        return true;
+      },
+    );
+    expect(given, label).toBe(false);
+    expect(peer.isDropped(), label).toBe(true);
+    expect(await outcome, label).toEqual({ status: "dropped", detail });
+    peer.onDrop((reason: string): void => {
+      observed.push(reason);
+    });
+    expect(observed, label).toEqual([detail]);
+  }
 });

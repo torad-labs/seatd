@@ -14,7 +14,7 @@ import { memoryHolder, memoryHolderRig, SEAT } from "./_memory-holder-rig.ts";
 
 /** Long enough for the daemon to have handled the closed connection before it is stopped. */
 const CLOSE_SETTLE_MS = 300;
-// Each test boots two daemons over one holder, which took over Bun's default 5 s at a load near 170.
+// Booting more than one daemon over one holder took over Bun's default 5 s at a load near 170.
 const TEST_TIMEOUT_MS = 30_000;
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -53,25 +53,7 @@ async function restarted(
 }
 
 describe("a detached spawn outlives the connection that asked for it", () => {
-  test("the next daemon takes over a detached seat whose caller already closed its connection", async () => {
-    const holder = memoryHolder();
-    const first = await bootOver(await freshHome(), holder);
-    const pid = await onClosingConnection(first, "spawn", { provider: "claude", detached: true });
-    const second = await restarted(first, holder);
-    expect(await seatInfo(second)).toMatchObject({ state: "live", pid });
-  });
-
-  test("a detached respawn by a closed connection is taken over too", async () => {
-    const holder = memoryHolder();
-    const first = await bootOver(await freshHome(), holder);
-    const before = await onClosingConnection(first, "spawn", { provider: "claude", detached: true });
-    const pid = await onClosingConnection(first, "respawn", { detached: true });
-    expect(pid).not.toBe(before);
-    const second = await restarted(first, holder);
-    expect(await seatInfo(second)).toMatchObject({ state: "live", pid });
-  });
-
-  test("a detached value that is not a boolean is refused before any process starts", async () => {
+  test("only boolean detached launches outlive their callers; the holder restores both spawn and respawn", async () => {
     const holder = memoryHolder();
     const first = await bootOver(await freshHome(), holder);
     const refused = await first.host.call("spawn", {
@@ -84,5 +66,14 @@ describe("a detached spawn outlives the connection that asked for it", () => {
     ).toMatchObject({
       ok: false,
     });
+
+    const pid = await onClosingConnection(first, "spawn", { provider: "claude", detached: true });
+    const second = await restarted(first, holder);
+    expect(await seatInfo(second)).toMatchObject({ state: "live", pid });
+
+    const replacement = await onClosingConnection(second, "respawn", { detached: true });
+    expect(replacement).not.toBe(pid);
+    const third = await restarted(second, holder);
+    expect(await seatInfo(third)).toMatchObject({ state: "live", pid: replacement });
   });
 });

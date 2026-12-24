@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
 import type { ScopedSeatEvent } from "#features/events/event.types.ts";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
@@ -28,43 +28,39 @@ function heardSpawns(world: SeatWorld): ScopedSeatEvent[] {
   return heard;
 }
 
-describe("the requester a seat's scoped events carry", () => {
-  test("is the principal that asked for the launch", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const heard = heardSpawns(world);
-    const spawned = await world.seats.spawn(
-      spawnRequest("worker-1", { requester: { kind: "seat", seat: seatNamed("lead") } }),
-    );
-    expect(spawned.ok).toBe(true);
-    expect(heard.map((event) => [event.seat, event.requester])).toEqual([["worker-1", "seat:lead"]]);
+test("spawn events attribute a fresh launch to its requester, but not a survivor to its registering caller", async () => {
+  const world = createSeatWorld({ isCapping: true });
+  const heard = heardSpawns(world);
+  const spawned = await world.seats.spawn(
+    spawnRequest("worker-1", { requester: { kind: "seat", seat: seatNamed("lead") } }),
+  );
+  expect(spawned.ok).toBe(true);
+  expect(heard.map((event) => [event.seat, event.requester])).toEqual([["worker-1", "seat:lead"]]);
+  world.scopes.seedSurvivor(SURVIVING_SCOPE);
+  const adopt: NonNullable<PipeSpawnArguments["adopt"]> = {
+    pid: CALLER_PID,
+    scope: SURVIVING_SCOPE,
+    token: KEPT_TOKEN,
+  };
+  const verb = pipeVerbs({
+    seats: world.seats,
+    firstLaunchBypass: createFirstLaunchBypass({ clock: world.clock, logger: world.logger }),
+  }).pipeSpawn;
+  const answer = await verb.run({
+    connectionLost: KEPT_CONNECTION,
+    principal: { kind: "host" },
+    args: {
+      provider: "/usr/bin/claude",
+      workDir: "/home/op/project",
+      seat: SEAT,
+      extraArgs: [],
+      adopt,
+      hostSession: undefined,
+    },
   });
-
-  test("is unknown, not the registering caller, for a running program registered again after a restart", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    world.scopes.seedSurvivor(SURVIVING_SCOPE);
-    const heard = heardSpawns(world);
-    const adopt: NonNullable<PipeSpawnArguments["adopt"]> = {
-      pid: CALLER_PID,
-      scope: SURVIVING_SCOPE,
-      token: KEPT_TOKEN,
-    };
-    const verb = pipeVerbs({
-      seats: world.seats,
-      firstLaunchBypass: createFirstLaunchBypass({ clock: world.clock, logger: world.logger }),
-    }).pipeSpawn;
-    const answer = await verb.run({
-      connectionLost: KEPT_CONNECTION,
-      principal: { kind: "host" },
-      args: {
-        provider: "/usr/bin/claude",
-        workDir: "/home/op/project",
-        seat: SEAT,
-        extraArgs: [],
-        adopt,
-        hostSession: undefined,
-      },
-    });
-    expect(answer.kind).toBe("reply");
-    expect(heard.map((event) => [event.seat, event.requester])).toEqual([[SEAT, null]]);
-  });
+  expect(answer.kind).toBe("reply");
+  expect(heard.map((event) => [event.seat, event.requester])).toEqual([
+    ["worker-1", "seat:lead"],
+    [SEAT, null],
+  ]);
 });

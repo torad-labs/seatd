@@ -72,7 +72,7 @@ test("the transcript ends where agy compacted, and what follows continues from a
   ]);
 });
 
-test("a tool call still running when agy compacts is one agy no longer holds: the compaction lands at once and the late result stays out of the transcript", async () => {
+test("a tool call still running when agy compacts is one agy no longer holds: the compaction lands at once, the late result stays out of the transcript, and the turn's end does not answer the call as unfinished", async () => {
   const world = await startTurn();
   await runCommand(world, "cmd-1");
   compact(world);
@@ -99,6 +99,15 @@ test("a tool call still running when agy compacts is one agy no longer holds: th
   expect(records.filter((line) => isResultOf(line, "cmd-1"))).toEqual([]);
   expect(records.at(-1)).toMatchObject({ type: "assistant", parentUuid: records[boundaryAt + 1]?.uuid });
   expect(records.filter((line) => line.subtype === "compact_boundary")).toHaveLength(1);
+
+  // Still running at the turn's end, it has no result yet: its own, when it comes, is the one Desktop is shown.
+  const unended = await startTurn();
+  await runCommand(unended, "cmd-1");
+  compact(unended);
+  await waitUntil(() => transcriptRecords(unended).some((line) => line.isCompactSummary === true));
+  await say(unended, "Linux next.");
+  await endTurn(unended);
+  expect(unended.harness.emitted.filter((line) => isResultOf(line, "cmd-1"))).toEqual([]);
 });
 
 test("what agy drew after it compacted follows the boundary when the compaction is seen late, though the transcript held it already", async () => {

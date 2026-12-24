@@ -36,25 +36,25 @@ import { waitUntil } from "./_acp-wait.ts";
 const OWN_TURN: readonly string[] = ["running", "idle", "running"];
 const OWN_TURN_ENDED: readonly string[] = [...OWN_TURN, "idle"];
 
-test.each([
-  ["and said so", [BLOCKED, TRIES_AGAIN]],
-  ["and said nothing yet", [BLOCKED]],
-])(
-  "an attempt thrown away %s is not given a reply's quiet: a slower new try does not end the turn agy began",
-  async (_how, records) => {
+test("discarded attempts never end a self-turn on the normal reply timer, with or without a retry note", async () => {
+  const attempts = [
+    ["and said so", [BLOCKED, TRIES_AGAIN]],
+    ["and said nothing yet", [BLOCKED]],
+  ] as const;
+  for (const [label, records] of attempts) {
     const world = await startOwnTurn();
     await agyStreams(world, "agent_message_chunk", ATTEMPT);
     agyWrites(world, records);
     await Bun.sleep(PAST_A_REPLYS_WAITS_MS);
-    expect(sessionStates(world)).toEqual(OWN_TURN);
+    expect(sessionStates(world), label).toEqual(OWN_TURN);
 
     await agyStreams(world, "agent_message_chunk", STOOD);
     agyWrites(world, [REPLY_THAT_STOOD]);
     await waitUntil(() => sessionStates(world).at(-1) === "idle");
     await endSession(world);
-    expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-  },
-);
+    expect(sessionStates(world), label).toEqual(OWN_TURN_ENDED);
+  }
+});
 
 test("the reply that stood is drawn beside the attempt agy threw away, each once", async () => {
   const world = await startOwnTurn();
@@ -84,28 +84,26 @@ test("a new try that runs a tool is agy at work, however long the tool runs", as
   expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
 });
 
-test.each([
-  ["writes nothing more", [BLOCKED]],
-  ["says it tries again and then gives up", [BLOCKED, TRIES_AGAIN]],
-  [
-    "tries again, fails on the model's errors and gives up",
-    [BLOCKED, TRIES_AGAIN, note(REPLY_STEP, MODEL_ERROR)],
-  ],
-])("an attempt after which agy %s ends the turn agy began, and the session rests", async (_how, records) => {
-  const world = await startOwnTurn(SHORT_RETRY_WAIT_MS);
-  await agyStreams(world, "agent_message_chunk", ATTEMPT);
+test("silence after a discarded attempt eventually ends the self-turn regardless of the retry notes", async () => {
+  const attempts = [
+    ["model errors only", "", [note(ATTEMPT_STEP, MODEL_ERROR)]],
+    ["writes nothing more", ATTEMPT, [BLOCKED]],
+    ["says it tries again and then gives up", ATTEMPT, [BLOCKED, TRIES_AGAIN]],
+    [
+      "tries again, fails on the model's errors and gives up",
+      ATTEMPT,
+      [BLOCKED, TRIES_AGAIN, note(REPLY_STEP, MODEL_ERROR)],
+    ],
+  ] as const;
+  for (const [label, text, records] of attempts) {
+    const world = await startOwnTurn(SHORT_RETRY_WAIT_MS);
+    if (text !== "") {
+      await agyStreams(world, "agent_message_chunk", text);
+    }
 
-  agyWrites(world, records);
-  await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-});
-
-test("a turn agy began ends when the model's errors are the last thing agy writes", async () => {
-  const world = await startOwnTurn(SHORT_RETRY_WAIT_MS);
-
-  agyWrites(world, [note(ATTEMPT_STEP, MODEL_ERROR)]);
-  await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
+    agyWrites(world, records);
+    await waitUntil(() => sessionStates(world).at(-1) === "idle");
+    await endSession(world);
+    expect(sessionStates(world), label).toEqual(OWN_TURN_ENDED);
+  }
 });

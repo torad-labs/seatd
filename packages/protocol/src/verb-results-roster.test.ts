@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { accepts, refusal, requiredFieldViolations } from "./_verb-result-rows.ts";
-import { namesHeldBy, readListResult } from "./verb-results-roster.ts";
+import { activityOfRow, namesHeldBy, readListResult } from "./verb-results-roster.ts";
 
 /*
  * What a client reads of a `list` reply (09-wire-protocol.md): the legacy's fields, and the ones the port
@@ -8,7 +8,7 @@ import { namesHeldBy, readListResult } from "./verb-results-roster.ts";
  */
 
 describe("list", () => {
-  test("a mixed roster keeps order and identity without leaking metadata across rows", () => {
+  test("a mixed roster keeps order and identity without leaking metadata, an assessment included, across rows", () => {
     const hostSession = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
     const list = readListResult({
       seats: [
@@ -18,10 +18,13 @@ describe("list", () => {
         { seat: "done", pid: 4, exited: true, exitCode: 3, workDir: "/srv/b", activity: "dead" },
         { seat: "desk", pid: 5, io: "pipe", hostSession, id: "seat_42", activity: "idle" },
         { seat: "future", pid: 6, activity: "pondering", cgroup: "x" },
+        { seat: "unobserved", pid: 7, activity: "working", assessedActivity: "unknown" },
+        { seat: "newer", pid: 8, activity: "idle", assessedActivity: "dozing" },
       ],
       future: true,
     });
     const defaults = { activity: "unknown", isPipe: false, hasExited: false };
+    const assessed = { ...defaults, assessedActivity: "unknown" };
     expect<unknown>(list).toEqual(
       accepts({
         seats: [
@@ -39,8 +42,17 @@ describe("list", () => {
           },
           { ...defaults, seat: "desk", pid: 5, isPipe: true, hostSession, id: "seat_42", activity: "idle" },
           { ...defaults, seat: "future", pid: 6 },
+          { ...assessed, seat: "unobserved", pid: 7, activity: "working" },
+          { ...assessed, seat: "newer", pid: 8, activity: "idle" },
         ],
       }),
+    );
+    if (!list.ok) {
+      throw new Error(list.error.reason);
+    }
+    // A row shows its own assessment, even an unknown one, and its plain activity only where it has none.
+    expect(list.value.seats.map((row) => activityOfRow(row)).join(" ")).toBe(
+      "unknown unknown working dead idle unknown unknown unknown",
     );
   });
 

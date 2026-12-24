@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   ARGS,
   CHILD_FAILURE_EXIT,
@@ -70,223 +70,170 @@ function startChild(edge: Edge): void {
   edge.childClaims();
 }
 
-describe("a stop before the launcher knows the run's pid", () => {
-  test("ends by TERM even while the detached runner never returns; no late child can run", async () => {
+test("a stop before any claim ends immediately on its first signal, even with a ready pid or missing ticket", async () => {
+  for (const [label, signals, exit] of [
+    ["detached runner", ["SIGTERM"], SIGTERM_EXIT],
+    ["repeated stop", ["SIGINT", "SIGTERM"], SIGINT_EXIT],
+    ["published", ["SIGTERM"], SIGTERM_EXIT],
+    ["missing", ["SIGTERM"], SIGTERM_EXIT],
+  ] as const) {
     const edge = edgeOf({ isSpawnHeld: true });
     const running = createPipeEscape(edge.deps).run(ARGS);
     await edge.gate.whenSpawned;
-    edge.send("SIGTERM");
-    expect(await Promise.race([running, nextTurn()])).toBe(SIGTERM_EXIT);
-    expect(edge.files.size).toBe(0);
-    expect(edge.killed).toEqual([]);
-    expect(edge.lines).toEqual([]);
-    expect(await lateRunOf(edge)).toEqual(REFUSED_LATE_RUN);
-  });
+    if (label === "published") {
+      edge.childStarts();
+      edge.childPublishesReady();
+    }
+    if (label === "missing") {
+      edge.files.delete(handoffFileOf(HANDOFF_DIR));
+    }
+    for (const signal of signals) {
+      edge.send(signal);
+    }
+    expect(edge.childClaims(), label).toBe(false);
+    expect(await Promise.race([running, nextTurn()]), label).toBe(exit);
+    expect(edge.files.size, label).toBe(0);
+    expect(edge.killed, label).toEqual([]);
+    expect(edge.lines, label).toEqual([]);
+    expect(await lateRunOf(edge), label).toEqual(REFUSED_LATE_RUN);
+  }
+});
 
-  test("INT wins over a later TERM if the launcher can still claim", async () => {
-    const edge = edgeOf({ isSpawnHeld: true });
+test("INT then TERM both reach the claimant before the launcher has seen readiness", async () => {
+  const edge = edgeOf({ isSpawnHeld: true, exitCode: SIGTERM_EXIT });
+  const running = createPipeEscape(edge.deps).run(ARGS);
+  await edge.gate.whenSpawned;
+  startChild(edge);
+  edge.send("SIGINT");
+  edge.send("SIGTERM");
+  await nextTurn();
+  expect(edge.killed).toEqual([{ pid: CHILD_PID, signal: "SIGINT" }, TERM_TO_CHILD]);
+  edge.childEnds();
+  edge.gate.releaseSpawn();
+  expect(await running).toBe(SIGTERM_EXIT);
+});
+
+test("a failed runner allows exactly one fallback only while the launcher can claim the ticket", async () => {
+  const unsettled = "could not settle the launch's hand-off";
+  // A program about to run in place first gets its own signals back.
+  const handedBack = ["guard", "release"];
+  for (const [label, options, exit, line, events] of [
+    [
+      "killed",
+      { isSpawnHeld: true, exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" },
+      undefined,
+      `(exit ${SIGKILL_EXIT}); the program runs in place`,
+      handedBack,
+    ],
+    [
+      "ready only",
+      { isSpawnHeld: true, exitCode: CHILD_FAILURE_EXIT },
+      undefined,
+      `(exit ${CHILD_FAILURE_EXIT}); the program runs in place`,
+      handedBack,
+    ],
+    ["missing ticket", { isSpawnHeld: true }, UNCLAIMED_EXIT, unsettled, []],
+    ["unlink failed", { hasClaimError: true, isReadyAtSpawn: false }, UNCLAIMED_EXIT, unsettled, []],
+  ] as const) {
+    const edge = edgeOf(options);
     const running = createPipeEscape(edge.deps).run(ARGS);
     await edge.gate.whenSpawned;
-    edge.send("SIGINT");
+    if (label === "ready only") {
+      edge.childStarts();
+      edge.childPublishesReady();
+      edge.childEnds();
+    }
+    if (label === "missing ticket") {
+      edge.files.delete(handoffFileOf(HANDOFF_DIR));
+    }
+    edge.gate.releaseSpawn();
+    expect(await Promise.race([running, nextTurn()]), label).toBe(exit);
+    expect(edge.lines, label).toEqual([expect.stringContaining(line)]);
+    expect(edge.signalEvents, label).toEqual([...events]);
+    expect(edge.spawned, label).toHaveLength(1);
     edge.send("SIGTERM");
-    expect(await Promise.race([running, nextTurn()])).toBe(SIGINT_EXIT);
-    expect(edge.killed).toEqual([]);
-    expect(edge.files.size).toBe(0);
-  });
+    expect(edge.killed, label).toEqual([]);
+    expect(edge.files.size, label).toBe(0);
+    expect(edge.removedDirs, label).toEqual([HANDOFF_DIR]);
+    expect(await lateRunOf(edge), label).toEqual(REFUSED_LATE_RUN);
+  }
+});
 
-  test("a published pid cannot take the launch away from a stop that claims first", async () => {
-    const edge = edgeOf({ isSpawnHeld: true });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    edge.childStarts();
-    edge.childPublishesReady();
-    edge.send("SIGTERM");
-    expect(edge.childClaims()).toBe(false);
-    expect(await Promise.race([running, nextTurn()])).toBe(SIGTERM_EXIT);
-    expect(edge.killed).toEqual([]);
-  });
-
-  test("INT then TERM both reach the claimant before the launcher has seen readiness", async () => {
-    const edge = edgeOf({ isSpawnHeld: true, exitCode: SIGTERM_EXIT });
+test("a failed runner waits for its live claimant after exactly one TERM, regardless of who sent it", async () => {
+  for (const [label, options, prior] of [
+    ["runner killed", { exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" }, []],
+    ["already stopped", { exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" }, [TERM_TO_CHILD]],
+    ["runner error", { exitCode: CHILD_FAILURE_EXIT }, []],
+  ] as const) {
+    const edge = edgeOf({ isSpawnHeld: true, ...options });
     const running = createPipeEscape(edge.deps).run(ARGS);
     await edge.gate.whenSpawned;
     startChild(edge);
-    edge.send("SIGINT");
-    edge.send("SIGTERM");
-    await nextTurn();
-    expect(edge.killed).toEqual([{ pid: CHILD_PID, signal: "SIGINT" }, TERM_TO_CHILD]);
+    if (prior.length > 0) {
+      await nextTurn();
+      edge.send("SIGTERM");
+    }
+    expect(edge.killed, label).toEqual([...prior]);
+    edge.gate.releaseSpawn();
+    expect(await Promise.race([running, nextTurn()]), label).toBe("waiting");
+    expect(edge.killed, label).toEqual([TERM_TO_CHILD]);
     edge.childEnds();
-    edge.gate.releaseSpawn();
-    expect(await running).toBe(SIGTERM_EXIT);
-  });
+    expect(await running, label).toBe(options.exitCode);
+    expect(edge.removedDirs, label).toEqual([HANDOFF_DIR]);
+    expect(edge.killed, label).toEqual([TERM_TO_CHILD]);
+  }
 });
 
-describe("an unowned hand-off", () => {
-  test("TERM still ends the launch when the hand-off file has disappeared without a claimant", async () => {
-    const edge = edgeOf({ isSpawnHeld: true });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    edge.files.delete(handoffFileOf(HANDOFF_DIR));
-    edge.send("SIGTERM");
-    expect(await Promise.race([running, nextTurn()])).toBe(SIGTERM_EXIT);
-    expect(edge.killed).toEqual([]);
-  });
+test("a program exit of 255 remains 255, including after a stop", async () => {
+  const edge = edgeOf({ exitCode: PROGRAM_EXIT_255 });
+  expect(await createPipeEscape(edge.deps).run(ARGS)).toBe(PROGRAM_EXIT_255);
+  const stopped = edgeOf({ isSpawnHeld: true, exitCode: PROGRAM_EXIT_255 });
+  const running = createPipeEscape(stopped.deps).run(ARGS);
+  await stopped.gate.whenSpawned;
+  startChild(stopped);
+  await nextTurn();
+  stopped.send("SIGTERM");
+  expect(stopped.killed).toEqual([TERM_TO_CHILD]);
+  stopped.childEnds();
+  stopped.gate.releaseSpawn();
+  expect(await running).toBe(PROGRAM_EXIT_255);
 });
 
-describe("the runner ends without a claimed launch", () => {
-  test("a killed runner leaves one run in place, and a late child launches nothing", async () => {
-    const edge = edgeOf({
-      isSpawnHeld: true,
-      exitCode: SIGKILL_EXIT,
-      spawnSignal: "SIGKILL",
-    });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    edge.gate.releaseSpawn();
-    expect(await running).toBeUndefined();
-    expect(edge.lines).toEqual([expect.stringContaining("runs in place")]);
-    expect(edge.files.size).toBe(0);
-    expect(await lateRunOf(edge)).toEqual(REFUSED_LATE_RUN);
-  });
-
-  test("a ready file alone does not prevent a run in place", async () => {
-    const edge = edgeOf({ isSpawnHeld: true, exitCode: CHILD_FAILURE_EXIT });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    edge.childStarts();
-    edge.childPublishesReady();
-    edge.childEnds();
-    edge.gate.releaseSpawn();
-    expect(await running).toBeUndefined();
-    expect(edge.spawned).toHaveLength(1);
-    expect(edge.removedDirs).toEqual([HANDOFF_DIR]);
-    expect(edge.lines).toEqual([expect.stringContaining(`exit ${CHILD_FAILURE_EXIT}`)]);
-    expect(edge.lines[0]).toContain("runs in place");
-    expect(edge.signalEvents).toEqual(["guard", "release"]);
-    edge.send("SIGTERM");
-    expect(edge.killed).toEqual([]);
-    expect(edge.files.size).toBe(0);
-    expect(await lateRunOf(edge)).toEqual(REFUSED_LATE_RUN);
-  });
-
-  test("a missing hand-off and no ready pid fails instead of hanging or falling back", async () => {
-    const edge = edgeOf({ isSpawnHeld: true });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    edge.files.delete(handoffFileOf(HANDOFF_DIR));
-    edge.gate.releaseSpawn();
-    expect(await Promise.race([running, nextTurn()])).toBe(UNCLAIMED_EXIT);
-    expect(edge.removedDirs).toEqual([HANDOFF_DIR]);
-  });
-
-  test("an unlink error with no claimant fails instead of hanging or falling back", async () => {
-    const edge = edgeOf({ hasClaimError: true, isReadyAtSpawn: false });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    expect(await Promise.race([running, nextTurn()])).toBe(UNCLAIMED_EXIT);
-    expect(edge.removedDirs).toEqual([HANDOFF_DIR]);
-  });
-});
-
-describe("the runner ends after the run inside won the claim", () => {
-  test("a killed runner waits for its child, escalates only at the TERM deadline and returns its own signal", async () => {
-    const edge = edgeOf({
-      isSpawnHeld: true,
-      exitCode: SIGKILL_EXIT,
-      spawnSignal: "SIGKILL",
-    });
+test("only a visible claimant is signalled at the grace boundaries, and neither kind can hang the launch", async () => {
+  const killed = [TERM_TO_CHILD, { pid: CHILD_PID, signal: "SIGKILL" }];
+  const signalled = { exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" };
+  for (const [state, options, initial, final] of [
+    ["obeys KILL", signalled, [TERM_TO_CHILD], killed],
+    ["wedged", { exitCode: CHILD_FAILURE_EXIT }, [TERM_TO_CHILD], killed],
+    ["obscured", signalled, [], []],
+  ] as const) {
+    const edge = edgeOf({ isSpawnHeld: true, ...options });
     const running = createPipeEscape(edge.deps).run(ARGS);
     await edge.gate.whenSpawned;
     startChild(edge);
+    if (state === "obscured") {
+      edge.obscuredPids.add(CHILD_PID);
+    }
     edge.gate.releaseSpawn();
-    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
-    expect(edge.killed).toEqual([TERM_TO_CHILD]);
+    expect(await Promise.race([running, nextTurn()]), state).toBe("waiting");
     await wakeTicks(edge, TERM_ESCALATE_TICKS - 1);
-    expect(edge.killed).toEqual([TERM_TO_CHILD]);
-    edge.gate.wakeTicks();
-    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
-    expect(edge.killed).toEqual([TERM_TO_CHILD, { pid: CHILD_PID, signal: "SIGKILL" }]);
-    edge.childEnds();
-    expect(await running).toBe(SIGKILL_EXIT);
-    expect(edge.removedDirs).toEqual([HANDOFF_DIR]);
-  });
-
-  test("the launcher waits without sending a second TERM if a stop already went to the run", async () => {
-    const edge = edgeOf({
-      isSpawnHeld: true,
-      exitCode: SIGKILL_EXIT,
-      spawnSignal: "SIGKILL",
-    });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    startChild(edge);
-    await nextTurn();
-    edge.send("SIGTERM");
-    expect(edge.killed).toEqual([TERM_TO_CHILD]);
-    edge.gate.releaseSpawn();
-    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
-    expect(edge.killed).toEqual([TERM_TO_CHILD]);
-    edge.childEnds();
-    expect(await running).toBe(SIGKILL_EXIT);
-  });
-
-  test("an ordinary runner error still terminates a claimed run that is alive", async () => {
-    const edge = edgeOf({ isSpawnHeld: true, exitCode: CHILD_FAILURE_EXIT });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    startChild(edge);
-    edge.gate.releaseSpawn();
-    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
-    expect(edge.killed).toEqual([TERM_TO_CHILD]);
-    edge.childEnds();
-    expect(await running).toBe(CHILD_FAILURE_EXIT);
-  });
-});
-
-describe("a claimed run's normal exit", () => {
-  test("a program exit of 255 remains 255, including after a stop", async () => {
-    const edge = edgeOf({ exitCode: PROGRAM_EXIT_255 });
-    expect(await createPipeEscape(edge.deps).run(ARGS)).toBe(PROGRAM_EXIT_255);
-    const stopped = edgeOf({ isSpawnHeld: true, exitCode: PROGRAM_EXIT_255 });
-    const running = createPipeEscape(stopped.deps).run(ARGS);
-    await stopped.gate.whenSpawned;
-    startChild(stopped);
-    await nextTurn();
-    stopped.send("SIGTERM");
-    expect(stopped.killed).toEqual([TERM_TO_CHILD]);
-    stopped.childEnds();
-    stopped.gate.releaseSpawn();
-    expect(await running).toBe(PROGRAM_EXIT_255);
-  });
-
-  test("gives up cleanly after SIGKILL grace ticks if a wedged process still appears alive", async () => {
-    const edge = edgeOf({ isSpawnHeld: true, exitCode: CHILD_FAILURE_EXIT });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    startChild(edge);
-    edge.gate.releaseSpawn();
-    await nextTurn();
-
-    await wakeTicks(edge, TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS - 1);
-    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
-    expect(edge.lines).toEqual([]);
-    edge.gate.wakeTicks();
-    expect(await running).toBe(CHILD_FAILURE_EXIT);
-    expect(edge.lines.some((line) => line.includes("SIGKILL"))).toBe(true);
-  });
-});
-
-describe("a claimed run the host cannot answer for", () => {
-  test("is sent no signal, is waited for to the same bound, and the launch then ends", async () => {
-    const edge = edgeOf({ isSpawnHeld: true, exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" });
-    const running = createPipeEscape(edge.deps).run(ARGS);
-    await edge.gate.whenSpawned;
-    startChild(edge);
-    edge.obscuredPids.add(CHILD_PID);
-    edge.gate.releaseSpawn();
-    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
-    await wakeTicks(edge, TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS);
-    expect(await running).toBe(SIGKILL_EXIT);
-    expect(edge.killed).toEqual([]);
-  });
+    expect(edge.killed, state).toEqual([...initial]);
+    await wakeTicks(edge, 1);
+    expect(edge.killed, state).toEqual([...final]);
+    if (state === "obeys KILL") {
+      edge.childEnds();
+    } else {
+      await wakeTicks(edge, KILL_GIVE_UP_TICKS - 1);
+    }
+    const beforeDeadline = await Promise.race([running, nextTurn()]);
+    expect(edge.lines, state).toEqual([]);
+    await wakeTicks(edge, 1);
+    expect(beforeDeadline === "waiting", state).toBe(state !== "obeys KILL");
+    expect(await running, state).toBe(options.exitCode);
+    expect(edge.killed, state).toEqual([...final]);
+    expect(
+      edge.lines.some((line) => line.includes("SIGKILL")),
+      state,
+    ).toBe(state !== "obeys KILL");
+  }
 });

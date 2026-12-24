@@ -10,6 +10,42 @@ import { startUnawaited } from "./_unawaited.ts";
 
 const MODAL_HOLD_WINDOW_MS = 20_000;
 
+function describeMessagingModalHold(daemons: DurabilityDaemons): void {
+  describe("messaging modal hold", () => {
+    test("opening one seat's modal queue releases it in order without moving the other seat's deadline", async () => {
+      const world = await daemons.boot(["builder-a", "builder-b"]);
+      world.terminal("builder-b").showModal();
+      const blocked = accepted(world.messaging, { recipient: "builder-b", text: "ping" });
+      world.terminal("builder-a").showModal();
+      const sent = accepted(world.messaging, { recipient: "builder-a", text: "first" });
+
+      await world.pump();
+      expect(world.outbox.get(sent.messageId)?.state).toBe("actuating");
+      expect(world.outbox.get(sent.messageId)?.heldAt).toBe(WORLD_START_MS);
+      expect(world.pasted).toHaveLength(0);
+      world.clock.advance(1);
+      accepted(world.messaging, { recipient: "builder-a", text: "second" });
+      await world.pump();
+      expect(world.pasted).toHaveLength(0);
+      world.terminal("builder-a").clearModal();
+      await world.pump();
+      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
+      expect(world.outbox.get(sent.messageId)?.heldAt).toBeUndefined();
+      expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: second"]);
+      const elapsed = world.clock.now() - WORLD_START_MS;
+      world.clock.advance(MODAL_HOLD_WINDOW_MS - elapsed - 1);
+      await world.pump();
+      expect(world.outbox.get(blocked.messageId)?.state).toBe("actuating");
+
+      world.clock.advance(1);
+      await world.pump();
+      expect(world.outbox.get(blocked.messageId)?.state).toBe("failed");
+      expect(world.outbox.get(blocked.messageId)?.failureReason).toBe("modal-held");
+      expect(world.pasted.map((paste) => paste.text)).toEqual(["host: first", "host: second"]);
+    });
+  });
+}
+
 function describeMessagingModalHoldRestart(daemons: DurabilityDaemons): void {
   describe("messaging modal hold across a stopping daemon", () => {
     test("the 20 s window runs from the first hold and survives a restart", async () => {
@@ -68,16 +104,22 @@ function describeMessagingModalHoldOrder(daemons: DurabilityDaemons): void {
     test("a modal holds an agent queue in order across restart but cannot delay rejection of a shell paste", async () => {
       const world = await daemons.boot();
       const shell = await world.seat("builder-b", { provider: "/bin/bash" });
+      const clearShell = await world.seat("builder-c", { provider: "/bin/bash" });
       shell.showModal();
       world.terminal("builder-a").showModal();
       const first = accepted(world.messaging, { recipient: "builder-a", text: "first" });
-      const unsafe = accepted(world.messaging, { recipient: shell.seat, text: "first" });
+      const unsafe = [shell, clearShell].map(({ seat }) => ({
+        seat,
+        messageId: accepted(world.messaging, { recipient: seat, text: "first" }).messageId,
+      }));
       await world.pump();
-      expect(world.outbox.get(unsafe.messageId)).toMatchObject({
-        state: "failed",
-        failureReason: "shell seat: submit types and executes",
-      });
-      expect(world.typed(shell.seat)).toBe("");
+      for (const { seat, messageId } of unsafe) {
+        expect(world.outbox.get(messageId), seat).toMatchObject({
+          state: "failed",
+          failureReason: "shell seat: submit types and executes",
+        });
+        expect(world.typed(seat), seat).toBe("");
+      }
       expect(world.pasted).toEqual([]);
       expect(world.outbox.get(first.messageId)).toMatchObject({ state: "actuating", heldAt: WORLD_START_MS });
       world.clock.advance(1);
@@ -144,26 +186,15 @@ function describeMessagingModalProbes(daemons: DurabilityDaemons): void {
 
 function describeMessagingModalWorkingLine(daemons: DurabilityDaemons): void {
   describe("messaging modal hold over a seat showing its working line", () => {
-    test("a seat showing its working line is not held by dialog-shaped words at the bottom of its frame", async () => {
-      const world = await daemons.boot();
-      world.terminal("builder-a").showWorking();
-      world.terminal("builder-a").showModal();
-      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
-
-      await world.pump();
-      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
-      expect(world.outbox.get(sent.messageId)?.heldAt).toBeUndefined();
-      expect(world.pasted).toHaveLength(1);
-    });
-
-    test("the same dialog-shaped frame holds the paste once the working line is gone", async () => {
+    test("dialog-shaped words hold new pastes only after the working line disappears", async () => {
       const world = await daemons.boot();
       world.terminal("builder-a").showWorking();
       world.terminal("builder-a").showModal();
       const first = accepted(world.messaging, { recipient: "builder-a", text: "first" });
       await world.pump();
       expect(world.outbox.get(first.messageId)?.state).toBe("actuated");
-
+      expect(world.outbox.get(first.messageId)?.heldAt).toBeUndefined();
+      expect(world.pasted).toHaveLength(1);
       world.clock.advance(1);
       const second = accepted(world.messaging, { recipient: "builder-a", text: "second" });
       world.terminal("builder-a").clearWorking();
@@ -182,6 +213,7 @@ function describeMessagingModalWorkingLine(daemons: DurabilityDaemons): void {
 
 /** What the modal hold must show over any outbox. */
 export function defineModalContract(daemons: DurabilityDaemons): void {
+  describeMessagingModalHold(daemons);
   describeMessagingModalWorkingLine(daemons);
   describeMessagingModalHoldRestart(daemons);
   describeMessagingModalHoldOrder(daemons);

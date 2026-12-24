@@ -28,28 +28,22 @@ describe("a terminal that takes no input while the seat lives on", () => {
     expect(world.program.escapes()).toBe(0);
   });
 
-  test("when it takes no key, the message is refused with nothing typed, not answered as a seat that ended", async () => {
-    const world = await bridgeWorld();
-    terminalOf(world).refuseInput("holderUnreachable");
-
-    const answer = await enterText(world, "hello");
-
-    expect(answer).toMatchObject({ kind: "refused", reason: "terminal-input-refused" });
-    expect(world.program.received()).toEqual([]);
-  });
-
-  test("when it refuses a key after taking some, the answer is uncertain, so the message is never typed again", async () => {
+  test("refusal before any key is safe to retry; after the first accepted key it is uncertain", async () => {
     const world = await bridgeWorld();
     const terminal = terminalOf(world);
-    const process = world.features.launcher.processes.at(-1);
-    world.features.launcher.runProgram(process?.pid ?? 0, (bytes: Uint8Array): void => {
-      world.program.input(bytes);
-      terminal.refuseInput("holderUnreachable");
+    terminal.refuseInput("holderUnreachable");
+    expect(await enterText(world, "hello")).toMatchObject({
+      kind: "refused",
+      reason: "terminal-input-refused",
     });
+    expect(world.program.received()).toEqual([]);
+    terminal.refuseInput(undefined);
+    world.program.afterInput((): void => terminal.refuseInput("holderUnreachable"));
 
     const answer = await enterText(world, "hello");
 
     expect(answer).toMatchObject({ kind: "uncertain", reason: "terminal-input-refused" });
+    expect(world.program.box()).toBe("hello");
     expect(world.program.received().filter((keys) => keys === "\r")).toHaveLength(0);
   });
 });

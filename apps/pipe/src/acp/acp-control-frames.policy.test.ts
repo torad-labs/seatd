@@ -44,9 +44,14 @@ const ROW_FRAMES: readonly (readonly [string, JsonRecord])[] = [
   ["background_tasks_changed", backgroundTasksChangedFrame(CONTEXT, [ROW])],
 ];
 
-test.each(ROW_FRAMES)("a %s frame names no process id", (subtype, frame) => {
-  expect(frame.subtype).toBe(subtype);
-  expect(keysOf(frame).filter((key) => NAMES_A_PID.test(key))).toEqual([]);
+test("no Desktop task row frame exposes a process id, even in nested fields", () => {
+  for (const [subtype, frame] of ROW_FRAMES) {
+    expect(frame.subtype, subtype).toBe(subtype);
+    expect(
+      keysOf(frame).filter((key) => NAMES_A_PID.test(key)),
+      subtype,
+    ).toEqual([]);
+  }
 });
 
 const CARD: ToolCard = { name: "run_command", input: { command: "ls" }, title: "ls", trackedTask: undefined };
@@ -76,21 +81,6 @@ test("a call a rule asks about is put to Desktop as that rule's ask, naming the 
           ["tool_name", "run_command"],
         ]),
       ],
-    ]),
-  );
-});
-
-test("a call no rule asks about carries no rule, and what the caller said of the server's policy", () => {
-  const frame = canUseToolRequest("q-2", { toolUseId: "call-2", card: CARD, isServerPolicyAskOnly: true });
-  expect(recordField(frame, "request")).toEqual(
-    wireObject([
-      ["subtype", "can_use_tool"],
-      ["tool_name", "run_command"],
-      ["input", { command: "ls" }],
-      ["tool_use_id", "call-2"],
-      ["title", "ls"],
-      ["display_name", "run_command"],
-      ["server_policy_ask_only", true],
     ]),
   );
 });

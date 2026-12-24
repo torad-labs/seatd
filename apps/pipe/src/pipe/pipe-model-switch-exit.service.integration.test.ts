@@ -59,84 +59,92 @@ async function closeCaller(host: Scene["host"]): Promise<void> {
   await until(() => !host.isReadingCaller(), "the launcher finished reading from Desktop");
 }
 
-test("exit during a deferred switch errors the unanswered withdrawal and closes the unanswered prompt", async () => {
-  await onSession(
-    launchArgsOn(GEMINI),
-    async (scene) => {
-      await openControls(scene);
-      expect(await finishAfterChildExit(scene)).toBe(PROGRAM_EXIT);
-      const withdrawal = linesFor(scene, "withdraw").map((line): unknown => JSON.parse(line));
-      expect({ withdrawal, prompt: linesFor(scene, "ask-at-exit") }).toEqual({
-        withdrawal: [
-          {
-            type: "control_response",
-            response: expect.objectContaining({ subtype: "error", error: expect.stringContaining("exited") }),
-          },
-        ],
-        prompt: [ASK, '{"type":"control_cancel_request","request_id":"ask-at-exit"}'],
-      });
-      expect(scene.host.started).toHaveLength(1);
-    },
-    { firstLines: [BRIEF] },
-  );
+test("exit settles only outstanding controls, preserving a withdrawal reply already in flight", async () => {
+  for (const [label, prompts] of [
+    ["unanswered", [ASK, '{"type":"control_cancel_request","request_id":"ask-at-exit"}']],
+    ["answered", [ASK]],
+  ] as const) {
+    await onSession(
+      launchArgsOn(GEMINI),
+      async (scene) => {
+        await openControls(scene);
+        let expected: unknown = {
+          type: "control_response",
+          response: expect.objectContaining({ subtype: "error", error: expect.stringContaining("exited") }),
+        };
+        if (label === "answered") {
+          scene.host.send(`${ANSWER}\n`);
+          await until(
+            () => inputOf(scene.first).includes(ANSWER),
+            "the program received the permission answer",
+          );
+          scene.first?.say(WITHDRAWN);
+          expected = JSON.parse(WITHDRAWN);
+        }
+        expect(linesFor(scene, "withdraw"), label).toBeEmpty();
+        expect(await finishAfterChildExit(scene), label).toBe(PROGRAM_EXIT);
+        const withdrawal = linesFor(scene, "withdraw");
+        expect(
+          withdrawal.map((line): unknown => JSON.parse(line)),
+          label,
+        ).toEqual([expected]);
+        expect(linesFor(scene, "ask-at-exit"), label).toEqual([...prompts]);
+        expect(scene.host.started, label).toHaveLength(1);
+        const results = scene.seen().filter((line) => line.includes('"type":"result"'));
+        const queued: unknown[] = [];
+        if (label === "unanswered") {
+          queued.push(expect.stringContaining('"user_message_uuid":"queued-M"'));
+        }
+        expect(results, label).toEqual([expect.stringContaining('"user_message_uuid":"brief-1"'), ...queued]);
+        expect(withdrawal.includes(WITHDRAWN), label).toBe(label === "answered");
+      },
+      { firstLines: [BRIEF] },
+    );
+  }
 });
 
-test("exit drains the real withdrawal reply and leaves a permission answer already delivered alone", async () => {
-  await onSession(
-    launchArgsOn(GEMINI),
-    async (scene) => {
-      await openControls(scene);
-      scene.host.send(`${ANSWER}\n`);
-      await until(() => inputOf(scene.first).includes(ANSWER), "the program received the permission answer");
-      scene.first?.say(WITHDRAWN);
-      expect(linesFor(scene, "withdraw")).toBeEmpty();
-      expect(await finishAfterChildExit(scene)).toBe(PROGRAM_EXIT);
-      expect(linesFor(scene, "withdraw")).toEqual([WITHDRAWN]);
-      expect(linesFor(scene, "ask-at-exit")).toEqual([ASK]);
-      expect(scene.seen().filter((line) => line.includes('"type":"result"'))).toEqual([
-        expect.stringContaining('"user_message_uuid":"brief-1"'),
-      ]);
-      expect(scene.host.started).toHaveLength(1);
-    },
-    { firstLines: [BRIEF] },
-  );
-});
-
-for (const atExit of ["brief running", "M queued", "M running"]) {
-  test(`when the old translator exits with ${atExit}, Desktop gets the unfinished results and one failed switch, with no new child`, async () => {
+test("the old translator's exit preserves completed work and fails only outstanding messages and switch", async () => {
+  const ended = resultFor("brief-1");
+  for (const [atExit, said, brief] of [
+    ["brief running", [], '"is_error":true'],
+    ["M queued", [ended], ended],
+    ["M running", [ended, echoOf(MESSAGE)], ended],
+  ] as const) {
     await onSession(
       launchArgsOn(GEMINI),
       async (scene) => {
         await queueMessage(scene);
         await askToSwitch(scene);
-        if (atExit !== "brief running") {
-          scene.first?.say(resultFor("brief-1"));
+        for (const line of said) {
+          scene.first?.say(line);
         }
-        if (atExit === "M running") {
-          scene.first?.say(echoOf(MESSAGE));
-        }
-        expect(scene.host.isReadingCaller()).toBe(true);
-        expect(await finishAfterChildExit(scene)).toBe(PROGRAM_EXIT);
+        expect(scene.host.isReadingCaller(), atExit).toBe(true);
+        expect(await finishAfterChildExit(scene), atExit).toBe(PROGRAM_EXIT);
         const results = scene.seen().filter((line) => line.includes('"type":"result"'));
-        const answers = scene.seen().filter((line) => line.includes('"request_id":"r-fable"'));
-        expect(scene.host.started).toHaveLength(1);
-        expect(results).toHaveLength(2);
-        let brief = resultFor("brief-1");
-        if (atExit === "brief running") {
-          brief = '"is_error":true';
-        }
-        expect(results[0]).toContain(brief);
-        expect(results[0]).toContain('"user_message_uuid":"brief-1"');
-        expect(results[1]).toContain('"user_message_uuid":"queued-M"');
-        expect(results[1]).toContain('"is_error":true');
-        expect(answers).toHaveLength(1);
-        expect(answers[0]).toContain('"subtype":"error"');
-        expect(answers[0]).toContain("The session ended before the model was changed.");
+        expect(scene.host.started, atExit).toHaveLength(1);
+        expect(results, atExit).toEqual([
+          expect.stringContaining('"user_message_uuid":"brief-1"'),
+          expect.stringContaining('"user_message_uuid":"queued-M"'),
+        ]);
+        expect(results[0], atExit).toContain(brief);
+        expect(results[1], atExit).toContain('"is_error":true');
+        expect(
+          linesFor(scene, "r-fable").map((line): unknown => JSON.parse(line)),
+          atExit,
+        ).toMatchObject([
+          {
+            type: "control_response",
+            response: {
+              subtype: "error",
+              error: expect.stringContaining("The session ended before the model was changed."),
+            },
+          },
+        ]);
       },
       { firstLines: [BRIEF] },
     );
-  });
-}
+  }
+});
 
 test("failed replacement and rollback also settle each later held message and selection without sending them", async () => {
   await onSession(

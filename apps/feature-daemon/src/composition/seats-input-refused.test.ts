@@ -10,7 +10,7 @@ import { bytes } from "./_seats-fixtures.ts";
  */
 
 describe("keys to a seat whose terminal takes no input", () => {
-  test("typed at once, they are refused with the reason, nothing reaches the terminal, and a record of the write is not made", async () => {
+  test("a known refusal is immediate both inside and outside a submit turn and never records a write", async () => {
     const world = createSeatWorld();
     const seat = await world.spawned(spawnRequest("eli-1"));
     const seatProcess = world.processOf(seat);
@@ -20,7 +20,15 @@ describe("keys to a seat whose terminal takes no input", () => {
     const refused = world.seats.write(seat.seat, bytes("during"), {
       beforeTyping: () => recorded.push("attributed"),
     });
+    const turn = await holdTurn(world, seat.seat);
+    const queued = world.seats.write(seat.seat, bytes("behind submit"), {
+      beforeTyping: () => recorded.push("queued"),
+    });
     seatProcess.refuseInput(undefined);
+    turn.release();
+    await turn.ended;
+    expect(queued).toEqual(refused);
+    expect(typedInto(seatProcess)).toEqual([]);
     const taken = world.seats.write(seat.seat, bytes("after"), {
       beforeTyping: () => recorded.push("attributed"),
     });
@@ -33,52 +41,32 @@ describe("keys to a seat whose terminal takes no input", () => {
     expect(typedInto(seatProcess)).toEqual(["after"]);
     expect(recorded).toEqual(["attributed"]);
   });
-
-  test("queued behind a submit while the terminal is known to refuse them, they are refused at once and never typed when it returns", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const seatProcess = world.processOf(seat);
-    const turn = await holdTurn(world, seat.seat);
-
-    seatProcess.refuseInput("holderUnreachable");
-    const refused = world.seats.write(seat.seat, bytes("during"));
-    seatProcess.refuseInput(undefined);
-    turn.release();
-    await turn.ended;
-    expect(world.seats.write(seat.seat, bytes("after")).ok).toBe(true);
-    await until(() => seatProcess.written.length > 0);
-
-    expect(refused).toMatchObject({
-      ok: false,
-      error: { kind: "inputRefused", reason: "holderUnreachable" },
-    });
-    expect(typedInto(seatProcess)).toEqual(["after"]);
-  });
 });
 
 describe("keys queued behind a submit, and a record of the write", () => {
-  test.each([
-    { reason: "holderUnreachable", detail: "were refused by the terminal and not sent" },
-    { reason: "holderLost", detail: "is uncertain; not retrying" },
-  ] as const)("queued keys are not retried and the log distinguishes $reason", async ({ reason, detail }) => {
+  test("each queued write records its own refusal or uncertainty and neither replays after a successful key", async () => {
     const world = createSeatWorld();
     const seat = await world.spawned(spawnRequest("eli-1"));
     const seatProcess = world.processOf(seat);
-    const turn = await holdTurn(world, seat.seat);
-
-    const admitted = world.seats.write(seat.seat, bytes("queued"));
-    seatProcess.refuseInput(reason);
-    turn.release();
-    await turn.ended;
-    await until(() => world.logger.lines().some((line) => line.message.includes(detail)));
-    seatProcess.refuseInput(undefined);
-    expect(world.seats.write(seat.seat, bytes("after")).ok).toBe(true);
-
-    expect(admitted).toEqual({ ok: true, value: undefined });
-    expect(typedInto(seatProcess)).toEqual(["after"]);
+    const received: string[] = [];
+    for (const [reason, detail] of [
+      ["holderUnreachable", "were refused by the terminal and not sent"],
+      ["holderLost", "is uncertain; not retrying"],
+    ] as const) {
+      const turn = await holdTurn(world, seat.seat);
+      expect(world.seats.write(seat.seat, bytes("queued")), reason).toEqual({ ok: true, value: undefined });
+      seatProcess.refuseInput(reason);
+      turn.release();
+      await turn.ended;
+      await until(() => world.logger.lines().some((line) => line.message.includes(detail)));
+      seatProcess.refuseInput(undefined);
+      expect(world.seats.write(seat.seat, bytes("after")).ok, reason).toBe(true);
+      received.push("after");
+      expect(typedInto(seatProcess), reason).toEqual(received);
+    }
   });
 
-  test("a record of the write that throws stops it before any byte is sent", async () => {
+  test("a journal failure blocks only that write; immediate keys still report acceptance or backpressure", async () => {
     const world = createSeatWorld();
     const seat = await world.spawned(spawnRequest("eli-1"));
     const seatProcess = world.processOf(seat);
@@ -92,13 +80,6 @@ describe("keys queued behind a submit, and a record of the write", () => {
     ).toThrow("the journal is unavailable");
 
     expect(typedInto(seatProcess)).toEqual([]);
-  });
-
-  test("a write that was taken by the terminal at once, and a later submit key refused, answers each for itself", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const seatProcess = world.processOf(seat);
-
     expect(world.seats.writeNow(seat.seat, bytes("one")).ok).toBe(true);
     seatProcess.refuseInput("holderBacklogged");
     const refused = world.seats.writeNow(seat.seat, bytes("two"));

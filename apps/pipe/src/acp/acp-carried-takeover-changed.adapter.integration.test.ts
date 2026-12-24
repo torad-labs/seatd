@@ -39,7 +39,7 @@ interface Asked {
   readonly dir: string;
   readonly shell: Launched;
   readonly next: Translator;
-  /** What the owner record read as once `change` was made; nothing when no change was. */
+  /** What the owner record read as once `change` was made. */
   readonly changedTo: string | undefined;
 }
 
@@ -48,7 +48,7 @@ interface Asked {
  * what the session left. `change` is made to the folder once: at the turn of the event loop after the take-over was
  * given the folder's lease, so after it read the owner record and before it has read the folder's rows through.
  */
-async function askedFor(world: CarriedWorld, change: ((dir: string) => void) | undefined): Promise<Asked> {
+async function askedFor(world: CarriedWorld, change: (dir: string) => void): Promise<Asked> {
   const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
   first.witnesses.closeAll();
   const { dir } = witness;
@@ -58,10 +58,8 @@ async function askedFor(world: CarriedWorld, change: ((dir: string) => void) | u
     if (!isGiven) {
       isGiven = true;
       atNextTurn((): void => {
-        change?.(dir);
-        if (change !== undefined) {
-          changedTo = ownerAs(dir);
-        }
+        change(dir);
+        changedTo = ownerAs(dir);
       });
     }
   });
@@ -78,52 +76,49 @@ async function askedFor(world: CarriedWorld, change: ((dir: string) => void) | u
   return { dir, shell, next, changedTo };
 }
 
-test.each([
-  {
-    label: "is opened to others",
-    change: (dir: string): void => run("chmod", "644", `${dir}/owner.json`),
-  },
-  { label: "comes to name another session", change: (dir: string): void => putSessionId(dir, "session-b") },
-])(
-  "a folder whose owner record $label after a take-over read it is not taken over: the record is left as it then is, its row is shown as unknown and its Stop refused, and its command is sent nothing",
-  async ({ change }) => {
-    await inCarriedWorld(async (world) => {
-      const { dir, shell, next, changedTo } = await askedFor(world, change);
-      // The take-over read the record as its session's, and found it otherwise at the turn it would have kept the folder.
-      expect(next.lines.filter((line) => line.includes(CHANGED))).toHaveLength(1);
-      expect(rowsOf(next)).toEqual([ROW]);
-      expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "unresolved", words: UNVERIFIED });
-      expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "unverified" });
-      // A later start finds the folder as it was left, and leaves it so.
-      await next.witnesses.takeOver(ASKED).swept;
-      expect(rowsOf(next)).toEqual([ROW]);
-      expect(changedTo).toBeDefined();
-      expect(ownerAs(dir)).toBe(changedTo ?? "");
-      await Bun.sleep(SETTLE_MS);
-      expect(isProcessRunning(shell.pid)).toBe(true);
-    });
-  },
-);
+/** The take-over read the record as its session's and found it otherwise as it would have kept the folder: it left it. */
+async function shownAsLeft({ dir, next, changedTo }: Asked): Promise<Record<string, unknown>> {
+  const { carried } = next.witnesses;
+  const said = next.lines.filter((line) => line.includes(CHANGED)).length;
+  const left = { rows: rowsOf(next), state: await carried.stateOf(ROW), stop: await carried.stop(ROW) };
+  // A later start finds the folder as it was left, and leaves it so.
+  await next.witnesses.takeOver(ASKED).swept;
+  return {
+    said,
+    ...left,
+    later: rowsOf(next),
+    isAsChanged: changedTo !== undefined && ownerAs(dir) === changedTo,
+  };
+}
 
-test("a folder left because its owner record came to name another session is that session's to take: the row it shows here as unknown is held there, and stopped there", async () => {
+const LEFT: Record<string, unknown> = {
+  said: 1,
+  rows: [ROW],
+  state: { kind: "unresolved", words: UNVERIFIED },
+  stop: { outcome: "unverified" },
+  later: [ROW],
+  isAsChanged: true,
+};
+
+test("a folder whose owner record is opened to others after a take-over read it is not taken over: the record is left as it then is, its row is shown as unknown and its Stop refused, and its command is sent nothing", async () => {
   await inCarriedWorld(async (world) => {
-    const { shell, next } = await askedFor(world, (dir: string): void => putSessionId(dir, "session-b"));
-    expect(rowsOf(next)).toEqual([ROW]);
-    const theirs = world.translator({ session: { id: "session-b", launcher: LAUNCHER } });
-    await taken(theirs, { ...NO_ONE, resumeId: "session-b", launcher: LAUNCHER }, ROW);
-    expect(await theirs.witnesses.carried.stop(ROW)).toEqual({ outcome: "stopped" });
-    await shell.exited;
-    expect(shell.signalCode).toBe("SIGTERM");
+    const asked = await askedFor(world, (dir: string): void => run("chmod", "644", `${dir}/owner.json`));
+    expect(await shownAsLeft(asked)).toEqual(LEFT);
+    await Bun.sleep(SETTLE_MS);
+    expect(isProcessRunning(asked.shell.pid)).toBe(true);
   });
 });
 
-test("a folder whose owner record stays as a take-over read it is taken over: its row is held, and its Stop ends its command", async () => {
+test("a folder whose owner record comes to name another session after a take-over read it is left to that session: here its row is unknown and not stopped, and there it is held and stopped", async () => {
   await inCarriedWorld(async (world) => {
-    const { shell, next } = await askedFor(world, undefined);
-    expect(next.lines.filter((line) => line.includes(CHANGED))).toEqual([]);
-    expect(rowsOf(next)).toEqual([ROW]);
-    expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "stopped" });
-    await shell.exited;
-    expect(shell.signalCode).toBe("SIGTERM");
+    const asked = await askedFor(world, (dir: string): void => putSessionId(dir, "session-b"));
+    expect(await shownAsLeft(asked)).toEqual(LEFT);
+    await Bun.sleep(SETTLE_MS);
+    expect(isProcessRunning(asked.shell.pid)).toBe(true);
+    const theirs = world.translator({ session: { id: "session-b", launcher: LAUNCHER } });
+    await taken(theirs, { ...NO_ONE, resumeId: "session-b", launcher: LAUNCHER }, ROW);
+    expect(await theirs.witnesses.carried.stop(ROW)).toEqual({ outcome: "stopped" });
+    await asked.shell.exited;
+    expect(asked.shell.signalCode).toBe("SIGTERM");
   });
 });

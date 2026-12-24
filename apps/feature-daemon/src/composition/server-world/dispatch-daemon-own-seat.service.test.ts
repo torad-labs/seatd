@@ -18,16 +18,14 @@ const REFUSALS: readonly { readonly verb: string; readonly code: WireFailure["co
   { verb: "restart", code: "SPAWN_FAILED" },
 ];
 
-for (const { verb, code } of REFUSALS) {
-  test(`${verb} is refused, and the daemon is left running`, async () => {
-    const world = harness({ daemonPid: DAEMON_PID });
-    await world.run("declare", DECLARE_ARGS);
-    const { spawned, process } = await world.features.spawnSeat("builder-a");
-    expect(spawned.pid).toBe(DAEMON_PID);
-
-    expect(refusalOf(await world.run(verb, { seat: "builder-a" }))).toEqual({ code, reason: REASON });
-
-    expect(process.signals).toEqual([]);
-    expect(world.features.seats.isAlive(builder)).toBe(true);
-  });
-}
+test("no lifecycle verb ends the seat running the daemon", async () => {
+  const world = harness({ daemonPid: DAEMON_PID });
+  await world.run("declare", DECLARE_ARGS);
+  const { spawned, process } = await world.features.spawnSeat("builder-a");
+  expect(spawned.pid).toBe(DAEMON_PID);
+  for (const { verb, code } of REFUSALS) {
+    expect(refusalOf(await world.run(verb, { seat: "builder-a" })), verb).toEqual({ code, reason: REASON });
+    expect(process.signals, verb).toEqual([]);
+    expect(world.features.seats.isAlive(builder), verb).toBe(true);
+  }
+});

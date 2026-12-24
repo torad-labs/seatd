@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import type { SubmitDraftResult } from "@seatd/protocol/verb-submit-draft";
+import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
   type BootedDaemon,
@@ -108,13 +109,36 @@ function press(started: Started, seat: string, draft: string): Promise<SubmitDra
 }
 
 describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
-  test("a look reports the text and its SHA-256 id and presses nothing; the press with that id is one Enter", async () => {
+  test("only the current SHA-256 id enters the visible draft, once, rejecting the text itself and stale ids", async () => {
     const started = await startOnScreen(claudeBox(DRAFT), [claudeBox(""), claudeBox(SECOND_TURN)]);
+
+    const absent = refusalOf(
+      await drive(started.daemon.root, started.daemon.host.submitDraft({ seat: "ghost-seat" })),
+    );
+
+    expect(absent.error).toBe("UNKNOWN_SEAT");
+
     unwrap(await started.daemon.host.spawn({ seat: "draft-a", provider: "claude" }));
 
     const seen = await look(started, "draft-a");
     expect(seen).toMatchObject({
       outcome: "draft",
+      enterPresses: 0,
+      draft: { id: idOf(DRAFT), text: DRAFT, isScrolledPastStart: false },
+    });
+    expect(started.recording.typedInto("draft-a")).toEqual([]);
+
+    const refused = refusalOf(
+      await drive(started.daemon.root, started.daemon.host.submitDraft({ seat: "draft-a", draft: DRAFT })),
+    );
+
+    expect(refused.error).toBe("MALFORMED");
+    expect(started.recording.typedInto("draft-a")).toEqual([]);
+
+    const stale = await press(started, "draft-a", idOf("a draft someone left"));
+
+    expect(stale).toMatchObject({
+      outcome: "draftChanged",
       enterPresses: 0,
       draft: { id: idOf(DRAFT), text: DRAFT, isScrolledPastStart: false },
     });
@@ -127,20 +151,6 @@ describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
     expect(unwrap(await started.daemon.host.readScreen("draft-a"))).toMatchObject({
       frame: expect.not.stringContaining(SECOND_TURN),
     });
-  });
-
-  test("a press with the id of text the box no longer holds is draftChanged with the text it holds, and nothing is pressed", async () => {
-    const started = await startOnScreen(claudeBox(DRAFT), [claudeBox(SECOND_TURN)]);
-    unwrap(await started.daemon.host.spawn({ seat: "draft-b", provider: "claude" }));
-
-    const reply = await press(started, "draft-b", idOf("a draft someone left"));
-
-    expect(reply).toMatchObject({
-      outcome: "draftChanged",
-      enterPresses: 0,
-      draft: { id: idOf(DRAFT), text: DRAFT, isScrolledPastStart: false },
-    });
-    expect(started.recording.typedInto("draft-b")).toEqual([]);
   });
 });
 
@@ -188,44 +198,29 @@ describe("submit-draft end-to-end: a box scrolled past its draft's start", () =>
 });
 
 describe("submit-draft end-to-end: no key is pressed", () => {
-  test("an empty box is noDraft", async () => {
-    const started = await startOnScreen(claudeBox(""), [claudeBox(SECOND_TURN)]);
-    unwrap(await started.daemon.host.spawn({ seat: "draft-d", provider: "claude" }));
-
-    expect(await look(started, "draft-d")).toMatchObject({ outcome: "noDraft", enterPresses: 0 });
-    expect(await press(started, "draft-d", idOf(DRAFT))).toMatchObject({
-      outcome: "noDraft",
-      enterPresses: 0,
+  test("look and press agree on why no draft is actionable and send no key", async () => {
+    const cases = [
+      ["empty", claudeBox(""), "noDraft"],
+      ["placeholder", claudeBox('Try "edit <filepath> to..."'), "noDraft"],
+      ["trust", TRUST_DIALOG, "dialog"],
+      ["loading", `${CLEAR_SCREEN}Loading…\r\n`, "inputHidden"],
+    ] as const;
+    const screens = new Map<string, string>(cases.map(([seat, screen]) => [seat, screen]));
+    const recording = createRecording();
+    const daemon = await cleanups.startDaemon({
+      launcher: recordingLauncher(recording, {
+        scriptFor: (spec: ProcessSpec) =>
+          scriptOf([claudeBox(SECOND_TURN)], screens.get(spec.owner.seat))(spec),
+      }),
     });
-    expect(started.recording.typedInto("draft-d")).toEqual([]);
-  });
-
-  test("a box showing only Claude's placeholder is noDraft, never a draft", async () => {
-    const started = await startOnScreen(claudeBox('Try "edit <filepath> to..."'), []);
-    unwrap(await started.daemon.host.spawn({ seat: "draft-e", provider: "claude" }));
-
-    expect(await look(started, "draft-e")).toMatchObject({ outcome: "noDraft", enterPresses: 0 });
-    expect(started.recording.typedInto("draft-e")).toEqual([]);
-  });
-
-  test("a dialog with focus is dialog, and its choice is never answered", async () => {
-    const started = await startOnScreen(TRUST_DIALOG, [claudeBox(SECOND_TURN)]);
-    unwrap(await started.daemon.host.spawn({ seat: "draft-f", provider: "claude" }));
-
-    expect(await look(started, "draft-f")).toMatchObject({ outcome: "dialog", enterPresses: 0 });
-    expect(await press(started, "draft-f", idOf(DRAFT))).toMatchObject({
-      outcome: "dialog",
-      enterPresses: 0,
-    });
-    expect(started.recording.typedInto("draft-f")).toEqual([]);
-  });
-
-  test("a screen with no box drawn is inputHidden", async () => {
-    const started = await startOnScreen(`${CLEAR_SCREEN}Loading…\r\n`, []);
-    unwrap(await started.daemon.host.spawn({ seat: "draft-g", provider: "claude" }));
-
-    expect(await look(started, "draft-g")).toMatchObject({ outcome: "inputHidden", enterPresses: 0 });
-    expect(started.recording.typedInto("draft-g")).toEqual([]);
+    const started = { daemon, recording };
+    for (const [seat, , outcome] of cases) {
+      unwrap(await daemon.host.spawn({ seat, provider: "claude" }));
+      const expected = { outcome, enterPresses: 0 };
+      expect(await look(started, seat), seat).toMatchObject(expected);
+      expect(await press(started, seat, idOf(DRAFT)), seat).toMatchObject(expected);
+      expect(recording.typedInto(seat), seat).toEqual([]);
+    }
   });
 });
 
@@ -252,25 +247,5 @@ describe("submit-draft end-to-end: refused", () => {
     expect(refused.error).toBe("BACKEND_DENIED");
     expect(refused.reason).toContain("login shell");
     expect(recording.typedInto("draft-shell")).toEqual([]);
-  });
-
-  test("an unknown seat is UNKNOWN_SEAT", async () => {
-    const daemon = await cleanups.startDaemon();
-
-    const refused = refusalOf(await drive(daemon.root, daemon.host.submitDraft({ seat: "ghost-seat" })));
-
-    expect(refused.error).toBe("UNKNOWN_SEAT");
-  });
-
-  test("a draft that is not an id a look gave, such as the text itself, is refused before the seat is read", async () => {
-    const started = await startOnScreen(claudeBox(DRAFT), [claudeBox("")]);
-    unwrap(await started.daemon.host.spawn({ seat: "draft-h", provider: "claude" }));
-
-    const refused = refusalOf(
-      await drive(started.daemon.root, started.daemon.host.submitDraft({ seat: "draft-h", draft: DRAFT })),
-    );
-
-    expect(refused.error).toBe("MALFORMED");
-    expect(started.recording.typedInto("draft-h")).toEqual([]);
   });
 });

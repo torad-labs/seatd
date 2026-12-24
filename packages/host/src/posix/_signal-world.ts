@@ -138,13 +138,6 @@ function runningIn(lab: Lab): Promise<SignalChild> {
   });
 }
 
-async function reapedIn(lab: Lab): Promise<number> {
-  const child = spawnIn(lab, { argv: ["sleep", "600"], isDetached: false });
-  child.kill("SIGKILL");
-  await child.exited;
-  return child.pid;
-}
-
 async function zombieIn(lab: Lab): Promise<ExactProcess> {
   const pid = Number(await firstLine(spawnIn(lab, { argv: ["perl", "-e", ZOMBIE], isDetached: false })));
   const life = known(lab.signals.lifeOf(pid));
@@ -211,7 +204,6 @@ export function createRealSignalWorld(
   return {
     signals: lab.signals,
     running: (): Promise<SignalChild> => runningIn(lab),
-    reaped: (): Promise<number> => reapedIn(lab),
     zombie: (): Promise<ExactProcess> => zombieIn(lab),
     zombieLed: (): Promise<LeftGroup> => zombieLedIn(lab),
     reapedLed: (): Promise<LeftGroup> => reapedLedIn(lab),

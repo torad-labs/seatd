@@ -74,62 +74,38 @@ test("a set_model whose write failed fails at once, the clock not moved at all",
   await scene.finish(first);
 });
 
-test("a set_model still waiting for its turn when time runs out is never written, and the model is unchanged", async () => {
-  const timer = manualPipeTimer();
-  // The program reads none of Desktop's next line until released, so nothing put in after it can be written.
-  const first = makeFakeChild(FIRST_PID, { holdOn: "unread" });
-  const scene = await createLocalScene({
-    callerLines: [initLine("init-wait")],
-    uuid: uuidsOf("wait"),
-    start: refuseSwap,
-    first,
-    pipeTimeoutMs: BUDGET_MS,
-    timer,
-  });
-  scene.callerSays(`${JSON.stringify({ type: "keep_alive", note: "unread" })}\n`);
-  await until(
-    () => first.attempted.some((text) => text.includes("unread")),
-    "Desktop's line went to the program",
-  );
-  const running = scene.control.execute({ id: "ctrl-wait", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
-  await settled();
-  timer.advance(BUDGET_MS);
-  expect(await running).toMatchObject({
-    ok: false,
-    errorKind: "transport",
-    reason: expect.stringContaining("not sent and the model is unchanged"),
-  });
-
-  first.release();
-  scene.callerSays(`${JSON.stringify({ type: "keep_alive", note: "after" })}\n`);
-  await until(() => hasLineWith(first.stdinLines, "after"), "Desktop's next line reached the program");
-  expect(first.attempted.some((text) => text.includes(SET_MODEL_ID_PREFIX))).toBe(false);
-  await scene.finish(first);
-});
-
-test("a set_model being written when time runs out is reported as a switch that may still take effect", async () => {
-  const timer = manualPipeTimer();
-  const first = makeFakeChild(FIRST_PID, { holdOn: "set_model" });
-  const scene = await createLocalScene({
-    callerLines: [initLine("init-slow")],
-    uuid: uuidsOf("slow"),
-    start: refuseSwap,
-    first,
-    pipeTimeoutMs: BUDGET_MS,
-    timer,
-  });
-  const running = scene.control.execute({ id: "ctrl-slow", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
-  await until(
-    () => first.attempted.some((text) => text.includes(SET_MODEL_ID_PREFIX)),
-    "set_model's write began",
-  );
-  timer.advance(BUDGET_MS);
-  expect(await running).toMatchObject({
-    ok: false,
-    errorKind: "uncertain",
-    reason: expect.stringContaining("may still take effect"),
-  });
-  first.release();
-  await until(() => hasLineWith(first.stdinLines, SET_MODEL_ID_PREFIX), "set_model landed");
-  await scene.finish(first);
+test("at the same deadline only a write already under way can land after the program unblocks", async () => {
+  for (const [phase, holdOn, started, kind, reason] of [
+    ["queued behind Desktop", "unread", false, "transport", "not sent and the model is unchanged"],
+    ["writing to program", "set_model", true, "uncertain", "may still take effect"],
+  ] as const) {
+    const timer = manualPipeTimer();
+    const first = makeFakeChild(FIRST_PID, { holdOn });
+    const scene = await createLocalScene({
+      callerLines: [initLine("init")],
+      uuid: uuidsOf("switch"),
+      start: refuseSwap,
+      first,
+      pipeTimeoutMs: BUDGET_MS,
+      timer,
+    });
+    scene.callerSays(`${JSON.stringify({ type: "keep_alive", note: "unread" })}\n`);
+    await until(() => hasLineWith(first.attempted, "unread"), "Desktop's line went to the program");
+    const pending = scene.control.execute({ id: "ctrl", kind: "pipeSetModel", model: SAME_HARNESS_MODEL });
+    await settled();
+    expect(hasLineWith(first.attempted, SET_MODEL_ID_PREFIX), phase).toBe(started);
+    timer.advance(BUDGET_MS);
+    expect(await pending, phase).toMatchObject({
+      id: "ctrl",
+      ok: false,
+      errorKind: kind,
+      reason: expect.stringContaining(reason),
+    });
+    first.release();
+    scene.callerSays(`${JSON.stringify({ type: "keep_alive", note: "after" })}\n`);
+    await until(() => hasLineWith(first.stdinLines, "after"), "Desktop's next line reached the program");
+    expect(hasLineWith(first.attempted, SET_MODEL_ID_PREFIX), phase).toBe(started);
+    expect(hasLineWith(first.stdinLines, SET_MODEL_ID_PREFIX), phase).toBe(started);
+    await scene.finish(first);
+  }
 });

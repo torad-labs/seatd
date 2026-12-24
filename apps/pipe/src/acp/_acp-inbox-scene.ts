@@ -79,7 +79,6 @@ async function standaloneInbox(options: SceneOptions = {}): Promise<{
 }
 
 export {
-  A,
   B,
   close,
   desktopResults,

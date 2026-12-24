@@ -89,8 +89,10 @@ function describeMessagingPastConfirmWindow(daemons: DurabilityDaemons): void {
       world.transcripts.append(builderA, "host: ping");
       world.transcripts.append(builderA, "host: ping");
       world.clock.advance(PASTE_CONFIRM_WINDOW_MS);
-      expect(world.messaging.deliveryStatus(landed.messageId)?.state).toBe("confirmed");
-      expect(world.outbox.get(landed.messageId)).toMatchObject({ state: "confirmed", claim: { ordinal: 1 } });
+      const found = world.messaging.deliveryStatus(landed.messageId);
+      expect(found).toMatchObject({ state: "confirmed", claim: { ordinal: 1 } });
+      expect(world.outbox.get(landed.messageId)).toEqual(found);
+      expect(world.outbox.get(lost.messageId)?.state).toBe("actuated");
       const status = world.messaging.deliveryStatus(lost.messageId);
       expect(status).toMatchObject({ state: "unverifiable", lastCheck: "no-new-match" });
       expect(world.outbox.get(lost.messageId)).toEqual(status);

@@ -69,15 +69,25 @@ async function readsReach(reads: { readonly count: number }, count: number): Pro
 
 const RUNNING = makeRow({ seat: "helper", id: "seat_5", requester: "seat:parent" });
 
-test("with the news heard and no task running, the roster is read when the news begins and on each news", async () => {
+test("an idle watcher reads on news, resumes polling on disconnect and refreshes immediately on reconnect", async () => {
   const { watcher, reads } = watched();
-  watcher.hearsNews(true);
-  await Bun.sleep(WATCH_MS);
-  expect(reads.count).toBe(1);
-  watcher.onNews();
-  await Bun.sleep(WATCH_MS);
-  expect(reads.count).toBe(2);
-  watcher.stop();
+  try {
+    watcher.hearsNews(true);
+    await Bun.sleep(WATCH_MS);
+    expect(reads.count).toBe(1);
+    watcher.onNews();
+    await Bun.sleep(WATCH_MS);
+    expect(reads.count).toBe(2);
+    watcher.hearsNews(false);
+    await readsReach(reads, 2 + CLOCK_READS_AT_LEAST);
+    expect(reads.count).toBeGreaterThanOrEqual(2 + CLOCK_READS_AT_LEAST);
+    const before = reads.count;
+    watcher.hearsNews(true);
+    await Bun.sleep(CLOCK_MS / 2);
+    expect(reads.count).toBe(before + 1);
+  } finally {
+    watcher.stop();
+  }
 });
 
 test("while a task runs, the roster is read on the old clock though the news is heard", async () => {
@@ -86,29 +96,6 @@ test("while a task runs, the roster is read on the old clock though the news is 
   watcher.hearsNews(true);
   await readsReach(reads, CLOCK_READS_AT_LEAST);
   expect(reads.count).toBeGreaterThanOrEqual(CLOCK_READS_AT_LEAST);
-  watcher.stop();
-});
-
-test("news no longer heard brings the old clock back at once", async () => {
-  const { watcher, reads } = watched();
-  watcher.hearsNews(true);
-  await Bun.sleep(WATCH_MS);
-  expect(reads.count).toBe(1);
-  watcher.hearsNews(false);
-  await readsReach(reads, 1 + CLOCK_READS_AT_LEAST);
-  expect(reads.count).toBeGreaterThanOrEqual(1 + CLOCK_READS_AT_LEAST);
-  watcher.stop();
-});
-
-test("news heard again is read at once, as after a new connection", async () => {
-  const { watcher, reads } = watched();
-  watcher.hearsNews(true);
-  await Bun.sleep(WATCH_MS);
-  watcher.hearsNews(false);
-  const before = reads.count;
-  watcher.hearsNews(true);
-  await Bun.sleep(CLOCK_MS / 2);
-  expect(reads.count).toBe(before + 1);
   watcher.stop();
 });
 

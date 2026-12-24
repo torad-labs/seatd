@@ -73,17 +73,12 @@ describe("an exact stop that is delivered", () => {
 });
 
 describe("an exact stop that is refused", () => {
-  test("for a terminal the table does not hold, sends nothing to anything", async () => {
+  test("neither an unknown id nor the id of an exited terminal can deliver a signal", async () => {
     const rig = harness();
-    const { terminal } = await spawned(rig);
+    const { id, terminal } = await spawned(rig);
     expect(await rig.table.stopExact(UNHELD_ID)).toMatchObject({ ok: false });
     expect(terminal.exactStops).toBe(0);
     expect(terminal.signals).toEqual([]);
-  });
-
-  test("once the process has ended, never asks the launcher", async () => {
-    const rig = harness();
-    const { id, terminal } = await spawned(rig);
     terminal.exit(EXITED_ZERO);
     await nextTurn();
     expect(await rig.table.stopExact(id)).toMatchObject({
@@ -104,26 +99,17 @@ describe("an exact stop that is refused", () => {
 });
 
 describe("an exact stop the launcher cannot deliver", () => {
-  test("is refused when it cannot kill by handle, and no signal by number takes its place", async () => {
-    const rig = harness({ exactStop: "unsupported" });
-    const { id, terminal } = await spawned(rig);
-    expect(await rig.table.stopExact(id)).toMatchObject({
-      ok: false,
-      error: { reason: expect.stringContaining("handle") },
-    });
-    expect(terminal.signals).toEqual([]);
-    expect(terminal.isEnded).toBe(false);
-  });
-
-  test("is refused when the system refuses the kill, with the system's reason, and the process lives", async () => {
-    const rig = harness({ exactStop: "refuses" });
-    const { id, terminal } = await spawned(rig);
-    expect(await rig.table.stopExact(id)).toEqual({
-      ok: false,
-      error: { reason: "the system refused the kill" },
-    });
-    expect(terminal.signals).toEqual([]);
-    expect(terminal.isEnded).toBe(false);
+  test("an unavailable or refused handle never falls back to a group signal", async () => {
+    for (const [exactStop, reason] of [
+      ["unsupported", expect.stringContaining("handle")],
+      ["refuses", "the system refused the kill"],
+    ] as const) {
+      const rig = harness({ exactStop });
+      const { id, terminal } = await spawned(rig);
+      expect(await rig.table.stopExact(id), exactStop).toEqual({ ok: false, error: { reason } });
+      expect(terminal.signals, exactStop).toEqual([]);
+      expect(terminal.isEnded, exactStop).toBe(false);
+    }
   });
 
   test.each([

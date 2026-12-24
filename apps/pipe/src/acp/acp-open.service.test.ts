@@ -81,7 +81,7 @@ test("an open asks agy for the model and effort the session holds, over the laun
 
 const SIGN_IN = "signed in";
 
-test.each([
+const FAILED_OPENS = [
   {
     fate: "refuses the model",
     opened: { answer: { kind: "refused", message: "unsupported model" }, lastWords: "" },
@@ -106,14 +106,18 @@ test.each([
     reason: "not logged in",
     isAskedToSignIn: true,
   },
-] as const)(
-  "an agy that $fate fails the open, is closed, and Desktop is shown no session",
-  async ({ opened, reason, isAskedToSignIn }) => {
+] as const;
+
+test("an agy that refuses the model, dies as it opens or lists no models fails the open, is closed, and Desktop is shown no session", async () => {
+  for (const { fate, opened, reason, isAskedToSignIn } of FAILED_OPENS) {
     const attempt = await openWithFake({ argv: [], currentEffort: "high", ...opened });
-    expect(attempt.result.live).toBeUndefined();
-    expect(attempt.result.unusableReason).toContain(reason);
-    expect(attempt.isClosed()).toBe(true);
-    expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
-    expect(attempt.result.unusableReason?.includes(SIGN_IN)).toBe(isAskedToSignIn);
-  },
-);
+    expect(attempt.result.live, fate).toBeUndefined();
+    expect(attempt.result.unusableReason, fate).toContain(reason);
+    expect(attempt.isClosed(), fate).toBe(true);
+    expect(
+      attempt.emitted.filter((line) => line.type === "system"),
+      fate,
+    ).toHaveLength(0);
+    expect(attempt.result.unusableReason?.includes(SIGN_IN), fate).toBe(isAskedToSignIn);
+  }
+});

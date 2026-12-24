@@ -32,54 +32,11 @@ const MAX_MIXED_TAGS = Object.freeze({
 const OVER_EMOJI_TAGS = Object.freeze({ note: "😀".repeat(OVER_EMOJI_COUNT) });
 const OVER_ESCAPE_TAGS = Object.freeze({ note: '"'.repeat(OVER_ESCAPE_COUNT) });
 
-async function spawnAndListMaxTaggedSeats(seatCount: number): Promise<{
-  readonly frameBytes: number;
-  readonly rowCount: number;
-  readonly lastRow: JsonObject;
-}> {
-  const world = await startedWorld({ maxSeats: seatCount });
-  const peer = await hostPeer(world);
-  peer.messages();
-  for (let index = 0; index < seatCount; index += 1) {
-    peer.verb("spawn", {
-      seat: `worker-${index}`,
-      provider: "claude",
-      kind: "worker",
-      ephemeral: true,
-      tags: MAX_MIXED_TAGS,
-    });
-    await untilUnread(peer, 1);
-    okResult(onlyResponse(peer.messages()));
-  }
-
-  const beforeListBytes = peer.connection.transport.writtenBytes().byteLength;
-  peer.verb("list");
-  await untilUnread(peer, 1);
-  const frameBytes =
-    peer.connection.transport.writtenBytes().byteLength - beforeListBytes - FRAME_HEADER_BYTES;
-  const rows = arrayOf(okResult(onlyResponse(peer.messages())).seats ?? []);
-  const lastRow = objectOf(rows.at(-1) ?? null);
-  await world.server.close();
-  return { frameBytes, rowCount: rows.length, lastRow };
-}
-
-describe("list roster frame limit with maximally tagged seats", () => {
-  test.each([
-    ["default ceiling", DEFAULT_MAX_SEATS],
-    ["SEATD_MAX_SEATS ceiling", CEILING_MAX_SEATS],
-  ])("lists %s (%i) maximally tagged workers inside one frame", async (_label, seatCount) => {
-    expect(seatTagsByteLength(MAX_MIXED_TAGS)).toBeLessThanOrEqual(MAX_SEAT_TAGS_BYTES);
-    const listed = await spawnAndListMaxTaggedSeats(seatCount);
-    expect(listed.frameBytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
-    expect(listed.rowCount).toBe(seatCount);
-    expect(stringOf(listed.lastRow.seat)).toBe(`worker-${seatCount - 1}`);
-    expect(listed.lastRow.kind).toBe("worker");
-    expect(listed.lastRow.ephemeral).toBe(true);
-    expect(listed.lastRow.tags).toEqual(MAX_MIXED_TAGS);
-  });
-
-  test("refuses spawn requests whose tags exceed the serialized UTF-8 byte cap", async () => {
-    const world = await startedWorld({ maxSeats: DEFAULT_MAX_SEATS });
+test("only tags within the serialized byte cap reach the roster, which fits one frame at either seat limit", async () => {
+  expect(seatTagsByteLength(MAX_MIXED_TAGS)).toBeLessThanOrEqual(MAX_SEAT_TAGS_BYTES);
+  for (const seatCount of [DEFAULT_MAX_SEATS, CEILING_MAX_SEATS]) {
+    const label = `${seatCount} seats`;
+    const world = await startedWorld({ maxSeats: seatCount });
     const peer = await hostPeer(world);
     peer.messages();
     for (const tags of [OVER_EMOJI_TAGS, OVER_ESCAPE_TAGS]) {
@@ -88,8 +45,34 @@ describe("list roster frame limit with maximally tagged seats", () => {
       expect(errorOf(onlyResponse(peer.messages())).error).toBe("MALFORMED");
     }
     expect(world.features.launcher.processes).toEqual([]);
+    for (let index = 0; index < seatCount; index += 1) {
+      peer.verb("spawn", {
+        seat: `worker-${index}`,
+        provider: "claude",
+        kind: "worker",
+        ephemeral: true,
+        tags: MAX_MIXED_TAGS,
+      });
+      await untilUnread(peer, 1);
+      okResult(onlyResponse(peer.messages()));
+    }
+
+    const beforeListBytes = peer.connection.transport.writtenBytes().byteLength;
+    peer.verb("list");
+    await untilUnread(peer, 1);
+    const frameBytes =
+      peer.connection.transport.writtenBytes().byteLength - beforeListBytes - FRAME_HEADER_BYTES;
+    const rows = arrayOf(okResult(onlyResponse(peer.messages())).seats ?? []);
+    const lastRow = objectOf(rows.at(-1) ?? null);
     await world.server.close();
-  });
+    expect(frameBytes, label).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    expect(rows, label).toHaveLength(seatCount);
+    expect(stringOf(lastRow.seat), label).toBe(`worker-${seatCount - 1}`);
+    expect(lastRow.kind, label).toBe("worker");
+    expect(lastRow.ephemeral, label).toBe(true);
+    expect(lastRow.tags, label).toEqual(MAX_MIXED_TAGS);
+    await world.server.close();
+  }
 });
 
 describe("list roster compatibility fallback", () => {

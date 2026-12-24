@@ -28,27 +28,6 @@ interface RuleScope {
   readonly left: readonly string[];
 }
 
-/** The lines the rule reports in each file, when every file holds the cases. */
-async function linesReportedIn({
-  ruleId,
-  cases,
-  covered,
-  left,
-}: RuleScope): Promise<Record<string, number[]>> {
-  const sample = sourceOf(cases);
-  const files = [...covered, ...left];
-  const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, sample])));
-  return Object.fromEntries(files.map((file) => [file, linesReportedBy(findings, { ruleId, file })]));
-}
-
-/** The lines the rule must report in each file: the marked lines in a file it covers, none in one it leaves out. */
-function linesExpectedIn({ cases, covered, left }: RuleScope): Record<string, number[]> {
-  return Object.fromEntries([
-    ...covered.map((file) => [file, expectedLinesOf(cases)]),
-    ...left.map((file) => [file, []]),
-  ]);
-}
-
 /** Where a rule over every file of the Codex folder does not look: its tests and test helpers, and other folders. */
 const OUTSIDE_CODEX_FILES = [
   `${CODEX}/sample-cases.service.test.ts`,
@@ -171,18 +150,14 @@ const CONNECTION_CASES: readonly SourceLine[] = [
   { code: "function handle(state, line) { return state.live; }", reports: 1 },
 ];
 
-test("codex-requests-by-table lets two functions read a request name and never compares it", async () => {
-  const scope: RuleScope = {
+const scopes: readonly RuleScope[] = [
+  {
     ruleId: "codex-requests-by-table",
     cases: REQUEST_CASES,
     covered: [`${CODEX}/sample-cases.service.ts`],
     left: OUTSIDE_CODEX_FILES,
-  };
-  expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
-});
-
-test("codex-events-by-table keeps Codex's method and step names in the three tables", async () => {
-  const scope: RuleScope = {
+  },
+  {
     ruleId: "codex-events-by-table",
     cases: EVENT_CASES,
     covered: [`${CODEX}/sample-cases.service.ts`],
@@ -192,42 +167,26 @@ test("codex-events-by-table keeps Codex's method and step names in the three tab
       `${CODEX}/codex-server-requests.policy.ts`,
       `${CODEX}/codex-items.policy.ts`,
     ],
-  };
-  expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
-});
-
-test("codex-turn-status-by-table lets only the three table readers read a status", async () => {
-  const scope: RuleScope = {
+  },
+  {
     ruleId: "codex-turn-status-by-table",
     cases: STATUS_CASES,
     covered: [`${CODEX}/sample-cases.service.ts`],
     left: OUTSIDE_CODEX_FILES,
-  };
-  expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
-});
-
-test("codex-turn-ends-in-one-place lets only the completion service name and end a turn", async () => {
-  const scope: RuleScope = {
+  },
+  {
     ruleId: "codex-turn-ends-in-one-place",
     cases: TURN_END_CASES,
     covered: [`${CODEX}/sample-cases.service.ts`],
     left: [...OUTSIDE_CODEX_FILES, `${CODEX}/codex-turn-completion.service.ts`],
-  };
-  expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
-});
-
-test("codex-interrupts-a-started-turn lets only interruptStartedTurn send turn/interrupt, named where sent", async () => {
-  const scope: RuleScope = {
+  },
+  {
     ruleId: "codex-interrupts-a-started-turn",
     cases: INTERRUPT_CASES,
     covered: [`${CODEX}/sample-cases.service.ts`, `${CODEX}/codex-interrupt.service.ts`],
     left: OUTSIDE_CODEX_FILES,
-  };
-  expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
-});
-
-test("codex-lines-carry-their-connection lets three functions read the current Codex where lines are taken in", async () => {
-  const scope: RuleScope = {
+  },
+  {
     ruleId: "codex-lines-carry-their-connection",
     cases: CONNECTION_CASES,
     covered: [
@@ -236,6 +195,28 @@ test("codex-lines-carry-their-connection lets three functions read the current C
       `${CODEX}/codex-events.service.ts`,
     ],
     left: [...OUTSIDE_CODEX_FILES, `${CODEX}/codex-session.service.ts`],
-  };
-  expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
+  },
+];
+
+// A single scan of the same source tree holds every rule to its exact files and lines.
+test("Codex table rules report only their marked decisions inside each rule's own scope", async () => {
+  const files = new Set(scopes.flatMap(({ covered, left }) => [...covered, ...left]));
+  const sample = sourceOf(scopes.flatMap(({ cases }) => cases));
+  const findings = await astGrepFindings(Object.fromEntries([...files].map((file) => [file, sample])));
+  let offset = 0;
+  for (const { ruleId, cases, covered, left } of scopes) {
+    const start = offset;
+    const end = start + cases.length;
+    for (const file of [...covered, ...left]) {
+      const actual = linesReportedBy(findings, { ruleId, file })
+        .filter((line) => line > start && line <= end)
+        .map((line) => line - start);
+      let expected: number[] = [];
+      if (covered.includes(file)) {
+        expected = expectedLinesOf(cases);
+      }
+      expect(actual, `${ruleId} in ${file}`).toEqual(expected);
+    }
+    offset = end;
+  }
 });

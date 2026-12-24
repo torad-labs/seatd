@@ -68,7 +68,7 @@ function live(): Promise<TranslatorSession> {
   return openDesktop(LIVE_CATALOG);
 }
 
-test("what was shown as it was written is not said again at the end, and what never was is", async () => {
+test("live speech belongs only to its open turn and never duplicates the final reply", async () => {
   const session = await live();
   const first = await told(session, [
     OPENED,
@@ -79,6 +79,9 @@ test("what was shown as it was written is not said again at the end, and what ne
   expect(shown(first)).toEqual(["Two ", "files.", "end_turn", '"Two files."', "result Two files."]);
   const second = await told(session, [OPENED, turnEnded({ status: "succeeded", reply: "Two files." })]);
   expect(shown(second)).toEqual(['"Two files."', "result Two files."]);
+  expect(await told(session, [said("late")])).toEqual([]);
+  const next = makeFact("open2", "turnOpened", { payload: { turn: "1:t2", opener: null } });
+  expect(shown(await told(session, [next, said("late"), said("mine", "text", "1:t2")]))).toEqual(["mine"]);
 });
 
 test("a message the program says is whole is closed there, and what the model writes next is another", async () => {
@@ -150,14 +153,6 @@ test("a reply to a message read mid-turn is shown unless it was shown as it was 
   await already.onClient(user("u-2"));
   const once = await told(already, [OPENED, said("New answer"), read, answered]);
   expect(shown(once).slice(-2)).toEqual(['"New answer"', "result New answer"]);
-});
-
-test("a piece of a turn that is over, or of another turn, is shown to nobody", async () => {
-  const session = await live();
-  await told(session, [OPENED, turnEnded({ status: "succeeded", reply: "" })]);
-  expect(await told(session, [said("late")])).toEqual([]);
-  const next = makeFact("open2", "turnOpened", { payload: { turn: "1:t2", opener: null } });
-  expect(shown(await told(session, [next, said("late"), said("mine", "text", "1:t2")]))).toEqual(["mine"]);
 });
 
 test("a message the program was cut off in is closed before Desktop hears the turn is over", async () => {

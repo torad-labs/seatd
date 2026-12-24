@@ -23,17 +23,14 @@ function overriding(check: unknown): unknown {
   return [{ provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check } } } }];
 }
 
-test("the shipped Antigravity check reads whole, on by default at install and at an agent change", () => {
-  const { checks, problems } = readAgentChecks({ builtIn, profiles: undefined });
-
-  expect(problems).toEqual([]);
-  expect(readCheck(checks.antigravity).agent).toBe("agy");
-  expect(readCheck(checks.antigravity).isOnInstall).toBe(true);
-  expect(readCheck(checks.antigravity).isOnAgentChange).toBe(true);
-  expect(readCheck(checks.antigravity).launch[0]).toBe("--agy");
-});
-
-test("an override changes only the fields it names", () => {
+test("profile overrides merge into shipped agent checks and keep the other fields and bounds", () => {
+  const initial = readAgentChecks({ builtIn, profiles: undefined });
+  expect(initial.problems).toEqual([]);
+  const shipped = readCheck(initial.checks.antigravity);
+  expect(shipped.agent).toBe("agy");
+  expect(shipped.isOnInstall).toBe(true);
+  expect(shipped.isOnAgentChange).toBe(true);
+  expect(shipped.launch[0]).toBe("--agy");
   const { checks, problems } = readAgentChecks({
     builtIn,
     profiles: overriding({ onAgentChange: false, bounds: { givenMs: 1500 } }),
@@ -51,9 +48,7 @@ test("an override changes only the fields it names", () => {
     echoMs: 2000,
     answerMs: 3000,
   });
-});
 
-test("later profiles are laid over earlier ones", () => {
   const profiles = [
     {
       provider: "claude",
@@ -64,53 +59,42 @@ test("later profiles are laid over earlier ones", () => {
       pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { readMs: 9000 } } } } },
     },
   ];
-
-  const { checks } = readAgentChecks({ builtIn, profiles });
-
-  expect(readCheck(checks.antigravity).bounds).toMatchObject({ givenMs: 1500, readMs: 9000 });
+  const layered = readAgentChecks({ builtIn, profiles });
+  expect(layered.problems).toEqual([]);
+  expect(readCheck(layered.checks.antigravity).bounds).toEqual({
+    ...readCheck(checks.antigravity).bounds,
+    readMs: 9000,
+  });
 });
 
-test("a null check removes the harness's check", () => {
+test("a null check disables the harness", () => {
   const { checks, problems } = readAgentChecks({ builtIn, profiles: overriding(null) });
 
   expect(problems).toEqual([]);
   expect(checks.antigravity).toBeUndefined();
 });
 
-test("a bound that is not a whole number of milliseconds is refused, naming where it is", () => {
-  const { checks, problems } = readAgentChecks({
-    builtIn,
-    profiles: overriding({ bounds: { givenMs: "5s" } }),
-  });
+test("malformed fields exclude the whole check and identify the invalid profile field", () => {
+  for (const [patch, problem] of [
+    [{ bounds: { givenMs: "5s" } }, "bounds.givenMs must be a whole number of milliseconds, 0 or more"],
+    [
+      { transcript: "~/agent/transcript.jsonl" },
+      "transcript must hold {session}, the agent's conversation id",
+    ],
+  ] as const) {
+    const { checks, problems } = readAgentChecks({ builtIn, profiles: overriding(patch) });
+    expect(checks.antigravity, problem).toBeUndefined();
+    expect(problems, problem).toEqual([`pipeHarnessMap.harnesses.antigravity.check.${problem}`]);
+  }
 
-  expect(checks.antigravity).toBeUndefined();
-  expect(problems).toEqual([
-    "pipeHarnessMap.harnesses.antigravity.check.bounds.givenMs must be a whole number of milliseconds, 0 or more",
-  ]);
-});
-
-test("a check that does not say which records are the agent's own steps is refused", () => {
+  // Nor does a check run that does not say which records are the agent's own steps.
   const { step: _step, ...unnamed } = builtIn.antigravity;
-
-  const { checks, problems } = readAgentChecks({ builtIn: { antigravity: unnamed }, profiles: undefined });
-
-  expect(checks.antigravity).toBeUndefined();
-  expect(problems).toEqual(["pipeHarnessMap.harnesses.antigravity.check.step must be an object"]);
+  const without = readAgentChecks({ builtIn: { antigravity: unnamed }, profiles: undefined });
+  expect(without.checks.antigravity).toBeUndefined();
+  expect(without.problems).toEqual(["pipeHarnessMap.harnesses.antigravity.check.step must be an object"]);
 });
 
-test("a transcript path that cannot name the conversation is refused", () => {
-  const { checks, problems } = readAgentChecks({
-    builtIn,
-    profiles: overriding({ transcript: "~/agent/transcript.jsonl" }),
-  });
-
-  expect(checks.antigravity).toBeUndefined();
-  expect(problems).toEqual([
-    "pipeHarnessMap.harnesses.antigravity.check.transcript must hold {session}, the agent's conversation id",
-  ]);
-});
-
-test("a profile can add a check for a harness the built-in data has none for, given whole", () => {
+test("a custom harness can supply a complete check but cannot invent a delete command", () => {
   // A harness with no built-in delete command may give only [].
   const whole = { ...builtIn.antigravity, agent: "other-agent", forget: [] };
   const profiles = [{ provider: "claude", pipeHarnessMap: { harnesses: { other: { check: whole } } } }];
@@ -120,6 +104,10 @@ test("a profile can add a check for a harness the built-in data has none for, gi
   expect(problems).toEqual([]);
   expect(readCheck(checks.other).agent).toBe("other-agent");
   expect(readCheck(checks.other).harness).toBe("other");
+  expect(forgetProblemsOf(["conversations", "clean", "{session}"], "other")).toEqual([
+    "pipeHarnessMap.harnesses.other.check.forget must be [] for a harness with no built-in delete command",
+  ]);
+  expect(forgetProblemsOf([], "other")).toEqual([]);
 });
 
 /** The problems an override of the delete command gives, for `harness`. */
@@ -132,61 +120,42 @@ function forgetProblemsOf(forget: readonly string[], harness = "antigravity"): r
 const AT = "pipeHarnessMap.harnesses.antigravity.check.forget";
 const COUNT_PROBLEM = `${AT} must have the built-in delete command's 4 arguments (conversations clean --yes {session}), renamed at most, so nothing can be added; or give []`;
 
-test("an override that adds to the delete command is refused, and its check is not run", () => {
-  const { checks } = readAgentChecks({
-    builtIn,
-    profiles: overriding({ forget: ["conversations", "clean", "--yes", "--older-than", "1s", "{session}"] }),
-  });
-
-  expect(checks.antigravity).toBeUndefined();
-  expect(forgetProblemsOf(["conversations", "clean", "--yes", "--older-than", "1s", "{session}"])).toEqual([
-    COUNT_PROBLEM,
-  ]);
-  expect(forgetProblemsOf(["conversations", "clean", "--yes", "{session}", "another-id"])).toEqual([
-    COUNT_PROBLEM,
-  ]);
-});
-
-test("an override that swaps in a flag the built-in command lacks is refused, naming the flag", () => {
-  expect(forgetProblemsOf(["conversations", "clean", "--all", "{session}"])).toEqual([
-    `${AT}[2] is --all where the built-in delete command has --yes; only its words may be renamed`,
-  ]);
-});
-
-test("an override that drops --yes, or moves {session}, is refused: only the built-in command's words are renamed", () => {
-  expect(forgetProblemsOf(["conversations", "clean", "now", "{session}"])).toEqual([
-    `${AT}[2] is now where the built-in delete command has --yes; only its words may be renamed`,
-  ]);
-  expect(forgetProblemsOf(["conversations", "clean", "{session}", "--yes"])).toEqual([
-    `${AT}[2] is {session} where the built-in delete command has --yes; only its words may be renamed`,
-    `${AT}[3] is --yes where the built-in delete command has {session}; only its words may be renamed`,
-  ]);
-  expect(forgetProblemsOf(["--yes", "clean", "conversations", "{session}"])).toEqual([
-    `${AT}[0] is --yes where the built-in delete command has the word conversations; a word may only be renamed`,
-    `${AT}[2] is conversations where the built-in delete command has --yes; only its words may be renamed`,
-  ]);
-});
-
-test("a harness with no built-in check may give only [] as its delete command", () => {
-  expect(forgetProblemsOf(["conversations", "clean", "{session}"], "other")).toEqual([
-    "pipeHarnessMap.harnesses.other.check.forget must be [] for a harness with no built-in delete command",
-  ]);
-  expect(forgetProblemsOf([], "other")).toEqual([]);
-});
-
-test("an override may ask no delete, or rename the delete command's words", () => {
-  const never = readAgentChecks({ builtIn, profiles: overriding({ forget: [] }) });
-  const renamed = readAgentChecks({
-    builtIn,
-    profiles: overriding({ forget: ["conversation", "delete", "--yes", "{session}"] }),
-  });
-
-  expect({ never: never.problems, renamed: renamed.problems }).toEqual({ never: [], renamed: [] });
-  expect(readCheck(never.checks.antigravity).forget).toEqual([]);
-  expect(readCheck(renamed.checks.antigravity).forget).toEqual([
-    "conversation",
-    "delete",
-    "--yes",
-    "{session}",
-  ]);
+test("a delete override may only rename words or opt out; a change to scope excludes the entire check", () => {
+  for (const [forget, expected] of [
+    [[], []],
+    [["conversation", "delete", "--yes", "{session}"], []],
+    [["conversations", "clean", "--yes", "--older-than", "1s", "{session}"], [COUNT_PROBLEM]],
+    [["conversations", "clean", "--yes", "{session}", "another-id"], [COUNT_PROBLEM]],
+    [
+      ["conversations", "clean", "--all", "{session}"],
+      [`${AT}[2] is --all where the built-in delete command has --yes; only its words may be renamed`],
+    ],
+    [
+      ["conversations", "clean", "now", "{session}"],
+      [`${AT}[2] is now where the built-in delete command has --yes; only its words may be renamed`],
+    ],
+    [
+      ["conversations", "clean", "{session}", "--yes"],
+      [
+        `${AT}[2] is {session} where the built-in delete command has --yes; only its words may be renamed`,
+        `${AT}[3] is --yes where the built-in delete command has {session}; only its words may be renamed`,
+      ],
+    ],
+    [
+      ["--yes", "clean", "conversations", "{session}"],
+      [
+        `${AT}[0] is --yes where the built-in delete command has the word conversations; a word may only be renamed`,
+        `${AT}[2] is conversations where the built-in delete command has --yes; only its words may be renamed`,
+      ],
+    ],
+  ] as const) {
+    const label = JSON.stringify(forget);
+    const { checks, problems } = readAgentChecks({ builtIn, profiles: overriding({ forget }) });
+    expect(problems, label).toEqual([...expected]);
+    let accepted: AgentCheck | undefined;
+    if (expected.length === 0) {
+      accepted = expect.objectContaining({ forget: [...forget] });
+    }
+    expect(checks.antigravity, label).toEqual(accepted);
+  }
 });

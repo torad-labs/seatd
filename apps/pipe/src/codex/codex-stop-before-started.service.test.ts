@@ -9,7 +9,6 @@ import {
   closeWorld,
   completion,
   firstTurnGiven,
-  type OnInterrupt,
   openStartWorld,
   pressStop,
   resultsOf,
@@ -23,20 +22,6 @@ import {
  * `turn/started`; the world's Codex refuses it before then, as codex-cli 0.170.0 does. Each row says what the person
  * sees: the result Desktop is given for `u-1`, and whether the stop reached Codex.
  */
-
-interface Row {
-  readonly name: string;
-  readonly isAnswerHeld: boolean;
-  readonly onInterrupt: OnInterrupt;
-  /** What happens once `u-1`'s turn has been given to Codex. */
-  steps(world: StartWorld): Promise<void>;
-  /** The `turn/interrupt`s sent, and how many Codex refused. */
-  readonly interrupts: number;
-  readonly refusals: number;
-  readonly stopReason: string;
-  /** What `u-1`'s result says went wrong, if anything. */
-  readonly error: string | undefined;
-}
 
 /** Codex says `turn/started` for `turnId`, and the session has taken it (its lines are handled in one pass). */
 async function codexStarts(world: StartWorld, turnId: string): Promise<void> {
@@ -58,159 +43,119 @@ function refusalsOf(world: StartWorld): readonly string[] {
   return world.logs.filter((line) => line.includes("turn/interrupt") && line.includes("refused"));
 }
 
-const ROWS: readonly Row[] = [
+const ORDERS = [
+  ["stop", "start"],
+  ["stop", "answer", "start"],
+  ["stop", "start", "answer"],
+  ["start", "stop"],
+] as const;
+
+test("Stop reaches Codex once, and only once both the answer and turn/started are in", async () => {
+  for (const steps of ORDERS) {
+    const label = steps.join(" → ");
+    const world = openStartWorld({
+      isAnswerHeld: steps.some((step) => step === "answer"),
+      onInterrupt: "stops",
+    });
+    await firstTurnGiven(world);
+    for (const step of steps) {
+      expect(callsOf(world, "turn/interrupt"), label).toEqual([]);
+      expect(resultsOf(world), label).toEqual([]);
+      if (step === "start") {
+        await codexStarts(world, "turn-1");
+      } else if (step === "answer") {
+        world.answerTurnStart(1);
+        await Bun.sleep(0);
+      } else {
+        await pressStop(world, "stop-1");
+      }
+    }
+    await waitUntil(() => resultsOf(world).length > 0, label);
+    await closeWorld(world);
+    expect(
+      callsOf(world, "turn/interrupt").map(({ turnId }) => turnId),
+      label,
+    ).toEqual(["turn-1"]);
+    expect(refusalsOf(world), label).toEqual([]);
+    expect(
+      resultsOf(world).map((frame) => [frame.stop_reason, frame.is_error, frame.result]),
+      label,
+    ).toEqual([["cancelled", true, ""]]);
+  }
+});
+
+test("a turn lost before turn/started reports its own failure without sending the pending Stop", async () => {
+  for (const error of ["usage limit reached", "codex app-server exited"]) {
+    const world = openStartWorld({ isAnswerHeld: false, onInterrupt: "stops" });
+    await firstTurnGiven(world);
+    await pressStop(world, "stop-1");
+    if (error === "usage limit reached") {
+      world.codex.emit(completion("turn-1", "failed", error));
+    } else {
+      world.codex.closeIncoming();
+    }
+    await waitUntil(() => resultsOf(world).length > 0, error);
+    await closeWorld(world);
+    expect(callsOf(world, "turn/interrupt"), error).toEqual([]);
+    expect(refusalsOf(world), error).toEqual([]);
+    expect(
+      resultsOf(world).map((frame) => [frame.stop_reason, frame.is_error, frame.result]),
+      error,
+    ).toEqual([["end_turn", true, error]]);
+  }
+});
+
+const REFUSED = [
+  { name: "completed before refusal", end: undefined, error: undefined },
   {
-    name: "Stop after turn/start's answer, then turn/started: the stop is sent on turn/started",
-    isAnswerHeld: false,
-    onInterrupt: "stops",
-    steps: async (world: StartWorld): Promise<void> => {
-      await pressStop(world, "stop-1");
-      await codexStarts(world, "turn-1");
-    },
-    interrupts: 1,
-    refusals: 0,
-    stopReason: "cancelled",
+    name: "completed",
+    end: (world: StartWorld): void => world.codex.emit(completion("turn-1", "completed")),
     error: undefined,
   },
   {
-    name: "Stop before turn/start's answer, answer, then turn/started: the stop is sent on turn/started",
-    isAnswerHeld: true,
-    onInterrupt: "stops",
-    steps: async (world: StartWorld): Promise<void> => {
-      await pressStop(world, "stop-1");
-      world.answerTurnStart(1);
-      await Bun.sleep(0);
-      await codexStarts(world, "turn-1");
-    },
-    interrupts: 1,
-    refusals: 0,
-    stopReason: "cancelled",
-    error: undefined,
-  },
-  {
-    name: "Stop before turn/start's answer, turn/started before the answer: the stop is sent on the answer",
-    isAnswerHeld: true,
-    onInterrupt: "stops",
-    steps: async (world: StartWorld): Promise<void> => {
-      await pressStop(world, "stop-1");
-      await codexStarts(world, "turn-1");
-      world.answerTurnStart(1);
-    },
-    interrupts: 1,
-    refusals: 0,
-    stopReason: "cancelled",
-    error: undefined,
-  },
-  {
-    name: "Stop, then the turn fails before turn/started: nothing to stop, Codex's reason is the result",
-    isAnswerHeld: false,
-    onInterrupt: "stops",
-    steps: async (world: StartWorld): Promise<void> => {
-      await pressStop(world, "stop-1");
-      world.codex.emit(completion("turn-1", "failed", "usage limit reached"));
-    },
-    interrupts: 0,
-    refusals: 0,
-    stopReason: "end_turn",
+    name: "failed, with Codex's error",
+    end: (world: StartWorld): void => world.codex.emit(completion("turn-1", "failed", "usage limit reached")),
     error: "usage limit reached",
   },
   {
-    name: "Stop, then Codex dies before turn/started: nothing to stop, the turn failed with Codex",
-    isAnswerHeld: false,
-    onInterrupt: "stops",
-    steps: async (world: StartWorld): Promise<void> => {
-      await pressStop(world, "stop-1");
-      world.codex.closeIncoming();
+    name: "failed, after Codex's error notice",
+    end: (world: StartWorld): void => {
+      world.codex.emit(errorNotice("turn-1", "stream disconnected"));
+      world.codex.emit(completion("turn-1", "failed"));
     },
-    interrupts: 0,
-    refusals: 0,
-    stopReason: "end_turn",
-    error: "codex app-server exited",
+    error: "stream disconnected",
   },
   {
-    name: "Stop once the turn started: the stop is sent at once",
-    isAnswerHeld: false,
-    onInterrupt: "stops",
-    steps: async (world: StartWorld): Promise<void> => {
-      await codexStarts(world, "turn-1");
-      await pressStop(world, "stop-1");
-    },
-    interrupts: 1,
-    refusals: 0,
-    stopReason: "cancelled",
-    error: undefined,
+    name: "failed, giving no reason",
+    end: (world: StartWorld): void => world.codex.emit(completion("turn-1", "failed")),
+    error: `codex refused to stop the turn (${NO_ACTIVE_TURN.code}): ${NO_ACTIVE_TURN.message}`,
   },
-  {
-    name: "Stop once the turn started, which Codex ends before the stop reaches it: the turn's own end",
-    isAnswerHeld: false,
-    onInterrupt: "ends-first",
-    steps: async (world: StartWorld): Promise<void> => {
-      await codexStarts(world, "turn-1");
-      await pressStop(world, "stop-1");
-    },
-    interrupts: 1,
-    refusals: 1,
-    stopReason: "end_turn",
-    error: undefined,
-  },
-  ...[
-    {
-      name: "completed",
-      end: (world: StartWorld): void => world.codex.emit(completion("turn-1", "completed")),
-      error: undefined,
-    },
-    {
-      name: "failed, with Codex's error",
-      end: (world: StartWorld): void =>
-        world.codex.emit(completion("turn-1", "failed", "usage limit reached")),
-      error: "usage limit reached",
-    },
-    {
-      name: "failed, after Codex's error notice",
-      end: (world: StartWorld): void => {
-        world.codex.emit(errorNotice("turn-1", "stream disconnected"));
-        world.codex.emit(completion("turn-1", "failed"));
-      },
-      error: "stream disconnected",
-    },
-    {
-      name: "failed, giving no reason",
-      end: (world: StartWorld): void => world.codex.emit(completion("turn-1", "failed")),
-      error: `codex refused to stop the turn (${NO_ACTIVE_TURN.code}): ${NO_ACTIVE_TURN.message}`,
-    },
-  ].map(
-    (ending): Row => ({
-      name: `Stop as the turn ends, Codex's refusal before its turn/completed ${ending.name}: the turn's own end`,
-      isAnswerHeld: false,
-      onInterrupt: "ended",
-      steps: async (world: StartWorld): Promise<void> => {
-        await codexStarts(world, "turn-1");
-        await pressStop(world, "stop-1");
-        await waitUntil(() => refusalsOf(world).length > 0, "Codex's refusal");
-        ending.end(world);
-      },
-      interrupts: 1,
-      refusals: 1,
-      stopReason: "end_turn",
-      error: ending.error,
-    }),
-  ),
 ];
 
-test.each(ROWS)("$name", async (row) => {
-  const world = openStartWorld({ isAnswerHeld: row.isAnswerHeld, onInterrupt: row.onInterrupt });
-  await firstTurnGiven(world);
-  await row.steps(world);
-  await waitUntil(() => resultsOf(world).length > 0, "u-1's result");
-  await closeWorld(world);
-
-  expect([callsOf(world, "turn/interrupt").length, refusalsOf(world).length]).toEqual([
-    row.interrupts,
-    row.refusals,
-  ]);
-  expect(resultsOf(world).map((result) => [result.stop_reason, result.is_error, result.result])).toEqual([
-    [row.stopReason, row.stopReason === "cancelled" || row.error !== undefined, row.error ?? ""],
-  ]);
+test("a refused Stop cannot override the turn's own completion, failure or error detail", async () => {
+  for (const { name, end, error } of REFUSED) {
+    let onInterrupt: "ends-first" | "ended" = "ended";
+    if (end === undefined) {
+      onInterrupt = "ends-first";
+    }
+    const world = openStartWorld({ isAnswerHeld: false, onInterrupt });
+    await firstTurnGiven(world);
+    await codexStarts(world, "turn-1");
+    await pressStop(world, "stop-1");
+    await waitUntil(() => refusalsOf(world).length > 0, `Codex refusal before ${name}`);
+    end?.(world);
+    await waitUntil(() => resultsOf(world).length > 0, `answer after ${name}`);
+    await closeWorld(world);
+    expect(
+      callsOf(world, "turn/interrupt").map(({ turnId }) => turnId),
+      name,
+    ).toEqual(["turn-1"]);
+    expect(refusalsOf(world), name).toHaveLength(1);
+    expect(
+      resultsOf(world).map((frame) => [frame.stop_reason, frame.is_error, frame.result]),
+      name,
+    ).toEqual([["end_turn", error !== undefined, error ?? ""]]);
+  }
 });
 
 function sendNowLine(requestId: string, uuid: string): JsonRecord {

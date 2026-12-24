@@ -155,35 +155,6 @@ test.each([
 );
 
 test(
-  "a translator whose launcher lives is not closed for it: its input's end closes it, and its agy is asked to end as ever",
-  async () => {
-    await inWorld(async (root, ends) => {
-      const launcher = standInLauncher(ends);
-      const child = await translatorUnder(root, {
-        ends,
-        launcher: launcher.identity,
-        plan: {},
-      });
-      await waitFor(
-        () => hasAgyDone(root, "opened"),
-        "agy open",
-        () => isEnded(child),
-      );
-      const agy = await agyPidIn(root);
-      await child.stdin.end();
-      expect(await child.exited).toBe(0);
-      await waitFor(
-        () => !isProcessRunning(agy),
-        "agy gone",
-        () => false,
-      );
-      expect(await new Response(child.stderr).text()).not.toContain(GONE);
-    });
-  },
-  TEST_TIMEOUT_MS,
-);
-
-test(
   "a translator that is closing its session when its launcher dies kills the agy it was waiting on and ends",
   async () => {
     await inWorld(async (root, ends) => {

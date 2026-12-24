@@ -84,8 +84,10 @@ const WORK_FRAME_CASES: readonly (readonly [label: string, line: JsonRecord, isW
   ["keep_alive", { type: "keep_alive" }, false],
 ];
 
-test.each(WORK_FRAME_CASES)("classifies %s as agent work or not", (_label, line, isWork) => {
-  expect(isAgentWorkFrame(line)).toBe(isWork);
+test("only agent work counts against replay of a lost prompt", () => {
+  for (const [label, line, isWork] of WORK_FRAME_CASES) {
+    expect(isAgentWorkFrame(line), label).toBe(isWork);
+  }
 });
 
 test("a post-settlement own read in an unrelated turn does not excuse a third give of a spent message", () => {

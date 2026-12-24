@@ -110,35 +110,35 @@ test(
 );
 
 const moveHead = "git -c user.name=fixture -c user.email=test@example.invalid commit -qm moved --allow-empty";
-for (const [change, script, isClean] of [
-  ["dirty worktree", "touch leftover", false],
-  ["moved HEAD", moveHead, true],
-] as const) {
-  test(
-    `a failed check with a ${change} cannot label the original commit`,
-    async () => {
+test(
+  "a failed check cannot label the original commit after either the files or HEAD change",
+  async () => {
+    for (const [change, script, isClean] of [
+      ["dirty worktree", "touch leftover", false],
+      ["moved HEAD", moveHead, true],
+    ] as const) {
       const daemon = await cleanups.startDaemon();
       const { repo, commit, fail } = await repository(daemon.home.dir, `${script}\nexit 1`);
       await assigned(daemon);
       const { id } = await enable(daemon, SEAT, "--extended");
       const target = [privateId, "1"];
-      expect((await fleet(daemon, "report", ...target, commit)).ok).toBe(true);
+      expect((await fleet(daemon, "report", ...target, commit)).ok, change).toBe(true);
       const before = (await cli(daemon, SEAT, "events", id)).result;
-      expect(before).toMatchObject({ events: [{ kind: "seat_live" }, { kind: "completion" }] });
+      expect(before, change).toMatchObject({ events: [{ kind: "seat_live" }, { kind: "completion" }] });
       const failed = await fleet(daemon, "review", ...target, "--repo", repo, "--check", fail);
       const head = git(repo, "rev-parse", "HEAD");
-      expect(head === commit).toBe(!isClean);
-      expect(failed).toMatchObject({
+      expect(head === commit, change).toBe(!isClean);
+      expect(failed, change).toMatchObject({
         ok: false,
         error: "REVIEW_FAILED",
         reason: "the check exited 1",
         result: { head, isClean },
       });
-      expect((await cli(daemon, SEAT, "events", id)).result).toEqual(before);
-    },
-    LONG_TEST_TIMEOUT_MS,
-  );
-}
+      expect((await cli(daemon, SEAT, "events", id)).result, change).toEqual(before);
+    }
+  },
+  LONG_TEST_TIMEOUT_MS,
+);
 
 test("failed checks distinguish attempt, commit, digest and exit code but not hex case", async () => {
   const daemon = await cleanups.startDaemon();

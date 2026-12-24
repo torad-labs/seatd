@@ -22,18 +22,16 @@ test("clipping unbroken text preserves both ends and does not split surrogate pa
   expect(fitHandoffTurns([FILLER], TINY_BUDGET).length).toBeLessThanOrEqual(TINY_BUDGET);
 });
 
-test("a lone user brief can use more than half of the remaining budget", () => {
-  const handoff = fitHandoffTurns([LONG_BRIEF, FILLER], TURN_BUDGET);
-  expect(handoff).toContain(LONG_BRIEF);
-  expect(handoff.length).toBeLessThanOrEqual(TURN_BUDGET);
-});
-
-test.each([
-  [LONG_BRIEF, SHORT_BRIEF],
-  [SHORT_BRIEF, LONG_BRIEF],
-])("a long user brief can use the other user's unused budget", (opening, latest) => {
-  const handoff = fitHandoffTurns([opening, FILLER, latest], TURN_BUDGET);
-  expect(handoff).toContain(opening);
-  expect(handoff).toContain(latest);
-  expect(handoff.length).toBeLessThanOrEqual(TURN_BUDGET);
+test("a long user brief can borrow the other end's unused budget without losing either instruction", () => {
+  for (const [where, turns, expected] of [
+    ["only user brief", [LONG_BRIEF, FILLER], [LONG_BRIEF]],
+    ["long opening", [LONG_BRIEF, FILLER, SHORT_BRIEF], [LONG_BRIEF, SHORT_BRIEF]],
+    ["long closing", [SHORT_BRIEF, FILLER, LONG_BRIEF], [SHORT_BRIEF, LONG_BRIEF]],
+  ] as const) {
+    const handoff = fitHandoffTurns(turns, TURN_BUDGET);
+    for (const turn of expected) {
+      expect(handoff, where).toContain(turn);
+    }
+    expect(handoff.length, where).toBeLessThanOrEqual(TURN_BUDGET);
+  }
 });

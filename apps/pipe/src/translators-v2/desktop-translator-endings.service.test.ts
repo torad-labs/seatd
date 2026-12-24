@@ -15,6 +15,9 @@ import type { TranslatorSession } from "./pipe-translator.port.ts";
 
 test("a stopped turn keeps what was said and ends as Claude Code ends one, naming a call it cut", async () => {
   const session = await openDesktop();
+  expect(
+    await told(session, [makeFact("e", "toolEnded", { payload: { call: "c9", result: "ok" } })]),
+  ).toEqual([]);
   const frames = await told(session, [
     makeFact("open", "turnOpened", { payload: RUNNING }),
     makeFact("call", "toolStarted", {
@@ -46,13 +49,11 @@ test("a stopped turn keeps what was said and ends as Claude Code ends one, namin
     errors: ["[ede_diagnostic] interrupted"],
     ...Object.fromEntries([["terminal_reason", "aborted_tools"]]),
   });
-});
-
-test("a result for a call Desktop was never shown is not shown", async () => {
-  const session = await openDesktop();
-  expect(
-    await told(session, [makeFact("e", "toolEnded", { payload: { call: "c9", result: "ok" } })]),
-  ).toEqual([]);
+  const next = await told(session, [
+    makeFact("open2", "turnOpened", { payload: { turn: "1:t2", opener: null } }),
+    turnEnded({ turn: "1:t2", opener: null, status: "interrupted" }),
+  ]);
+  expect(next.find((frame) => frame.type === "result")?.terminal_reason).toBe("aborted_streaming");
 });
 
 const LEAVES: readonly {
@@ -68,23 +69,7 @@ const LEAVES: readonly {
 ];
 
 for (const { how, leave } of LEAVES) {
-  test(`what Desktop still waits on is answered when the program is ${how}`, async () => {
-    const session = await openDesktop();
-    await session.onClient(asked("m-1", { subtype: "set_model", model: "gem-4-carbon" }));
-    await session.onClient(user("u-clear", "/clear"));
-    const frames = parseFrames((await leave(session)).frames);
-    expect(frames.map((frame) => frame.type)).toEqual(["control_response", "result"]);
-    expect(frames[0]?.response).toMatchObject({
-      subtype: "error",
-      ...Object.fromEntries([["request_id", "m-1"]]),
-    });
-    expect(frames[1]?.user_message_uuid).toBe("u-clear");
-    expect(frames[1]?.is_error).toBe(true);
-  });
-}
-
-for (const { how, leave } of LEAVES) {
-  test(`an open turn and a message no turn took each end once when the program is ${how}`, async () => {
+  test(`when ${how}, Desktop ends the open turn, unrun message and pending controls once each`, async () => {
     const session = await openDesktop();
     await session.onClient(user("u-1"));
     await told(session, [
@@ -92,10 +77,23 @@ for (const { how, leave } of LEAVES) {
       makeFact("i", "input", { payload: { input: "u-1", status: "entered", turn: TURN } }),
     ]);
     await session.onClient(user("u-2"));
+    await session.onClient(asked("m-1", { subtype: "set_model", model: "gem-4-carbon" }));
+    await session.onClient(user("u-clear", "/clear"));
     const frames = parseFrames((await leave(session)).frames);
-    expect(frames.map((frame) => frame.user_message_uuid ?? frame.state)).toEqual(["u-1", "idle", "u-2"]);
-    expect(frames.filter((frame) => frame.type === "result").every((frame) => frame.is_error)).toBe(true);
-    // What the old program says late, or all over again, answers nothing a second time.
+    const [running, idle, unrun, ...controls] = frames;
+    expect([running?.user_message_uuid, idle?.state, unrun?.user_message_uuid]).toEqual([
+      "u-1",
+      "idle",
+      "u-2",
+    ]);
+    expect([running?.is_error, unrun?.is_error]).toEqual([true, true]);
+    expect(controls.map((frame) => frame.type)).toEqual(["control_response", "result"]);
+    expect(controls[0]?.response).toMatchObject({
+      subtype: "error",
+      ...Object.fromEntries([["request_id", "m-1"]]),
+    });
+    expect(controls[1]?.user_message_uuid).toBe("u-clear");
+    expect(controls[1]?.is_error).toBe(true);
     const late = [
       turnEnded({ status: "succeeded", reply: "late" }),
       makeFact("d", "input", {
@@ -150,17 +148,12 @@ test("a call that came without its input is refused, with no card to approve, an
   });
 });
 
-test("a second /clear while the first is under way is answered", async () => {
+test("during /clear a retry waits for the same answer and a distinct request is answered separately", async () => {
   const session = await openDesktop();
   await session.onClient(user("c-1", "/clear"));
   const second = await session.onClient(user("c-2", "/clear"));
   expect(second.actions).toEqual([]);
   expect(parseFrames(second.frames)[0]?.user_message_uuid).toBe("c-2");
-});
-
-test("a /clear sent again while it is under way is the same one, and is answered once", async () => {
-  const session = await openDesktop();
-  await session.onClient(user("c-1", "/clear"));
   expect(await session.onClient(user("c-1", "/clear"))).toMatchObject({ frames: [], actions: [] });
   const frames = parseFrames((await session.close()).frames);
   expect(frames.map((frame) => frame.user_message_uuid)).toEqual(["c-1"]);

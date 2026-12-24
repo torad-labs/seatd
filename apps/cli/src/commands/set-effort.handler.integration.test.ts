@@ -40,7 +40,7 @@ describe("seatd set-effort", () => {
 });
 
 describe("seatd set-effort refusals", () => {
-  test("a level the seat's launcher cannot set exits 4 and says so", async () => {
+  test("an unsupported seat and a missing daemon capability are distinguishable failures", async () => {
     const ran = await runCli(["set-effort", "term", "max", "--json"], {
       capabilities: EFFORT_CAPABILITIES,
       reply: {
@@ -62,15 +62,13 @@ describe("seatd set-effort refusals", () => {
       error: "UNSUPPORTED",
       reason: "seat term is not a pipe seat",
     });
-  });
-
-  test("a daemon that takes pipe-control but not the effort action is told apart from a refusal", async () => {
-    const ran = await runCli(["set-effort", "eli", "high", "--json"], {
+    const old = await runCli(["set-effort", "eli", "high", "--json"], {
       capabilities: [PIPE_CONTROL_CAPABILITY],
       reply: { ok: true, result: { seat: "eli", kind: "setEffort", effort: "high" } },
     });
-    expect(ran.code).not.toBe(EXIT.ok);
-    const printed = JSON.parse(ran.out[0] ?? "{}");
+    expect(old.code).not.toBe(EXIT.ok);
+    const printed = JSON.parse(old.out[0] ?? "{}");
+    expect(old.asked).toEqual([]);
     expect(printed).toMatchObject({
       ok: false,
       command: "setEffort",

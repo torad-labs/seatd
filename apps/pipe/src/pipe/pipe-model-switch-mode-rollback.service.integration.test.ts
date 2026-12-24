@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   answerLine,
   askLine,
@@ -21,7 +21,7 @@ import { SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 const REPLACEMENT_LAUNCH = 2;
 const ROLLBACK_LAUNCH = 3;
 
-describe.each([
+const CASES = [
   { name: "accepted a move to plan and then refused the switch", plan: "accepted", ending: "refused" },
   { name: "said it moved to plan and then refused the switch", plan: "said", ending: "refused" },
   { name: "was asked for plan, never answered, and refused the switch", plan: "asked", ending: "refused" },
@@ -30,8 +30,10 @@ describe.each([
     plan: "accepted",
     ending: "ended",
   },
-] as const)("a replacement that $name", ({ plan, ending }) => {
-  test("leaves the program started again in plan, not in the bypass it had before the switch", async () => {
+] as const;
+
+test("rollback carries restrictions learned by a replacement even when the switch itself fails", async () => {
+  for (const { name, plan, ending } of CASES) {
     const started = await inModeScene("bypassPermissions", async ({ host, seen }) => {
       host.send(`${SET_TRANSLATOR}\n`);
       await until(() => host.started.length === REPLACEMENT_LAUNCH, "the replacement started");
@@ -54,8 +56,8 @@ describe.each([
         replacement?.end({ code: 1, signal: undefined });
       }
       await until(() => host.started.length === ROLLBACK_LAUNCH, "the program before it started again");
-      return modesOn(host.started.at(-1)?.argv ?? []);
+      return { before: modesOn(replacement?.argv ?? []), after: modesOn(host.started.at(-1)?.argv ?? []) };
     });
-    expect(started).toEqual(["plan"]);
-  });
+    expect(started, name).toEqual({ before: ["bypassPermissions"], after: ["plan"] });
+  }
 });

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { manualPipeTimer } from "./_manual-pipe-timer.ts";
 import {
   createLocalScene,
   hasLineWith,
@@ -29,12 +30,40 @@ function refusalLine(requestId: string, error: string): string {
   });
 }
 
-test("pipeSetEffort sends apply_flag_settings to the program and absorbs its answer", async () => {
+test("a late effort answer cannot confirm a refused correction, and a new level can still be applied", async () => {
+  const timer = manualPipeTimer();
   const scene = await createLocalScene({
+    timer,
     callerLines: [initLine("init-e")],
-    uuid: uuidsOf("eff-1"),
+    uuid: uuidsOf("eff-4", "eff-3", "eff-1"),
+    pipeTimeoutMs: SHORT_PIPE_TIMEOUT_MS,
     start: refuseSwap,
   });
+  const unanswered = scene.control.execute({ id: "ctrl-quiet", kind: "pipeSetEffort", effort: "low" });
+  await until(
+    () => hasLineWith(scene.first.stdinLines, `${EFFORT_ID_PREFIX}eff-4`),
+    "low reached the program",
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  timer.advance(SHORT_PIPE_TIMEOUT_MS);
+  expect(await unanswered).toMatchObject({
+    id: "ctrl-quiet",
+    ok: false,
+    errorKind: "uncertain",
+    reason: expect.stringContaining("may still take effect"),
+  });
+  const refused = scene.control.execute({ id: "ctrl-no", kind: "pipeSetEffort", effort: "max" });
+  await until(() => hasLineWith(scene.first.stdinLines, `${EFFORT_ID_PREFIX}eff-3`), "the write was sent");
+  scene.first.say(okResponseLine(`${EFFORT_ID_PREFIX}eff-4`));
+  scene.first.say(refusalLine(`${EFFORT_ID_PREFIX}eff-3`, 'no "max" for this model'));
+  expect(await refused).toEqual({
+    id: "ctrl-no",
+    ok: false,
+    reason: 'no "max" for this model',
+    errorKind: "refused",
+  });
+  expect(hasLineWith(scene.toDesktop, EFFORT_ID_PREFIX)).toBe(false);
+
   const pending = scene.control.execute({ id: "ctrl-eff", kind: "pipeSetEffort", effort: "high" });
   await until(() => hasLineWith(scene.first.stdinLines, `${EFFORT_ID_PREFIX}eff-1`), "the write was sent");
   const sent = scene.first.stdinLines.find((line) => line.includes(`${EFFORT_ID_PREFIX}eff-1`)) ?? "";
@@ -74,35 +103,4 @@ test("pipeSetEffort waits for an open turn to end before it is sent", async () =
   scene.first.say(okResponseLine(`${EFFORT_ID_PREFIX}eff-2`));
   expect(await pending).toMatchObject({ id: "ctrl-wait", ok: true, via: "pipe" });
   await scene.finish(scene.first);
-});
-
-test("a program that refuses the level says why", async () => {
-  const refusing = await createLocalScene({
-    callerLines: [initLine("init-r")],
-    uuid: uuidsOf("eff-3"),
-    start: refuseSwap,
-  });
-  const refused = refusing.control.execute({ id: "ctrl-no", kind: "pipeSetEffort", effort: "max" });
-  await until(() => hasLineWith(refusing.first.stdinLines, `${EFFORT_ID_PREFIX}eff-3`), "the write was sent");
-  refusing.first.say(refusalLine(`${EFFORT_ID_PREFIX}eff-3`, 'no "max" for this model'));
-  expect(await refused).toEqual({
-    id: "ctrl-no",
-    ok: false,
-    reason: 'no "max" for this model',
-    errorKind: "refused",
-  });
-  await refusing.finish(refusing.first);
-});
-
-test("an unanswered write may still take effect", async () => {
-  const silent = await createLocalScene({
-    callerLines: [initLine("init-s")],
-    uuid: uuidsOf("eff-4"),
-    start: refuseSwap,
-    pipeTimeoutMs: SHORT_PIPE_TIMEOUT_MS,
-  });
-  const unanswered = await silent.control.execute({ id: "ctrl-quiet", kind: "pipeSetEffort", effort: "low" });
-  expect(unanswered).toMatchObject({ id: "ctrl-quiet", ok: false, errorKind: "uncertain" });
-  expect(unanswered.ok === false && unanswered.reason).toContain("may still take effect");
-  await silent.finish(silent.first);
 });

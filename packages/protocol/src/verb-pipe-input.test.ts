@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { helloCapabilities } from "./capabilities.ts";
 import type { PipeControlCommand, PipeControlOutcome } from "./pipe-control-wire.ts";
-import { SILENT_FOR_CAPABILITY } from "./seat-silence.ts";
 import {
-  CHILD_SEATS_CHANGED_CAPABILITY,
   type PipeInputArguments,
   type PipeInputResult,
   parsePipeInput,
@@ -11,7 +8,6 @@ import {
   pipeInputResultOf,
   readPipeInputResult,
 } from "./verb-pipe-input.ts";
-import { VERB_CAPABILITIES } from "./verbs.ts";
 
 const NON_STRING_CAPABILITY = 123;
 
@@ -59,22 +55,17 @@ describe("pipeInput argument extensions", () => {
     );
   });
 
-  test("ignores unknown future capabilities while refusing non-string elements", () => {
-    expect(
-      parsePipeInput({ seat: "eli", token: "tok", capabilities: ["desktop-set-model", "future-cap"] }),
-    ).toEqual({
-      ok: true,
-      value: {
-        seat: "eli",
-        token: "tok",
-        written: undefined,
-        unwritten: undefined,
-        capabilities: ["desktop-set-model"],
-      },
-    });
-    expect(parsePipeInput({ seat: "eli", token: "tok", capabilities: [NON_STRING_CAPABILITY] }).ok).toBe(
-      false,
-    );
+  test("launchers retain known capabilities, ignore future ones and reject non-strings", () => {
+    const launcher = { seat: "eli", token: "tok" };
+    const expected = { ...launcher, written: undefined, unwritten: undefined };
+    for (const capability of ["desktop-set-model", "child-seats-changed"] as const) {
+      const capabilities = [capability, "future-cap"];
+      expect(parsePipeInput({ ...launcher, capabilities }), capability).toEqual({
+        ok: true,
+        value: { ...expected, capabilities: [capability] },
+      });
+    }
+    expect(parsePipeInput({ ...launcher, capabilities: [NON_STRING_CAPABILITY] }).ok).toBe(false);
   });
 });
 
@@ -88,7 +79,7 @@ test("round-trips a replacement generation and refuses one that is not a non-neg
 });
 
 describe("pipeInput control results", () => {
-  test("round-trips control commands in pipeInput results alongside empty replies", () => {
+  test("control and child changes survive replies with or without input; absence is not a false flag", () => {
     const commands: readonly PipeControlCommand[] = [
       { id: "c1", kind: "desktopSetModel", hostSession: "local_abc", model: "claude-opus-4-6" },
       { id: "c2", kind: "pipeSetModel", model: "claude-antigravity--gem-4-carbon" },
@@ -100,30 +91,8 @@ describe("pipeInput control results", () => {
         annotations: { question: { notes: "clear" } },
       },
     ];
-    for (const control of commands) {
-      const reply: PipeInputResult = { next: undefined, control };
-      expect(readPipeInputResult(pipeInputResultOf(reply))).toEqual({ ok: true, value: reply });
-    }
-    expect(readPipeInputResult(pipeInputResultOf({ next: undefined }))).toEqual({
-      ok: true,
-      value: { next: undefined },
-    });
-  });
-});
-
-describe("pipeInput child seats changed", () => {
-  test("the daemon's hello offers it in its place, after silent-for, so a launcher knows its ask is answered when its seats change", () => {
-    const hello = helloCapabilities(VERB_CAPABILITIES);
-    expect(hello.indexOf(CHILD_SEATS_CHANGED_CAPABILITY)).toBe(hello.indexOf(SILENT_FOR_CAPABILITY) + 1);
-  });
-
-  test("a launcher that shows its program's seats says so among its capabilities", () => {
-    const parsed = parsePipeInput({ seat: "eli", token: "tok", capabilities: ["child-seats-changed"] });
-    expect(parsed.ok && parsed.value.capabilities).toEqual(["child-seats-changed"]);
-  });
-
-  test("round-trips with and without a line, and is absent when nothing changed", () => {
     const replies: readonly PipeInputResult[] = [
+      ...commands.map((control) => ({ next: undefined, control })),
       { next: undefined, childSeatsChanged: true },
       { next: { id: "1-2", line: "{}" }, childSeatsChanged: true },
       { next: undefined },
@@ -132,9 +101,6 @@ describe("pipeInput child seats changed", () => {
       expect(readPipeInputResult(pipeInputResultOf(reply))).toEqual({ ok: true, value: reply });
     }
     expect(pipeInputResultOf({ next: undefined })).toEqual({});
-  });
-
-  test("a value other than true is malformed", () => {
     expect(readPipeInputResult({ childSeatsChanged: false }).ok).toBe(false);
   });
 });

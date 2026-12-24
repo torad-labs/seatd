@@ -118,55 +118,69 @@ async function claimedTwice(
   return { witness, shell, token };
 }
 
-test.each([
-  {
-    label: "one bound and the other not, the bound one asked first",
-    isBound: false,
-    order: [ROW, OTHER_ROW],
-  },
-  { label: "one bound and the other not, the other asked first", isBound: false, order: [OTHER_ROW, ROW] },
-  { label: "both bound, the call's asked first", isBound: true, order: [ROW, OTHER_ROW] },
-  { label: "both bound, the other asked first", isBound: true, order: [OTHER_ROW, ROW] },
-])(
-  "a launch that rows of two names claim, $label, is nobody's: no Stop or watch acts, neither row is forgotten, and it stays so when one row is gone and for the translator that takes the folder over",
-  async ({ isBound, order }) => {
-    await inCarriedWorld(async (world) => {
-      const first = world.translator({ session: SESSION });
-      const { witness, shell, token } = await claimedTwice(
-        first,
-        (made) => world.serve(made, { callId: CALL, rowId: ROW }),
-        { name: TASK_OF_CALL, isBound },
-      );
-      const { carried } = first.witnesses;
-      const said = await launchesSaidIn(witness);
+const ORDERS = [
+  [ROW, OTHER_ROW],
+  [OTHER_ROW, ROW],
+] as const;
 
-      for (const rowId of order) {
-        expect(await carried.stateOf(rowId)).toEqual(NOBODYS);
-        expect(await carried.stop(rowId)).toEqual({ outcome: "ambiguous" });
-        expect(carried.watch(rowId)).toBeUndefined();
-        expect(carried.forget(rowId)).toBe(false);
-      }
-      // The launch is recorded as nobody's, once; each row's record says what it said.
-      expect(await refusedIn(witness)).toEqual([token]);
-      expect(await launchesSaidIn(witness)).toEqual(said);
-      expect(carried.rows().map((row) => row.rowId)).toEqual([ROW, OTHER_ROW]);
+/** Which of the call's row and the other row was bound to the launch on their connection, and which is asked first. */
+const CLAIMS = [
+  { boundCall: true, boundOther: false },
+  { boundCall: true, boundOther: true },
+  // Each would be told by its name, and both names say this launch.
+  { boundCall: false, boundOther: false },
+].flatMap((bound) => ORDERS.map((order) => ({ ...bound, order })));
 
-      // One of the two records goes: the launch is not the other row's for that.
-      run("rm", `${witness.dir}/rows/${OTHER_ROW}.json`);
-      expect(await carried.stop(ROW)).toEqual({ outcome: "unverified" });
-      expect(carried.watch(ROW)).toBeUndefined();
+test("different names claiming one launch stay disputed after a row disappears and another translator takes over", async () => {
+  await Promise.all(
+    CLAIMS.map(({ boundCall, boundOther, order }) =>
+      inCarriedWorld(async (world) => {
+        const label = `call bound: ${boundCall}, other bound: ${boundOther}, first: ${order[0]}`;
+        const first = world.translator({ session: SESSION });
+        const { witness, shell, token } = await claimedTwice(
+          first,
+          (made) => world.serve(made, { callId: CALL, rowId: ROW, isBound: boundCall }),
+          { name: TASK_OF_CALL, isBound: boundOther },
+        );
+        const { carried } = first.witnesses;
+        const said = await launchesSaidIn(witness);
+        const expected = [boundCall, boundOther].map((isBound: boolean): string => {
+          if (isBound) {
+            return token;
+          }
+          return "pending";
+        });
+        expect(said, label).toEqual(expected);
 
-      first.witnesses.closeAll();
-      const next = world.translator({ session: SESSION });
-      await taken(next, ASKED, ROW);
-      expect(await next.witnesses.carried.stateOf(ROW)).toEqual(NOBODYS);
-      expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
-      expect(next.witnesses.carried.watch(ROW)).toBeUndefined();
-      await Bun.sleep(SETTLE_MS);
-      expect(isProcessRunning(shell.pid)).toBe(true);
-    });
-  },
-);
+        for (const rowId of order) {
+          expect(await carried.stateOf(rowId), label).toEqual(NOBODYS);
+          expect(await carried.stop(rowId), label).toEqual({ outcome: "ambiguous" });
+          expect(carried.watch(rowId), label).toBeUndefined();
+          expect(carried.forget(rowId), label).toBe(false);
+        }
+        // The launch is recorded as nobody's, once; each row's record says what it said.
+        expect(await refusedIn(witness)).toEqual([token]);
+        expect(await launchesSaidIn(witness)).toEqual(said);
+        expect(carried.rows().map((row) => row.rowId)).toEqual([ROW, OTHER_ROW]);
+
+        // One of the two records goes: the launch is not the other row's for that.
+        run("rm", `${witness.dir}/rows/${OTHER_ROW}.json`);
+        expect(await carried.stop(ROW)).toEqual({ outcome: "unverified" });
+        expect(carried.watch(ROW)).toBeUndefined();
+
+        first.witnesses.closeAll();
+        const next = world.translator({ session: SESSION });
+        await taken(next, ASKED, ROW);
+        expect(await next.witnesses.carried.stateOf(ROW)).toEqual(NOBODYS);
+        expect(await next.witnesses.carried.stop(ROW)).toEqual({ outcome: "ambiguous" });
+        expect(next.witnesses.carried.watch(ROW)).toBeUndefined();
+        expect(await refusedIn(witness), label).toEqual([token]);
+        await Bun.sleep(SETTLE_MS);
+        expect(isProcessRunning(shell.pid), label).toBe(true);
+      }),
+    ),
+  );
+});
 
 test("a launch that rows of two names claim is nobody's though the refusal cannot be written to the folder, and when one of the rows is gone after", async () => {
   await inCarriedWorld(async (world) => {
@@ -219,12 +233,11 @@ test("the two rows of one invocation, which their records say they are, are its 
   });
 });
 
-test.each([
-  { label: "whose records do not say which invocation each is of", invocations: undefined },
-  { label: "of two invocations that bear the one name", invocations: [`${CALL}#1`, `${CALL}#2`] as const },
-])(
-  "two rows under one name $label, bound to one launch, are two claimants: the launch is nobody's, and no Stop acts",
-  async ({ invocations }) => {
+test("one name and launch cannot prove the rows share an invocation when their ids differ or are absent", async () => {
+  for (const { label, invocations } of [
+    { label: "whose records do not say which invocation each is of", invocations: undefined },
+    { label: "of two invocations that bear the one name", invocations: [`${CALL}#1`, `${CALL}#2`] as const },
+  ]) {
     await inCarriedWorld(async (world) => {
       const first = world.translator({ session: SESSION });
       const { witness, shell, token } = await claimedTwice(
@@ -235,29 +248,25 @@ test.each([
       const { carried } = first.witnesses;
 
       for (const rowId of [OTHER_ROW, ROW]) {
-        expect(await carried.stateOf(rowId)).toEqual(NOBODYS);
-        expect(await carried.stop(rowId)).toEqual({ outcome: "ambiguous" });
-        expect(carried.watch(rowId)).toBeUndefined();
+        expect(await carried.stateOf(rowId), label).toEqual(NOBODYS);
+        expect(await carried.stop(rowId), label).toEqual({ outcome: "ambiguous" });
+        expect(carried.watch(rowId), label).toBeUndefined();
       }
-      expect(await refusedIn(witness)).toEqual([token]);
-      expect(await launchesSaidIn(witness)).toEqual([token, token]);
+      expect(await refusedIn(witness), label).toEqual([token]);
+      expect(await launchesSaidIn(witness), label).toEqual([token, token]);
       await Bun.sleep(SETTLE_MS);
-      expect(isProcessRunning(shell.pid)).toBe(true);
+      expect(isProcessRunning(shell.pid), label).toBe(true);
     });
-  },
-);
+  }
+});
 
 /** Who holds the folder when Desktop asks: the translator whose connection closed, or the one that took it over after. */
 const HOLDERS = ["detached", "resumed"] as const;
 
-test.each(
-  HOLDERS.flatMap((holder) => [
-    { holder, asked: "the bound row asked first", order: [ROW, OTHER_ROW] },
-    { holder, asked: "the waiting row asked first", order: [OTHER_ROW, ROW] },
-  ]),
-)(
-  "a launch one row is bound to, while what another row waits by is cut short, is no row's, the folder $holder, $asked: every Stop is refused, and stays refused under that holder once the record reads whole",
-  async ({ holder, order }) => {
+const READINGS = HOLDERS.flatMap((holder) => ORDERS.map((order) => ({ holder, order })));
+
+test("a torn task name withholds Stop from both rows, even after repair, for either holder", async () => {
+  for (const { holder, order } of READINGS) {
     await inCarriedWorld(async (world) => {
       const first = world.translator({ session: SESSION });
       const { witness, shell } = await claimedTwice(
@@ -273,27 +282,27 @@ test.each(
         ({ carried } = next.witnesses);
       }
 
-      // What the waiting row may claim cannot be told: it may be the very launch the other row is bound to.
-      for (const rowId of order) {
-        expect(await carried.stop(rowId)).toEqual({ outcome: "unverified" });
-        expect(carried.watch(rowId)).toBeUndefined();
+      const path = taskRecordOf(witness);
+      const cut = await Bun.file(path).text();
+      for (const phase of ["cut", "repaired"]) {
+        if (phase === "repaired") {
+          await Bun.write(path, `${cut}\n`);
+        }
+        const label = `${holder}, first ${order[0]}, ${phase}`;
+        for (const rowId of order) {
+          expect(await carried.stop(rowId), label).toEqual({ outcome: "unverified" });
+          expect(carried.watch(rowId), label).toBeUndefined();
+        }
+        expect(
+          carried
+            .rows()
+            .map((row) => row.rowId)
+            .toSorted(),
+          label,
+        ).toEqual([ROW, OTHER_ROW]);
       }
-      // The record reads whole again: what it held when the claims were read is not what it holds now.
-      const cut = await Bun.file(taskRecordOf(witness)).text();
-      await Bun.write(taskRecordOf(witness), `${cut}\n`);
-      for (const rowId of order) {
-        expect(await carried.stop(rowId)).toEqual({ outcome: "unverified" });
-        expect(carried.watch(rowId)).toBeUndefined();
-      }
-      // Neither row is forgotten, whichever order the holder lists them in.
-      expect(
-        carried
-          .rows()
-          .map((row) => row.rowId)
-          .toSorted(),
-      ).toEqual([ROW, OTHER_ROW]);
       await Bun.sleep(SETTLE_MS);
-      expect(isProcessRunning(shell.pid)).toBe(true);
+      expect(isProcessRunning(shell.pid), `${holder}: ${order[0]}`).toBe(true);
     });
-  },
-);
+  }
+});

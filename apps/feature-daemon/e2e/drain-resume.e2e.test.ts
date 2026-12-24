@@ -34,51 +34,63 @@ async function crash(daemon: BootedDaemon): Promise<number> {
   return code;
 }
 
-describe("after a graceful stop", () => {
-  test(
-    "each drained seat resumes its own session without a paid wake turn, and manually stopped seats stay stopped",
-    async () => {
-      const machine = await newMachine();
-      const before = await machine.boot();
-      await declareClaude(machine, before, { seat: "builder-a", extraArgs: ["--flag-one"] });
-      await declareClaude(machine, before, { seat: "builder-b" });
-      await declareClaude(machine, before, { seat: "builder-c" });
-      unwrap(await before.host.start({ seat: "builder-a" }));
-      unwrap(await before.host.start({ seat: "builder-c" }));
-      const pinned = pinnedSessionOf(lastSpecOf(machine.recording, "builder-a"));
-      // builder-c is stopped by hand before the drain, so its episode ends as the operator ended it.
-      unwrap(await drive(before.root, before.host.stop("builder-c")));
-      await awaitAlive(before, "builder-c", { isAlive: false });
-      expect(await before.stop()).toBe(0);
+test(
+  "two graceful drains preserve the live session and extra args without a paid wake; stopped seats stay stopped",
+  async () => {
+    const machine = await newMachine();
+    const before = await machine.boot();
+    await declareClaude(machine, before, { seat: "builder-a", extraArgs: ["--flag-one"] });
+    await declareClaude(machine, before, { seat: "builder-b" });
+    await declareClaude(machine, before, { seat: "builder-c" });
+    unwrap(await before.host.start({ seat: "builder-a" }));
+    unwrap(await before.host.start({ seat: "builder-c" }));
+    const pinned = pinnedSessionOf(lastSpecOf(machine.recording, "builder-a"));
+    // builder-c is stopped by hand before the drain, so its episode ends as the operator ended it.
+    unwrap(await drive(before.root, before.host.stop("builder-c")));
+    await awaitAlive(before, "builder-c", { isAlive: false });
+    expect(await before.stop()).toBe(0);
 
-      const after = await machine.boot();
-      await awaitAlive(after, "builder-a", { isAlive: true });
-      const line = await awaitLine(after, { logger: machine.logger, message: RESUMED });
+    const after = await machine.boot();
+    await awaitAlive(after, "builder-a", { isAlive: true });
+    const line = await awaitLine(after, { logger: machine.logger, message: RESUMED });
 
-      // It continues its own session and arguments without spending a wake turn.
-      expect(lastSpecOf(machine.recording, "builder-a").args).toEqual([
-        "--effort",
-        "high",
-        "--flag-one",
-        "--resume",
-        pinned,
-        "--name",
-        "builder-a",
-      ]);
-      expect(machine.recording.typedInto("builder-a")).toEqual([]);
-      expect(line).toEqual({
-        level: "info",
-        message: RESUMED,
-        fields: { resumed: ["builder-a"], skipped: [], failed: [] },
-      });
-      expect(unwrap(await after.host.alive("builder-b")).isAlive).toBe(false);
-      expect(unwrap(await after.host.alive("builder-c")).isAlive).toBe(false);
-      expect(specsOf(machine.recording, "builder-b")).toBe(0);
-      expect(specsOf(machine.recording, "builder-c")).toBe(1);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
+    // It continues its own session and arguments without spending a wake turn.
+    expect(lastSpecOf(machine.recording, "builder-a").args).toEqual([
+      "--effort",
+      "high",
+      "--flag-one",
+      "--resume",
+      pinned,
+      "--name",
+      "builder-a",
+    ]);
+    expect(machine.recording.typedInto("builder-a")).toEqual([]);
+    expect(line).toEqual({
+      level: "info",
+      message: RESUMED,
+      fields: { resumed: ["builder-a"], skipped: [], failed: [] },
+    });
+    expect(unwrap(await after.host.alive("builder-b")).isAlive).toBe(false);
+    expect(unwrap(await after.host.alive("builder-c")).isAlive).toBe(false);
+    expect(specsOf(machine.recording, "builder-b")).toBe(0);
+    expect(specsOf(machine.recording, "builder-c")).toBe(1);
+
+    expect(await after.stop()).toBe(0);
+    const third = await machine.boot();
+    await awaitAlive(third, "builder-a", { isAlive: true });
+
+    // The start, then one resume after each stop, each in the session the start pinned.
+    const args = machine.recording.specs
+      .filter((spec) => spec.env.TORAD_SEAT === "builder-a")
+      .map((spec) => spec.args);
+    expect(args).toEqual([
+      ["--effort", "high", "--flag-one", "--session-id", pinned, "--name", "builder-a"],
+      ["--effort", "high", "--flag-one", "--resume", pinned, "--name", "builder-a"],
+      ["--effort", "high", "--flag-one", "--resume", pinned, "--name", "builder-a"],
+    ]);
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
 
 describe("after a graceful stop, a seat that cannot resume in its own session", () => {
   test(
@@ -105,37 +117,6 @@ describe("after a graceful stop, a seat that cannot resume in its own session", 
       });
       expect(specsOf(machine.recording, "codex-a")).toBe(1);
       expect(specsOf(machine.recording, "shell-a")).toBe(2);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("across two graceful stops", () => {
-  test(
-    "a seat resumed after one graceful stop resumes the same session after the next",
-    async () => {
-      const machine = await newMachine();
-      const first = await machine.boot();
-      await declareClaude(machine, first, { seat: "builder-a" });
-      unwrap(await first.host.start({ seat: "builder-a" }));
-      const pinned = pinnedSessionOf(lastSpecOf(machine.recording, "builder-a"));
-      expect(await first.stop()).toBe(0);
-
-      const second = await machine.boot();
-      await awaitAlive(second, "builder-a", { isAlive: true });
-      expect(await second.stop()).toBe(0);
-      const third = await machine.boot();
-      await awaitAlive(third, "builder-a", { isAlive: true });
-
-      // The start, then one resume after each stop, each in the session the start pinned.
-      const args = machine.recording.specs
-        .filter((spec) => spec.env.TORAD_SEAT === "builder-a")
-        .map((spec) => spec.args);
-      expect(args).toEqual([
-        ["--effort", "high", "--session-id", pinned, "--name", "builder-a"],
-        ["--effort", "high", "--resume", pinned, "--name", "builder-a"],
-        ["--effort", "high", "--resume", pinned, "--name", "builder-a"],
-      ]);
     },
     SLOW_TEST_TIMEOUT_MS,
   );

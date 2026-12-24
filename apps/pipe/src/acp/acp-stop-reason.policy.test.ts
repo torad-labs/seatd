@@ -26,21 +26,23 @@ function endOf(fields: Partial<TurnEnd>): TurnEnd {
   };
 }
 
-test.each([
-  ["a turn stopped while a tool call ran", true, "aborted_tools"],
-  ["a turn stopped while it wrote", false, "aborted_streaming"],
-] as const)("%s ends as a stopped turn", (_name, isToolCut, terminalReason) => {
-  const frame = resultFrame(CONTEXT, endOf({ isToolCut, error: "agy's own error" }));
-  expect(frame).toMatchObject(
-    wireObject([
-      ["subtype", "error_during_execution"],
-      ["is_error", true],
-      ["errors", ["[ede_diagnostic] interrupted", "agy's own error"]],
-      ["terminal_reason", terminalReason],
-      ["stop_reason", "cancelled"],
-    ]),
-  );
-  expect(isStoppedResult(frame)).toBe(true);
+test("a stopped result reports the interrupted phase in its terminal reason and keeps agy's error", () => {
+  for (const [isToolCut, terminalReason] of [
+    [true, "aborted_tools"],
+    [false, "aborted_streaming"],
+  ] as const) {
+    const frame = resultFrame(CONTEXT, endOf({ isToolCut, error: "agy's own error" }));
+    expect(frame, terminalReason).toMatchObject(
+      wireObject([
+        ["subtype", "error_during_execution"],
+        ["is_error", true],
+        ["errors", ["[ede_diagnostic] interrupted", "agy's own error"]],
+        ["terminal_reason", terminalReason],
+        ["stop_reason", "cancelled"],
+      ]),
+    );
+    expect(isStoppedResult(frame), terminalReason).toBe(true);
+  }
 });
 
 test("a turn the person stopped carries no error that Desktop takes for a failure of the session", () => {

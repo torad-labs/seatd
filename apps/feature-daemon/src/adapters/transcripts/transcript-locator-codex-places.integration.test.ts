@@ -56,37 +56,6 @@ describe("a codex seat declared elsewhere since its process started looks where 
   });
 });
 
-describe("a codex seat whose process was launched as another provider finds no rollout from its start", () => {
-  test("a seat whose process was launched as another provider finds no rollout from its start, though its seat is declared codex since", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/shared-checkout";
-      writeRollout({
-        root: codexRoot(homeDir),
-        sessionId: "begun-nearby",
-        cwd: workDir,
-        startedAtMs: PROCESS_START_MS + BEGUN_SOON_AFTER_START_MS,
-      });
-      const processA = { pid: 5101, startedAtMs: PROCESS_START_MS };
-      const adapter = adapterFor(
-        homeDir,
-        { "builder-a": { provider: "codex", workDir, process: processA } },
-        {
-          listing: () => [
-            {
-              seat: seatNamed("builder-a"),
-              process: processA,
-              place: placeOf("shell", workDir),
-              isRunning: true,
-            },
-          ],
-        },
-      );
-      expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-      expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
-    });
-  });
-});
-
 describe("a codex neighbour contends in the directory its place names", () => {
   test("a neighbour contends in the directory its place names, written through `..` or not, not the one its seat declares", () => {
     withHome((homeDir) => {
@@ -170,7 +139,7 @@ describe("a codex neighbour whose launch lets it work anywhere contends in every
 });
 
 describe("a codex seat whose launch lets it work anywhere looks in its declared workDir", () => {
-  test("a seat whose launch lets it work anywhere looks for its rollout in its declared workDir, as one the daemon cannot place does", () => {
+  test("only an unknown launch location falls back to the declared workDir, never a different harness", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/shared-checkout";
       const own = writeRollout({
@@ -187,7 +156,9 @@ describe("a codex seat whose launch lets it work anywhere looks in its declared 
         adapterFor(homeDir, seats, {
           listing: () => [{ seat: seatNamed("builder-a"), process: processA, place, isRunning: true }],
         });
-
+      const shell = placedAt(placeOf("shell", workDir));
+      expect(shell.locate(seatNamed("builder-a"))).toBeUndefined();
+      expect(shell.runningSession(seatNamed("builder-a"))).toBeUndefined();
       expect(
         placedAt(placeOf("codex", "/home/m/other-checkout")).locate(seatNamed("builder-a")),
       ).toBeUndefined();

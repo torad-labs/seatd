@@ -37,23 +37,17 @@ describe("a key a screen rule does not know warns where it is written", () => {
       "screenState.numbers[] has an unknown key 'extra'; ignored",
     ],
   ];
-  for (const [name, extra, warning] of rows) {
-    test(`${name}`, () => {
-      expect(profileWarnings(profileWithRule(extra))).toContain(warning);
-    });
-  }
-
-  test("a rule that uses only the keys the schema knows warns of nothing", () => {
-    expect(
-      profileWarnings(
-        profileWithRule({
-          rejectBefore: PATTERN,
-          restContext: PATTERN,
-          requiresEmpty: true,
-          selection: { pattern: PATTERN, selectedCapture: "s", ordinalCapture: "o", first: 1 },
-          numbers: [{ capture: "n", min: 1, maxCapture: "m" }],
-        }),
-      ),
-    ).toEqual([]);
+  test("each nested screen-rule warning names its precise path, and a rule of known keys warns of nothing", () => {
+    for (const [name, extra, warning] of rows) {
+      expect(profileWarnings(profileWithRule(extra)), name).toContain(warning);
+    }
+    const known = {
+      rejectBefore: PATTERN,
+      restContext: PATTERN,
+      requiresEmpty: true,
+      selection: { pattern: PATTERN, selectedCapture: "s", ordinalCapture: "o", first: 1 },
+      numbers: [{ capture: "n", min: 1, maxCapture: "m" }],
+    };
+    expect(profileWarnings(profileWithRule(known))).toEqual([]);
   });
 });

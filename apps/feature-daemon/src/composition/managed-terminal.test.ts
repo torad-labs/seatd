@@ -55,10 +55,7 @@ async function sentTo(label: string): Promise<readonly string[]> {
   return launcher.processes.at(-1)?.signals ?? [];
 }
 
-test("a terminal still starting when its session's launcher ends is ended once it has started", async () => {
+test("launcher exit ends a starting terminal only if its episode belongs to this session", async () => {
   expect(await sentTo(SOURCE)).not.toEqual([]);
-});
-
-test("one of its name that is not the session's is left alone", async () => {
   expect(await sentTo("source-2")).toEqual([]);
 });

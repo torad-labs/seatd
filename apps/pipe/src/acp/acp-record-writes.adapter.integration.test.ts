@@ -117,66 +117,45 @@ test("an ordinary launch is recorded by both writers, and its command is stopped
   });
 });
 
-test.each(NOT_RECORDS)(
-  "the hook records no binding where $label stands: it answers at once, writes nothing else, and no stop is made of the call",
-  async ({ kind }) => {
+test("neither writer follows a link or pipe, and refusal preserves the neighbouring launch", async () => {
+  for (const { label, kind } of NOT_RECORDS) {
     await inScene(PLAIN, async (scene) => {
       const other = await another();
       try {
         const { dir } = scene.witness;
         const neighbour = await serving(scene, "call-neighbour");
         const recordedBefore = recordedLaunchOf(dir, "call-neighbour");
-        await standIn(kind, { path: bindingPathOf(dir, "call-refused"), other: other.path });
-        // The hook answering at all is its not having waited on what stands there.
-        const reply = await runHook(scene.witness, {
-          ...commandCall("call-refused", SERVE),
-          stepIdx: STEP + 1,
-        });
-        expect(reply.decision).toBe("deny");
-        expect(await other.text()).toBe(KEPT);
         const stops = stopsOf(scene);
-        expect(NO_AUTHORITY).toContain(await stopOutcome(stops, "call-refused"));
-        // The launch beside it is as it was recorded, still runs, and is still the one its own stop ends.
-        expect(recordedLaunchOf(dir, "call-neighbour")).toEqual(recordedBefore);
-        expect(isProcessRunning(neighbour.pid)).toBe(true);
-        expect((await stopNamed(stops, "call-neighbour")).outcome).toBe("stopped");
-        await neighbour.exited;
-      } finally {
-        other.end();
-      }
-    });
-  },
-);
+        const call = { ...commandCall("call-refused", SERVE), stepIdx: STEP + 1 };
+        const binding = bindingPathOf(dir, "call-refused");
+        await standIn(kind, { path: binding, other: other.path });
+        const answer = await runHook(scene.witness, call);
+        expect(answer.decision, label).toBe("deny");
+        expect(await other.text(), label).toBe(KEPT);
+        expect(NO_AUTHORITY, label).toContain(await stopOutcome(stops, "call-refused"));
+        expect(recordedLaunchOf(dir, "call-neighbour"), label).toEqual(recordedBefore);
+        expect(isProcessRunning(neighbour.pid), label).toBe(true);
 
-test.each(NOT_RECORDS)(
-  "the shim's arrival is not recorded where $label stands: the command starts at once, nothing else is written, and no stop is made of it",
-  async ({ kind }) => {
-    await inScene(PLAIN, async (scene) => {
-      const other = await another();
-      try {
-        const { dir } = scene.witness;
-        const neighbour = await serving(scene, "call-neighbour");
-        const command = await announcedCommand(scene.witness, {
-          ...commandCall("call-refused", SERVE),
-          stepIdx: STEP + 1,
-        });
+        // Now the hook can bind, but the shim meets the same obstruction at the arrival record.
+        await Bun.$`rm -f ${binding}`.quiet();
+        const command = await announcedCommand(scene.witness, call);
         await standIn(kind, { path: `${dir}/launches/${tokenOf(command)}`, other: other.path });
         const child = scene.launch(command);
-        // The command saying it runs is its shim not having waited on what stands there.
         await heard(child).until("ready");
-        expect(await other.text()).toBe(KEPT);
-        const stops = stopsOf(scene);
-        expect(NO_AUTHORITY).toContain(await stopOutcome(stops, "call-refused"));
-        expect(isProcessRunning(child.pid)).toBe(true);
-        expect(isProcessRunning(neighbour.pid)).toBe(true);
-        expect((await stopNamed(stops, "call-neighbour")).outcome).toBe("stopped");
+        expect(await other.text(), label).toBe(KEPT);
+        expect(NO_AUTHORITY, label).toContain(await stopOutcome(stops, "call-refused"));
+        expect(recordedLaunchOf(dir, "call-neighbour"), label).toEqual(recordedBefore);
+        expect(isProcessRunning(child.pid), label).toBe(true);
+        expect(isProcessRunning(neighbour.pid), label).toBe(true);
+        expect((await stopNamed(stops, "call-neighbour")).outcome, label).toBe("stopped");
         await neighbour.exited;
+        expect(isProcessRunning(child.pid), label).toBe(true);
       } finally {
         other.end();
       }
     });
-  },
-);
+  }
+});
 
 test("an arrival is recorded only for an invocation the hook announced: a token it never gave records nothing", async () => {
   await inScene(PLAIN, async (scene) => {

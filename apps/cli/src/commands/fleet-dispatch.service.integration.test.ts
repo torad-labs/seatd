@@ -117,19 +117,16 @@ test("a lost reply does not claim refusal or delivery", async () => {
   expect(lost.printed).not.toContain("private");
 });
 
-test("a different attempt and an unconfirmed delivery cannot be presented as success", async () => {
+test("only linked receipts from this attempt can report a delivery failure, preserving its exact code", async () => {
   expect((await run({ task: { ...accepted, attempt: 3 } })).code).toBe(EXIT_CODE.refused);
   expect((await run({ task: TASK })).code).toBe(EXIT_CODE.refused);
-  const failed = await run({ task: { ...accepted, deliveryState: "failed" } });
-  expect(failed.code).toBe(EXIT_CODE.deliveryFailed);
-  expect(failed.printed).toContain("DELIVERY_FAILED");
-});
-
-test("a delivery the daemon could not verify, and one with no state, are each named for what they are", async () => {
-  const unverifiable = await run({ task: { ...accepted, deliveryState: "unverifiable" } });
-  expect(unverifiable.code).toBe(EXIT_CODE.deliveryFailed);
-  expect(unverifiable.printed).toContain("DELIVERY_UNVERIFIABLE");
-  const unsettled = await run({ task: { ...TASK, messageId: "m-1" } });
-  expect(unsettled.code).toBe(EXIT_CODE.deliveryFailed);
-  expect(unsettled.printed).toContain("DELIVERY_UNSETTLED");
+  for (const [task, error] of [
+    [{ ...accepted, deliveryState: "failed" }, "DELIVERY_FAILED"],
+    [{ ...accepted, deliveryState: "unverifiable" }, "DELIVERY_UNVERIFIABLE"],
+    [{ ...TASK, messageId: "m-1" }, "DELIVERY_UNSETTLED"],
+  ] as const) {
+    const result = await run({ task });
+    expect(result.code, error).toBe(EXIT_CODE.deliveryFailed);
+    expect(result.printed, error).toContain(error);
+  }
 });

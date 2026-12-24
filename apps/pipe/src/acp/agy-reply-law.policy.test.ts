@@ -63,78 +63,65 @@ function tallyOf(steps: readonly Step[]): ReplyLawTally {
   return tally;
 }
 
-test("a reply written once every call of the step before has a result, one of them gone to the background, keeps the law", () => {
-  const tally = tallyOf([read, calls(2), backgrounded, result, reply]);
-  expect(tally).toMatchObject({ replies: 1, calls: 2, backgrounded: 1, resultsInHoles: 0, breaches: [] });
-});
-
-test("a reply written while a call of the step before has no result breaks it", () => {
-  const steps = [read, calls(2), result, reply];
-  expect(tallyOf(steps).breaches).toEqual([{ stepIndex: steps.indexOf(reply), openCalls: 1, isReply: true }]);
-});
-
-test("a step with calls written while a call of the step before has no result breaks it too", () => {
+test("only a missing result at the next standing model step is a breach", () => {
   const early = calls(1);
-  const steps = [read, calls(2), result, early, result, reply];
-  expect(tallyOf(steps).breaches).toEqual([
-    { stepIndex: steps.indexOf(early), openCalls: 1, isReply: false },
-  ]);
-});
-
-test("a call still open when the person writes again is still open at agy's next step", () => {
-  const steps = [read, calls(1), read, reply];
-  expect(tallyOf(steps).breaches).toEqual([{ stepIndex: steps.indexOf(reply), openCalls: 1, isReply: true }]);
-});
-
-test("a step index agy's file skips while a call is open is taken for that call's result, and counted", () => {
-  const tally = tallyOf([read, calls(2), result, hole, reply]);
-  expect(tally).toMatchObject({ resultsInHoles: 1, breaches: [] });
-});
-
-test("an unreadable line among the results is such a hole", () => {
-  const tally = tallyOf([read, calls(2), result, unreadable, reply]);
-  expect(tally).toMatchObject({ resultsInHoles: 1, breaches: [] });
-});
-
-test("a step agy marked cancelled ends the calls open with it, as a Stop does", () => {
-  const tally = tallyOf([read, calls(1), calls(1, "CANCELED"), read, reply]);
-  expect(tally).toMatchObject({ cancellations: 1, breaches: [] });
-});
-
-test("an attempt agy threw away is no step: it neither breaks the law nor opens calls", () => {
-  const tally = tallyOf([read, calls(1), calls(1, "ERROR"), result, reply]);
-  expect(tally).toMatchObject({ calls: 1, replies: 1, breaches: [] });
-});
-
-/** A result `agy` writes later than the law allows, told apart from the others by where it stands. */
-const late: Step = (index: number): string => result(index);
-
-/** The reviewer's three: an allowance taken wrongly, then the call's real result after the reply it hid. */
-const HIDDEN_BREACHES: readonly {
-  readonly name: string;
-  readonly allowance: Step;
-  readonly isCancel: boolean;
-}[] = [
-  { name: "a skipped step index", allowance: hole, isCancel: false },
-  { name: "an unreadable line", allowance: unreadable, isCancel: false },
-  { name: "a cancelled step", allowance: calls(1, "CANCELED"), isCancel: true },
-];
-
-for (const { name, allowance, isCancel } of HIDDEN_BREACHES) {
-  test(`${name} taken for a result is contradicted when the call's result comes after the reply: a breach`, () => {
-    const steps = [read, calls(2), result, allowance, read, reply, late];
-    if (isCancel) {
-      steps.splice(steps.indexOf(result), 1);
+  const totalCalls = 3;
+  for (const [label, steps, count, background, breach] of [
+    ["reply too soon", [read, calls(2), result, reply], 2, 0, reply],
+    ["background result", [read, calls(2), backgrounded, result, reply], 2, 1, undefined],
+    ["calls too soon", [read, calls(2), result, early, result, reply], totalCalls, 0, early],
+    ["user input is not a result", [read, calls(1), read, reply], 1, 0, reply],
+    ["discarded attempt", [read, calls(1), calls(1, "ERROR"), result, reply], 1, 0, undefined],
+  ] as const) {
+    const breaches: ReplyLawTally["breaches"] = [];
+    if (breach !== undefined) {
+      breaches.push({ stepIndex: steps.indexOf(breach), openCalls: 1, isReply: breach === reply });
     }
-    const tally = tallyOf(steps);
-    expect(tally).toMatchObject({ lateResults: 1, assumedContradicted: 1 });
-    expect(tally.breaches).toEqual([
-      { stepIndex: steps.indexOf(reply), openCalls: 1, isReply: true, resultIndex: steps.indexOf(late) },
-    ]);
-  });
-}
+    expect(tallyOf(steps), label).toEqual({
+      calls: count,
+      replies: 1,
+      modelSteps: 1 + Number(breach === early),
+      backgrounded: background,
+      cancellations: 0,
+      resultsInHoles: 0,
+      lateResults: 0,
+      assumedContradicted: 0,
+      breaches,
+    });
+  }
+});
 
-test("a result that contradicts a skipped index before agy's next step is counted, and breaks nothing", () => {
-  const tally = tallyOf([read, calls(2), result, hole, late, reply]);
-  expect(tally).toMatchObject({ resultsInHoles: 1, lateResults: 1, assumedContradicted: 1, breaches: [] });
+test("a hole or cancellation can stand for a result only until the real result arrives", () => {
+  const cancelled = calls(1, "CANCELED");
+  // All three allowances are harmless by themselves. A real result exposes a breach only after a reply.
+  for (const [label, allowance] of [
+    ["skipped index", hole],
+    ["unreadable line", unreadable],
+    ["cancelled step", cancelled],
+  ] as const) {
+    let timely = [read, calls(2), result, allowance, reply];
+    let before = [read, calls(2), result, allowance];
+    let later = [...before, read];
+    let counts = { cancellations: 0, resultsInHoles: 1 };
+    if (allowance === cancelled) {
+      timely = [read, calls(1), allowance, read, reply];
+      before = [read, calls(2), allowance, read];
+      later = before;
+      counts = { cancellations: 1, resultsInHoles: 0 };
+    }
+    const base = { ...counts, replies: 1, modelSteps: 1, backgrounded: 0 };
+    expect(tallyOf(timely), label).toEqual({
+      ...base,
+      calls: 2 - counts.cancellations,
+      lateResults: 0,
+      assumedContradicted: 0,
+      breaches: [],
+    });
+    const contradicted = { ...base, calls: 2, lateResults: 1, assumedContradicted: 1 };
+    expect(tallyOf([...before, result, reply]), label).toEqual({ ...contradicted, breaches: [] });
+    expect(tallyOf([...later, reply, result]), label).toEqual({
+      ...contradicted,
+      breaches: [{ stepIndex: later.length, openCalls: 1, isReply: true, resultIndex: later.length + 1 }],
+    });
+  }
 });

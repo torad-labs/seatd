@@ -231,32 +231,24 @@ test("closing the client after an overload still hands over the admitted events,
   }
 });
 
-test("closing the client hands over the events already received, and then ends", async () => {
-  const daemon = subscribedDaemon();
-  const client = await connectTo(daemon);
-  try {
-    expect(await subscribe(client)).toBe(true);
-    await flood(daemon, UNREAD_EVENTS, String);
-    expect(await subscribe(client)).toBe(true);
-    client.close();
-    expect(await drain(client)).toEqual(numbered(UNREAD_EVENTS));
-  } finally {
-    client.close();
-    daemon.stop();
-  }
-});
-
-test("closing the socket from the daemon's side still hands over the events already received", async () => {
-  const daemon = subscribedDaemon();
-  const client = await connectTo(daemon);
-  try {
-    expect(await subscribe(client)).toBe(true);
-    await flood(daemon, UNREAD_EVENTS, String);
-    expect(await subscribe(client)).toBe(true);
-    daemon.disconnect();
-    expect(await drain(client)).toEqual(numbered(UNREAD_EVENTS));
-  } finally {
-    client.close();
-    daemon.stop();
+test("an orderly close from either end drains exactly the events already admitted", async () => {
+  for (const side of ["client", "daemon"]) {
+    const daemon = subscribedDaemon();
+    const client = await connectTo(daemon);
+    try {
+      expect(await subscribe(client), side).toBe(true);
+      await flood(daemon, UNREAD_EVENTS, String);
+      // A reply on the same connection proves every event reached the client before close.
+      expect(await subscribe(client), side).toBe(true);
+      if (side === "client") {
+        client.close();
+      } else {
+        daemon.disconnect();
+      }
+      expect(await drain(client), side).toEqual(numbered(UNREAD_EVENTS));
+    } finally {
+      client.close();
+      daemon.stop();
+    }
   }
 });

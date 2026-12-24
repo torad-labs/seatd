@@ -5,14 +5,8 @@ const HOST = "operator@isolated-transport";
 const TTY_DEADLINE_MS = 5000;
 const LINE_BREAK = /\r?\n/u;
 
-test("seat forwards literal argv and keeps remote PATH only when --remote is a selector, not a name", async () => {
+test("seat forwards literal argv to the remotely installed seat and leaves PATH remote", async () => {
   await using fixture = await sshFixture();
-  const local = await pipedRemote(fixture, "seat", {
-    args: ["--json", "--name", `--remote=${HOST}`, "claude"],
-  });
-  // Only the remote stand-in echoes its SSH arguments.
-  expect(local.out).not.toContain("isolated-transport");
-  expect(local.code).not.toBe(0);
   const argv = [
     "--json",
     "--name",
@@ -63,56 +57,56 @@ test("seatd JSON and stdin use pipes and retain the remote command's exact exit 
 });
 
 const LOCAL_ALIASES = [
+  [
+    ["send-message", "builder-a", "please", "test", "with", "--remote", HOST, "and", "report"],
+    "unknown option --remote",
+  ],
   [["send-keys", "builder-a", "Enter", "--remote", HOST], "unknown option --remote"],
   [["inbox", "send", "builder-a", "please", "deploy", "--remote", HOST], "--remote follows the message text"],
+  [["read-screen", "builder-a", "--since", "--remote", HOST], "--since needs a value"],
 ] as const;
 
-for (const [args, reason] of LOCAL_ALIASES) {
-  test(`${args[0]} does not start SSH when --remote is text or a missing flag value`, async () => {
-    await using fixture = await sshFixture();
-    const result = await pipedRemote(fixture, "seatd", { args });
-    expect(result.code).toBe(2);
-    expect(result.out).toBe("");
-    expect(result.err).toContain(reason);
-  });
-}
-
-test("only a selector before the message text starts SSH, translating just the command name", async () => {
+test("a selector consumed as an operand or flag value on seat or seatd never starts SSH", async () => {
   await using fixture = await sshFixture();
-  const local = await pipedRemote(fixture, "seatd", {
-    args: ["send-message", "builder-a", "please", "test", "with", "--remote", HOST, "and", "report"],
+  for (const [args, reason] of LOCAL_ALIASES) {
+    const result = await pipedRemote(fixture, "seatd", { args });
+    expect(result, args.join(" ")).toEqual({ code: 2, out: "", err: expect.stringContaining(reason) });
+  }
+  const local = await pipedRemote(fixture, "seat", {
+    args: ["--json", "--name", `--remote=${HOST}`, "claude"],
   });
-  expect(local).toMatchObject({ code: 2, out: "", err: expect.stringContaining("unknown option --remote") });
-  const result = await pipedRemote(fixture, "seatd", {
-    args: [
-      "--color",
-      "never",
-      "--no-color",
-      "send-message",
-      "send-message",
-      "--remote",
-      HOST,
-      "--",
-      "send-message",
-    ],
-  });
-  expect(result.code).toBe(0);
-  expect(JSON.parse(result.out)).toMatchObject({
-    argv: ["--color", "never", "--no-color", "sendMessage", "send-message", "--", "send-message"],
-  });
+  // The far side's stand-in answers on stdout with what SSH carried; nothing reached it.
+  expect(local.out).not.toContain("isolated-transport");
+  expect(local.code).not.toBe(0);
 });
 
-test("read-screen can be a remote help topic but --remote cannot supply its missing hash", async () => {
+test("SSH forwards command and help topic names in their legacy spelling without rewriting operands", async () => {
   await using fixture = await sshFixture();
-  const local = await pipedRemote(fixture, "seatd", {
-    args: ["read-screen", "builder-a", "--since", "--remote", HOST],
-  });
-  expect(local).toMatchObject({ code: 2, out: "", err: expect.stringContaining("--since needs a value") });
-  const result = await pipedRemote(fixture, "seatd", {
-    args: ["help", "--remote", HOST, "read-screen"],
-  });
-  expect(result.code).toBe(0);
-  expect(JSON.parse(result.out)).toMatchObject({ argv: ["help", "readScreen"] });
+  for (const [args, forwarded] of [
+    [
+      [
+        "--color",
+        "never",
+        "--no-color",
+        "send-message",
+        "send-message",
+        "--remote",
+        HOST,
+        "--",
+        "send-message",
+      ],
+
+      ["--color", "never", "--no-color", "sendMessage", "send-message", "--", "send-message"],
+    ],
+    [
+      ["help", "--remote", HOST, "read-screen"],
+      ["help", "readScreen"],
+    ],
+  ] as const) {
+    const result = await pipedRemote(fixture, "seatd", { args });
+    expect(result.code, args.join(" ")).toBe(0);
+    expect(JSON.parse(result.out), args.join(" ")).toMatchObject({ argv: forwarded });
+  }
 });
 
 test("seatd SSH usage failures include a null suggestion in JSON", async () => {
@@ -128,13 +122,12 @@ test("seatd SSH usage failures include a null suggestion in JSON", async () => {
   });
 });
 
-for (const program of ["seat", "seatd"] as const) {
-  test(`${program} interactive viewing receives a TTY and relays terminal input`, async () => {
+test("both interactive entry points allocate a remote TTY and relay terminal input", async () => {
+  for (const [program, argv] of [
+    ["seat", ["htop"]],
+    ["seatd", ["attach", "x", "--read-only"]],
+  ] as const) {
     await using fixture = await sshFixture({ isInteractive: true });
-    let argv = ["attach", "x", "--read-only"];
-    if (program === "seat") {
-      argv = ["htop"];
-    }
     let output = "";
     let wasSent = false;
     const child = Bun.spawn([...cliCommand(program, ["--remote", HOST, ...argv])], {
@@ -155,11 +148,11 @@ for (const program of ["seat", "seatd"] as const) {
     const code = await child.exited;
     clearTimeout(deadline);
     child.terminal?.close();
-    expect(code).toBe(0);
+    expect(code, program).toBe(0);
     const line = output.split(LINE_BREAK).find((candidate) => candidate.startsWith("{"));
-    expect(line).toBeDefined();
+    expect(line, program).toBeDefined();
     const received = JSON.parse(line ?? "null");
-    expect(received).toMatchObject({ program, argv, isTty: true, input: "terminal-input\n" });
-    expect(received.ssh.slice(0, -1)).toEqual(["-tt", "--", HOST]);
-  });
-}
+    expect(received, program).toMatchObject({ program, argv, isTty: true, input: "terminal-input\n" });
+    expect(received.ssh.slice(0, -1), program).toEqual(["-tt", "--", HOST]);
+  }
+});

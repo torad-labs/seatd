@@ -98,31 +98,32 @@ test("a read whose text matches no prompt is the read of the oldest message agy 
   expect(shownOf(scene)).toEqual(["echo u-1", "echo u-2", "result u-1 cancelled"]);
 });
 
-test("with no transcript watched, a message given mid-turn is shown as it is given, and Stops give nothing again", async () => {
-  const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" }, false);
-  await send(scene, { uuid: "u-2", text: ASIDE }, 2);
-  const shownAtHandover = shownOf(scene);
-  for (const id of ["stop-1", "stop-2", "stop-3"]) {
-    await stop(scene, id);
+test("with no transcript watched, a message given mid-turn is shown as it is given, whether agy finishes the turn or Stops end it, which give nothing again", async () => {
+  const stops = async (scene: ReadScene): Promise<void> => {
+    for (const id of ["stop-1", "stop-2", "stop-3"]) {
+      await stop(scene, id);
+    }
+  };
+  const finishes = async (scene: ReadScene): Promise<void> => {
+    agyAt(scene, 0).finish(2, END_TURN);
+    await waitUntil(() => resultCount(scene) === 1, "the turn's result");
+  };
+  for (const [ends, how] of [
+    [stops, "cancelled"],
+    [finishes, "end_turn"],
+  ] as const) {
+    const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" }, false);
+    await send(scene, { uuid: "u-2", text: ASIDE }, 2);
+    const shownAtHandover = shownOf(scene);
+    await ends(scene);
+    const shownAtTheEnd = shownOf(scene);
+    await finishAll(scene);
+
+    expect(shownAtHandover, how).toEqual(["echo u-1", "echo u-2"]);
+    expect(givenCount(scene, ASIDE), how).toBe(1);
+    expect(shownAtTheEnd, how).toEqual(["echo u-1", "echo u-2", `result u-1 ${how}`]);
+    expect(shownOf(scene), how).toEqual(shownAtTheEnd);
   }
-  const shownAfterStops = shownOf(scene);
-  await finishAll(scene);
-
-  expect(shownAtHandover).toEqual(["echo u-1", "echo u-2"]);
-  expect(givenCount(scene, ASIDE)).toBe(1);
-  expect(shownAfterStops).toEqual(["echo u-1", "echo u-2", "result u-1 cancelled"]);
-});
-
-test("with no transcript watched, a turn agy finishes shows a message given in it as it was given", async () => {
-  const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" }, false);
-  await send(scene, { uuid: "u-2", text: ASIDE }, 2);
-  const shownAtHandover = shownOf(scene);
-  agyAt(scene, 0).finish(2, END_TURN);
-  await waitUntil(() => resultCount(scene) === 1, "the turn's result");
-  await finishAll(scene);
-
-  expect(shownAtHandover).toEqual(["echo u-1", "echo u-2"]);
-  expect(shownOf(scene)).toEqual(["echo u-1", "echo u-2", "result u-1 end_turn"]);
 });
 
 /** `agy` exits holding `u-2` unread; the next `agy` is given it again, and reads it. */
@@ -195,6 +196,7 @@ test("three messages agy was stopped holding unread are given again as one promp
   await waitUntil(() => resultCount(scene) === 2, "the result of the turn they make");
   await finishAll(scene);
 
+  expect(promptsOf(seen.agy)).toHaveLength(LAST_OF_THREE);
   expect(promptTextOf(seen.agy, LAST_OF_THREE)).toBe("run the tests\n\nthen push\n\n80 more times");
   expect(shownOf(scene)).toEqual([
     "echo u-1",

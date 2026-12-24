@@ -34,21 +34,26 @@ function defineStoredRowTests(create: CreateRepository): void {
     repository.put(initial);
     repository.put(neighbor);
     expect(repository.list().map(whole)).toEqual([initial, neighbor]);
-    repository.put(configured);
-    expect(whole(repository.get(initial.seat))).toEqual(configured);
-    expect(repository.list().map(whole)).toEqual([configured, neighbor]);
-
-    const cleared = { ...initial, env: {}, updatedAt: 3000 };
-    repository.put(cleared);
-    expect(whole(repository.get(initial.seat))).toEqual(cleared);
-    expect(repository.list().map(whole)).toEqual([cleared, neighbor]);
+    for (const [label, row] of [
+      ["every setting", configured],
+      ["no environment or group", { ...configured, env: {}, group: undefined }],
+      ["no work", { ...configured, work: undefined }],
+      ["an HTTP endpoint", { ...configured, endpoint: "http://127.0.0.1:8080/v1" }],
+      ["no endpoint", { ...configured, endpoint: undefined }],
+      ["no setting", { ...initial, env: {}, updatedAt: 3000 }],
+      ["the first row again", initial],
+    ] as const) {
+      repository.put(row);
+      expect(whole(repository.get(initial.seat)), label).toEqual(row);
+      expect(repository.list().map(whole), label).toEqual([row, neighbor]);
+    }
   });
 }
 
 function defineInsertTests(create: CreateRepository): void {
-  test("create-only insertion and removal keep all three lookup views in sync", () => {
+  test("create-only insertion, removal and moves keep all three lookup views in sync", () => {
     const repository = create();
-    const declaration = declarationFor("builder-a");
+    const declaration = declarationFor("builder-a", { workDir: "/from" });
     const { seat } = declaration;
     expect(repository.list()).toEqual([]);
     expect(repository.get(seat)).toBeUndefined();
@@ -65,31 +70,20 @@ function defineInsertTests(create: CreateRepository): void {
     expect(repository.has(seat)).toBe(false);
     expect(repository.list()).toEqual([]);
     expect(repository.insertIfAbsent(declaration)).toBe(true);
-  });
-}
 
-function defineMoveTests(create: CreateRepository): void {
-  test("a move stores the declaration under its new seat and leaves none under the old one", () => {
-    const repository = create();
-    repository.put(declarationFor("builder-a", { workDir: "/moved" }));
-    const moved = declarationFor("builder-b", { workDir: "/moved", updatedAt: 2000 });
-
-    expect(repository.move(seatNamed("builder-a"), moved)).toBe(true);
-
-    expect(repository.has(seatNamed("builder-a"))).toBe(false);
-    expect(repository.list().map(whole)).toEqual([moved]);
-  });
-
-  test("a move onto a seat that is declared already changes neither row", () => {
-    const repository = create();
-    const from = declarationFor("builder-a", { workDir: "/from" });
+    // A move onto a declared seat changes neither row; onto a free one, it leaves none under the old name.
     const taken = declarationFor("builder-b", { workDir: "/taken" });
-    repository.put(from);
+    const moved = declarationFor("builder-b", { workDir: "/from", updatedAt: 2000 });
     repository.put(taken);
-
-    expect(repository.move(seatNamed("builder-a"), { ...from, seat: seatNamed("builder-b") })).toBe(false);
-
-    expect(repository.list().map(whole)).toEqual([from, taken]);
+    expect(repository.move(seat, moved)).toBe(false);
+    expect(repository.list().map(whole)).toEqual([declaration, taken]);
+    expect(repository.remove(taken.seat)).toBe(true);
+    expect(repository.move(seat, moved)).toBe(true);
+    expect(repository.has(seat)).toBe(false);
+    expect(repository.get(seat)).toBeUndefined();
+    expect(repository.list().map(whole)).toEqual([moved]);
+    expect(repository.remove(moved.seat)).toBe(true);
+    expect(repository.list()).toEqual([]);
   });
 }
 
@@ -117,7 +111,6 @@ export function runDeclarationRepositoryContract(name: string, create: CreateRep
   describe(`${name} satisfies the declaration repository contract`, () => {
     defineStoredRowTests(create);
     defineInsertTests(create);
-    defineMoveTests(create);
     defineMarkTests(create);
     test("put and create-only strip the same authority from both direct and listed declarations", () => {
       const repository = create();
@@ -126,9 +119,11 @@ export function runDeclarationRepositoryContract(name: string, create: CreateRep
       const inserted = declarationFor("inserted", { env });
       repository.put(put);
       expect(repository.insertIfAbsent(inserted)).toBe(true);
-      expect(whole(repository.get(put.seat))?.env).toEqual(ORDINARY);
-      expect(whole(repository.get(inserted.seat))?.env).toEqual(ORDINARY);
+      expect(whole(repository.get(put.seat))).toEqual({ ...put, env: ORDINARY });
+      expect(whole(repository.get(inserted.seat))).toEqual({ ...inserted, env: ORDINARY });
       expect(repository.list().map((row) => whole(row)?.env)).toEqual([ORDINARY, ORDINARY]);
+      repository.put({ ...inserted, env: { ...env, lang: "C" } });
+      expect(whole(repository.get(inserted.seat))?.env).toEqual({ ...ORDINARY, lang: "C" });
     });
   });
 }

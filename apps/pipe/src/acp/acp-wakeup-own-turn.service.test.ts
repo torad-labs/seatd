@@ -99,89 +99,79 @@ async function agyWakes(world: SteerWorld): Promise<boolean> {
   return sessionStates(world).join() === OWN_TURN.join() && recordSaysBusy(world) === true;
 }
 
-test("a turn agy begins on its own says working from the step that wakes it, before agy says anything", async () => {
-  const world = await startAtRest();
-  expect(await agyWakes(world)).toBe(true);
+test("a turn agy begins works from the step that wakes it, silent for seconds or not, and its words start no other", async () => {
+  for (const silentMs of [0, SECONDS_LATER_MS]) {
+    const label = `silent for ${silentMs} ms`;
+    const world = await startAtRest();
+    expect(await agyWakes(world), label).toBe(true);
 
-  await agyStreams(world, "agent_message_chunk", WOKE);
-  agyWrites(world, [WOKE_REPLY]);
-  await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-  expect(resultsOf(world)).toHaveLength(2);
+    await Bun.sleep(silentMs);
+    expect(sessionStates(world), label).toEqual(OWN_TURN);
+    if (silentMs > 0) {
+      await agyStreams(world, "agent_thought_chunk", "The command finished; reading it.");
+    }
+    await agyStreams(world, "agent_message_chunk", WOKE);
+    expect(sessionStates(world), label).toEqual(OWN_TURN);
+
+    agyWrites(world, [WOKE_REPLY]);
+    await waitUntil(() => sessionStates(world).at(-1) === "idle");
+    await endSession(world);
+    expect(sessionStates(world), label).toEqual(OWN_TURN_ENDED);
+    expect(resultsOf(world), label).toHaveLength(2);
+  }
 });
 
-test.each(FIRST_READERS)(
-  "a turn agy begins and answers within a moment is drawn once, as one turn, when the %s reads the reply first",
-  async (first) => {
+test("a turn agy begins and answers within a moment is drawn once, as one turn, whichever reads the reply first", async () => {
+  for (const first of FIRST_READERS) {
     const world = await startAtRest();
 
     await agyAtWork(world, first)(...stepsOf(wake(WAKE_STEP), WOKE_REPLY));
     await waitUntil(() => sessionStates(world).at(-1) === "idle");
     await endSession(world);
-    expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-    expect(messagesOf(world).filter((text) => text === WOKE)).toHaveLength(1);
-    expect(resultsOf(world)).toHaveLength(2);
-  },
-);
-
-test("a turn agy begins stays working while agy is silent for seconds, and its first words do not start another", async () => {
-  const world = await startAtRest();
-  expect(await agyWakes(world)).toBe(true);
-
-  await Bun.sleep(SECONDS_LATER_MS);
-  expect(sessionStates(world)).toEqual(OWN_TURN);
-  await agyStreams(world, "agent_thought_chunk", "The command finished; reading it.");
-  await agyStreams(world, "agent_message_chunk", WOKE);
-  expect(sessionStates(world)).toEqual(OWN_TURN);
-
-  agyWrites(world, [WOKE_REPLY]);
-  await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-  expect(resultsOf(world)).toHaveLength(2);
+    expect(sessionStates(world), first).toEqual(OWN_TURN_ENDED);
+    expect(
+      messagesOf(world).filter((text) => text === WOKE),
+      first,
+    ).toHaveLength(1);
+    expect(resultsOf(world), first).toHaveLength(2);
+  }
 });
 
-test.each(FIRST_READERS)(
-  "a turn agy begins and works through, a tool and then a reply, is one turn with one card when the %s reads first",
-  async (first) => {
+test("a turn agy begins and works through, a tool and then a reply, is one turn with one card, whichever reads first", async () => {
+  for (const first of FIRST_READERS) {
     const world = await startAtRest();
     const works = agyAtWork(world, first);
     await works(...stepsOf(wake(WAKE_STEP), toolStep(REPLY_STEP)));
     await Bun.sleep(SECONDS_LATER_MS);
-    expect(sessionStates(world)).toEqual(OWN_TURN);
+    expect(sessionStates(world), first).toEqual(OWN_TURN);
     await works(...stepsOf(replyStep(REPLY_STEP + 2, "DONE", [["content", STOOD]])));
     await waitUntil(() => sessionStates(world).at(-1) === "idle");
     await endSession(world);
-    expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-    expect(cardsOf(world)).toHaveLength(1);
-    expect(messagesOf(world).filter((text) => text === STOOD)).toHaveLength(1);
-  },
-);
-
-test.each([
-  ["writes nothing more", []],
-  ["throws its attempt away and writes nothing more", [BLOCKED]],
-  ["throws its attempt away, says it tries again and gives up", [BLOCKED, TRIES_AGAIN]],
-])("a wake after which agy %s ends its turn, and the session rests", async (_how, records) => {
-  const world = await startAtRest(SHORT_RETRY_WAIT_MS);
-  expect(await agyWakes(world)).toBe(true);
-
-  agyWrites(world, records);
-  await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  await waitUntil(() => recordSaysBusy(world) === false);
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
+    expect(sessionStates(world), first).toEqual(OWN_TURN_ENDED);
+    expect(cardsOf(world), first).toHaveLength(1);
+    expect(
+      messagesOf(world).filter((text) => text === STOOD),
+      first,
+    ).toHaveLength(1);
+  }
 });
 
-test("a wake agy never answers draws no turn: Desktop is given no reply and no turn's result for it", async () => {
-  const world = await startAtRest(SHORT_RETRY_WAIT_MS);
-  expect(await agyWakes(world)).toBe(true);
+test("a wake without an answer ends its turn, the session rests, and Desktop is given no result for it", async () => {
+  for (const [label, records] of [
+    ["writes nothing more", []],
+    ["throws its attempt away and writes nothing more", [BLOCKED]],
+    ["throws its attempt away, says it tries again and gives up", [BLOCKED, TRIES_AGAIN]],
+  ] as const) {
+    const world = await startAtRest(SHORT_RETRY_WAIT_MS);
+    expect(await agyWakes(world), label).toBe(true);
 
-  await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  await endSession(world);
-  expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
-  expect(resultsOf(world)).toHaveLength(1);
+    agyWrites(world, records);
+    await waitUntil(() => sessionStates(world).at(-1) === "idle", label);
+    await waitUntil(() => recordSaysBusy(world) === false, label);
+    await endSession(world);
+    expect(sessionStates(world), label).toEqual(OWN_TURN_ENDED);
+    expect(resultsOf(world), label).toHaveLength(1);
+  }
 });
 
 test("a wake whose first attempt agy throws away stays one turn through the reply that stood", async () => {

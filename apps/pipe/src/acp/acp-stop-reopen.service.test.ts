@@ -26,18 +26,25 @@ import type { AgentAnswer } from "./acp.types.ts";
 
 const FIRST = userLine("u-1", "first task");
 
-test("a Stop while agy is reopened to be given a lost prompt again ends the turn as stopped; the next message runs", async () => {
-  const first = scriptedAgy(() => LOST);
-  const opens = Promise.withResolvers<void>();
-  const next = scriptedAgy(() => TURN_END, { opens: opens.promise });
+test("a Stop, then agy lost before it answers the cancel: the turn ends stopped, no agy opens for it, the next message runs", async () => {
+  const dies = Promise.withResolvers<void>();
+  const first = scriptedAgy(async (): Promise<AgentAnswer> => {
+    await dies.promise;
+    return LOST;
+  });
+  const next = scriptedAgy(() => TURN_END);
   const scene = startReopenScene([first, next], { first: FIRST });
-  await scene.reopening;
-  scene.stdin.push(userLine("u-2", "second task"));
+  await waitUntil(() => promptsOf(first).length > 0, "agy given the first message");
   await scene.pressStop();
-  opens.resolve();
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "both messages' results");
+  await waitUntil(() => methodsOf(first).includes("stop"), "agy told to cancel the prompt");
+  dies.resolve();
+  await waitUntil(() => resultsOf(scene.harness.emitted).length > 0, "the stopped turn's result");
+  const hadReopened = scene.hasStartedAgain();
+  scene.stdin.push(userLine("u-2", "second task"));
+  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "the next message's result");
   scene.stdin.end();
   await scene.running;
+  expect(hadReopened).toBe(false);
   expect(promptsOf(first)).toEqual([expect.stringContaining("first task")]);
   expect(promptsOf(next)).toEqual([expect.stringContaining("second task")]);
   expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-2")]);
@@ -64,43 +71,33 @@ test("a Stop once the reopened agy has the prompt again is that turn's: agy is t
   expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1")]);
 });
 
-test("a Stop, then agy lost before it answers the cancel: the turn ends stopped, no agy opens for it, the next message runs", async () => {
-  const dies = Promise.withResolvers<void>();
-  const first = scriptedAgy(async (): Promise<AgentAnswer> => {
-    await dies.promise;
-    return LOST;
-  });
-  const next = scriptedAgy(() => TURN_END);
-  const scene = startReopenScene([first, next], { first: FIRST });
-  await waitUntil(() => promptsOf(first).length > 0, "agy given the first message");
-  await scene.pressStop();
-  await waitUntil(() => methodsOf(first).includes("stop"), "agy told to cancel the prompt");
-  dies.resolve();
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 0, "the stopped turn's result");
-  const hadReopened = scene.hasStartedAgain();
-  scene.stdin.push(userLine("u-2", "second task"));
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "the next message's result");
-  scene.stdin.end();
-  await scene.running;
-  expect(hadReopened).toBe(false);
-  expect(promptsOf(first)).toEqual([expect.stringContaining("first task")]);
-  expect(promptsOf(next)).toEqual([expect.stringContaining("second task")]);
-  expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-2")]);
-});
-
-test("a reopen of agy that fails after the Stop ends the turn as stopped, and the next message opens agy and runs", async () => {
-  const first = scriptedAgy(() => LOST);
-  const fails = Promise.withResolvers<void>();
-  const third = scriptedAgy(() => TURN_END);
-  const scene = startReopenScene([first, failingAgy(fails.promise), third], { first: FIRST });
-  await scene.reopening;
-  await scene.pressStop();
-  fails.resolve();
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 0, "the stopped turn's result");
-  scene.stdin.push(userLine("u-2", "second task"));
-  await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "the next message's result");
-  scene.stdin.end();
-  await scene.running;
-  expect(promptsOf(third)).toEqual([expect.stringContaining("second task")]);
-  expect(resultsOf(scene.harness.emitted)).toEqual([stopped("u-1"), done("u-2")]);
+test("a Stop while agy is reopened to be given a lost prompt again ends the turn as stopped, whether that open succeeds or fails; the next message runs", async () => {
+  for (const reopen of ["opens", "fails"] as const) {
+    const first = scriptedAgy(() => LOST);
+    const settles = Promise.withResolvers<void>();
+    const opened = scriptedAgy(() => TURN_END, { opens: settles.promise });
+    const third = scriptedAgy(() => TURN_END);
+    const { agys, next } = {
+      opens: { agys: [first, opened] as const, next: opened },
+      fails: { agys: [first, failingAgy(settles.promise), third] as const, next: third },
+    }[reopen];
+    const scene = startReopenScene(agys, { first: FIRST });
+    await scene.reopening;
+    if (reopen === "opens") {
+      // Already waiting when the Stop comes.
+      scene.stdin.push(userLine("u-2", "second task"));
+    }
+    await scene.pressStop();
+    settles.resolve();
+    if (reopen === "fails") {
+      await waitUntil(() => resultsOf(scene.harness.emitted).length > 0, "the stopped turn's result");
+      scene.stdin.push(userLine("u-2", "second task"));
+    }
+    await waitUntil(() => resultsOf(scene.harness.emitted).length > 1, "both messages' results");
+    scene.stdin.end();
+    await scene.running;
+    expect(promptsOf(first), reopen).toEqual([expect.stringContaining("first task")]);
+    expect(promptsOf(next), reopen).toEqual([expect.stringContaining("second task")]);
+    expect(resultsOf(scene.harness.emitted), reopen).toEqual([stopped("u-1"), done("u-2")]);
+  }
 });

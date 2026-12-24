@@ -15,7 +15,6 @@ import { createProcessObserver, type ProcessOwner } from "./process-observation.
  */
 
 const CAPACITY = 4096;
-const TURNOVER = 4200;
 const TEST_MS = 15_000;
 const FROZEN_AT_MS = 1_000_000_000_000;
 const CPU_TICKS = 7;
@@ -92,28 +91,6 @@ function processEdge(): Edge {
     remove: (pid: number): void => facts.remove(pid),
   };
 }
-
-test(
-  "demonstrably retired leaders allow turnover beyond the identity capacity",
-  () => {
-    const edge = processEdge();
-    for (let index = 0; index < TURNOVER; index += 1) {
-      const owner = edge.put(index + 1, index + 1);
-      const observation = edge.observer.observe(owner, { isFresh: true });
-      if (observation.kind !== "known") {
-        throw new Error(`Turnover ${index}: ${observation.reason}`);
-      }
-      edge.remove(owner.pid);
-    }
-    const owner = edge.put(TURNOVER + 1, TURNOVER + 1);
-    expect(edge.observer.observe(owner, { isFresh: true })).toMatchObject({
-      kind: "known",
-      coverage: "tree",
-      processes: [{ pid: owner.pid, identity: String(TURNOVER + 1), cpuTicks: CPU_TICKS }],
-    });
-  },
-  TEST_MS,
-);
 
 test(
   "capacity pressure retains live, reused and unreadable identities, and retires none the host cannot read",

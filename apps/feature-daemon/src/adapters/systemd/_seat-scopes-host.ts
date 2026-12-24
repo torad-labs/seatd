@@ -153,16 +153,13 @@ function realProgram(name: string): string {
 
 /** The scratch folders of one test file, each kept as it is made. */
 interface ScratchFolders {
-  /**
-   * A folder of stand-ins for host programs, each a link to `true` or `false`. The adapter only finds
-   * a program and builds a command line around it, so a link is all `prepare` needs, on any host.
-   */
+  /** Use shell builtins: some coreutils builds refuse a link named for another program. */
   folderWith(...programs: readonly (readonly [name: string, standsFor: "true" | "false"])[]): Promise<string>;
   /** A folder of links to the real programs named, and nothing else. */
   folderWithRealPrograms(...names: readonly string[]): Promise<string>;
   /**
    * Removes every folder made so far, each kept as it was made, so a folder is removed even when its stand-ins
-   * failed to link, or a folder built beside it failed, and the hook that built them never learned its path.
+   * failed to install, or a folder built beside it failed, and the hook that built them never learned its path.
    */
   removeAll(): Promise<void>;
 }
@@ -184,9 +181,7 @@ function scratchFolders(): ScratchFolders {
     folderWith: async (...programs): Promise<string> => {
       const folder = await newFolder();
       await Promise.all(
-        programs.map(([name, standsFor]) =>
-          setUpStep(["ln", "-s", Bun.which(standsFor) ?? `/bin/${standsFor}`, `${folder}/${name}`]),
-        ),
+        programs.map(([name, standsFor]) => installScript(`${folder}/${name}`, `#!/bin/sh\n${standsFor}\n`)),
       );
       return folder;
     },

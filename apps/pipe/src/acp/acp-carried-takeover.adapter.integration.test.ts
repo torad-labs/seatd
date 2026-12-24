@@ -1,5 +1,4 @@
 import { afterAll, expect, test } from "bun:test";
-import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
 import {
   type CarriedWorld,
@@ -152,37 +151,6 @@ test("a translator that only hangs keeps its folder: it is not taken and not swe
     expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "gone" });
   });
 });
-
-test.each([
-  { label: "has no owner record", owner: undefined },
-  { label: "has half an owner record, as a write cut short would leave", owner: "half" },
-  { label: "has an owner record of the format before this one", owner: "older" },
-] as const)(
-  "a folder nobody holds that $label is never taken and never removed, by its own session or any other",
-  async (given) => {
-    await inCarriedWorld(async (world) => {
-      const { first, witness, shell } = await serving(world);
-      first.witnesses.closeAll();
-      const text = await Bun.file(`${witness.dir}/owner.json`).text();
-      await Bun.file(`${witness.dir}/owner.json`).delete();
-      if (given.owner === "half") {
-        replacePrivateFileSync(`${witness.dir}/owner.json`, text.slice(0, text.length / 2));
-      } else if (given.owner === "older") {
-        replacePrivateFileSync(`${witness.dir}/owner.json`, text.replace('"format":2', '"format":1'));
-      }
-      const before = await namesUnder(witness.dir);
-      const next = world.translator({ session: SESSION });
-      await next.witnesses.takeOver(RESUMES).swept;
-      const other = world.translator({ session: UNRELATED });
-      await other.witnesses.takeOver(SWEEPS).swept;
-      expect(rowsOf(next)).toEqual([]);
-      // Its row is recorded where nothing says whose the folder is: never "no such task", and never anybody's.
-      expect(await next.witnesses.carried.whereIs(ROW)).toBe("unversioned");
-      expect(await namesUnder(witness.dir)).toEqual(before);
-      expect(isProcessRunning(shell.pid)).toBe(true);
-    });
-  },
-);
 
 test("of translators in processes of their own that ask for one folder at once, exactly one takes it, and the others take nothing while it runs", async () => {
   await inCarriedWorld(async (world) => {

@@ -6,21 +6,6 @@ import { cleanups, cli, EPISODE, enable, FIELDS, SEAT, wire } from "./_task-sign
 
 afterEach(cleanups.runAll);
 
-test("the CLI cannot fall through from an attach credential to the host file", async () => {
-  const daemon = await cleanups.startDaemon();
-  unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
-  const attach = unwrap(await daemon.host.mintAttachToken(SEAT));
-  const run = await seatdAt(
-    daemon.home.rootDir,
-    ["--json", "task-signals", SEAT, "enable", EPISODE, "worker"],
-    {
-      env: [["SEATD_ATTACH_TOKEN", attach.token]],
-    },
-  );
-  expect(jsonOf(run)).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
-  expect(run.stdout).not.toContain(attach.token);
-});
-
 test("a parent's normal exit stays a fact in its child's window, with the child's cursor intact", async () => {
   const daemon = await cleanups.startDaemon();
   const host = await wire(daemon);
@@ -61,22 +46,20 @@ test("revoking a parent removes only the link: the child keeps its opening event
   });
 });
 
-test("a task reports its completion once, and a second one is refused without an event", async () => {
-  const daemon = await cleanups.startDaemon();
-  unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
-  const task = await enable(daemon, SEAT);
-  const done = await cli(daemon, SEAT, "report", task.id, "completion");
-  expect(done).toMatchObject({ ok: true });
-  expect(await cli(daemon, SEAT, "report", task.id, "completion")).toMatchObject({
-    ok: false,
-    error: "BACKEND_DENIED",
-  });
-  expect((await cli(daemon, SEAT, "events", task.id)).result).toEqual({ events: [task.event, done.result] });
-});
-
-test("a seat or role hears PRINCIPAL_DENIED whatever it sends, never a hint of the schema", async () => {
+test("task consent requires a host credential before payload parsing, with no CLI fallback for attach", async () => {
   const daemon = await cleanups.startDaemon({ roles: ["operator"] });
   const spawned = unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
+  const attach = unwrap(await daemon.host.mintAttachToken(SEAT));
+  const run = await seatdAt(
+    daemon.home.rootDir,
+    ["--json", "task-signals", SEAT, "enable", EPISODE, "worker"],
+    {
+      env: [["SEATD_ATTACH_TOKEN", attach.token]],
+    },
+  );
+  expect(jsonOf(run)).toMatchObject({ ok: false, error: "PRINCIPAL_DENIED" });
+  expect(run.stdout).not.toContain(attach.token);
+
   const malformed: JsonObject[] = [
     {},
     { seat: SEAT, action: "bogus" },
@@ -95,7 +78,7 @@ test("a seat or role hears PRINCIPAL_DENIED whatever it sends, never a hint of t
   }
 });
 
-test("--timeout bounds an up-to-date reader, within the daemon's longest wait and only for events", async () => {
+test("empty or invalid waits add no reports and a subsequent completion appears exactly once", async () => {
   const daemon = await cleanups.startDaemon();
   unwrap(await daemon.host.spawn({ seat: SEAT, provider: "sh" }));
   const task = await enable(daemon, SEAT);
@@ -113,4 +96,12 @@ test("--timeout bounds an up-to-date reader, within the daemon's longest wait an
     expect(jsonOf(refused)).toMatchObject({ ok: false, error: "USAGE" });
   }
   expect((await cli(daemon, SEAT, "events", task.id)).result).toEqual({ events: [task.event] });
+
+  const done = await cli(daemon, SEAT, "report", task.id, "completion");
+  expect(done).toMatchObject({ ok: true });
+  expect(await cli(daemon, SEAT, "report", task.id, "completion")).toMatchObject({
+    ok: false,
+    error: "BACKEND_DENIED",
+  });
+  expect((await cli(daemon, SEAT, "events", task.id)).result).toEqual({ events: [task.event, done.result] });
 });

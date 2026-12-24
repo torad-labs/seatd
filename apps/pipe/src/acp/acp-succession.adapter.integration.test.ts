@@ -65,7 +65,11 @@ test("a translator that resumes the session under another launcher the host answ
   });
 });
 
-test.each<{ readonly label: string; readonly started: Started; readonly says: string | undefined }>([
+const REFUSED: readonly {
+  readonly label: string;
+  readonly started: Started;
+  readonly says: string | undefined;
+}[] = [
   {
     label: "resumes the session with nothing said by any launcher",
     started: { ...RESUMED_ELSEWHERE, said: {}, life: undefined },
@@ -132,33 +136,34 @@ test.each<{ readonly label: string; readonly started: Started; readonly says: st
     started: startedBy(["--agy-succeeds=session-x", "--agy-succeeds=session-y"]),
     says: "its launcher gave --agy-succeeds empty, more than one way, or in no words that can be read",
   },
-])(
-  "a translator that $label takes no row and stops nothing: the folder stays as it was, for one that may take it",
-  async ({ started, says }) => {
-    await inCarriedWorld(async (world) => {
-      const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
-      first.witnesses.closeAll();
-      const before = await Bun.file(`${witness.dir}/owner.json`).text();
+];
+
+test("unentitled translators cannot inspect or signal a row, and leave it available to its verified successor", async () => {
+  await inCarriedWorld(async (world) => {
+    const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
+    first.witnesses.closeAll();
+    const before = await Bun.file(`${witness.dir}/owner.json`).text();
+    for (const { label, started, says } of REFUSED) {
       // What its log says of it, in the one line a start that takes nothing over writes.
-      expect(refusedSuccessionOf(started)).toBe(says);
+      expect(refusedSuccessionOf(started), label).toBe(says);
       const { session, asked } = provenanceOf(started);
       const other = world.translator({ session });
       // Asked twice: a lease just given back may be refused once, and what is tested is the second answer too.
       await other.witnesses.takeOver(asked).swept;
       await other.witnesses.takeOver(asked).swept;
-      expect(rowsOf(other)).toEqual([]);
-      expect(await other.witnesses.carried.stateOf(ROW)).toBeUndefined();
-      expect(await other.witnesses.carried.stop(ROW)).toBeUndefined();
-      expect(other.witnesses.carried.watch(ROW)).toBeUndefined();
-      expect(await other.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
-      expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(before);
-      expect(isProcessRunning(shell.pid)).toBe(true);
-      // The folder was there to take all along: a translator started as one may be takes it, the command still running.
-      const entitled = provenanceOf(RESUMED_ELSEWHERE);
-      const next = world.translator({ session: entitled.session });
-      await taken(next, entitled.asked, ROW);
-      expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
-      expect(isProcessRunning(shell.pid)).toBe(true);
-    });
-  },
-);
+      expect(rowsOf(other), label).toEqual([]);
+      expect(await other.witnesses.carried.stateOf(ROW), label).toBeUndefined();
+      expect(await other.witnesses.carried.stop(ROW), label).toBeUndefined();
+      expect(other.witnesses.carried.watch(ROW), label).toBeUndefined();
+      expect(await other.witnesses.carried.whereIs(ROW), label).toBe("elsewhere");
+      expect(await Bun.file(`${witness.dir}/owner.json`).text(), label).toBe(before);
+      expect(isProcessRunning(shell.pid), label).toBe(true);
+    }
+    // The folder was there to take all along: a translator started as one may be takes it, the command still running.
+    const entitled = provenanceOf(RESUMED_ELSEWHERE);
+    const next = world.translator({ session: entitled.session });
+    await taken(next, entitled.asked, ROW);
+    expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
+    expect(isProcessRunning(shell.pid)).toBe(true);
+  });
+});

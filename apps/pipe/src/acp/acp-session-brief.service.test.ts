@@ -23,25 +23,24 @@ import { runAcpSession } from "./acp-session.service.ts";
  * had said, never silent. How its servers reach `agy` is in `acp-session-mcp-folder.service.test.ts`.
  */
 
-test.each([
-  ["new", ARGV, undefined],
-  ["resumed", ["--resume=claude-sess-1", ...ARGV], "agy-sess-1"],
-] as const)(
-  "a %s session is given Desktop's whole prompt, server instructions, always-loaded tools and model ids",
-  async (_kind, argv, agySessionId) => {
+test("a new or resumed session is given Desktop's whole prompt, server instructions, always-loaded tools and model ids", async () => {
+  for (const [kind, argv, agySessionId] of [
+    ["new", ARGV, undefined],
+    ["resumed", ["--resume=claude-sess-1", ...ARGV], "agy-sess-1"],
+  ] as const) {
     const agy = plainAgy();
     const mapping = { agySessionId: "agy-sess-1", lastSyncedUuid: null, hasPinnedServers: false };
     const initialMappings = new Map([["claude-sess-1", mapping]]);
     const harness = createSessionHarness({ argv, agy, initialMappings });
     await runLines({ ...harness.deps, desktopModelIds: MODEL_IDS }, [initLine()]);
 
-    expect(callsOf(agy, "reopen")[0]?.sessionId).toBe(agySessionId);
-    expect(missingFrom(agy.briefs[0])).toEqual([]);
-    expect(agy.briefs[0]).toContain(
+    expect(callsOf(agy, "reopen")[0]?.sessionId, kind).toBe(agySessionId);
+    expect(missingFrom(agy.briefs[0]), kind).toEqual([]);
+    expect(agy.briefs[0], kind).toContain(
       "Tools of `ccd_session` to read before the first call: `list_start_targets`.",
     );
-  },
-);
+  }
+});
 
 test("the brief is no part of what the person says, nor of what the transcript keeps", async () => {
   const agy = plainAgy();

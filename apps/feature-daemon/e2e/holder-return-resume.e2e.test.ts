@@ -100,8 +100,8 @@ describe("a terminal holder stopped and started again under a running daemon", (
     expect(resumed.written).toEqual([]);
   });
 
-  test("with the resume off, the seat stays stopped and the log names it", async () => {
-    const { daemon, holder, logger } = await startedSeat({ resumeAfterDrain: "off" });
+  test("resume off logs and cancels the stop even if the next daemon enables resume", async () => {
+    const { daemon, holder, logger, home } = await startedSeat({ resumeAfterDrain: "off" });
 
     holder.stop();
     holder.start();
@@ -111,15 +111,7 @@ describe("a terminal holder stopped and started again under a running daemon", (
     expect(line.fields).toEqual({ seats: [SEAT] });
     expect(openTerminalsOf(holder)).toEqual([]);
     expect(unwrap(await daemon.host.alive(SEAT)).isAlive).toBe(false);
-  });
 
-  test("a seat left stopped with the resume off is not brought back by the next daemon with the resume on", async () => {
-    const { daemon, holder, logger, home } = await startedSeat({ resumeAfterDrain: "off" });
-
-    holder.stop();
-    holder.start();
-    await awaitValue(daemon, () => linesSaying(logger, LEFT_OFF)[0], { what: "the log line" });
-    await waitQuietly(daemon);
     expect(await daemon.stop()).toBe(0);
     expect(await recoveryCancellation(home, SEAT)).toBeGreaterThan(0);
 

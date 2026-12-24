@@ -62,7 +62,7 @@ test("one account adds up to what the fleet meter counts for it, over a replacem
     at += STEP_MS;
     fleet.consumeFact(fact, at);
     seat.consumeFact(fact, at);
-    expect(seat.totals(at)).toEqual(fleet.snapshot(at).attempts.seat ?? seat.totals(at));
+    expect(fleet.snapshot(at).attempts.seat, fact.id).toEqual(seat.totals(at));
   }
   expect(seat.totals(at)).toMatchObject({
     turnsEnded: TURNS * 2,

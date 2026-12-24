@@ -79,20 +79,17 @@ async function finishOverHungStep(runCode: number): Promise<{
 }
 
 // A finish that waited on the disposal alone would have no answer here, which is the daemon that does not exit.
-test("a step that never finishes ends a requested stop at the deadline with exit 0 and one line naming where it stood", async () => {
-  const { before, answer, failure, said, reached } = await finishOverHungStep(EXIT_OK);
-  expect(before).toEqual({ answer: undefined, said: [] });
-  expect(answer).toBe(EXIT_OK);
-  expect(failure).toBeUndefined();
-  expect(said).toHaveLength(1);
-  expect(said[0]).toContain("in step: the server; not reached: the database");
-  expect(reached).toEqual(["the seat reader"]);
-});
-
-test("a step that never finishes after a run that failed leaves that failure's code", async () => {
-  const { answer, said } = await finishOverHungStep(EXIT_CRASHED);
-  expect(answer).toBe(EXIT_CRASHED);
-  expect(said).toHaveLength(1);
+test("a hung disposal reports the blocking step at the deadline without changing the run's exit code", async () => {
+  for (const code of [EXIT_OK, EXIT_CRASHED]) {
+    const context = `run exited ${code}`;
+    const { before, answer, failure, said, reached } = await finishOverHungStep(code);
+    expect(before, context).toEqual({ answer: undefined, said: [] });
+    expect(answer, context).toBe(code);
+    expect(failure, context).toBeUndefined();
+    expect(said, context).toHaveLength(1);
+    expect(said[0], context).toContain("in step: the server; not reached: the database");
+    expect(reached, context).toEqual(["the seat reader"]);
+  }
 });
 
 test("a deadline that passed before the run ended leaves the disposal no time, and the run's code stands", async () => {

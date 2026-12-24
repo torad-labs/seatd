@@ -23,23 +23,18 @@ async function inWorld(
 }
 
 function answerTests(makeWorld: () => UserManagerWorld, options: UserManagerContractOptions): void {
-  test("unmanaged, the answer is false and the manager is not asked", () =>
+  test("an unmanaged daemon asks nothing; only a managed, system-wide stop qualifies", () =>
     inWorld(makeWorld, async (world) => {
       expect(await (await world.unmanaged()).isStopping()).toBe(false);
       expect(await world.asked()).toBe(0);
-    }));
-
-  if (options.canStageStoppingEverything) {
-    test("while the manager stops everything, the answer is true", () =>
-      inWorld(makeWorld, async (world) => {
-        expect(await (await world.managed("stoppingEverything")).isStopping()).toBe(true);
-      }));
-  }
-
-  test("while the manager runs, and while it stops one job only, the answer is false", () =>
-    inWorld(makeWorld, async (world) => {
-      expect(await (await world.managed("running")).isStopping()).toBe(false);
-      expect(await (await world.managed("stoppingOne")).isStopping()).toBe(false);
+      const states: ManagerState[] = ["running", "stoppingOne", "unreachable"];
+      if (options.canStageStoppingEverything) {
+        states.push("stoppingEverything");
+      }
+      for (const state of states) {
+        const staged = await world.managed(state);
+        expect(await staged.isStopping(), state).toBe(state === "stoppingEverything");
+      }
     }));
 }
 
@@ -52,13 +47,6 @@ function failureTests(makeWorld: () => UserManagerWorld): void {
       await world.pass(world.limitMs);
       expect(await answer).toBe(false);
       expect(world.now() - startedAt).toBeLessThan(world.limitMs + SLACK_MS);
-    }));
-
-  test("the call never rejects: a manager that cannot be reached answers false", () =>
-    inWorld(makeWorld, async (world) => {
-      const unreachable = await world.managed("unreachable");
-      // Not through `.resolves`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
-      expect(await unreachable.isStopping()).toBe(false);
     }));
 }
 

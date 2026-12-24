@@ -54,15 +54,12 @@ test("an unknown error code retains its reason but a non-string is malformed", (
   );
 });
 
-test("an attach exit keeps either or both numeric fields, including zero", () => {
+test("exit frames preserve numeric evidence and require a complete, typed set of details once present", () => {
   for (const numbers of [{ exitCode: 0, signal: 0 }, { exitCode: 0 }, { signal: 9 }]) {
     expect<unknown>(readInboundFrame({ ...exit, ...numbers })).toEqual(
       event({ kind: "exit", seat, ...numbers }),
     );
   }
-});
-
-test("detailed exits retain omitted labels and distinguish explicit nulls from missing fields", () => {
   const details = {
     end: "natural",
     pid: 41_522,
@@ -80,9 +77,6 @@ test("detailed exits retain omitted labels and distinguish explicit nulls from m
   expect<unknown>(readInboundFrame({ ...exit, ...empty, end: 3 })).toEqual(
     refusal("detailed exit has no end"),
   );
-});
-
-test("both the label map and the omitted list require strings throughout", () => {
   const ended = { ...exit, end: "killed", pid: 7 };
   const invalid = refusal("detailed exit labels are not an object of strings");
   expect<unknown>(readInboundFrame(ended)).toEqual(invalid);
@@ -92,7 +86,7 @@ test("both the label map and the omitted list require strings throughout", () =>
   );
 });
 
-test("a future event needs a name and a seat like any recognized event", () => {
+test("malformed envelopes, unnamed events and future names have distinct outcomes", () => {
   expect<unknown>(readInboundFrame({ type: "event", event: "new", seat })).toEqual(
     event({ kind: "unrecognized", eventName: "new", seat }),
   );
@@ -102,9 +96,6 @@ test("a future event needs a name and a seat like any recognized event", () => {
   expect<unknown>(readInboundFrame({ type: "event", seat })).toEqual(
     refusal("event frame has no event kind"),
   );
-});
-
-test("non-objects and unmarked objects have distinct frame errors", () => {
   expect<unknown>(readInboundFrame(null)).toEqual(refusal("frame is not an object"));
   expect<unknown>(readInboundFrame([])).toEqual(refusal("frame is not an object"));
   expect<unknown>(readInboundFrame({ verb: "write" })).toEqual(

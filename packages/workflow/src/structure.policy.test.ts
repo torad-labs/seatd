@@ -12,22 +12,16 @@ const WORKER = session("worker", {
 });
 const BODY = flow(agent("work", { session: WORKER, deadline: "1h", result: { ok: "boolean" } }), end());
 
-test("a plan carries the group its workflow names, and one that names none is the plan it was", () => {
+test("group is absent by default, explicit only as a nonblank name", () => {
   const plain = workflow("plain", BODY);
   expect(Object.keys(plain)).toEqual(["version", "name", "start", "nodes", "sessions", "cases"]);
   const grouped = workflow("plain", BODY, { group: "batch-review" });
   expect(verifyPlan(grouped)).toMatchObject({ ok: true, plan: { ...plain, group: "batch-review" } });
-});
 
-test.each([
-  { group: "" },
-  { group: " " },
-  { group: null },
-  { group: ["batch"] },
-  { group: { name: "batch" } },
-])("a plan with $group for its group is refused", ({ group }) => {
-  expect(verifyPlan({ ...workflow("plain", BODY), group })).toMatchObject({
-    ok: false,
-    diagnostics: [{ code: "group" }],
-  });
+  for (const group of ["", " ", null, ["batch"], { name: "batch" }]) {
+    expect(verifyPlan({ ...plain, group }), JSON.stringify(group)).toMatchObject({
+      ok: false,
+      diagnostics: [{ code: "group" }],
+    });
+  }
 });

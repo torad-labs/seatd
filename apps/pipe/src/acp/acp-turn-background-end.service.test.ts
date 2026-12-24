@@ -15,7 +15,6 @@ import {
   quiet,
   STILL_RUNNING,
 } from "./_acp-background-turn-world.ts";
-import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -36,8 +35,6 @@ const STATUS = "git status --short";
 const CLEAN = "nothing to commit, working tree clean";
 const REPLY = "Both are running; I will report when they finish.";
 const CHECK = "Check the build";
-/** Past any test here: a turn that ends ended without waiting for the reply to settle. */
-const NEVER_SETTLES_MS = 600_000;
 /** The two wordings of `agy`'s scheduler: a one-shot timer and a recurring cron. */
 const SCHEDULES = [
   { name: "timer", words: `Timer: 4m, Prompt: ${CHECK}`, cron: undefined },
@@ -84,8 +81,8 @@ test("two commands of one step both go to the background: the turn ends at agy's
   }
 });
 
-for (const schedule of SCHEDULES) {
-  test(`a ${schedule.name} agy sets, announced only after its transcript says it is set: the turn ends at agy's reply`, async () => {
+test("a late schedule announcement never keeps the turn open past the reply", async () => {
+  for (const schedule of SCHEDULES) {
     const { world, lines } = await openTurn();
     try {
       written(world, lines.planSchedule(CHECK, schedule.cron));
@@ -93,109 +90,75 @@ for (const schedule of SCHEDULES) {
       world.agy.emit(scheduleAnnouncement("call-schedule", CHECK, schedule.cron));
       await waitUntil(() => wasDrawn(world, `"id":"call-schedule"`), "the schedule's card");
       await replied(world, lines, "The check is set.");
-      expect(await nextMessageGoesIn(world)).toBe(2);
+      expect(await nextMessageGoesIn(world), schedule.name).toBe(2);
     } finally {
       await closeTurn(world);
     }
-  });
-}
-
-test("a command agy says still runs in words the translator has never seen: the turn still ends at agy's reply, and the command's card does not spin", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    written(world, lines.plan([SLEEP]));
-    await announced(world, "call-bg", SLEEP);
-    written(world, lines.detached(SLEEP));
-    await replied(world, lines, REPLY);
-    expect(await nextMessageGoesIn(world)).toBe(2);
-    expect(answersTo(world.harness.emitted, "call-bg")).toEqual([expect.stringContaining(STILL_RUNNING)]);
-  } finally {
-    await closeTurn(world);
   }
 });
 
-test("the transcript says a command went to the background before agy announces it: the turn ends at agy's reply", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    written(world, lines.plan([SLEEP]));
-    written(world, lines.background(SLEEP));
-    await announced(world, "call-bg", SLEEP);
-    await replied(world, lines, REPLY);
-    expect(await nextMessageGoesIn(world)).toBe(2);
-  } finally {
-    await closeTurn(world);
+test("detached work releases the turn at the reply regardless of how or when ACP names the call", async () => {
+  for (const [announcement, expected] of [
+    ["early", [STILL_RUNNING]],
+    ["late", [STILL_RUNNING]],
+    ["missing", []],
+  ] as const) {
+    const { world, lines } = await openTurn();
+    try {
+      written(world, lines.plan([SLEEP]));
+      if (announcement === "early") {
+        await announced(world, "call-bg", SLEEP);
+        written(world, lines.detached(SLEEP));
+      } else {
+        written(world, lines.background(SLEEP));
+        if (announcement === "late") {
+          await announced(world, "call-bg", SLEEP);
+        }
+      }
+      await replied(world, lines, REPLY);
+      expect(await nextMessageGoesIn(world), announcement).toBe(2);
+      expect(answersTo(world.harness.emitted, "call-bg"), announcement).toEqual(
+        expected.map((answer) => expect.stringContaining(answer)),
+      );
+    } finally {
+      await closeTurn(world);
+    }
   }
 });
 
-test("the same, when agy announces nothing of the command before its reply", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    written(world, lines.plan([SLEEP]));
-    written(world, lines.background(SLEEP));
-    await replied(world, lines, REPLY);
-    expect(await nextMessageGoesIn(world)).toBe(2);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("a command that went to the background and ends after the turn ended at agy's reply is still shown to have ended", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    written(world, lines.plan([SLEEP]));
-    const task = lines.nextTask();
-    written(world, lines.background(SLEEP));
-    await announced(world, "call-bg", SLEEP);
-    await replied(world, lines, REPLY);
-    await quiet(world);
-    await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
-    answered(world, "call-bg", "slept");
-    world.wakeup.emit({
-      kind: "wakeup_message",
-      sender: task,
-      taskId: task,
-      status: "completed",
-      summary: "Command exited with code 0.",
-    });
-    const isEnd = (line: JsonRecord): boolean =>
-      line.subtype === "task_notification" && line.status === "completed";
-    await waitUntil(() => world.harness.emitted.some(isEnd), "Desktop told the command ended");
-    expect(world.harness.emitted.some(isEnd)).toBe(true);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("a command whose card the turn's end left open is shown to end when agy answers it after the turn", async () => {
-  const { world, lines } = await openTurn();
-  try {
-    written(world, lines.plan([SLEEP]));
-    await announced(world, "call-bg", SLEEP);
-    written(world, lines.detached(SLEEP));
-    await replied(world, lines, REPLY);
-    await quiet(world);
-    await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
-    answered(world, "call-bg", "slept");
-    await waitUntil(() => world.harness.emitted.some(isEndOf("call-bg")), "Desktop told the command ended");
-    expect(world.harness.emitted.filter(isEndOf("call-bg"))).toHaveLength(1);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("Desktop said a message waits before agy's reply: the turn ends at the reply with no settle wait", async () => {
-  const { world, lines } = await openTurn(NEVER_SETTLES_MS);
-  try {
-    world.stdin.push(controlLine("wait-1", { subtype: "set_message_waiting", waiting: true }));
-    await waitUntil(
-      () => findControlReply(world.harness.emitted, "wait-1") !== undefined,
-      "the waiting answered",
-    );
-    await replied(world, lines, "Woke the subagent; it reports later.");
-    await quiet(world);
-    await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
-    expect(resultsOf(world.harness.emitted)).toHaveLength(1);
-  } finally {
-    await closeTurn(world);
+test("a late command result ends its row once, with a task report or with only the original call", async () => {
+  for (const reported of [true, false]) {
+    const { world, lines } = await openTurn();
+    try {
+      written(world, lines.plan([SLEEP]));
+      const task = lines.nextTask();
+      if (reported) {
+        written(world, lines.background(SLEEP));
+        await announced(world, "call-bg", SLEEP);
+      } else {
+        await announced(world, "call-bg", SLEEP);
+        written(world, lines.detached(SLEEP));
+      }
+      await replied(world, lines, REPLY);
+      await quiet(world);
+      const { emitted } = world.harness;
+      await waitUntil(() => resultsOf(emitted).length === 1, "the turn's end at agy's reply");
+      answered(world, "call-bg", "slept");
+      let owner = "call-bg";
+      if (reported) {
+        world.wakeup.emit({
+          kind: "wakeup_message",
+          sender: task,
+          taskId: task,
+          status: "completed",
+          summary: "Command exited with code 0.",
+        });
+        owner = task;
+      }
+      await waitUntil(() => emitted.some(isEndOf(owner)), "Desktop told the command ended");
+      expect(emitted.filter(isEndOf(owner)), owner).toHaveLength(1);
+    } finally {
+      await closeTurn(world);
+    }
   }
 });

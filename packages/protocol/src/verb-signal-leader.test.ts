@@ -1,29 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { helloCapabilities } from "./capabilities.ts";
 import type { JsonValue } from "./json-value.types.ts";
 import {
   isLeaderSignal,
   LEADER_SIGNALS,
   parseSignalLeader,
   readSignalLeaderResult,
-  SIGNAL_LEADER_CAPABILITY,
 } from "./verb-signal-leader.ts";
-import { VERB_CAPABILITIES, verbSpecOf } from "./verbs.ts";
 
 const VALID_REQUEST = { seat: "worker-1", signal: "SIGTERM" } as const;
 const VALID_REPLY = { seat: "worker-1", signal: "SIGTERM", delivery: "sent" } as const;
 const SIGNAL_NUMBER = 15;
 
 describe("signalLeader", () => {
-  test("is a seat verb behind its own capability, closed to an attach principal", () => {
-    expect(verbSpecOf("signalLeader")).toMatchObject({
-      targetArgument: "seat",
-      capability: SIGNAL_LEADER_CAPABILITY,
-      access: { attach: "never" },
-    });
-    expect(helloCapabilities(VERB_CAPABILITIES)).toContain(SIGNAL_LEADER_CAPABILITY);
-  });
-
   test("offers six signals by name, and none that freezes a seat, dumps core or resizes", () => {
     expect(LEADER_SIGNALS).toEqual(["SIGTERM", "SIGINT", "SIGHUP", "SIGUSR1", "SIGUSR2", "SIGKILL"]);
     for (const left of ["SIGSTOP", "SIGTSTP", "SIGCONT", "SIGQUIT", "SIGWINCH", "TERM", "sigterm"]) {

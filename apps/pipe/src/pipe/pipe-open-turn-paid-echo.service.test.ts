@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createProgram, createSeat, handed, settle } from "./_pipe-watch-seat.ts";
 
 /*
@@ -24,16 +24,15 @@ const PEER = `{"type":"user","uuid":"${OTHER_MESSAGE}","isReplay":true,"message"
 function shadowed(rest: string): string {
   return `{"type":"user","uuid":"${OTHER_MESSAGE}",${rest},"isReplay":true,${BODY}}`;
 }
-
-describe.each([
-  { name: "names its own uuid after another", echo: shadowed(`"uuid":"${MESSAGE}"`) },
-  {
-    name: "names its own uuid after another, spelled with an escape",
-    echo: shadowed(`"${ESCAPED_NAME}":"${MESSAGE}"`),
-  },
-  { name: "names no uuid a JSON reader takes, after another", echo: shadowed('"uuid":7') },
-])("an echo paying for a message sent without a uuid that $name", ({ echo }) => {
-  test("is not remembered by the first: a later echo under that name is a turn, closed for Desktop once", async () => {
+test("a shadowed uuid on an anonymous payment cannot suppress a later turn under that name", async () => {
+  for (const { name, echo } of [
+    { name: "names its own uuid after another", echo: shadowed(`"uuid":"${MESSAGE}"`) },
+    {
+      name: "names its own uuid after another, spelled with an escape",
+      echo: shadowed(`"${ESCAPED_NAME}":"${MESSAGE}"`),
+    },
+    { name: "names no uuid a JSON reader takes, after another", echo: shadowed('"uuid":7') },
+  ]) {
     const seat = createSeat();
     const first = createProgram(1);
     const second = createProgram(2);
@@ -47,24 +46,14 @@ describe.each([
     first.stop();
     second.say(INIT_LINE);
     const closed = [echo, EARLIER, PEER, EARLIER, "stopped", "idle", INIT_LINE];
-    expect(handed(await seat.linesThrough(INIT_LINE))).toEqual(closed);
+    expect(handed(await seat.linesThrough(INIT_LINE)), name).toEqual(closed);
     second.stop();
-  });
+  }
 });
 
-describe.each([
-  {
-    name: "a message sent without a uuid, naming its own after another",
-    sent: UNNAMED,
-    echo: shadowed(`"uuid":"${MESSAGE}"`),
-  },
-  {
-    name: "a message sent under a uuid, naming its own after another",
-    sent: NAMED,
-    echo: shadowed(`"uuid":"${MESSAGE}"`),
-  },
-])("an echo paying for $name", ({ sent, echo }) => {
-  test("is history when its program shows it again while it drains: nothing is added", async () => {
+test("the last uuid of a paid echo identifies history on drain, regardless of admission identity", async () => {
+  const echo = shadowed(`"uuid":"${MESSAGE}"`);
+  for (const sent of [UNNAMED, NAMED]) {
     const seat = createSeat();
     const first = createProgram(1);
     const second = createProgram(2);
@@ -78,9 +67,15 @@ describe.each([
     first.say(EARLIER);
     first.stop();
     second.say(INIT_LINE);
-    expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([echo, EARLIER, echo, EARLIER, INIT_LINE]);
+    expect(handed(await seat.linesThrough(INIT_LINE)), sent).toEqual([
+      echo,
+      EARLIER,
+      echo,
+      EARLIER,
+      INIT_LINE,
+    ]);
     second.stop();
-  });
+  }
 });
 
 test("an echo that pays for a message sent without a uuid, its mark spelled with an escape, ends the wait for it", async () => {

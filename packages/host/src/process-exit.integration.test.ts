@@ -35,10 +35,10 @@ const facts = factsOfThisPlatform();
 
 /**
  * Exits a batch reads, and the batches: together enough that a Mac's reads, before both said one thing, disagreed in
- * most runs of this test.
+ * most runs of this test. Linux's reads are of one stat line, so one batch shows all that they can say.
  */
 const BATCH_EXITS = 40;
-const BATCH_COUNT = 4;
+const BATCH_COUNT: number = ofThisPlatform({ linux: 1, darwin: 4 });
 const BATCHES: readonly number[] = Array.from(
   { length: BATCH_COUNT },
   (_unused: unknown, at: number): number => at + 1,

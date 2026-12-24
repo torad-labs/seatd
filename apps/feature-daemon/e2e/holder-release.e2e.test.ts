@@ -110,7 +110,7 @@ describe("a forced host reboot", () => {
 });
 
 describe("a feature release over the terminal holder", () => {
-  test("the next daemon takes the seat over with the same process, token and screen, and no new episode", async () => {
+  test("the next daemon keeps the live pid, token, episode and screen, then records an exit between releases", async () => {
     const home = await freshHome();
     const holder = memoryHolder();
     const first = await bootOver(home, holder);
@@ -143,26 +143,18 @@ describe("a feature release over the terminal holder", () => {
     expect(terminal.written.map((bytes) => decoder.decode(bytes)).join("")).toContain("typed after");
     terminal.emit(encoder.encode("written after the release"));
     await hashShowing(second, "written after the release");
-  });
-});
 
-describe("what the next daemon finds in the holder", () => {
-  test("a terminal whose process exited between the daemons is taken over, then ends through its exit", async () => {
-    const home = await freshHome();
-    const holder = memoryHolder();
-    const first = await bootOver(home, holder);
-    const spawned = unwrap(await first.host.spawn({ seat: SEAT, provider: "claude", episodeLabel: LABEL }));
-    const episode = await onlyOpenEpisode(home);
-    expect(await first.stop()).toBe(0);
-    terminalOf(holder, spawned.pid).end({ code: 0, signal: undefined });
-
-    const second = await bootOver(home, holder);
-    expect(await awaitStamp(second, { home, id: episode.id })).toMatchObject({
+    expect(await second.stop()).toBe(0);
+    terminal.end({ code: 0, signal: undefined });
+    const third = await bootOver(home, holder);
+    expect(await awaitStamp(third, { home, id: episode.id })).toMatchObject({
       reason: "natural",
       exit: { code: 0, signal: undefined },
     });
   });
+});
 
+describe("what the next daemon finds in the holder", () => {
   test("an episode no holder hands back is stamped as ended with the holder, after a graceful run too", async () => {
     const home = await freshHome();
     const holder = memoryHolder();
@@ -247,26 +239,25 @@ describe("durable pending restoration", () => {
 });
 
 describe("cancelling pending restoration", () => {
-  test.each(["stop", "undeclare"] as const)(
-    "%s cancels pending intent durably before a retry",
-    async (verb) => {
+  test("stop and undeclare both cancel pending intent durably before a retry", async () => {
+    for (const verb of ["stop", "undeclare"] as const) {
       const { home, holder } = await interruptedCommand();
       holder.failNextSpawn("temporarily unavailable");
       const logger = createMemoryLogger();
       const daemon = await bootOver(home, holder, { logger, bootId: "cancel-boot" });
       await awaitValue(daemon, () => logger.lines().find((line) => line.level === "warn"), {
-        what: "failed restoration",
+        what: `failed restoration before ${verb}`,
       });
-      expect(await pendingRecovery(home)).toEqual([SEAT]);
-      expect((await daemon.host[verb](SEAT)).ok).toBe(true);
-      expect(await pendingRecovery(home)).toEqual([]);
+      expect(await pendingRecovery(home), verb).toEqual([SEAT]);
+      expect((await daemon.host[verb](SEAT)).ok, verb).toBe(true);
+      expect(await pendingRecovery(home), verb).toEqual([]);
       await daemon.stop();
       const next = await bootOver(home, holder, { bootId: "cancel-boot" });
       next.root.clock.advance(MAX_RECOVERY_RETRY_MS);
-      expect(holder.terminals).toEqual([]);
-      expect(await pendingRecovery(home)).toEqual([]);
-    },
-  );
+      expect(holder.terminals, verb).toEqual([]);
+      expect(await pendingRecovery(home), verb).toEqual([]);
+    }
+  });
 });
 
 describe("pending recovery generation checks", () => {

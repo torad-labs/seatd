@@ -56,6 +56,7 @@ describe("the assessed state a reading carries", () => {
     events.spawned(seat, { pid: FIRST_PID, group: undefined, isPipe: false });
     // A reading that assessed nothing reports working, as a seat that spawned does; the next assesses working.
     events.activityChanged(seat, "working", { assessed: "unknown" });
+    expect(activityWords(asked.received)).toEqual([]);
     events.activityChanged(seat, "working");
     events.activityChanged(seat, "working");
     events.activityChanged(seat, "working", { assessed: "unknown" });
@@ -63,18 +64,6 @@ describe("the assessed state a reading carries", () => {
 
     expect(activityWords(asked.received)).toEqual(["working/working", "working/unknown", "idle/idle"]);
     expect(activityWords(plain.received)).toEqual(["idle/idle"]);
-  });
-
-  test("a reading that assesses nothing, right after a spawn that assessed nothing, is no news to anyone", () => {
-    const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
-    const asked = collectingObserver();
-    events.subscribeScoped({ ...asked.observer, takesAssessed: true });
-
-    const seat = seatNamed("worker-f");
-    events.spawned(seat, { pid: FIRST_PID, group: undefined, isPipe: false });
-    events.activityChanged(seat, "working", { assessed: "unknown" });
-
-    expect(activityWords(asked.received)).toEqual([]);
   });
 
   test("a new generation forgets what the seat was assessed, so its first reading is news again", () => {

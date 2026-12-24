@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { asked, RUNNING, turnEnded, user } from "./_desktop-session.ts";
 import {
   DESKTOP_FULL_CATALOG,
   factEvent,
@@ -58,89 +59,42 @@ translatorContract("desktopTranslator", {
   ),
 });
 
-test("desktopTranslator initializes and drives turns and mid-turn steers", async () => {
+test("Desktop initializes, enters a turn, absorbs its steer and returns to idle with one result", async () => {
   const session = await openDesktop("sess-1");
-  const initLine = JSON.stringify(
-    wireObject([
-      ["type", "control_request"],
-      ["request_id", "init-1"],
-      ["request", { subtype: "initialize" }],
-    ]),
-  );
+  const initLine = asked("init-1", { subtype: "initialize" });
   expect(parseFrames((await session.onClient(initLine)).frames).map((frame) => frame.type)).toEqual([
     "control_response",
     "system",
   ]);
-  const userLine = JSON.stringify({ type: "user", uuid: "u-1", message: { role: "user", content: "hello" } });
-  const steerLine = JSON.stringify({
-    type: "user",
-    uuid: "u-2",
-    message: { role: "user", content: "steer" },
-  });
+  const userLine = user("u-1");
+  const steerLine = user("u-2", "steer");
   const userAction = requireAction((await session.onClient(userLine)).actions);
   expect(userAction.name).toBe("input");
   expect(readPipeAction(userAction.pipeAction).ok).toBe(true);
   expect(requireAction((await session.onClient(steerLine)).actions).id).toBe("u-2");
 
-  const openedOut = await session.onStream(
-    factEvent(makeFact("f1", "turnOpened", { payload: { turn: "1:t1", opener: "u-1" } }), 1),
-  );
+  const openedOut = await session.onStream(factEvent(makeFact("f1", "turnOpened", { payload: RUNNING }), 1));
   const openedFrames = parseFrames(openedOut.frames);
   expect(openedFrames.map((frame) => frame.type)).toEqual(["user", "system", "command_lifecycle"]);
   expect(openedFrames[0]?.isReplay).toBe(true);
   expect(openedFrames[1]?.state).toBe("running");
 
-  const e1 = await session.onStream(
+  const entry = (input: string, status: string, seq: number): ReturnType<typeof factEvent> =>
     factEvent(
-      makeFact("f2", "input", {
-        parents: ["f1"],
-        payload: { input: "u-1", status: "entered", turn: "1:t1" },
-      }),
-      2,
-    ),
-  );
-  const e2 = await session.onStream(
-    factEvent(
-      makeFact("f3", "input", {
-        parents: ["f1"],
-        payload: { input: "u-2", status: "absorbed", turn: "1:t1" },
-      }),
-      SEQ_THREE,
-    ),
-  );
+      makeFact(`f${seq}`, "input", { parents: ["f1"], payload: { input, status, turn: "1:t1" } }),
+      seq,
+    );
+  const e1 = await session.onStream(entry("u-1", "entered", 2));
+  const e2 = await session.onStream(entry("u-2", "absorbed", SEQ_THREE));
   expect(e1.frames).toEqual([]);
   expect(parseFrames(e2.frames)[0]?.uuid).toBe("u-2");
-  await session.close();
-});
-
-test("desktopTranslator emits assistant text, result frame, and idle state on turnEnded", async () => {
-  const session = await openDesktop("sess-end");
-  await session.onClient(
-    JSON.stringify({ type: "user", uuid: "u-1", message: { role: "user", content: "hello" } }),
-  );
-  await session.onStream(
-    factEvent(makeFact("f1", "turnOpened", { payload: { turn: "1:t1", opener: "u-1" } }), 1),
-  );
-  const endOut = await session.onStream(
-    factEvent(
-      makeFact("f5", "turnEnded", {
-        parents: ["f1"],
-        payload: {
-          turn: "1:t1",
-          opener: "u-1",
-          contributors: ["u-2"],
-          unconfirmed: [],
-          status: "succeeded",
-          reply: "done!",
-        },
-      }),
-      SEQ_FIVE,
-    ),
-  );
+  const ended = turnEnded({ contributors: ["u-2"], status: "succeeded", reply: "done!" });
+  const endOut = await session.onStream(factEvent({ ...ended, id: "f5", parents: ["f1"] }, SEQ_FIVE));
   const endFrames = parseFrames(endOut.frames);
   expect(endFrames.map((frame) => frame.type)).toEqual(["assistant", "result", "system"]);
   expect(endFrames[1]?.user_message_uuid).toBe("u-1");
   expect(endFrames[1]?.is_error).toBe(false);
+  expect(endFrames[2]?.state).toBe("idle");
   expect(DESKTOP_REQUIREMENTS.requiredInterfaces).toEqual(["conversation@1"]);
   await session.close();
 });

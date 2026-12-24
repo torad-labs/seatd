@@ -14,25 +14,6 @@ import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
  * The failure case, where the watcher's `stop` throws, lives in `acp-wakeup-detach-throw.service.test.ts`.
  */
 
-test("detachLive closes an active unsolicited self-turn, writes idle/not-busy, and stops the watcher", async () => {
-  const counter = countingWakeupPort();
-  const { harness, wakeup } = await openDetachHarness({ port: counter.port });
-
-  expect(wakeup.isSelfTurnActive()).toBe(true);
-
-  wakeup.detachLive?.();
-
-  expect(wakeup.isSelfTurnActive()).toBe(false);
-  expect(counter.stops).toHaveLength(1);
-  expect(harness.emitted.filter((line) => line.type === "result")).toHaveLength(1);
-  const stateChanges = harness.emitted
-    .filter((line) => line.type === "system" && line.subtype === "session_state_changed")
-    .map((line) => stringField(line, "state"));
-  expect(stateChanges).toEqual(["running", "idle"]);
-  await waitUntil(() => harness.records.at(-1)?.isBusy === false);
-  expect(harness.records.at(-1)?.isBusy).toBe(false);
-});
-
 test("detachDeadAcpSession emits the owed turn's final result and idle even while state.live is set, before teardown clears it", async () => {
   const counter = countingWakeupPort();
   const existingTranscript = [

@@ -17,39 +17,45 @@ function inputOf(daemon: StandInDaemon): string {
   );
 }
 
-for (const fragments of [
-  ["\u001b[?100", "2h"],
-  ["\u001b]0;title", "\u0007"],
-  ["\u001bPpayload", "\u001b\\"],
-]) {
-  test(
-    `copy mode waits for an unfinished terminal unit ${JSON.stringify(fragments[0])}`,
-    inSession(async (attach) => {
+test(
+  "copy selection waits for complete CSI, OSC or DCS but allows visible text after a cancelled string",
+  inSession(async (attach) => {
+    for (const [head, tail] of [
+      ["\u001b[?100", "2h"],
+      ["\u001b]0;title", "\u0007"],
+      ["\u001bPpayload", "\u001b\\"],
+    ] as const) {
+      const label = JSON.stringify(head);
       const { daemon, tty, ending } = await attach({ isViewport: false });
-      const [head = "", tail = ""] = fragments;
       daemon.output(head);
-      await until(() => tty.written.join("").endsWith(head), "the unfinished output unit");
+      await until(() => tty.written.join("").endsWith(head), `unfinished ${label}`);
       tty.type(`${PREFIX}[`);
-      expect(tty.written.join("")).not.toContain(MOUSE_MODES_OFF);
+      expect(tty.written.join(""), label).not.toContain(MOUSE_MODES_OFF);
       daemon.output(tail);
-      await until(() => tty.written.join("").endsWith(MOUSE_MODES_OFF), "selection after the completed unit");
-      expect(tty.written.join("")).toContain(head + tail + MOUSE_MODES_OFF);
-      // The same opener cancelled by a fresh escape must not leave the next copy request pending.
-      tty.type(`${PREFIX}]`);
-      daemon.output(head);
-      await until(() => tty.written.join("").endsWith(head), "the next unfinished unit");
-      daemon.output(`${ESC}[31mvisible`);
-      await until(() => tty.written.join("").endsWith("visible"), "visible text after cancellation");
-      tty.type(`${PREFIX}[`);
-      await until(() => tty.written.join("").endsWith(MOUSE_MODES_OFF), "selection after cancellation");
+      await until(() => tty.written.join("").endsWith(MOUSE_MODES_OFF), `selection after ${label}`);
+      expect(tty.written.join(""), label).toContain(head + tail + MOUSE_MODES_OFF);
+      if (head.startsWith(`${ESC}]`) || head.startsWith(`${ESC}P`)) {
+        tty.type(`${PREFIX}]`);
+        daemon.output(head);
+        await until(() => tty.written.join("").endsWith(head), `another ${label}`);
+        daemon.output(`${ESC}[31mvisible`);
+        await until(() => tty.written.join("").endsWith("visible"), "visible text after cancellation");
+        tty.type(`${PREFIX}[`);
+        await until(
+          () => tty.written.join("").endsWith(`visible${MOUSE_MODES_OFF}`),
+          `selection after ${label} cancellation`,
+        );
+      }
       tty.type(`${PREFIX}d`);
-      expect(await ending).toEqual({ cause: "detached" });
-    }),
-  );
-}
+      expect(await ending, label).toEqual({ cause: "detached" });
+      expect(inputOf(daemon), label).toBe("");
+      expect(tty.written.at(-1), label).toBe(TERMINAL_RESTORE);
+    }
+  }),
+);
 
 test(
-  "copying after an output gap uses the terminal's cancelled control-string state",
+  "a gap cancels an unfinished OSC whether copy is requested before the gap or afterwards",
   inSession(async (attach) => {
     const { daemon, tty, ending } = await attach({ isViewport: false });
     daemon.output(`${ESC}]0;unfinished`);
@@ -58,22 +64,14 @@ test(
     await until(() => tty.notices.length > 0, "the output-gap notice");
     tty.type(`${PREFIX}[`);
     await until(() => tty.written.join("").endsWith(MOUSE_MODES_OFF), "selection after cancellation");
-    tty.type(`${PREFIX}d`);
-    expect(await ending).toEqual({ cause: "detached" });
-    expect(inputOf(daemon)).toBe("");
-    expect(tty.written.at(-1)).toBe(TERMINAL_RESTORE);
-  }),
-);
+    tty.type(`${PREFIX}]`);
 
-test(
-  "a pending copy request completes when divergence cancels an unfinished terminal unit",
-  inSession(async (attach) => {
-    const { daemon, tty, ending } = await attach({ isViewport: false });
     daemon.output(`${ESC}]0;unfinished`);
-    await until(() => tty.written.join("").endsWith("unfinished"), "the unfinished OSC");
+    await until(() => tty.written.join("").endsWith("unfinished"), "the next unfinished OSC");
+    const pending = tty.written.join("");
     tty.type(`${PREFIX}[`);
     await Bun.sleep(OUTPUT_TURN_MS);
-    expect(tty.written.join("")).not.toContain(MOUSE_MODES_OFF);
+    expect(tty.written.join("")).toBe(pending);
     daemon.diverged();
     await until(() => tty.written.join("").endsWith(MOUSE_MODES_OFF), "the pending copy transition");
     tty.type(`${PREFIX}d`);
@@ -97,7 +95,19 @@ test(
 
 describe("local terminal copy mode", () => {
   test(
-    "copy mode permits terminal selection, freezes output and never sends selection keys to the seat",
+    "detaching from copy mode before the first paint restores the terminal without forwarding the chord",
+    inSession(async (attach) => {
+      const { daemon, tty, ending } = await attach({ isViewport: false });
+      tty.type(`${PREFIX}[`);
+      await until(() => tty.written.join("").includes(MOUSE_MODES_OFF), "terminal selection enabled");
+      tty.type(`${PREFIX}d`);
+      expect(await ending).toEqual({ cause: "detached" });
+      expect(inputOf(daemon)).toBe("");
+      expect(tty.written.at(-1)).toBe(TERMINAL_RESTORE);
+    }),
+  );
+  test(
+    "copy drains earlier keys, freezes output and defers resize without sending selection keys or starving replies",
     inSession(async (attach) => {
       const replyTimeoutMs = 100;
       const { daemon, tty, ending } = await attach({ isViewport: false, replyTimeoutMs });
@@ -117,12 +127,12 @@ describe("local terminal copy mode", () => {
       expect(inputOf(daemon)).toBe("x");
       expect(daemon.resizes).not.toContainEqual({ ...COPY_RESIZE, isViewport: false });
       tty.type(`${PREFIX}]`);
+      await until(() => daemon.resizes.some(({ cols }) => cols === COPY_RESIZE.cols), "the deferred resize");
       await until(() => tty.written.join("").includes("later output"), "output after leaving copy mode");
       // Leaving it hands the mouse back to the seat as the seat had it: button-event tracking, SGR reports.
       expect(tty.written.join("").slice(frozen.length)).toContain(
         `${MOUSE_MODES_OFF}${ESC}[?1002h${ESC}[?1006h`,
       );
-      await until(() => daemon.resizes.some(({ cols }) => cols === COPY_RESIZE.cols), "the deferred resize");
       tty.type("typing again");
       await until(() => inputOf(daemon) === "xtyping again", "typing after copy mode");
       daemon.exit();
@@ -131,10 +141,10 @@ describe("local terminal copy mode", () => {
   );
 });
 
-for (const isViewport of [false, true]) {
-  test(
-    `pasted text remains byte-exact across every input split (viewport=${isViewport})`,
-    inSession(async (attach) => {
+test(
+  "raw and viewport paste stays byte-exact at every input split",
+  inSession(async (attach) => {
+    for (const isViewport of [false, true]) {
       const { daemon, tty, ending, timers } = await attach({ isViewport });
       daemon.output("ready", undefined, { viewportInput: { col: 5, row: 3, mouseEncoding: "sgr" } });
       await until(() => tty.written.join("").includes("ready"), "the screen");
@@ -148,11 +158,14 @@ for (const isViewport of [false, true]) {
         timers.advance(INPUT_WAIT_MS);
         expected += paste;
         const expectedSoFar = expected;
-        await until(() => inputOf(daemon) === expectedSoFar, `literal paste split at ${split}`);
+        await until(
+          () => inputOf(daemon) === expectedSoFar,
+          `viewport=${isViewport} paste split at ${split}`,
+        );
       }
       tty.type(`${PREFIX}d`);
-      expect(await ending).toEqual({ cause: "detached" });
-      expect(inputOf(daemon)).toBe(expected);
-    }),
-  );
-}
+      expect(await ending, String(isViewport)).toEqual({ cause: "detached" });
+      expect(inputOf(daemon), String(isViewport)).toBe(expected);
+    }
+  }),
+);

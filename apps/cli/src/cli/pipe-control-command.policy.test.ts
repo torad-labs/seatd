@@ -1,69 +1,67 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { commandOf, reasonOf } from "./_command-line-fixtures.ts";
 
-describe("set-model / setModel CLI parsing", () => {
-  test("either spelling trims the model but refuses missing or blank input", () => {
-    const expected = { name: "setModel", seat: "eli", model: "agent--model" } as const;
-    expect(commandOf("set-model", "eli", "  agent--model ")).toEqual(expected);
-    expect(commandOf("setModel", "eli", "agent--model")).toEqual(expected);
-    expect(reasonOf("set-model", "eli")).toBe("missing <model>");
-    expect(reasonOf("set-model", "eli", "   ")).toBe("model must not be empty");
-  });
+test("both spellings of a pipe setting select the seat and the trimmed value, and refuse none or a blank one", () => {
+  for (const [spelling, name, key] of [
+    ["set-model", "setModel", "model"],
+    ["setModel", "setModel", "model"],
+    ["set-effort", "setEffort", "effort"],
+    ["setEffort", "setEffort", "effort"],
+  ] as const) {
+    const expected = { name, seat: "local_abc", [key]: "agent--model" };
+    expect<unknown>(commandOf(spelling, "local_abc", "agent--model"), spelling).toEqual(expected);
+    expect<unknown>(commandOf(spelling, "local_abc", "  agent--model "), spelling).toEqual(expected);
+    expect(reasonOf(spelling, "eli"), spelling).toBe(`missing <${key}>`);
+    expect(reasonOf(spelling, "eli", "   "), spelling).toBe(`${key} must not be empty`);
+  }
 });
 
-describe("answer CLI parsing", () => {
-  test("requires a nonempty answer map or an explicit denial", () => {
-    expect(reasonOf("answer", "eli")).toContain("--answers");
-    expect(reasonOf("answer", "eli", "--answers", "null")).toContain("--answers");
-    expect(reasonOf("answer", "eli", "--answers", "{}")).toContain("non-empty");
-    expect(reasonOf("answer", "eli", "--answers", "not-json", "--deny", "--annotations", "bad")).toStartWith(
-      "--answers must be valid JSON:",
-    );
-    expect(
-      reasonOf(
-        "answer",
-        "eli",
-        "--tool-use",
-        "toolu_1",
-        "--tool-use-id",
-        "toolu_2",
-        "--deny",
-        "--answers",
-        "bad",
-      ),
-    ).toBe("--tool-use and --tool-use-id cannot name different tool use ids");
-  });
-
-  test("refuses flags the answer would silently drop: a denial's annotations, an allow's message, null", () => {
-    expect(reasonOf("answer", "eli", "--deny", "--annotations", '{"Q":{"notes":"n"}}')).toContain(
+test("answer takes either a nonempty annotated answer or a denial, never contradictory fields", () => {
+  expect(
+    commandOf(
+      "answer",
+      "eli",
+      "--tool-use",
+      "toolu_123",
+      "--answers",
+      '{"choice":"A"}',
       "--annotations",
-    );
-    expect(reasonOf("answer", "eli", "--answers", '{"Q":"A"}', "--message", "why")).toContain("--deny");
-    expect(reasonOf("answer", "eli", "--answers", '{"Q":"A"}', "--annotations", "null")).toContain(
-      "--annotations",
-    );
-    expect(reasonOf("answer", "eli", "--answers", '{"Q":"A"}', "--deny")).toBe(
-      "--deny cannot be combined with --answers",
-    );
-  });
-});
-
-describe("set-effort / setEffort CLI parsing", () => {
-  test("parses canonical set-effort and the camelCase alias, trimming the level", () => {
-    expect(commandOf("set-effort", "eli", "high")).toEqual({
-      name: "setEffort",
-      seat: "eli",
-      effort: "high",
-    });
-    expect(commandOf("setEffort", "local_abc", "  max  ")).toEqual({
-      name: "setEffort",
-      seat: "local_abc",
-      effort: "max",
-    });
+      '{"choice":{"notes":"fast"}}',
+    ),
+  ).toEqual({
+    name: "answer",
+    seat: "eli",
+    toolUseId: "toolu_123",
+    answers: { choice: "A" },
+    annotations: { choice: { notes: "fast" } },
   });
 
-  test("refuses a missing or blank level", () => {
-    expect(reasonOf("set-effort", "eli")).toContain("effort");
-    expect(reasonOf("set-effort", "eli", "   ")).toContain("effort");
+  expect(commandOf("answer", "eli", "--tool-use-id", "toolu_456", "--deny", "--message", "later")).toEqual({
+    name: "answer",
+    seat: "eli",
+    toolUseId: "toolu_456",
+    deny: true,
+    message: "later",
   });
+  for (const [flags, reason] of [
+    [[], "--answers"],
+    [["--answers", "{}"], "non-empty"],
+    [["--answers", "not-json"], "--answers must be valid JSON"],
+    [["--deny", "--annotations", '{"Q":{"notes":"n"}}'], "--annotations"],
+    [["--answers", '{"Q":"A"}', "--message", "why"], "--deny"],
+    [["--answers", '{"Q":"A"}', "--annotations", "null"], "--annotations"],
+    [["--answers", "null"], "--answers"],
+  ] as const) {
+    expect(reasonOf("answer", "eli", ...flags), JSON.stringify(flags)).toContain(reason);
+  }
+  expect(reasonOf("answer", "eli", "--answers", '{"Q":"A"}', "--deny")).toBe(
+    "--deny cannot be combined with --answers",
+  );
+  // Two mistakes at once: the tool id is judged first, then the answers, before any other flag.
+  const badAnswers = ["--answers", "not-json", "--deny", "--annotations", "bad"];
+  expect(reasonOf("answer", "eli", ...badAnswers)).toStartWith("--answers must be valid JSON:");
+  const twoTools = ["--tool-use", "toolu_1", "--tool-use-id", "toolu_2"];
+  expect(reasonOf("answer", "eli", ...twoTools, ...badAnswers)).toBe(
+    "--tool-use and --tool-use-id cannot name different tool use ids",
+  );
 });

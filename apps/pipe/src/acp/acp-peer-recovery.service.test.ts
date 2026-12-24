@@ -85,23 +85,31 @@ const UNANSWERED_TURNS: readonly {
   { what: "agy refused the prompt", isTold: false, end: refused },
 ];
 
-for (const { what, isTold = true, end } of UNANSWERED_TURNS) {
-  test(`a peer message waits for its answer after ${what}`, async () => {
-    const first = await unanswered(INTERRUPTED, { isTold, end });
-    const next = await reopened(first.transcript, { uuid: "u-4", words: "And the tests?" });
-    const later = await reopened(next.transcript, { uuid: "u-5", words: "And the docs?" });
-    const takenBack = await reopened(first.transcript, { uuid: "u-4", words: "And the tests?" }, first.map);
-    const afterTakenBack = await reopened(takenBack.transcript, { uuid: "u-5", words: "And the docs?" });
+// A conversation that was told of the message holds it, and goes on from there when `agy` takes it back.
+test.each([
+  ["was told of", false],
+  ["was not told of", true],
+] as const)(
+  "a peer message agy %s waits for its answer after any turn without a reply",
+  async (_telling, isToldAgain) => {
+    for (const { what, isTold = true, end } of UNANSWERED_TURNS.filter(
+      (row) => (row.isTold === false) === isToldAgain,
+    )) {
+      const first = await unanswered(INTERRUPTED, { isTold, end });
+      const next = await reopened(first.transcript, { uuid: "u-4", words: "And the tests?" });
+      const later = await reopened(next.transcript, { uuid: "u-5", words: "And the docs?" });
+      const takenBack = await reopened(first.transcript, { uuid: "u-4", words: "And the tests?" }, first.map);
+      const afterTakenBack = await reopened(takenBack.transcript, { uuid: "u-5", words: "And the docs?" });
 
-    expect(first.firstPrompt).toContain(UNANSWERED);
-    expect(next.firstPrompt).toContain(UNANSWERED);
-    expect(next.firstPrompt.split(PEER_WORDS)).toHaveLength(2);
-    expect(later.firstPrompt).not.toContain(UNANSWERED);
-    // A conversation that was told of the message holds it, and goes on from there when `agy` takes it back.
-    expect(takenBack.firstPrompt.includes(PEER_WORDS)).toBe(!isTold);
-    expect(afterTakenBack.firstPrompt).not.toContain(UNANSWERED);
-  });
-}
+      expect(first.firstPrompt, what).toContain(UNANSWERED);
+      expect(next.firstPrompt, what).toContain(UNANSWERED);
+      expect(next.firstPrompt.split(PEER_WORDS), what).toHaveLength(2);
+      expect(later.firstPrompt, what).not.toContain(UNANSWERED);
+      expect(takenBack.firstPrompt.includes(PEER_WORDS), what).toBe(isToldAgain);
+      expect(afterTakenBack.firstPrompt, what).not.toContain(UNANSWERED);
+    }
+  },
+);
 
 test("a peer message agy answered is not handed over again when the bridge closes on that answer", async () => {
   const first = await unanswered(INTERRUPTED, {
@@ -135,7 +143,12 @@ async function nextTurn(turn: HandedTurn, uuid: string, end: TurnEnd): Promise<v
   await end(turn);
 }
 
-for (const { what, first, later, isWaiting } of [
+const TURNS_AFTER_READING: readonly {
+  readonly what: string;
+  readonly first: TurnEnd;
+  readonly later: TurnEnd;
+  readonly isWaiting: boolean;
+}[] = [
   { what: "a Stop, then a turn out of quota", first: stopped, later: outOfQuota, isWaiting: true },
   { what: "a Stop, then a kill", first: stopped, later: killed, isWaiting: true },
   {
@@ -169,8 +182,13 @@ for (const { what, first, later, isWaiting } of [
     later: (turn: HandedTurn): Promise<void> => repliedAhead(turn, "Cleared it."),
     isWaiting: false,
   },
-]) {
-  test(`a peer message agy was told of is answered by its reply alone: ${what}`, async () => {
+];
+
+test.each([
+  ["still waits after words that are no reply", true],
+  ["is answered by a reply, however it comes", false],
+] as const)("a peer message agy was told of %s", async (_outcome, isWaiting) => {
+  for (const { what, first, later } of TURNS_AFTER_READING.filter((row) => row.isWaiting === isWaiting)) {
     const handed = await unanswered(INTERRUPTED, {
       end: async (turn: HandedTurn): Promise<void> => {
         await first(turn);
@@ -179,10 +197,10 @@ for (const { what, first, later, isWaiting } of [
     });
     const next = await reopened(handed.transcript, { uuid: "u-4", words: "And the tests?" });
 
-    expect(handed.firstPrompt).toContain(UNANSWERED);
-    expect(next.firstPrompt.includes(UNANSWERED)).toBe(isWaiting);
-  });
-}
+    expect(handed.firstPrompt, what).toContain(UNANSWERED);
+    expect(next.firstPrompt.includes(UNANSWERED), what).toBe(isWaiting);
+  }
+});
 
 async function stoppedTwiceThenRepliedTwice(turn: HandedTurn): Promise<void> {
   await stopped(turn);

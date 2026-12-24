@@ -28,34 +28,27 @@ function sleeper(): Bun.Subprocess {
 }
 
 describe("a pipe seat's process, by its pid and start", () => {
-  test("a process this user may signal has a start; init and one reaped have none", async () => {
+  test("a process this user may signal has a start; init has none", async () => {
     expect(await control().startOf(process.pid)).toBeDefined();
     expect(await control().startOf(INIT_PID)).toBeUndefined();
-    await using child = sleeper();
-    child.kill("SIGKILL");
-    await child.exited;
-    expect(await control().startOf(child.pid)).toBeUndefined();
   });
 
-  test("the signal reaches the life whose start it names", async () => {
+  test("a stale identity cannot stop the live child, but a matching start can", async () => {
     await using child = sleeper();
     const start = await control().startOf(child.pid);
     if (start === undefined) {
       throw new Error("the child has no start");
     }
-    await control().signal({ pid: child.pid, start }, "SIGTERM");
-    await child.exited;
-    expect(child.signalCode).toBe("SIGTERM");
-  });
-
-  test("a process the pid names under another start is sent nothing, and that is no error", async () => {
-    await using child = sleeper();
-    const start = await control().startOf(child.pid);
-    await control().signal({ pid: child.pid, start: `1${start ?? ""}` }, "SIGTERM");
+    await control().signal({ pid: child.pid, start: `1${start}` }, "SIGTERM");
     const settled = await Promise.race([
       child.exited.then(() => "ended"),
       Bun.sleep(UNTOUCHED_MS).then(() => "running"),
     ]);
     expect(settled).toBe("running");
+
+    await control().signal({ pid: child.pid, start }, "SIGTERM");
+    await child.exited;
+    expect(child.signalCode).toBe("SIGTERM");
+    expect(await control().startOf(child.pid)).toBeUndefined();
   });
 });

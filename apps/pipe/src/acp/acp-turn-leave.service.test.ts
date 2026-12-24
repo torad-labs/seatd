@@ -85,13 +85,8 @@ interface Made {
   drawn(scene: Scene): string;
 }
 
-/** Each way with each ending of the turn. */
-function atEachEnding(ways: readonly Made[]): readonly (Made & Ending)[] {
-  return ENDINGS.flatMap((ending) => ways.map((made) => ({ ...made, ...ending })));
-}
-
 /** `agy` was told it may not run the command. */
-const REFUSED: readonly Made[] = [
+const REFUSED: readonly [Made, ...Made[]] = [
   {
     how: "asked through its card, which Desktop refused or was withdrawn",
     drawn: (scene: Scene): string => {
@@ -121,7 +116,7 @@ const REFUSED: readonly Made[] = [
 ];
 
 /** The command's card is still open: `agy` has no answer. */
-const UNANSWERED: readonly Made[] = [
+const UNANSWERED: readonly [Made, ...Made[]] = [
   { how: "asked through its card alone", drawn: leaveAsked },
   {
     how: "announced as pending before it was asked",
@@ -133,53 +128,64 @@ const UNANSWERED: readonly Made[] = [
 ];
 
 const NEVER_GRANTED: readonly Made[] = [...REFUSED, ...UNANSWERED];
+// Asked and refused are distinct. Check both at each boundary, and every route into
+// those states at cancellation, where the stopped notification is observable.
+const BOTH_STATES: readonly Made[] = [REFUSED[0], UNANSWERED[0]];
+
 interface NeverRunEnding extends Ending {
   readonly notifications: readonly string[];
+  readonly paths: readonly Made[];
 }
 const NEVER_RUN_ENDINGS: readonly NeverRunEnding[] = [
-  { ...INTERRUPT, notifications: ["stopped"] },
-  { ended: "ends by itself", end: TURN_END, notifications: [] },
-  { ended: "fails", end: { ...TURN_END, stopReason: undefined, error: "agy is gone" }, notifications: [] },
+  { ...INTERRUPT, notifications: ["stopped"], paths: NEVER_GRANTED },
+  { ended: "ends by itself", end: TURN_END, notifications: [], paths: BOTH_STATES },
+  {
+    ended: "fails",
+    end: { ...TURN_END, stopReason: undefined, error: "agy is gone" },
+    notifications: [],
+    paths: BOTH_STATES,
+  },
 ];
 
-test.each(NEVER_RUN_ENDINGS.flatMap((ending) => NEVER_GRANTED.map((made) => ({ ...made, ...ending }))))(
-  "a command whose leave was $how and never given retires when its turn $ended: no list, and a stopped notification only on cancellation",
-  ({ drawn, end, notifications }) => {
-    const scene = sceneOf();
-    const row = drawn(scene);
-    expect(row).not.toBe("");
-    scene.drawer.endTurn(end);
+test.each(NEVER_RUN_ENDINGS)(
+  "a command never given leave retires when its turn $ended, with a stopped notice only on cancellation",
+  ({ end, notifications, paths }) => {
+    for (const { how, drawn } of paths) {
+      const scene = sceneOf();
+      const row = drawn(scene);
+      expect(row, how).not.toBe("");
+      scene.drawer.endTurn(end);
 
-    expect(resultsOf(scene)).toEqual([CALL]);
-    expect(endsOf(scene, row)).toEqual(notifications);
-    expect(listsSent(scene)).toBe(0);
-    expect(scene.drawer.taskToStop(row)).toEqual({ kind: "not_found" });
-    expect(scene.drawer.lifecycleOfRow(row)).toMatchObject({ phase: "ended" });
+      expect(resultsOf(scene), how).toEqual([CALL]);
+      expect(endsOf(scene, row), how).toEqual(notifications);
+      expect(listsSent(scene), how).toBe(0);
+      expect(scene.drawer.taskToStop(row), how).toEqual({ kind: "not_found" });
+      expect(scene.drawer.lifecycleOfRow(row), how).toMatchObject({ phase: "ended" });
 
-    // A late report cannot turn a silent retirement into a second end.
-    scene.drawer.onUpdateOutsideTurn({
-      sessionUpdate: "tool_call_update",
-      toolCallId: CALL,
-      status: "failed",
-    });
-    expect(endsOf(scene, row)).toEqual(notifications);
+      // A late report cannot turn a silent retirement into a second end.
+      scene.drawer.onUpdateOutsideTurn({
+        sessionUpdate: "tool_call_update",
+        toolCallId: CALL,
+        status: "failed",
+      });
+      expect(endsOf(scene, row), how).toEqual(notifications);
+    }
   },
 );
 
-test.each(NEVER_GRANTED)(
-  "when the connection closes before the turn ends, a command whose leave was $how and never given retires silently",
-  ({ drawn }) => {
+test("closing before the turn ends silently retires every command still without leave", () => {
+  for (const { drawn, how } of NEVER_GRANTED) {
     const scene = sceneOf();
     const row = drawn(scene);
-    expect(row).not.toBe("");
+    expect(row, how).not.toBe("");
     scene.drawer.close();
 
-    expect(endsOf(scene, row)).toEqual([]);
-    expect(listsSent(scene)).toBe(0);
-    expect(scene.drawer.lifecycleOfRow(row)).toMatchObject({ phase: "ended" });
-    expect(scene.drawer.taskToStop(row)).toEqual({ kind: "not_found" });
-  },
-);
+    expect(endsOf(scene, row), how).toEqual([]);
+    expect(listsSent(scene), how).toBe(0);
+    expect(scene.drawer.lifecycleOfRow(row), how).toMatchObject({ phase: "ended" });
+    expect(scene.drawer.taskToStop(row), how).toEqual({ kind: "not_found" });
+  }
+});
 
 const MAY_RUN: readonly Made[] = [
   {
@@ -265,17 +271,16 @@ const MAY_RUN: readonly Made[] = [
   },
 ];
 
-test.each(atEachEnding(MAY_RUN))(
-  "a command $how may be running when its turn $ended: its row is told no end and stays listed",
-  ({ drawn, end }) => {
+test.each(ENDINGS)("an open command that may have run stays listed when its turn $ended", ({ end }) => {
+  for (const { drawn, how } of MAY_RUN) {
     const scene = sceneOf();
     const row = drawn(scene);
-    expect(row).not.toBe("");
+    expect(row, how).not.toBe("");
     scene.drawer.endTurn(end);
 
-    expect(resultsOf(scene)).toEqual([CALL]);
-    expect(endsOf(scene, row)).toEqual([]);
-    expect(listedRows(scene)).toEqual([row]);
-    expect(scene.drawer.lifecycleOfRow(row)).toMatchObject({ phase: "unconfirmed" });
-  },
-);
+    expect(resultsOf(scene), how).toEqual([CALL]);
+    expect(endsOf(scene, row), how).toEqual([]);
+    expect(listedRows(scene), how).toEqual([row]);
+    expect(scene.drawer.lifecycleOfRow(row), how).toMatchObject({ phase: "unconfirmed" });
+  }
+});

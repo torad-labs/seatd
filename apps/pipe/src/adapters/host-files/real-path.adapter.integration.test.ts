@@ -22,22 +22,17 @@ function scratchFolder(): string {
   return root;
 }
 
-test("a path through a link is the path of the file the link leads to", async () => {
+test("only an existing target resolves, including through a directory link", async () => {
   const root = await realPathOf(scratchFolder());
   expect(root).toBeDefined();
   mkdirSync(`${root}/real`);
   writeFileSync(`${root}/real/notes.md`, "x");
   symlinkSync(`${root}/real`, `${root}/link`);
   expect(await realPathOf(`${root}/link/notes.md`)).toBe(`${root}/real/notes.md`);
-});
-
-test("a name with no file behind it, under a missing folder, under a file or through a link loop has no real path", async () => {
-  const root = scratchFolder();
-  writeFileSync(`${root}/file.md`, "x");
   symlinkSync(`${root}/loop-b`, `${root}/loop-a`);
   symlinkSync(`${root}/loop-a`, `${root}/loop-b`);
-  for (const name of ["missing.md", "missing/inside.md", "file.md/inside.md", "loop-a"]) {
-    expect(await realPathOf(`${root}/${name}`)).toBeUndefined();
+  for (const name of ["missing.md", "missing/inside.md", "link/notes.md/inside.md", "loop-a"]) {
+    expect(await realPathOf(`${root}/${name}`), name).toBeUndefined();
   }
 });
 

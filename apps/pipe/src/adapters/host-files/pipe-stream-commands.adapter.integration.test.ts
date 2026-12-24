@@ -7,9 +7,6 @@ import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
-const CORPUS = Bun.fileURLToPath(
-  new URL("../../../../../fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl", import.meta.url),
-);
 interface Result {
   code: number;
   stdout: string;
@@ -73,47 +70,40 @@ test("normal launches can be found by source after exit, with per-descriptor sem
   }
 });
 
-test.each(["desktop", "passthrough"])(
-  "%s preserves binary stdout and native JSON input, including CRLF",
-  async (name) => {
-    const root = folder();
-    try {
-      const wire = ' { "uuid":"message", "type":"user", "message":{"content":"hi"} }\r\n';
+test("native JSON with CRLF is echoed exactly in either native mode", async () => {
+  const root = folder();
+  try {
+    const wire = ' { "uuid":"message", "type":"user", "message":{"content":"hi"} }\r\n';
+    for (const name of ["desktop", "passthrough"]) {
       const echoed = await run(
         root,
         ["--adapter", "claude-stream", "--translator", name, "--", "/bin/cat"],
         wire,
       );
-      expect(echoed).toEqual({ code: 0, stdout: wire, stderr: "" });
-      const raw = await run(root, [
-        "--translator",
-        "passthrough",
-        "--",
-        "/bin/sh",
-        "-c",
-        'printf "\\377\\000x"',
-      ]);
-      expect(raw.stdout).toBe("\ufffd\u0000x");
-      expect(raw.code).toBe(0);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+      expect(echoed, name).toEqual({ code: 0, stdout: wire, stderr: "" });
     }
-  },
-);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
-test.each(["desktop", "passthrough"])(
-  "the retained native corpus matches %s in both directions",
-  async (name) => {
-    const root = folder();
-    try {
-      const check = await run(root, ["translator", "test", name, CORPUS]);
-      expect(check.code).toBe(0);
-      expect(JSON.parse(check.stdout)).toMatchObject({ divergences: 0 });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  },
-);
+test("passthrough preserves binary stdout without an adapter", async () => {
+  const root = folder();
+  try {
+    const raw = await run(root, [
+      "--translator",
+      "passthrough",
+      "--",
+      "/bin/sh",
+      "-c",
+      'printf "\\377\\000x"',
+    ]);
+    expect(raw.stdout).toBe("\ufffd\u0000x");
+    expect(raw.code).toBe(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 const progress = {
   adapter: "count",

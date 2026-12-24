@@ -7,21 +7,15 @@ interface Fixture extends Disposable {
   open(): ActionLedger;
 }
 function ledgerContract(create: () => Fixture): void {
-  test("committed admissions survive a dropped reply, uncommitted work never appears", () => {
-    using fixture = create();
-    const store = fixture.open();
-    const admission = enqueue(empty(), message);
-    expect(fixture.open().load()).toBeUndefined();
-    store.commit(0, admission);
-    expect(fixture.open().load()).toEqual({ revision: 1, value: admission });
-    expect(() => fixture.open().commit(0, empty())).toThrow();
-    expect(fixture.open().load()?.value).toEqual(admission);
-  });
-  test("crash after fence is uncertain until evidence, never re-admitted", () => {
+  test("a dropped reply and a crash after fencing leave one admission, uncertain until evidence", () => {
     using fixture = create();
     const store = fixture.open();
     const queued = enqueue(empty(), message);
+    expect(fixture.open().load()).toBeUndefined();
     store.commit(0, queued);
+    expect(fixture.open().load()).toEqual({ revision: 1, value: queued });
+    expect(() => fixture.open().commit(0, empty())).toThrow();
+    expect(fixture.open().load()?.value).toEqual(queued);
     const writing = fence(queued, rowAt(queued));
     store.commit(1, writing);
     const recovered = fixture.open();

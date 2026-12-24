@@ -44,66 +44,16 @@ function withFields(frame: unknown, fields: Readonly<Record<string, unknown>>): 
   return JSON.stringify({ ...frame, ...fields });
 }
 
-/** What became of the question: the program was given the answer once while it ran, or the question was over. */
-type Outcome = "answered" | "over";
-
-interface Between {
-  readonly name: string;
-  /** What the program writes between asking and the answer. */
-  readonly frame: string | undefined;
-  readonly outcome: Outcome;
-}
-
-const BETWEEN: readonly Between[] = [
-  { name: "nothing", frame: undefined, outcome: "answered" },
-  {
-    name: "a result marked a replay",
-    frame: withFields(NEXT_FRAME, { isReplay: true }),
-    outcome: "answered",
-  },
-  { name: "the earlier result again", frame: RESULT, outcome: "answered" },
-  {
-    name: "the earlier result again, its identity in capitals",
-    frame: withFields(EARLIER_FRAME, { uuid: EARLIER_ID.toUpperCase() }),
-    outcome: "answered",
-  },
-  {
-    name: "the earlier result again, with another total",
-    frame: withFields(EARLIER_FRAME, wireOf([["total_cost_usd", ANOTHER_TOTAL]])),
-    outcome: "answered",
-  },
-  {
-    name: "a subagent's result",
-    frame: withFields(NEXT_FRAME, wireOf([["parent_tool_use_id", "child"]])),
-    outcome: "answered",
-  },
-  {
-    name: "a subagent's result, its parent key written with an escape",
-    frame: asEscapedChild(NEXT),
-    outcome: "answered",
-  },
-  {
-    name: "a replayed echo of a user message",
-    frame:
-      '{"type":"user","isReplay":true,"uuid":"0d1e2f30-0000-4000-8000-0000000000a1","message":{"role":"user","content":"earlier"}}',
-    outcome: "answered",
-  },
-  {
-    name: "a result cut off before its end",
-    frame: '{"type":"result","uuid":"d746f299',
-    outcome: "answered",
-  },
-  { name: "the result of the question's own turn", frame: NEXT, outcome: "over" },
-  {
-    name: "a result with no identity",
-    frame: '{"type":"result","subtype":"success","is_error":false,"session_id":"same"}',
-    outcome: "over",
-  },
-  {
-    name: "a result that belongs to no user",
-    frame: withFields(NEXT_FRAME, wireOf([["user_message_uuid", null]])),
-    outcome: "over",
-  },
+/** No frame here can re-open a question: dismissing it at any point loses the live answer. */
+const HISTORY: readonly string[] = [
+  withFields(NEXT_FRAME, { isReplay: true }),
+  RESULT,
+  withFields(EARLIER_FRAME, { uuid: EARLIER_ID.toUpperCase() }),
+  withFields(EARLIER_FRAME, wireOf([["total_cost_usd", ANOTHER_TOTAL]])),
+  withFields(NEXT_FRAME, wireOf([["parent_tool_use_id", "child"]])),
+  asEscapedChild(NEXT),
+  '{"type":"user","isReplay":true,"uuid":"0d1e2f30-0000-4000-8000-0000000000a1","message":{"role":"user","content":"earlier"}}',
+  '{"type":"result","uuid":"d746f299',
 ];
 
 interface Daemon {
@@ -145,7 +95,6 @@ const OVER: Seen = {
   closedBefore: [],
   closedLive: [],
 };
-const EXPECTED: Readonly<Record<Outcome, Seen>> = { answered: ANSWERED, over: OVER };
 
 function decisionsOf(scene: Scene): readonly unknown[] {
   return scene.daemon.sent("pipeInput").flatMap((row) => {
@@ -194,16 +143,24 @@ async function declineLive(
   scene: Scene,
   running: { seen(): readonly string[] },
   program: Scene["host"]["started"][number] | undefined,
+  command = DECLINE,
 ): Promise<Seen> {
   const { daemon } = scene;
+  const seenBefore = running.seen().length;
   program?.say(BEFORE_ANSWER);
-  await until(() => running.seen().includes(BEFORE_ANSWER), "Desktop has what came before the answer");
+  await until(
+    () => running.seen().slice(seenBefore).includes(BEFORE_ANSWER),
+    "Desktop has what came before the answer",
+  );
   const closedBefore = closedOf(running.seen());
   const told = decisionsOf(scene).length;
-  daemon.offer({ ok: true, result: { control: DECLINE } }, "pipeInput");
+  daemon.offer({ ok: true, result: { control: command } }, "pipeInput");
   await until(() => decisionsOf(scene).length > told, "the daemon told what became of the answer");
   program?.say(AFTER_ANSWER);
-  await until(() => running.seen().includes(AFTER_ANSWER), "the program still ran after the answer");
+  await until(
+    () => running.seen().slice(seenBefore).includes(AFTER_ANSWER),
+    "the program still ran after the answer",
+  );
   return {
     decisions: decisionsOf(scene).slice(told),
     writes: writesOf(program),
@@ -218,29 +175,61 @@ function endOf(scene: Scene, running: { finish(): Promise<number> }): Promise<nu
   return running.finish();
 }
 
-describe.each(DAEMONS)("a question asked after a turn ended, on $name", (daemon) => {
-  test.each(BETWEEN)("then $name: the question is $outcome", async (between) => {
-    const script = { hasPipeControl: true, pipeInput: [], ...daemon.script };
-    await inScene(script, async (scene) => {
-      const { host } = scene;
-      host.send(`${INITIALIZE}\n`);
-      const running = launch(scene);
-      await until(() => scene.daemon.sent("pipeInput").length > 0, "the launcher asked for lines");
-      const [program] = host.started;
-      program?.say(RESULT);
-      program?.say(ASK);
-      if (between.frame !== undefined) {
-        program?.say(between.frame);
+const REASKED: Seen = {
+  decisions: [["q2", false, "not-pending"]],
+  writes: ANSWERED.writes,
+  closedBefore: ["ask"],
+  closedLive: ["ask"],
+};
+const UNMETERED: Daemon = { name: "no fleet", script: {}, hasMeter: false };
+const LEGACY = '{"type":"result","subtype":"success","is_error":false,"session_id":"same"}';
+const AUTONOMOUS = withFields(NEXT_FRAME, wireOf([["user_message_uuid", null]]));
+
+test.each([
+  ...DAEMONS.map((daemon) => ({
+    daemon,
+    name: daemon.name,
+    probes: [
+      { frames: HISTORY, command: DECLINE, expected: ANSWERED },
+      { frames: [...HISTORY, NEXT], command: { ...DECLINE, id: "q2" }, expected: REASKED },
+    ],
+  })),
+  ...[
+    { name: "no intervening frame", frames: [], expected: ANSWERED },
+    { name: "a legacy result", frames: [LEGACY], expected: OVER },
+    { name: "an autonomous result", frames: [AUTONOMOUS], expected: OVER },
+  ].map(({ name, frames, expected }) => ({
+    daemon: UNMETERED,
+    name,
+    probes: [{ frames, command: DECLINE, expected }],
+  })),
+])("only a real turn end dismisses a live question: $name", async ({ daemon, name, probes }) => {
+  await inScene({ hasPipeControl: true, pipeInput: [], ...daemon.script }, async (scene) => {
+    const { host, daemon: peer } = scene;
+    host.send(`${INITIALIZE}\n`);
+    const running = launch(scene);
+    await until(() => peer.sent("pipeInput").length > 0, "the launcher asked for lines");
+    const [program] = host.started;
+    program?.say(RESULT);
+    for (const [index, { frames, command, expected }] of probes.entries()) {
+      if (index > 0) {
+        // Acknowledge the control report and the poll, in either order. Only the input socket asks again.
+        const reportAndPoll = 3;
+        await until(() => peer.sent("pipeInput").length === reportAndPoll, "report and next poll");
+        peer.offer({ ok: true, result: {} }, "pipeInput");
+        peer.offer({ ok: true, result: {} }, "pipeInput");
+        await until(() => peer.sent("pipeInput").length > reportAndPoll, "fresh poll");
       }
-      const seen = await declineLive(scene, running, program);
-      // The profile is the one named: a daemon with fleet was sent the meter, and one without was not.
-      expect(scene.daemon.sent("fleetMeter").length > 0).toBe(daemon.hasMeter);
-      expect(await endOf(scene, running)).toBe(0);
-      expect(host.started).toHaveLength(1);
-      expect(seen).toEqual(EXPECTED[between.outcome]);
-      // Whatever became of the question, Desktop's prompt is closed once by the time the launcher ends.
-      expect(closedOf(running.seen())).toEqual(["ask"]);
-    });
+      program?.say(ASK);
+      for (const frame of frames) {
+        program?.say(frame);
+      }
+      expect(await declineLive(scene, running, program, command), `${name} ${command.id}`).toEqual(expected);
+    }
+    expect(peer.sent("fleetMeter").length > 0).toBe(daemon.hasMeter);
+    expect(await endOf(scene, running)).toBe(0);
+    expect(host.started).toHaveLength(1);
+    expect(closedOf(running.seen())).toEqual(probes.map(() => "ask"));
   });
 });
 

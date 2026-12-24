@@ -3,7 +3,6 @@ import { answerLine, callLine, callOf, RPC_ID } from "./_pipe-start-lines.ts";
 import { CHILD } from "./_pipe-start-scene.ts";
 import { wireOf } from "./_pipe-start-wire.ts";
 import {
-  answerOfReply,
   proposedTaskOf,
   startedSessionOf,
   toolAnswerOf,
@@ -34,16 +33,7 @@ test("a refused call is answered as Desktop answers a failed tool: an error resu
       ]),
     },
   });
-});
-
-test("the answer to a refused call reads back as a failure saying why", () => {
-  const text = "No such model.";
-
-  expect(toolAnswerOf(toolErrorLineOf(callOf({}), text))).toEqual({
-    requestId: "req-1",
-    text,
-    isError: true,
-  });
+  expect(toolAnswerOf(line)).toEqual({ requestId: "req-1", text, isError: true });
 });
 
 test("an answer's text is the first text it holds and it is no failure unless it says so", () => {
@@ -59,89 +49,64 @@ test("an answer's text is the first text it holds and it is no failure unless it
     },
   };
 
-  expect(toolAnswerOf(answerLine(reply))).toEqual({
+  const line = answerLine(reply);
+  expect(toolAnswerOf(line)).toEqual({
     requestId: "req-1",
     text: "Started session_id: local_x",
     isError: false,
   });
-});
-
-test("an answer is a failure when its result says isError and when it is a JSON-RPC error, which gives its message", () => {
-  const failed = {
-    jsonrpc: "2.0",
-    id: 1,
-    result: { isError: true, content: [{ type: "text", text: "Nope" }] },
-  };
-  const rpcError = { jsonrpc: "2.0", id: 1, error: { code: -32_602, message: "No such session" } };
-
-  expect(answerOfReply(failed)).toEqual({ text: "Nope", isError: true });
-  expect(answerOfReply(rpcError)).toEqual({ text: "No such session", isError: true });
-  expect(toolAnswerOf(answerLine(rpcError))).toEqual({
-    requestId: "req-1",
-    text: "No such session",
-    isError: true,
-  });
-});
-
-test("no answer at all is a failure that says nothing", () => {
-  expect(answerOfReply(undefined)).toEqual({ text: "", isError: true });
-});
-
-test("a line that is not a control_response with a request id is no answer", () => {
-  expect(toolAnswerOf("not json")).toBeUndefined();
-  expect(toolAnswerOf(callLine({}))).toBeUndefined();
-  expect(toolAnswerOf(JSON.stringify({ type: "control_response", response: { subtype: "success" } }))).toBe(
-    undefined,
-  );
-});
-
-test("a note is added to the first text an answer holds and to no other", () => {
-  const reply = {
-    jsonrpc: "2.0",
-    id: RPC_ID,
-    result: {
-      content: [
-        { type: "image", data: "x" },
-        { type: "text", text: "Started." },
-        { type: "text", text: "Second." },
-      ],
-    },
-  };
-  const noted = JSON.parse(withAnswerNote(answerLine(reply), "[a note]"));
-
+  const noted = JSON.parse(withAnswerNote(line, "[a note]"));
   expect(noted.response.response.mcp_response.result.content).toEqual([
     { type: "image", data: "x" },
-    { type: "text", text: "Started. [a note]" },
-    { type: "text", text: "Second." },
+    { type: "text", text: "  Started session_id: local_x   [a note]" },
+    { type: "text", text: "second" },
   ]);
   expect(noted.response.request_id).toBe("req-1");
   expect(noted.response.subtype).toBe("success");
 });
 
-test("an answer that says nothing in text is returned as it was, and so is a line that is no answer", () => {
-  const imageOnly = answerLine({
-    jsonrpc: "2.0",
-    id: 1,
-    result: { content: [{ type: "image", data: "x" }] },
-  });
-  const empty = answerLine({ jsonrpc: "2.0", id: 1, result: { content: [] } });
-  const rpcError = answerLine({ jsonrpc: "2.0", id: 1, error: { code: 1, message: "bad" } });
-
-  expect(withAnswerNote(imageOnly, "[note]")).toBe(imageOnly);
-  expect(withAnswerNote(empty, "[note]")).toBe(empty);
-  expect(withAnswerNote(rpcError, "[note]")).toBe(rpcError);
-  expect(withAnswerNote("not json", "[note]")).toBe("not json");
+test("only an addressed control response is an answer; without a text block no note can change it", () => {
+  for (const [line, expected] of [
+    ["not json", undefined],
+    [callLine({}), undefined],
+    [JSON.stringify({ type: "control_response", response: { subtype: "success" } }), undefined],
+    // An addressed answer with no reply in it is a failure that says nothing.
+    [
+      JSON.stringify({
+        type: "control_response",
+        response: { subtype: "success", ...wireOf([["request_id", "req-1"]]) },
+      }),
+      { requestId: "req-1", text: "", isError: true },
+    ],
+    [
+      answerLine({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "image", data: "x" }] } }),
+      { requestId: "req-1", text: "", isError: false },
+    ],
+    [
+      answerLine({ jsonrpc: "2.0", id: 1, result: { content: [] } }),
+      { requestId: "req-1", text: "", isError: false },
+    ],
+    [
+      answerLine({ jsonrpc: "2.0", id: 1, error: { code: 1, message: "bad" } }),
+      { requestId: "req-1", text: "bad", isError: true },
+    ],
+  ] as const) {
+    expect(toolAnswerOf(line), line).toEqual(expected);
+    expect(withAnswerNote(line, "[note]"), line).toBe(line);
+  }
 });
 
-test("the session a start answer says it started is the local_ id it names", () => {
-  expect(startedSessionOf(`Started the session. session_id: ${CHILD}.`)).toBe(CHILD);
-  expect(startedSessionOf("Proposed. task_id: task_1")).toBeUndefined();
-  expect(startedSessionOf("session_id: remote_1")).toBeUndefined();
-  expect(startedSessionOf("")).toBeUndefined();
-});
-
-test("the card a start answer says it proposed is the task_ id it names", () => {
-  expect(proposedTaskOf("Card shown. task_id: task_9f-2")).toBe("task_9f-2");
-  expect(proposedTaskOf(`session_id: ${CHILD}`)).toBeUndefined();
-  expect(proposedTaskOf("task_id: other_1")).toBeUndefined();
+test("only a local session id identifies a start, and only a task id identifies a proposal", () => {
+  for (const [text, session, task] of [
+    [`Started the session. session_id: ${CHILD}.`, CHILD, undefined],
+    ["Proposed. task_id: task_1", undefined, "task_1"],
+    ["session_id: remote_1", undefined, undefined],
+    ["", undefined, undefined],
+    ["Card shown. task_id: task_9f-2", undefined, "task_9f-2"],
+    [`session_id: ${CHILD}`, CHILD, undefined],
+    ["task_id: other_1", undefined, undefined],
+  ] as const) {
+    expect(startedSessionOf(text), text).toBe(session);
+    expect(proposedTaskOf(text), text).toBe(task);
+  }
 });

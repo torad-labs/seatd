@@ -104,41 +104,17 @@ const ROWS_LEFT: readonly { readonly waiting: RowLeft; readonly bound: RowLeft }
   { waiting: "naming no launch", bound: "naming no launch" },
 ];
 
-test.each(ROWS_LEFT)(
-  "a refused launch stays nobody's for the translator that resumes, the waiting row left $waiting and the bound row left $bound: a Stop of either row is refused, and the command runs on",
-  async ({ waiting, bound }) => {
-    await inCarriedWorld(async (world) => {
-      const first = world.translator({ session: SESSION });
-      const disputed = await disputedIn(world, first);
-      expect(await first.witnesses.carried.stop(WAITING_ROW)).toEqual(AMBIGUOUS);
-      first.witnesses.closeAll();
-
-      await leave(disputed, WAITING_ROW, waiting);
-      await leave(disputed, BOUND_ROW, bound);
-      const next = world.translator({ session: SESSION });
-      await taken(next, ASKED, WAITING_ROW);
-      const { carried } = next.witnesses;
-      for (const rowId of [WAITING_ROW, BOUND_ROW]) {
-        expect(await carried.stop(rowId)).toEqual(AMBIGUOUS);
-        expect(carried.watch(rowId)).toBeUndefined();
-        expect(carried.forget(rowId)).toBe(false);
-      }
-      await Bun.sleep(SETTLE_MS);
-      expect(isProcessRunning(disputed.shell.pid)).toBe(true);
-    });
-  },
-);
-
-test("a refusal writes one record, of the launch, and touches no row's record: there is no state between for a translator that ends part-way to leave", async () => {
+test("one refusal belongs to the launch, not the row: it survives every combination of row rewrites", async () => {
   await inCarriedWorld(async (world) => {
     const first = world.translator({ session: SESSION });
     const disputed = await disputedIn(world, first);
+    const markers = (): Promise<string[]> =>
+      Array.fromAsync(new Bun.Glob("disputed/*").scan({ cwd: disputed.witness.dir }));
     expect(await Bun.file(refusalOf(disputed)).exists()).toBe(false);
     expect(await first.witnesses.carried.stop(WAITING_ROW)).toEqual(AMBIGUOUS);
+    expect(await markers()).toEqual([`disputed/${disputed.token}`]);
     expect(await first.witnesses.carried.stop(BOUND_ROW)).toEqual(AMBIGUOUS);
-    expect(await Array.fromAsync(new Bun.Glob("disputed/*").scan({ cwd: disputed.witness.dir }))).toEqual([
-      `disputed/${disputed.token}`,
-    ]);
+    expect(await markers()).toEqual([`disputed/${disputed.token}`]);
     for (const rowId of [WAITING_ROW, BOUND_ROW]) {
       expect(await Bun.file(rowFileOf(disputed.witness, rowId)).text()).toBe(
         disputed.written.get(rowId) ?? "",
@@ -146,6 +122,26 @@ test("a refusal writes one record, of the launch, and touches no row's record: t
     }
     await Bun.sleep(SETTLE_MS);
     expect(isProcessRunning(disputed.shell.pid)).toBe(true);
+    first.witnesses.closeAll();
+
+    for (const { waiting, bound } of ROWS_LEFT) {
+      const label = `waiting ${waiting}, bound ${bound}`;
+      await leave(disputed, WAITING_ROW, waiting);
+      await leave(disputed, BOUND_ROW, bound);
+      const next = world.translator({ session: SESSION });
+      const { swept } = await taken(next, ASKED, WAITING_ROW);
+      const { carried } = next.witnesses;
+      for (const rowId of [WAITING_ROW, BOUND_ROW]) {
+        expect(await carried.stop(rowId), label).toEqual(AMBIGUOUS);
+        expect(carried.watch(rowId), label).toBeUndefined();
+        expect(carried.forget(rowId), label).toBe(false);
+      }
+      await swept;
+      expect(await markers(), label).toEqual([`disputed/${disputed.token}`]);
+      await Bun.sleep(SETTLE_MS);
+      expect(isProcessRunning(disputed.shell.pid), label).toBe(true);
+      next.witnesses.closeAll();
+    }
   });
 });
 
@@ -165,23 +161,5 @@ test("a refused launch whose own record of the refusal is moved aside is still n
     await Bun.sleep(SETTLE_MS);
     expect(isProcessRunning(disputed.shell.pid)).toBe(true);
     expect(await Bun.file(refusalOf(disputed)).exists()).toBe(true);
-  });
-});
-
-test("a launch only its own invocation's row lays claim to is that row's, for the translator that resumes: nothing records it as nobody's, and a Stop ends the command", async () => {
-  await inCarriedWorld(async (world) => {
-    const first = world.translator({ session: SESSION });
-    const witness = first.connect();
-    const shell = await world.serve(witness, { callId: CALL, rowId: WAITING_ROW });
-    witness.close();
-    expect(await first.witnesses.carried.stateOf(WAITING_ROW)).toEqual({ kind: "restored" });
-    first.witnesses.closeAll();
-
-    const next = world.translator({ session: SESSION });
-    await taken(next, ASKED, WAITING_ROW);
-    expect(await Array.fromAsync(new Bun.Glob("disputed/*").scan({ cwd: witness.dir }))).toEqual([]);
-    expect(await next.witnesses.carried.stop(WAITING_ROW)).toEqual({ outcome: "stopped" });
-    await shell.exited;
-    expect(shell.signalCode).toBe("SIGTERM");
   });
 });

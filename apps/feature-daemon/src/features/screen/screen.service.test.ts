@@ -63,6 +63,8 @@ describe("reading a screen", () => {
     harness.screens.resize(unknown, { cols: 20, rows: 2 });
     expect(harness.warnings.map((line) => line.message)).toEqual(["resize for a seat with no screen"]);
     expect(harness.screens.sizeOf(seat)).toEqual(CANONICAL);
+    harness.screens.freeze(unknown);
+    expect(harness.screens.capture(unknown).ok).toBe(false);
   });
 
   test("cells and frame follow the resized grid immediately, its hash only on the next turn", () => {

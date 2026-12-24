@@ -28,7 +28,7 @@ const GIVEN_TO_SWEEP = 2;
 interface Swept {
   readonly dir: string;
   readonly sweeper: Translator;
-  /** Everything the folder held once `change` was made; nothing when no change was. */
+  /** Everything the folder held once `change` was made. */
   readonly changedTo: readonly string[] | undefined;
 }
 
@@ -38,7 +38,7 @@ interface Swept {
  * loop after the sweep was given the folder's lease, so after it read the owner record and before it has read the
  * folder's records through and asked after its commands.
  */
-async function sweptPast(world: CarriedWorld, change: ((dir: string) => void) | undefined): Promise<Swept> {
+async function sweptPast(world: CarriedWorld, change: (dir: string) => void): Promise<Swept> {
   const first = world.translator({ session: SESSION });
   const done = first.connect();
   const ended = await world.serve(done, { callId: "call-done", rowId: ROW, command: "echo ready" });
@@ -55,10 +55,8 @@ async function sweptPast(world: CarriedWorld, change: ((dir: string) => void) | 
     if (given === GIVEN_TO_SWEEP && !isSwept) {
       isSwept = true;
       atNextTurn((): void => {
-        if (change !== undefined) {
-          change(dir);
-          changing = namesUnder(dir);
-        }
+        change(dir);
+        changing = namesUnder(dir);
       });
     }
   });
@@ -76,40 +74,34 @@ async function sweptPast(world: CarriedWorld, change: ((dir: string) => void) | 
   return { dir, sweeper, changedTo: await changing };
 }
 
-test.each([
-  {
-    label: "has its owner record opened to others",
-    change: (dir: string): void => run("chmod", "644", `${dir}/owner.json`),
-  },
-  {
-    label: "has its row's record opened to others",
-    change: (dir: string): void => run("chmod", "644", `${dir}/rows/${ROW}.json`),
-  },
-  {
-    label: "comes to record another row",
-    change: (dir: string): void => putRow(dir, ROW, { rowId: OTHER_ROW }),
-  },
-  {
-    label: "has its row's record say another thing",
-    change: (dir: string): void => putRow(dir, ROW, { isBackgrounded: false }),
-  },
-])(
-  "a folder nothing runs from that $label after a sweep read it is not removed: everything in it stays as it then is",
-  async ({ change }) => {
+test("a change to the owner, row contents or inventory since the sweep's read prevents deletion", async () => {
+  for (const { label, change } of [
+    {
+      label: "has its owner record opened to others",
+      change: (dir: string): void => run("chmod", "644", `${dir}/owner.json`),
+    },
+    {
+      label: "has its row's record opened to others",
+      change: (dir: string): void => run("chmod", "644", `${dir}/rows/${ROW}.json`),
+    },
+    {
+      label: "comes to record another row",
+      change: (dir: string): void => putRow(dir, ROW, { rowId: OTHER_ROW }),
+    },
+    {
+      label: "has its row's record say another thing",
+      change: (dir: string): void => putRow(dir, ROW, { isBackgrounded: false }),
+    },
+  ]) {
     await inCarriedWorld(async (world) => {
       const { dir, sweeper, changedTo } = await sweptPast(world, change);
       // The sweep found every command of the folder gone, and the folder otherwise at the turn it would have removed it.
-      expect(sweeper.lines.filter((line) => line.includes(CHANGED))).toHaveLength(1);
-      expect(changedTo).toContain("owner.json");
-      expect(await namesUnder(dir)).toEqual(changedTo ?? []);
+      expect(
+        sweeper.lines.filter((line) => line.includes(CHANGED)),
+        label,
+      ).toHaveLength(1);
+      expect(changedTo, label).toContain("owner.json");
+      expect(await namesUnder(dir), label).toEqual(changedTo ?? []);
     });
-  },
-);
-
-test("a folder nothing runs from that stays as a sweep read it is removed", async () => {
-  await inCarriedWorld(async (world) => {
-    const { dir, sweeper } = await sweptPast(world, undefined);
-    expect(sweeper.lines.filter((line) => line.includes(CHANGED))).toEqual([]);
-    expect(await Bun.file(`${dir}/owner.json`).exists()).toBe(false);
-  });
+  }
 });

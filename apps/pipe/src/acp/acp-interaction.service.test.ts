@@ -88,25 +88,35 @@ test("facts come in one order, an admission before the first connection has none
   expect(ended?.reply).toEqual({ text: "Hello", evidence: "protocol" });
 });
 
-test("an admission while a turn runs changes nothing of it, and a second admission of its opener says nothing", () => {
+test("admission and readmission cannot change the current turn; withdrawn or dropped inputs leave it once", () => {
   const { trace, facts } = traced();
   const agy = {};
   trace.bind(agy, undefined);
+  trace.admit(B, { origin: "inbox", isAnonymous: false });
+  trace.settleInput(B, { status: "withdrawn", reason: "cleared_on_cancel" });
+  trace.settleInput(B, { status: "dropped", reason: "again" });
   trace.dispatch(agy, [A]);
   trace.openTurn(agy, A);
   const before = facts.length;
-  trace.admit(B, { origin: "desktop", isAnonymous: false });
+  const waiting = "5eed0000-0000-4000-8000-0000000000d4";
+  trace.admit(waiting, { origin: "desktop", isAnonymous: false });
   trace.admit(A, { origin: "desktop", isAnonymous: false });
+  trace.dispatch(agy, [S]);
+  trace.settleInput(S, { status: "dropped", reason: "inbox_rejected" });
   trace.endTurn(agy, { opener: A, outcome: "succeeded", stopReason: "end_turn" });
 
   expect(shapes(facts.slice(before))).toEqual([
-    "input b2 admitted - g-",
+    "input d4 admitted - g-",
+    "input c3 dispatched turn-1 g1",
+    "input c3 dropped turn-1 g1",
     "input a1 uncertain turn-1 g1",
     "turn turn-1 ended by a1 g1",
   ]);
-  const [ended] = endedTurns(facts);
-  expect(ended?.contributors).toEqual([]);
-  expect(ended?.unconfirmed).toEqual([]);
+  expect(shapes(facts).filter((line) => SETTLED_OR_DROPPED.test(line))).toEqual([
+    "input b2 withdrawn - g-",
+    "input c3 dropped turn-1 g1",
+  ]);
+  expect(endedTurns(facts)).toMatchObject([{ contributors: [], unconfirmed: [] }]);
 });
 
 test("a steer agy read joins the turn once, adds no turn or result of its own, and nothing after the end reaches it", () => {
@@ -278,24 +288,4 @@ test("an input let go of unread leaves its turn without an answer and may open a
   expect(second?.turn).not.toBe(first?.turn);
   expect(second?.openerEvidence).toBe("read");
   expect(second?.contributors).toEqual([{ input: S, evidence: "read" }]);
-});
-
-test("a withdrawn or dropped input leaves the turn it was given into, and is said once", () => {
-  const { trace, facts } = traced();
-  const agy = {};
-  trace.bind(agy, undefined);
-  trace.admit(B, { origin: "inbox", isAnonymous: false });
-  trace.settleInput(B, { status: "withdrawn", reason: "cleared_on_cancel" });
-  trace.settleInput(B, { status: "dropped", reason: "again" });
-  trace.dispatch(agy, [A]);
-  trace.openTurn(agy, A);
-  trace.dispatch(agy, [S]);
-  trace.settleInput(S, { status: "dropped", reason: "inbox_rejected" });
-  trace.endTurn(agy, { opener: A, outcome: "succeeded", stopReason: "end_turn" });
-
-  expect(shapes(facts).filter((line) => SETTLED_OR_DROPPED.test(line))).toEqual([
-    "input b2 withdrawn - g-",
-    "input c3 dropped turn-1 g1",
-  ]);
-  expect(endedTurns(facts)[0]?.unconfirmed).toEqual([]);
 });

@@ -47,43 +47,38 @@ function shimWorld(): ProcessFactsMemory {
   return facts;
 }
 
-test.each([
-  { label: "its parent", parent: SHIM },
-  { label: "its parent's parent", parent: SUBSHELL },
-  { label: "three steps up", parent: SUBSTITUTION },
-])("the shim is answered its own start when it is the helper's $label", ({ parent }) => {
-  expect(launchStartOf(shimWorld(), { pid: SHIM, parent, form: "ticks" })).toBe(`ticks ${SHIM_START}`);
-  expect(launchStartOf(shimWorld(), { pid: SHIM, parent, form: "micros" })).toBe(`micros ${SHIM_START}`);
+test("each supported ancestor depth records the shim's own start, never the helper's", () => {
+  for (const parent of [SHIM, SUBSHELL, SUBSTITUTION]) {
+    const label = `parent ${parent}`;
+    const world = shimWorld();
+    const asked = { pid: SHIM, parent, form: "micros" } as const;
+    expect(launchStartOf(world, { ...asked, form: "ticks" }), label).toBe(`ticks ${SHIM_START}`);
+    expect(launchStartOf(world, asked), label).toBe(`micros ${SHIM_START}`);
+    const arrival = launchArrivalOf(world, asked);
+    expect(arrival, label).toBe(`v1 ${SHIM} micros ${SHIM_START}\n`);
+    expect(launchIdentityOf(arrival ?? ""), label).toEqual({
+      kind: "one",
+      pid: SHIM,
+      start: SHIM_START,
+      form: "micros",
+    });
+  }
 });
 
-test.each([
-  { label: "a process that is not its ancestor", pid: STRANGER, parent: SUBSTITUTION, form: "ticks" },
-  { label: "a pid no process has", pid: 6000, parent: SUBSTITUTION, form: "ticks" },
-  { label: "the first process", pid: INIT, parent: SUBSTITUTION, form: "ticks" },
-  { label: "a pid that is no pid", pid: Number.NaN, parent: SUBSTITUTION, form: "ticks" },
-  { label: "a host with no form of its own", pid: SHIM, parent: SUBSTITUTION, form: undefined },
-  { label: "a start to the second, which is no host's own", pid: SHIM, parent: SUBSTITUTION, form: "ctime" },
-] as const)(
-  "the helper answers nothing, and has no arrival to record, for $label",
-  ({ pid, parent, form }) => {
-    expect(launchStartOf(shimWorld(), { pid, parent, form })).toBeUndefined();
-    expect(launchArrivalOf(shimWorld(), { pid, parent, form })).toBeUndefined();
-  },
-);
-
-test.each([
-  { label: "the helper's parent", parent: SHIM },
-  { label: "three steps up from the helper", parent: SUBSTITUTION },
-])("the arrival recorded for a shim that is $label names the shim, not the helper", ({ parent }) => {
-  const arrival = launchArrivalOf(shimWorld(), { pid: SHIM, parent, form: "micros" });
-  expect(arrival).toBe(`v1 ${SHIM} micros ${SHIM_START}\n`);
-  // Read back as a stop reads it: one launch, the shim's pid and the start of that pid's life.
-  expect(launchIdentityOf(arrival ?? "")).toEqual({
-    kind: "one",
-    pid: SHIM,
-    start: SHIM_START,
-    form: "micros",
-  });
+test("without a proven ancestor and host start form there is neither a start nor an arrival", () => {
+  const unverified = [
+    { label: "a process that is not its ancestor", pid: STRANGER, form: "ticks" },
+    { label: "a pid no process has", pid: 6000, form: "ticks" },
+    { label: "the first process", pid: INIT, form: "ticks" },
+    { label: "a pid that is no pid", pid: Number.NaN, form: "ticks" },
+    { label: "a host with no form of its own", pid: SHIM, form: undefined },
+    { label: "a start to the second, which is no host's own", pid: SHIM, form: "ctime" },
+  ] as const;
+  for (const { label, pid, form } of unverified) {
+    const asked = { pid, parent: SUBSTITUTION, form };
+    expect(launchStartOf(shimWorld(), asked), label).toBeUndefined();
+    expect(launchArrivalOf(shimWorld(), asked), label).toBeUndefined();
+  }
 });
 
 test("the helper looks only so far up its parents: a shim further away is not answered", () => {

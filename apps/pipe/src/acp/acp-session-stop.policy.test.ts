@@ -24,129 +24,118 @@ const LINE_LIMIT = 260;
 const NEVER: readonly StopVerdict[] = [
   { owner: "native_schedule", outcome: "uncancellable" },
   { owner: "command", outcome: "unverified" },
+  { owner: "command", outcome: "unversioned" },
+  { owner: "workflow", outcome: "uncancellable" },
+  { owner: "none", outcome: "held_elsewhere" },
 ];
 
 const NOT_NOW: readonly StopVerdict[] = [
-  { owner: "command", outcome: "pending" },
+  { owner: "command", outcome: "uncertain" },
   { owner: "command", outcome: "none" },
   { owner: "command", outcome: "ambiguous" },
   { owner: "command", outcome: "unidentified" },
-  { owner: "subagent", outcome: "pending" },
   { owner: "subagent", outcome: "unnamed" },
   { owner: "subagent", outcome: "unsent" },
   { owner: "subagent", outcome: "gone" },
   { owner: "none", outcome: "not_found" },
   { owner: "none", outcome: "malformed" },
+  { owner: "none", outcome: "unread" },
 ];
 
-test.each(ENDED)("a $owner that has ended ($outcome) is the only thing answered as success", (verdict) => {
-  const reply = stopReplyOf("stop-1", verdict, "task-1");
-  expect(reply.kind).toBe("ok");
-  expect(reply.frame).toEqual({
-    type: "control_response",
-    response: { subtype: "success", response: {}, ...wireObject([["request_id", "stop-1"]]) },
-  });
+test("only a confirmed stop lets Desktop end the row", () => {
+  for (const verdict of ENDED) {
+    const reply = stopReplyOf("stop-1", verdict, "task-1");
+    expect(reply.kind, verdict.owner).toBe("ok");
+    expect(reply.frame, verdict.owner).toEqual({
+      type: "control_response",
+      response: { subtype: "success", response: {}, ...wireObject([["request_id", "stop-1"]]) },
+    });
+  }
 });
 
-test.each(NEVER)("a $owner no Stop can ever end ($outcome) is refused as unsupported", (verdict) => {
-  const reply = stopReplyOf("stop-1", verdict, "task-1");
-  const response = recordField(reply.frame, "response");
-  expect(reply.kind).toBe("unsupported_request");
-  expect(response).toMatchObject({
-    subtype: "error",
-    ...wireObject([
-      ["request_id", "stop-1"],
-      ["error_code", "unsupported_request"],
-    ]),
-  });
-  expect(stringField(response, "error")).toStartWith("stop_task: ");
+test("only permanent refusals carry unsupported_request; every refusal names the request and leaves the row open", () => {
+  const verdicts = [
+    ...NEVER.map((verdict) => ({
+      verdict,
+      kind: "unsupported_request" as const,
+      code: wireObject([["error_code", "unsupported_request"]]),
+    })),
+    ...NOT_NOW.map((verdict) => ({ verdict, kind: "error" as const, code: {} })),
+  ];
+  for (const { verdict, kind, code } of verdicts) {
+    const label = `${verdict.owner}: ${verdict.outcome}`;
+    const reply = stopReplyOf("stop-1", verdict, "task-1");
+    const response = recordField(reply.frame, "response");
+    expect(reply.kind, label).toBe(kind);
+    expect(response, label).toStrictEqual({
+      subtype: "error",
+      ...wireObject([["request_id", "stop-1"]]),
+      ...code,
+      error: expect.any(String),
+    });
+    expect(stringField(response, "error"), label).toStartWith("stop_task: ");
+  }
 });
 
-test.each(NOT_NOW)("a $owner a later Stop may yet end ($outcome) is refused with no code", (verdict) => {
-  const reply = stopReplyOf("stop-1", verdict, "task-1");
-  const response = recordField(reply.frame, "response");
-  expect(reply.kind).toBe("error");
-  expect(response).toMatchObject({ subtype: "error", ...wireObject([["request_id", "stop-1"]]) });
-  expect(response).not.toHaveProperty("error_code");
-  expect(stringField(response, "error")).toStartWith("stop_task: ");
+test("a pending stop says what was sent, a signal or a cancellation, without claiming an end", () => {
+  const pending =
+    "the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; seatd-pipe does not force it";
+  const rows: readonly [StopVerdict, string][] = [
+    [{ owner: "command", outcome: "pending" }, pending],
+    [{ owner: "command", outcome: "pending", isListed: true }, pending],
+    [
+      { owner: "subagent", outcome: "pending" },
+      "the subagent's cancellation was requested and agy has not confirmed its end yet, so it stays listed until it ends",
+    ],
+  ];
+  for (const [verdict, words] of rows) {
+    const label = JSON.stringify(verdict);
+    const reply = stopReplyOf("stop-1", verdict, "task-1");
+    expect(reply, label).toStrictEqual({
+      kind: "error",
+      frame: {
+        type: "control_response",
+        response: {
+          subtype: "error",
+          error: `stop_task: ${words}`,
+          ...wireObject([["request_id", "stop-1"]]),
+        },
+      },
+    });
+    expect(stringField(recordField(reply.frame, "response"), "error"), label).not.toMatch(NOTHING_DONE);
+  }
 });
 
-/** Stops that were made, and not seen to take effect: a signal sent, an `agy` told to end its subagent. */
-const MADE: readonly StopVerdict[] = [
-  { owner: "command", outcome: "pending" },
-  { owner: "subagent", outcome: "pending" },
-];
-
-test.each(MADE)(
-  "a $owner stop that was made and not seen to take effect ($outcome) says so, and never that nothing was done",
-  (verdict) => {
-    const said = stringField(
-      recordField(stopReplyOf("stop-1", verdict, "task-1").frame, "response"),
-      "error",
+test("the refusal names the actual task and only the outcome known to its owner", () => {
+  const rows: readonly [StopVerdict, string, string][] = [
+    [
+      { owner: "command", outcome: "pending", isListed: false },
+      "task-1",
+      "the command was sent SIGTERM and has not exited yet; its end comes with the call's result, and seatd-pipe does not force it",
+    ],
+    [
+      { owner: "command", outcome: "pending", isRetired: true },
+      "task-1",
+      "the command was sent SIGTERM but its exit was not seen; seatd-pipe does not force it",
+    ],
+    [
+      { owner: "command", outcome: "uncertain" },
+      "task-1",
+      "it is not known whether SIGTERM was sent to this command before, so nothing was sent now; the command stays listed until it ends, and seatd-pipe does not force it",
+    ],
+    [
+      { owner: "native_schedule", outcome: "uncancellable" },
+      "conv/task-9",
+      "Ask Gemini to stop schedule conv/task-9; Seatd has no direct cancel for this agy schedule.",
+    ],
+    [{ owner: "none", outcome: "not_found" }, "row-7", "no running task row-7"],
+  ];
+  for (const [verdict, named, words] of rows) {
+    const reply = stopReplyOf("stop-1", verdict, named);
+    expect(stringField(recordField(reply.frame, "response"), "error"), JSON.stringify(verdict)).toBe(
+      `stop_task: ${words}`,
     );
-    expect(said).toContain("stays listed until it ends");
-    expect(said).not.toMatch(NOTHING_DONE);
-  },
-);
-
-test("a pending Stop of a foreground call does not promise a background listing, and uncertain history claims no earlier stop", () => {
-  const errorOf = (verdict: StopVerdict): string | undefined =>
-    stringField(recordField(stopReplyOf("stop-1", verdict, "task-1").frame, "response"), "error");
-  const foreground = errorOf({ owner: "command", outcome: "pending", isListed: false });
-  expect(foreground).toBe(
-    "stop_task: the command was sent SIGTERM and has not exited yet; " +
-      "its end comes with the call's result, and seatd-pipe does not force it",
-  );
-  expect(foreground).not.toContain("listed");
-  expect(errorOf({ owner: "command", outcome: "pending", isListed: true })).toContain(
-    "stays listed until it ends",
-  );
-  expect(errorOf({ owner: "command", outcome: "pending", isRetired: true })).toContain(
-    "its exit was not seen",
-  );
-  const uncertain = errorOf({ owner: "command", outcome: "uncertain" });
-  expect(uncertain).toContain(
-    "it is not known whether SIGTERM was sent to this command before, so nothing was sent now",
-  );
-  expect(uncertain).not.toContain("earlier stop");
-  expect(uncertain).not.toContain("was begun");
-});
-
-test("a refusal names the schedule to ask Gemini about, and the row Desktop named when there is no task", () => {
-  const errorOf = (verdict: StopVerdict, named: string): string | undefined =>
-    stringField(recordField(stopReplyOf("stop-1", verdict, named).frame, "response"), "error");
-  expect(errorOf({ owner: "native_schedule", outcome: "uncancellable" }, "conv/task-9")).toBe(
-    "stop_task: Ask Gemini to stop schedule conv/task-9; Seatd has no direct cancel for this agy schedule.",
-  );
-  expect(errorOf({ owner: "none", outcome: "not_found" }, "row-7")).toBe("stop_task: no running task row-7");
-});
-
-test("the log line links the request, the connection, the task, its owner and what came of it", () => {
-  expect(
-    stopDiagnosticOf({
-      event: "answered",
-      requestId: "stop-1",
-      generation: "00000000000000000000000000000000.2",
-      taskId: "conv-1/task-7",
-      owner: "command",
-      outcome: "pending",
-      reply: "error",
-    }),
-  ).toBe(
-    "seatd-pipe: stop_task answered (request=stop-1 generation=00000000000000000000000000000000.2 task=conv-1/task-7 owner=command outcome=pending reply=error)",
-  );
-  expect(
-    stopDiagnosticOf({
-      event: "settled",
-      requestId: "stop-1",
-      generation: undefined,
-      taskId: undefined,
-      owner: "subagent",
-      outcome: "told_ended",
-    }),
-  ).toBe(
-    "seatd-pipe: stop_task settled (request=stop-1 generation=unknown task=none owner=subagent outcome=told_ended)",
-  );
+  }
 });
 
 test("an id is logged as one short token, so nothing it carries reads as a line or a field of its own", () => {

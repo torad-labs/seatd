@@ -68,26 +68,28 @@ async function propose(
   return answersRead(scene.program, requestId)[0]?.text ?? "";
 }
 
-test("a card's session, started by a click, starts on the model its card asked for, and Desktop records it", async () => {
+test("a direct start leaves its namesake card for a later click, which runs and records the proposed model", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
     const told = await propose(scene, "ask-1", { model: NEON });
+    const [card] = kept(scene.store, "k");
+    expect(Number(card?.expiresAtMs) - Number(card?.madeAtMs)).toBe(SEVEN_DAYS_MS);
+    scene.program.say(startCall("ask-2"));
+    await until(
+      () => callsOn(scene.seen(), SESSION_SERVER).length === TWO_CALLS,
+      "Desktop read the direct start",
+    );
+    const direct = await startAnswered(scene, "ask-2", { model: FABLE_LAUNCH, child: SIBLING });
+    expect(direct).toContain(`--model=${FABLE_LAUNCH}`);
+    expect(kept(scene.store, "k")).toHaveLength(1);
     const launched = await launchChild(scene.store, FABLE_LAUNCH);
     const [recorded] = await answerRecording(scene, 1);
 
     expect(told.startsWith(proposedText())).toBe(true);
     expect(told).toContain("its session starts on that when the card is started");
+    expect(told).toContain(`the card may not show "${NEON}"`);
+    expect(told).toContain("when the user picks another model there");
     expect(launched.join(" ")).toContain(`--model=${NEON}`);
     expect(recorded).toMatchObject({ tool: "set_session_model", args: onChild({ model: NEON }) });
-    expect(kept(scene.store, "k")).toEqual([]);
-  });
-});
-
-test("a model a person picked on the card stays", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    await propose(scene, "ask-1", { model: NEON });
-    const launched = await launchChild(scene.store, SOL);
-
-    expect(launched.join(" ")).toContain(`--model=${SOL}`);
     expect(kept(scene.store, "k")).toEqual([]);
   });
 });
@@ -102,36 +104,44 @@ test("a card's session is matched against the model its proposer runs on at the 
   });
 });
 
-test("a card started by its id starts on what the card asked, and the program is told", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, seen } = scene;
-    await propose(scene, "ask-1", { model: NEON });
-    program.say(cardStartCall("ask-2", CARD));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the card's start");
-    const launched = await startAnswered(scene, "ask-2", { model: FABLE_LAUNCH });
-    await answerRecording(scene, 1);
-    await until(() => answersRead(program, "ask-2").length === 1, "the answer reached the program");
-
-    expect(launched).toContain(`--model=${NEON}`);
-    expect(answersRead(program, "ask-2")[0]?.text).toContain(`started on "${NEON}" before its first turn`);
-  });
-});
-
-test("a card started by id that asked for a window Desktop omitted explains that cards keep Desktop's window", async () => {
-  await inAskerScene({ model: OPUS }, async (scene) => {
-    const { program, seen } = scene;
-    await propose(scene, "ask-1", { model: OPUS_TAGGED });
-    program.say(cardStartCall("ask-2", CARD));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the card's start");
-    const launched = await startAnswered(scene, "ask-2", { model: OPUS });
-    await until(() => answersRead(program, "ask-2").length === 1, "the answer reached the program");
-
-    expect(launched).toContain(`--model=${OPUS} `);
-    const [answer] = answersRead(program, "ask-2");
-    expect(answer?.text).toContain("a card's session keeps the context window Desktop launched it with");
-    expect(answer?.text).not.toContain("as asked");
-    expect(answer?.text).not.toContain("could not put that model");
-  });
+test("starting a card by id reports the model actually put on argv, without imposing a window", async () => {
+  for (const [model, asked, expected, notes, forbidden] of [
+    [FABLE_LAUNCH, NEON, NEON, [`started on "${NEON}" before its first turn`], []],
+    [
+      OPUS,
+      OPUS_TAGGED,
+      OPUS,
+      [
+        `runs on "${OPUS}", not "${OPUS_TAGGED}"`,
+        "a card's session keeps the context window Desktop launched it with",
+      ],
+      ["as asked", "could not put that model"],
+    ],
+  ] as const) {
+    await inAskerScene({ model }, async (scene) => {
+      const { program, seen } = scene;
+      await propose(scene, "ask-1", { model: asked });
+      program.say(cardStartCall("ask-2", CARD));
+      await until(
+        () => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS,
+        "Desktop read the card's start",
+      );
+      const launched = await startAnswered(scene, "ask-2", { model });
+      if (model !== expected) {
+        await answerRecording(scene, 1);
+      }
+      await until(() => answersRead(program, "ask-2").length === 1, "the answer reached the program");
+      expect(launched, asked).toContain(`--model=${expected} `);
+      expect(kept(scene.store, "k"), asked).toEqual([]);
+      const [answer] = answersRead(program, "ask-2");
+      for (const note of notes) {
+        expect(answer?.text, asked).toContain(note);
+      }
+      for (const note of forbidden) {
+        expect(answer?.text, asked).not.toContain(note);
+      }
+    });
+  }
 });
 
 test("a card that is withdrawn takes what it asked with it, and one Desktop keeps does not", async () => {
@@ -151,29 +161,6 @@ test("a card that is withdrawn takes what it asked with it, and one Desktop keep
     expect(leftIn(store)).toEqual([]);
   });
 });
-
-test("what a card asked lasts as long as Desktop says the card does", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    await propose(scene, "ask-1", { model: NEON });
-    const [card] = kept(scene.store, "k");
-
-    expect(Number(card?.expiresAtMs) - Number(card?.madeAtMs)).toBe(SEVEN_DAYS_MS);
-  });
-});
-
-test("a session a call started never takes what a waiting card of its title asked", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    const { program, seen, store } = scene;
-    await propose(scene, "ask-1", { model: NEON });
-    program.say(startCall("ask-2"));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === TWO_CALLS, "Desktop read the direct start");
-    const launched = await startAnswered(scene, "ask-2", { model: FABLE_LAUNCH, child: SIBLING });
-
-    expect(launched).toContain(`--model=${FABLE_LAUNCH}`);
-    expect(kept(store, "k")).toHaveLength(1);
-  });
-});
-
 test("an offer's session never takes what a waiting card of its title asked, and that card's session still does", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
     const { program, host, seen, store } = scene;
@@ -211,34 +198,35 @@ test("a card clicked while another call of its line is unanswered starts on the 
   expect(kept(store, "n")).toHaveLength(1);
 });
 
-test("two waiting cards of one title that ask for different models change neither session, and the proposer is told", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    await propose(scene, "ask-1", { model: NEON });
-    const told = await propose(scene, "ask-2", { model: SOL, card: OTHER_CARD });
-    const first = await launchChild(scene.store, FABLE_LAUNCH);
-    const second = await launchChild(scene.store, FABLE_LAUNCH, { child: SIBLING });
-
-    expect(told).toContain("another waiting card has this title and asks for something else");
-    expect(first.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
-    expect(second.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
-  });
-});
-
-test("two waiting cards of one title that ask for the same model each give their session that model", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
-    await propose(scene, "ask-1", { model: NEON });
-    await propose(scene, "ask-2", { model: NEON, card: OTHER_CARD });
-    const first = await launchChild(scene.store, FABLE_LAUNCH);
-    const second = await launchChild(scene.store, FABLE_LAUNCH, { child: SIBLING });
-
-    expect(first.join(" ")).toContain(`--model=${NEON}`);
-    expect(second.join(" ")).toContain(`--model=${NEON}`);
-  });
+test("same-title cards can each be applied only when their requests agree", async () => {
+  for (const [secondModel, expected] of [
+    [SOL, FABLE_LAUNCH],
+    [NEON, NEON],
+  ] as const) {
+    await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
+      await propose(scene, "ask-1", { model: NEON });
+      const told = await propose(scene, "ask-2", { model: secondModel, card: OTHER_CARD });
+      for (const note of [
+        "another waiting card has this title and asks for something else",
+        "neither session will be put on what was asked",
+        "under a title of its own",
+      ]) {
+        expect(told.includes(note), note).toBe(secondModel !== NEON);
+      }
+      for (const child of [CHILD, SIBLING]) {
+        const launched = await launchChild(scene.store, FABLE_LAUNCH, { child });
+        expect(launched, `${secondModel} for ${child}`).toContain(`--model=${expected}`);
+      }
+      expect(kept(scene.store, "k").length === 0, secondModel).toBe(secondModel === NEON);
+    });
+  }
 });
 
 test("a proposer outside bypass permissions mode is told its card starts on what the card shows", async () => {
   await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async (scene) => {
-    const told = await propose(scene, "ask-1", { model: NEON });
+    const told = await propose(scene, "ask-1", { model: NEON, effort: "high" });
+    expect(told).toContain(`"${NEON}" at high effort`);
+    expect(told).toContain("pick the model on the card");
     const launched = await launchChild(scene.store, FABLE_LAUNCH);
 
     expect(told).toContain("not in bypass permissions mode");
@@ -260,7 +248,7 @@ test("a card proposed by a launcher that was since restarted still starts on its
   });
 });
 
-test("a card's answer that names no session is never mistaken for a start", async () => {
+test("a proposal mentioning another start remains a card until clicked and respects the user's model choice", async () => {
   await inAskerScene({ model: FABLE_LAUNCH }, async (scene) => {
     const { program, host, seen, store } = scene;
     program.say(startCall("ask-1", { model: NEON, initiation: "own_initiative" }));
@@ -270,5 +258,8 @@ test("a card's answer that names no session is never mistaken for a start", asyn
 
     expect(kept(store, "k")).toHaveLength(1);
     expect(kept(store, "a")).toEqual([]);
+    const launched = await launchChild(store, SOL);
+    expect(launched.join(" ")).toContain(`--model=${SOL}`);
+    expect(kept(store, "k")).toEqual([]);
   });
 });

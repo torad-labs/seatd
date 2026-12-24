@@ -49,9 +49,15 @@ test("the candidate reaches type-only callers across a re-export but runs only t
   expect(new Set(scope.workspaces)).toEqual(new Set(["packages/a", "apps/b", "."]));
 });
 
-test("editing a unit file does not select other tests of the same module", async () => {
-  const scope = await candidate((root) => Bun.write(`${root}/${unit}`, `${tree[unit]}\n`));
-  expect(scope).toEqual({ kind: "affected", paths: [unit], workspaces: ["apps/b"], units: [unit] });
+test("editing an isolated test reaches its own workspace and only a unit edit selects a test", async () => {
+  const e2e = "apps/b/e2e/make.e2e.test.ts";
+  for (const [path, units] of [
+    [unit, [unit]],
+    [e2e, []],
+  ] as const) {
+    const scope = await candidate((root) => Bun.write(`${root}/${path}`, `${tree[path]}\n`));
+    expect(scope, path).toEqual({ kind: "affected", paths: [path], workspaces: ["apps/b"], units });
+  }
 });
 
 test("prose alone needs only the documentation check", async () => {
@@ -64,12 +70,6 @@ test("changing a tool alongside a unit file cannot masquerade as a reached tool"
     await Bun.write(`${root}/${script}`, `${tree[script]}\n`);
   });
   expect(scope.kind).toBe("all");
-});
-
-test("editing an integration or e2e test alone runs scoped static checks without unrelated unit suites", async () => {
-  const e2e = "apps/b/e2e/make.e2e.test.ts";
-  const scope = await candidate((root) => Bun.write(`${root}/${e2e}`, `${tree[e2e]}\n`));
-  expect(scope).toEqual({ kind: "affected", paths: [e2e], workspaces: ["apps/b"], units: [] });
 });
 
 test("a source without known unit coverage keeps the whole gate", async () => {

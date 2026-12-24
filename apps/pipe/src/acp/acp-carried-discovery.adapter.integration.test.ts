@@ -23,12 +23,8 @@ const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHE
 const ANYBODY_ENTERS = "755";
 const OWNER_ONLY = "700";
 
-test.each([
-  { label: "the session's own folder cannot be looked at", refused: "folder" },
-  { label: "the recovery root cannot be listed when the translator starts", refused: "root" },
-] as const)(
-  "while $label, its row is said to be one that could not be looked up, never one that is nowhere; nothing of it is removed, and once it can be read a translator that starts takes it over and stops its command",
-  async ({ refused }) => {
+test("while the session's folder or the recovery root cannot be looked at, its row is said to be one that could not be looked up, never one that is nowhere; nothing of it is removed, and once it can be read a translator that starts takes it over and stops its command", async () => {
+  for (const refused of ["folder", "root"] as const) {
     await inCarriedWorld(async (world) => {
       const { first, witness, shell } = await servingIn(world, { session: SESSION, rowId: ROW });
       const arrival = launchFileOf(witness, "call-a").path;
@@ -61,8 +57,8 @@ test.each([
       await shell.exited;
       expect(shell.signalCode).toBe("SIGTERM");
     });
-  },
-);
+  }
+});
 
 test("a recovery root that is not there holds nothing, and a row is then known to be nowhere", async () => {
   await inCarriedWorld(async (world) => {

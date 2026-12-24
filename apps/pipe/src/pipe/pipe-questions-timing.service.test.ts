@@ -133,57 +133,45 @@ describe("QuestionTracker answer deadline", () => {
 });
 
 describe("QuestionTracker answer at the moment of writing", () => {
-  test("replaying an identical prompt keeps its queued answer", async () => {
-    const { scene, input } = await midLineScene();
-    const answering = scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true });
-    scene.tracker.onChildLine(
-      askUserQuestionLine({ requestId: "req-1", toolUseId: "toolu_1", questions: [{ question: "Q" }] }),
-    );
-    input.say("\n");
-    expect(await answering).toMatchObject({ ok: true, requestId: "req-1" });
-    expect(input.written.filter((line) => line.includes("req-1"))).toHaveLength(1);
-  });
-
-  test.each([
-    [
-      "the program changes the question under the same ids",
-      (scene: ReturnType<typeof createScene>): void =>
-        scene.tracker.onChildLine(
-          askUserQuestionLine({
-            requestId: "req-1",
-            toolUseId: "toolu_1",
-            questions: [{ question: "changed" }],
-          }),
-        ),
-    ],
-    [
-      "the program withdraws it",
-      (scene: ReturnType<typeof createScene>): void =>
-        scene.tracker.onChildLine(
-          JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", "req-1"]]) }),
-        ),
-    ],
-    [
-      "its turn ends",
-      (scene: ReturnType<typeof createScene>): void =>
-        scene.tracker.onChildLine(JSON.stringify({ type: "result", subtype: "success" })),
-    ],
-    [
-      "Desktop answers it first",
-      (scene: ReturnType<typeof createScene>): void => {
-        expect(scene.tracker.tryInterceptStdin(desktopReplyLine("req-1", "allow"))).toBe(false);
-      },
-    ],
-  ])(
-    "a question that is no longer asked by the time its answer would be written gets none: %s",
-    async (_, ends) => {
+  test("only an unchanged pending question still takes its queued answer at the write boundary", async () => {
+    const replay = askUserQuestionLine({
+      requestId: "req-1",
+      toolUseId: "toolu_1",
+      questions: [{ question: "Q" }],
+    });
+    const changed = askUserQuestionLine({
+      requestId: "req-1",
+      toolUseId: "toolu_1",
+      questions: [{ question: "changed" }],
+    });
+    const withdrawn = JSON.stringify({
+      type: "control_cancel_request",
+      ...wireOf([["request_id", "req-1"]]),
+    });
+    const stale = { ok: false, errorKind: "not-pending" };
+    for (const [reason, frame, expected, delivered] of [
+      ["identical replay", replay, { ok: true, requestId: "req-1" }, 1],
+      ["changed input", changed, stale, 0],
+      ["withdrawn", withdrawn, stale, 0],
+      ["turn ended", JSON.stringify({ type: "result", subtype: "success" }), stale, 0],
+      ["Desktop answered", undefined, stale, 0],
+    ] as const) {
       const { scene, input } = await midLineScene();
       const answering = scene.tracker.answer({ id: "c1", kind: "answerQuestion", deny: true });
-      ends(scene);
+      let intercepted = false;
+      if (frame === undefined) {
+        intercepted = scene.tracker.tryInterceptStdin(desktopReplyLine("req-1", "allow"));
+      } else {
+        scene.tracker.onChildLine(frame);
+      }
       input.say("\n");
-      expect(await answering).toMatchObject({ ok: false, errorKind: "not-pending" });
-      expect(hasWritten(input, "req-1")).toBe(false);
-      expect(scene.toDesktop).toEqual([]);
-    },
-  );
+      expect(await answering, reason).toMatchObject(expected);
+      expect(intercepted, reason).toBe(false);
+      expect(
+        input.written.filter((line) => line.includes("req-1")),
+        reason,
+      ).toHaveLength(delivered);
+      expect(scene.toDesktop, reason).toEqual(Array.from({ length: delivered }, () => withdrawn));
+    }
+  });
 });

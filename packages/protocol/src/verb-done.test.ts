@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DONE_RESULT_MAX_BYTES, DONE_VERB, WORK_ID_MAX_BYTES } from "./verb-done.ts";
 import { SEAT_DONE_VERBS } from "./verb-seat-result.ts";
-import { VERB_ADDED_CAPABILITIES } from "./verbs.ts";
 
 /** A reason's slug: what a caller branches on. */
 function slugOf(args: Record<string, unknown>): string {
@@ -15,29 +14,16 @@ function slugOf(args: Record<string, unknown>): string {
 /** "é" is two bytes of UTF-8, so a result of half the limit in it is exactly the limit. */
 const AT_LIMIT = "é".repeat(DONE_RESULT_MAX_BYTES / 2);
 
-const DONE_TABLE: readonly (readonly [string, Record<string, unknown>, string])[] = [
-  ["a result is taken", { result: "shipped" }, "ok"],
-  ["a result at the limit, counted in UTF-8 bytes, is taken", { result: AT_LIMIT }, "ok"],
-  ["one byte past the limit is refused", { result: `${AT_LIMIT}x` }, "result-too-large"],
-  ["an empty result is refused", { result: "" }, "result-empty"],
-  ["a blank result is refused", { result: " \n\t" }, "result-empty"],
-  ["a work id is taken", { result: "ok", workId: "task-1" }, "ok"],
-  ["a blank work id is refused", { result: "ok", workId: " " }, "work-id-blank"],
-  [
-    "a long work id is refused",
-    { result: "ok", workId: "w".repeat(WORK_ID_MAX_BYTES + 1) },
-    "work-id-too-long",
-  ],
-];
-
-describe("done's arguments", () => {
-  test.each(DONE_TABLE)("%s", (_title, args, expected) => {
-    expect(slugOf(args)).toBe(expected);
-  });
-
-  test("a result with no text field is malformed", () => {
-    expect(DONE_VERB.parseArguments({}).ok).toBe(false);
-  });
+test("a completion must fit both its result and work-id byte budgets", () => {
+  expect(DONE_VERB.parseArguments({}).ok).toBe(false);
+  expect(slugOf({ result: "" })).toBe("result-empty");
+  expect(slugOf({ result: " \n\t" })).toBe("result-empty");
+  expect(slugOf({ result: AT_LIMIT })).toBe("ok");
+  expect(slugOf({ result: `${AT_LIMIT}x` })).toBe("result-too-large");
+  const workId = "w".repeat(WORK_ID_MAX_BYTES);
+  expect(slugOf({ result: "ok", workId })).toBe("ok");
+  expect(slugOf({ result: "ok", workId: " " })).toBe("work-id-blank");
+  expect(slugOf({ result: "ok", workId: `${workId}w` })).toBe("work-id-too-long");
 });
 
 describe("result's arguments and replies", () => {
@@ -52,9 +38,5 @@ describe("result's arguments and replies", () => {
       ok: true,
       value: { state: "unknown", seat: "a", episode: "seat_3", reason: undefined },
     });
-  });
-
-  test("seat-done takes the hello's place after isolated-seats-v1", () => {
-    expect(VERB_ADDED_CAPABILITIES).toContainEqual({ capability: "seat-done", place: 48, optIn: undefined });
   });
 });

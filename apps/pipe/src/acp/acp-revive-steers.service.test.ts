@@ -14,10 +14,7 @@ type PromptEvent = Extract<TraceEvent, { readonly kind: "prompt" }>;
 function promptsOn(
   trace: Trace,
   launch: number,
-): readonly {
-  readonly message: string | undefined;
-  readonly joined?: readonly string[] | undefined;
-}[] {
+): readonly { readonly message: string | undefined; readonly joined?: readonly string[] | undefined }[] {
   return trace
     .filter((event): event is PromptEvent => event.kind === "prompt" && event.launch === launch)
     .map((event) => ({ message: event.message, joined: event.joined }));
@@ -89,84 +86,45 @@ test("a picker after EOF during a steer finish waits for detachment and the repl
   ]);
 });
 
-test("#87: an opener read before a steer and exit is not resent; the unread steer runs next on the new agy", async () => {
-  const found = await runModel([
-    { kind: "user" },
-    { kind: "read", isCut: false },
-    { kind: "user" },
-    { kind: "exit" },
-  ]);
-
-  expect(unexcused(found)).toEqual([]);
-  expect(promptsOn(found.trace, 1)).toEqual([{ message: "user-2", joined: undefined }]);
-  expect(endsOf(found.trace)).toEqual([
-    { uuid: "user-1", isError: true },
-    { uuid: "user-2", isError: false },
-  ]);
-});
-
-test("#87: when both opener and steer were read before exit, the turn errors and neither is resent", async () => {
-  const found = await runModel([
-    { kind: "user" },
-    { kind: "user" },
-    { kind: "read", isCut: false },
-    { kind: "read", isCut: false },
-    { kind: "exit" },
-  ]);
-
-  expect(unexcused(found)).toEqual([]);
-  expect(promptsOn(found.trace, 1)).toEqual([]);
-  expect(endsOf(found.trace)).toEqual([{ uuid: "user-1", isError: true }]);
-});
-
-test("#87: when a steer was sent before any read was seen and agy exits, the turn errors and neither is resent", async () => {
-  const found = await runModel([{ kind: "user" }, { kind: "user" }, { kind: "exit" }]);
-
-  expect(unexcused(found)).toEqual([]);
-  expect(promptsOn(found.trace, 1)).toEqual([]);
-  expect(endsOf(found.trace)).toEqual([{ uuid: "user-1", isError: true }]);
-});
-
-test("#87: when the opener finishes end_turn before agy exits with a steer (no read seen), neither is resent", async () => {
-  const found = await runModel([{ kind: "user" }, { kind: "user" }, { kind: "deliver" }, { kind: "exit" }]);
-
-  expect(unexcused(found)).toEqual([]);
-  expect(promptsOn(found.trace, 1)).toEqual([]);
-  expect(endsOf(found.trace)).toEqual([{ uuid: "user-1", isError: true }]);
-});
-
-test("#87: when the opener is read and finishes end_turn before agy exits with an unread steer, only the steer runs next", async () => {
-  const found = await runModel([
-    { kind: "user" },
-    { kind: "read", isCut: false },
-    { kind: "user" },
-    { kind: "deliver" },
-    { kind: "exit" },
-  ]);
-
-  expect(unexcused(found)).toEqual([]);
-  expect(promptsOn(found.trace, 1)).toEqual([{ message: "user-2", joined: undefined }]);
-  expect(endsOf(found.trace)).toEqual([
-    { uuid: "user-1", isError: true },
-    { uuid: "user-2", isError: false },
-  ]);
-});
-
-test("#87: when a joined prompt was read before exit, the turn errors and neither message is resent", async () => {
-  const found = await runModel([
-    { kind: "user" },
-    { kind: "read", isCut: false },
-    { kind: "user" },
-    { kind: "user" },
-    { kind: "interrupt" },
-    { kind: "finish", end: "cancelled" },
-    { kind: "read", isCut: false },
-    { kind: "read", isCut: false },
-    { kind: "read", isCut: false },
-    { kind: "exit" },
-  ]);
-
-  expect(unexcused(found)).toEqual([]);
-  expect(promptsOn(found.trace, 1)).toEqual([]);
-  expect(endsOf(found.trace).at(-1)).toEqual({ uuid: "user-2", isError: true });
+test("#87: after exit only a watched, unread steer gets a new prompt and result", async () => {
+  const user = { kind: "user" } as const;
+  const read = { kind: "read", isCut: false } as const;
+  const deliver = { kind: "deliver" } as const;
+  const exit = { kind: "exit" } as const;
+  for (const [label, ops, retriesSteer] of [
+    ["opener read", [user, read, user, { kind: "exit" }], true],
+    ["both read", [user, user, read, read, exit], false],
+    ["no reads seen", [user, user, exit], false],
+    ["opener finished unwatched", [user, user, deliver, exit], false],
+    ["opener read and finished", [user, read, user, deliver, exit], true],
+    [
+      "joined prompt read",
+      [
+        user,
+        read,
+        user,
+        user,
+        { kind: "interrupt" },
+        { kind: "finish", end: "cancelled" },
+        read,
+        read,
+        read,
+        exit,
+      ],
+      false,
+    ],
+  ] as const) {
+    const found = await runModel(ops);
+    expect(unexcused(found), label).toEqual([]);
+    const revived: { message: string; joined: undefined }[] = [];
+    if (retriesSteer) {
+      revived.push({ message: "user-2", joined: undefined });
+    }
+    expect(promptsOn(found.trace, 1), label).toEqual(revived);
+    const ends = [{ uuid: "user-1", isError: true }];
+    if (retriesSteer || ops.some((op) => op.kind === "interrupt")) {
+      ends.push({ uuid: "user-2", isError: !retriesSteer });
+    }
+    expect(endsOf(found.trace), label).toEqual(ends);
+  }
 });

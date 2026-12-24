@@ -53,6 +53,7 @@ interface Reached {
 /** What a run found: each place the seats feature differs from the model, and the cases it reached. */
 interface Outcome {
   readonly violations: string[];
+  readonly verdicts: boolean[];
   readonly reached: Reached;
 }
 
@@ -161,6 +162,7 @@ async function stop(sequence: Sequence, episode: EpisodeId): Promise<void> {
   const mustDeliver = backend.isBinding && target?.isLive === true;
   const before = recordedIn(sequence);
   const { isStopped: answer } = await world.seats.killEpisode(episode);
+  sequence.outcome.verdicts.push(answer);
   if (answer !== mustDeliver) {
     note(sequence, `Stop of ${episode} answered ${answer}, not ${mustDeliver}`);
   }
@@ -240,6 +242,7 @@ async function stepOf(sequence: Sequence, kind: Kind, step: number): Promise<voi
 async function runSequence(backend: Backend, seed: number): Promise<Outcome> {
   const outcome: Outcome = {
     violations: [],
+    verdicts: [],
     reached: { stoppedLive: 0, staleWhileReplaced: 0, neverIssued: 0 },
   };
   const sequence: Sequence = {

@@ -90,7 +90,7 @@ function missingExitWarnings(logger: MemoryLogger): readonly string[] {
 }
 
 test(
-  "a plain seatd-pipe worker retains exit code 2 without logging a missing exit",
+  "worker exit 2 reaches the episode with and without an idle-closed socket, never as a missing exit",
   async () => {
     const home = await rig.freshHome();
     const logger = createMemoryLogger();
@@ -104,12 +104,26 @@ test(
 
     expect((await latestStamp(home))?.exit).toEqual({ code: NORMAL_EXIT, signal: undefined });
     expect(missingExitWarnings(logger)).toEqual([]);
+
+    const idle = "worker-idle";
+    const closing = launchWorker(home, ["/bin/sh", "-c", `read line; exit ${NORMAL_EXIT}`], { seat: idle });
+    await liveRow(daemon, idle);
+    daemon.root.clock.advance(AUTHENTICATED_IDLE_TIMEOUT_MS + 1);
+    await closing.stdin.end();
+    expect(await closing.exited).toBe(NORMAL_EXIT);
+
+    const host = await daemon.connect(daemon.hostToken);
+    cleanups.add(() => host.close());
+    await awaitSeatGone({ root: daemon.root, host }, idle, { what: "idle-closed worker leaving list" });
+
+    expect((await latestStamp(home, idle))?.exit).toEqual({ code: NORMAL_EXIT, signal: undefined });
+    expect(missingExitWarnings(logger)).toEqual([]);
   },
   LONG_TEST_TIMEOUT_MS,
 );
 
 test(
-  "a plain seatd-pipe worker killed by SIGTERM or SIGKILL retains its signal without logging a missing exit",
+  "direct SIGTERM and SIGKILL and forwarded SIGTERM preserve the actual worker signal without missing-exit warnings",
   async () => {
     const home = await rig.freshHome();
     const logger = createMemoryLogger();
@@ -136,16 +150,7 @@ test(
     });
 
     expect(missingExitWarnings(logger)).toEqual([]);
-  },
-  LONG_TEST_TIMEOUT_MS,
-);
 
-test(
-  "SIGTERM sent to seatd-pipe is forwarded and reported as SIGTERM without logging a missing exit",
-  async () => {
-    const home = await rig.freshHome();
-    const logger = createMemoryLogger();
-    const daemon = await rig.bootOver(home, memoryHolder(), { logger });
     const worker = launchWorker(home, ["/bin/sh", "-c", "sleep 60"]);
     await liveRow(daemon);
 
@@ -157,29 +162,6 @@ test(
       reason: "signaled",
       exit: { code: undefined, signal: "SIGTERM" },
     });
-    expect(missingExitWarnings(logger)).toEqual([]);
-  },
-  LONG_TEST_TIMEOUT_MS,
-);
-
-test(
-  "a plain seatd-pipe worker whose held socket closed from idle timeout still reports exit 2",
-  async () => {
-    const home = await rig.freshHome();
-    const logger = createMemoryLogger();
-    const daemon = await rig.bootOver(home, memoryHolder(), { logger });
-    const worker = launchWorker(home, ["/bin/sh", "-c", `read line; exit ${NORMAL_EXIT}`]);
-    await liveRow(daemon);
-
-    daemon.root.clock.advance(AUTHENTICATED_IDLE_TIMEOUT_MS + 1);
-    await worker.stdin.end();
-    expect(await worker.exited).toBe(NORMAL_EXIT);
-
-    const host = await daemon.connect(daemon.hostToken);
-    cleanups.add(() => host.close());
-    await awaitSeatGone({ root: daemon.root, host }, SEAT, { what: "idle-closed worker leaving list" });
-
-    expect((await latestStamp(home))?.exit).toEqual({ code: NORMAL_EXIT, signal: undefined });
     expect(missingExitWarnings(logger)).toEqual([]);
   },
   LONG_TEST_TIMEOUT_MS,

@@ -47,28 +47,20 @@ function swapOf(taken: string, isExpected: (text: string) => boolean): PrivateSw
   };
 }
 
-test("swapPrivateFile replaces the file when it is as expected, owner's own whatever the umask, and leaves nothing aside", () => {
-  const { path, taken } = recordSaying("old");
-  const swapped = swapPrivateFile(
-    path,
-    encoder.encode("new"),
-    swapOf(taken, (text) => text === "old"),
-  );
-  expect(swapped.ok).toBe(true);
+test("compare-and-swap keeps a different writer's contents; matching contents alone allow replacement", () => {
+  const { path, taken } = recordSaying("another's");
+  const replace = (expected: string): ReturnType<typeof swapPrivateFile> =>
+    swapPrivateFile(
+      path,
+      encoder.encode("new"),
+      swapOf(taken, (text) => text === expected),
+    );
+  expect(replace("old")).toMatchObject({ ok: false, error: { step: "check" } });
+  expect(readFileSync(path, "utf8")).toBe("another's");
+  expect(existsSync(taken)).toBe(false);
+  expect(replace("another's").ok).toBe(true);
   expect(readFileSync(path, "utf8")).toBe("new");
   expect(lstatSync(path).mode % PERMISSION_BITS).toBe(OWNER_ONLY);
-  expect(existsSync(taken)).toBe(false);
-});
-
-test("swapPrivateFile leaves a file that is not as expected as it was, and nothing aside", () => {
-  const { path, taken } = recordSaying("another's");
-  const swapped = swapPrivateFile(
-    path,
-    encoder.encode("new"),
-    swapOf(taken, (text) => text === "old"),
-  );
-  expect(swapped).toMatchObject({ ok: false, error: { step: "check" } });
-  expect(readFileSync(path, "utf8")).toBe("another's");
   expect(existsSync(taken)).toBe(false);
 });
 

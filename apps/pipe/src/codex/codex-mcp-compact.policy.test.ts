@@ -83,7 +83,7 @@ function sampleWideStartSessionTool(): JsonRecord {
   ]);
 }
 
-test("keeps compact schemas typed and groups the arguments of a tool too wide for a signature", () => {
+test("compact tools stay typed and instructions keep the argument details omitted from wide tools", () => {
   const original: JsonRecord = {
     tools: [sampleCompactableTool(), sampleWideStartSessionTool(), { name: "minimal_tool" }],
   };
@@ -116,12 +116,7 @@ test("keeps compact schemas typed and groups the arguments of a tool too wide fo
       { name: "minimal_tool" },
     ],
   });
-});
-
-test("extracts typed and enum parameter notes from uncompacted schemas for instructions.md", () => {
-  const reference = mcpToolReferenceForInstructions({
-    tools: [sampleWideStartSessionTool(), { name: "minimal_tool" }],
-  });
+  const reference = mcpToolReferenceForInstructions(original);
   expect(reference).toContain("## Tool Reference");
   expect(reference).toContain("`start_session`: Start a separate Claude Code session");
   expect(reference).toContain("`prompt` (string, required): Initial prompt for the new session.");
@@ -252,19 +247,6 @@ function wrapUpTool(): JsonRecord {
   };
 }
 
-test("a tool whose schema does not fit says its arguments, nested and with their allowed values, in one line", () => {
-  const [tool] = arrayField(compactMcpToolsListResult({ tools: [wrapUpTool()] }), "tools").filter(
-    isJsonRecord,
-  );
-
-  expect(JSON.stringify(tool).length).toBeLessThanOrEqual(MAX_TOOL_BYTES);
-  expect(tool?.inputSchema).toEqual({ type: "object" });
-  expect(stringField(tool, "description")).toEndWith(
-    "Args: {recap: string; ask?: string; blocked?: boolean; actions?: {action?: 'commit'|'create_pr'|'merge'|'fix_ci'|'verify'|'archive'; label?: string}[]}",
-  );
-  expect(stringField(tool, "description")).toStartWith("Fill the next step box");
-});
-
 test("a schema that fits only beside a shorter description is kept typed", () => {
   const original = {
     name: "show_file",
@@ -286,4 +268,17 @@ test("a schema that fits only beside a shorter description is kept typed", () =>
   expect(JSON.stringify(tool).length).toBeLessThanOrEqual(MAX_TOOL_BYTES);
   expect(tool?.inputSchema).toEqual(original.inputSchema);
   expect(stringField(tool, "description")?.length).toBeLessThan(original.description.length);
+});
+
+test("a tool whose schema does not fit says its arguments, nested and with their allowed values, in one line", () => {
+  const [tool] = arrayField(compactMcpToolsListResult({ tools: [wrapUpTool()] }), "tools").filter(
+    isJsonRecord,
+  );
+
+  expect(JSON.stringify(tool).length).toBeLessThanOrEqual(MAX_TOOL_BYTES);
+  expect(tool?.inputSchema).toEqual({ type: "object" });
+  expect(stringField(tool, "description")).toEndWith(
+    "Args: {recap: string; ask?: string; blocked?: boolean; actions?: {action?: 'commit'|'create_pr'|'merge'|'fix_ci'|'verify'|'archive'; label?: string}[]}",
+  );
+  expect(stringField(tool, "description")).toStartWith("Fill the next step box");
 });

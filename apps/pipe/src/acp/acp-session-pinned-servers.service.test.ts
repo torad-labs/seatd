@@ -99,37 +99,49 @@ function claudeSessionIdsOf(world: PinnedWorld): readonly (string | undefined)[]
   ];
 }
 
-test("a conversation created holding Desktop's servers goes on in a new agy conversation told the transcript, the Claude session unchanged", async () => {
-  const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true });
-  await runTurn(world, "Ship it");
+test("a conversation created holding Desktop's servers, or that no record clears of them, goes on once in a new agy conversation told the transcript", async () => {
+  for (const [label, pins, why] of [
+    [
+      "holds servers",
+      { hasPinnedServers: true },
+      `its conversation ${OLD_AGY} holds MCP servers from the launcher that created it, which this one cannot replace`,
+    ],
+    [
+      "no record",
+      {},
+      `no record says its conversation ${OLD_AGY} was created without MCP servers, which this launcher could not replace`,
+    ],
+  ] as const) {
+    const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", ...pins });
+    await runTurn(world, "Ship it");
 
-  expect(callsOf(world.agy, "reopen")).toEqual([]);
-  expect(callsOf(world.agy, "open")).toHaveLength(1);
-  const [given] = callsOf(world.agy, "prompt");
-  expect(contextOf(given)).toContain("We are shipping seatd.");
-  expect(contextOf(given)).toContain("Release notes drafted.");
-  expect(promptTextOf(given)).toBe("Ship it");
-  expect(new Set(claudeSessionIdsOf(world))).toEqual(new Set([DESKTOP_SESSION]));
-  expect(stringField(parsedRecord(world.harness.transcriptLines[0]), "parentUuid")).toBe("prior-a1");
-  expect(world.logs).toContain(
-    `seatd-pipe: ${DESKTOP_SESSION} was not resumed in agy (its conversation ${OLD_AGY} holds MCP servers from the launcher that created it, which this one cannot replace); its transcript is handed over as text`,
-  );
-  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)).toEqual({
-    agySessionId: NEW_AGY,
-    lastSyncedUuid: "u-Ship it",
-    hasPinnedServers: false,
-  });
-});
+    expect(callsOf(world.agy, "reopen"), label).toEqual([]);
+    expect(callsOf(world.agy, "open"), label).toHaveLength(1);
+    const [given] = callsOf(world.agy, "prompt");
+    expect(contextOf(given), label).toContain("We are shipping seatd.");
+    expect(contextOf(given), label).toContain("Release notes drafted.");
+    expect(promptTextOf(given), label).toBe("Ship it");
+    expect(new Set(claudeSessionIdsOf(world)), label).toEqual(new Set([DESKTOP_SESSION]));
+    expect(stringField(parsedRecord(world.harness.transcriptLines[0]), "parentUuid"), label).toBe("prior-a1");
+    expect(world.logs, label).toContain(
+      `seatd-pipe: ${DESKTOP_SESSION} was not resumed in agy (${why}); its transcript is handed over as text`,
+    );
+    const handedOver = { agySessionId: NEW_AGY, lastSyncedUuid: "u-Ship it", hasPinnedServers: false };
+    expect(world.harness.sessionMappings.get(DESKTOP_SESSION), label).toEqual(handedOver);
 
-test("a conversation no record says was created without servers goes on in a new agy conversation too", async () => {
-  const world = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1" });
-  await runTurn(world, "Ship it");
-
-  expect(callsOf(world.agy, "reopen")).toEqual([]);
-  expect(callsOf(world.agy, "open")).toHaveLength(1);
-  expect(contextOf(callsOf(world.agy, "prompt")[0])).toContain("We are shipping seatd.");
-  expect(new Set(claudeSessionIdsOf(world))).toEqual(new Set([DESKTOP_SESSION]));
-  expect(world.harness.sessionMappings.get(DESKTOP_SESSION)?.agySessionId).toBe(NEW_AGY);
+    // The session's next launch, with the transcript as this one left it, resumes the new conversation as it is.
+    const transcript = [PRIOR_TRANSCRIPT, ...world.harness.transcriptLines].join("\n");
+    const next = pinnedWorld(handedOver, { known: NEW_AGY, transcript });
+    await runTurn(next, "And again");
+    expect(
+      callsOf(next.agy, "reopen").map((call) => call.sessionId),
+      label,
+    ).toEqual([NEW_AGY]);
+    expect(callsOf(next.agy, "open"), label).toEqual([]);
+    expect(callsOf(next.agy, "prompt"), label).toEqual([
+      { prompt: [{ type: "text", text: "And again" }], context: [], isPlan: false },
+    ]);
+  }
 });
 
 test("a conversation created without servers is resumed as it always was, with only the turns since its last", async () => {
@@ -147,23 +159,4 @@ test("a conversation created without servers is resumed as it always was, with o
     lastSyncedUuid: "u-Ship it",
     hasPinnedServers: false,
   });
-});
-
-test("after the handoff the session's next launch resumes the new conversation with no second handoff", async () => {
-  const first = pinnedWorld({ agySessionId: OLD_AGY, lastSyncedUuid: "prior-a1", hasPinnedServers: true });
-  await runTurn(first, "Ship it");
-  const handedOver = first.harness.sessionMappings.get(DESKTOP_SESSION);
-
-  const second = pinnedWorld(handedOver ?? { agySessionId: "", lastSyncedUuid: null }, {
-    known: NEW_AGY,
-    // The transcript as the first launch left it, its turn among it.
-    transcript: [PRIOR_TRANSCRIPT, ...first.harness.transcriptLines].join("\n"),
-  });
-  await runTurn(second, "And again");
-
-  expect(callsOf(second.agy, "reopen").map((call) => call.sessionId)).toEqual([NEW_AGY]);
-  expect(callsOf(second.agy, "open")).toEqual([]);
-  expect(callsOf(second.agy, "prompt")).toEqual([
-    { prompt: [{ type: "text", text: "And again" }], context: [], isPlan: false },
-  ]);
 });

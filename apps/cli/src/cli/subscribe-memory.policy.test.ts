@@ -11,7 +11,7 @@ const TEN_GIB = 10_737_418_240;
 const ELEVEN_GIB = 11_811_160_064;
 const TWELVE_GIB = 12_884_901_888;
 
-test("--memory-below follows the host's memory, which has recovered a tenth above it unless a level is given", () => {
+test("a memory subscription requires its own target and a strictly higher recovery level, defaulting to 10% above", () => {
   expect(parseCommandLine({ argv: ["subscribe", "--memory-below", "10G"], cwd: CWD })).toMatchObject({
     kind: "run",
     command: {
@@ -20,23 +20,18 @@ test("--memory-below follows the host's memory, which has recovered a tenth abov
       isUntilStdinCloses: false,
     },
   });
-  const argv = ["subscribe", "--memory-below=10G", "--memory-recovered=12G", "--until-stdin-closes"];
-  expect(parseCommandLine({ argv, cwd: CWD })).toMatchObject({
+  const explicit = ["subscribe", "--memory-below=10G", "--memory-recovered=12G", "--until-stdin-closes"];
+  expect(parseCommandLine({ argv: explicit, cwd: CWD })).toMatchObject({
     kind: "run",
     command: {
       target: { kind: "memory", belowBytes: TEN_GIB, recoveredBytes: TWELVE_GIB },
       isUntilStdinCloses: true,
     },
   });
-});
-
-test("the smallest level still has a recovery level above it", () => {
+  // Even at one byte the default recovery threshold must be strictly higher.
   expect(parseCommandLine({ argv: ["subscribe", "--memory-below", "1"], cwd: CWD })).toMatchObject({
     command: { target: { belowBytes: 1, recoveredBytes: 2 } },
   });
-});
-
-test("the refused spellings each say why", () => {
   for (const [argv, reason] of [
     [[], "subscribe requires <seat>, --group <group>, --all, or --memory-below <size>"],
     [["w", "--memory-below", "10G"], "subscribe takes only one of"],
@@ -59,6 +54,6 @@ test("the refused spellings each say why", () => {
     [["--memory-below", "10G", "--assessed"], "subscribe --memory-below follows the host's memory"],
   ] as const) {
     const parsed = parseCommandLine({ argv: ["subscribe", ...argv], cwd: CWD });
-    expect(parsed).toMatchObject({ kind: "usage", reason: expect.stringContaining(reason) });
+    expect(parsed, argv.join(" ")).toMatchObject({ kind: "usage", reason: expect.stringContaining(reason) });
   }
 });

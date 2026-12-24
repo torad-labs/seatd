@@ -92,17 +92,24 @@ test(
 );
 
 test(
-  "unusable roots, missing and non-commit results stay explicit without discovering a parent repository",
+  "only physical repository roots supply commits, not a symlink's lexical namesake or a parent of a bad root",
   isolated(async (cleanups) => {
     const root = await newRoot(cleanups);
     const hash = await commit(root, "source\n");
     await Bun.write(`${root}/nested/file`, "");
+    const wrong = await commit(`${root}/a/repo`, "wrong\n");
+    const physical = `${root}/b/repo`;
+    const right = await commit(physical, "right\n");
+    await Bun.write(`${root}/b/child/file`, "");
+    await Bun.$`ln -s ../b/child ${root}/a/link`;
     const tree = git(root, "rev-parse", "HEAD^{tree}");
     const repo = git(root, "rev-parse", "--show-toplevel");
     const out = await changes(
       root,
       [
         reportedTask(hash),
+        { ...reportedTask(right), id: "physical" },
+        { ...reportedTask(wrong), id: "lexical" },
         { ...reportedTask("HEAD"), id: "branch" },
         { ...reportedTask("deadbeef0000"), id: "missing" },
         { ...reportedTask(tree), id: "tree" },
@@ -111,14 +118,20 @@ test(
       "nested",
       "--repo",
       ".",
+      "--repo",
+      "a/link/../repo",
       "--json",
     );
     expect(out.map((line) => JSON.parse(line))).toMatchObject([
       {
         result: {
-          commits: [{ commit: hash, repos: [repo] }],
+          commits: [
+            { commit: hash, repos: [repo] },
+            { commit: right, repos: [git(physical, "rev-parse", "--show-toplevel")] },
+          ],
           errors: [{ repo: `${repo}/nested` }],
           omitted: expect.arrayContaining([
+            expect.objectContaining({ id: "lexical", reason: "missing local object" }),
             expect.objectContaining({ id: "branch", reason: "not a Git commit ID" }),
             expect.objectContaining({ id: "missing", reason: "missing local object" }),
             expect.objectContaining({ id: "tree", reason: "not a commit" }),
@@ -129,27 +142,45 @@ test(
   }),
 );
 
+/** Names a program for every driver git may run on a repository's behalf, each of which would leave `marker`. */
+function configureDrivers(repo: string, marker: string): void {
+  for (const key of [
+    "core.fsmonitor",
+    "diff.external",
+    "diff.fixture.textconv",
+    "diff.fixture.command",
+    "filter.fixture.clean",
+  ]) {
+    git(repo, "config", key, `touch '${marker}'; cat`);
+  }
+  git(repo, "config", "diff.orderFile", "/nonexistent");
+}
+
 test(
-  "diff is bounded, quotes unusual filenames and shows committed text without running repository drivers",
+  "diff rejects invalid UTF-8 but safely truncates a valid patch without running repository drivers",
   isolated(async (cleanups) => {
     const root = await newRoot(cleanups);
     const repo = `${root}/repo`;
-    const hash = await commit(repo, `${ESC}[31mchanged${RTL}\n${"x".repeat(LARGE)}\ntail-not-shown\n`);
+    // Far more than a pipe holds, so git is still writing when it is stopped, and does not end well.
+    const wide = "€".repeat(LARGE);
+    const hash = await commit(repo, `${ESC}[31mchanged${RTL}\n${wide}\ntail-not-shown\n`);
+    // One byte further on, so the limit falls inside a character in at least one of the two patches.
+    const shifted = await commit(`${root}/shifted`, `x${ESC}[31mchanged${RTL}\n${wide}\n`);
+    const bytes = 20_000;
+    const invalid = 0xff;
+    const broken = await commit(`${root}/invalid`, new Uint8Array(bytes).fill(invalid));
     const marker = `${root}/ran`;
     await Bun.write(`${repo}/.gitattributes`, "* filter=fixture diff=fixture\n");
     await Bun.write(`${repo}/${NOTE}`, "private-dirty-content");
-    for (const key of [
-      "core.fsmonitor",
-      "diff.external",
-      "diff.fixture.textconv",
-      "diff.fixture.command",
-      "filter.fixture.clean",
-    ]) {
-      git(repo, "config", key, `touch '${marker}'; cat`);
-    }
-    git(repo, "config", "diff.orderFile", "/nonexistent");
-    const tasks = [reportedTask(hash)];
-    const text = (await changes(root, tasks, "--repo", "repo", "--diff")).join("\n");
+    configureDrivers(repo, marker);
+    const tasks = [
+      reportedTask(broken),
+      { ...reportedTask(hash), id: "valid" },
+      { ...reportedTask(shifted), id: "shifted" },
+    ];
+    const args = ["--repo", "repo", "--repo", "invalid", "--repo", "shifted", "--diff"];
+    const text = (await changes(root, tasks, ...args)).join("\n");
+    expect(text).toContain("Diff unavailable");
     expect(text).toContain(JSON.stringify(NOTE));
     expect(text).toContain("@@");
     expect(text).toContain(`+${JSON.stringify(ESC).slice(1, -1)}[31mchanged`);
@@ -158,15 +189,27 @@ test(
     expect(text).not.toContain(RTL);
     expect(text).not.toContain("private-dirty-content");
     expect(text).not.toContain("tail-not-shown");
-    const out = await changes(root, tasks, "--repo", "repo", "--diff", "--json");
+    const out = await changes(root, tasks, ...args, "--json");
     expect(out.join("")).not.toContain(RTL);
-    expect(out.map((line) => JSON.parse(line))).toMatchObject([
-      {
-        result: {
-          commits: [{ diff: expect.stringContaining(`${ESC}[31mchanged${RTL}\n`), isDiffTruncated: true }],
-        },
-      },
-    ]);
+    const { result } = JSON.parse(out.join(""));
+    const [unavailable, ...cut] = result.commits;
+    expect(unavailable).not.toHaveProperty("diff");
+    const patches: readonly string[] = cut.map(({ diff }: { readonly diff: string }) => diff);
+    expect(patches.every((patch) => patch.endsWith("€"))).toBe(true);
+    const sizes = patches.map((patch) => new TextEncoder().encode(patch).length);
+    // Only the bytes of a character cut in half are missing.
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(PATCH_LIMIT);
+    expect(Math.min(...sizes)).toBeGreaterThan(PATCH_LIMIT - new TextEncoder().encode("€").length);
+    expect(Math.min(...sizes)).toBeLessThan(PATCH_LIMIT);
+    expect(result).toMatchObject({
+      commits: [
+        { commit: broken, diffError: expect.stringContaining("UTF-8"), stats: { files: 1, insertions: 1 } },
+        { commit: hash, diff: expect.stringContaining(`${ESC}[31mchanged${RTL}\n`), isDiffTruncated: true },
+        { commit: shifted, isDiffTruncated: true },
+      ],
+      omitted: [],
+      errors: [],
+    });
     expect(out.join("").length).toBeLessThan(LARGE);
     expect(await Bun.file(marker).exists()).toBe(false);
   }),
@@ -214,64 +257,5 @@ test(
         },
       },
     ]);
-  }),
-);
-
-test(
-  "a parent component after a symlink selects the physical repository rather than its lexical namesake",
-  isolated(async (cleanups) => {
-    const root = await newRoot(cleanups);
-    const other = await commit(`${root}/a/repo`, "wrong\n");
-    const repo = `${root}/b/repo`;
-    const hash = await commit(repo, "right\n");
-    await Bun.write(`${root}/b/child/file`, "");
-    await Bun.$`ln -s ../b/child ${root}/a/link`;
-    const tasks = [reportedTask(hash), { ...reportedTask(other), id: "other" }];
-    const out = await changes(root, tasks, "--repo", "a/link/../repo", "--json");
-    expect(out.map((line) => JSON.parse(line))).toMatchObject([
-      {
-        result: {
-          commits: [{ commit: hash, repos: [git(repo, "rev-parse", "--show-toplevel")] }],
-          omitted: [{ id: "other", reason: "missing local object" }],
-          errors: [],
-        },
-      },
-    ]);
-  }),
-);
-
-test(
-  "a non-UTF-8 text patch stays unavailable rather than expanding into replacement characters",
-  isolated(async (cleanups) => {
-    const root = await newRoot(cleanups);
-    const bytes = 20_000;
-    const invalid = 0xff;
-    const hash = await commit(`${root}/repo`, new Uint8Array(bytes).fill(invalid));
-    const out = await changes(root, [reportedTask(hash)], "--repo", "repo", "--diff", "--json");
-    expect(out.map((line) => JSON.parse(line))).toMatchObject([
-      {
-        result: {
-          commits: [{ commit: hash, diffError: expect.stringContaining("UTF-8") }],
-          stats: { files: 1, insertions: 1 },
-          omitted: [],
-        },
-      },
-    ]);
-    expect(out.join("")).not.toContain('"diff"');
-    const text = await changes(root, [reportedTask(hash)], "--repo", "repo", "--diff");
-    expect(text.join("\n")).toContain("Diff unavailable");
-  }),
-);
-
-test(
-  "truncation keeps only complete UTF-8 characters within the patch budget",
-  isolated(async (cleanups) => {
-    const root = await newRoot(cleanups);
-    const hash = await commit(`${root}/repo`, "€".repeat(PATCH_LIMIT));
-    const out = await changes(root, [reportedTask(hash)], "--repo", "repo", "--diff", "--json");
-    const [change] = JSON.parse(out.join("")).result.commits;
-    expect(change.isDiffTruncated).toBe(true);
-    expect(change.diff.endsWith("€")).toBe(true);
-    expect(new TextEncoder().encode(change.diff).length).toBeLessThanOrEqual(PATCH_LIMIT);
   }),
 );

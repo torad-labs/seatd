@@ -25,106 +25,73 @@ const MOST_PRINTED = 200;
 
 afterAll(cleanUpWorld);
 
-describe("two upgrades of one folder at once", () => {
-  test("the second says another is running and changes nothing; the first finishes whole", async () => {
-    const { home, installed } = newHome();
-    const gate = Promise.withResolvers<void>();
-    const server = await releaseServer(home, { latest: NEWER, gate: gate.promise });
-    const first = upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base: server.base,
-      systemctl: `${home}/nowhere`,
+test("after the lock holder dies only one upgrade can take over the folder and finish", async () => {
+  const { home, installed } = newHome();
+  const gate = Promise.withResolvers<void>();
+  const server = await releaseServer(home, { latest: NEWER, gate: gate.promise });
+  const input = {
+    mode: { kind: "latest" },
+    home,
+    installed,
+    base: server.base,
+    systemctl: `${home}/nowhere`,
+  } as const;
+  const holder = await holdLockInAnotherProcess(`${installed}/.seatd-upgrade.lock`);
+  try {
+    const before = buildPicture(installed);
+    expect(await upgrade(input)).toMatchObject({
+      exitCode: REFUSED_EXIT,
+      reply: { ok: false, error: "UPGRADE_RUNNING" },
     });
-    await server.archiveAsked;
-
-    const second = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base: server.base,
-      systemctl: `${home}/nowhere`,
-    });
-    gate.resolve();
-
-    expect(second.exitCode).toBe(REFUSED_EXIT);
-    expect(second.reply).toMatchObject({ ok: false, error: "UPGRADE_RUNNING" });
-    expect((await first).exitCode).toBe(0);
-    expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
-  });
-
-  test("a lock held by a run that was killed does not block the next one", async () => {
-    const { home, installed } = newHome();
-    const { base } = await releaseServer(home, { latest: NEWER });
-    const holder = await holdLockInAnotherProcess(`${installed}/.seatd-upgrade.lock`);
-    const blocked = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
-    });
+    expect(buildPicture(installed)).toEqual(before);
+  } finally {
     await holder.kill();
+  }
 
-    const done = await upgrade({
-      mode: { kind: "latest" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
+  const first = upgrade(input);
+  await Promise.race([server.archiveAsked, first]);
+  try {
+    const waiting = buildPicture(installed);
+    expect(await upgrade(input)).toMatchObject({
+      exitCode: REFUSED_EXIT,
+      reply: { ok: false, error: "UPGRADE_RUNNING" },
     });
-
-    expect(blocked.reply).toMatchObject({ ok: false, error: "UPGRADE_RUNNING" });
-    expect(done.exitCode).toBe(0);
-    expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
-  });
+    expect(buildPicture(installed)).toEqual(waiting);
+  } finally {
+    gate.resolve();
+  }
+  expect((await first).exitCode).toBe(0);
+  expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
 });
 
-describe("a folder another program manages", () => {
-  test.each<[string, UpgradeMode]>([
-    ["upgrade", { kind: "latest" }],
-    ["upgrade --to", { kind: "to", version: NEWER }],
-    ["upgrade --rollback", { kind: "rollback" }],
-    ["upgrade --check", { kind: "check" }],
-  ])(
-    "%s is refused, naming who updates it and how, with nothing in the folder changed",
-    async (_case, mode) => {
-      const { home, installed } = newHome();
-      await Bun.write(`${installed}/.managed-by`, "Splice\nsplice update seatd\n");
-      const before = pictureOf(installed);
-      const { base } = await releaseServer(home, { latest: NEWER });
+test("a managed install refuses every upgrade mode without changing files, but --check still reports the latest release", async () => {
+  const { home, installed } = newHome();
+  await Bun.write(`${installed}/.managed-by`, "Splice\nsplice update seatd\n");
+  const before = pictureOf(installed);
+  const { base } = await releaseServer(home, { latest: NEWER });
+  const modes: readonly UpgradeMode[] = [
+    { kind: "latest" },
+    { kind: "to", version: NEWER },
+    { kind: "rollback" },
+    { kind: "check" },
+  ];
+  const replies = new Map<string, unknown>();
+  for (const mode of modes) {
+    const done = await upgrade({ mode, home, installed, base, systemctl: `${home}/nowhere` });
 
-      const done = await upgrade({ mode, home, installed, base, systemctl: `${home}/nowhere` });
-
-      expect(done.exitCode).toBe(REFUSED_EXIT);
-      expect(done.reply).toMatchObject({
-        ok: false,
-        error: "MANAGED_INSTALL",
-        reason:
-          "this seatd is installed and updated by Splice; update it with `splice update seatd`; nothing was replaced",
-        hint: expect.stringContaining("install it on its own"),
-      });
-      expect(pictureOf(installed)).toEqual(before);
-    },
-  );
-});
-
-describe("--check of a folder another program manages", () => {
-  test("still says what is newest", async () => {
-    const { home, installed } = newHome();
-    await Bun.write(`${installed}/.managed-by`, "Splice\nsplice update seatd\n");
-    const { base } = await releaseServer(home, { latest: NEWER });
-
-    const done = await upgrade({
-      mode: { kind: "check" },
-      home,
-      installed,
-      base,
-      systemctl: `${home}/nowhere`,
+    expect(done.exitCode, mode.kind).toBe(REFUSED_EXIT);
+    expect(done.reply, mode.kind).toMatchObject({
+      ok: false,
+      error: "MANAGED_INSTALL",
+      reason:
+        "this seatd is installed and updated by Splice; update it with `splice update seatd`; nothing was replaced",
+      hint: expect.stringContaining("install it on its own"),
     });
-
-    expect(done.reply).toMatchObject({ result: { current: CLI_VERSION, latest: NEWER, newer: true } });
+    expect(pictureOf(installed), mode.kind).toEqual(before);
+    replies.set(mode.kind, done.reply);
+  }
+  expect(replies.get("check")).toMatchObject({
+    result: { current: CLI_VERSION, latest: NEWER, newer: true },
   });
 });
 

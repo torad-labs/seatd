@@ -141,82 +141,55 @@ async function finish(taken: Taken): Promise<void> {
   await taken.scene.running;
 }
 
-test("with work taken and a mode change queued behind it, Send now on a message whose hooks await that mode is applied, and the work is stopped for it", async () => {
-  const taken = await takenWithModeBehind("nothing");
-  const { scene } = taken;
-  let outcome: string | undefined;
-  try {
-    outcome = await sendNow(scene, "send-now-1", "u-urgent");
-    taken.admitTaken();
-    // Stopped for the message, or, too late, the message given into the taken work's own turn.
-    await waitUntil(() => taken.stops() > 0 || promptsOf(scene).length > 1, "the message admitted mid-turn");
-    taken.endTakenTurn();
-    await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
-  } finally {
-    await finish(taken);
+test("a mode queued behind taken work lets Send now stop that work even if a settings read precedes it", async () => {
+  for (const before of ["nothing", "settings-read"] as const) {
+    const taken = await takenWithModeBehind(before);
+    const { scene } = taken;
+    let outcome: string | undefined;
+    try {
+      outcome = await sendNow(scene, "send-now-1", "u-urgent");
+      taken.admitTaken();
+      // Stopped for the message, or, too late, the message given into the taken work's own turn.
+      await waitUntil(
+        () => taken.stops() > 0 || promptsOf(scene).length > 1,
+        "the message admitted mid-turn",
+      );
+      taken.endTakenTurn();
+      await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
+    } finally {
+      await finish(taken);
+    }
+    expect(outcome, before).toBe("applied");
+    expect(taken.stops(), before).toBe(1);
+    expect(promptsOf(scene), before).toEqual([
+      expect.stringContaining(TAKEN),
+      expect.stringContaining(URGENT),
+    ]);
+    expect(resultsOf(scene), before).toEqual(["u-taken", "u-urgent"]);
   }
-  expect(outcome).toBe("applied");
-  expect(taken.stops()).toBe(1);
-  expect(promptsOf(scene)).toEqual([expect.stringContaining(TAKEN), expect.stringContaining(URGENT)]);
-  expect(resultsOf(scene)).toEqual(["u-taken", "u-urgent"]);
 });
 
-test("with a rename queued ahead of that mode change, Send now on such a message is too late before and after the work starts, and nothing is stopped", async () => {
-  const taken = await takenWithModeBehind("rename");
-  const { scene } = taken;
-  const outcomes: (string | undefined)[] = [];
-  try {
-    outcomes.push(await sendNow(scene, "send-now-1", "u-urgent"));
-    taken.admitTaken();
-    await waitUntil(() => promptsOf(scene).length > 0, "the taken work's turn starts");
-    outcomes.push(await sendNow(scene, "send-now-2", "u-urgent"));
-    taken.endTakenTurn();
-    await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
-  } finally {
-    await finish(taken);
+test("a queued rename keeps Send now behind taken work both before and after that work starts", async () => {
+  for (const before of ["rename", "mode-then-rename"] as const) {
+    const taken = await takenWithModeBehind(before);
+    const { scene } = taken;
+    const outcomes: (string | undefined)[] = [];
+    try {
+      outcomes.push(await sendNow(scene, "send-now-1", "u-urgent"));
+      taken.admitTaken();
+      await waitUntil(() => promptsOf(scene).length > 0, "the taken work's turn starts");
+      outcomes.push(await sendNow(scene, "send-now-2", "u-urgent"));
+      taken.endTakenTurn();
+      await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
+    } finally {
+      await finish(taken);
+    }
+    expect(outcomes, before).toEqual(["too_late", "too_late"]);
+    expect(taken.stops(), before).toBe(0);
+    expect(promptsOf(scene), before).toEqual([
+      expect.stringContaining(TAKEN),
+      expect.stringContaining(URGENT),
+    ]);
+    expect(resultsOf(scene), before).toEqual(["u-taken", "u-urgent"]);
   }
-  expect(outcomes).toEqual(["too_late", "too_late"]);
-  expect(taken.stops()).toBe(0);
-  expect(promptsOf(scene)).toEqual([expect.stringContaining(TAKEN), expect.stringContaining(URGENT)]);
-  expect(resultsOf(scene)).toEqual(["u-taken", "u-urgent"]);
-});
-
-test("with a request served while agy is open queued ahead of that mode change, Send now on such a message is applied, and the work is stopped for it", async () => {
-  const taken = await takenWithModeBehind("settings-read");
-  const { scene } = taken;
-  let outcome: string | undefined;
-  try {
-    outcome = await sendNow(scene, "send-now-1", "u-urgent");
-    taken.admitTaken();
-    // Stopped for the message, or, too late, the message given into the taken work's own turn.
-    await waitUntil(() => taken.stops() > 0 || promptsOf(scene).length > 1, "the message admitted mid-turn");
-    taken.endTakenTurn();
-    await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
-  } finally {
-    await finish(taken);
-  }
-  expect(outcome).toBe("applied");
-  expect(taken.stops()).toBe(1);
-  expect(promptsOf(scene)).toEqual([expect.stringContaining(TAKEN), expect.stringContaining(URGENT)]);
-  expect(resultsOf(scene)).toEqual(["u-taken", "u-urgent"]);
-});
-
-test("with a mode change and then a rename queued ahead of the mode change a message's hooks await, Send now on that message is too late, and nothing is stopped", async () => {
-  const taken = await takenWithModeBehind("mode-then-rename");
-  const { scene } = taken;
-  const outcomes: (string | undefined)[] = [];
-  try {
-    outcomes.push(await sendNow(scene, "send-now-1", "u-urgent"));
-    taken.admitTaken();
-    await waitUntil(() => promptsOf(scene).length > 0, "the taken work's turn starts");
-    outcomes.push(await sendNow(scene, "send-now-2", "u-urgent"));
-    taken.endTakenTurn();
-    await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
-  } finally {
-    await finish(taken);
-  }
-  expect(outcomes).toEqual(["too_late", "too_late"]);
-  expect(taken.stops()).toBe(0);
-  expect(promptsOf(scene)).toEqual([expect.stringContaining(TAKEN), expect.stringContaining(URGENT)]);
-  expect(resultsOf(scene)).toEqual(["u-taken", "u-urgent"]);
 });

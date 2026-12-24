@@ -10,40 +10,13 @@ import { emptyRootWhy } from "./acp-carried-rivals.policy.ts";
 const SELF = 1000;
 const ANOTHER = 1001;
 
-test.each([
-  {
-    label: "a directory of this user's own",
-    stat: { isDirectory: true, uid: SELF },
-    self: SELF,
-    why: undefined,
-  },
-  {
-    label: "a directory of another user's",
-    stat: { isDirectory: true, uid: ANOTHER },
-    self: SELF,
-    why: "it is another user's",
-  },
-  {
-    label: "what is no directory, of this user's own",
-    stat: { isDirectory: false, uid: SELF },
-    self: SELF,
-    why: "it is not a directory",
-  },
-  {
-    label: "what is no directory, of another user's",
-    stat: { isDirectory: false, uid: ANOTHER },
-    self: SELF,
-    why: "it is not a directory",
-  },
-  {
-    label: "a directory where the platform names no user",
-    stat: { isDirectory: true, uid: ANOTHER },
-    self: undefined,
-    why: undefined,
-  },
-])(
-  "$label at a recovery root's name holds no row only when no writer of this build would write under it",
-  ({ stat, self, why }) => {
-    expect(emptyRootWhy(stat, self)).toBe(why);
-  },
-);
+test("a recovery root must be a directory belonging to this user if the platform names one", () => {
+  const own = { isDirectory: true, uid: SELF };
+  const foreign = { isDirectory: true, uid: ANOTHER };
+  expect(emptyRootWhy(own, SELF)).toBeUndefined();
+  expect(emptyRootWhy(foreign, SELF)).toBe("it is another user's");
+  expect(emptyRootWhy(foreign, undefined)).toBeUndefined();
+  for (const uid of [SELF, ANOTHER]) {
+    expect(emptyRootWhy({ isDirectory: false, uid }, SELF), String(uid)).toBe("it is not a directory");
+  }
+});

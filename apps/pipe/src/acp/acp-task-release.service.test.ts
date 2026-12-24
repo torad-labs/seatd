@@ -7,7 +7,6 @@ import {
   endsOf,
   leftRunningText,
   listedRows,
-  resultsOf,
   rowsOf,
   SLEEP,
   STEP_A,
@@ -21,7 +20,7 @@ import {
   tellTask,
 } from "./_acp-task-lifecycle-scene.ts";
 import { announce } from "./_acp-task-lifecycle-witness.ts";
-import { stringField, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * What state a person is shown a task in: a stop made on either of an invocation's rows is that invocation's, an
@@ -61,36 +60,25 @@ test("a stop seen on the call's row ends the task agy left of that call as stopp
   expect(endsOf(scene, taskRow ?? "")).toEqual(["stopped"]);
 });
 
-test.each([
-  { said: "completed", reads: "completed" },
-  { said: "failed", reads: "failed" },
-] as const)(
-  "a command agy left running ends its task's row at agy's $said for its call, while agy's step goes on, and agy's later notice of the task adds no end",
-  ({ said, reads }) => {
+test("only a final call report ends the released task once, not repeated release text or a later task notice", () => {
+  for (const said of ["completed", "failed"] as const) {
     const scene = sceneOf();
     beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
     answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
     const taskRow = rowsOf(scene, taskName(STEP_A))[0] ?? "";
-    expect(listedRows(scene)).toEqual([taskRow]);
+    expect(listedRows(scene), said).toEqual([taskRow]);
+    answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
+    expect(endsOf(scene, taskRow), said).toEqual([]);
+    expect(listedRows(scene), said).toEqual([taskRow]);
 
     // The turn is still open: agy's step thinks on, and the call's own end is the command's.
     answerCall(scene, { id: "call-a", text: "exit", status: said });
-    expect(endsOf(scene, taskRow)).toEqual([reads]);
-    expect(listedRows(scene)).toEqual([]);
+    expect(endsOf(scene, taskRow), said).toEqual([said]);
+    expect(listedRows(scene), said).toEqual([]);
     const notice = { status: said, summary: "exit" } as const;
-    expect(scene.drawer.completeExternalTask(taskName(STEP_A), notice)).toBe(false);
-    expect(endsOf(scene, taskRow)).toEqual([reads]);
-  },
-);
-
-test("agy's word that only says again a call was left running ends nothing", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
-  const taskRow = rowsOf(scene, taskName(STEP_A))[0] ?? "";
-  answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
-  expect(endsOf(scene, taskRow)).toEqual([]);
-  expect(listedRows(scene)).toEqual([taskRow]);
+    expect(scene.drawer.completeExternalTask(taskName(STEP_A), notice), said).toBe(false);
+    expect(endsOf(scene, taskRow), said).toEqual([said]);
+  }
 });
 
 test("a pending stop of the task and a failed call do not prove the command ended", () => {
@@ -103,60 +91,6 @@ test("a pending stop of the task and a failed call do not prove the command ende
   expect(endsOf(scene, row)).toEqual([]);
   expect(listedRows(scene)).toContain(row);
   expect(scene.drawer.taskToStop(row)).toMatchObject({ kind: "command" });
-});
-
-test("an interrupt tells a running command no end: it stays listed, and agy's own word is its end", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  const [callRow] = rowsOf(scene, "call-a");
-  scene.drawer.endTurn(TURN_CANCELLED);
-
-  expect(resultsOf(scene)).toEqual(["call-a"]);
-  expect(endsOf(scene, callRow ?? "")).toEqual([]);
-  expect(listedRows(scene)).toEqual([callRow ?? ""]);
-  expect(scene.drawer.lifecycleOfRow(callRow ?? "")).toMatchObject({ phase: "unconfirmed" });
-  // Nothing shows it still runs, so it is not work that could end a later turn at its reply.
-  expect(scene.drawer.hasBackgroundWork()).toBe(false);
-  const said = scene.frames.findLast((frame) => frame.subtype === "task_progress");
-  expect(stringField(said, "task_id")).toBe(callRow ?? "");
-  expect(stringField(said, "summary")).toContain("not seen to end");
-
-  // `agy` then says the command was cancelled: that is its end, told once.
-  scene.drawer.onUpdateOutsideTurn({
-    sessionUpdate: "tool_call_update",
-    toolCallId: "call-a",
-    status: "cancelled",
-  });
-  expect(endsOf(scene, callRow ?? "")).toEqual(["stopped"]);
-  expect(listedRows(scene)).toEqual([]);
-});
-
-test("a turn that ends by itself over an open command tells it no end either: it stays listed, and agy's own word is its end", () => {
-  const scene = sceneOf();
-  beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
-  const [callRow] = rowsOf(scene, "call-a");
-  scene.drawer.endTurn(TURN_END);
-
-  expect(endsOf(scene, callRow ?? "")).toEqual([]);
-  // Desktop infers an end for every foreground row at the result. The list naming this row must come first.
-  const listAt = scene.frames.findLastIndex((frame) => frame.subtype === "background_tasks_changed");
-  expect(listAt).toBeGreaterThan(-1);
-  expect(listAt).toBeLessThan(scene.frames.findIndex((frame) => frame.type === "result"));
-  expect(listedRows(scene)).toEqual([callRow ?? ""]);
-  expect(scene.drawer.lifecycleOfRow(callRow ?? "")).toMatchObject({ phase: "unconfirmed" });
-  expect(scene.drawer.hasBackgroundWork()).toBe(false);
-  const said = scene.frames.findLast((frame) => frame.subtype === "task_progress");
-  expect(stringField(said, "task_id")).toBe(callRow ?? "");
-  expect(stringField(said, "summary")).toContain("not seen to end");
-  expect(stringField(said, "summary")).not.toContain("interrupted");
-
-  scene.drawer.onUpdateOutsideTurn({
-    sessionUpdate: "tool_call_update",
-    toolCallId: "call-a",
-    status: "completed",
-  });
-  expect(endsOf(scene, callRow ?? "")).toEqual(["completed"]);
-  expect(listedRows(scene)).toEqual([]);
 });
 
 test("a turn that ends in an error over an open command says nothing of that command here: its row is for whoever carries it", () => {

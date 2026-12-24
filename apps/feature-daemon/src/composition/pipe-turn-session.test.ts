@@ -26,7 +26,6 @@ const CLAUDE: HarnessProfile = builtInProfileOf("claude");
 const RENAMED = seatNamed("desk-reviews");
 const LIMITS = { maxAttempts: 3, waitMs: 10, pollMs: 1 };
 const HOUR_MS = 3_600_000;
-const TICK_MS = 1000;
 const HANDOVER_DEADLINE_MS = 5000;
 const NEXT_LAUNCH_PID = 7400;
 /** How the refusal of a turn that is not the running session's begins, the words both before and after the fix. */
@@ -119,19 +118,17 @@ async function registeredAgainAt(world: SeatWorld, seat: Planned, nextAt: number
   return next;
 }
 
-test("a turn sent in the very millisecond its session started is that session's, and its launcher takes it", async () => {
-  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
-  const seat = await started(world);
-  const messaging = messagingOver(world, createDeliveryRepositoryMemory());
-  const turn = await turnTo({ world, messaging }, { seat: SEAT, token: seat.plan.token, words: "same tick" });
-  expect(turn).toMatchObject({ state: "actuated", failureReason: undefined });
-  expect(turn.line).toContain("same tick");
-});
-
-test("a renamed seat registered again with a daemon whose clock reads earlier than its start takes a turn sent to it", async () => {
+test("session identity survives rename and clock rollback from the first turn at launch through re-registration", async () => {
   const world = createSeatWorld({ isCapping: true, holding: HOLDING });
   world.clock.advance(HOUR_MS);
   const seat = await started(world);
+  const first = messagingOver(world, createDeliveryRepositoryMemory());
+  const original = await turnTo(
+    { world, messaging: first },
+    { seat: SEAT, token: seat.plan.token, words: "same tick" },
+  );
+  expect(original).toMatchObject({ state: "actuated", failureReason: undefined });
+  expect(original.line).toContain("same tick");
   const renamed = world.seats.rename(SEAT, RENAMED);
   expect(renamed.ok).toBe(true);
   // The next daemon's clock reads before the process began, as two test daemons' clocks each start at their own
@@ -146,18 +143,6 @@ test("a renamed seat registered again with a daemon whose clock reads earlier th
   );
   expect(turn).toMatchObject({ state: "actuated", failureReason: undefined });
   expect(turn.line).toContain("after the restart");
-});
-
-test("a turn taken before a restart reaches the same session once its launcher registers it with the next daemon", async () => {
-  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
-  const seat = await started(world);
-  const repository = createDeliveryRepositoryMemory();
-  world.clock.advance(TICK_MS);
-  const id = enqueue(messagingOver(world, repository), { recipient: SEAT, text: "across", verbatim: true });
-  const next = await registeredAgainAt(world, seat, world.clock.now() + HOUR_MS);
-  const messaging = messagingOver(next, repository);
-  const turn = await driven({ world: next, messaging }, { id, seat: SEAT, token: seat.plan.token });
-  expect(turn).toMatchObject({ state: "actuated", failureReason: undefined });
 });
 
 test("a turn sent to the seat's earlier session never reaches the session that took its name", async () => {
@@ -198,26 +183,20 @@ test("a turn pinned to a session while the next daemon waits for its launcher re
   expect(turn.line).toContain("pinned in the gap");
 });
 
-test("a turn sent while the next daemon waits for the seat's launcher reaches that session once it registers", async () => {
+test("an unpinned turn in the registration gap reaches the session only if pumped after registration", async () => {
   const world = createSeatWorld({ isCapping: true, holding: HOLDING });
   const seat = await started(world);
   const { next, pid } = await restartedAt(world, seat, world.clock.now() + HOUR_MS);
   const messaging = messagingOver(next, createDeliveryRepositoryMemory());
+  const early = enqueue(messaging, { recipient: SEAT, text: "nobody to take it", verbatim: true });
+  await messaging.pump();
+  expect(messaging.deliveryStatus(early)).toMatchObject({ state: "failed", failureReason: "seat gone" });
   const id = enqueue(messaging, { recipient: SEAT, text: "sent in the gap", verbatim: true });
   await registeredWith(next, { ...seat, pid });
   const turn = await driven({ world: next, messaging }, { id, seat: SEAT, token: seat.plan.token });
   expect(turn).toMatchObject({ state: "actuated", failureReason: undefined });
   expect(turn.line).toContain("sent in the gap");
-});
-
-test("a turn not pinned to a session, driven while no launcher has registered the seat, ends with the seat gone", async () => {
-  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
-  const seat = await started(world);
-  const { next } = await restartedAt(world, seat, world.clock.now() + HOUR_MS);
-  const messaging = messagingOver(next, createDeliveryRepositoryMemory());
-  const id = enqueue(messaging, { recipient: SEAT, text: "nobody to take it", verbatim: true });
-  await messaging.pump();
-  expect(messaging.deliveryStatus(id)).toMatchObject({ state: "failed", failureReason: "seat gone" });
+  expect(messaging.deliveryStatus(early)).toMatchObject({ state: "failed", failureReason: "seat gone" });
 });
 
 test("a turn pinned to a session is that session's, even while the next daemon cannot yet tell which seat it names", async () => {

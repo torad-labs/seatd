@@ -28,21 +28,33 @@ const TABLE = [
   "",
 ].join("\n");
 
-test("every process under the translator is found, at any depth, and none beside it", () => {
+test("only the translator's subtree survives selection, and reparenting but not PID reuse preserves identity", () => {
   const rows = processRowsOf(TABLE);
-
-  expect(descendantsOf(rows, TRANSLATOR_PID).map((row) => ({ pid: row.pid, args: row.args }))).toEqual([
+  const known = descendantsOf(rows, TRANSLATOR_PID);
+  expect(known.map(({ pid, args }) => ({ pid, args }))).toEqual([
     { pid: 101, args: "/bin/sh /tmp/seatd-check-x/bin/agy --print=" },
     { pid: 102, args: "agy --print=" },
     { pid: 103, args: "sleep 45" },
   ]);
-});
-
-test("a process is still the check's own only while its pid runs the same command line", () => {
-  const known = descendantsOf(processRowsOf(TABLE), TRANSLATOR_PID);
   const later = processRowsOf(["  102   1 agy --print=", "  103   1 vim notes.txt"].join("\n"));
 
   expect(stillRunning(later, known)).toEqual([{ pid: 102, ppid: 101, args: "agy --print=" }]);
+  const translator: ProcessRow = {
+    pid: TRANSLATOR_PID,
+    ppid: 1,
+    args: "seatd-pipe --agy --output-format stream-json",
+  };
+  const reused = processRowsOf(
+    ["  100     1 /usr/bin/python3 server.py", "  104   100 /usr/bin/python3 worker.py"].join("\n"),
+  );
+
+  expect(treeOf(rows, translator)).toEqual([translator, ...known]);
+  const anotherCheck = processRowsOf(
+    ["  100   900 seatd-pipe --agy --output-format stream-json", "  101   100 agy acp"].join("\n"),
+  );
+
+  expect(treeOf(reused, translator)).toEqual([]);
+  expect(treeOf(anotherCheck, translator)).toEqual([]);
 });
 
 test("a process with no arguments shown is still read", () => {
@@ -67,25 +79,4 @@ test("the run's agent is the agent process its recorder started; one the agent s
   });
 
   expect(agents.map((row) => row.args)).toEqual(["/opt/agy/agy --print="]);
-});
-
-test("what runs under the translator's pid is the run's only while that pid is still the translator, same parent", () => {
-  const translator: ProcessRow = {
-    pid: TRANSLATOR_PID,
-    ppid: 1,
-    args: "seatd-pipe --agy --output-format stream-json",
-  };
-  const reused = processRowsOf(
-    ["  100     1 /usr/bin/python3 server.py", "  104   100 /usr/bin/python3 worker.py"].join("\n"),
-  );
-
-  const rows = processRowsOf(TABLE);
-
-  expect(treeOf(rows, translator)).toEqual([translator, ...descendantsOf(rows, TRANSLATOR_PID)]);
-  const anotherCheck = processRowsOf(
-    ["  100   900 seatd-pipe --agy --output-format stream-json", "  101   100 agy --print="].join("\n"),
-  );
-
-  expect(treeOf(reused, translator)).toEqual([]);
-  expect(treeOf(anotherCheck, translator)).toEqual([]);
 });

@@ -26,8 +26,31 @@ function family(): ProcessFacts {
   return table.facts;
 }
 
-test("everything that runs below the root is told of, and nothing is missing", () => {
-  expect(followed(family())).toEqual({ isWhole: true, started: [CHILD, HIDDEN] });
+test("a rescan reports missed exits and a reused pid once, without repeating existing starts", () => {
+  const table = createSessionTable();
+  table.put({ pid: ROOT });
+  table.put({ pid: CHILD, parent: ROOT });
+  table.put({ pid: HIDDEN, parent: ROOT });
+  const heard: ProcessEvent[] = [];
+  const followers = new ProcessFollowers(table.facts, () => undefined);
+  const following = followers.follow(ROOT, (event) => heard.push(event));
+  expect(following.isWhole).toBe(true);
+  expect(heard).toMatchObject([
+    { kind: "started", pid: CHILD },
+    { kind: "started", pid: HIDDEN },
+  ]);
+  table.facts.remove(HIDDEN);
+  table.restart(CHILD);
+  followers.rescan();
+  followers.rescan();
+  expect(heard.slice(2)).toEqual([
+    { kind: "exited", pid: CHILD, code: null, signal: null },
+    { kind: "exited", pid: HIDDEN, code: null, signal: null },
+    { kind: "started", pid: CHILD, parent: ROOT, command: "scripted", workDir: null },
+  ]);
+  expect(followers.pids).toEqual([ROOT, CHILD]);
+  following.stop();
+  expect(followers.pids).toEqual([]);
 });
 
 test("a process there that the host will not name makes what was told less than all", () => {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
 import { serverAwaitingBlocks } from "./server-awaiting-blocks.ts";
 
@@ -11,37 +11,24 @@ async function settle(): Promise<void> {
   }
 }
 
-describe("the server the daemon holds", () => {
-  test("the shutdown's close leaves the socket open until the blocks' work in flight settles", async () => {
-    const inner = createDaemonServerMemory();
-    const blocks = Promise.withResolvers<void>();
-    const server = serverAwaitingBlocks(inner, { settled: (): Promise<void> => blocks.promise });
+test("shutdown keeps the socket open and quiesce pending while blocks still have work after the last verb", async () => {
+  const inner = createDaemonServerMemory();
+  const blocks = Promise.withResolvers<void>();
+  const server = serverAwaitingBlocks(inner, { settled: (): Promise<void> => blocks.promise });
+  const finishVerb = inner.beginVerb();
+  let isSettled = false;
 
-    const closing = server.close();
-    await settle();
-    expect(inner.isClosed()).toBe(false);
-
-    blocks.resolve();
-    await closing;
-    expect(inner.isClosed()).toBe(true);
+  const waiting = server.inFlightSettled().then((): void => {
+    isSettled = true;
   });
+  finishVerb();
+  const closing = server.close();
+  await settle();
+  expect(inner.isClosed()).toBe(false);
+  expect(isSettled).toBe(false);
 
-  test("the quiesce waits for a verb in flight and for the blocks' work alike", async () => {
-    const inner = createDaemonServerMemory();
-    const blocks = Promise.withResolvers<void>();
-    const server = serverAwaitingBlocks(inner, { settled: (): Promise<void> => blocks.promise });
-    const finishVerb = inner.beginVerb();
-    let isSettled = false;
-
-    const waiting = server.inFlightSettled().then((): void => {
-      isSettled = true;
-    });
-    finishVerb();
-    await settle();
-    expect(isSettled).toBe(false);
-
-    blocks.resolve();
-    await waiting;
-    expect(isSettled).toBe(true);
-  });
+  blocks.resolve();
+  await Promise.all([waiting, closing]);
+  expect(inner.isClosed()).toBe(true);
+  expect(isSettled).toBe(true);
 });

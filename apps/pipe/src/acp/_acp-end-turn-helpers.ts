@@ -146,8 +146,6 @@ function createHeldPollWakeup(): HeldPollWakeup {
   };
 }
 
-const CHECKPOINT_PRE_TOKENS = 420_000;
-const CHECKPOINT_FUTURE_MS = 1000;
 const QUIET_TICKS = 5;
 const MAX_QUIET_TICKS = 500;
 
@@ -166,21 +164,6 @@ async function waitQuiet(harness: ReturnType<typeof createSessionHarness>, agy: 
       last = now;
     }
   }
-}
-
-function emitCheckpointStep(
-  wakeup: { emit(step: WakeupTranscriptStep): void },
-  stepIndex: number,
-  summary: string,
-): void {
-  wakeup.emit({
-    kind: "checkpoint",
-    stepIndex,
-    summary,
-    isTruncated: false,
-    preTokens: CHECKPOINT_PRE_TOKENS,
-    createdAtMs: Date.now() + CHECKPOINT_FUTURE_MS,
-  });
 }
 
 const HELPER_SETTLE_MS = 50;
@@ -251,7 +234,6 @@ export {
   assistantStopReasons,
   assistantTexts,
   createHeldPollWakeup,
-  emitCheckpointStep,
   emitPlannerReply,
   emitPlanRead,
   emitText,

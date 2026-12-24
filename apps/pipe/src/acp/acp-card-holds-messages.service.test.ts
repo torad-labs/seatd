@@ -97,20 +97,16 @@ function cardHoldingMessage(mode: string): readonly ModelOp[] {
   ];
 }
 
-test("a switch to dontAsk while a message waits for agy's card refuses the card at once, and the message runs", async () => {
-  const { trace } = await runModel(cardHoldingMessage("dontAsk"));
+test("a mode change while a message waits for agy's card is made at once, and dontAsk refuses the card, so the message runs", async () => {
+  const planned = await runModel(cardHoldingMessage("plan"));
+  expect(isBeforeEnd(planned.trace, answerOf(planned.trace, "set_permission_mode"))).toBe(true);
 
+  const { trace } = await runModel(cardHoldingMessage("dontAsk"));
   expect({
     isModeAnswered: isBeforeEnd(trace, answerOf(trace, "set_permission_mode")),
     isCardClosed: isCardClosedInRun(trace),
     isMessageGiven: isBeforeEnd(trace, lastGivenOf(trace)),
   }).toEqual({ isModeAnswered: true, isCardClosed: true, isMessageGiven: true });
-});
-
-test("a switch to plan while a message waits for agy's card is made at once", async () => {
-  const { trace } = await runModel(cardHoldingMessage("plan"));
-
-  expect(isBeforeEnd(trace, answerOf(trace, "set_permission_mode"))).toBe(true);
 });
 
 test("a model change sent after a message waiting for a card is made first, and the message runs on the answer", async () => {
@@ -151,16 +147,11 @@ function ownCardThen(close: QuietOp): readonly QuietOp[] {
   return [{ kind: "user" }, END_TURN, { kind: "start_session" }, LATER, close];
 }
 
-test("the translator's own card aborted by agy hanging up runs the message that waited for it", async () => {
-  const { trace } = await runQuietModel(ownCardThen({ kind: "hang_up" }), false);
-
-  expect(isBeforeEnd(trace, lastGivenOf(trace))).toBe(true);
-});
-
-test("the translator's own card timing out runs the message that waited for it", async () => {
-  const { trace } = await runQuietModel(ownCardThen({ kind: "outwait" }), false);
-
-  expect(isBeforeEnd(trace, lastGivenOf(trace))).toBe(true);
+test("the translator's own card aborted by agy hanging up, or timing out, runs the message that waited for it", async () => {
+  for (const kind of ["hang_up", "outwait"] as const) {
+    const { trace } = await runQuietModel(ownCardThen({ kind }), false);
+    expect(isBeforeEnd(trace, lastGivenOf(trace)), kind).toBe(true);
+  }
 });
 
 test("Send now on a message waiting for agy's card sends it in place of an answer, so applied is true", async () => {

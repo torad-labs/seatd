@@ -21,8 +21,9 @@ import { recordField } from "./acp-json.policy.ts";
  * What Desktop is told of a command whose row its connection's folder did not record, once that connection is lost:
  * the row was never recoverable, and is not shown as if it were. It stays listed, says that its state is not known,
  * and its Stop is refused with nothing signalled, with no `agy` open and on the next one. Through the real session,
- * drawer, witnesses, hook, shims, folders and a real shell; the record's write is refused by the file system itself,
- * and the lease is withheld as a host with none withholds it.
+ * drawer, witnesses, hook, shims, folders and a real shell; the record's write is refused by the file system itself.
+ * The other ways a row comes not to be recorded, a host with no lease among them, leave the same row
+ * (`acp-carried-unkept.adapter.integration.test.ts`).
  */
 
 afterAll(endOwned);
@@ -106,29 +107,6 @@ test(
         endEach(started);
       }
     });
-  },
-  CARRIED_TEST_MS,
-);
-
-test(
-  "a command of a connection whose folder was held by no lease is shown as of a state not known after its agy is lost, though its folder went with the connection: its Stop is refused and nothing is signalled",
-  async () => {
-    await inReconnectScene(
-      async (scene) => {
-        const started: End[] = [];
-        try {
-          const { old, shell, row } = await lostWithCommand(scene, started);
-          await lose(scene, old);
-
-          expect(await toldOf(scene, { row, shell })).toEqual(UNRESOLVED);
-          const folder = await Bun.$`test -d ${old.dir}`.nothrow().quiet();
-          expect(folder.exitCode).toBe(1);
-        } finally {
-          endEach(started);
-        }
-      },
-      { isUnleased: true },
-    );
   },
   CARRIED_TEST_MS,
 );

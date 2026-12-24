@@ -70,16 +70,15 @@ async function failedOnFollowUp(scene: Scene): Promise<void> {
   await scene.finish({ kind: "refused", message: "Internal error" });
 }
 
-test.each([
-  { what: "says no more", end: silentAfterwards },
-  { what: "goes on with a message agy fails", end: failedOnFollowUp },
-])("a peer message is still unanswered when its turn $what after a drop", async ({ end }) => {
-  const dropped = await startSession({ argv: RESUME_ARGV, existingTranscript: OWED.join("\n") });
-  emitText(dropped.agy, "I will look at it.");
-  await dropped.finish(gaveUp());
-  await end(dropped);
-  await dropped.close();
-  expect(await handedNext(dropped)).toContain(UNANSWERED);
+test("a peer message is still unanswered when its turn says no more after a drop, or goes on with a message agy fails", async () => {
+  for (const end of [silentAfterwards, failedOnFollowUp]) {
+    const dropped = await startSession({ argv: RESUME_ARGV, existingTranscript: OWED.join("\n") });
+    emitText(dropped.agy, "I will look at it.");
+    await dropped.finish(gaveUp());
+    await end(dropped);
+    await dropped.close();
+    expect(await handedNext(dropped), end.name).toContain(UNANSWERED);
+  }
 });
 
 test("a peer message handed to a turn that fails on a drop is agy's, and still unanswered", async () => {

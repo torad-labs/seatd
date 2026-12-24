@@ -89,7 +89,7 @@ function observe(world: ObservingWorld, process: SeatProcess): Promise<TerminalW
 }
 
 describe("what the holder says of a leader waiting on its terminal", () => {
-  test("is passed on when nothing about the terminal changed while it was asked", async () => {
+  test("only an observation completed while the process is tracked reaches its caller", async () => {
     const world = observingWorld();
     const { process } = await spawnedIn(world);
 
@@ -98,6 +98,11 @@ describe("what the holder says of a leader waiting on its terminal", () => {
     world.answer(SEEN_WAITING);
 
     expect(await asked).toEqual(SEEN_WAITING);
+    const late = observe(world, process);
+    await settle();
+    process[Symbol.dispose]();
+    world.answer(SEEN_WAITING);
+    expect(await late).toMatchObject({ cpuTicks: null, hasTerminalInputWait: false });
   });
 
   test("is withheld when the holder was reconnected while it was asked: the answer belongs to a connection that ended", async () => {
@@ -109,18 +114,6 @@ describe("what the holder says of a leader waiting on its terminal", () => {
     world.memory.dropConnection();
     world.clock.advance(DEFAULT_HOLDING_LIMITS.retryMs);
     await settle();
-    world.answer(SEEN_WAITING);
-
-    expect(await asked).toMatchObject({ cpuTicks: null, hasTerminalInputWait: false });
-  });
-
-  test("is withheld when the seat let its process go while it was asked", async () => {
-    const world = observingWorld();
-    const { process } = await spawnedIn(world);
-
-    const asked = observe(world, process);
-    await settle();
-    process[Symbol.dispose]();
     world.answer(SEEN_WAITING);
 
     expect(await asked).toMatchObject({ cpuTicks: null, hasTerminalInputWait: false });

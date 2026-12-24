@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
-  type ModeRecord,
   modeAnswered,
   modeCarried,
   modeRequested,
   modeSaid,
+  modeUnanswerable,
   newModeRecord,
 } from "./pipe-mode-record.policy.ts";
 
@@ -13,273 +13,108 @@ import {
  * it came. A request counts by its outcome: a refused or unanswered one changes nothing, unless it could only
  * restrict the session (to plan, or off a settled bypass). No mode at all means the first launch's own argv.
  */
+const BYPASS = "bypassPermissions";
 
-type Event =
-  | readonly ["ask", string, string]
-  | readonly ["accept", string]
-  | readonly ["refuse", string]
-  | readonly ["said", string]
-  | readonly ["carry"];
-
-function after(record: ModeRecord, event: Event): ModeRecord {
-  const [kind, first, second] = event;
-  if (kind === "ask") {
-    return modeRequested(record, first, second);
+test("an unanswered, unmatchable or refused request can only restrict; acceptance sets the exact seed", () => {
+  for (const [launched, mode, restricted] of [
+    ["default", "acceptEdits", undefined],
+    ["default", BYPASS, undefined],
+    ["default", "plan", "plan"],
+    [undefined, "plan", "plan"],
+    [BYPASS, "default", "default"],
+  ] as const) {
+    const label = `${launched} to ${mode}`;
+    const start = newModeRecord(launched);
+    const asked = modeRequested(start, "a", mode);
+    expect(modeCarried(start).carried, label).toBeUndefined();
+    expect(modeCarried(asked).carried, label).toBe(restricted);
+    expect(modeCarried(modeUnanswerable(start, mode)).carried, label).toBe(restricted);
+    expect(modeCarried(modeAnswered(asked, "a", false)).carried, label).toBe(restricted);
+    expect(modeCarried(modeAnswered(asked, "a", true)).carried, label).toBe(mode);
   }
-  if (kind === "accept") {
-    return modeAnswered(record, first, true);
+});
+
+test("leaving accepted plan on refusal is impossible on both the original and the replacement", () => {
+  for (const launched of ["default", BYPASS]) {
+    const asked = modeRequested(newModeRecord(launched), "a", "plan");
+    const accepted = modeAnswered(asked, "a", true);
+    for (const program of [accepted, modeCarried(accepted)]) {
+      const move = modeRequested(program, "b", "default");
+      expect(
+        modeCarried(modeAnswered(move, "b", false)).carried,
+        `${launched} program ${program.program}`,
+      ).toBe("plan");
+    }
   }
-  if (kind === "refuse") {
-    return modeAnswered(record, first, false);
+});
+
+test("a changed status supersedes a refusal regardless of arrival order, but an acceptance can override it", () => {
+  const reported = "acceptEdits";
+  for (const [launched, mode, earlier] of [
+    ["default", BYPASS, reported],
+    ["default", "plan", "plan"],
+    [BYPASS, "plan", "plan"],
+  ] as const) {
+    const start = newModeRecord(launched);
+    const before = modeRequested(modeSaid(start, reported), "a", mode);
+    const asked = modeRequested(start, "a", mode);
+    const during = modeSaid(asked, reported);
+    const label = `${launched} to ${mode}`;
+    expect(modeCarried(during).carried, label).toBe(reported);
+    expect(modeCarried(modeAnswered(during, "a", false)).carried, label).toBe(reported);
+    expect(modeCarried(modeAnswered(during, "a", true)).carried, label).toBe(mode);
+    const accepted = modeAnswered(asked, "a", true);
+    expect(modeCarried(modeSaid(accepted, reported)).carried, label).toBe(reported);
+    expect(modeCarried(modeAnswered(before, "a", false)).carried, label).toBe(earlier);
   }
-  if (kind === "said") {
-    return modeSaid(record, first);
+});
+
+test("a second request restricts only an accepted bypass, not one merely pending", () => {
+  const first = modeRequested(newModeRecord("default"), "a", BYPASS);
+  for (const mode of ["acceptEdits", "default"]) {
+    const both = modeRequested(first, "b", mode);
+    const firstRefused = modeAnswered(both, "a", false);
+    expect(modeCarried(modeAnswered(firstRefused, "b", false)).carried, mode).toBeUndefined();
+    expect(modeCarried(modeAnswered(firstRefused, "b", true)).carried, mode).toBe(mode);
+    const secondRefused = modeAnswered(both, "b", false);
+    expect(modeCarried(modeAnswered(secondRefused, "a", false)).carried, mode).toBeUndefined();
+    const firstAccepted = modeAnswered(both, "a", true);
+    expect(modeCarried(modeAnswered(firstAccepted, "b", false)).carried, mode).toBe(mode);
   }
-  return modeCarried(record);
-}
+});
 
-interface Row {
-  readonly name: string;
-  readonly launched: string | undefined;
-  readonly events: readonly Event[];
-  /** The mode the next replacement is started in. */
-  readonly carried: string | undefined;
-}
+test("unknown and previous-program answers cannot grant bypass", () => {
+  const start = newModeRecord("default");
+  expect(modeCarried(modeAnswered(modeAnswered(start, "z", true), "z", false)).carried).toBeUndefined();
+  const next = modeCarried(modeRequested(start, "a", BYPASS));
+  expect(modeCarried(modeAnswered(next, "a", true)).carried).toBeUndefined();
+});
 
-const ROWS: readonly Row[] = [
-  { name: "nothing asked: the launch's own argv", launched: "default", events: [], carried: undefined },
-  {
-    name: "accepted",
-    launched: "default",
-    events: [
-      ["ask", "a", "acceptEdits"],
-      ["accept", "a"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "refused",
-    launched: "default",
-    events: [
-      ["ask", "a", "acceptEdits"],
-      ["refuse", "a"],
-    ],
-    carried: undefined,
-  },
-  {
-    name: "unanswered counts as refused",
-    launched: "default",
-    events: [["ask", "a", "acceptEdits"]],
-    carried: undefined,
-  },
-  {
-    name: "to plan, refused: kept",
-    launched: "default",
-    events: [
-      ["ask", "a", "plan"],
-      ["refuse", "a"],
-    ],
-    carried: "plan",
-  },
-  { name: "to plan, unanswered: kept", launched: undefined, events: [["ask", "a", "plan"]], carried: "plan" },
-  {
-    name: "off a launch's bypass, refused: kept",
-    launched: "bypassPermissions",
-    events: [
-      ["ask", "a", "default"],
-      ["refuse", "a"],
-    ],
-    carried: "default",
-  },
-  {
-    name: "off an accepted bypass, refused: kept",
-    launched: "default",
-    events: [
-      ["ask", "a", "bypassPermissions"],
-      ["accept", "a"],
-      ["ask", "b", "default"],
-      ["refuse", "b"],
-    ],
-    carried: "default",
-  },
-  {
-    name: "out of plan, refused: plan",
-    launched: "default",
-    events: [
-      ["ask", "a", "plan"],
-      ["accept", "a"],
-      ["ask", "b", "default"],
-      ["refuse", "b"],
-    ],
-    carried: "plan",
-  },
-  {
-    name: "a refusal goes back to what the program said",
-    launched: "default",
-    events: [
-      ["said", "acceptEdits"],
-      ["ask", "a", "bypassPermissions"],
-      ["refuse", "a"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "what the program says stands over a request before it, whatever its answer",
-    launched: "default",
-    events: [
-      ["ask", "a", "bypassPermissions"],
-      ["said", "acceptEdits"],
-      ["refuse", "a"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "an acceptance after the program said another mode is the later word",
-    launched: "bypassPermissions",
-    events: [
-      ["ask", "a", "default"],
-      ["said", "bypassPermissions"],
-      ["accept", "a"],
-    ],
-    carried: "default",
-  },
-  {
-    name: "what the program says after an acceptance is the later word",
-    launched: "default",
-    events: [
-      ["ask", "a", "plan"],
-      ["accept", "a"],
-      ["said", "acceptEdits"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "what the program says after a move to plan was asked stands, when plan is then refused",
-    launched: "bypassPermissions",
-    events: [
-      ["ask", "a", "plan"],
-      ["said", "acceptEdits"],
-      ["refuse", "a"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "what the program says after a move to plan was asked stands, when plan is never answered",
-    launched: "bypassPermissions",
-    events: [
-      ["ask", "a", "plan"],
-      ["said", "acceptEdits"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "two asked, the first refused: the second stands on the mode before the first",
-    launched: "default",
-    events: [
-      ["ask", "a", "bypassPermissions"],
-      ["ask", "b", "acceptEdits"],
-      ["refuse", "a"],
-      ["refuse", "b"],
-    ],
-    carried: undefined,
-  },
-  {
-    name: "two asked, the first refused, the second accepted",
-    launched: "default",
-    events: [
-      ["ask", "a", "bypassPermissions"],
-      ["ask", "b", "acceptEdits"],
-      ["refuse", "a"],
-      ["accept", "b"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "a bypass only asked for is no bypass to move off: both refused, the mode before both",
-    launched: "default",
-    events: [
-      ["ask", "a", "bypassPermissions"],
-      ["ask", "b", "acceptEdits"],
-      ["refuse", "b"],
-      ["refuse", "a"],
-    ],
-    carried: undefined,
-  },
-  {
-    name: "off a bypass accepted while the move off it waits, refused: kept",
-    launched: "default",
-    events: [
-      ["ask", "a", "bypassPermissions"],
-      ["ask", "b", "acceptEdits"],
-      ["accept", "a"],
-      ["refuse", "b"],
-    ],
-    carried: "acceptEdits",
-  },
-  {
-    name: "an answer that comes after the program was replaced changes nothing",
-    launched: "default",
-    events: [["ask", "a", "bypassPermissions"], ["carry"], ["accept", "a"]],
-    carried: undefined,
-  },
-  {
-    name: "a carried mode is the next program's launch: a refusal goes back to it",
-    launched: "bypassPermissions",
-    events: [["ask", "a", "plan"], ["accept", "a"], ["carry"], ["ask", "b", "default"], ["refuse", "b"]],
-    carried: "plan",
-  },
-  {
-    name: "an answer to a request never asked changes nothing",
-    launched: "default",
-    events: [
-      ["accept", "z"],
-      ["refuse", "z"],
-    ],
-    carried: undefined,
-  },
-  {
-    name: "a request asked again under the same id leaves the earlier one refused: a bypass is dropped",
-    launched: "default",
-    events: [
-      ["ask", "a", "bypassPermissions"],
-      ["ask", "a", "acceptEdits"],
-      ["refuse", "a"],
-    ],
-    carried: undefined,
-  },
-  {
-    name: "a request asked again under the same id leaves the earlier one refused: a move to plan is kept",
-    launched: "default",
-    events: [
-      ["ask", "a", "plan"],
-      ["ask", "a", "bypassPermissions"],
-      ["refuse", "a"],
-    ],
-    carried: "plan",
-  },
-];
+test("reusing an open id and evicting the oldest request both settle it as refused", () => {
+  const kept = 32;
+  for (const [mode, reused, carried] of [
+    [BYPASS, "acceptEdits", undefined],
+    ["plan", BYPASS, "plan"],
+  ] as const) {
+    const first = modeRequested(newModeRecord("default"), "first", mode);
+    const second = modeRequested(first, "first", reused);
+    expect(
+      second.open.map((request) => request.mode),
+      mode,
+    ).toEqual([reused]);
+    expect(modeCarried(modeAnswered(second, "first", false)).carried, mode).toBe(carried);
 
-describe("the mode a replacement is started in, after", () => {
-  test.each(ROWS)("$name", (row) => {
-    const record = row.events.reduce(after, newModeRecord(row.launched));
-    expect(modeCarried(record).carried).toBe(row.carried);
-  });
-
-  test.each([
-    { name: "a bypass is not the replacement's", first: "bypassPermissions", carried: undefined },
-    { name: "a move to plan is still asked of the replacement", first: "plan", carried: "plan" },
-  ])(
-    "unanswered requests are kept in bounded number, the one dropped for room settled as refused: $name",
-    (row) => {
-      const kept = 32;
-      let record = modeRequested(newModeRecord("default"), "first", row.first);
-      for (let asked = 0; asked < kept; asked += 1) {
-        record = modeRequested(record, `later-${asked}`, "acceptEdits");
-      }
-      expect(record.open).toHaveLength(kept);
-      // Its answer, coming late, changes nothing.
-      expect(modeAnswered(record, "first", true)).toBe(record);
-      expect(modeCarried(record).carried).toBe(row.carried);
-    },
-  );
+    let record = first;
+    for (let ask = 0; ask < kept - 1; ask += 1) {
+      record = modeRequested(record, `later-${ask}`, "acceptEdits");
+    }
+    expect(record.open, mode).toHaveLength(kept);
+    expect(record.open[0]?.id, mode).toBe("first");
+    expect(modeAnswered(record, "first", true).settled, mode).toBe(mode);
+    record = modeRequested(record, `later-${kept - 1}`, "acceptEdits");
+    expect(record.open, mode).toHaveLength(kept);
+    expect(record.open[0]?.id, mode).toBe("later-0");
+    expect(modeAnswered(record, "first", true), mode).toBe(record);
+    expect(modeCarried(record).carried, mode).toBe(carried);
+  }
 });

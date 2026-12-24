@@ -22,12 +22,15 @@ const { freshHome, bootOver } = memoryHolderRig(cleanups);
 
 afterEach(cleanups.runAll);
 
-test("a run whose Done was recorded before its daemon ended is stopped by the daemon that takes it over", async () => {
+test("after a crash between Done and stop, takeover stops only the completed run", async () => {
   const home = await freshHome();
   const holder = memoryHolder();
   const first = await bootOver(home, holder);
   const spawned = unwrap(await first.host.spawn({ seat: SEAT, provider: "claude" }));
   const terminal = terminalOf(holder, spawned.pid);
+  const other = "working";
+  const working = unwrap(await first.host.spawn({ seat: other, provider: "claude" }));
+  const survivor = terminalOf(holder, working.pid);
   const asSeat = unwrap(
     await createSeatdClient({ socketPath: first.root.config.socketPath, token: spawned.token }),
   );
@@ -53,23 +56,11 @@ test("a run whose Done was recorded before its daemon ended is stopped by the da
     state: "done",
     result: RESULT,
   });
-});
 
-test("a run taken over without a Done keeps running", async () => {
-  const home = await freshHome();
-  const holder = memoryHolder();
-  const first = await bootOver(home, holder);
-  const spawned = unwrap(await first.host.spawn({ seat: SEAT, provider: "claude" }));
-  const terminal = terminalOf(holder, spawned.pid);
-  first.root.signals.fail(new Error("the daemon ended with the run working"));
-  expect(await drive(first.root, first.exited)).toBe(1);
-  expect(await first.stop()).toBe(1);
-
-  const second = await bootOver(home, holder);
-  expect(unwrap(await second.host.result({ seat: SEAT }))).toMatchObject({
+  expect(unwrap(await second.host.result({ seat: other }))).toMatchObject({
     state: "running",
-    episode: spawned.episode,
+    episode: working.episode,
   });
-  expect(unwrap(await second.host.alive(SEAT)).isAlive).toBe(true);
-  expect(terminal.signals).toEqual([]);
+  expect(unwrap(await second.host.alive(other)).isAlive).toBe(true);
+  expect(survivor.signals).toEqual([]);
 });

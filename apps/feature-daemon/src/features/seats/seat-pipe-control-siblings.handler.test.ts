@@ -11,28 +11,39 @@ import {
 const MODEL = "claude-opus-4-6";
 const ACTION = { kind: "setModel", model: MODEL } as const;
 
-test.each(["uncertain", "refused", "transport"] as const)(
-  "a %s result never reroutes to another Desktop or the local program",
-  async (errorKind) => {
-    const target = makeSeat("target", "local_t");
-    const sibling = makeSeat("sibling", "local_s");
-    const world = createWorld([target, sibling]);
+test("no failed model switch reroutes to a sibling or local program, and each failure belongs to its own command", async () => {
+  const target = makeSeat("target", "local_t");
+  const sibling = makeSeat("sibling", "local_s");
+  const world = createWorld([target, sibling]);
+  const unrelated = pollLauncher(world.inputs, sibling, ["desktop-set-model"]);
+  const ids = new Set<string>();
+  const reason = "Desktop did not confirm the change";
+  const denied = { kind: "refused", failure: { code: "BACKEND_DENIED", reason } } as const;
+  for (const [errorKind, expected] of [
+    [
+      "uncertain",
+      { kind: "reply", result: { seat: target.seat, kind: "setModel", status: "uncertain", reason } },
+    ],
+    ["refused", denied],
+    ["transport", denied],
+  ] as const) {
     const poll = pollLauncher(world.inputs, target, ["desktop-set-model", "pipe-set-model"]);
-    const unrelated = pollLauncher(world.inputs, sibling, ["desktop-set-model"]);
     const result = world.callControl({ seat: target.seat, action: ACTION, shouldReportUncertain: true });
     const command = await expectCommand(poll);
-    expect(command).toMatchObject({ kind: "desktopSetModel", hostSession: "self", model: MODEL });
-    const reason = "Desktop did not confirm the change";
+    expect(command, errorKind).toEqual({
+      id: command.id,
+      kind: "desktopSetModel",
+      hostSession: "self",
+      model: MODEL,
+    });
+    expect(ids.has(command.id), errorKind).toBe(false);
+    ids.add(command.id);
     await reportOutcome(world.inputs, target, { id: command.id, ok: false, errorKind, reason });
-    let expected: object = { kind: "refused", failure: { code: "BACKEND_DENIED", reason } };
-    if (errorKind === "uncertain") {
-      expected = { kind: "reply", result: { kind: "setModel", status: "uncertain", reason } };
-    }
-    expect(await result).toMatchObject(expected);
-    world.inputs.onSeatEnded(sibling.seat, sibling.token);
-    expect(await unrelated).toEqual({ ok: true, value: { next: undefined } });
-  },
-);
+    expect(await result, errorKind).toEqual(expected);
+  }
+  world.inputs.onSeatEnded(sibling.seat, sibling.token);
+  expect(await unrelated).toEqual({ ok: true, value: { next: undefined } });
+});
 
 test("a caller gone before dispatch cannot switch the session", async () => {
   const target = makeSeat("target", "local_t");

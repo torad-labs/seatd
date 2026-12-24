@@ -39,7 +39,7 @@ function resumedHarness(first: FakeAgy): {
   return { transcriptRef, harness };
 }
 
-test("a turn appended during the failed adoption rides the retry: A and B reach agy exactly once, in order", async () => {
+test("an undelivered resume handoff survives a failed adoption, and a turn appended meanwhile rides the retry: A and B reach agy exactly once, in order", async () => {
   const first = scriptedAgy();
   const second = scriptedAgy();
   const { transcriptRef, harness } = resumedHarness(first);
@@ -61,6 +61,7 @@ test("a turn appended during the failed adoption rides the retry: A and B reach 
 
   expect(findControlReply(harness.emitted, "init-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
   const promptCall = second.calls.find((call) => call.method === "prompt");
+  expect(promptCall?.params.context).toEqual([expect.stringContaining("UNSENT_TURN_CONTEXT")]);
   const told = JSON.stringify(promptCall?.params);
   const aIndex = told.indexOf("UNSENT_TURN_CONTEXT");
   const bIndex = told.indexOf("A newer turn B");
@@ -75,26 +76,6 @@ test("a turn appended during the failed adoption rides the retry: A and B reach 
   );
   expect(adoptionWrites).toHaveLength(1);
   expect(harness.sessionMapWrites.at(-1)?.mapping.lastSyncedUuid).not.toBe("u-behind");
-});
-
-test("an undelivered resume handoff survives a failed adoption and reaches the retried agy", async () => {
-  const first = scriptedAgy();
-  const second = scriptedAgy();
-  const { harness } = resumedHarness(first);
-  const stdin = createLineStream();
-  const deps = adoptingDeps(startingInTurn(harness, [first, second]));
-  const running = runAcpSession(deps, stdin.iterable);
-
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push(userLine("u-next"));
-  await waitUntil(() => turnResults(harness.emitted).length === 1);
-  stdin.end();
-  await running;
-
-  expect(findControlReply(harness.emitted, "init-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
-  const promptCall = second.calls.find((call) => call.method === "prompt");
-  expect(promptCall?.params.context).toEqual([expect.stringContaining("UNSENT_TURN_CONTEXT")]);
 });
 
 test("an MCP resync failure during post-open adoption does not poison subsequent opens", async () => {

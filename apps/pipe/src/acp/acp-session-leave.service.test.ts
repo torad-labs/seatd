@@ -92,58 +92,6 @@ function listsAndResults(frames: readonly JsonRecord[]): readonly string[] {
   return sent;
 }
 
-interface PermissionEnd {
-  readonly when: string;
-  readonly ops: readonly ModelOp[];
-  readonly notifications: readonly string[];
-}
-
-/** With no finish operation the model closes Desktop's input and lets the agent finish the prompt. */
-const PERMISSION_ENDS: readonly PermissionEnd[] = [
-  { when: "agy cancels the turn", ops: [INTERRUPTED], notifications: ["stopped"] },
-  { when: "agy ends the turn", ops: [ENDED], notifications: [] },
-  { when: "the prompt fails", ops: [{ kind: "finish", end: "failed" }], notifications: [] },
-  { when: "Desktop closes its input", ops: [], notifications: [] },
-  { when: "agy exits", ops: [{ kind: "exit" }], notifications: [] },
-];
-
-test.each(
-  PERMISSION_ENDS.flatMap((end) => [
-    { ...end, how: "unanswered", ops: [...ASKED, ...end.ops] },
-    { ...end, how: "refused", ops: [...ASKED, answered(false), ...end.ops] },
-  ]),
-)(
-  "a command whose card was $how is never listed when $when: only cancellation sends a stopped notification",
-  async ({ ops, notifications }) => {
-    const found = await runModel(ops);
-    const frames = framesOf(found.trace);
-    const told = toldOf(frames);
-
-    expect(told.row).toBeDefined();
-    expect(told.ends).toEqual(notifications);
-    expect(listsAndResults(frames)).toEqual(["result"]);
-    expect(frames.some((frame) => frame.subtype === "task_progress")).toBe(false);
-    expect(unexcused(found)).toEqual([]);
-  },
-);
-
-test.each([
-  { ended: "as cancelled", end: INTERRUPTED },
-  { ended: "by itself", end: ENDED },
-])(
-  "a command whose permission card Desktop allowed may be running when agy ends the turn $ended: its row is told no end, and the list that names it is sent before the turn's result",
-  async ({ end }) => {
-    const found = await runModel([...ASKED, answered(true), end]);
-    const frames = untilResult(framesOf(found.trace));
-    const told = toldOf(frames);
-
-    expect(told.row).toBeDefined();
-    expect(told.ends).toEqual([]);
-    expect(told.lists).toEqual([[told.row]]);
-    expect(listsAndResults(frames)).toEqual(["list", "result"]);
-  },
-);
-
 const MODEL = "--model=claude-antigravity--gem-4-neon";
 const COMMAND: JsonRecord = {
   toolCallId: "bash-1",
@@ -234,59 +182,101 @@ function cardsAsked(frames: readonly JsonRecord[]): number {
   return frames.filter((frame) => recordField(frame, "request")?.subtype === "can_use_tool").length;
 }
 
-/** How `agy` ends the prompt over the open call. */
-const STOP_REASONS = [
-  { ended: "as cancelled", stopReason: "cancelled", refusedEnds: ["stopped"] },
-  { ended: "by itself", stopReason: "end_turn", refusedEnds: [] },
+/** The same row contract applies whether Desktop or the local mode answered agy's question. */
+function commandOutcome(frames: readonly JsonRecord[]): {
+  readonly hasRow: boolean;
+  readonly ends: readonly unknown[];
+  readonly listed: readonly (readonly boolean[])[];
+  readonly order: readonly string[];
+  readonly hasProgress: boolean;
+} {
+  const { row, ends, lists } = toldOf(frames);
+  return {
+    hasRow: row !== undefined,
+    ends,
+    listed: lists.map((list) => list.map((id) => id === row)),
+    order: listsAndResults(frames),
+    hasProgress: frames.some((frame) => frame.subtype === "task_progress"),
+  };
+}
+
+const STOP_REASONS: readonly { stopReason: string; end: ModelOp; refusedEnds: readonly string[] }[] = [
+  { stopReason: "cancelled", end: INTERRUPTED, refusedEnds: ["stopped"] },
+  { stopReason: "end_turn", end: ENDED, refusedEnds: [] },
 ];
 
-test.each(STOP_REASONS)(
-  "a command the permission mode refused without a card is never listed when agy ends the turn $ended: only cancellation sends a stopped notification",
-  async ({ stopReason, refusedEnds }) => {
-    const run = await endedOnceAnswered({ mode: "dontAsk", call: COMMAND, stopReason });
-    const told = toldOf(run.frames);
+test("a command is listed before the result only with leave, whether granted by Desktop or by the local mode", async () => {
+  for (const { stopReason, end, refusedEnds } of STOP_REASONS) {
+    const refused = { hasRow: true, ends: refusedEnds, listed: [], order: ["result"], hasProgress: false };
+    const granted = {
+      hasRow: true,
+      ends: [],
+      listed: [[true]],
+      order: ["list", "result"],
+      hasProgress: expect.any(Boolean),
+    };
+    for (const [mode, decision, shown, expected] of [
+      ["dontAsk", "refuse", (frames: readonly JsonRecord[]): readonly JsonRecord[] => frames, refused],
+      ["bypassPermissions", "allow", untilResult, granted],
+    ] as const) {
+      const isAllowed = decision === "allow";
+      const label = `${stopReason} / ${mode}`;
+      const local = await endedOnceAnswered({ mode, call: COMMAND, stopReason });
+      expect(local.answers, label).toEqual([expect.objectContaining({ id: "bash-1", decision })]);
+      expect(cardsAsked(local.frames), label).toBe(0);
+      expect(commandOutcome(shown(local.frames)), label).toEqual(expected);
 
-    expect(run.answers).toEqual([expect.objectContaining({ id: "bash-1", decision: "refuse" })]);
-    expect(cardsAsked(run.frames)).toBe(0);
-    expect(told.row).toBeDefined();
-    expect(told.ends).toEqual(refusedEnds);
-    expect(listsAndResults(run.frames)).toEqual(["result"]);
-  },
-);
+      const card = await runModel([...ASKED, answered(isAllowed), end]);
+      const frames = framesOf(card.trace);
+      expect(cardsAsked(frames), label).toBe(1);
+      expect(commandOutcome(shown(frames)), `${stopReason} / Desktop ${decision}`).toEqual(expected);
+      expect(unexcused(card), label).toEqual([]);
+    }
+    const waiting = await runModel([...ASKED, end]);
+    expect(commandOutcome(framesOf(waiting.trace)), `${stopReason} / unanswered`).toEqual(refused);
+    expect(unexcused(waiting), stopReason).toEqual([]);
+  }
+});
 
-test.each(STOP_REASONS)(
-  "a command the permission mode allowed here, with no card, may be running when agy ends the turn $ended: its row is told no end, and the list that names it is sent before the turn's result",
-  async ({ stopReason }) => {
-    const run = await endedOnceAnswered({ mode: "bypassPermissions", call: COMMAND, stopReason });
-    const frames = untilResult(run.frames);
-    const told = toldOf(frames);
+// With no finish operation the model closes Desktop's input and lets the agent finish the prompt.
+test("losing the prompt silently retires both unanswered and refused commands", async () => {
+  const endings: Readonly<Record<string, readonly ModelOp[]>> = {
+    failed: [{ kind: "finish", end: "failed" }],
+    inputClosed: [],
+    exit: [{ kind: "exit" }],
+  };
+  for (const [how, ops] of Object.entries(endings)) {
+    for (const decision of [[], [answered(false)]]) {
+      const label = `${how} / ${decision.length} answers`;
+      const found = await runModel([...ASKED, ...decision, ...ops]);
+      expect(commandOutcome(framesOf(found.trace)), label).toEqual({
+        hasRow: true,
+        ends: [],
+        listed: [],
+        order: ["result"],
+        hasProgress: false,
+      });
+      expect(unexcused(found), label).toEqual([]);
+    }
+  }
+});
 
-    expect(run.answers).toEqual([expect.objectContaining({ id: "bash-1", decision: "allow" })]);
-    expect(cardsAsked(run.frames)).toBe(0);
-    expect(told.row).toBeDefined();
-    expect(told.ends).toEqual([]);
-    expect(told.lists).toEqual([[told.row]]);
-    expect(listsAndResults(frames)).toEqual(["list", "result"]);
-  },
-);
-
-test.each(STOP_REASONS)(
-  "a place the rules deny is refused here, with no card, and a place has no row: when agy ends the turn $ended no row is ended, and no list of running rows is sent",
-  async ({ stopReason }) => {
+test("a place denied by rule has neither a card nor a command row under either turn ending", async () => {
+  for (const { stopReason } of STOP_REASONS) {
     const run = await endedOnceAnswered({
       mode: "default",
       call: PLACE,
       stopReason,
       permissions: { deny: [START_SESSION] },
     });
-    const told = toldOf(run.frames);
-
-    expect(run.rules).toBe("success");
-    expect(run.answers).toEqual([expect.objectContaining({ id: "place-1", decision: "refuse" })]);
-    expect(cardsAsked(run.frames)).toBe(0);
-    // A place is a tool's call, never a command: Desktop is shown no row for it, so there is none to end or to list.
-    expect(told.row).toBeUndefined();
-    expect(run.frames.filter((frame) => frame.subtype === "task_notification")).toEqual([]);
-    expect(told.lists).toEqual([]);
-  },
-);
+    expect(run.rules, stopReason).toBe("success");
+    expect(run.answers, stopReason).toEqual([expect.objectContaining({ id: "place-1", decision: "refuse" })]);
+    expect(cardsAsked(run.frames), stopReason).toBe(0);
+    expect(toldOf(run.frames), stopReason).toEqual({ row: undefined, ends: [], lists: [] });
+    expect(
+      run.frames.filter((frame) => frame.subtype === "task_notification"),
+      stopReason,
+    ).toEqual([]);
+    expect(listsAndResults(run.frames), stopReason).toEqual(["result"]);
+  }
+});

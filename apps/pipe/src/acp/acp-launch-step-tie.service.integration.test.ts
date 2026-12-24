@@ -59,25 +59,21 @@ async function cameOf(ops: readonly ModelOp[]): Promise<{
 }
 
 test.each(STATES)(
-  "a launch announced under a waiting use's id at another step is not the waiting use's, its row $state: its Stop is refused, nothing is signalled, and the command runs on",
+  "a waiting call's Stop follows its announced step, not just the id, $state",
   async ({ after }) => {
-    expect(await cameOf([...WAITING, NEXT_USES_LAUNCH, ...after, stopped(1)])).toEqual({
-      violations: [],
-      stops: [{ answer: "refused", ended: 0 }],
-      running: 1,
-    });
-  },
-  TEST_MS,
-);
-
-test.each(STATES)(
-  "a waiting use's own launch, announced as the task agy named it and come after that word, is still its, its row $state: its Stop ends that command",
-  async ({ after }) => {
-    expect(await cameOf([...LAUNCHED_LATE, ...after, stopped(1)])).toEqual({
-      violations: [],
-      stops: [{ answer: "success", ended: 1 }],
-      running: 0,
-    });
+    // A blanket refusal would spare the stranger too. Hold the waiting row and its
+    // connection history fixed and vary only which use the hook saw.
+    const evidence = [
+      ["another step", [...WAITING, NEXT_USES_LAUNCH], "refused", 0, 1],
+      ["the waiting use's own step", LAUNCHED_LATE, "success", 1, 0],
+    ] as const;
+    for (const [label, uses, answer, ended, running] of evidence) {
+      expect(await cameOf([...uses, ...after, stopped(1)]), label).toEqual({
+        violations: [],
+        stops: [{ answer, ended }],
+        running,
+      });
+    }
   },
   TEST_MS,
 );

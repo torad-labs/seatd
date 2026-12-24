@@ -88,8 +88,35 @@ const server=new ActionServer({...launch,status:"ready"},{
 boundary("before");
 server.daemon.pipeInput({token:server.ownerToken,action:message});
 `;
-for (const point of ["before", "accepted", "uncertain", "write", "applied"] as const) {
-  test(`recover after process death at ${point}`, async () => {
+function recoveredServer(journal: ActionLedger, witnessed: string[]): ActionServer {
+  return new ActionServer(
+    { ...launch, status: "ready" },
+    {
+      journal,
+      driver: {
+        entity: () => undefined,
+        activity: () => ({ generation: 1, active: [] }),
+        actuate(): Promise<{ outcome: "applied" }> {
+          witnessed.push("wrote");
+          return Promise.resolve({ outcome: "applied" });
+        },
+      },
+      publish: () => undefined,
+      fault(cause: unknown): never {
+        throw cause;
+      },
+    },
+  );
+}
+
+test("a crash can replay an admission but never a fenced write, even after late evidence", async () => {
+  for (const [point, receipt, beforeRestart, afterRetry] of [
+    ["before", { error: "missing" }, [], ["wrote"]],
+    ["accepted", { outcome: "uncertain" }, [], ["wrote"]],
+    ["uncertain", { outcome: "uncertain" }, [], []],
+    ["write", { outcome: "uncertain" }, ["wrote"], ["wrote"]],
+    ["applied", { outcome: "applied" }, ["wrote"], ["wrote"]],
+  ] as const) {
     using place = fixture();
     const child = Bun.spawn([process.execPath, "-e", CHILD, place.directory, point], {
       cwd: `${import.meta.dir}/../..`,
@@ -101,47 +128,24 @@ for (const point of ["before", "accepted", "uncertain", "write", "applied"] as c
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    expect(errors).toBe("");
-    expect(exit).toBe(CRASH);
+    expect(errors, point).toBe("");
+    expect(exit, point).toBe(CRASH);
     const witnessed = output.trim().split("\n").filter(Boolean);
-    const server = new ActionServer(
-      { ...launch, status: "ready" },
-      {
-        journal: place.open(),
-        driver: {
-          entity: () => undefined,
-          activity: () => ({ generation: 1, active: [] }),
-          actuate(): Promise<{ outcome: "applied" }> {
-            witnessed.push("wrote");
-            return Promise.resolve({ outcome: "applied" });
-          },
-        },
-        publish: () => undefined,
-        fault(cause: unknown): never {
-          throw cause;
-        },
-      },
-    );
+    expect(witnessed, point).toEqual([...beforeRestart]);
+    const server = recoveredServer(place.open(), witnessed);
     const token = server.ownerToken;
     const initial = server.socket({ token, lookup: message });
-    const expected = {
-      before: "missing",
-      accepted: "uncertain",
-      uncertain: "uncertain",
-      write: "uncertain",
-      applied: "applied",
-    };
-    expect(Object.values(initial)).toContain(expected[point]);
+    expect(initial, point).toMatchObject(receipt);
     server.daemon.pipeInput({ token, action: message });
     await Promise.resolve();
-    const writesBeforeEvidence = witnessed.length;
+    expect(witnessed, point).toEqual([...afterRetry]);
     server.evidence({ ...message, generation: 1, outcome: "applied" });
     server.daemon.pipeInput({ token, action: message });
-    expect(witnessed).toHaveLength(writesBeforeEvidence);
-    expect(witnessed.length).toBe(Number(point !== "uncertain"));
-    expect(server.socket({ token, lookup: message })).toMatchObject({ outcome: "applied" });
-  });
-}
+    expect(witnessed, point).toEqual([...afterRetry]);
+    expect(server.socket({ token, lookup: message }), point).toMatchObject({ outcome: "applied" });
+  }
+});
+
 test("a corrupt transaction fails closed", () => {
   using place = fixture();
   writeFileSync(`${place.directory}/ledger-1`, "torn", { mode: 0o600 });
@@ -151,24 +155,7 @@ test("a corrupt transaction fails closed", () => {
 test("a failed admission commit stops the writer before acknowledging or actuating", () => {
   using place = fixture();
   const writes: string[] = [];
-  const server = new ActionServer(
-    { ...launch, status: "ready" },
-    {
-      journal: place.open(),
-      driver: {
-        entity: () => undefined,
-        activity: () => ({ generation: 1, active: [] }),
-        actuate(): Promise<{ outcome: "applied" }> {
-          writes.push("sent");
-          return Promise.resolve({ outcome: "applied" });
-        },
-      },
-      publish: () => undefined,
-      fault(cause: unknown): never {
-        throw cause;
-      },
-    },
-  );
+  const server = recoveredServer(place.open(), writes);
   // Simulate a competing commit at the next exclusive link.
   writeFileSync(`${place.directory}/ledger-2`, "unavailable", { mode: 0o600 });
   const body = { token: server.ownerToken, action: message };

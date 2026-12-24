@@ -24,13 +24,8 @@ interface Bindable {
   readonly canBindOther: boolean;
 }
 
-/** What the world changes besides who runs beside the writer. */
-interface WorldOptions {
-  /** Children the rival's leader runs, each carrying its placement: a rival larger than a scan's budget. */
-  readonly rivalChildren?: number;
-  /** The host's reads as the daemon makes them, from the host's own. */
-  readsOf?(facts: ProcessFacts): ProcessFacts;
-}
+/** Probe the same writer and rival again with fresh process evidence and independent binding stores. */
+type Probe = (beside: Beside, readsOf?: (facts: ProcessFacts) => ProcessFacts) => Promise<Bindable>;
 
 /**
  * A scope id of the daemon's own shape that no other process carries. These tests run at once in one runner, so the
@@ -79,8 +74,7 @@ function alterBeside(
   }
 }
 
-async function bindableBeside(beside: Beside, options: WorldOptions = {}): Promise<Bindable> {
-  let answer: Bindable = { canBindChosen: false, canBindOther: false };
+async function withSessionWriters(run: (probe: Probe) => Promise<void>, rivalChildren = 0): Promise<void> {
   await withAsyncHome(async (home) => {
     const write = (sessionId: string): string =>
       writeRollout({ root: codexRoot(home), sessionId, cwd: home, startedAtMs: Date.now() });
@@ -90,42 +84,41 @@ async function bindableBeside(beside: Beside, options: WorldOptions = {}): Promi
     await using writer = await holdRollouts([chosen, other], [], placed(scopes.writer));
     await using rival = await holdRollouts([], [], {
       ...placed(scopes.rival),
-      toolChildren: options.rivalChildren ?? 0,
+      toolChildren: rivalChildren,
       hasToolsShowingEnvironment: true,
     });
-    // A stray carries the rival's placement, started outside the rival's tree and terminal as one that left it is.
-    // The outsider stands in no seat's tree, and the host will not show its environment, as macOS hides an Apple
-    // binary's.
-    await using besides = await holdBeside({ beside, held: chosen, rivalScope: scopes.rival });
-    const altered = alterableFacts();
-    alterBeside(altered, { beside, pid: besides?.process.pid });
-    const facts = options.readsOf?.(altered) ?? altered;
-    const observer = createProcessObserver({ facts, membership: createSessionMembership({ facts }) });
-    const seat = seatNamed("writer");
-    // Each choice is made by a daemon of its own, so the first binding does not stand in the second's way.
-    const canBind = (sessionId: string): boolean => {
-      const adapter = createTranscriptAdapter({
-        processObserver: observer,
-        homeDir: home,
-        sessionBindings: createSessionBindingRepositoryMemory(),
-        getDeclaration: () => ({ provider: "configured", workDir: home }),
-        layoutOf: () => ({ format: "dayFolders", roots: [codexRoot(home)] }),
-        getProcess: () => ({ ...writer.process, scope: scopes.writer }),
-        listSeatProcesses: () => [
-          {
-            seat: seatNamed("rival"),
-            process: { ...rival.process, scope: scopes.rival },
-            isRunning: true,
-            place: undefined,
-          },
-        ],
-      });
-      const inspected = adapter.inspectSession(seat);
-      return adapter.bindSession(seat, { selection: inspected.selection ?? "", sessionId }).ok;
-    };
-    answer = { canBindChosen: canBind("chosen"), canBindOther: canBind("other") };
+    await run(async (beside, readsOf) => {
+      // Only the extra process changes between probes. Re-read the host rather than reuse a cached observation.
+      await using besides = await holdBeside({ beside, held: chosen, rivalScope: scopes.rival });
+      const altered = alterableFacts();
+      alterBeside(altered, { beside, pid: besides?.process.pid });
+      const facts = readsOf?.(altered) ?? altered;
+      const observer = createProcessObserver({ facts, membership: createSessionMembership({ facts }) });
+      const seat = seatNamed("writer");
+      // Each choice is made by a daemon of its own, so the first binding does not stand in the second's way.
+      const canBind = (sessionId: string): boolean => {
+        const adapter = createTranscriptAdapter({
+          processObserver: observer,
+          homeDir: home,
+          sessionBindings: createSessionBindingRepositoryMemory(),
+          getDeclaration: () => ({ provider: "configured", workDir: home }),
+          layoutOf: () => ({ format: "dayFolders", roots: [codexRoot(home)] }),
+          getProcess: () => ({ ...writer.process, scope: scopes.writer }),
+          listSeatProcesses: () => [
+            {
+              seat: seatNamed("rival"),
+              process: { ...rival.process, scope: scopes.rival },
+              isRunning: true,
+              place: undefined,
+            },
+          ],
+        });
+        const inspected = adapter.inspectSession(seat);
+        return adapter.bindSession(seat, { selection: inspected.selection ?? "", sessionId }).ok;
+      };
+      return { canBindChosen: canBind("chosen"), canBindOther: canBind("other") };
+    });
   });
-  return answer;
 }
 
-export { bindableBeside };
+export { withSessionWriters };

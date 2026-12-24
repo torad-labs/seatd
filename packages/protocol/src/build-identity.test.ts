@@ -90,7 +90,7 @@ const COMPARISONS: readonly [string, BuildIdentity, BuildIdentity, ReturnType<ty
 ];
 
 describe("reading a peer's build", () => {
-  test("a build and a run from source read back as they were sent", () => {
+  test("only a complete and recognizable identity supplies a build", () => {
     expect(readBuildIdentity(buildIdentityWire(BUILT))).toEqual(BUILT);
     expect(readBuildIdentity(buildIdentityWire(SOURCE))).toEqual(SOURCE);
     expect(readBuildIdentity({ ...buildIdentityWire(BUILT), commit: null, dirty: null })).toEqual({
@@ -98,25 +98,20 @@ describe("reading a peer's build", () => {
       commit: null,
       dirty: null,
     });
+    for (const [what, value] of UNREADABLE) {
+      expect(readBuildIdentity(value), what).toBeUndefined();
+    }
   });
-
-  for (const [what, value] of UNREADABLE) {
-    test(`${what} is no build, never a guess`, () => {
-      expect(readBuildIdentity(value)).toBeUndefined();
-    });
-  }
 
   test("a program run from source, with no build written in, says so", () => {
     expect(ownBuildIdentity("1.4.5")).toEqual(SOURCE);
   });
 });
 
-describe("comparing two builds", () => {
+test("build compatibility and ordered difference reasons are symmetric", () => {
   for (const [what, left, right, expected] of COMPARISONS) {
-    test(`${what}`, () => {
-      expect(compareBuilds(left, right)).toEqual(expected);
-      expect(compareBuilds(right, left)).toEqual(expected);
-    });
+    expect(compareBuilds(left, right), what).toEqual(expected);
+    expect(compareBuilds(right, left), what).toEqual(expected);
   }
 });
 

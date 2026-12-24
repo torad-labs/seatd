@@ -13,52 +13,47 @@ import { readStopResult } from "./verb-results-lifecycle.ts";
 const read: (result: JsonValue) => unknown = KILL_EPISODE_VERB.readResult;
 
 describe("a reply to a Stop by episode", () => {
-  test("from a daemon with no exit to give reads as the boolean it always was", () => {
-    expect<unknown>(read({ killed: true })).toEqual(accepts({ isKilled: true, observedExit: undefined }));
-    expect<unknown>(read({ killed: false })).toEqual(accepts({ isKilled: false, observedExit: undefined }));
-  });
-
-  test("still needs its `killed`", () => {
-    expect<unknown>(read({})).toEqual(refusal("reply has no killed"));
-    expect<unknown>(read({ observedExit: { signal: 9 } })).toEqual(refusal("reply has no killed"));
-  });
-
-  test("carries the observed code or signal, as a roster row does", () => {
-    expect<unknown>(read({ killed: true, observedExit: { signal: 9 } })).toEqual(
-      accepts({ isKilled: true, observedExit: { exitCode: undefined, signal: 9 } }),
-    );
-    expect<unknown>(read({ killed: true, observedExit: { exitCode: 0 } })).toEqual(
-      accepts({ isKilled: true, observedExit: { exitCode: 0, signal: undefined } }),
-    );
-    expect<unknown>(read({ killed: true, observedExit: { exitCode: 143, signal: 15 } })).toEqual(
-      accepts({ isKilled: true, observedExit: { exitCode: 143, signal: 15 } }),
-    );
-  });
-
-  test("never turns an exit into evidence when the Stop was not positive", () => {
-    expect<unknown>(read({ killed: false, observedExit: { signal: 9 } })).toEqual(
+  test("exit evidence requires a positive Stop; older peers still see only the boolean", () => {
+    const signaled = { signal: 9 };
+    for (const result of [{}, { observedExit: signaled }]) {
+      expect(read(result)).toEqual(refusal("reply has no killed"));
+    }
+    for (const killed of [true, false]) {
+      const plain = accepts({ isKilled: killed, observedExit: undefined });
+      expect(read({ killed })).toEqual(plain);
+      expect(readStopResult({ killed, observedExit: signaled })).toEqual({
+        ok: true,
+        value: { isKilled: killed },
+      });
+    }
+    expect(read({ killed: false, observedExit: signaled })).toEqual(
       accepts({ isKilled: false, observedExit: undefined }),
     );
+    for (const observedExit of [signaled, { exitCode: 0 }, { exitCode: 143, signal: 15 }]) {
+      expect(read({ killed: true, observedExit })).toEqual(
+        accepts({
+          isKilled: true,
+          observedExit: { exitCode: undefined, signal: undefined, ...observedExit },
+        }),
+      );
+    }
   });
 
-  test.each([
-    ["an empty exit", {}],
-    ["an exit that names neither code nor signal", { note: "x" }],
-    ["a signal given by name", { signal: "SIGKILL" }],
-    ["a fractional code", { exitCode: 1.5 }],
-    ["a negative signal", { signal: -9 }],
-    ["a signal of zero, which is no signal", { signal: 0 }],
-    ["an exit that is not an object", "SIGKILL"],
-    ["an exit that is null", null],
-  ])("invents no exit from %s, and the Stop still reads", (_name, observedExit) => {
-    expect<unknown>(read({ killed: true, observedExit })).toEqual(
-      accepts({ isKilled: true, observedExit: undefined }),
-    );
-  });
-
-  test("a peer built before the exit existed reads the same reply as a plain Stop", () => {
-    expect<unknown>(readStopResult({ killed: true, observedExit: { signal: 9 } })).toEqual(
-      accepts({ isKilled: true }),
-    );
+  test("malformed optional exit evidence never invalidates a positive Stop", () => {
+    const invalid = [
+      ["an empty exit", {}],
+      ["an exit that names neither code nor signal", { note: "x" }],
+      ["a signal given by name", { signal: "SIGKILL" }],
+      ["a fractional code", { exitCode: 1.5 }],
+      ["a negative signal", { signal: -9 }],
+      ["a signal of zero, which is no signal", { signal: 0 }],
+      ["an exit that is not an object", "SIGKILL"],
+      ["an exit that is null", null],
+    ] as const;
+    for (const [name, observedExit] of invalid) {
+      expect<unknown>(read({ killed: true, observedExit }), name).toEqual(
+        accepts({ isKilled: true, observedExit: undefined }),
+      );
+    }
   });
 });

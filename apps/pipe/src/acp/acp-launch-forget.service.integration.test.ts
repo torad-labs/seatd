@@ -23,45 +23,32 @@ import { waitUntil } from "./_acp-wait.ts";
 // A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
 afterAll(endOwned);
 
-test("a shell that reads after its call ended in the foreground is still its call's", async () => {
-  await inSessionScene(async (world) => {
-    const line = await announced(world, "call-a", STEP);
-    await endedInForeground(world, "call-a");
-    const shell = world.scene.launch(line);
-    await waitReady(shell);
-    await recorded(world.scene.witness, "call-a");
-    expect(launchesIn(world.scene.witness, "call-a", taskOf(STEP))).toEqual(["call-a", taskOf(STEP)]);
-    expect(attributedPid(world.scene.witness, "call-a")).toBe(shell.pid);
-  });
-});
-
-test("a shell that reads after agy left its command running as a task is still its call's", async () => {
-  await inSessionScene(async (world) => {
-    const line = await announced(world, "call-a", STEP);
-    await backgrounded(world, "call-a", STEP);
-    const shell = world.scene.launch(line);
-    await waitReady(shell);
-    await recorded(world.scene.witness, "call-a");
-    expect(launchesIn(world.scene.witness, "call-a", taskOf(STEP))).toEqual(["call-a", taskOf(STEP)]);
-    expect(attributedPid(world.scene.witness, taskOf(STEP))).toBe(shell.pid);
-  });
-});
-
-test("a shell that reads after its task already ended is still its call's", async () => {
-  await inSessionScene(async (world) => {
-    const line = await announced(world, "call-a", STEP);
-    await backgrounded(world, "call-a", STEP);
-    world.endTask(STEP);
-    await waitUntil(() =>
-      world.emitted.some(
-        (entry) => entry.subtype === "task_notification" && entry.tool_use_id === taskOf(STEP),
-      ),
-    );
-    const shell = world.scene.launch(line);
-    await waitReady(shell);
-    await recorded(world.scene.witness, "call-a");
-    expect(attributedPid(world.scene.witness, "call-a")).toBe(shell.pid);
-  });
+test("a late shell stays bound by both names regardless of the call's foreground or background end", async () => {
+  for (const when of ["foreground ended", "background running", "background ended"]) {
+    await inSessionScene(async (world) => {
+      const line = await announced(world, "call-a", STEP);
+      if (when === "foreground ended") {
+        await endedInForeground(world, "call-a");
+      } else {
+        await backgrounded(world, "call-a", STEP);
+      }
+      if (when === "background ended") {
+        world.endTask(STEP);
+        await waitUntil(() =>
+          world.emitted.some(
+            (entry) => entry.subtype === "task_notification" && entry.tool_use_id === taskOf(STEP),
+          ),
+        );
+      }
+      const shell = world.scene.launch(line);
+      await waitReady(shell);
+      const { witness } = world.scene;
+      await recorded(witness, "call-a");
+      expect(launchesIn(witness, "call-a", taskOf(STEP)), when).toEqual(["call-a", taskOf(STEP)]);
+      expect(attributedPid(witness, "call-a"), when).toBe(shell.pid);
+      expect(attributedPid(witness, taskOf(STEP)), when).toBe(shell.pid);
+    });
+  }
 });
 
 test("alike calls keep each its own shell, whatever order they read in and whatever ends before or after", async () => {

@@ -110,34 +110,25 @@ async function finish(found: Scene, count: number): Promise<void> {
   }
 }
 
-test("Send now on the taken message, while a line sent at priority now waits on its hooks, is too late, and that line goes first once admitted", async () => {
+test("a taken message yields only to a waiting priority-now line still eligible for admission", async () => {
   const hook = Promise.withResolvers<void>();
-  const found = sceneOf({ [OTHER]: { until: hook.promise } });
-  await sendBoth(found.scene, { taken: {}, other: NOW });
-  const outcome = await sendNow(found.scene, "send-now-1", "u-taken");
-  hook.resolve();
-  await Bun.sleep(SETTLE_MS);
-  await finish(found, 2);
-  expect(outcome).toBe("too_late");
-  expect(promptsOf(found.scene)).toEqual([expect.stringContaining(OTHER), expect.stringContaining(TAKEN)]);
-});
-
-test("Send now on the taken message, while the only line sent at priority now was refused by its hooks, is applied, and it goes first", async () => {
-  const found = sceneOf({ [OTHER]: BLOCK });
-  await sendBoth(found.scene, { taken: {}, other: NOW });
-  const outcome = await sendNow(found.scene, "send-now-1", "u-taken");
-  await finish(found, 1);
-  expect(outcome).toBe("applied");
-  expect(promptsOf(found.scene)).toEqual([expect.stringContaining(TAKEN)]);
-});
-
-test("Send now on a taken message itself sent at priority now is applied while another sent now waits: it yields to none", async () => {
-  const found = sceneOf({});
-  await sendBoth(found.scene, { taken: NOW, other: NOW });
-  const outcome = await sendNow(found.scene, "send-now-1", "u-taken");
-  await finish(found, 2);
-  expect(outcome).toBe("applied");
-  expect(promptsOf(found.scene)).toEqual([expect.stringContaining(TAKEN), expect.stringContaining(OTHER)]);
+  const cases = [
+    ["waiting on hook", {}, { [OTHER]: { until: hook.promise } }, "too_late", [OTHER, TAKEN]],
+    ["blocked by hook", {}, { [OTHER]: BLOCK }, "applied", [TAKEN]],
+    ["taken at priority now", NOW, {}, "applied", [TAKEN, OTHER]],
+  ] as const;
+  for (const [label, taken, answers, expected, prompts] of cases) {
+    const found = sceneOf(answers);
+    await sendBoth(found.scene, { taken, other: NOW });
+    const outcome = await sendNow(found.scene, "send-now-1", "u-taken");
+    if (label === "waiting on hook") {
+      hook.resolve();
+      await Bun.sleep(SETTLE_MS);
+    }
+    await finish(found, prompts.length);
+    expect(outcome, label).toBe(expected);
+    expect(promptsOf(found.scene), label).toEqual(prompts.map((prompt) => expect.stringContaining(prompt)));
+  }
 });
 
 test("Send now on a taken message sent at priority now, after Send now on another owes it a stop, is too late", async () => {

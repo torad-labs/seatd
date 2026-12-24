@@ -100,23 +100,17 @@ test("a cursor never settles an unread peer message; a read settles it locally a
   expect(resumed(ANSWERED, "a-2")).not.toContain("the cache is stale");
 });
 
-for (const { what, jsonl, conversation, held } of [
-  { what: "read and not answered", jsonl: READ, conversation: "agy-1", held: ["p-1"] },
-  { what: "read by another conversation", jsonl: READ, conversation: "agy-replacement", held: [] },
-  { what: "never read", jsonl: DEQUEUED, conversation: "agy-1", held: [] },
-  { what: "answered", jsonl: ANSWERED, conversation: "agy-1", held: [] },
-  {
-    what: "read and shown since",
-    jsonl: [READ, turn("p-1", "user", "the cache is stale")].join("\n"),
-    conversation: "agy-1",
-    held: [],
-  },
-]) {
-  test(`a conversation agy took back still has to answer only what it read: a message ${what}`, () => {
-    const options = { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined };
-    expect(openHandoffOf(jsonl, { ...options, agySessionId: conversation }).unansweredPeers).toEqual(held);
-  });
-}
+test("a conversation agy took back still has to answer only the message it read, until it is answered or shown", () => {
+  const owedBy = (jsonl: string, agySessionId: string): readonly string[] =>
+    openHandoffOf(jsonl, { resumeId: "s-1", isResumed: true, lastSyncedUuid: undefined, agySessionId })
+      .unansweredPeers;
+  expect(owedBy(READ, "agy-1")).toEqual(["p-1"]);
+  expect(owedBy(READ, "agy-replacement")).toEqual([]);
+  expect(owedBy(DEQUEUED, "agy-1")).toEqual([]);
+  expect(owedBy(ANSWERED, "agy-1")).toEqual([]);
+  const shownSince = [READ, turn("p-1", "user", "the cache is stale")].join("\n");
+  expect(owedBy(shownSince, "agy-1")).toEqual([]);
+});
 
 const BUDGET_ESCAPE_COUNT = 20_000;
 const BUDGET_MESSAGES = ["peer-1", "peer-2", "peer-3", "peer-4", "peer-5"].map((uuid) => ({

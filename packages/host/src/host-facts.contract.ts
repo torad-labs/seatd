@@ -12,22 +12,18 @@ const GIBIBYTE: number = KIBIBYTE * KIBIBYTE * KIBIBYTE;
 /** Registers the suite under `subject` against the facts `makeFacts` gives. */
 export function hostFactsContract(subject: string, makeFacts: () => HostFacts): void {
   describe(`HostFacts: ${subject}`, () => {
-    test("the machine's memory is at least 1 GiB, a whole number of bytes, and the same twice", () => {
+    test("the machine's memory, its boot and its pid space are known, and the same when read again by any reader", () => {
       const facts = makeFacts();
       const bytes = facts.memoryBytes();
       expect(bytes).toBeGreaterThanOrEqual(GIBIBYTE);
       expect(Number.isSafeInteger(bytes)).toBe(true);
-      expect(facts.memoryBytes()).toBe(bytes);
-    });
-
-    test("the boot and pid domain identify the same host across readers", () => {
-      const facts = makeFacts();
       const boot = facts.bootId();
-      const domain = facts.pidDomain();
       expect(boot?.length).toBeGreaterThan(0);
+      const domain = facts.pidDomain();
       expect(domain?.length).toBeGreaterThan(0);
-      const again = makeFacts();
-      expect([again.bootId(), again.pidDomain()]).toEqual([boot, domain]);
+      for (const again of [facts, makeFacts()]) {
+        expect([again.memoryBytes(), again.bootId(), again.pidDomain()]).toEqual([bytes, boot, domain]);
+      }
     });
   });
 }

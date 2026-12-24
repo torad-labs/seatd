@@ -48,36 +48,25 @@ describe("a caller below the ceiling", () => {
 });
 
 describe("a caller at the ceiling", () => {
-  test("with a deadline of 0 only looks: full, not held", async () => {
+  test("a deadline and a disconnect each remove only their own held call, leaving the roster full", async () => {
     const world = createSeatWorld({ maxSeats: 1 });
-    await world.spawned(spawnRequest("eli-1"));
+    const seat = await world.spawned(spawnRequest("eli-1"));
     expect(await look(world)).toEqual({
       kind: "full",
       reading: { occupied: 1, survivors: 0, maxSeats: 1, isSurvivorSetKnown: true, waiters: 0 },
       hasWaited: false,
     });
-  });
-
-  test("is held, and answered full with the count when its deadline comes first", async () => {
-    const world = createSeatWorld({ maxSeats: 1 });
-    await world.spawned(spawnRequest("eli-1"));
     const timersBefore = world.clock.pendingTimers;
-    const held = startWait(world, { timeoutMs: SHORT_WAIT_MS });
+    const timed = startWait(world, { timeoutMs: SHORT_WAIT_MS });
     await untilHeld(world, 1);
-    expect(held.answer()).toBeUndefined();
+    expect(timed.answer()).toBeUndefined();
     world.clock.advance(SHORT_WAIT_MS);
-    expect(await held.done).toEqual({
+    expect(await timed.done).toEqual({
       kind: "full",
       reading: { occupied: 1, survivors: 0, maxSeats: 1, isSurvivorSetKnown: true, waiters: 0 },
       hasWaited: true,
     });
     expect(world.clock.pendingTimers).toBe(timersBefore);
-  });
-
-  test("whose connection closes is let go, and the seat service keeps nothing for it", async () => {
-    const world = createSeatWorld({ maxSeats: 1 });
-    const seat = await world.spawned(spawnRequest("eli-1"));
-    const timersBefore = world.clock.pendingTimers;
     const connection = new AbortController();
     const held = startWait(world, { connectionLost: connection.signal });
     await untilHeld(world, 1);
@@ -86,22 +75,14 @@ describe("a caller at the ceiling", () => {
     expect(await held.done).toEqual({ kind: "dropped" });
     await untilHeld(world, 0);
     expect(world.clock.pendingTimers).toBe(timersBefore);
-    world.processOf(seat).exit(NATURAL_EXIT);
-    expect(await look(world)).toMatchObject({ kind: "available", reading: { waiters: 0 } });
-  });
-
-  test("whose connection closed before it was counted is let go without being held", async () => {
-    const world = createSeatWorld({ maxSeats: 1 });
-    await world.spawned(spawnRequest("eli-1"));
-    const timersBefore = world.clock.pendingTimers;
-    const connection = new AbortController();
-    connection.abort();
     expect(await world.seats.waitCapacity({ timeoutMs: WAIT_MS, connectionLost: connection.signal })).toEqual(
       {
         kind: "dropped",
       },
     );
     expect(world.clock.pendingTimers).toBe(timersBefore);
+    world.processOf(seat).exit(NATURAL_EXIT);
+    expect(await look(world)).toMatchObject({ kind: "available", reading: { waiters: 0 } });
   });
 });
 

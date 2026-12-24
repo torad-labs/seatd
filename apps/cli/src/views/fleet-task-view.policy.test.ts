@@ -36,7 +36,7 @@ test("show and attention explain a gap without treating missing evidence as a st
   }
 });
 
-test("an outstanding brief or possible prior execution calls for reconciliation, not another attempt", () => {
+test("receipt state controls what can be inspected after lost ownership, never recommending a retry", () => {
   for (const deliveryState of ["queued", "actuating", "actuated", "unverifiable", "confirmed", "unknown"]) {
     const row = { ...task, deliveryState, messageId: "receipt" };
     const text = render({ ...row, recovery: "replaced" }, true);
@@ -47,9 +47,7 @@ test("an outstanding brief or possible prior execution calls for reconciliation,
     expect(text).not.toContain("retry");
     expect(render({ ...row, recovery: "exited" })).not.toContain("retry");
   }
-});
 
-test("a failed delivery is not an exit or proof the worker did nothing", () => {
   const failed = render({ ...task, recovery: "exited", deliveryState: "failed", messageId: "receipt" });
   expect(failed).toContain("seatd delivery-status receipt");
   expect(failed).toContain("check for prior work");
@@ -57,9 +55,6 @@ test("a failed delivery is not an exit or proof the worker did nothing", () => {
   const missing = render({ ...task, recovery: "replaced" });
   expect(missing).toContain("No receipt");
   expect(missing).not.toContain("retry");
-});
-
-test("a receipt with no delivery state, and a state with no receipt, each still show the delivery", () => {
   const receiptOnly = render({ ...task, messageId: "receipt" });
   expect(receiptOnly).toContain("delivery unknown");
   expect(receiptOnly).toContain("seatd delivery-status receipt");

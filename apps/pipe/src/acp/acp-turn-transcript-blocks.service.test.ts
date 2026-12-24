@@ -89,14 +89,16 @@ test("the lines of one message carry its id, and say why it stopped once that is
   expect(messages.map((message) => message?.stop_reason)).toEqual(["tool_use", "tool_use", null, "end_turn"]);
 });
 
-test("the message Desktop is given goes by the last line the transcript has of it", async () => {
+test("Desktop uses the last transcript line's uuid for each completed message, even on a late duplicate result", async () => {
   const world = await startTurn();
   await say(world, "Running them.");
   await runCommand(world, "cmd-1");
   await finishCommand(world, "cmd-1");
   await say(world, "It passed.");
+  await finishCommand(world, "cmd-1");
   await endTurn(world);
-
+  expect(writtenLines(world)).toEqual(["text: Running them.", "tool_use: cmd-1", "text: It passed."]);
+  expect(transcriptRecords(world).filter((line) => isResultOf(line, "cmd-1"))).toHaveLength(1);
   const lines = transcriptRecords(world).filter((line) => line.type === "assistant");
   const shown = world.harness.emitted.filter((line) => line.type === "assistant");
   const messageOf = (line: JsonRecord): string | undefined => stringField(recordField(line, "message"), "id");
@@ -108,11 +110,17 @@ test("the message Desktop is given goes by the last line the transcript has of i
 test("a call its turn ended without an answer to is still written once, and before its answer", async () => {
   const world = await startTurn();
   await runCommand(world, "cmd-1");
+  await waitUntil(() => writtenLines(world).includes("tool_use: cmd-1"));
+  const beforeStop = transcriptRecords(world);
+  expect(beforeStop.some((line) => isResultOf(line, "cmd-1"))).toBe(false);
   await endTurn(world, "cancelled");
 
-  const answeredAt = transcriptRecords(world).findIndex((line) => isResultOf(line, "cmd-1"));
+  const records = transcriptRecords(world);
+  const answeredAt = records.findIndex((line) => isResultOf(line, "cmd-1"));
   expect(writtenLines(world)).toEqual(["tool_use: cmd-1"]);
-  expect(transcriptRecords(world)[answeredAt - 1]).toMatchObject({ type: "assistant" });
+  expect(records.slice(0, beforeStop.length)).toEqual([...beforeStop]);
+  expect(records[answeredAt - 1]).toMatchObject({ type: "assistant" });
+  expect(records.filter((line) => isResultOf(line, "cmd-1"))).toHaveLength(1);
 });
 
 test("a turn stopped in the middle of a thought says so on its last line, after the words written before it", async () => {
@@ -127,16 +135,4 @@ test("a turn stopped in the middle of a thought says so on its last line, after 
     .map((line) => recordField(line, "message")?.stop_reason);
   expect(reasons[0]).toBeNull();
   expect(reasons[1]).toBeString();
-});
-
-test("a result that comes again after its message ended writes nothing more", async () => {
-  const world = await startTurn();
-  await runCommand(world, "cmd-1");
-  await finishCommand(world, "cmd-1");
-  await say(world, "It passed.");
-  await finishCommand(world, "cmd-1");
-  await endTurn(world);
-
-  expect(writtenLines(world)).toEqual(["tool_use: cmd-1", "text: It passed."]);
-  expect(transcriptRecords(world).filter((line) => isResultOf(line, "cmd-1"))).toHaveLength(1);
 });

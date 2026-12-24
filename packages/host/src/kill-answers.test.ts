@@ -107,31 +107,18 @@ describe("what each answer kill(2) gives says of the number", () => {
 });
 
 describe("whether one life of a pid is still there", () => {
-  test("its start read again is alive, and another start is gone", () => {
+  test("a successful or denied probe needs the same start or explicit exit evidence", () => {
     for (const answer of ["taken", "EPERM"] as const) {
-      expect(presence(answer, LIFE, { kind: "known", value: "700" })).toBe("alive");
-      expect(presence(answer, LIFE, { kind: "known", value: "701" })).toBe("gone");
-    }
-  });
+      const record = { kind: "known", value: "700" } as const;
+      expect(presence(answer, LIFE, record)).toBe("alive");
+      expect(presence(answer, LIFE, { ...record, value: "701" })).toBe("gone");
+      expect(presence(answer, { pid: PID }, record)).toBe("unknown");
+      expect(presence(answer, LIFE, { kind: "unreadable", reason: "refused" })).toBe("unknown");
 
-  test("a process the system has and the table shows no row of, live or exited, is unknown, never gone", () => {
-    for (const answer of ["taken", "EPERM"] as const) {
       expect(presenceUnlisted(answer, { target: LIFE, isExited: false })).toBe("unknown");
-    }
-  });
-
-  test("a zombie, every thread of it ended, is gone: whichever life had the number, the one asked about is over", () => {
-    for (const answer of ["taken", "EPERM"] as const) {
       expect(presenceUnlisted(answer, { target: LIFE, isExited: true })).toBe("gone");
+      expect(presenceUnlisted(answer, { target: { pid: PID }, isExited: true })).toBe("unknown");
     }
-  });
-
-  test("a zombie asked about by its pid alone is unknown, never gone", () => {
-    expect(presenceUnlisted("taken", { target: { pid: PID }, isExited: true })).toBe("unknown");
-  });
-
-  test("a start that cannot be read is unknown, never gone", () => {
-    expect(presence("taken", LIFE, { kind: "unreadable", reason: "refused" })).toBe("unknown");
   });
 
   test("ESRCH is gone whatever is known of it, and an answer that says nothing is unknown", () => {
@@ -139,12 +126,6 @@ describe("whether one life of a pid is still there", () => {
     expect(presence("ESRCH", { pid: PID }, { kind: "absent" })).toBe("gone");
     for (const answer of SAY_NOTHING) {
       expect(presence(answer, LIFE, { kind: "known", value: "700" })).toBe("unknown");
-    }
-  });
-
-  test("a process known by its pid alone is never alive, whatever has the number now", () => {
-    for (const answer of ["taken", "EPERM"] as const) {
-      expect(presence(answer, { pid: PID }, { kind: "known", value: "700" })).toBe("unknown");
     }
   });
 });

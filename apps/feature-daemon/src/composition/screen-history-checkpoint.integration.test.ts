@@ -88,25 +88,23 @@ const LONG_ROWS = 1500;
 const LONG_ROW_CHARS = 116;
 
 describe("a busy screen's scrollback survives a checkpoint with its truncation bit", () => {
-  test("past the row bound, a rebuilt screen's captures are as truncated as the original's", () => {
-    const script = Array.from({ length: MANY_ROWS }, (_row, index) => `row ${index}\r\n`).join("");
-    const trips = capturesRoundTrip({ size: SMALL, script, after: "more\r\n" });
-
-    expect(trips.live.find((capture) => capture.lines === MAX_CAPTURE_LINES)?.isTruncated).toBe(true);
-    expect(trips.rebuilt).toEqual(trips.live);
-    expect(trips.rebuiltAfter).toEqual(trips.liveAfter);
-  });
-
-  test("past the byte bound, a rebuilt screen's captures cut the same bytes and say so", () => {
-    const script = Array.from(
+  test("truncation at either the row or byte limit survives restoration and further output", () => {
+    const manyRows = Array.from({ length: MANY_ROWS }, (_row, index) => `row ${index}\r\n`).join("");
+    const longRows = Array.from(
       { length: LONG_ROWS },
       (_row, index) => `${String(index).padStart(ROW_NUMBER_DIGITS, "0")}${"x".repeat(LONG_ROW_CHARS)}\r\n`,
     ).join("");
-    const trips = capturesRoundTrip({ size: WIDE, script, after: "more\r\n" });
-
-    expect(trips.live.find((capture) => capture.lines === MAX_CAPTURE_LINES)?.isTruncated).toBe(true);
-    expect(trips.rebuilt).toEqual(trips.live);
-    expect(trips.rebuiltAfter).toEqual(trips.liveAfter);
+    for (const [limit, size, script] of [
+      ["rows", SMALL, manyRows],
+      ["bytes", WIDE, longRows],
+    ] as const) {
+      const trips = capturesRoundTrip({ size, script, after: "more\r\n" });
+      expect(trips.live.find((capture) => capture.lines === MAX_CAPTURE_LINES)?.isTruncated, limit).toBe(
+        true,
+      );
+      expect(trips.rebuilt, limit).toEqual(trips.live);
+      expect(trips.rebuiltAfter, limit).toEqual(trips.liveAfter);
+    }
   });
 
   test("history that fits is kept whole and reads as whole", () => {

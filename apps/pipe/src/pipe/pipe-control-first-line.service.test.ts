@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { manualPipeTimer } from "./_manual-pipe-timer.ts";
+import { mcpReplyLine, parseSentMcp } from "./_pipe-desktop-call-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
-import type { DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import type { Relay } from "./pipe-relay.types.ts";
@@ -15,75 +15,36 @@ const REMAINING_AFTER_FIRST_LINE_MS: number = WAIT_TIMEOUT_MS - ELAPSED_BEFORE_F
 const FIRST_LINE_PART_A = '{"type":"control_request","request_id":"init",';
 const FIRST_LINE_PART_B = '"request":{}}\n';
 
-function mcpReplyLine(requestId: string, mcpResponse: DesktopRecord): string {
-  const bridge = pipeBindings.process.desktop.startSession;
-  return JSON.stringify({
-    type: "control_response",
-    response: {
-      subtype: "success",
-      ...bridge.wireObject([["request_id", requestId]]),
-      response: bridge.wireObject([["mcp_response", mcpResponse]]),
-    },
-  });
-}
-
-function requestIdOf(raw: string): string {
-  const bridge = pipeBindings.process.desktop.startSession;
-  const parsed: unknown = JSON.parse(raw);
-  if (!bridge.isJsonRecord(parsed)) {
-    throw new Error("expected JSON record");
-  }
-  return bridge.stringField(parsed, "request_id") ?? "";
-}
-
 function sceneWith(options: {
   readonly relay?: Relay | undefined;
   readonly desktopTimeoutMs?: number | undefined;
   readonly timer?: ReturnType<typeof manualPipeTimer> | undefined;
-  readonly seenTimeouts?: number[] | undefined;
-  readonly forceTimeoutReply?: boolean | undefined;
 }): {
   readonly control: PipeControlRunner;
   readonly interceptor: DesktopCalls;
   readonly toDesktop: string[];
+  readonly errors: string[];
 } {
   const bridge = pipeBindings.process.desktop.startSession;
   const toDesktop: string[] = [];
+  const errors: string[] = [];
   const interceptor = createDesktopCalls({
+    onError: (message: string): number => errors.push(message),
     writeToDesktop: (line: string): number => toDesktop.push(line),
     uuid: (): string => "u-first-line",
   });
   const control = createPipeControl({
     desktopMcp: {
       bridge,
-      forwardMcp: (
-        serverName: string,
-        message: DesktopRecord,
-        callOptions?: { readonly timeoutMs?: number },
-      ) => {
-        if (callOptions?.timeoutMs !== undefined) {
-          options.seenTimeouts?.push(callOptions.timeoutMs);
-        }
-        if (options.forceTimeoutReply === true) {
-          return Promise.resolve(undefined);
-        }
-        return interceptor.forward(serverName, message, callOptions);
-      },
+      forwardMcp: interceptor.forward,
     },
     uuid: (): string => "test",
     ...(options.relay !== undefined && { relay: options.relay }),
     ...(options.desktopTimeoutMs !== undefined && { desktopTimeoutMs: options.desktopTimeoutMs }),
     ...(options.timer !== undefined && { timer: options.timer }),
   });
-  return { control, interceptor, toDesktop };
+  return { control, interceptor, toDesktop, errors };
 }
-
-test("capabilities omit desktop-set-model when no relay is attached", () => {
-  const scene = sceneWith({});
-  expect(scene.control.capabilities()).not.toContain("desktop-set-model");
-  scene.interceptor.stop();
-});
-
 function createInterceptedRelay(written: Uint8Array[]): {
   readonly relay: Relay;
   bindInterceptor(interceptor: DesktopCalls): void;
@@ -122,6 +83,8 @@ test("desktopSetModel waits across a split first line and receives Desktop's ans
   const allowReply = Promise.withResolvers<string>();
   const closeInput = Promise.withResolvers<void>();
   const scene = sceneWith({ relay });
+  expect(scene.control.capabilities()).toContain("desktop-set-model");
+  expect(scene.control.capabilities()).not.toContain("pipe-set-model");
   bindInterceptor(scene.interceptor);
   const pending = scene.control.execute({
     id: "ctrl-early",
@@ -150,7 +113,7 @@ test("desktopSetModel waits across a split first line and receives Desktop's ans
   expect(writtenText).toBe(`${FIRST_LINE_PART_A}${FIRST_LINE_PART_B}`);
   expect(relay.hasFirstLine()).toBe(true);
 
-  const rpcId = requestIdOf(scene.toDesktop[0] ?? "");
+  const { requestId: rpcId } = parseSentMcp(scene.toDesktop[0] ?? "");
   allowReply.resolve(
     mcpReplyLine(rpcId, {
       jsonrpc: "2.0",
@@ -164,37 +127,16 @@ test("desktopSetModel waits across a split first line and receives Desktop's ans
   scene.interceptor.stop();
 });
 
-test("desktopSetModel reports transport without calling Desktop when input closes before the first line", async () => {
-  const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
-  const scene = sceneWith({ relay });
-  const pending = scene.control.execute({
-    id: "ctrl-eof",
-    kind: "desktopSetModel",
-    hostSession: "self",
-    model: "claude-opus-5-5",
-  });
-  await relay.pump(
-    (async function* empty(): AsyncGenerator<Uint8Array> {
-      await Promise.resolve();
-      yield new Uint8Array(0);
-    })(),
-  );
-  expect(await pending).toMatchObject({ ok: false, errorKind: "transport" });
-  expect(scene.toDesktop).toHaveLength(0);
-  scene.interceptor.stop();
-});
-
 test("desktopSetModel reserves half the budget for Desktop and reports remainingMs on answer timeout", async () => {
   const timer = manualPipeTimer();
-  const seenTimeouts: number[] = [];
   const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
   const scene = sceneWith({
     relay,
     desktopTimeoutMs: WAIT_TIMEOUT_MS,
     timer,
-    seenTimeouts,
-    forceTimeoutReply: true,
   });
+  // The budget counts from the command, not from when the clock started.
+  timer.advance(WAIT_TIMEOUT_MS);
   const pending = scene.control.execute({
     id: "ctrl-budget",
     kind: "desktopSetModel",
@@ -210,7 +152,9 @@ test("desktopSetModel reserves half the budget for Desktop and reports remaining
   );
   const outcome = await pending;
   await pumping;
-  expect(seenTimeouts).toEqual([REMAINING_AFTER_FIRST_LINE_MS]);
+  expect(scene.errors).toEqual([
+    `seatd-pipe: Desktop did not answer call seatd-pipe-model-u-first-line within ${REMAINING_AFTER_FIRST_LINE_MS}ms`,
+  ]);
   expect(outcome).toMatchObject({
     ok: false,
     errorKind: "uncertain",
@@ -221,44 +165,50 @@ test("desktopSetModel reserves half the budget for Desktop and reports remaining
   scene.interceptor.stop();
 });
 
-test("desktopSetModel reports transport at half-budget timeout and aborted waiters settle immediately", async () => {
+test("abort, timeout, stop and EOF release only their first-line waiters without sending model calls", async () => {
   const timer = manualPipeTimer();
   const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
+  const scene = sceneWith({ relay, desktopTimeoutMs: WAIT_TIMEOUT_MS, timer });
+  const command = { kind: "desktopSetModel", hostSession: "self", model: "claude-opus-5-5" } as const;
   const controller = new AbortController();
   const directWait = relay.waitForFirstLine({ signal: controller.signal });
+  const pending = scene.control.execute({ ...command, id: "ctrl-timeout" });
   controller.abort();
   expect(await directWait).toBe(false);
-
-  const scene = sceneWith({ relay, desktopTimeoutMs: WAIT_TIMEOUT_MS, timer });
-  const pending = scene.control.execute({
+  timer.advance(FIRST_LINE_HALF_MS - 1);
+  expect(timer.pending()).toBe(1);
+  timer.advance(1);
+  expect(await pending).toEqual({
     id: "ctrl-timeout",
-    kind: "desktopSetModel",
-    hostSession: "self",
-    model: "claude-opus-5-5",
-  });
-  timer.advance(FIRST_LINE_HALF_MS);
-  expect(await pending).toMatchObject({
     ok: false,
     errorKind: "transport",
     reason: `Desktop did not send its first line within ${FIRST_LINE_HALF_MS} ms; the model was not switched`,
   });
-  expect(scene.toDesktop).toHaveLength(0);
-  relay.stop();
-  scene.interceptor.stop();
-});
-
-test("desktopSetModel exits cleanly as transport when stopped while waiting for the first line", async () => {
-  const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
-  const scene = sceneWith({ relay });
-  const pending = scene.control.execute({
-    id: "ctrl-stop",
-    kind: "desktopSetModel",
-    hostSession: "self",
-    model: "claude-opus-5-5",
-  });
+  const stopped = scene.control.execute({ ...command, id: "ctrl-stop" });
+  const peer = sceneWith({ relay, desktopTimeoutMs: WAIT_TIMEOUT_MS, timer });
+  const closed = peer.control.execute({ ...command, id: "ctrl-eof" });
   scene.control.stop();
-  expect(await pending).toMatchObject({ ok: false, errorKind: "transport" });
-  expect(scene.toDesktop).toHaveLength(0);
-  relay.stop();
+  expect(await stopped).toEqual({
+    id: "ctrl-stop",
+    ok: false,
+    errorKind: "transport",
+    reason: "Desktop MCP channel is unavailable",
+  });
+  expect(timer.pending()).toBe(1);
+  await relay.pump(
+    (async function* empty(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve();
+      yield new Uint8Array(0);
+    })(),
+  );
+  expect(await closed).toEqual({
+    id: "ctrl-eof",
+    ok: false,
+    errorKind: "transport",
+    reason: "Desktop closed input before sending its first line; the model was not switched",
+  });
+  expect(timer.pending()).toBe(0);
+  expect([...scene.toDesktop, ...peer.toDesktop]).toEqual([]);
   scene.interceptor.stop();
+  peer.interceptor.stop();
 });

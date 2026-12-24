@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
 import type { JsonRecord } from "./acp.types.ts";
-import { createPromptReads, type PromptReads, withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
+import {
+  createPromptReads,
+  isAwaitingRead,
+  type PromptReads,
+  withPromptSent,
+  withRead,
+} from "./acp-prompt-reads.policy.ts";
 
 /*
  * The rule of `acp-prompt-reads.policy.ts`, held over schedules no list of examples reaches: a read is called a
@@ -106,20 +112,22 @@ function writtenAs(body: string, shape: Shape): Step {
   return stepOf(`${body} [1 image]`);
 }
 
-/** A step in `agy`'s transcript the bridge has not looked at yet, and the prompt it is the read of, if any. */
+/** Only complete, unaltered steps could prove that agy read their owner. */
 interface Written {
   readonly step: Step;
   readonly owner: string | undefined;
+  readonly isExact: boolean;
 }
 
-/** `agy` itself, as a schedule drives it, and every read the bridge called the wrong prompt's. */
+/** The agent's unread prompts and the sender's view of unconfirmed prompts can differ. */
 interface Run {
   reads: PromptReads;
   /** The prompts `agy` holds and has not read: it may read any of them next, or never. */
   readonly unread: Map<string, string>;
   readonly read: Set<string>;
   readonly unseen: Written[];
-  readonly misjudged: string[];
+  readonly waiting: Map<string, string>;
+  readonly mistakes: string[];
 }
 
 function send(run: Run, messages: readonly Message[], index: number): void {
@@ -127,7 +135,9 @@ function send(run: Run, messages: readonly Message[], index: number): void {
   const message = messages[index];
   // A message is given again only after `agy` turned it away unread, which is also when the earlier attempt dies.
   if (message !== undefined && !run.read.has(uuid)) {
-    run.unread.set(uuid, message.texts.join(""));
+    const body = message.texts.join("");
+    run.unread.set(uuid, body);
+    run.waiting.set(uuid, body);
     run.reads = withPromptSent(run.reads, uuid, promptOf(message));
   }
 }
@@ -143,8 +153,23 @@ function readOne(run: Run, action: Extract<Action, { readonly kind: "read" }>): 
   run.unread.delete(uuid);
   run.read.add(uuid);
   if (action.isSeen) {
-    run.unseen.push({ step: writtenAs(body, action.shape), owner: uuid });
+    run.unseen.push({
+      step: writtenAs(body, action.shape),
+      owner: uuid,
+      isExact: action.shape === "whole" || action.shape === "bare",
+    });
   }
+}
+
+function creditedBy(waiting: ReadonlyMap<string, string>, written: Written): string | undefined {
+  if (!written.isExact || written.owner === undefined) {
+    return undefined;
+  }
+  const body = waiting.get(written.owner);
+  if ([...waiting.values()].filter((words) => words === body).length === 1) {
+    return written.owner;
+  }
+  return undefined;
 }
 
 /** The bridge looks at the transcript and takes in the next steps `agy` wrote, in the order it wrote them. */
@@ -152,22 +177,32 @@ function look(run: Run, steps: number): void {
   for (const written of run.unseen.splice(0, steps)) {
     const seen = withRead(run.reads, written.step);
     run.reads = seen.reads;
-    if (seen.read !== undefined && seen.read !== written.owner) {
-      run.misjudged.push(
-        `the read of ${written.owner ?? "nothing given"} was called the read of ${seen.read}`,
-      );
+    const expected = creditedBy(run.waiting, written);
+    if (expected !== undefined) {
+      run.waiting.delete(expected);
+    }
+    if (seen.read !== expected) {
+      run.mistakes.push(`${written.step.content}: matched ${seen.read}, expected ${expected}`);
+    }
+    if (seen.reads.sent.length !== run.waiting.size) {
+      run.mistakes.push(`kept ${seen.reads.sent.length} prompts, expected ${run.waiting.size}`);
+    }
+    for (const uuid of [...run.read, ...run.unread.keys()]) {
+      if (isAwaitingRead(seen.reads, uuid) !== run.waiting.has(uuid)) {
+        run.mistakes.push(`wrong pending state for ${uuid} after ${written.step.content}`);
+      }
     }
   }
 }
 
-/** Every read the bridge calls the wrong prompt's over a schedule, with a last look at all `agy` wrote. */
-function misjudgedOver(messages: readonly Message[], actions: readonly Action[]): readonly string[] {
+function mistakesOver(messages: readonly Message[], actions: readonly Action[]): readonly string[] {
   const run: Run = {
     reads: createPromptReads(),
     unread: new Map(),
     read: new Set(),
     unseen: [],
-    misjudged: [],
+    waiting: new Map(),
+    mistakes: [],
   };
   for (const action of actions) {
     if (action.kind === "send") {
@@ -175,49 +210,50 @@ function misjudgedOver(messages: readonly Message[], actions: readonly Action[])
     } else if (action.kind === "read") {
       readOne(run, action);
     } else if (action.kind === "stray") {
-      run.unseen.push({ step: stepOf(action.words), owner: undefined });
+      run.unseen.push({ step: stepOf(action.words), owner: undefined, isExact: false });
     } else {
       look(run, action.steps);
     }
   }
   look(run, run.unseen.length);
-  return run.misjudged;
+  return run.mistakes;
 }
 
-test("over any schedule, a read is called a prompt's only when it is that prompt's read", () => {
+test("only complete, unambiguous reads consume their prompt, leaving all others pending", () => {
+  const sendFirst = { kind: "send", message: 0 } as const;
+  const sendSecond = { kind: "send", message: 1 } as const;
+  const whole = { kind: "read", pick: 0, shape: "whole", isSeen: true } as const;
+  const lookAll = { kind: "look", steps: 2 } as const;
+  const plain = (words: string): Message => ({ texts: [words], hasImage: false });
+
+  // Neither of two identical reads resolves the collision. A substring is not a collision.
+  expect(
+    mistakesOver([plain("ok"), plain("ok")], [sendFirst, sendSecond, whole, whole, lookAll]),
+    "collision",
+  ).toEqual([]);
+  expect(
+    mistakesOver(["Run the mac suite", REPORT, "Step 1 of 12: run the mac suite", "1"].map(plain), [
+      sendFirst,
+      sendSecond,
+      { ...whole, pick: 1 },
+      lookAll,
+      { kind: "send", message: 2 },
+      { kind: "send", message: 3 },
+      { ...whole, pick: 1 },
+    ]),
+    "substring",
+  ).toEqual([]);
   fc.assert(
     fc.property(
       fc.array(messageArb, { minLength: MESSAGES, maxLength: MESSAGES }),
       fc.array(actionArb, { maxLength: 40 }),
       (messages, actions) => {
-        expect(misjudgedOver(messages, actions)).toEqual([]);
+        expect(mistakesOver(messages, actions)).toEqual([]);
       },
     ),
     { numRuns: SCHEDULES },
   );
 });
-
-/** Reads the prompts in the order picked, each written whole: each prompt read, beside the one its read matched. */
-function matchedInOrder(
-  bodies: readonly string[],
-  order: readonly number[],
-): readonly (readonly [string, string | undefined])[] {
-  let reads = createPromptReads();
-  for (const [index, body] of bodies.entries()) {
-    reads = withPromptSent(reads, `m-${index}`, [text(body)]);
-  }
-  const unread = bodies.map((body, index) => ({ uuid: `m-${index}`, body }));
-  const matched: (readonly [string, string | undefined])[] = [];
-  for (const pick of order) {
-    const [next] = unread.splice(pick % Math.max(1, unread.length), 1);
-    if (next !== undefined) {
-      const seen = withRead(reads, stepOf(next.body));
-      ({ reads } = seen);
-      matched.push([next.uuid, seen.read]);
-    }
-  }
-  return matched;
-}
 
 test("when every prompt's text differs and agy writes each read whole, every read is matched to its prompt", () => {
   fc.assert(
@@ -225,7 +261,20 @@ test("when every prompt's text differs and agy writes each read whole, every rea
       fc.uniqueArray(fc.string({ minLength: 1, maxLength: 40 }), { minLength: 1, maxLength: 8 }),
       fc.array(fc.nat(), { maxLength: 8 }),
       (bodies, order) => {
-        expect(matchedInOrder(bodies, order).filter(([given, read]) => given !== read)).toEqual([]);
+        expect(
+          mistakesOver(
+            bodies.map((body) => ({ texts: [body], hasImage: false })),
+            [
+              ...bodies.map((_, message) => ({ kind: "send" as const, message })),
+              ...order.map((pick) => ({
+                kind: "read" as const,
+                pick,
+                shape: "whole" as const,
+                isSeen: true,
+              })),
+            ],
+          ),
+        ).toEqual([]);
       },
     ),
   );

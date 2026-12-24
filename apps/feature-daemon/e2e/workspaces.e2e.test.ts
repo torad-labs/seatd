@@ -220,9 +220,8 @@ test("restoring an obsolete saved reference fails atomically while cleanup edits
   expect(rootOf(restored)).toEqual(split);
   expect(unwrap(await daemon.host.list()).seats).toEqual([]);
 });
-test.each(["memory", "sqlite-in-memory"] as const)(
-  "%s storage enforces the workspace count and frees capacity after an explicit deletion",
-  async (storage) => {
+test("both workspace stores release exactly one capacity slot on deletion", async () => {
+  for (const storage of ["memory", "sqlite-in-memory"] as const) {
     const daemon = await cleanups.startDaemon({ storage });
     unwrap(await daemon.host.declare({ seat: "shell", provider: "/bin/bash", workDir: daemon.home.rootDir }));
     const created: Workspace[] = [];
@@ -233,11 +232,11 @@ test.each(["memory", "sqlite-in-memory"] as const)(
         ).workspace,
       );
     }
-    expect(
-      refusalOf(await daemon.host.workspaceCreate({ name: "overflow", seat: "shell", windowName: "main" }))
-        .reason,
-    ).toContain("count limit");
-    expect(unwrap(await daemon.host.workspaceList()).workspaces).toHaveLength(WORKSPACE_LIMITS.workspaces);
+    const overflow = { name: "overflow", seat: "shell", windowName: "main" };
+    expect(refusalOf(await daemon.host.workspaceCreate(overflow)).reason, storage).toContain("count limit");
+    expect(unwrap(await daemon.host.workspaceList()).workspaces, storage).toHaveLength(
+      WORKSPACE_LIMITS.workspaces,
+    );
     const [first] = created;
     if (first === undefined) {
       throw new Error("no workspace created");
@@ -246,6 +245,8 @@ test.each(["memory", "sqlite-in-memory"] as const)(
     expect(
       unwrap(await daemon.host.workspaceCreate({ name: "replacement", seat: "shell", windowName: "main" }))
         .workspace.name,
+      storage,
     ).toBe("replacement");
-  },
-);
+    expect(refusalOf(await daemon.host.workspaceCreate(overflow)).reason, storage).toContain("count limit");
+  }
+});

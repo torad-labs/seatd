@@ -6,9 +6,17 @@ import { EMPTY_SHARE, parseMcpShare, shareOfServer } from "./acp-mcp-share.polic
  * it routes through its bridge. It no longer chooses which tools the agent sees or how much of each.
  */
 
-test("with no share file nothing is off and nothing is routed", () => {
+test("missing and unreadable share files leave every server alone, warning only for malformed input", () => {
   expect(parseMcpShare(undefined)).toEqual({ share: EMPTY_SHARE, warnings: [] });
   expect(shareOfServer(EMPTY_SHARE, "ccd_session")).toEqual({ isOff: false });
+  expect(parseMcpShare("{ not json")).toEqual({
+    share: EMPTY_SHARE,
+    warnings: ["the MCP share file is not JSON and is ignored"],
+  });
+  expect(parseMcpShare("[]")).toEqual({
+    share: EMPTY_SHARE,
+    warnings: ["the MCP share file is not an object and is ignored"],
+  });
 });
 
 test("a share file keeps a server off or routes it, by its exact name or the name agy's catalog gives it", () => {
@@ -49,15 +57,4 @@ test("unknown keys and unusable values are reported and change nothing", () => {
   ]);
   expect(shareOfServer(share, "ccd_turn")).toEqual({ isOff: false });
   expect(shareOfServer(share, "ccd_view")).toEqual({ isOff: false });
-});
-
-test("a share file that is not a JSON object changes nothing and says so", () => {
-  expect(parseMcpShare("{ not json")).toEqual({
-    share: EMPTY_SHARE,
-    warnings: ["the MCP share file is not JSON and is ignored"],
-  });
-  expect(parseMcpShare("[]")).toEqual({
-    share: EMPTY_SHARE,
-    warnings: ["the MCP share file is not an object and is ignored"],
-  });
 });

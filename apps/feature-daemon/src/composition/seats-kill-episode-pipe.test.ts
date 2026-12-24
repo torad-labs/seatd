@@ -47,13 +47,6 @@ describe("a Stop of a pipe seat's child that runs in no scope", () => {
     expect(world.pids.signals).toEqual([]);
     expect(await world.pids.startOf(CALLER_PID)).toBeDefined();
     expect(world.seats.isAlive(SEAT)).toBe(true);
-  });
-
-  test("stays refused when asked again later, and is never retried on its own", async () => {
-    const world = createSeatWorld();
-    const episode = await startedWithoutScope(world);
-    expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
-
     world.clock.advance(SCOPE_STOP_RETRY_MS);
     await lookOnce(world);
     expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
@@ -75,16 +68,9 @@ describe("a Stop of a pipe seat's child that runs in a scope", () => {
     expect(world.scopes.running).toEqual([other.scope]);
     expect(world.seats.isAlive(OTHER_SEAT)).toBe(true);
     expect(world.pids.signals).toEqual([]);
-  });
-
-  test("is false once the episode is no longer the live one, and stops nothing more", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const { spawned } = await started(world);
-    const episode = episodeOf(spawned);
-    expect((await world.seats.killEpisode(episode)).isStopped).toBe(true);
-
-    expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
-    expect(world.scopes.stops).toHaveLength(1);
+    expect((await world.seats.killEpisode(episodeOf(target.spawned))).isStopped).toBe(false);
+    expect(world.scopes.stops).toEqual([target.scope]);
+    expect(world.seats.isAlive(OTHER_SEAT)).toBe(true);
   });
 
   test("is false when its scope reports failed", async () => {

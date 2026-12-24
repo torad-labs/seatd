@@ -47,32 +47,46 @@ function failureOf(out: readonly string[]): unknown {
   return JSON.parse(out[0] ?? "{}");
 }
 
-test("seatd wait deadline: a status reply that comes after the deadline does not hold the wait past it", async () => {
-  const rig = startWaitDaemon();
-  rig.setState("idle");
-  rig.setReplyDelay("status", SLOW_REPLY_MS);
-  try {
-    const started = performance.now();
-    const { code, out } = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: SHORT_TIMEOUT_MS });
-    expect(performance.now() - started).toBeLessThan(TIMED_OUT_BY_MS);
-    expect(code).toBe(EXIT_CODE.deliveryFailed);
-    expect(failureOf(out)).toMatchObject({ ok: false, command: "wait", error: "WAIT_TIMEOUT" });
-  } finally {
-    rig.stop();
+test("a slow subscribe or status exceeds the same wait deadline and cannot leave a reusable reply", async () => {
+  for (const [stage, reads] of [
+    ["subscribe", 0],
+    ["status", 1],
+  ] as const) {
+    const rig = startWaitDaemon();
+    rig.setState("idle");
+    rig.setReplyDelay(stage, SLOW_REPLY_MS);
+    try {
+      const started = performance.now();
+      const { code, out, isClientOpen } = await runWaitAgainst(rig, {
+        until: ["idle"],
+        timeoutMs: SHORT_TIMEOUT_MS,
+      });
+      expect(performance.now() - started, stage).toBeLessThan(TIMED_OUT_BY_MS);
+      expect(code, stage).toBe(EXIT_CODE.deliveryFailed);
+      expect(failureOf(out), stage).toMatchObject({ ok: false, command: "wait", error: "WAIT_TIMEOUT" });
+      expect(rig.statusReads(), stage).toBe(reads);
+      expect(isClientOpen, stage).toBe(false);
+    } finally {
+      rig.stop();
+    }
   }
 });
 
-test("seatd wait deadline: the subscription is inside the deadline too", async () => {
+test("a quiet subscription times out at the deadline without taking another status", async () => {
   const rig = startWaitDaemon();
-  rig.setState("idle");
-  rig.setReplyDelay("subscribe", SLOW_REPLY_MS);
+  const time = manualClock();
   try {
-    const started = performance.now();
-    const { code, out } = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: SHORT_TIMEOUT_MS });
-    expect(performance.now() - started).toBeLessThan(TIMED_OUT_BY_MS);
-    expect(code).toBe(EXIT_CODE.deliveryFailed);
-    expect(failureOf(out)).toMatchObject({ ok: false, error: "WAIT_TIMEOUT" });
-    expect(rig.statusReads()).toBe(0);
+    const waiting = waitForIdle(rig, time);
+    await settledWithin(untilBlocked(rig, time, 1));
+    const listening = time.nextSleep();
+    rig.releaseStatuses();
+    await settledWithin(listening);
+    time.advance(GENEROUS_TIMEOUT_MS);
+    await time.fireNextSleep();
+    const result = await settledWithin(waiting);
+    expect(result.code).toBe(EXIT_CODE.deliveryFailed);
+    expect(failureOf(result.out)).toMatchObject({ ok: false, error: "WAIT_TIMEOUT" });
+    expect(rig.statusReads()).toBe(1);
   } finally {
     rig.stop();
   }
@@ -120,22 +134,8 @@ test("seatd wait deadline: a reply that is read after the deadline has passed is
   }
 });
 
-test("seatd wait deadline: the exchange the deadline overtook is abandoned, so its late reply has no one to be read by", async () => {
-  const rig = startWaitDaemon();
-  rig.setState("idle");
-  rig.setReplyDelay("status", SLOW_REPLY_MS);
-  try {
-    const result = await runWaitAgainst(rig, { until: ["idle"], timeoutMs: SHORT_TIMEOUT_MS });
-    expect(result.code).toBe(EXIT_CODE.deliveryFailed);
-    expect(result.isClientOpen).toBe(false);
-  } finally {
-    rig.stop();
-  }
-});
-
-test.each([1, 2])(
-  "seatd wait deadline: a status that answers in time is still taken on read %i",
-  async (read) => {
+test("a status arriving within the deadline counts on the first read and on recheck", async () => {
+  for (const read of [1, 2]) {
     const rig = startWaitDaemon();
     const time = manualClock();
     try {
@@ -149,14 +149,14 @@ test.each([1, 2])(
       rig.setState("idle", "done");
       rig.releaseStatuses();
       const { code, out } = await settledWithin(waiting);
-      expect(code).toBe(EXIT_CODE.ok);
-      expect(matchedOf(out)).toBe("idle");
-      expect(rig.statusReads()).toBe(read);
+      expect(code, `read ${read}`).toBe(EXIT_CODE.ok);
+      expect(matchedOf(out), `read ${read}`).toBe("idle");
+      expect(rig.statusReads(), `read ${read}`).toBe(read);
     } finally {
       rig.stop();
     }
-  },
-);
+  }
+});
 
 test("seatd wait deadline: a wait with no timeout is not bounded by any deadline", async () => {
   const rig = startWaitDaemon();

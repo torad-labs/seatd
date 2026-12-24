@@ -75,16 +75,15 @@ const MOMENTS: readonly (Moment & { readonly label: string; readonly kind: "know
   { label: "a zombie is absent", status: ZOMBIE, isExitBegun: true, kind: "absent" },
 ];
 
-test.each(MOMENTS)(
-  "$label, in kinfo_proc, in the task every libproc read asks for, and in its fact alike",
-  (moment) => {
+test("kinfo_proc, the task every libproc read asks for and its fact agree at each moment of an exit", () => {
+  for (const moment of MOMENTS) {
     const identity = identityIn(PID, { bytes: kinfoAt(moment), length: KINFO_PROC_BYTES });
     const task = taskIn({ bytes: taskAt(moment), length: TASKALLINFO_BYTES });
     const fact = factOf(taskAllInfoOf(taskAt(moment)), APPLE_SILICON);
-    expect({ identity: identity.kind, task: task.kind, fact: fact.kind }).toEqual({
+    expect({ identity: identity.kind, task: task.kind, fact: fact.kind }, moment.label).toEqual({
       identity: moment.kind,
       task: moment.kind,
       fact: moment.kind,
     });
-  },
-);
+  }
+});

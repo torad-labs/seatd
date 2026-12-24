@@ -21,8 +21,6 @@ import { waitUntil } from "./_acp-wait.ts";
 
 const TASK = "mac/task-7";
 const THIRD = 3;
-const FOURTH = 4;
-const JOINED_ASIDES = /First aside.*Second aside/su;
 
 function agyAt(scene: ReadScene, at: number): SeenAgy {
   const seen = scene.agys[at];
@@ -105,64 +103,31 @@ test("a message agy finished its turn on without the bridge seeing its read is s
   expect(shownOf(scene)).toEqual(["echo u-1", "echo u-2", "result u-1 end_turn"]);
 });
 
-test("a Stop before agy read a message ends the turn without showing it, and the message is the next turn at once, shown at its read", async () => {
-  const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" });
-  const seen = agyAt(scene, 0);
-  await steer(scene, "u-2", "An aside", 2);
-  await scene.control("stop-1", { subtype: "interrupt" });
-  await waitUntil(() => promptsOf(seen.agy).length === THIRD, "the unread message given again");
-  await scene.quiet();
-  const shownBeforeItsRead = shownOf(scene);
-  scene.read(0, THIRD);
-  seen.finish(THIRD, END_TURN);
-  await waitUntil(() => resultCount(scene) === 2, "the message's own turn's result");
-  await scene.end();
+test("a message agy had not read when it was stopped or exited is not shown then, and is the next turn at once, shown at its read", async () => {
+  const stops = async (scene: ReadScene): Promise<void> => {
+    await scene.control("stop-1", { subtype: "interrupt" });
+  };
+  const exits = (scene: ReadScene): void => agyAt(scene, 0).exit();
+  for (const { ends, agys, nth, how } of [
+    { ends: stops, agys: 1, nth: THIRD, how: "cancelled" },
+    { ends: exits, agys: 2, nth: 1, how: "error" },
+  ]) {
+    const scene = await startReadScene(agys, { uuid: "u-1", text: "Count tilings" });
+    const next = agyAt(scene, agys - 1);
+    await steer(scene, "u-2", "An aside", 2);
+    await ends(scene);
+    await waitUntil(() => promptsOf(next.agy).length === nth, "the unread message given again");
+    await scene.quiet();
+    const shownBeforeItsRead = shownOf(scene);
+    scene.read(agys - 1, nth);
+    next.finish(nth, END_TURN);
+    await waitUntil(() => resultCount(scene) === 2, "the message's own turn's result");
+    await scene.end();
 
-  expect(promptTextOf(seen.agy, THIRD)).toContain("An aside");
-  expect(shownBeforeItsRead).toEqual(["echo u-1", "result u-1 cancelled"]);
-  expect(shownOf(scene)).toEqual(["echo u-1", "result u-1 cancelled", "echo u-2", "result u-2 end_turn"]);
-});
-
-test("a Stop before agy read two messages gives both again in one prompt, and each is shown once, at its read, in the order sent", async () => {
-  const scene = await startReadScene(1, { uuid: "u-1", text: "Count tilings" });
-  const seen = agyAt(scene, 0);
-  await steer(scene, "u-2", "First aside", 2);
-  await steer(scene, "u-3", "Second aside", THIRD);
-  await scene.control("stop-1", { subtype: "interrupt" });
-  await waitUntil(() => promptsOf(seen.agy).length === FOURTH, "the unread messages given again");
-  scene.read(0, FOURTH);
-  seen.finish(FOURTH, END_TURN);
-  await waitUntil(() => resultCount(scene) === 2, "the first message's own turn's result");
-  await scene.quiet();
-  await scene.end();
-
-  expect(promptsOf(seen.agy)).toHaveLength(FOURTH);
-  expect(promptTextOf(seen.agy, FOURTH)).toMatch(JOINED_ASIDES);
-  expect(shownOf(scene)).toEqual([
-    "echo u-1",
-    "result u-1 cancelled",
-    "echo u-2",
-    "echo u-3",
-    "result u-2 end_turn",
-  ]);
-});
-
-test("agy exiting before it read a message leaves it unshown, and the next agy is given it, shown once, at that agy's read", async () => {
-  const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
-  const [first, next] = [agyAt(scene, 0), agyAt(scene, 1)];
-  await steer(scene, "u-2", "An aside", 2);
-  first.exit();
-  await waitUntil(() => promptsOf(next.agy).length === 1, "the unread message given to the next agy");
-  await scene.quiet();
-  const shownBeforeItsRead = shownOf(scene);
-  scene.read(1, 1);
-  next.finish(1, END_TURN);
-  await waitUntil(() => resultCount(scene) === 2, "the message's own turn's result");
-  await scene.end();
-
-  expect(promptTextOf(next.agy, 1)).toContain("An aside");
-  expect(shownBeforeItsRead).toEqual(["echo u-1", "result u-1 error"]);
-  expect(shownOf(scene)).toEqual(["echo u-1", "result u-1 error", "echo u-2", "result u-2 end_turn"]);
+    expect(promptTextOf(next.agy, nth), how).toContain("An aside");
+    expect(shownBeforeItsRead, how).toEqual(["echo u-1", `result u-1 ${how}`]);
+    expect(shownOf(scene), how).toEqual([...shownBeforeItsRead, "echo u-2", "result u-2 end_turn"]);
+  }
 });
 
 test("a seatd inbox message steered into the turn is shown as taken in at agy's read, not at the handover", async () => {

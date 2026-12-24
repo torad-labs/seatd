@@ -98,57 +98,60 @@ test("a session goes on through a resume under another launcher and then a clear
   });
 });
 
-test.each([
-  { label: "its holder still runs and has not let it go", isLetGo: false, asked: RESUMES },
-  { label: "it is another session's", isLetGo: true, asked: SWEEPS },
+interface Claim {
+  readonly label: string;
+  readonly asked: AskedSession;
+  /** The folder's holder still runs and has not let go of it. */
+  readonly isHeld?: boolean;
+}
+
+const UNENTITLED: readonly Claim[] = [
+  { label: "its holder still runs and has not let it go", asked: RESUMES, isHeld: true },
+  { label: "it is another session's", asked: SWEEPS },
   // As a translator nested in the session is started: with all of its environment, and nothing said by a launcher.
-  { label: "the translator was told nothing by any launcher", isLetGo: true, asked: NO_ONE },
+  { label: "the translator was told nothing by any launcher", asked: NO_ONE },
   {
     label: "the translator runs under its launcher but neither resumes nor succeeds it",
-    isLetGo: true,
     asked: { ...NO_ONE, launcher: LAUNCHER },
   },
-  { label: "the translator forked from its session, which resumes nothing", isLetGo: true, asked: FORKS },
+  { label: "the translator forked from its session, which resumes nothing", asked: FORKS },
   {
     label: "the translator resumes its session under no launcher that was checked",
-    isLetGo: true,
     asked: { ...RESUMES, launcher: undefined },
   },
   {
     label: "another launcher says its translator succeeds it",
-    isLetGo: true,
     asked: { ...CLEARS, launcher: OTHER_LAUNCHER },
   },
   {
     label: "a launcher that could not be checked says its translator succeeds it",
-    isLetGo: true,
     asked: { ...CLEARS, launcher: undefined },
   },
   {
     label: "the translator was told it both resumes it and succeeds it",
-    isLetGo: true,
     asked: { ...CLEARS, resumeId: SESSION.id },
   },
-])(
-  "a folder is left exactly as it was when $label, and its row is said to be held elsewhere",
-  async (given) => {
-    await inCarriedWorld(async (world) => {
-      const { first, witness, shell } = await serving(world);
-      if (given.isLetGo) {
+];
+
+test("a translator with no claim to the session, a conflicting one, or one its holder has not let go of, leaves the command held elsewhere and the owner record intact", async () => {
+  await inCarriedWorld(async (world) => {
+    const { first, witness, shell } = await serving(world);
+    for (const { label, asked, isHeld } of UNENTITLED) {
+      if (isHeld !== true) {
         first.witnesses.closeAll();
       }
       const before = await Bun.file(`${witness.dir}/owner.json`).text();
       const other = world.translator({ session: UNRELATED });
-      await other.witnesses.takeOver(given.asked).swept;
-      expect(rowsOf(other)).toEqual([]);
-      expect(await other.witnesses.carried.stop(ROW)).toBeUndefined();
-      expect(await other.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
-      expect(await other.witnesses.carried.whereIs(OTHER_ROW)).toBe("absent");
-      expect(await Bun.file(`${witness.dir}/owner.json`).text()).toBe(before);
-      expect(isProcessRunning(shell.pid)).toBe(true);
-    });
-  },
-);
+      await other.witnesses.takeOver(asked).swept;
+      expect(rowsOf(other), label).toEqual([]);
+      expect(await other.witnesses.carried.stop(ROW), label).toBeUndefined();
+      expect(await other.witnesses.carried.whereIs(ROW), label).toBe("elsewhere");
+      expect(await other.witnesses.carried.whereIs(OTHER_ROW), label).toBe("absent");
+      expect(await Bun.file(`${witness.dir}/owner.json`).text(), label).toBe(before);
+      expect(isProcessRunning(shell.pid), label).toBe(true);
+    }
+  });
+});
 
 test("a fork's folder is its own session's: the session it forked from does not take it by resuming, and the fork's own session does", async () => {
   // What the fork records of itself names the session it runs, and nothing of the one it forked from.

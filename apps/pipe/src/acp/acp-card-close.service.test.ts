@@ -16,7 +16,7 @@ const CARD: PendingPermission = {
   placeKey: undefined,
 };
 
-test("a card opened through openCard is read through the view, and the view is frozen", () => {
+test("open cards expose the same frozen read-only view even to forEach and borrowed Map methods", () => {
   const cards = createOpenCards();
   openCard({ pendingPermissions: cards }, "q-1", CARD);
   const seenByForEach: unknown[] = [];
@@ -31,11 +31,7 @@ test("a card opened through openCard is read through the view, and the view is f
     isFrozen: Object.isFrozen(cards),
     isForEachHandedTheView: seenByForEach.every((map) => map === cards),
   }).toEqual({ size: 1, card: CARD, ids: ["q-1"], isFrozen: true, isForEachHandedTheView: true });
-});
-
-test("the view has no writing method, and a Map's own cannot be turned on it", () => {
-  const cards = createOpenCards();
-  openCard({ pendingPermissions: cards }, "q-1", CARD);
+  expect(seenByForEach).toHaveLength(1);
 
   expect(["set", "delete", "clear"].filter((name) => name in cards)).toEqual([]);
   expect(() => Map.prototype.set.call(cards, "q-2", CARD)).toThrow(TypeError);

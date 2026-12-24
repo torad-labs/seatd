@@ -157,8 +157,9 @@ test("replacing a bound transcript cannot silently select that file or another l
   expect(unwrap(await rig.daemon.host.list()).seats[0]?.pid).toBe(spawned.pid);
 });
 
-for (const isRebound of [false, true]) {
-  test(`restart clears the original session with rebind=${isRebound} and refuses old selections`, async () => {
+test("clearing a resumed writer restores the original session with or without a fresh bind, but rejects stale selections", async () => {
+  for (const isRebound of [false, true]) {
+    const row = `rebound=${isRebound}`;
     await using rig = await sessionIdentityRig();
     const spawned = await startWriter(rig);
     await declareWriterSession(rig, { sessionId: "first-session", model: "original-model" });
@@ -168,7 +169,7 @@ for (const isRebound of [false, true]) {
     unwrap(await drive(daemon.root, daemon.host.stop(SEAT)));
     await awaitSeatGone(daemon, SEAT, { what: "the old episode to end" });
     const resumed = unwrap(await drive(daemon.root, daemon.host.resume(SEAT)));
-    expect(resumed.pid).not.toBe(spawned.pid);
+    expect(resumed.pid, row).not.toBe(spawned.pid);
     expect(
       refusalOf(
         await daemon.host.sessionBind({
@@ -177,34 +178,39 @@ for (const isRebound of [false, true]) {
           selection: bound.selection ?? "",
         }),
       ).error,
+      row,
     ).toBe("MALFORMED");
-    expect(await resumeArgs(rig, { pid: resumed.pid, sessionId: "chosen-session" })).toContain(
+    expect(await resumeArgs(rig, { pid: resumed.pid, sessionId: "chosen-session" }), row).toContain(
       "chosen-session",
     );
     let restarted = await inspectWriter(rig);
+    expect(restarted.state, row).not.toBe("bound");
+    expect(unwrap(await daemon.host.status(SEAT)).lastAssistant?.source, row).not.toBe("transcript");
     if (isRebound) {
       await rebindAsRole(rig, restarted);
       restarted = await inspectWriter(rig);
     }
     unwrap(await daemon.host.sessionClear({ seat: SEAT, selection: restarted.selection ?? "" }));
-    expect(unwrap(await daemon.host.list()).seats[0]?.pid).toBe(resumed.pid);
+    expect(unwrap(await daemon.host.list()).seats[0]?.pid, row).toBe(resumed.pid);
     await rig.restart();
     unwrap(await drive(rig.daemon.root, rig.daemon.host.stop(SEAT)));
     await awaitSeatGone(rig.daemon, SEAT, { what: "the cleared restarted process to stop" });
     const restored = unwrap(await drive(rig.daemon.root, rig.daemon.host.resume(SEAT)));
     const args = await resumeArgs(rig, { pid: restored.pid, sessionId: "first-session" });
-    expect(args.filter((arg) => ["first-session", "chosen-session"].includes(arg))).toEqual([
-      "first-session",
-    ]);
-  });
-}
+    expect(
+      args.filter((arg) => ["first-session", "chosen-session"].includes(arg)),
+      row,
+    ).toEqual(["first-session"]);
+  }
+});
 
-for (const { model, sessionId } of [
-  { model: "original-model", sessionId: "replacement-session" },
-  { model: "updated-model", sessionId: "replacement-session" },
-  { model: "updated-model", sessionId: "chosen-session" },
-]) {
-  test(`rebind and clear preserve redeclared ${sessionId} with ${model}`, async () => {
+test("clear after a rebind preserves changes to either the session or its model across takeover", async () => {
+  for (const { model, sessionId } of [
+    { model: "original-model", sessionId: "replacement-session" },
+    { model: "updated-model", sessionId: "replacement-session" },
+    { model: "updated-model", sessionId: "chosen-session" },
+  ]) {
+    const row = `${sessionId}/${model}`;
     await using rig = await sessionIdentityRig();
     const spawned = await startWriter(rig);
     await declareWriterSession(rig, { sessionId: "first-session", model: "original-model" });
@@ -213,25 +219,27 @@ for (const { model, sessionId } of [
     await rebindAsRole(rig, await inspectWriter(rig));
     const bound = unwrap(await rig.daemon.host.sessionInspect(SEAT));
     unwrap(await rig.daemon.host.sessionClear({ seat: SEAT, selection: bound.selection ?? "" }));
-    expect(unwrap(await rig.daemon.host.list()).seats[0]?.pid).toBe(spawned.pid);
+    expect(unwrap(await rig.daemon.host.list()).seats[0]?.pid, row).toBe(spawned.pid);
     await rig.restart();
-    expect(unwrap(await rig.daemon.host.list()).seats[0]?.pid).toBe(spawned.pid);
+    expect(unwrap(await rig.daemon.host.list()).seats[0]?.pid, row).toBe(spawned.pid);
     unwrap(await drive(rig.daemon.root, rig.daemon.host.stop(SEAT)));
     await awaitSeatGone(rig.daemon, SEAT, { what: "the rebound writer to stop" });
     const resumed = unwrap(await drive(rig.daemon.root, rig.daemon.host.resume(SEAT)));
     const args = await resumeArgs(rig, { pid: resumed.pid, sessionId });
     expect(
       args.filter((arg) => ["first-session", "chosen-session", "replacement-session"].includes(arg)),
+      row,
     ).toEqual([sessionId]);
-  });
-}
+  }
+});
 
-for (const isRebound of [false, true]) {
-  for (const choice of [
-    { sessionId: "replacement-session", model: "original-model" },
-    { sessionId: "chosen-session", model: "updated-model" },
-  ]) {
-    test(`restart rebind=${isRebound} preserves newer ${choice.sessionId}/${choice.model}`, async () => {
+test("redeclaration after resume takes precedence when clearing, with or without another bind", async () => {
+  for (const isRebound of [false, true]) {
+    for (const choice of [
+      { sessionId: "replacement-session", model: "original-model" },
+      { sessionId: "chosen-session", model: "updated-model" },
+    ]) {
+      const row = `${choice.sessionId}/${choice.model} rebound=${isRebound}`;
       await using rig = await sessionIdentityRig();
       await startWriter(rig);
       await declareWriterSession(rig, { sessionId: "first-session", model: "original-model" });
@@ -252,10 +260,11 @@ for (const isRebound of [false, true]) {
       const args = await resumeArgs(rig, { pid: resumed.pid, sessionId: choice.sessionId });
       expect(
         args.filter((arg) => ["first-session", "chosen-session", "replacement-session"].includes(arg)),
+        row,
       ).toEqual([choice.sessionId]);
-    });
+    }
   }
-}
+});
 
 test("a raw argv launch can bind its live session without creating a declaration", async () => {
   await using rig = await sessionIdentityRig();

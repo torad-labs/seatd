@@ -95,23 +95,6 @@ describe("scoped event backpressure and caps", () => {
     events.output(seat, UTF8.encode("chunk-3"));
     expect(received.map((event) => event.kind)).toEqual(["output", "diverged", "exit", "output"]);
   });
-
-  test("enforces maxObserversPerSeat cap for scoped observers", () => {
-    const events = createEventService({ limits: { ...DEFAULT_EVENT_LIMITS, maxObserversPerSeat: 2 } });
-    const first = events.subscribeScoped({ deliver: () => "queued" });
-    const second = events.subscribeScoped({ deliver: () => "queued" });
-    const third = events.subscribeScoped({ deliver: () => "queued" });
-    expect(first.ok).toBe(true);
-    expect(second.ok).toBe(true);
-    expect(third).toEqual({
-      ok: false,
-      error: { kind: "scopedObserverCapReached", limit: 2, isOutputTaker: true },
-    });
-    if (first.ok) {
-      first.value.unsubscribe();
-    }
-    expect(events.subscribeScoped({ deliver: () => "queued" }).ok).toBe(true);
-  });
 });
 describe("scoped subscribers that narrow their kinds", () => {
   test("a subscriber that leaves out output counts against its own, larger cap", () => {

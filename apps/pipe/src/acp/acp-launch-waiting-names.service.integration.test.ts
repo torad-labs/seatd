@@ -35,6 +35,8 @@ import { waitUntil } from "./_acp-wait.ts";
  * it is its own launch or none. Through the real sessions, drawers, hook, shims, folders, leases and real shells: the
  * waiting row's Stop is refused on its connection, after its `agy` is lost and in the session that resumes it, while
  * the other call's shell runs on; and once the waiting call's own launch is recorded, its Stop ends that shell alone.
+ * That no state of the row lets a Stop reach the other call is the ownership matrix's to show
+ * (`acp-ownership-named.service.integration.test.ts`); what each refusal says, and the record it rests on, is held here.
  */
 
 afterAll(endOwned);
@@ -57,12 +59,8 @@ const DISPUTED = {
  */
 const REFUSALS: readonly { readonly state: RowState; readonly refusal: typeof UNIDENTIFIED }[] = [
   { state: "live", refusal: DISPUTED },
-  { state: "detached", refusal: UNIDENTIFIED },
   { state: "resumed", refusal: UNIDENTIFIED },
 ];
-
-/** The rows after their connection is lost: held by the translator that lost it, or shown by the session resumed. */
-const LOST_STATES: readonly RowState[] = ["detached", "resumed"];
 
 test.each(REFUSALS)(
   "a call waiting for its launch, named as the task another call's launch is then recorded under, is never given that launch, its row $state: its Stop is refused each time, and the other call's shell runs on",
@@ -101,9 +99,9 @@ test.each(REFUSALS)(
   CARRIED_TEST_MS,
 );
 
-test.each(LOST_STATES)(
-  "a waiting call whose own launch is recorded before its connection is lost, with no word of the call after, is stopped as itself, its row %s: its own shell alone exits, though its task's name is another call's too",
-  async (state) => {
+test(
+  "a waiting call whose own launch is recorded before its connection is lost, with no word of the call after, is stopped as itself in the session resumed: its own shell alone exits, though its task's name is another call's too",
+  async () => {
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
@@ -117,7 +115,7 @@ test.each(LOST_STATES)(
         // at. `agy` says nothing more of the call.
         const own = await firstUseLaunched(witness, started, line);
 
-        const desktop = await broughtTo(state, scene, { witness, rows: [waiting] });
+        const desktop = await broughtTo("resumed", scene, { witness, rows: [waiting] });
         expect(await stopOf(desktop, { row: waiting, shell: own, requestId: "own" })).toEqual(STOPPED);
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(other.pid)).toBe(true);

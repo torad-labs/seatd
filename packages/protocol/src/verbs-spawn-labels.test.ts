@@ -44,13 +44,10 @@ test("literal argv needs an executable and passes even multiline or shell-like a
   );
 });
 
-test("labels must be an object before a lineage can use them", () => {
+test("labels must be an object; only its episode label bridges the two formats, and no label configures a launch", () => {
   const invalid = refusal("labels must be an object");
   expect(parse({ labels: ["run"] })).toEqual(invalid);
   expect(parse({ labels: "run=1", policyLineage: { seed: "7" } })).toEqual(invalid);
-});
-
-test("only the episode label bridges the two formats; other labels do not configure a launch", () => {
   const episodeLabel = "ep-1";
   const labels = {
     run: "nightly-12",
@@ -99,7 +96,7 @@ test("the label budget is checked before expanding lineage, whose fields must ag
   }
 });
 
-test("a new episode rejects either unpaired surrogate at its UTF-16 offset before looking at labels", () => {
+test("a new episode rejects either unpaired surrogate at its UTF-16 offset before looking at labels; a kill takes it", () => {
   const episodeLabel = "ep-🪑";
   expect(parse({ episodeLabel })).toEqual(accepts({ ...bareSpawn, episodeLabel, labels: { episodeLabel } }));
   for (const orphan of ["\ud800", "\udc00"]) {
@@ -112,11 +109,15 @@ test("a new episode rejects either unpaired surrogate at its UTF-16 offset befor
     expect(parse({ labels: { run: `${orphan}x` } })).toEqual(
       refusal("label run holds a lone UTF-16 surrogate at index 0"),
     );
+    // A kill makes no episode, so the label it names is only compared.
+    expect<unknown>(VERB_TABLE.kill.parseArguments({ seat: "builder-a", episodeLabel: invalid })).toEqual(
+      accepts({ seat: "builder-a", episodeLabel: invalid }),
+    );
   }
 });
 
 describe("spawn labels", () => {
-  test("a label key accepts exactly the documented ASCII alphabet, from one to 64 characters", () => {
+  test("the allowed label alphabet applies to keys; values have independent bounds", () => {
     const read = VERB_TABLE.spawn.parseArguments;
     const key = "k".repeat(MAX_LABEL_KEY_LENGTH);
     const labels = { [key]: "x" };
@@ -134,22 +135,12 @@ describe("spawn labels", () => {
       }
       expect<unknown>(read(spawnWith({ labels: single })), String(code)).toEqual(expected);
     }
-  });
-
-  test("label values are non-empty strings bounded in code points, not UTF-16 units", () => {
-    const read = VERB_TABLE.spawn.parseArguments;
     const run = "😀".repeat(MAX_LABEL_VALUE_LENGTH);
     expect<unknown>(read(spawnWith({ labels: { run } }))).toEqual(accepts({ ...bareSpawn, labels: { run } }));
     const invalid = refusal("label run must be a string of 1 to 1024 characters");
     expect<unknown>(read(spawnWith({ labels: { run: `${run}a` } }))).toEqual(invalid);
     expect<unknown>(read(spawnWith({ labels: { run: "" } }))).toEqual(invalid);
     expect<unknown>(read(spawnWith({ labels: { run: false } }))).toEqual(invalid);
-  });
-
-  test("a kill naming a label that holds a lone surrogate still parses, since a kill makes no episode", () => {
-    expect<unknown>(VERB_TABLE.kill.parseArguments({ seat: "builder-a", episodeLabel: "ep-\ud800" })).toEqual(
-      accepts({ seat: "builder-a", episodeLabel: "ep-\ud800" }),
-    );
   });
 
   test("a __proto__ label stays an own key and never reaches the map's prototype", () => {

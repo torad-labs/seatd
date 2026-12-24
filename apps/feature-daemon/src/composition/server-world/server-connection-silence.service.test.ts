@@ -61,10 +61,15 @@ async function afterMs(world: World, ms: number): Promise<void> {
 test("the seat is reported silent once it printed nothing for the threshold, and resumed when it prints", async () => {
   const world = await startedWorld();
   const { seat, process } = await liveSeat(world, "agent-1");
+  await printed(process, "step 1");
+  const peer = await subscribedQuietly(world, seat, THRESHOLD_MS);
+  await afterMs(world, THRESHOLD_MS - EARLY_OUTPUT_MS);
   await printed(process, "building");
   const printedAt = world.clock.now();
-  const peer = await subscribedQuietly(world, seat, THRESHOLD_MS);
-  await afterMs(world, THRESHOLD_MS - LAST_MS);
+  eventsRead(peer);
+  await afterMs(world, EARLY_OUTPUT_MS);
+  expect(peer.unreadCount()).toBe(0);
+  await afterMs(world, THRESHOLD_MS - EARLY_OUTPUT_MS - LAST_MS);
   expect(peer.unreadCount()).toBe(0);
   await afterMs(world, LAST_MS);
   await untilUnread(peer, 1);
@@ -103,38 +108,39 @@ test("the seat is reported silent once it printed nothing for the threshold, and
   await world.server.close();
 });
 
-test("output inside the threshold puts the silence off until the seat is quiet for all of it", async () => {
-  const world = await startedWorld();
-  const { seat, process } = await liveSeat(world, "agent-1");
-  await printed(process, "step 1");
-  const peer = await subscribedQuietly(world, seat, THRESHOLD_MS);
-  await afterMs(world, THRESHOLD_MS - EARLY_OUTPUT_MS);
-  await printed(process, "step 2");
-  eventsRead(peer);
-  await afterMs(world, EARLY_OUTPUT_MS);
-  expect(peer.unreadCount()).toBe(0);
-  await afterMs(world, THRESHOLD_MS - EARLY_OUTPUT_MS);
-  await untilUnread(peer, 1);
-  expect(eventsRead(peer)).toMatchObject([{ kind: "silent", silentForMs: THRESHOLD_MS }]);
-  await world.server.close();
-});
-
-test("a seat already quiet past the threshold is reported silent right after the ack", async () => {
+test("only an opted-in subscriber hears an already quiet seat after its ack; exit cancels both", async () => {
   const world = await startedWorld();
   const { seat, process } = await liveSeat(world, "agent-1");
   await printed(process, "hung");
+  const plain = await hostPeer(world);
+  plain.verb("subscribe", { seat });
+  await untilUnread(plain, 1);
+  subscribeAckOf(onlyResponse(plain.messages()));
   await afterMs(world, ALREADY_QUIET_MS);
   const peer = await subscribedQuietly(world, seat, THRESHOLD_MS);
   await settled();
   await untilUnread(peer, 1);
   expect(eventsRead(peer)).toMatchObject([{ kind: "silent", silentForMs: ALREADY_QUIET_MS }]);
+  expect(plain.unreadCount()).toBe(0);
+  process.exit({ code: 0, signal: undefined });
+  await settled();
+  expect(eventsRead(plain)).toEqual([{ kind: "exit", seat: "agent-1" }]);
+  expect(eventsRead(peer)).toEqual([{ kind: "exit", seat: "agent-1" }]);
+  await afterMs(world, ALREADY_QUIET_MS);
+  expect(plain.unreadCount()).toBe(0);
+  expect(peer.unreadCount()).toBe(0);
   await world.server.close();
 });
 
-test("a plain subscription hears no silence, and the seat's exit ends a watching one", async () => {
+test("invalid thresholds create no subscription and the first exit cancels a valid timer before it fires", async () => {
   const world = await startedWorld();
   const { seat, process } = await liveSeat(world, "agent-1");
   const plain = await hostPeer(world);
+  for (const silentForMs of REFUSED_THRESHOLDS) {
+    plain.verb("subscribe", { seat, silentForMs });
+    await untilUnread(plain, 1);
+    expect(errorOf(onlyResponse(plain.messages())).error, JSON.stringify(silentForMs)).toBe("MALFORMED");
+  }
   plain.verb("subscribe", { seat });
   await untilUnread(plain, 1);
   subscribeAckOf(onlyResponse(plain.messages()));
@@ -188,17 +194,5 @@ test("a seat whose process exited is never reported silent, though its screen re
   await afterMs(world, ALREADY_QUIET_MS);
   await afterMs(world, LONG_QUIET_MS);
   expect(eventsRead(peer).map((event) => event.kind)).not.toContain("silent");
-  await world.server.close();
-});
-
-test("a threshold that is not a whole number of milliseconds from one second is refused", async () => {
-  const world = await startedWorld();
-  const { seat } = await liveSeat(world, "agent-1");
-  const peer = await hostPeer(world);
-  for (const silentForMs of REFUSED_THRESHOLDS) {
-    peer.verb("subscribe", { seat, silentForMs });
-    await untilUnread(peer, 1);
-    expect(errorOf(onlyResponse(peer.messages())).error).toBe("MALFORMED");
-  }
   await world.server.close();
 });

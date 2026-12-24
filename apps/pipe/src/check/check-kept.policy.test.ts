@@ -30,14 +30,11 @@ const RUNS: readonly ScenarioRun[] = [
   },
 ];
 
-test("every scenario run reads back as it was kept", () => {
+test("kept runs round-trip recognized scenarios, ignoring obsolete names and rejecting a missing harness", () => {
   expect(readKeptRuns(keptRunsText({ harness: "antigravity", runs: RUNS }))).toEqual({
     harness: "antigravity",
     runs: RUNS,
   });
-});
-
-test("a run of no known scenario, or a file naming no harness, is left out rather than guessed", () => {
   const text = JSON.stringify({ harness: "antigravity", runs: [{ name: "renamedScenario", endAt: 1 }] });
 
   expect(readKeptRuns(text)).toEqual({ harness: "antigravity", runs: [] });

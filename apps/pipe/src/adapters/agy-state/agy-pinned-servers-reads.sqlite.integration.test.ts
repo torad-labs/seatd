@@ -90,20 +90,6 @@ test("a conversation whose newest row, clean, sits in the WAL is read as clean a
   });
 });
 
-test("a conversation whose newest row, in the WAL, holds the servers is rewritten from that row", async () => {
-  await withStore([EMPTIED], async (home, path) => {
-    const latest = metadataWith(BRIDGE_SPEC);
-    await leftByStoppedAgy(path, latest);
-    const originals: Uint8Array[] = [];
-    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
-      kind: "clean",
-      removed: 1,
-    });
-    expect(originals).toEqual([latest]);
-    expect(rowsOf(path)).toEqual([EMPTIED]);
-  });
-});
-
 /**
  * Leaves the closed store at `path` with no WAL and no WAL index beside it. SQLite that deletes them when the last
  * connection closes leaves it so already; Apple's keeps an empty WAL and its index, which hold no row.
@@ -165,38 +151,28 @@ test("beside an empty WAL, a clean row leaves the database and the WAL as they w
   }
 });
 
-test("a store reached through a link to its file is read through the WAL beside the file it links to", async () => {
-  await withStore([EMPTIED], async (home, path) => {
-    // The person keeps the conversation's file elsewhere, and agy's folder holds a link to it.
-    const target = `${home}/disk/${CONVERSATION}.db`;
-    await Bun.$`mkdir -p ${home}/disk && mv ${path} ${target} && ln -s ${target} ${path}`.quiet();
-    await withoutWalFiles(path);
-    const latest = metadataWith(BRIDGE_SPEC);
-    await leftByStoppedAgy(target, latest);
-    const originals: Uint8Array[] = [];
-    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
-      kind: "clean",
-      removed: 1,
+test("unpin uses the latest WAL row beside the real store, including linked files and folders", async () => {
+  for (const layout of ["direct", "file link", "folder link"]) {
+    await withStore([EMPTIED], async (home, path) => {
+      let target = path;
+      if (layout === "file link") {
+        target = `${home}/disk/${CONVERSATION}.db`;
+        await Bun.$`mkdir -p ${home}/disk && mv ${path} ${target} && ln -s ${target} ${path}`.quiet();
+        await withoutWalFiles(path);
+      } else if (layout === "folder link") {
+        await Bun.$`mkdir -p ${home}/disk && mv ${home}/.gemini ${home}/disk/gemini && ln -s ${home}/disk/gemini ${home}/.gemini`.quiet();
+      }
+      const latest = metadataWith(BRIDGE_SPEC);
+      await leftByStoppedAgy(target, latest);
+      const originals: Uint8Array[] = [];
+      expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals)), layout).toEqual({
+        kind: "clean",
+        removed: 1,
+      });
+      expect(originals, layout).toEqual([latest]);
+      expect(rowsOf(target), layout).toEqual([EMPTIED]);
     });
-    expect(originals).toEqual([latest]);
-    expect(rowsOf(target)).toEqual([EMPTIED]);
-  });
-});
-
-test("a store reached through a linked folder is read through the WAL beside it", async () => {
-  await withStore([EMPTIED], async (home, path) => {
-    // The person moved agy's folder to another disk and linked it back.
-    await Bun.$`mkdir -p ${home}/disk && mv ${home}/.gemini ${home}/disk/gemini && ln -s ${home}/disk/gemini ${home}/.gemini`.quiet();
-    const latest = metadataWith(BRIDGE_SPEC);
-    await leftByStoppedAgy(path, latest);
-    const originals: Uint8Array[] = [];
-    expect(await unpinAgyConversation(home, CONVERSATION, keptBy(originals))).toEqual({
-      kind: "clean",
-      removed: 1,
-    });
-    expect(originals).toEqual([latest]);
-    expect(rowsOf(path)).toEqual([EMPTIED]);
-  });
+  }
 });
 
 test("a clean conversation is called clean while another writer holds its store", async () => {

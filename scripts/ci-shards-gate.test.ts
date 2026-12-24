@@ -38,19 +38,13 @@ jobs:
         run: test "$SCOPE_RESULT" = success && test "$RESULT" = success
 `;
 
-test("a gated matrix passes when every aggregator runs under always() and audits the gate's result and outputs", () => {
+test("a prose exemption requires a real scope decision and a reader that still reports each result", () => {
   expect(ciShardFindings(AUDITED_WORKFLOW)).toEqual([]);
-});
-
-test("a matrix condition tied to no upstream gate job is refused", () => {
   const ungatedIf = AUDITED_WORKFLOW.replace(
     `if: ${expression("needs.scope.outputs.ci != 'prose'")}`,
     `if: ${expression("github.event_name == 'push'")}`,
   );
   expect(ciShardFindings(ungatedIf).some((finding) => finding.includes("tied to no"))).toBe(true);
-});
-
-test("an aggregator that lacks always() or ignores the gate's result or outputs is refused", () => {
   const skippableReader = AUDITED_WORKFLOW.replace(`    if: ${expression("always()")}\n`, "");
   expect(ciShardFindings(skippableReader).some((finding) => finding.includes("always()"))).toBe(true);
 

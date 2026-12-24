@@ -33,6 +33,8 @@ adapterContract("claude-stream", {
   open: () => claudeStreamAdapter("owner"),
   action,
   input: '{"type":"user","uuid":"x","message":{"role":"user","content":"hi"},"parent_tool_use_id":null}\n',
+  ignoredBeforeOutput: ['{"type":"user","uuid":"older"}\n'],
+  payloads: { turnEnded: { opener: "x", reply: "final" }, usage: { quantity: 8 } },
   output:
     echo +
     ask +
@@ -41,6 +43,7 @@ adapterContract("claude-stream", {
     call +
     answered +
     assistant +
+    result +
     result +
     JSON.stringify(
       Object.fromEntries([
@@ -66,12 +69,16 @@ adapterContract("claude-stream", {
     "taskEnded",
   ],
 });
-test("a tool call is told from its start to its result, and one the turn left behind is lost", async () => {
+test("a turn reports successful and refused tool calls and loses only the unfinished call on interrupt", async () => {
   const adapter = claudeStreamAdapter("owner");
   await adapter.driver.initialize(1);
-  await adapter.driver.act(action);
-  await observe(adapter, echo);
-  const [started, ended] = await observe(adapter, call + answered);
+  const sent = await adapter.driver.act(action);
+  expect(sent.facts.map((f) => f.payload.status)).toEqual(["accepted", "dispatched"]);
+  const opened = await observe(adapter, echo);
+  expect(opened[1]?.payload.status).toBe("entered");
+  expect(await observe(adapter, '{"type":"result","parent_tool_use_id":"tool"}\n')).toEqual([]);
+  const calls = await observe(adapter, call + answered);
+  const [started, ended] = calls;
   expect(started?.payload).toEqual({ call: "c", tool: "Read", turn: "1:turn:1", input: { path: "a" } });
   expect(ended?.payload).toEqual({ call: "c", result: "ok", output: "file" });
   const refused = await observe(
@@ -79,7 +86,22 @@ test("a tool call is told from its start to its result, and one the turn left be
     call + answered.replace('"tool_use_id":"c"', '"tool_use_id":"c","is_error":true'),
   );
   expect(refused.at(-1)?.payload).toMatchObject({ call: "c", result: "error" });
-  const over = await observe(adapter, call + result);
+  const lastCall = await observe(adapter, call);
+  const interrupt = await adapter.driver.act({
+    ...action,
+    id: "i",
+    name: "interrupt",
+    payload: { turn: opened[0]?.payload.turn },
+  });
+  expect(interrupt.input[0]).toContain("interrupt");
+  const ack = await observe(
+    adapter,
+    '{"type":"control_response","response":{"subtype":"success","request_id":"i"}}\n',
+  );
+  const trace = [...sent.facts, ...opened, ...calls, ...refused, ...lastCall, ...ack];
+  expect(verifyInterfaceConformance(trace, ["conversation@1"]).ok).toBe(false);
+  const over = await observe(adapter, '{"type":"result","subtype":"interrupted"}\n');
+  expect(verifyInterfaceConformance([...trace, ...over], ["conversation@1"]).ok).toBe(true);
   expect(over.find((fact) => fact.name === "toolEnded")?.payload).toEqual({ call: "c", result: "lost" });
 });
 test("a command the turn waits for is a task only once it goes on without it", async () => {
@@ -101,21 +123,6 @@ test("a command the turn waits for is a task only once it goes on without it", a
     { kind: "background", title: "Run the tests" },
     { status: "failed" },
   ]);
-});
-test("only a matching echo confirms entry, nested output and replayed results own no reply", async () => {
-  const adapter = claudeStreamAdapter("owner");
-  await adapter.driver.initialize(1);
-  const sent = await adapter.driver.act(action);
-  expect(sent.facts.map((f) => f.payload.status)).toEqual(["accepted", "dispatched"]);
-  expect(await observe(adapter, '{"type":"user","uuid":"older"}\n')).toEqual([]);
-  const opening = await observe(adapter, echo);
-  expect(opening[1]?.payload.status).toBe("entered");
-  expect(await observe(adapter, '{"type":"result","parent_tool_use_id":"tool"}\n')).toEqual([]);
-  expect(await observe(adapter, assistant)).toEqual([]);
-  const facts = await observe(adapter, result + result);
-  expect(facts.map((f) => f.payload.reply)).toEqual(["final", undefined]);
-  const totalTokens = 8;
-  expect(facts[1]?.payload.quantity).toBe(totalTokens);
 });
 test("permission is answered only on its live card by its owner, even after native id reuse", async () => {
   const adapter = claudeStreamAdapter("owner");
@@ -152,28 +159,6 @@ test("preapproved delivery can reuse the input's ID, but not another decision fr
   const payload = { ...answer.payload, native: "second", prompt: next?.payload.prompt };
   expect((await adapter.driver.act({ ...delegated, payload })).outcome).toBe("refused");
   expect((await adapter.driver.act({ ...delegated, payload, id: "next" })).outcome).toBe("accepted");
-});
-
-test("interrupt acknowledgement fails until that turn has stop evidence", async () => {
-  const adapter = claudeStreamAdapter("owner");
-  await adapter.driver.initialize(1);
-  const sent = await adapter.driver.act(action);
-  const opened = await observe(adapter, echo);
-  const interrupt = await adapter.driver.act({
-    ...action,
-    id: "i",
-    name: "interrupt",
-    payload: { turn: opened[0]?.payload.turn },
-  });
-  expect(interrupt.input[0]).toContain("interrupt");
-  const ack = await observe(
-    adapter,
-    '{"type":"control_response","response":{"subtype":"success","request_id":"i"}}\n',
-  );
-  const trace = [...sent.facts, ...opened, ...ack];
-  expect(verifyInterfaceConformance(trace, ["conversation@1"]).ok).toBe(false);
-  const end = await observe(adapter, '{"type":"result","subtype":"interrupted"}\n');
-  expect(verifyInterfaceConformance([...trace, ...end], ["conversation@1"]).ok).toBe(true);
 });
 
 test("live text deltas assemble once and a question cannot authorize a tool", async () => {
@@ -248,7 +233,8 @@ test("an ambiguous reply ends incomplete and cannot leak into the next identifie
   const adapter = claudeStreamAdapter("owner");
   await adapter.driver.initialize(1);
   const sent = await adapter.driver.act(action);
-  const facts = await observe(adapter, assistant + result);
+  expect(await observe(adapter, assistant)).toEqual([]);
+  const facts = await observe(adapter, result);
   expect(facts[1]?.payload).toMatchObject({ opener: null, status: "incomplete", reply: null });
   const text = '{"type":"assistant","message":{"content":[{"type":"text","text":"next"}]}}\n';
   const next = await observe(adapter, echo + text + identified);
@@ -256,25 +242,19 @@ test("an ambiguous reply ends incomplete and cannot leak into the next identifie
   expect(verifyInterfaceConformance([...sent.facts, ...facts, ...next], ["conversation@1"]).ok).toBe(true);
 });
 
-test("a settled native id cannot be reused for a new call vulnerable to delayed cancellation", async () => {
-  const adapter = claudeStreamAdapter("owner");
-  await adapter.driver.initialize(1);
-  const facts = await observe(adapter, ask + cancel);
-  expect(verifyInterfaceConformance(facts, ["prompt@1"]).ok).toBe(true);
-  const duplicate = ask.replace('"tool"', '"another"');
-  const again = await adapter.driver.receive({ generation: 1, chunk: duplicate });
-  expect(again).toMatchObject({ outcome: "accepted", facts: [] });
-  expect(again.unread).toContain("reused request");
-  expect(await observe(adapter, cancel)).toEqual([]);
-});
-
-test("a line that cannot be read costs that line alone", async () => {
+test("repeated requests cost only the bad line, and cancelling one prevents native id reuse", async () => {
   const adapter = claudeStreamAdapter("owner");
   const { driver } = adapter;
   await driver.initialize(1);
   const batch = await driver.receive({ generation: 1, chunk: ask + ask + cancel });
   expect(batch.unread).toContain("could not be read: 1");
   expect(batch.facts.map((fact) => fact.name)).toEqual(["promptOpened", "promptSettled"]);
+  expect(verifyInterfaceConformance(batch.facts, ["prompt@1"]).ok).toBe(true);
+  const duplicate = ask.replace('"tool"', '"another"');
+  const again = await adapter.driver.receive({ generation: 1, chunk: duplicate });
+  expect(again).toMatchObject({ outcome: "accepted", facts: [] });
+  expect(again.unread).toContain("reused request");
+  expect(await observe(adapter, cancel)).toEqual([]);
   const sent = await driver.act(action);
   expect(sent.outcome).toBe("accepted");
   const turn = await observe(adapter, echo + identified);

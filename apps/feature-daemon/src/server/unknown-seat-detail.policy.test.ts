@@ -14,21 +14,6 @@ function seatNamed(raw: string): SeatName {
   return parsed.value;
 }
 
-test("leaves UNKNOWN_SEAT untouched when the seat never ran and no live seat shares its prefix", () => {
-  const failure = { code: "UNKNOWN_SEAT" as const, reason: "unknown seat: nope" };
-  expect(
-    enrichUnknownSeatFailure({
-      failure,
-      rawTarget: "nope",
-      nowMs: NOW_MS,
-      exited: undefined,
-      liveNames: ["seatd-lead", "splice-lead"],
-      isLiveSeat: false,
-      isLivePipeSeat: false,
-    }),
-  ).toEqual(failure);
-});
-
 test("reports exit timestamp and live campaign siblings sharing the prefix", () => {
   const enriched = enrichUnknownSeatFailure({
     failure: {

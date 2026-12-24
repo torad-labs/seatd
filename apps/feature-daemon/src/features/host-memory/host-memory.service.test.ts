@@ -98,8 +98,8 @@ function read(availableBytes: number, facts: { isMet: boolean; hasWaited: boolea
   return { kind: "read", availableBytes, totalBytes: TOTAL_BYTES, ...facts };
 }
 
-describe("a caller waiting for memory to go low", () => {
-  test("is held while enough is available, and told at the first read below the level", async () => {
+describe("memory threshold crossings", () => {
+  test("low is strict, immediate while low, and recovery includes the upper threshold", async () => {
     const { clock, service, setAvailable } = world(PLENTY);
     const caller = startWait(service, BELOW_14G);
     await pass(clock, PERIOD_MS);
@@ -109,25 +109,15 @@ describe("a caller waiting for memory to go low", () => {
     setAvailable(LOW);
     await pass(clock, PERIOD_MS);
     expect(caller.answer()).toEqual(read(LOW, { isMet: true, hasWaited: true }));
-  });
-
-  test("is told at once, without being held, when memory is low already", async () => {
-    const { clock, service } = world(LOW);
     expect(await startWait(service, BELOW_14G).done).toEqual(read(LOW, { isMet: true, hasWaited: false }));
     expect(clock.pendingTimers).toBe(0);
-  });
-});
-
-describe("a caller waiting for memory to recover", () => {
-  test("is held through a figure above the low level but short of the recovery level, which it is told at", async () => {
-    const { clock, service, setAvailable } = world(LOW);
-    const caller = startWait(service, AT_LEAST_16G);
+    const recovery = startWait(service, AT_LEAST_16G);
     setAvailable(BETWEEN);
     await pass(clock, PERIOD_MS);
-    expect(caller.answer()).toBeUndefined();
+    expect(recovery.answer()).toBeUndefined();
     setAvailable(AT_LEAST_16G.bytes);
     await pass(clock, PERIOD_MS);
-    expect(caller.answer()).toEqual(read(AT_LEAST_16G.bytes, { isMet: true, hasWaited: true }));
+    expect(recovery.answer()).toEqual(read(AT_LEAST_16G.bytes, { isMet: true, hasWaited: true }));
   });
 });
 
@@ -145,26 +135,29 @@ describe("a caller whose level is not met", () => {
 });
 
 describe("what waiting costs", () => {
-  test("nothing is read and no timer runs while no one waits, before the first caller and after the last", async () => {
-    const { clock, service, reads } = world(PLENTY);
+  test("sampling runs only for active waiters and costs the same per period for one or many", async () => {
+    const { clock, service, setAvailable, reads } = world(PLENTY);
+    const connection = new AbortController();
+    connection.abort();
+    expect(
+      await service.wait({ level: BELOW_14G, timeoutMs: WAIT_MS, connectionLost: connection.signal }),
+    ).toEqual({ kind: "dropped" });
+    expect(reads()).toBe(0);
     await pass(clock, WAIT_MS);
     expect({ reads: reads(), timers: clock.pendingTimers }).toEqual({ reads: 0, timers: 0 });
-    const caller = startWait(service, BELOW_14G);
-    await pass(clock, PERIOD_MS);
-    caller.hangUp();
-    expect(await caller.done).toEqual({ kind: "dropped" });
-    const whileWaiting = reads();
-    await pass(clock, WAIT_MS);
-    expect({ reads: reads(), timers: clock.pendingTimers }).toEqual({ reads: whileWaiting, timers: 0 });
-  });
-
-  test("a period costs the same reads however many callers wait, and answers them all", async () => {
-    const { clock, service, setAvailable, reads } = world(PLENTY);
     const first = startWait(service, BELOW_14G);
     const beforeOne = reads();
     await pass(clock, PERIOD_MS);
     const forOne = reads() - beforeOne;
-    const callers = [first, ...Array.from({ length: CALLERS - 1 }, () => startWait(service, BELOW_14G))];
+    first.hangUp();
+    expect(await first.done).toEqual({ kind: "dropped" });
+    const whileWaiting = reads();
+    await pass(clock, WAIT_MS);
+    expect({ reads: reads(), timers: clock.pendingTimers }).toEqual({ reads: whileWaiting, timers: 0 });
+    const callers = [
+      startWait(service, BELOW_14G),
+      ...Array.from({ length: CALLERS - 1 }, () => startWait(service, BELOW_14G)),
+    ];
     const beforeAll = reads();
     setAvailable(LOW);
     await pass(clock, PERIOD_MS);
@@ -223,15 +216,5 @@ describe("the end of a wait that is no answer about memory", () => {
     await pass(clock, WAIT_MS);
     expect(held.answer()).toEqual({ kind: "quiesced" });
     expect(clock.pendingTimers).toBe(0);
-  });
-
-  test("a caller whose connection closed before it asked is let go without a read", async () => {
-    const { service, reads } = world(LOW);
-    const connection = new AbortController();
-    connection.abort();
-    expect(
-      await service.wait({ level: BELOW_14G, timeoutMs: WAIT_MS, connectionLost: connection.signal }),
-    ).toEqual({ kind: "dropped" });
-    expect(reads()).toBe(0);
   });
 });

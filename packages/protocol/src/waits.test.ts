@@ -11,21 +11,14 @@ const REFUSAL: ParseResult<number> = malformed(
 );
 
 describe("a waiting verb's deadline", () => {
-  test("is read from timeoutMs, from 0 to the longest wait", () => {
+  test("only whole milliseconds within the idle lease are valid; omission selects the full lease", () => {
     expect(WAIT_TIMEOUT_ARGUMENT).toBe("timeoutMs");
+    expect(MAX_WAIT_MS).toBe(AUTHENTICATED_IDLE_TIMEOUT_MS);
+    for (const input of [undefined, {}, { timeoutMs: null }, { timeoutMs: MAX_WAIT_MS }]) {
+      expect(parseWaitTimeout(input)).toEqual({ ok: true, value: MAX_WAIT_MS });
+    }
     expect(parseWaitTimeout({ timeoutMs: 0 })).toEqual({ ok: true, value: 0 });
     expect(parseWaitTimeout({ timeoutMs: 1500, seat: "builder-a" })).toEqual({ ok: true, value: 1500 });
-    expect(parseWaitTimeout({ timeoutMs: MAX_WAIT_MS })).toEqual({ ok: true, value: MAX_WAIT_MS });
-  });
-
-  test("absent or null, is the longest wait, which is the idle lease", () => {
-    expect(MAX_WAIT_MS).toBe(AUTHENTICATED_IDLE_TIMEOUT_MS);
-    expect(parseWaitTimeout(undefined)).toEqual({ ok: true, value: MAX_WAIT_MS });
-    expect(parseWaitTimeout({})).toEqual({ ok: true, value: MAX_WAIT_MS });
-    expect(parseWaitTimeout({ timeoutMs: null })).toEqual({ ok: true, value: MAX_WAIT_MS });
-  });
-
-  test("anything but a whole number in range is MALFORMED, never stretched or cut to fit", () => {
     for (const timeoutMs of [-1, MAX_WAIT_MS + 1, FRACTIONAL_MS, "1000", true, [MAX_WAIT_MS], { ms: 1 }]) {
       expect(parseWaitTimeout({ timeoutMs })).toEqual(REFUSAL);
     }

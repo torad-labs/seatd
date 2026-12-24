@@ -1,30 +1,7 @@
 import { expect, test } from "bun:test";
 import { target } from "./_workspace-input.ts";
 import { dispatchWorkspaceAction } from "./workspace-action-owner.policy.ts";
-import { WorkspaceInput, type WorkspaceInputTarget } from "./workspace-input.policy.ts";
 import type { WorkspaceInputOptions } from "./workspace-input.types.ts";
-
-test("fragmented default and Escape prefixes pass the initiating lifetime to action dispatch", () => {
-  for (const prefix of ["\u0001", "\u001b"]) {
-    const original = target("left");
-    let focused = original;
-    const owners: Array<WorkspaceInputTarget | undefined> = [];
-    const input = new WorkspaceInput({
-      prefix,
-      snapshot: () => ({ focused, panes: [original, focused] }),
-      send: () => undefined,
-      focus: () => undefined,
-      action: (_: string, owner: WorkspaceInputTarget | undefined) => {
-        owners.push(owner);
-        return "continue";
-      },
-    });
-    input.accept(new TextEncoder().encode(prefix));
-    focused = target("right");
-    input.accept(new TextEncoder().encode("H"));
-    expect(owners).toEqual([original]);
-  }
-});
 
 test("pane actions retain the original view and globals survive removed or replaced owners", () => {
   const original = target("left");

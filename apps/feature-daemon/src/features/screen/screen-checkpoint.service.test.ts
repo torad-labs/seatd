@@ -18,6 +18,8 @@ import type { ScreenReplayStep } from "./screen.types.ts";
 const CSI = "\u001b[";
 const seat = seatNamed("builder-a");
 const CAPTURE_TEST_LINES = 4;
+/** Turns on every input mode a checkpoint has to carry. */
+const INPUT_MODES = `${CSI}?1;1002;1004;1006;2004h\u001b=${CSI}20h`;
 const rebuilt = seatNamed("builder-b");
 
 function output(text: string): ScreenReplayStep {
@@ -25,26 +27,49 @@ function output(text: string): ScreenReplayStep {
 }
 
 describe("replaying retained state", () => {
-  test("a holder checkpoint rebuilds both scrollback and active input modes without sending replies", () => {
-    const harness = createHarness(seat);
-    harness.screens.open(seat, { cols: 8, rows: 2 });
-    harness.feed("one\r\ntwo\r\nthree\r\nfour");
-    harness.feed(`${CSI}?1;1002;1004;1006;2004h\u001b=${CSI}20h`);
-    const before = harness.screens.capture(seat, CAPTURE_TEST_LINES);
-    const checkpoint = harness.screens.checkpoint(seat);
-    if (checkpoint === undefined) {
-      throw new Error("missing checkpoint");
+  test("checkpoints carry input modes, scrollback and pending parser state across a rebuild", () => {
+    const cases = [
+      ["input modes", CANONICAL, INPUT_MODES, "", "\n\n\n\n"],
+      [
+        "scrollback with input modes on",
+        { cols: 8, rows: 2 },
+        `one\r\ntwo\r\nthree\r\nfour${INPUT_MODES}`,
+        "",
+        "three\nfour\n",
+      ],
+      ["last cell", { cols: 4, rows: 2 }, `${CSI}2;1Habcd`, "", "\nabcd\n"],
+      ["split escape", { cols: 8, rows: 2 }, `abcd${CSI}`, "2JX", "    X\n\n"],
+      ["pending wrap", { cols: 4, rows: 3 }, "abcd", "Z", "abcd\nZ\n\n"],
+    ] as const;
+    for (const [label, size, before, after, expected] of cases) {
+      const harness = createHarness(seat);
+      const { screens } = harness;
+      screens.open(seat, size);
+      harness.feed(before);
+      const captured = screens.capture(seat, CAPTURE_TEST_LINES);
+      const drawing = screens.checkpoint(seat);
+      if (drawing === undefined) {
+        throw new Error(`missing checkpoint: ${label}`);
+      }
+      expect(screens.capture(seat, CAPTURE_TEST_LINES), label).toEqual(captured);
+      const steps: ScreenReplayStep[] = [{ kind: "output", bytes: drawing.screen }];
+      if (after !== "") {
+        harness.feed(after);
+        steps.push(output(after));
+      }
+      screens.restore(rebuilt, { size: drawing.size, steps });
+      expect(harness.frameOf(), label).toBe(expected);
+      expect(harness.frameOf(rebuilt), label).toBe(expected);
+      expect(harness.hashOf(rebuilt), label).toBe(harness.hashOf());
+      expect(screens.capture(rebuilt, CAPTURE_TEST_LINES), label).toEqual(
+        screens.capture(seat, CAPTURE_TEST_LINES),
+      );
+      expect(screens.inputModes(rebuilt), label).toBe(screens.inputModes(seat));
+      expect(harness.sentReplies, label).toEqual([]);
     }
-    harness.screens.restore(rebuilt, {
-      size: checkpoint.size,
-      steps: [{ kind: "output", bytes: checkpoint.screen }],
-    });
-    expect(harness.screens.capture(rebuilt, CAPTURE_TEST_LINES)).toEqual(before);
-    expect(harness.screens.inputModes(rebuilt)).toBe(harness.screens.inputModes(seat));
-    expect(harness.sentReplies).toHaveLength(0);
   });
 
-  test("an unfinished replay cannot be checkpointed until it flushes at the deadline", () => {
+  test("a restored unfinished synchronized update flushes when its deadline expires", () => {
     const harness = createHarness(seat);
     harness.screens.restore(seat, {
       size: CANONICAL,
@@ -55,8 +80,8 @@ describe("replaying retained state", () => {
     harness.clock.advance(SYNC_DEADLINE_MS);
     harness.clock.runDeferred();
     expect(harness.frameOf()).toContain("held");
-    expect(harness.screens.checkpoint(seat)).toBeDefined();
     expect(harness.sentReplies).toEqual([{ seat, bytes: encoder.encode(`${CSI}1;5R`) }]);
+    expect(harness.screens.checkpoint(seat)).toBeDefined();
     expect(harness.outputs).toHaveLength(0);
   });
 });
@@ -98,25 +123,6 @@ describe("a checkpoint of a seat's screen", () => {
     expect(decoder.decode(drawing?.screen)).toBe(
       `${CSI}?1049h${CSI}?2004h${CSI}1;1H${CSI}0m${CSI}39m${CSI}49mmenu${CSI}0m${CSI}2;4H${CSI}?25l${harness.screens.inputModes(seat)}`,
     );
-  });
-});
-
-describe("a checkpoint at the screen's edges", () => {
-  test("a full last row keeps its last cell", () => {
-    const harness = createHarness(seat);
-    harness.screens.open(seat, { cols: 4, rows: 2 });
-    harness.feed(`${CSI}2;1Habcd`);
-    const drawing = harness.screens.checkpoint(seat);
-    if (drawing === undefined) {
-      throw new Error("the open screen gave no checkpoint");
-    }
-
-    harness.screens.restore(rebuilt, {
-      size: drawing.size,
-      steps: [{ kind: "output", bytes: drawing.screen }],
-    });
-
-    expect(harness.frameOf(rebuilt)).toBe("\nabcd\n");
   });
 });
 
@@ -175,59 +181,22 @@ describe("a screen rebuilt from a replay", () => {
     expect(harness.screens.sizeOf(rebuilt)).toEqual({ cols: 16, rows: 4 });
     expect(harness.frameOf(rebuilt)).toBe("\n\n\n\n");
     expect(harness.frameOf()).toBe("after\n\n\n");
-  });
-});
-
-describe("a checkpoint taken where the parser is part way through something", () => {
-  test("an escape sequence cut after ESC and [ is finished by the output that follows the checkpoint", () => {
-    const harness = createHarness(seat);
-    harness.screens.open(seat, { cols: 8, rows: 2 });
-    harness.feed(`abcd${CSI}`);
-    const drawing = harness.screens.checkpoint(seat);
-    if (drawing === undefined) {
-      throw new Error("the open screen gave no checkpoint");
-    }
-
-    harness.feed("2JX");
-    harness.screens.restore(rebuilt, {
-      size: drawing.size,
-      steps: [{ kind: "output", bytes: drawing.screen }, output("2JX")],
-    });
-
-    expect(harness.frameOf()).toBe("    X\n\n");
-    expect(harness.frameOf(rebuilt)).toBe(harness.frameOf(seat));
-  });
-
-  test("a full row leaves the next character to wrap, as the screen that kept parsing does", () => {
-    const harness = createHarness(seat);
-    harness.screens.open(seat, { cols: 4, rows: 3 });
-    harness.feed("abcd");
-    const drawing = harness.screens.checkpoint(seat);
-    if (drawing === undefined) {
-      throw new Error("the open screen gave no checkpoint");
-    }
-
-    harness.feed("Z");
-    harness.screens.restore(rebuilt, {
-      size: drawing.size,
-      steps: [{ kind: "output", bytes: drawing.screen }, output("Z")],
-    });
-
-    expect(harness.frameOf()).toBe("abcd\nZ\n\n");
-    expect(harness.frameOf(rebuilt)).toBe(harness.frameOf(seat));
+    harness.screens.feed(rebuilt, encoder.encode("after too"));
+    expect(harness.frameOf(rebuilt)).toBe("after too\n\n\n\n");
   });
 });
 
 describe("a screen that lost output", () => {
-  test("reads as truncated, draws no checkpoint, and a whole replay makes it whole again", () => {
+  test("only a gap in this run or a cut replay blocks checkpoints, until a whole replay", () => {
     const harness = createHarness(seat);
+    harness.screens.markTruncated(seat);
     harness.screens.open(seat, CANONICAL);
     harness.feed("kept");
     expect(harness.screens.capture(seat)).toEqual({
       ok: true,
       value: { text: "kept\n\n\n\n", isTruncated: false },
     });
-
+    expect(harness.screens.checkpoint(seat)).toBeDefined();
     harness.screens.markTruncated(seat);
 
     expect(harness.screens.capture(seat)).toEqual({
@@ -236,26 +205,14 @@ describe("a screen that lost output", () => {
     });
     expect(harness.screens.checkpoint(seat)).toBeUndefined();
 
+    for (const cut of [seat, rebuilt]) {
+      harness.screens.restore(cut, { size: CANONICAL, steps: [output("tail")], isTruncated: true });
+      expect(harness.frameOf(cut), cut).toBe("tail\n\n\n\n");
+      expect(harness.screens.capture(cut), cut).toMatchObject({ ok: true, value: { isTruncated: true } });
+      expect(harness.screens.checkpoint(cut), cut).toBeUndefined();
+    }
+
     harness.screens.restore(seat, { size: CANONICAL, steps: [output("whole")] });
-
-    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
-    expect(harness.screens.checkpoint(seat)).toBeDefined();
-  });
-
-  test("a replay the holder cut builds a screen that reads as truncated and draws no checkpoint", () => {
-    const harness = createHarness(seat);
-
-    harness.screens.restore(seat, { size: CANONICAL, steps: [output("tail")], isTruncated: true });
-
-    expect(harness.frameOf()).toBe("tail\n\n\n\n");
-    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: true } });
-    expect(harness.screens.checkpoint(seat)).toBeUndefined();
-  });
-
-  test("marking a seat with no screen does nothing, and a new screen for the seat starts whole", () => {
-    const harness = createHarness(seat);
-    harness.screens.markTruncated(seat);
-    harness.screens.open(seat, CANONICAL);
 
     expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
     expect(harness.screens.checkpoint(seat)).toBeDefined();

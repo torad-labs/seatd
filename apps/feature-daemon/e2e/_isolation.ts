@@ -87,6 +87,10 @@ async function resource(daemon: Pick<PlainDaemon, "host">, seat: string): Promis
   }
   return row;
 }
+async function acceptedGuest(daemon: PlainDaemon, seat: string, what = "ready"): Promise<void> {
+  await waitUntil(async () => (await resource(daemon, seat)).hasConfirmedProviderReadiness, what);
+}
+
 async function cleaned(daemon: PlainDaemon, seat: string, status: string): Promise<void> {
   await waitUntil(async () => (await resource(daemon, seat)).cleanupStatus === status, `${seat} ${status}`);
 }
@@ -98,4 +102,4 @@ async function cli(daemon: PlainDaemon, args: readonly string[]): Promise<string
   return run.stdout;
 }
 
-export { cleaned, cli, configure, dispose, fixture, resource, settings };
+export { acceptedGuest, cleaned, cli, configure, dispose, fixture, resource, settings };

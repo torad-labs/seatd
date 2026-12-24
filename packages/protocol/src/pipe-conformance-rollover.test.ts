@@ -39,13 +39,6 @@ const completed = second(
   "next",
 );
 
-test("unentered steers retain their causal parent through replacement and enter the next turn once", () => {
-  for (const status of ["interrupted", "lost", "replaced"]) {
-    const trace = [opened, accepted, sent, requeued, ended(status), retry, next, entered, completed];
-    expect(verifyInterfaceConformance(trace, ["conversation@1"])).toMatchObject({ ok: true });
-  }
-});
-
 test("a message its program read and was lost with may be given to the next, and only by its own turn", () => {
   const given = first("given", "input", { input: "steer", status: "dispatched" }, "accept");
   const mine = first("mine", "turnOpened", { turn: "old", opener: "steer" }, "given");

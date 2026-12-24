@@ -56,13 +56,12 @@ function appliedOf(emitted: readonly JsonRecord[], requestId: string): JsonRecor
   );
 }
 
-test.each([
-  ["model", TO_ARGON, NO_ARGON, "model", NEON],
-  ["effort", TO_LOW, NO_LOW, "effort", undefined],
-] as const)(
-  "a change of %s sent while agy opens is answered with what the agy that opens says to it",
-  async (...row) => {
-    const [, request, words, field, held] = row;
+test("a picker change sent during a reopen reports the new agent's refusal and retains the prior setting", async () => {
+  const changes = [
+    ["model", TO_ARGON, NO_ARGON, NEON],
+    ["effort", TO_LOW, NO_LOW, undefined],
+  ] as const;
+  for (const [field, request, words, held] of changes) {
     const opened = Promise.withResolvers<void>();
     const first = scriptedAgy();
     const second = scriptedAgy({ refuse: refusingArgonAndLow, openHeld: opened.promise });
@@ -77,48 +76,24 @@ test.each([
     await waitUntil(() => second.calls.some((call) => call.method === "reopen"), "the next agy's open");
     stdin.push(controlLine("change-1", request));
     await letSessionRun();
-    const isAnsweredBeforeOpen = findControlReply(harness.emitted, "change-1") !== undefined;
+    expect(findControlReply(harness.emitted, "change-1"), field).toBeUndefined();
     opened.resolve();
-    await waitUntil(() => findControlReply(harness.emitted, "change-1") !== undefined, "the change's answer");
+    await waitUntil(
+      () => findControlReply(harness.emitted, "change-1") !== undefined,
+      `the ${field} change's answer`,
+    );
     stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
     await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined, "the settings read");
     stdin.end();
     await running;
 
-    expect(isAnsweredBeforeOpen).toBe(false);
-    expect(findControlReply(harness.emitted, "change-1")).toMatchObject(refusedWith(words));
-    expect(stringField(appliedOf(harness.emitted, "settings-1"), field)).toBe(held);
-  },
-);
+    expect(findControlReply(harness.emitted, "change-1"), field).toMatchObject(refusedWith(words));
+    expect(stringField(appliedOf(harness.emitted, "settings-1"), field), field).toBe(held);
+  }
+});
 
-test.each([
-  ["running", false],
-  ["started for the change", true],
-] as const)(
-  "a model agy refuses while %s is answered with agy's own words",
-  async (_stage, isStartedForIt) => {
-    const first = scriptedAgy({ refuse: refusingArgonAndLow });
-    const second = scriptedAgy({ refuse: refusingArgonAndLow });
-    const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
-    const stdin = createLineStream();
-    const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
-
-    stdin.push(controlLine("init-1", { subtype: "initialize" }));
-    await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-    if (isStartedForIt) {
-      await loseAgy(harness, first);
-    }
-    stdin.push(controlLine("model-1", TO_ARGON));
-    await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the change's answer");
-    stdin.end();
-    await running;
-
-    expect(findControlReply(harness.emitted, "model-1")).toMatchObject(refusedWith(NO_ARGON));
-  },
-);
-
-test("a model or a level agy does not list is refused at once, and the session keeps what it had", async () => {
-  const agy = scriptedAgy();
+test("a model or a level a running agy does not list, or a model it refuses, is answered so, and the session keeps what it had", async () => {
+  const agy = scriptedAgy({ refuse: refusingArgonAndLow });
   const harness = createSessionHarness({ argv: [`--model=${NEON}`, "--effort=high"], agy });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
@@ -127,6 +102,7 @@ test("a model or a level agy does not list is refused at once, and the session k
   stdin.push(controlLine("model-1", { subtype: "set_model", model: "claude-antigravity--gem-4-xenon" }));
   const toMax = { subtype: "apply_flag_settings", settings: { effortLevel: "max" } };
   stdin.push(controlLine("effort-1", toMax));
+  stdin.push(controlLine("model-2", TO_ARGON));
   stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
   await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined, "the settings read");
   stdin.end();
@@ -136,6 +112,7 @@ test("a model or a level agy does not list is refused at once, and the session k
   expect(findControlReply(harness.emitted, "effort-1")).toMatchObject(
     refusedWith("available: low, medium, high"),
   );
+  expect(findControlReply(harness.emitted, "model-2")).toMatchObject(refusedWith(NO_ARGON));
   expect(appliedOf(harness.emitted, "settings-1")).toMatchObject({ model: NEON, effort: "high" });
 });
 

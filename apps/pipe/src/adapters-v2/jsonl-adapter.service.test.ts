@@ -1,7 +1,6 @@
-import { expect, test } from "bun:test";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { jsonlAdapter } from "./jsonl-adapter.service.ts";
-import { adapterContract, observe } from "./pipe-adapter.contract.ts";
+import { adapterContract } from "./pipe-adapter.contract.ts";
 
 const catalog: AdapterCatalog = {
   adapter: "jsonl",
@@ -17,9 +16,6 @@ adapterContract("jsonl", {
   input: '{"n":2,"event":"start"}\n',
   output: '{"event":"progress","metric":"loss","value":0.3}\n',
   names: ["progress"],
-});
-test("unknown events, broken records and inherited names are not facts", async () => {
-  const adapter = jsonlAdapter(catalog, "event");
-  await adapter.driver.initialize(1);
-  expect(await observe(adapter, 'bad\n{"event":"toString"}\n{"event":"other"}\n')).toEqual([]);
+  payloads: { progress: { metric: "loss", value: 0.3 } },
+  ignoredBeforeOutput: ['bad\n{"event":"toString"}\n{"event":"other"}\n'],
 });

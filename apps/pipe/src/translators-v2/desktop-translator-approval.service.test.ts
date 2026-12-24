@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import { choiceQuestion } from "../acp/_acp-agent-surface-rows.ts";
 import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import type { AgentReply } from "../acp/_acp-fake-connection.ts";
-import { askPermission, closeScene, END_TURN, results } from "../acp/_acp-interaction-scene.ts";
+import { askPermission, closeScene, END_TURN } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { compared, linesOf } from "./_desktop-comparison.ts";
-import { bridgeRoute, type DesktopRoute, translatorRoute } from "./_desktop-routes.ts";
-import { ended, message, SECOND } from "./_desktop-scenario.ts";
+import { type DesktopRoute, translatorRoute } from "./_desktop-routes.ts";
+import { ended, message, SECOND, started } from "./_desktop-scenario.ts";
 
 /*
  * What an answer to an approval card lets `agy` do, on both ways Desktop can reach it. The card's answer is Desktop's
@@ -16,15 +16,7 @@ import { ended, message, SECOND } from "./_desktop-scenario.ts";
  * the exact call the card showed may run.
  */
 
-const MESSAGE = "5eed0000-0000-4000-8000-0000000000a1";
-/** The call `agy` asks about, by its own id. */
 const ASKED = "call-2";
-const ROUTES = [
-  { route: "the bridge", open: bridgeRoute },
-  { route: "the translator", open: translatorRoute },
-] as const;
-
-/** Desktop's own name for the call its answer is about. */
 function forCall(id: string): JsonRecord {
   return Object.fromEntries([["toolUseID", id]]);
 }
@@ -95,8 +87,7 @@ const ANSWERS: readonly Answer[] = [
 
 async function cardOn(route: DesktopRoute): Promise<{ readonly requestId: string; readonly shown: Shown }> {
   const [agy] = route.scene.agys;
-  await route.say({ type: "user", uuid: MESSAGE, message: { role: "user", content: "Write it" } });
-  await waitUntil(() => route.scene.prompts.length === 1, "agy has the message");
+  await started(route, "Write it");
   askPermission(agy, ASKED);
   await waitUntil(() => route.shown.some((line) => line.type === "control_request"), "the card");
   const card = route.shown.find((line) => line.type === "control_request") ?? {};
@@ -109,6 +100,31 @@ async function cardOn(route: DesktopRoute): Promise<{ readonly requestId: string
     },
   };
 }
+
+test("both routes show the same approval and only the exact call shown reaches agy", async () => {
+  for (const { says, expected, answer } of ANSWERS) {
+    const cards: Shown[] = [];
+    const { gaps, fields, told } = await compared(async (route) => {
+      const { requestId, shown } = await cardOn(route);
+      cards.push(shown);
+      const response = { ...answer(shown), ...Object.fromEntries([["request_id", requestId]]) };
+      await route.say({ type: "control_response", response });
+      const replies = (): readonly JsonRecord[] =>
+        route.scene.agys[0]?.replies.filter((reply) => reply.id === ASKED) ?? [];
+      await waitUntil(() => replies().length > 0, `agy was answered: ${says}`);
+      route.scene.prompts[0]?.resolve(END_TURN);
+      await ended(route);
+      expect(
+        replies().map((reply) => reply.decision),
+        says,
+      ).toEqual([expected]);
+    });
+    expect(cards[1], says).toEqual(cards[0]);
+    expect(told.translator, says).toEqual(told.bridge);
+    expect(fields, says).toEqual([]);
+    expect(gaps, says).toEqual([]);
+  }
+});
 
 test("a later image can be withdrawn without closing the running turn's approval or answering the message twice", async () => {
   const { gaps, fields, told } = await compared(async (route) => {
@@ -198,52 +214,36 @@ test("a mixed permissions write is refused whole and an intervening deny beats t
   }
 });
 
-for (const { route: name, open } of ROUTES) {
+test("a question's choices are taken only when they are allowed and given for that question", async () => {
   for (const behavior of ["allow", "deny", "mismatched", "error"]) {
-    test(`over ${name}, a ${behavior} question answer with choices only applies to its own question`, async () => {
-      const route = await open();
+    const { gaps, fields, told } = await compared(async (route) => {
       const [agy] = route.scene.agys;
-      try {
-        await route.say({ type: "user", uuid: MESSAGE, message: { role: "user", content: "Which way?" } });
-        await waitUntil(() => route.scene.prompts.length === 1, "agy has the message");
-        agy?.emit(choiceQuestion(ASKED));
-        await waitUntil(() => route.shown.some((line) => line.type === "control_request"), "the question");
-        const card = route.shown.find((line) => line.type === "control_request");
-        const answers = wireObject([["Which way?", "Left"]]);
-        const body = {
-          behavior: "allow",
-          updatedInput: { answers },
-          ...(behavior === "mismatched" && forCall("another-call")),
-          ...(behavior === "deny" && { behavior: "deny" }),
-        };
-        const response = {
-          ...wireObject([["request_id", card?.request_id]]),
-          subtype: "success",
-          response: body,
-          ...(behavior === "error" && { subtype: "error" }),
-        };
-        await route.say({ type: "control_response", response });
-        await waitUntil(() => agy?.replies.some((entry) => entry.id === ASKED) === true, "agy was answered");
-        const said = JSON.stringify(agy?.replies.filter((entry) => entry.id === ASKED));
-        expect(said.includes("Left")).toBe(behavior === "allow");
-      } finally {
-        await closeScene(route.scene);
-      }
-    });
-  }
-  for (const { says, expected, answer } of ANSWERS) {
-    test(`over ${name}, a card ${says} tells agy to ${expected}`, async () => {
-      const route = await open();
-      const { requestId, shown } = await cardOn(route);
-      const response = { ...answer(shown), ...Object.fromEntries([["request_id", requestId]]) };
+      await started(route, "Which way?");
+      agy?.emit(choiceQuestion(ASKED));
+      await waitUntil(() => route.shown.some((line) => line.type === "control_request"), "the question");
+      const card = route.shown.find((line) => line.type === "control_request");
+      const answers = wireObject([["Which way?", "Left"]]);
+      const body = {
+        behavior: "allow",
+        updatedInput: { answers },
+        ...(behavior === "mismatched" && forCall("another-call")),
+        ...(behavior === "deny" && { behavior: "deny" }),
+      };
+      const response = {
+        ...wireObject([["request_id", card?.request_id]]),
+        subtype: "success",
+        response: body,
+        ...(behavior === "error" && { subtype: "error" }),
+      };
       await route.say({ type: "control_response", response });
-      const told = (): readonly AgentReply[] =>
-        route.scene.agys[0]?.replies.filter((reply) => reply.id === ASKED) ?? [];
-      await waitUntil(() => told().length > 0, "agy was answered");
-      expect(told().map((reply) => reply.decision)).toEqual([expected]);
+      await waitUntil(() => agy?.replies.some((entry) => entry.id === ASKED) === true, "agy was answered");
+      const said = JSON.stringify(agy?.replies.filter((entry) => entry.id === ASKED));
+      expect(said.includes("Left"), behavior).toBe(behavior === "allow");
       route.scene.prompts[0]?.resolve(END_TURN);
-      await waitUntil(() => results(route.scene).length === 1, "the turn ended");
-      await closeScene(route.scene);
+      await ended(route);
     });
+    expect(told.translator, behavior).toEqual(told.bridge);
+    expect(fields, behavior).toEqual([]);
+    expect(gaps, behavior).toEqual([]);
   }
-}
+});

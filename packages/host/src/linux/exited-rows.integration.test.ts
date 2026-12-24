@@ -28,10 +28,10 @@ function statLine(pid: number, options: { readonly state: string; readonly threa
 }
 
 /** What `read` answers over a folder laid out as /proc with these stat lines, or no table where undefined. */
-async function readFrom(
+async function readFrom<T>(
   stats: Readonly<Record<number, string>> | undefined,
-  read: (facts: ProcessFacts) => boolean,
-): Promise<boolean> {
+  read: (facts: ProcessFacts) => T,
+): Promise<T> {
   const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
   try {
     await Bun.write(`${root}/.keep`, "");
@@ -51,25 +51,17 @@ function isExitedOf(pid: number): (facts: ProcessFacts) => boolean {
 }
 
 describe("an exited row in Linux's /proc", () => {
-  test("a zombie whose every thread has ended shows its row exited", async () => {
-    const lines = { [EXITED]: statLine(EXITED, { state: "Z", threads: 1 }) };
-    expect(await readFrom(lines, isExitedOf(EXITED))).toBe(true);
-  });
-
-  test("a zombie row with a thread still running is a process whose first thread exited, and shows no exited row", async () => {
-    const lines = { [THREAD_LEFT]: statLine(THREAD_LEFT, { state: "Z", threads: 2 }) };
-    expect(await readFrom(lines, isExitedOf(THREAD_LEFT))).toBe(false);
-  });
-
-  test("a live process shows no exited row, nor does a pid the table has no process of", async () => {
-    const lines = { [SLEEPER]: statLine(SLEEPER, { state: "S", threads: 1 }) };
-    expect(await readFrom(lines, isExitedOf(SLEEPER))).toBe(false);
-    expect(await readFrom({}, isExitedOf(NOBODY))).toBe(false);
-  });
-
-  test("a line cut short, and a table that cannot be read, prove nothing", async () => {
-    const lines = { [CUT_SHORT]: `${CUT_SHORT} (prog) Z 1` };
-    expect(await readFrom(lines, isExitedOf(CUT_SHORT))).toBe(false);
+  test("only a complete zombie record with no live threads proves an exit", async () => {
+    const lines = {
+      [EXITED]: statLine(EXITED, { state: "Z", threads: 1 }),
+      [THREAD_LEFT]: statLine(THREAD_LEFT, { state: "Z", threads: 2 }),
+      [SLEEPER]: statLine(SLEEPER, { state: "S", threads: 1 }),
+      [CUT_SHORT]: `${CUT_SHORT} (prog) Z 1`,
+    };
+    const probes = [EXITED, THREAD_LEFT, SLEEPER, CUT_SHORT, NOBODY];
+    expect(await readFrom(lines, (facts) => probes.filter((pid) => isExitedOf(pid)(facts)))).toEqual([
+      EXITED,
+    ]);
     expect(await readFrom(undefined, isExitedOf(EXITED))).toBe(false);
   });
 });

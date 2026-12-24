@@ -9,17 +9,18 @@ import { FULL_PASS_MS, SETTLE_LOOK_MS, UNWATCHED_LOOK_MS } from "./agy-mirror-wa
 
 const TWO = "agy-two";
 
-test("the first pass mirrors everything, and with every watch holding the mirror sleeps until the full pass", async () => {
+test("only a released conversation is mirrored and then it waits for a transcript event", async () => {
   const scene = openWatchScene();
+  scene.owned.add(ONE);
+  expect(await scene.watch.runPass()).toMatchObject({ mirrored: 0, skippedActive: 1 });
+  expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);
+  scene.transcripts.get(ONE)?.onEvent();
+  expect(scene.wakes).toBe(0);
+  scene.owned.delete(ONE);
   expect(await scene.watch.runPass()).toMatchObject({ scanned: 1, mirrored: 1 });
   expect(scene.world.claudeLogs.get(ONE)).toContain("first question");
   expect(await scene.watch.runPass()).toBeUndefined();
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
-});
-
-test("a transcript agy writes to wakes the mirror, and the next pass mirrors it", async () => {
-  const scene = openWatchScene();
-  await scene.watch.runPass();
   appendTo(scene, ONE, "second question");
   scene.transcripts.get(ONE)?.onEvent();
   expect(scene.wakes).toBe(1);
@@ -27,23 +28,23 @@ test("a transcript agy writes to wakes the mirror, and the next pass mirrors it"
   expect(scene.world.claudeLogs.get(ONE)).toContain("second question");
 });
 
-test("a conversation the summaries name is mirrored and watched from then on", async () => {
+test("summary events discover immediate and delayed rows and refresh titles", async () => {
   const scene = openWatchScene();
   await scene.watch.runPass();
-  scene.conversations.push(summaryOf(TWO, "Two"));
-  scene.agyLogs.set(TWO, userLine("new conversation"));
+  const added = "agy-three";
+  scene.conversations.push(summaryOf(added, "Three"));
+  scene.agyLogs.set(added, userLine("new conversation"));
   scene.summaries?.onEvent();
   expect(scene.wakes).toBe(1);
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
-  expect(scene.world.claudeLogs.get(TWO)).toContain("new conversation");
-  expect(scene.transcripts.has(TWO)).toBe(true);
-});
+  expect(scene.world.claudeLogs.get(added)).toContain("new conversation");
+  expect(scene.transcripts.has(added)).toBe(true);
+  scene.conversations[0] = summaryOf(ONE, "One, renamed");
+  scene.summaries?.onEvent();
+  expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
+  expect(scene.world.claudeLogs.get(ONE)).toContain("One, renamed");
 
-test("a summaries change whose row cannot be read yet is looked at again a second later", async () => {
-  const scene = openWatchScene();
-  await scene.watch.runPass();
   scene.agyLogs.set(TWO, userLine("committed late"));
-  // agy's log write tells of the row before the row can be read.
   scene.summaries?.onEvent();
   expect(await scene.watch.runPass()).toBeUndefined();
   expect(scene.watch.sleepMs()).toBe(SETTLE_LOOK_MS);
@@ -51,19 +52,11 @@ test("a summaries change whose row cannot be read yet is looked at again a secon
   scene.clock = SETTLE_LOOK_MS;
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
   expect(scene.world.claudeLogs.get(TWO)).toContain("committed late");
+  expect(scene.transcripts.has(TWO)).toBe(true);
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS - SETTLE_LOOK_MS);
 });
 
-test("a renamed conversation is mirrored on the pass the summaries wake", async () => {
-  const scene = openWatchScene();
-  await scene.watch.runPass();
-  scene.conversations[0] = summaryOf(ONE, "One, renamed");
-  scene.summaries?.onEvent();
-  expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
-  expect(scene.world.claudeLogs.get(ONE)).toContain("One, renamed");
-});
-
-test("a conversation with no transcript watch is looked at every five seconds until one holds", async () => {
+test("an unwatched transcript is polled until attached and goes back to polling on watch failure", async () => {
   const scene = openWatchScene();
   scene.unwatchable.add(ONE);
   await scene.watch.runPass();
@@ -74,11 +67,6 @@ test("a conversation with no transcript watch is looked at every five seconds un
   scene.unwatchable.delete(ONE);
   await scene.watch.runPass();
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
-});
-
-test("a transcript watch that ends is looked past every five seconds, and made again on the next pass", async () => {
-  const scene = openWatchScene();
-  await scene.watch.runPass();
   scene.transcripts.get(ONE)?.onError();
   expect(scene.wakes).toBe(1);
   expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);
@@ -86,20 +74,6 @@ test("a transcript watch that ends is looked past every five seconds, and made a
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
   expect(scene.world.claudeLogs.get(ONE)).toContain("written while the watch was down");
   expect(scene.transcripts.has(ONE)).toBe(true);
-  expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
-});
-
-test("a conversation a live session owns is left to it, and taken up within five seconds of its release", async () => {
-  const scene = openWatchScene();
-  scene.owned.add(ONE);
-  expect(await scene.watch.runPass()).toMatchObject({ mirrored: 0, skippedActive: 1 });
-  expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);
-  // Its owner's writes wake nothing: the mirror would only skip it.
-  scene.transcripts.get(ONE)?.onEvent();
-  expect(scene.wakes).toBe(0);
-  scene.owned.delete(ONE);
-  expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
-  expect(scene.world.claudeLogs.get(ONE)).toContain("first question");
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
 });
 
@@ -129,10 +103,10 @@ test("a summaries watch that ends is looked past every five seconds, and made ag
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
 });
 
-test("the full pass catches a write no watch told of, and makes that watch again", async () => {
+test("a full pass replaces silent watches, catches missed writes and ignores late errors", async () => {
   const scene = openWatchScene();
-  await scene.watch.runPass();
-  const silent = scene.transcripts.get(ONE);
+  expect(await scene.watch.runPass()).toMatchObject({ scanned: 1, mirrored: 1 });
+  const transcript = scene.transcripts.get(ONE);
   appendTo(scene, ONE, "missed by the watch");
   expect(await scene.watch.runPass()).toBeUndefined();
   scene.clock = FULL_PASS_MS;
@@ -140,30 +114,23 @@ test("the full pass catches a write no watch told of, and makes that watch again
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
   expect(scene.world.claudeLogs.get(ONE)).toContain("missed by the watch");
   expect(scene.closed).toEqual([ONE]);
-  // The new watch opens before the old one closes, so no write falls between them.
   expect(scene.watchLog).toEqual([`open ${ONE}`, `open ${ONE}`, `close ${ONE}`]);
   const current = scene.transcripts.get(ONE);
-  expect(current).not.toBe(silent);
-  // The old watch's end, coming late, leaves the new one alone.
-  silent?.onError();
+  expect(current).not.toBe(transcript);
+  transcript?.onError();
   expect(scene.transcripts.get(ONE)).toBe(current);
   expect(scene.wakes).toBe(0);
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
-});
 
-test("the full pass makes the summaries watch again when a change there went unannounced", async () => {
-  const scene = openWatchScene();
-  await scene.watch.runPass();
-  const silent = scene.summaries;
+  const { summaries } = scene;
   scene.conversations.push(summaryOf(TWO, "Two"));
   scene.agyLogs.set(TWO, userLine("missed by the summaries watch"));
-  scene.clock = FULL_PASS_MS;
+  scene.clock += FULL_PASS_MS;
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
   expect(scene.world.claudeLogs.get(TWO)).toContain("missed by the summaries watch");
   expect(scene.summaryLog).toEqual(["open 1", "open 2", "close 1"]);
-  expect(scene.summaries).not.toBe(silent);
-  // The old watch's end, coming late, leaves the new one alone.
-  silent?.onError();
+  expect(scene.summaries).not.toBe(summaries);
+  summaries?.onError();
   expect(scene.wakes).toBe(0);
   expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
 });

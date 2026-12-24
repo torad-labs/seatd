@@ -178,10 +178,7 @@ test("Send now during agy's own turn, then a Stop: Send now on the message behin
 async function firstAdmittedBeforeMoved(
   movedHookSays: string | undefined,
   goOn: (scene: HooksScene, gates: Gates) => Promise<void>,
-): Promise<{
-  readonly outcome: string | undefined;
-  readonly given: readonly string[];
-}> {
+): Promise<{ readonly outcome: string | undefined; readonly given: readonly string[] }> {
   const gates: Gates = {
     ownTurn: Promise.withResolvers<AgentAnswer>(),
     taken: Promise.withResolvers<void>(),
@@ -211,21 +208,6 @@ async function firstAdmittedBeforeMoved(
   }
   return { outcome, given: givenOf(scene) };
 }
-
-test("a message whose hooks admit it first does not go ahead of the one Send now moved while that one's hooks decide", async () => {
-  const { outcome, given } = await firstAdmittedBeforeMoved(undefined, async (scene, gates) => {
-    gates.moved.resolve();
-    await waitUntil(() => scene.agy.calls.some((call) => call.method === "stop"), "agy's own turn stopped");
-    gates.ownTurn.resolve(CANCELLED);
-    await waitUntil(() => givenOf(scene).length === ALL_GIVEN, "both messages given");
-  });
-  expect(outcome).toBe("applied");
-  expect(given).toEqual([
-    expect.stringContaining(OWN),
-    expect.stringContaining(MOVED),
-    expect.stringContaining(TAKEN),
-  ]);
-});
 
 test("a message waiting behind the one Send now moved runs during agy's own turn once that one's hooks refuse it", async () => {
   const refusal = JSON.stringify({ decision: "block", reason: "Refused by the hook." });

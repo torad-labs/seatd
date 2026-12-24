@@ -66,42 +66,43 @@ test("a model switch lets the queued message finish once in the original program
   );
 });
 
-for (const source of [GEMINI, FABLE]) {
-  test(`an accepted withdrawal on ${source} lets the switch proceed without a result for the withdrawn message`, async () => {
+test("a confirmed withdrawal lets the switch proceed without a result for the withdrawn message", async () => {
+  for (const [source, change, changeId, detail] of [
+    [GEMINI, SET_FABLE, "r-fable", '{"cancelled":true,"message_uuid":"queued-M"}'],
+    [FABLE, SET_GEMINI, "r-gemini", '{"cancelled":true}'],
+  ] as const) {
     await onSession(
       launchArgsOn(source),
       async (scene) => {
         const { first, host, seen, running } = scene;
         await queueMessage(scene, source);
-        let change = SET_FABLE;
-        let changeId = "r-fable";
-        let detail = '{"cancelled":true,"message_uuid":"queued-M"}';
-        if (source === FABLE) {
-          change = SET_GEMINI;
-          changeId = "r-gemini";
-          detail = '{"cancelled":true}';
-        }
         await askToSwitch(scene, change);
         host.send(`${CANCEL}\n`);
-        await until(() => inputOf(first).includes(CANCEL), "withdrawal reached the original program");
+        await until(() => inputOf(first).includes(CANCEL), `withdrawal reached ${source}`);
         const answer = `{"type":"control_response","response":{"subtype":"success","request_id":"withdraw-M","response":${detail}}}`;
         first?.say(answer);
         first?.say(resultFor("brief-1"));
         if (source === GEMINI) {
           await answerDrain(first);
         }
-        await until(() => inputOf(host.started[1]).includes(change), "switched after the original turn");
-        expect(seen()).toContain(answer);
-        expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([resultFor("brief-1")]);
-        expect(inputOf(host.started[1])).not.toContain(MESSAGE);
+        await until(
+          () => inputOf(host.started[1]).includes(change),
+          `switched from ${source} after the original turn`,
+        );
+        expect(seen(), source).toContain(answer);
+        expect(
+          seen().filter((line) => line.includes('"type":"result"')),
+          source,
+        ).toEqual([resultFor("brief-1")]);
+        expect(inputOf(host.started[1]), source).not.toContain(MESSAGE);
         await acceptSwitch(host.started[1], changeId);
         host.started[1]?.end({ code: 0, signal: undefined });
-        expect(await running).toBe(0);
+        expect(await running, source).toBe(0);
       },
       { firstLines: [BRIEF] },
     );
-  });
-}
+  }
+});
 
 test("a failed replacement rolls back without replaying the queued message or losing its result", async () => {
   await onSession(

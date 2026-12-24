@@ -31,7 +31,14 @@ const NOT_A_SESSION = 7;
 const DAY_MS = 86_400_000;
 const CARD_DAYS = 7;
 const THREE_DAYS = 3;
-const KINDS: readonly RecordKind[] = ["notice", "addressed", "card", "claim", "started", "self"];
+const PREFIXES: readonly (readonly [RecordKind, string])[] = [
+  ["notice", "n"],
+  ["addressed", "a"],
+  ["card", "k"],
+  ["claim", "c"],
+  ["started", "s"],
+  ["self", "m"],
+];
 
 /** The environment a launcher reads its records' folder from. */
 function stateEnvOf(
@@ -77,8 +84,7 @@ function intentTextWith(more: Record<string, unknown> = {}): string {
     ...more,
   });
 }
-
-test("an intent reads back whole from its text, with the card it came from marked", () => {
+test("an intent round-trips with its writer first and only real sessions after it", () => {
   expect(intentOf(intentTextWith())).toEqual({
     asker: ASKER,
     family: [ASKER, OTHER_SESSION],
@@ -92,25 +98,20 @@ test("an intent reads back whole from its text, with the card it came from marke
     madeAtMs: NOW_MS,
     expiresAtMs: NOW_MS + SOON_MS,
   });
-});
-
-test("an intent's text gives its writer first in its family and keeps only real sessions after it", () => {
   const intent = intentOf(intentTextWith({ family: [OTHER_SESSION, "not-a-session", NOT_A_SESSION] }));
 
   expect(intent?.family).toEqual([ASKER, OTHER_SESSION]);
   expect(intentOf(intentTextWith({ family: undefined }))?.family).toEqual([ASKER]);
   expect(intentOf(intentTextWith({ family: OTHER_SESSION }))?.family).toEqual([ASKER, OTHER_SESSION]);
 });
-
 test("an intent needs no title: a call that gave none still leaves what it asked", () => {
   const intent = intentOf(intentTextWith({ title: undefined }));
 
   expect(intent?.title).toBeUndefined();
   expect(intent?.model).toBe(OPUS);
   expect(intentOf(intentTextWith({ title: "  " }))?.title).toBeUndefined();
-});
 
-test("an intent applies only on a true canApply and is from a card only on a true isFromCard", () => {
+  // A minimal record grants neither bypass nor a card launch on truthy strings.
   const bare = intentOf(
     JSON.stringify({
       asker: ASKER,
@@ -132,94 +133,85 @@ test("an intent applies only on a true canApply and is from a card only on a tru
   expect(intentOf(intentTextWith({ isFromCard: undefined }))?.isFromCard).toBe(false);
 });
 
-test("text that is not one whole intent is no intent", () => {
-  expect(intentOf("not json")).toBeUndefined();
-  expect(intentOf("[]")).toBeUndefined();
-  expect(intentOf(intentTextWith({ asker: "someone" }))).toBeUndefined();
-  expect(intentOf(intentTextWith({ asker: undefined }))).toBeUndefined();
-  expect(intentOf(intentTextWith({ madeAtMs: "now" }))).toBeUndefined();
-  expect(intentOf(intentTextWith({ expiresAtMs: undefined }))).toBeUndefined();
-  expect(intentOf(intentTextWith({ expiresAtMs: null }))).toBeUndefined();
-});
-
-test("a claim reads back whole from its text", () => {
+test("a claim round-trips its actual settings without granting authority to truthy strings", () => {
   const claim = claimWith({
     runsWindow: "[1m]",
     setEffort: "high",
     askedEffort: "max",
     insteadOf: undefined,
   });
-
   expect(claimOf(JSON.stringify(claim))).toEqual(claim);
-});
-
-test("text that is not one whole claim is no claim", () => {
-  expect(claimOf("not json")).toBeUndefined();
-  expect(claimOf(JSON.stringify({ ...claimWith(), asker: "nobody" }))).toBeUndefined();
-  expect(claimOf(JSON.stringify({ ...claimWith(), child: "nobody" }))).toBeUndefined();
-  expect(claimOf(JSON.stringify({ ...claimWith(), child: undefined }))).toBeUndefined();
-  expect(claimOf(JSON.stringify({ ...claimWith(), expiresAtMs: "never" }))).toBeUndefined();
-  expect(claimOf(intentTextWith())).toBeUndefined();
-  expect(claimOf(JSON.stringify(claimWith()))).toBeDefined();
-});
-
-test("a claim made without canApply true does not apply", () => {
   expect(claimOf(JSON.stringify({ ...claimWith(), canApply: "true" }))?.canApply).toBe(false);
 });
 
-test("a record's name says its kind, whose it is and which one, and reads back as that kind alone", () => {
-  for (const kind of KINDS) {
-    expect(kindOf(recordNameOf(kind, ASKER, CHILD))).toBe(kind);
+test("expiry is readable independently, but each record must be complete for its own reader", () => {
+  const base = claimWith();
+  for (const [text, expiry] of [
+    ["not json", undefined],
+    ["[]", undefined],
+    ...[undefined, null, "never"].flatMap((expiresAtMs) => [
+      [intentTextWith({ expiresAtMs }), undefined] as const,
+      [JSON.stringify({ ...base, expiresAtMs }), undefined] as const,
+    ]),
+    ...[{ asker: "someone" }, { asker: undefined }, { madeAtMs: "now" }].map(
+      (more) => [intentTextWith(more), NOW_MS + SOON_MS] as const,
+    ),
+    ...[{ asker: "nobody" }, { child: "nobody" }, { child: undefined }].map(
+      (more) => [JSON.stringify({ ...base, ...more }), base.expiresAtMs] as const,
+    ),
+  ] as const) {
+    expect(expiryOf(text), text).toBe(expiry);
+    expect(intentOf(text), text).toBeUndefined();
+    expect(claimOf(text), text).toBeUndefined();
   }
-  expect(recordNameOf("addressed", ASKER, CHILD)).toBe(`a.${ASKER}.${CHILD}.json`);
-  expect(new Set(KINDS.map((kind) => recordNameOf(kind, ASKER, CHILD))).size).toBe(KINDS.length);
+  const intent = intentTextWith();
+  const claim = JSON.stringify(base);
+  expect(expiryOf(intent)).toBe(NOW_MS + SOON_MS);
+  expect(expiryOf(claim)).toBe(base.expiresAtMs);
+  expect(claimOf(intent)).toBeUndefined();
+  expect(intentOf(claim)).toBeUndefined();
+  expect(claimOf(claim)).toEqual(base);
 });
 
-test("a name that is no record's name has no kind", () => {
-  expect(kindOf(`${recordNameOf("claim", ASKER, CHILD)}.tmp`)).toBeUndefined();
-  expect(kindOf(`i.${ASKER}.one.json`)).toBeUndefined();
-  expect(kindOf("notes.txt")).toBeUndefined();
-  expect(kindOf("")).toBeUndefined();
-});
-
-test("a record is of the session that left it only for that session, and only for its own kind", () => {
+test("each record names its kind and owner; a temp file or a different owner never matches", () => {
+  for (const [kind, prefix] of PREFIXES) {
+    const name = recordNameOf(kind, ASKER, CHILD);
+    expect(name, kind).toBe(`${prefix}.${ASKER}.${CHILD}.json`);
+    expect(kindOf(name), kind).toBe(kind);
+    expect(isRecordOf(name, kind, ASKER), kind).toBe(true);
+    expect(isRecordOf(name, kind, OTHER_SESSION), kind).toBe(false);
+    expect(isRecordOf(`${name}.tmp`, kind, ASKER), kind).toBe(false);
+    expect(kindOf(`${name}.tmp`), kind).toBeUndefined();
+  }
   const notice = recordNameOf("notice", ASKER, "one");
   const card = recordNameOf("card", ASKER, "task_1");
-
   expect(isRecordOf(notice, "notice", ASKER)).toBe(true);
   expect(isRecordOf(notice, "notice", OTHER_SESSION)).toBe(false);
   expect(isRecordOf(notice, "card", ASKER)).toBe(false);
   expect(isRecordOf(card, "card", ASKER)).toBe(true);
   expect(isRecordOf(`${card}.tmp`, "card", ASKER)).toBe(false);
+  for (const name of [`i.${ASKER}.one.json`, "notes.txt", ""]) {
+    expect(kindOf(name), name).toBeUndefined();
+  }
 });
 
-test("what is addressed to a session, and its claim, are that session's whoever left them", () => {
-  const addressed = recordNameOf("addressed", ASKER, CHILD);
-  const claim = recordNameOf("claim", ASKER, CHILD);
-
-  expect(isRecordFor(addressed, "addressed", CHILD)).toBe(true);
-  expect(isRecordFor(addressed, "addressed", OTHER_SESSION)).toBe(false);
-  expect(isRecordFor(claim, "claim", CHILD)).toBe(true);
-  expect(isRecordFor(claim, "claim", OTHER_SESSION)).toBe(false);
-  expect(isRecordFor(claim, "addressed", CHILD)).toBe(false);
-  expect(isRecordFor(`${addressed}.tmp`, "addressed", CHILD)).toBe(false);
-});
-
-test("a record's text says when it stops counting, and text that does not say gives nothing", () => {
-  expect(expiryOf(intentTextWith())).toBe(NOW_MS + SOON_MS);
-  expect(expiryOf(JSON.stringify(claimWith()))).toBe(NOW_MS + CLAIM_TTL_MS);
-  expect(expiryOf("not json")).toBeUndefined();
-  expect(expiryOf(intentTextWith({ expiresAtMs: "never" }))).toBeUndefined();
-  expect(expiryOf(intentTextWith({ expiresAtMs: null }))).toBeUndefined();
+test("addressed records and claims select the recipient independently of the writer", () => {
+  for (const [kind, other] of [
+    ["addressed", "claim"],
+    ["claim", "addressed"],
+  ] as const) {
+    const name = recordNameOf(kind, ASKER, CHILD);
+    expect(isRecordFor(name, kind, CHILD), kind).toBe(true);
+    expect(isRecordFor(name, kind, OTHER_SESSION), kind).toBe(false);
+    expect(isRecordFor(name, other, CHILD), kind).toBe(false);
+    expect(isRecordFor(`${name}.tmp`, kind, CHILD), kind).toBe(false);
+  }
 });
 
 test("a card's life is what Desktop's answer says, in days or one day, else Desktop's seven days", () => {
   expect(cardLifeMsOf(`Card shown. It expires in ${THREE_DAYS} days.`)).toBe(THREE_DAYS * DAY_MS);
   expect(cardLifeMsOf("Card shown. It expires in 1 day.")).toBe(DAY_MS);
   expect(cardLifeMsOf("Card shown. task_id: task_1")).toBe(CARD_DAYS * DAY_MS);
-});
-
-test("a card's life is Desktop's seven days when the answer's number is none a card could last", () => {
   expect(cardLifeMsOf("It expires in 0 days.")).toBe(CARD_DAYS * DAY_MS);
   expect(cardLifeMsOf(`It expires in ${"9".repeat(CARD_DAYS * THREE_DAYS)} days.`)).toBe(CARD_DAYS * DAY_MS);
 });
@@ -232,20 +224,13 @@ test("each kind of record lasts as long as what depends on it can wait", () => {
   // A notice only bounds what a launcher that died mid-call leaves behind.
   expect(NOTICE_TTL_MS).toBeLessThan(ADDRESSED_TTL_MS);
 });
-
-test("the folder is under the state home when it is an absolute path, with trailing slashes dropped", () => {
+test("records prefer the absolute state home, otherwise an absolute home is required", () => {
   expect(startRecordsDirOf(stateEnvOf("/var/state//", "/home/user"))).toBe("/var/state/seatd-pipe/starts");
-});
-
-test("the folder falls back to the home's .local/state when the state home is absent, blank or relative", () => {
   const folder = "/home/user/.local/state/seatd-pipe/starts";
 
   expect(startRecordsDirOf(stateEnvOf(undefined, "/home/user/"))).toBe(folder);
   expect(startRecordsDirOf(stateEnvOf("  ", "/home/user"))).toBe(folder);
   expect(startRecordsDirOf(stateEnvOf("state", "/home/user"))).toBe(folder);
-});
-
-test("there is no folder without an absolute state home or home", () => {
   expect(startRecordsDirOf({})).toBeUndefined();
   expect(startRecordsDirOf(stateEnvOf(undefined, "relative/home"))).toBeUndefined();
   expect(startRecordsDirOf(stateEnvOf("relative", ""))).toBeUndefined();

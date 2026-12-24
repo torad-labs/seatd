@@ -7,62 +7,42 @@ import { createPlaceGrants } from "./acp-place-grants.service.ts";
  * drops what waits and reopens no call; and only the turn's end forgets the calls.
  */
 
-test("the one approval waiting for a launch's arguments is taken once", () => {
+test("only the exact grant is consumed once, even across duplicate approvals and a later launch", () => {
   const grants = createPlaceGrants();
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-
+  const first = { placeKey: "place", toolUseId: "card-1", callId: "call-1" };
+  grants.bank(first);
+  grants.bank(first);
   expect([grants.take("other"), grants.take("place"), grants.take("place")]).toEqual([
     undefined,
     "card-1",
     undefined,
   ]);
-});
-
-test("two approvals waiting for the same arguments cannot be told apart, so neither is used", () => {
-  const grants = createPlaceGrants();
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-  grants.bank({ placeKey: "place", toolUseId: "card-2", callId: "call-2" });
-
-  expect([grants.take("place"), grants.take("place")]).toEqual([undefined, undefined]);
-});
-
-test("approvals used one after another each fund their own launch", () => {
-  const grants = createPlaceGrants();
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-  const first = grants.take("place");
-  grants.bank({ placeKey: "place", toolUseId: "card-2", callId: "call-2" });
-
-  expect([first, grants.take("place")]).toEqual(["card-1", "card-2"]);
-});
-
-test("a call that ended retires its own unused approval and leaves another call's", () => {
-  const grants = createPlaceGrants();
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-  grants.bank({ placeKey: "place", toolUseId: "card-2", callId: "call-2" });
-  grants.retireCall("call-1");
-
-  expect([grants.take("place"), grants.take("place")]).toEqual(["card-2", undefined]);
-});
-
-test("an approval that lands after its call ended banks nothing", () => {
-  const grants = createPlaceGrants();
-  grants.retireCall("call-1");
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-
+  grants.bank(first);
   expect(grants.take("place")).toBeUndefined();
+  grants.bank({ placeKey: "place", toolUseId: "card-2", callId: "call-2" });
+  expect(grants.take("place")).toBe("card-2");
 });
 
-test("a call approved twice is granted once, before and after its approval is used", () => {
-  const grants = createPlaceGrants();
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-  const first = grants.take("place");
-  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
-
-  expect([first, grants.take("place")]).toEqual(["card-1", undefined]);
+test("only a single live approval for the same arguments identifies a launch", () => {
+  for (const [ended, expected] of [
+    [undefined, undefined],
+    ["call-1", "card-2"],
+    ["call-2", "card-1"],
+  ] as const) {
+    const grants = createPlaceGrants();
+    grants.retireCall("early");
+    grants.bank({ placeKey: "place", toolUseId: "late", callId: "early" });
+    expect(grants.take("place")).toBeUndefined();
+    grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
+    grants.bank({ placeKey: "place", toolUseId: "card-2", callId: "call-2" });
+    if (ended !== undefined) {
+      grants.retireCall(ended);
+    }
+    expect([grants.take("place"), grants.take("place")], ended ?? "both live").toEqual([expected, undefined]);
+  }
 });
 
-test("dropping leaves no approval to take and reopens no call that was granted or ended", () => {
+test("a policy change drops grants but only turn end lets a closed call be granted again", () => {
   const grants = createPlaceGrants();
   grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "granted" });
   grants.retireCall("ended");
@@ -76,10 +56,6 @@ test("dropping leaves no approval to take and reopens no call that was granted o
     undefined,
     undefined,
   ]);
-});
-
-test("the turn's end leaves no approval to take and lets a call be granted again", () => {
-  const grants = createPlaceGrants();
   grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
   grants.clear();
   const cleared = grants.take("place");
