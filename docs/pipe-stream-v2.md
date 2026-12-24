@@ -125,7 +125,7 @@ proof. A `gap` says what is missing in its `reason` and `detail`:
 |---|---|
 | `append-failed` | The disk did not take some frames. Recording is tried again, and this gap says how many were lost. |
 | `stream-incomplete` | A descriptor closed or broke before all of it was read. |
-| `unreadable` | An adapter could not read some lines. They are on record as the program wrote them, and the lines after them are read. |
+| `unreadable` | An adapter could not read some lines. They are on record as the program wrote them, and the lines after them are read. Without a `stream`, it is about a fact of the program's end that the profile has wrong. |
 | `adapter-stopped` | The adapter cannot go on. The program and the recording do; no more facts follow. |
 | `dropped` | Part of the journal was gone before a translator got to it, or the program, while it ran, did not take what was written to it. |
 | `torn-tail` | Recovery cut an unfinished last frame. |

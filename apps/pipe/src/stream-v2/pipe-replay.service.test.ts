@@ -45,7 +45,7 @@ test("a recorded stop of a task is replayed, so what the program answered it is 
     output(refused),
     ...facts.map((fact) => factBodyFromAdapterFact(fact, 1)),
   ];
-  const replayed = await new Replay(claudeStreamAdapter(OWNER), OWNER).replay(framesOf(bodies));
+  const replayed = await new Replay(claudeStreamAdapter(OWNER), OWNER, new Map()).replay(framesOf(bodies));
   expect(replayed.map(({ name }) => name)).toEqual(["taskStarted", "taskStopRefused"]);
 });
 
@@ -62,6 +62,6 @@ test("a steer its adapter cannot take was refused before it was sent, and is not
     { kind: "outcome", ...STEP, actionId: "steer", status: "uncertain", payload: { sender: OWNER } },
     { kind: "outcome", ...STEP, actionId: "steer", status: "refused", payload: { sender: OWNER } },
   ]);
-  const replayed = await new Replay(claudeStreamAdapter(OWNER, "codex"), OWNER).replay(frames);
+  const replayed = await new Replay(claudeStreamAdapter(OWNER, "codex"), OWNER, new Map()).replay(frames);
   expect(replayed.map(({ name }) => name)).toEqual(["turnOpened"]);
 });

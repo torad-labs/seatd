@@ -1,4 +1,4 @@
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { compileProfile } from "./declarative-adapter.policy.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import { accepted, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
@@ -22,7 +22,10 @@ function declarativeAdapter(spec: unknown): PipeAdapter {
         .map(({ name, payload, evidence }) => source.fact(name, payload, { evidence }));
     },
   });
-  return lineAdapter(profile.catalog, protocol, { shouldReadStderr });
+  return lineAdapter(profile.catalog, protocol, {
+    shouldReadStderr,
+    atEnd: (fields: Fields) => profile.atEnd(fields),
+  });
 }
 
 export { declarativeAdapter };

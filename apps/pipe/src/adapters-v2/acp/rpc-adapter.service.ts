@@ -1,12 +1,12 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { type ProcessEvent, Processes } from "../launched-processes.service.ts";
 import type { PipeAdapter, PipeDriver } from "../pipe-adapter.port.ts";
 import { accepted, refused } from "../pipe-adapter.service.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "../pipe-adapter.types.ts";
 import { Evidence } from "../pipe-evidence.service.ts";
 import type { ConnectionOptions } from "./rpc-entities.service.ts";
-import { type ProcessEvent, Processes } from "./rpc-process.service.ts";
 import type { Lifetime, Session } from "./rpc-session.service.ts";
 
 interface RpcAdapter extends PipeAdapter {

@@ -13,6 +13,8 @@ interface CompiledProfile {
   readonly catalog: AdapterCatalog;
   readonly shouldReadStderr: boolean;
   match(line: string): Match[];
+  /** What to say of a program that ended, from what its launcher knows of it. */
+  atEnd(fields: Fields): Match[];
   /** What to write for an action: one line of the program's own framing. */
   render(name: string, payload: Fields): string;
 }
@@ -75,8 +77,8 @@ function expand(template: unknown, place: (template: string) => unknown, depth =
   }
   return place(template);
 }
-function matcher(rule: Fields, isJson: boolean): (line: string) => Fields | undefined {
-  if (isJson && isObject(rule.match)) {
+function matcher(rule: unknown, isJson: boolean): (line: string) => Fields | undefined {
+  if (isJson && isObject(rule) && isObject(rule.match)) {
     const fields = Object.entries(rule.match);
     return (line: string): Fields | undefined => {
       const record = recordOf(line);
@@ -86,7 +88,7 @@ function matcher(rule: Fields, isJson: boolean): (line: string) => Fields | unde
       return undefined;
     };
   }
-  if (!isJson && isName(rule.regex)) {
+  if (!isJson && isObject(rule) && isName(rule.regex)) {
     const pattern = new RegExp(rule.regex, "u");
     return (line: string): Fields | undefined => {
       const match = pattern.exec(line);
@@ -98,7 +100,8 @@ function matcher(rule: Fields, isJson: boolean): (line: string) => Fields | unde
   }
   throw new Error("invalid framing or rule");
 }
-function compileRule(rule: unknown, catalog: AdapterCatalog, isJson: boolean): (line: string) => Match[] {
+/** A rule's fact, its payload filled in from fields. Those that lack what the fact needs give none. */
+function compileFact(rule: unknown, catalog: AdapterCatalog): (fields: Fields) => Match[] {
   if (
     !(
       isObject(rule) &&
@@ -114,18 +117,23 @@ function compileRule(rule: unknown, catalog: AdapterCatalog, isJson: boolean): (
   if (evidence === undefined) {
     throw new Error("unknown evidence");
   }
+  return (fields: Fields): Match[] => {
+    const expanded = expand(payload, (template) => placed(template, fields));
+    if (!(isObject(expanded) && acceptsPayload(catalog.facts, name, expanded))) {
+      return [];
+    }
+    return [{ name, evidence, payload: expanded }];
+  };
+}
+function compileRule(rule: unknown, catalog: AdapterCatalog, isJson: boolean): (line: string) => Match[] {
+  const fact = compileFact(rule, catalog);
   const read = matcher(rule, isJson);
   return (line: string): Match[] => {
     const fields = read(line);
     if (fields === undefined) {
       return [];
     }
-    const expanded = expand(payload, (template) => placed(template, fields));
-    // A line that lacks what the fact needs is not that fact.
-    if (!(isObject(expanded) && acceptsPayload(catalog.facts, name, expanded))) {
-      return [];
-    }
-    return [{ name, evidence, payload: expanded }];
+    return fact(fields);
   };
 }
 function compileProfile(value: unknown): CompiledProfile {
@@ -139,12 +147,15 @@ function compileProfile(value: unknown): CompiledProfile {
   ) {
     throw new Error("invalid declarative profile");
   }
-  const { catalog, framing, templates, shouldReadStderr = false } = value;
+  const { catalog, framing, templates, shouldReadStderr = false, atEnd = [] } = value;
   if (typeof shouldReadStderr !== "boolean") {
     throw new Error("shouldReadStderr is true or false");
   }
-  if (shouldReadStderr && Object.keys(catalog.actions).length > 0) {
-    throw new Error("shouldReadStderr is for an adapter that takes no action");
+  if (!Array.isArray(atEnd)) {
+    throw new Error("atEnd is a list of facts");
+  }
+  if ((shouldReadStderr || atEnd.length > 0) && Object.keys(catalog.actions).length > 0) {
+    throw new Error("shouldReadStderr and atEnd are for an adapter that takes no action");
   }
   if (framing !== "line" && framing !== "jsonl") {
     throw new Error("invalid framing");
@@ -156,11 +167,15 @@ function compileProfile(value: unknown): CompiledProfile {
     throw new Error("action template mismatch");
   }
   const rules = value.rules.map((rule) => compileRule(rule, catalog, framing === "jsonl"));
+  const endings = atEnd.map((ending) => compileFact(ending, catalog));
   return {
     catalog,
     shouldReadStderr,
     match(line: string): Match[] {
       return rules.flatMap((rule) => rule(line));
+    },
+    atEnd(fields: Fields): Match[] {
+      return endings.flatMap((ending) => ending(fields));
     },
     render(name: string, payload: Fields): string {
       if (!Object.hasOwn(templates, name)) {
@@ -181,4 +196,5 @@ function compileProfile(value: unknown): CompiledProfile {
   };
 }
 
+export type { Match };
 export { compileProfile };

@@ -1,6 +1,6 @@
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
-import type { Evidence } from "../pipe-evidence.service.ts";
+import type { Evidence } from "./pipe-evidence.service.ts";
 
 // Only the launcher supplies these observations. EOF and a JSON-RPC shutdown
 // are neither an exit code nor proof that every descriptor was captured.

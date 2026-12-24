@@ -76,4 +76,7 @@ test("JSON fields select records and whole placeholders preserve types without s
   expect(() => compileProfile({ ...runner, templates: {} })).toThrow("mismatch");
   expect(() => compileProfile({ ...runner, shouldReadStderr: "yes" })).toThrow("true or false");
   expect(() => compileProfile({ ...runner, shouldReadStderr: true })).toThrow("takes no action");
+  const [, fail] = runner.rules;
+  expect(() => compileProfile({ ...runner, atEnd: [fail] })).toThrow("takes no action");
+  expect(() => compileProfile({ ...runner, atEnd: fail })).toThrow("a list");
 });
