@@ -201,6 +201,7 @@ test("budget exhaustion and lost ownership each add only their own recovery acti
   expect(blocked).toContain("blocked / owner lost");
   expect(blocked).toContain("seatd fleet retry build 2 SEAT");
   expect(blocked).not.toContain("seatd status worker");
+  expect(blocked).not.toContain("approve-budget");
 });
 
 test("a report offers review without substituting its artifact as a command or a repository", () => {
