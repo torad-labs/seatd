@@ -226,6 +226,8 @@ export interface Registration {
   /** A live child was accepted on this connection, initially or after adoption. */
   onRegistered?(): void;
   onDrained?(): void;
+  /** seatd refused the program since its seat was killed: the launcher ends what it runs, and itself. */
+  onKilled?(): void;
   /**
    * The pid of the program running now. A model switch replaces the program under the seat, and the daemon finds the
    * session's transcript and signals the process by this pid, so a registration again names the current one.

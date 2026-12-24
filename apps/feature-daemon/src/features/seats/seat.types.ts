@@ -10,6 +10,7 @@ import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { WorkLabel } from "#kernel/work-label.ts";
 import type { IsolationIdentity } from "./seat-isolation.types.ts";
+import type { ScopeStopLimits, ScopeStopProgress } from "./seat-scope-stop.types.ts";
 
 /**
  * How an episode ended. The first stamp wins, so a later, vaguer stamp never overwrites an earlier
@@ -69,12 +70,6 @@ export const HOLDER_ENDED_CAUSE = "the terminal holder ended";
 export const PIPE_LEFT_RUNNING_CAUSE =
   "seatd stopped while the seat's caller held its process; a new episode opens when the caller registers it again";
 
-/** How often, and how far apart, a failed scope stop is retried. Defaults live in `daemon-environment.ts`. */
-export interface ScopeStopLimits {
-  readonly attemptLimit: number;
-  readonly retryDelayMs: number;
-}
-
 /** Why an admitted spawn was refused before anything ran (`server/Dispatch.kt:637-652`). */
 export type SpawnRefusal = "capacityExhausted" | "providerUntrusted";
 
@@ -102,31 +97,27 @@ export type SeatState =
    * because a stop that ended the scope, a SIGKILL exit or a Stop its process's own handle confirmed proved the kill, or
    * because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered `stopped` or `gone`.
    */
-  | {
+  | (ScopeStopProgress & {
       readonly kind: "killing";
       readonly seat: SeatName;
       readonly pid: number;
       readonly scope: ScopeName | undefined;
-      readonly scopeStopAttempts: number;
       readonly isScopeStopConfirmed: boolean;
       readonly isStamped: boolean;
-      readonly scopeStops: ScopeStopLimits;
-    }
+    })
   /**
    * The process is gone and its scope is being stopped. `deferredStamp` is the stamp that waits for the scope to be
    * proven empty, or undefined when the episode was already stamped. `isKillUnconfirmed` marks a kill whose delivery no
    * stop has yet confirmed: a stop that ended the scope proves it landed, and the deferred stamp gives way to `killed`.
    */
-  | {
+  | (ScopeStopProgress & {
       readonly kind: "exitedAwaitingScope";
       readonly seat: SeatName;
       readonly scope: ScopeName;
       readonly exit: SeatExit;
       readonly deferredStamp: DeferredStamp | undefined;
       readonly isKillUnconfirmed: boolean;
-      readonly scopeStopAttempts: number;
-      readonly scopeStops: ScopeStopLimits;
-    }
+    })
   /** Exit published, screen closed. Waits to be reaped. */
   | { readonly kind: "settled"; readonly seat: SeatName; readonly exit: SeatExit }
   /**
@@ -187,7 +178,7 @@ export type SeatLifecycleEvent =
   /**
    * A pipe seat's caller replaced the program under the seat, and this is the new process's pid (32-pipe-seats.md
    * section 2.1). The seat, its episode and its name stay; only the pid its transcript is found by and signals go to
-   * changes.
+   * changes. A seat being killed ends that process too.
    */
   | { readonly kind: "leaderReplaced"; readonly pid: number }
   /**

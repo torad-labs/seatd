@@ -21,23 +21,26 @@ export function runObserverContract(open: () => TaskStore & Disposable): void {
       account: () => undefined,
     });
     observer.fact({ kind: "entered", revision: 2, seat, episode, pid: 1, from: "live", phase: "killing" });
-    expect(
-      observer.describe({
-        seat,
-        pid: 1,
-        scope: undefined,
-        name: seat,
-        id: "seat_1",
-        episodeLabel: undefined,
-        hasExited: false,
-        exit: undefined,
-        workDir: undefined,
-        group: undefined,
-        work: undefined,
-        isPipe: true,
-        launch: undefined,
-      }),
-    ).toMatchObject({ process: "stopping", questions: null, approvals: null });
+    // The second is a program its launcher started since, which the kill ends too.
+    for (const pid of [1, 2]) {
+      expect(
+        observer.describe({
+          seat,
+          pid,
+          scope: undefined,
+          name: seat,
+          id: "seat_1",
+          episodeLabel: undefined,
+          hasExited: false,
+          exit: undefined,
+          workDir: undefined,
+          group: undefined,
+          work: undefined,
+          isPipe: true,
+          launch: undefined,
+        }),
+      ).toMatchObject({ process: "stopping", questions: null, approvals: null });
+    }
     observer.fact({ kind: "removed", revision: 3, seat, episode });
     expect(store.interventions().map((observation) => observation.kind)).toEqual(["observed", "ended"]);
   });

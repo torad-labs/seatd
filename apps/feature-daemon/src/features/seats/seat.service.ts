@@ -41,6 +41,7 @@ import {
   seatNameOf,
 } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import { createKilledLaunches } from "./seat-pipe-killed.service.ts";
 import type { PipeAdoption, PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
 import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
 import { seatPressure } from "./seat-pressure.service.ts";
@@ -106,6 +107,7 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
     membership: deps.membership,
     pids: deps.pids,
     credentials: deps.credentials,
+    killed: createKilledLaunches(core),
     usageOf: deps.pipeUsageOf,
     modelSwitchOf: deps.pipeModelSwitchOf,
     modelSwitchesOf: deps.pipeModelSwitchesOf,

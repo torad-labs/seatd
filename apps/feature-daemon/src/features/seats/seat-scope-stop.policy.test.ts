@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { type ScopeStopLimits, type SeatState, UNOBSERVED_EXIT } from "./seat.types.ts";
+import { type SeatState, UNOBSERVED_EXIT } from "./seat.types.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
+import type { ScopeStopLimits } from "./seat-scope-stop.types.ts";
 
 /** Which leader a scope's stop names: the seat's pid until its process has exited, a stuck seat's included. */
 
@@ -28,6 +29,7 @@ test("a stop names the leader through a kill and once stuck, but never after its
     scope,
     scopeStopAttempts: 1,
     isScopeStopConfirmed: false,
+    isScopeStopOutdated: false,
     isStamped: false,
     scopeStops: LIMITS,
   };
@@ -39,6 +41,7 @@ test("a stop names the leader through a kill and once stuck, but never after its
     deferredStamp: undefined,
     isKillUnconfirmed: false,
     scopeStopAttempts: 1,
+    isScopeStopOutdated: false,
     scopeStops: LIMITS,
   };
   const stuck = { kind: "stuck", seat, scope, exit: UNOBSERVED_EXIT } as const;

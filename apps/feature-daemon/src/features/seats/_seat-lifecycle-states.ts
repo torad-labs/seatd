@@ -1,12 +1,7 @@
 import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import type {
-  DeferredStamp,
-  ScopeStopLimits,
-  SeatEffect,
-  SeatLifecycleEvent,
-  SeatState,
-} from "./seat.types.ts";
+import type { DeferredStamp, SeatEffect, SeatLifecycleEvent, SeatState } from "./seat.types.ts";
+import type { ScopeStopLimits } from "./seat-scope-stop.types.ts";
 
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -48,15 +43,12 @@ export const spawning: SeatState = {
   requestedAt: SPAWNED_AT - REQUESTED_BEFORE_SPAWN_MS,
   scopeStops: LIMITS,
 };
-export const liveScoped: SeatState = {
-  kind: "live",
-  seat: SEAT,
-  pid: LEADER_PID,
-  scope: SCOPE,
-  spawnedAt: SPAWNED_AT,
-  scopeStops: LIMITS,
-};
-export const liveBare: SeatState = { ...liveScoped, scope: undefined };
+/** The seat live in `scope`, led by `pid`. */
+export function live(scope: ScopeName | undefined, pid: number = LEADER_PID): SeatState {
+  return { kind: "live", seat: SEAT, pid, scope, spawnedAt: SPAWNED_AT, scopeStops: LIMITS };
+}
+export const liveScoped: SeatState = live(SCOPE);
+export const liveBare: SeatState = live(undefined);
 
 /** The containment ended the scope that was running: a kill's stop landed. */
 export const STOPPED: SeatLifecycleEvent = { kind: "scopeStopped", outcome: "stopped" };
@@ -72,15 +64,20 @@ export function killing(options: {
   scope: ScopeName | undefined;
   attempts: number;
   isConfirmed: boolean;
+  /** The seat's program was replaced since the stop yet to answer was asked. */
+  isOutdated?: boolean;
   isStamped?: boolean;
+  /** The seat's leader, when it is not the one the seat began with. */
+  pid?: number;
 }): SeatState {
   return {
     kind: "killing",
     seat: SEAT,
-    pid: LEADER_PID,
+    pid: options.pid ?? LEADER_PID,
     scope: options.scope,
     scopeStopAttempts: options.attempts,
     isScopeStopConfirmed: options.isConfirmed,
+    isScopeStopOutdated: options.isOutdated ?? false,
     isStamped: options.isStamped ?? false,
     scopeStops: LIMITS,
   };
@@ -93,6 +90,8 @@ export function awaiting(options: {
   attempts: number;
   /** A kill is in flight whose delivery no stop has confirmed: a stop that ends the scope makes it `killed`. */
   isKillUnconfirmed?: boolean;
+  /** The seat's program was replaced since the stop yet to answer was asked. */
+  isOutdated?: boolean;
 }): SeatState {
   const { deferredStamp: requested } = options;
   let deferredStamp: DeferredStamp | undefined;
@@ -109,6 +108,7 @@ export function awaiting(options: {
     deferredStamp,
     isKillUnconfirmed: options.isKillUnconfirmed ?? false,
     scopeStopAttempts: options.attempts,
+    isScopeStopOutdated: options.isOutdated ?? false,
     scopeStops: LIMITS,
   };
 }

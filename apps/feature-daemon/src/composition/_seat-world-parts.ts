@@ -47,6 +47,7 @@ import {
   createReplySlot,
   createSeatChangeFeed,
   createSeatScreenService,
+  type SeatChangeFeed,
   seatNoticesOf,
   seatScreensOf,
 } from "./seat-bridges.ts";
@@ -211,6 +212,7 @@ export interface SeatServices {
   readonly screens: ScreenService;
   readonly seatInput: SeatInputGate;
   readonly seats: SeatService;
+  readonly seatChanges: SeatChangeFeed;
 }
 
 /** The real services over the edges, wired as the root wires them, with no extension unless one is handed in. */
@@ -225,6 +227,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
   const replies = createReplySlot();
   const screens = createSeatScreenService({ engines: wiring.engines, events, replies, clock, logger });
   const seatInput = createSeatInputGate();
+  const seatChanges = createSeatChangeFeed(logger);
   const seats = createSeatService({
     pipeGeneration: "world",
     launcher: wiring.launcher,
@@ -237,7 +240,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
     storage: wiring.storage,
     credentials: credentialsOf(access),
     screens: seatScreensOf(screens),
-    facts: createSeatChangeFeed(logger),
+    facts: seatChanges,
     extensions: wiring.extensions ?? NO_EPISODE_EXTENSIONS,
     notices: seatNoticesOf(events),
     trust: PROVIDER_TRUST,
@@ -249,7 +252,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
   });
   replies.sink = seats;
   seatsOrUndefined = seats;
-  return { access, events, screens, seatInput, seats };
+  return { access, events, screens, seatInput, seats, seatChanges };
 }
 
 /** What a test asks of a world beyond its services: spawns, processes, observers, tokens, stamps and the journal's kinds. */

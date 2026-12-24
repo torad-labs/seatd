@@ -158,7 +158,11 @@ async function sendAdopt(
     }
     return "retry";
   }
-  deps.err(`seatd-pipe: seatd would not register seat ${plan.seat} again: ${adopted.error.reason}`);
+  const { reason } = adopted.error;
+  deps.err(`seatd-pipe: seatd would not register seat ${plan.seat} again: ${reason}`);
+  if (reason.includes(REFUSAL_REASON.seatKilled)) {
+    registration.onKilled?.();
+  }
   return "refused";
 }
 

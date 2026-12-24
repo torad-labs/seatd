@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { guardRows } from "./_seat-lifecycle-guard-rows.ts";
 import { killRows } from "./_seat-lifecycle-kill-rows.ts";
+import { replacedRows } from "./_seat-lifecycle-replaced-rows.ts";
 import {
   absent,
   adopted,
@@ -39,6 +40,7 @@ const rejectionRows: readonly Row[] = [
   rejection(awaiting({ exit: CLEAN_EXIT, deferredStamp: "natural", attempts: 1 }), exited(CLEAN_EXIT)),
   rejection(settled, STOPPED),
   rejection(stuck, { kind: "killRequested" }),
+  rejection(stuck, { kind: "leaderReplaced", pid: 4243 }),
   rejection(stuck, { kind: "reaped" }),
   rejection(removed, { kind: "reaped" }),
   // Only a name nothing holds is adopted: a seat this daemon spawned or still holds keeps its own generation.
@@ -48,7 +50,7 @@ const rejectionRows: readonly Row[] = [
 ];
 
 describe("seat lifecycle machine", () => {
-  for (const row of [...tableRows, ...guardRows, ...killRows, ...rejectionRows]) {
+  for (const row of [...tableRows, ...guardRows, ...killRows, ...replacedRows, ...rejectionRows]) {
     test(`${row.name}`, () => {
       expect(transitionSeat(row.from, row.event)).toEqual({ state: row.to, effects: row.effects });
     });

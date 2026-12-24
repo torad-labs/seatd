@@ -131,13 +131,14 @@ Terminal seats have a PTY and a parsed screen. With the default separate holder 
 
 The daemon's log answers it. A refused or failed spawn that explains a missing seat writes one warning,
 `a spawn was refused`, with the `kind` (`capacityExhausted`, `providerUntrusted`, `capAboveCeiling`, `capNotHeld`,
-`nameRefused`, `shuttingDown`, `launchFailed`, `adoptInUse` or `adoptNoScope` for a pipe launcher's registration
-refused), the `requester`, and for `capacityExhausted` the `occupancy` as `N/M`. `launchFailed` is a seat admitted but
-not started in it: the program could not be started, its launcher never reported, or the launcher had already run it
-without a seat because seatd admitted it after 5000 ms. A name or label already in use, which the caller is told of,
-and a malformed request write no line. The same requester and kind write no second line for 60 seconds; `spawns were
-refused and their lines held back` then says how many it held back. A line holds no command, argument, environment,
-folder or message.
+`nameRefused`, `shuttingDown`, `launchFailed`, and `adoptInUse`, `adoptNoScope` or `adoptKilled` for a pipe launcher's
+registration refused), the `requester`, and for `capacityExhausted` the `occupancy` as `N/M`. `launchFailed` is a seat
+admitted but not started in it: the program could not be started, its launcher never reported, or the launcher had
+already run it without a seat because seatd admitted it after 5000 ms. `adoptKilled` is a launcher whose seat was killed
+while it switched its program: the program it started is ended, and the launcher ends with it. A name or label already in
+use, which the caller is told of, and a malformed request write no line. The same requester and kind write no second
+line for 60 seconds; `spawns were refused and their lines held back` then says how many it held back. A line holds no
+command, argument, environment, folder or message.
 
 A `seatd-pipe` launcher that runs its program without a seat says so once on its own error output, for example
 `seatd-pipe: seatd is not reachable (...); the program runs without a seat`, and the program runs all the same. It

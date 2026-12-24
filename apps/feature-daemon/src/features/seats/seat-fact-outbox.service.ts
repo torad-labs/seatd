@@ -140,7 +140,8 @@ export function createSeatFactOutbox(readers: SeatFacts, logger: Logger): SeatFa
 
 /**
  * The fact a committed record change is, if it names one: the seat entered another phase, or its live program was
- * replaced under the same episode. A change of neither (a stop retried, a stamp noted) is bookkeeping, not a fact.
+ * replaced under the same episode. A change of neither (a stop retried, a stamp noted, the next program a kill has to end)
+ * is bookkeeping, not a fact.
  */
 export function recordFactOf(before: SeatRecord, after: SeatRecord): CommittedSeatFact | undefined {
   const { seat, episode, pid } = after;
@@ -152,7 +153,7 @@ export function recordFactOf(before: SeatRecord, after: SeatRecord): CommittedSe
   if (from !== phase) {
     return { kind: "entered", seat, episode, pid, from, phase };
   }
-  if (before.pid !== pid) {
+  if (phase === "live" && before.pid !== pid) {
     return { kind: "leaderReplaced", seat, episode, pid, previousPid: before.pid };
   }
   return undefined;

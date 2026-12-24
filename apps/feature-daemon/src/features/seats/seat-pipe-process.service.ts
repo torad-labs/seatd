@@ -246,6 +246,7 @@ function startPipeProcess(
       resize: (): void => undefined,
       signal: (signal: SeatSignal): void => signalLeader(deps, slot.watch, signal),
       stopTree: (spared: SparedProcesses): Promise<ScopeStopOutcome> => stopLeader(deps, slot.watch, spared),
+      isBeingReplaced: (): boolean => slot.replaceTimer !== undefined,
       onData: (): void => undefined,
       exited: latch.exited,
       [Symbol.dispose]: (): void => {

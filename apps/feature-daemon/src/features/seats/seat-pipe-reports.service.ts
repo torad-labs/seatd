@@ -6,6 +6,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type { ProcessSpawnFailure, SeatProcess } from "./seat-launcher.port.ts";
 import type { PipeReplacements } from "./seat-pipe-input.types.ts";
+import type { KilledLaunches } from "./seat-pipe-killed.service.ts";
 import type { PipeEvent, PipePlan, PipeReport } from "./seat-pipe-launch.port.ts";
 import type { PipeLeader } from "./seat-pipe-leader.service.ts";
 import type { RunningPipe } from "./seat-pipe-process.service.ts";
@@ -57,6 +58,7 @@ interface ReportDeps {
   readonly logger: Logger;
   readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
   readonly replacements?: PipeReplacements | undefined;
+  readonly killed: KilledLaunches;
   startRunning(leader: RunningLeader): SeatProcess;
 }
 
@@ -118,7 +120,7 @@ function reportReplacing(
 
 function reportReplaced(
   state: PipeState,
-  deps: Pick<ReportDeps, "onProcessReplaced" | "replacements">,
+  deps: Pick<ReportDeps, "killed" | "onProcessReplaced" | "replacements">,
   sent: {
     readonly seat: SeatName;
     readonly token: string;
@@ -132,7 +134,11 @@ function reportReplaced(
   const { seat, token, event, replacement } = sent;
   const running = state.running.get(seat);
   if (running === undefined || running.token !== token) {
-    return err(`no process of pipe seat ${seat} runs under that token`);
+    const unknown = `no process of pipe seat ${seat} runs under that token`;
+    if (event.kind === "replacing") {
+      return err(unknown);
+    }
+    return err(deps.killed.refusalOf({ seat, token, pid: event.pid }) ?? unknown);
   }
   if (event.kind === "replacing") {
     return reportReplacing(running, deps, { seat, token, replacement });
@@ -149,12 +155,13 @@ function reportReplaced(
   } else {
     deps.replacements?.ended(seat, token, { replacement });
   }
-  deps.onProcessReplaced?.(seat, event.pid);
   running.pid = event.pid;
   if (sent.connectionLost !== undefined) {
     running.reportConnection = sent.connectionLost;
   }
   running.started.replace({ seat, pid: event.pid, scope: running.scope });
+  // The seat's process is the new program by now, so a seat being killed ends that one.
+  deps.onProcessReplaced?.(seat, event.pid);
   return ok();
 }
 
